@@ -69,9 +69,11 @@ pinned release sizes and SHA-256 digests. Extraction runs offline.
 | `pointed` | [Pointed MEASURED v1.0](https://huggingface.co/HeOCR/heocr-pointed-measured/tree/v1.0) | [10.5281/zenodo.24620184](https://doi.org/10.5281/zenodo.24620184) |
 
 The model cards describe the held-out measurements for the individual weights.
-Automatic uses the modern documents model when the input is born digital or the
-probe is inconclusive. The final decision is in `options.ocr.model_route` and the
-effective route on each OCR block is in `ocr.model_route`.
+Automatic uses modern documents for born-digital inputs. For raster inputs, the
+probe can select pointed, old print, modern literature, or modern documents. An
+inconclusive scan uses the better-scoring print model. The final decision is in
+`options.ocr.model_route` and each OCR block records its effective route in
+`ocr.model_route`.
 See the [Automatic routing guide](docs/guide.md#automatic-routing-for-the-app).
 
 ## Opt-in routes and profiles
