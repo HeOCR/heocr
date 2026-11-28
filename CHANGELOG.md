@@ -20,6 +20,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ### Fixed
 
+- **Choose a print model for an inconclusive scan.** Automatic uses the closer of old print and modern literature when the probe cannot establish a clear modern documents lead. Born-digital input keeps the modern documents route.
 - **Retry empty rectified table cells at native scale.** When a reduced crop reads blank, a confident native-scale reading can keep its text and let the existing grid validation accept the table.
 - **Bridge thin stroke dropouts in closed table cells.** Scanned PDF cells can use a repaired OCR crop when repeated gaps cut across printed strokes. The table grid and page geometry are preserved.
 - **Bridge thin dropouts in scanned PDF text.** Repeated gaps across printed strokes can be repaired in the OCR working raster when the reading corroborates a prose column. A shallow turn is applied when it exposes those gaps and the repaired reading confirms the column. Page geometry is preserved.
