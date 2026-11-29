@@ -40,10 +40,12 @@ class CliTest(unittest.TestCase):
         self.assertIn("page_limit_reached", payload["flags"])
         self.assertIn("unread: page_limit", err.getvalue())
 
-    def test_cli_uses_modern_measured_unless_a_reader_is_selected(self) -> None:
+    def test_cli_uses_automatic_unless_a_reader_is_selected(self) -> None:
         out = Path(self.tmp.name) / "out.json"
         cases = (
-            ([], "heocr_modern_measured"),
+            ([], "auto"),
+            (["--ocr-model", "legacy-cli"], "heocr_modern_measured"),
+            (["--ocr-model", "modern"], "heocr_modern_v1"),
             (["--ocr-model", "auto"], "auto"),
             (["--ocr-model", "old-print"], "heocr_phist_measured"),
             (["--ocr-lang", "heb+eng"], None),
@@ -64,7 +66,7 @@ class CliTest(unittest.TestCase):
         doc = heocr.cli.extract(self.input, ocr=False)
         with mock.patch.object(heocr.cli, "extract", return_value=doc) as extract:
             self.assertEqual(main([str(self.input), "--profile", "phone-specialist", "-q"]), 0)
-        self.assertEqual(extract.call_args.kwargs["ocr_model"], "heocr_modern_v1")
+        self.assertEqual(extract.call_args.kwargs["ocr_model"], "default")
 
     def test_declared_capture_reaches_extract(self) -> None:
         out = Path(self.tmp.name) / "out.json"

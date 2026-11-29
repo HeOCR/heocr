@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter, defaultdict
 from io import BytesIO
 
 from heocr.contract import time_up
@@ -89,6 +90,9 @@ PROBE_MIN_WORDS = 3
 # the DEV median of (documents - literature, old print - literature, max score).
 _PROBE_SCORE_SCALE = 100_000
 _PROBE_MARGIN = 4_000
+# Require an adequate advantage over the default before changing unpointed models.
+# The score difference is 0.02 on the DEV replay's fixed-point scale.
+_SWITCH_MARGIN = 2_000
 _PROBE_CENTERS = {
     DEFAULT_DOMAIN: (540, -430, 93_510),
     "modern-literature": (-110, -600, 92_570),
@@ -175,6 +179,7 @@ def finish(doc) -> None:
         if previous.get("domain") == route["domain"]:
             route.update({key: previous[key] for key in ("model", "unavailable") if key in previous})
         doc.options["ocr"]["model_route"] = route
+        _record_model_pages(doc)
     elif model in ROUTES.values() and model is not None:
         route = manual_record(model)
         if "routed_model_unavailable" in doc.flags:
@@ -183,6 +188,26 @@ def finish(doc) -> None:
         elif doc._ocr_error and doc._ocr_engine is None:
             route.update(model=None, unavailable=model)
         doc.options["ocr"]["model_route"] = route
+
+
+def _record_model_pages(doc) -> None:
+    """Count pages that emitted OCR blocks for each effective model."""
+    used = defaultdict(set)
+    for block in doc.blocks:
+        if block.source == "ocr" and block.ocr:
+            model = block.ocr.get("model_route", {}).get("model")
+            if model is not None:
+                used[block.page].add(model)
+    counts = Counter()
+    without_ocr = []
+    for page in doc.pages:
+        models = sorted(used[page.index])
+        page.signals["ocr_models"] = models
+        counts.update(models)
+        if "ocr" not in page.route and not models and "route_unavailable" not in page.flags:
+            without_ocr.append(page.index)
+    doc.options["ocr"]["model_pages"] = dict(sorted(counts.items()))
+    doc.options["ocr"]["pages_without_ocr"] = without_ocr
 
 
 def observe(doc, image, result, dpi: int, last_page: bool = False) -> bool:
@@ -246,6 +271,10 @@ def _choose_scan_domain(scores: dict[str, float]) -> tuple[str, str]:
 
 
 def _decide(doc) -> None:
+    default = model_for(DEFAULT_DOMAIN)
+    if default in doc._ocr_engines and doc._ocr_engines[default] is None:
+        doc._route = _decision(DEFAULT_DOMAIN, "default_model_unavailable")
+        return
     crops = doc._route["crops"]
     if not crops:
         doc._route = _decision(DEFAULT_DOMAIN, "probe_no_lines")
@@ -274,5 +303,9 @@ def _decide(doc) -> None:
             scores[domain] = _score(*sample)
     if unavailable:
         evidence["probe_unavailable"] = unavailable
+        doc.flags.append("ocr_probe_unavailable")
     domain, reason = _choose_scan_domain(scores)
+    advantage = round((scores[domain] - scores[DEFAULT_DOMAIN]) * _PROBE_SCORE_SCALE)
+    if domain != DEFAULT_DOMAIN and advantage < _SWITCH_MARGIN:
+        domain, reason = DEFAULT_DOMAIN, "probe_switch_margin"
     doc._route = _decision(domain, reason, scores=scores, **evidence)

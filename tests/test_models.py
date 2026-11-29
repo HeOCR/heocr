@@ -72,7 +72,7 @@ class ModelRouteTest(unittest.TestCase):
         self.assertEqual(doc.unread[0].reason, "ocr_route_unavailable")
         self.assertIn("run: heocr --download-model heocr_r8b", doc.unread[0].detail)
 
-    def test_cli_missing_default_model_falls_back_to_stock(self) -> None:
+    def test_cli_legacy_reader_falls_back_to_stock(self) -> None:
         import contextlib
         from io import StringIO
 
@@ -83,7 +83,7 @@ class ModelRouteTest(unittest.TestCase):
         output = source.with_suffix(".json")
         err = StringIO()
         with mock.patch("heocr.cli.extract", side_effect=lambda src, **opts: heocr.extract(src, **(opts | {"tesseract": FAKE}))), contextlib.redirect_stderr(err):
-            self.assertEqual(main([str(source), "-o", str(output), "--quiet"]), 0)
+            self.assertEqual(main([str(source), "--ocr-model", "legacy-cli", "-o", str(output), "--quiet"]), 0)
         result = json.loads(output.read_text(encoding="utf-8"))
         expected = {"mode": "fixed", "domain": "modern-documents", "model": "heb",
                     "reason": "manual_override", "unavailable": "heocr_modern_measured"}
@@ -114,10 +114,10 @@ class ModelRouteTest(unittest.TestCase):
         doc = heocr.extract(SCAN, tesseract=FAKE, ocr_model=str(model))
         self.assertIn("configs/tsv", doc.unread[0].detail)
 
-    def test_the_default_is_the_modern_model(self) -> None:
+    def test_legacy_python_model_has_its_fixed_fallback(self) -> None:
         # One model for every document, no router. The test package has no bundled files, so stock heb reads
         # instead and the document says so.
-        doc = heocr.extract(SCAN, tesseract=FAKE)
+        doc = heocr.extract(SCAN, tesseract=FAKE, ocr_model="modern")
         self.assertEqual(doc.to_dict()["options"]["ocr"]["model"], "heocr_modern_v1")
         self.assertEqual(doc.blocks[0].ocr["model_route"],
                          {"mode": "fixed", "model": "heb", "unavailable": "heocr_modern_v1"})
@@ -125,7 +125,7 @@ class ModelRouteTest(unittest.TestCase):
         self.assertEqual(doc.blocks[0].ocr["lang"], "heb")
         self.assertEqual(doc.unread, [])
 
-    def test_the_default_reads_with_verified_bundled_weights(self) -> None:
+    def test_legacy_python_model_reads_with_verified_bundled_weights(self) -> None:
         bundled = Path(self.tmp.name) / "bundled"
         bundled.mkdir()
         body = b"invented default model"
@@ -135,7 +135,7 @@ class ModelRouteTest(unittest.TestCase):
         released = models.ReleasedModel(name, digest, len(body), "https://example.invalid/m",
                                         None, "Apache-2.0", bundled=True)
         with mock.patch.dict(models.MODELS, {name: released}), mock.patch.object(models, "bundled_dir", return_value=bundled):
-            doc = heocr.extract(SCAN, tesseract=FAKE, check_numbers=False)
+            doc = heocr.extract(SCAN, tesseract=FAKE, check_numbers=False, ocr_model="modern")
         call = self.recognition_call()
         self.assertEqual(call[call.index("-l") + 1], name)
         self.assertEqual(doc.components[f"tesseract:{name}.traineddata"], f"sha256:{digest}")
@@ -148,10 +148,12 @@ class ModelRouteTest(unittest.TestCase):
                 doc = heocr.extract(SCAN, tesseract=FAKE, ocr_model=alias)
                 self.assertEqual(doc.to_dict()["options"]["ocr"]["model"], name)
 
-    def test_auto_is_opt_in(self) -> None:
-        doc = heocr.extract(SCAN, tesseract=FAKE, ocr_model="auto")
-        self.assertEqual(doc.to_dict()["options"]["ocr"]["model"], "auto")
-        self.assertEqual(doc.blocks[0].ocr["model_route"]["mode"], "auto")
+    def test_auto_is_the_default(self) -> None:
+        implied = heocr.extract(SCAN, tesseract=FAKE)
+        explicit = heocr.extract(SCAN, tesseract=FAKE, ocr_model="auto")
+        self.assertEqual(implied.to_json(), explicit.to_json())
+        self.assertEqual(implied.blocks[0].ocr["model_route"]["mode"], "auto")
+        self.assertEqual(implied.options["ocr"]["model_pages"], {"heb": 1})
 
     def capture_models(self) -> dict[str, models.ReleasedModel]:
         self.cache.mkdir()
@@ -805,7 +807,7 @@ class AutoRouteTest(unittest.TestCase):
         self.assertEqual(route["model"], "heb")
         self.assertEqual(route["unavailable"], "heocr_modern_measured")
 
-    def test_close_scan_can_select_any_of_the_three_score_profiles(self) -> None:
+    def test_close_scan_requires_an_advantage_before_switching(self) -> None:
         pins = self.measured_models()
         cases = (
             ("93.51", "92.54", "92.97", "modern-documents"),
@@ -819,8 +821,9 @@ class AutoRouteTest(unittest.TestCase):
                     self.log.unlink(missing_ok=True)
                     doc = heocr.extract(SCAN, tesseract=FAKE, ocr_model="auto", check_numbers=False)
                 route = self.route(doc)
-                self.assertEqual((route["domain"], route["reason"]), (domain, "probe_nearest"))
-                self.assertIn((routes.model_for(domain), "3"), self.recognition_langs())
+                reason = "probe_nearest" if domain == routes.DEFAULT_DOMAIN else "probe_switch_margin"
+                self.assertEqual((route["domain"], route["reason"]), (routes.DEFAULT_DOMAIN, reason))
+                self.assertEqual(self.recognition_langs().count(("heocr_modern_measured", "3")), 1)
 
     def test_partial_probe_uses_the_best_available_score(self) -> None:
         self.assertEqual(routes._choose_scan_domain({routes.DEFAULT_DOMAIN: 0.8, "old-print": 0.81}),
@@ -859,6 +862,36 @@ class AutoRouteTest(unittest.TestCase):
         self.assertEqual(native.blocks[0].source, "text_layer")
         self.assertEqual(self.route(forced), expected)
         self.assertTrue(all(lang == "heocr_modern_measured" for lang, _ in self.recognition_langs()))
+
+    def test_counts_effective_models_on_mixed_document(self) -> None:
+        pins = self.measured_models()
+        pages = [
+            PdfPage(images=[(0, 0, 595, 842)], image_gray=0xff),
+            PdfPage(images=[(0, 0, 595, 842)], image_gray=0xff),
+            PdfPage(lines=lines_block(["כותרת בעמוד שנולד דיגיטלי"])),
+        ]
+        with mock.patch.dict(models.MODELS, pins), mock.patch.dict(os.environ, self.line_reads(old="95")):
+            result = heocr.extract(make_pdf(pages), tesseract=FAKE).to_dict()
+        self.assertEqual(heocr.validate(result), [])
+        self.assertEqual([page["signals"]["ocr_models"] for page in result["pages"]],
+                         [["heocr_modern_measured"], ["heocr_phist_measured"], []])
+        self.assertEqual(result["options"]["ocr"]["pages_without_ocr"], [2])
+        self.assertEqual(result["options"]["ocr"]["model_pages"],
+                         {"heocr_modern_measured": 1, "heocr_phist_measured": 1})
+        for block in result["blocks"]:
+            if block["source"] == "ocr":
+                self.assertTrue({"model", "domain", "reason"} <= block["ocr"]["model_route"].keys())
+
+    def test_missing_probe_is_recorded_with_the_model_that_read(self) -> None:
+        pins = self.measured_models()
+        (self.cache / "heocr_pointed.traineddata").write_bytes(b"wrong pin")
+        with mock.patch.dict(models.MODELS, pins), mock.patch.dict(os.environ, self.line_reads()):
+            result = heocr.extract(SCAN, tesseract=FAKE).to_dict()
+        selected = result["options"]["ocr"]["model_route"]
+        self.assertIn("ocr_probe_unavailable", result["flags"])
+        self.assertEqual(selected["probe_unavailable"], ["pointed"])
+        self.assertEqual(selected["model"], "heocr_modern_measured")
+        self.assertEqual(result["options"]["ocr"]["model_pages"], {"heocr_modern_measured": 1})
 
     def test_an_explicit_domain_bypasses_the_probe(self) -> None:
         pins = self.measured_models()

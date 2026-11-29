@@ -10,16 +10,15 @@ heocr needs Python 3.11 or later and Git. Install the development version from G
 pip install git+https://github.com/HeOCR/heocr
 ```
 
-The CLI defaults to Modern MEASURED for Hebrew OCR. Install its pinned weights
-with `heocr --download-model heocr_modern_measured`. When the weights are
-unavailable, the CLI warns, uses installed stock Tesseract when available, and
-records `routed_model_unavailable`.
+The CLI and Python API default to Automatic for Hebrew OCR. Install its four
+pinned models with `heocr --download-model auto`. HeOCR records
+`routed_model_unavailable` if the requested model is missing or fails verification.
+It uses installed stock Tesseract when available and records the effective model.
 
-The Python API defaults to `heocr_modern_v1`. It loads the pinned file from
-`HEOCR_MODELS`, the user model cache, or a model-enabled wheel. If that model is
-unavailable, it falls back to installed stock `heb` and records
-`bundled_model_unavailable`. Use `--ocr-model heb` or `ocr_model="heb"` for
-explicit stock OCR.
+To select the fixed 0.3.0 CLI reader with its stock fallback, use
+`--ocr-model legacy-cli` or `ocr_model="legacy-cli"`. For the fixed 0.3.0 Python
+reader, use `--ocr-model modern` or `ocr_model="modern"`. Use `--ocr-model stock`
+or `ocr_model="stock"` for explicit stock OCR.
 
 To build a candidate wheel from a clean checkout and local pinned model files:
 
@@ -93,8 +92,8 @@ where it needs to read pixels. Add a route when the input calls for one.
 
 | Document or goal | Flag or setup | What to expect |
 | --- | --- | --- |
-| Readable PDF, office file or routine scan | No route flags | The default chooses the text layer, format reader or installed local OCR. |
-| Unknown printed Hebrew domain | `--ocr-model auto` | Experimental opt-in. Selects from four measured readers using a short local probe. [Automatic routing](#automatic-routing-for-the-app) |
+| Readable PDF, office file or routine scan | No route flags | Uses the text layer or format reader when possible and Automatic for Hebrew OCR. |
+| Unknown printed Hebrew domain | `--ocr-model auto` | Explicitly selects Automatic. It uses a short local probe. [Automatic routing](#automatic-routing-for-the-app) |
 | Angled standalone phone photo of printed Hebrew | `--profile phone-specialist` | Adds layout and guarded perspective correction. Declare `--ocr-capture-type phone` if automatic detection misses the photo. Requires local modern_v1. [Phone specialist profile](#phone-specialist-profile) |
 | Oblique phone photo of a ruled form or table | `--ocr-phone-tables --ocr-capture-type phone` | Recovers closed grids on the photographed paper plane. [Phone form and table grids](#phone-form-and-table-grids) |
 | Known scanner or issuer-render capture | `--ocr-router v2 --ocr-capture-type scanner` or `--ocr-router v2 --ocr-capture-type issuer-render` | Uses pinned Rivok Full where OCR is needed. [Capture router v2](#capture-router-v2) |
@@ -106,8 +105,9 @@ where it needs to read pixels. Add a route when the input calls for one.
 
 ### Automatic routing for the app
 
-Automatic routing is experimental and opt-in. Use `heocr file.pdf --ocr-model auto`
-or `heocr.extract("file.pdf", ocr_model="auto")`. Install the four local models once:
+Use `heocr file.pdf` or `heocr.extract("file.pdf")` for Automatic routing.
+`--ocr-model auto` and `ocr_model="auto"` select the same behavior explicitly.
+Install the four local models once.
 
 ```sh
 heocr --download-model auto
@@ -130,14 +130,24 @@ lines from at most three OCR pages. Sustained niqqud selects the pointed model.
 Otherwise the highest confidence and spelling score wins if it leads clearly
 or some models have no comparable reading. For a close three-way probe, the
 router matches the score gaps and highest score to the nearest domain's
-calibrated profile. The deciding page is reread if the choice changes.
-Any earlier reads keep their own model and reason in the block record.
+calibrated profile. An unpointed switch requires the selected model's probe
+score to exceed Modern MEASURED's score by at least 0.02. The decision is per
+document. The deciding page is reread after a switch, and earlier pages keep
+their own model and reason. A short or blank probe uses Modern MEASURED.
+Explicit capture profiles and custom Tesseract languages use their existing
+reader settings.
 
 The final decision appears in `options.ocr.model_route`, with the effective model on
 OCR blocks in `ocr.model_route`. The producer records each loaded model's revision
 and SHA-256. If the fallback model is missing, Automatic can use installed
-Tesseract Hebrew and records `routed_model_unavailable`. Missing probe models also
-appear in the decision. Manual choices use the selected pinned model directly.
+Tesseract Hebrew and records `routed_model_unavailable`. The route also lists
+unavailable probes. Manual domain choices use the selected pinned model directly.
+
+In Automatic mode, `pages[].signals.ocr_models` lists the effective models that
+produced OCR blocks for that page. `options.ocr.model_pages` counts such pages by
+model and excludes probe-only reads. `options.ocr.pages_without_ocr` lists indices
+of pages read without OCR. An OCR page with an empty or failed read carries its
+separate page flags and unread entry.
 
 Evaluation can run `python scripts/route_accuracy.py DEV.json --output DEV-results.json`
 from the repository with a local manifest of the form

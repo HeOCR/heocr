@@ -8,15 +8,14 @@ import sys
 from pathlib import Path
 
 from heocr import __version__
-from heocr.api import DEFAULT_MODEL, PHOTO_PREPROCESS_MODES, extract
+from heocr.api import DEFAULT_OCR_MODEL, PHOTO_PREPROCESS_MODES, extract
 from heocr.contract import MAX_PAGES
 from heocr.handwriting import HandwritingConfig
 from heocr.ocr.phone_profile import PHONE_PROFILES
 from heocr.ocr.routes import (
-    CAPTURE_MODELS, DEFAULT_DOMAIN, DOMAINS, FAST_MIX_PROFILES, FAST_MIX_TABLE_PROFILES, candidates,
+    CAPTURE_MODELS, DOMAINS, FAST_MIX_PROFILES, FAST_MIX_TABLE_PROFILES, candidates,
 )
 from heocr.ocr.specialists import CATEGORIES
-from heocr.ocr.tesseract import DEFAULT_LANG
 
 _FORMATS = ("text", "markdown", "json", "docx", "xlsx", "csv", "forms")
 _BY_SUFFIX = {".md": "markdown", ".markdown": "markdown", ".json": "json", ".txt": "text", ".docx": "docx", ".xlsx": "xlsx", ".csv": "csv"}
@@ -81,10 +80,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--ocr-model",
         metavar="MODEL",
-        help="OCR model. Use auto for experimental Automatic routing across the four measured models. "
-        f"Select one explicitly with {', '.join(DOMAINS)}. "
-        "Use stock for Tesseract's installed language data or pass a local .traineddata path. "
-        f"The default for Hebrew OCR is {DEFAULT_DOMAIN} (Modern MEASURED), with stock fallback when unavailable.",
+        default=DEFAULT_OCR_MODEL,
+        help="OCR model. Automatic routing (auto) is the default for Hebrew OCR. "
+        f"Select a fixed model with {', '.join(DOMAINS)}. "
+        "Use legacy-cli for the 0.3.0 CLI's fixed model and fallback, modern for the 0.3.0 "
+        "Python model, stock for installed Tesseract data, or pass a local .traineddata path.",
     )
     parser.add_argument(
         "--download-model",
@@ -224,13 +224,6 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 content = "Page images and local OCR drafts" if args.ocr_hybrid_old_print else "Page images"
             print(f"heocr: {content} may be sent to Anthropic when ANTHROPIC_API_KEY is set.", file=sys.stderr)
-        implicit_measured_model = (
-            args.ocr_model is None and args.ocr_lang == DEFAULT_LANG
-            and not (args.profile or args.ocr_router or args.ocr_capture_type)
-        )
-        ocr_model = DEFAULT_DOMAIN if implicit_measured_model else (
-            DEFAULT_MODEL if args.ocr_model is None else args.ocr_model
-        )
         doc = extract(
             args.file,
             repairs=not args.no_repairs,
@@ -238,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
             ocr_lang=args.ocr_lang,
             ocr_psm=args.psm,
             tesseract=args.tesseract,
-            ocr_model=ocr_model,
+            ocr_model=args.ocr_model,
             ocr_router=args.ocr_router,
             ocr_category=args.ocr_category,
             ocr_specialist_config=args.ocr_specialist_config,
@@ -285,7 +278,6 @@ def main(argv: list[str] | None = None) -> int:
             tables=args.tables,
             tables_models=args.tables_models,
             join_tables=args.join_tables,
-            _ocr_fallback_to_stock=implicit_measured_model,
         )
     except ImportError as exc:
         if args.tables is None and args.profile not in FAST_MIX_TABLE_PROFILES:
@@ -360,7 +352,10 @@ def _model_warnings(doc) -> list[str]:
     """Warnings for an OCR model that was asked for but is not installed, so stock Tesseract read instead."""
     if "bundled_model_unavailable" not in doc.flags and "routed_model_unavailable" not in doc.flags:
         return []
-    model = (doc.options.get("ocr") or {}).get("model", "the default model")
+    ocr = doc.options.get("ocr") or {}
+    model = ocr.get("model_route", {}).get("unavailable") or ocr.get("model", "(default)")
+    if model == "auto":
+        model = "selected during Automatic routing"
     return [
         f"heocr: warning: the OCR model {model} is not installed. "
         "OCR falls back to stock Tesseract language data when available."

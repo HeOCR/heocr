@@ -25,6 +25,7 @@ from heocr.ocr.tesseract import DEFAULT_LANG, DEFAULT_PSM, _temporary_models, ch
 from heocr.tableformer import TableFormerSession
 
 # The default OCR model: HeOCR's modern-print model, bundled in the package (``heocr.models``).
+DEFAULT_OCR_MODEL = "default"
 DEFAULT_MODEL = "heocr_modern_v1"
 # Short names for the bundled models.
 MODEL_ALIASES = {"modern": "heocr_modern_v1", "oldprint": "heocr_oldprint_v1"}
@@ -76,7 +77,7 @@ def extract(
     ocr_lang: str = DEFAULT_LANG,
     ocr_psm: int = DEFAULT_PSM,
     tesseract: str | Sequence[str] | None = None,
-    ocr_model: str | None = DEFAULT_MODEL,
+    ocr_model: str | None = DEFAULT_OCR_MODEL,
     ocr_router: str | None = None,
     ocr_category: str | None = None,
     ocr_specialist_config: str | os.PathLike[str] | None = None,
@@ -123,7 +124,6 @@ def extract(
     tables: str | None = None,
     tables_models: str | os.PathLike[str] | TableFormerSession | None = None,
     join_tables: bool = False,
-    _ocr_fallback_to_stock: bool = False,
 ) -> Document:
     """Read a document and return its ``heocr_document.v1`` record.
 
@@ -136,16 +136,14 @@ def extract(
     ``ocr`` runs the OCR route on pages and regions that need it, through stock Tesseract
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
-    ``ocr_model`` requests HeOCR's modern-print model, ``heocr_modern_v1``, by default. The GitHub
-    install has no bundled models. If you have local model files, ``"oldprint"`` requests
-    ``heocr_oldprint_v1``, and
-    ``"auto"`` picks one of four measured models using a short probe, recorded in ``options.ocr.model_route``
-    and in OCR blocks. A domain name such as ``"pointed"`` sets the model explicitly. The default and
-    ``auto`` apply when
-    ``ocr_lang`` is ``heb``; with another ``ocr_lang``, stock Tesseract reads with it. When a bundled model's
-    file is missing (an install from the repository), stock Tesseract reads instead and the document is
-    flagged ``bundled_model_unavailable``. ``ocr_model="heb"`` (or ``"stock"``, or ``None``) reads with stock
-    Tesseract ``ocr_lang``. A local ``.traineddata`` path runs that model instead of ``ocr_lang``.
+    Automatic model selection is the default for ordinary Hebrew OCR. It probes a few
+    lines and records the decision in ``options.ocr.model_route`` and in OCR blocks.
+    ``"auto"`` selects the same route explicitly. A domain like ``"pointed"`` selects a fixed
+    measured model. ``"legacy-cli"`` selects the previous CLI's fixed Modern MEASURED reader
+    with its stock fallback. ``"modern"`` selects the previous Python default, ``heocr_modern_v1``.
+    Explicit capture routes and profiles select their own models. A custom ``ocr_lang`` uses
+    stock Tesseract with the default model selection. ``"heb"``, ``"stock"``, and ``None`` select
+    stock Tesseract directly. A local ``.traineddata`` path selects that model.
     ``form_scan_marks=True`` lets ``Document.to_forms()`` verify printed X marks using scan
     pixels. ``form_grid_recovery=True`` enables geometry-based field pairing in the same
     export. Set ``form_fields=True`` to include the usual D3h label/value associations as well.
@@ -273,6 +271,12 @@ def extract(
         raise ValueError("check_numbers must be 'suspect', 'tables', 'all' or False")
     if ocr:
         check_settings(ocr_lang, ocr_psm)
+    fallback_to_stock = ocr_model == "legacy-cli"
+    if fallback_to_stock:
+        ocr_model = routes.DEFAULT_DOMAIN
+    if ocr_model == DEFAULT_OCR_MODEL:
+        has_fixed_route = profile is not None or ocr_router is not None or ocr_capture_type is not None
+        ocr_model = DEFAULT_MODEL if has_fixed_route else "auto"
     if isinstance(ocr_model, str):
         ocr_model = routes.ROUTES.get(ocr_model, MODEL_ALIASES.get(ocr_model, ocr_model))
     fast_mix_profile = profile if profile in FAST_MIX_PROFILES else None
@@ -493,7 +497,7 @@ def extract(
         doc.options["time_limit"] = time_limit
         doc._time_limit, doc._deadline = float(time_limit), started + time_limit
     doc._ocr_settings = {"cmd": tesseract, "lang": ocr_lang, "psm": ocr_psm, "model": ocr_model} if ocr else None
-    if ocr and _ocr_fallback_to_stock:
+    if ocr and fallback_to_stock:
         doc._ocr_settings["fallback_to_stock"] = True
     if ocr_layout is not None:
         doc._ocr_settings["layout"] = ocr_layout
