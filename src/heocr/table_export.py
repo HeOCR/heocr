@@ -49,7 +49,8 @@ def tables(doc: "Document") -> list["Block"]:
     joined = {}
     for key, parts in groups.items():
         parts.sort(key=lambda part: part[0])
-        cells = [row for _, repeated, block in parts for row in block.cells[repeated:]]
+        # A joined table has no single page, so its cells drop their boxes: positions stay on the physical blocks.
+        cells = [[replace(cell, bbox=None) for cell in row] for _, repeated, block in parts for row in block.cells[repeated:]]
         joined[key] = replace(parts[0][2], cells=cells)
     return [joined[entry] if isinstance(entry, str) else entry for entry in output]
 

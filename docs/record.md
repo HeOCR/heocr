@@ -40,7 +40,7 @@ Each block has an `id` (`b0`, `b1`, …), a `kind`, a `role`, a `source`, a `too
 | `kind` | |
 |---|---|
 | `text`, `heading`, `list_item` | Running text, a heading (with `level`), a list item (with `label`) |
-| `table` | `cells`: rows of cells, each with `text`, and optionally `colspan`, `rowspan` (capped at 1,000), `flags`, and `readings` (each model's reading of an OCR'd number) |
+| `table` | `cells`: rows of cells, each with `text`, and optionally `colspan`, `rowspan` (capped at 1,000), `flags`, `readings` (each model's reading of an OCR'd number) and `bbox` (the cell's box, see [Table cells](#table-cells)) |
 | `figure` | A picture's text |
 
 | `role` | |
@@ -62,6 +62,41 @@ Only `body` (and `textbox`) make up `doc.text`'s main flow. The other roles foll
 | `html` | A web page |
 | `ocr` | OCR (`tool` names the engine; `ocr` gives its settings and confidence) |
 | `none` | Nothing was read (with an unread entry) |
+
+## Table cells
+
+**Order.** A row's cells are in logical order: the first one is in the start column. That is the **rightmost**
+column in a table with `direction` `rtl`, and the leftmost in `ltr`. So along a row of an `rtl` table each cell
+lies to the left of the one before it. A cell's column is the sum of the `colspan`s before it in its row.
+
+**Merged cells.** A cell merged across columns appears once, with its `colspan`. A cell merged down appears in
+its first row, with its `rowspan`; each later row it covers holds an empty placeholder flagged `merged_above` in
+the same columns.
+
+**`bbox`** (optional) is the cell's own box, `[x0, y0, x1, y1]`:
+- **Which cells have one:** cells read from a ruled grid (lines the page draws) in a PDF's text layer, empty
+  cells included. This is on by default.
+- **No `bbox` means the position is not known**, never that the cell is empty. There is none on `merged_above`
+  placeholders (the box is on the cell above), on rows read without rulings below a ruled table
+  (`table_rows_unruled`; the ruled rows of that table keep theirs), on unruled tables, on learned table proposals
+  (`tableformer_proposed`), or on tables from OCR, Office files or web pages.
+- **Coordinates** are those of the block's `bbox` and the page's `width` and `height`: points from the top-left
+  corner of the page as `heocr` reads it. That is the visible box (the CropBox) as displayed, with `/Rotate`
+  applied; a page flagged `text_sideways_on_screen` is read without the rotation. Values are not clipped to the page.
+- **Edges** are the grid's lines (the middle of a stroked line or of a thin filled border), not the extent of the
+  text. Lines up to 6 points apart, such as a double border, count as one grid line: the upper one, or the left one.
+- A **merged cell** has one box over all it covers. Where an empty sliver narrower than 12 points (between double
+  borders set wider apart) is folded into the neighbouring cell, that cell's box is the box around both. In a
+  table flagged `table_open_sides_closed`, an outer edge with no drawn line is taken from where the top and
+  bottom lines end.
+- A box is not the extent of the cell's `lines` of text. In a table flagged `table_desnaked` (side-by-side
+  blocks read as one table), rows are in reading order, and each box stays where its cell is printed.
+
+**Pages.** A cell has no page field of its own: it is on its table block's `page`. A table that runs over several
+pages stays **one block per page**, each with its own `page` and its cells' boxes on that page; repeated headers
+link them in `checks.table_continuation`. On a split spread (`half`), boxes are in the coordinates of the whole
+page. The joined view that `join_tables` gives the CSV and XLSX exports has no single page, so its cells carry no
+boxes: take positions from the record's blocks. CSV and XLSX hold no positions.
 
 ## Flags
 

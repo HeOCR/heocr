@@ -58,6 +58,9 @@ class Cell:
     # OCR'd cells whose number was read by two models: each reading, {"model", "text", "confidence"}.
     readings: list[dict[str, Any]] | None = None
     _lines: Any = field(default=None, repr=False, compare=False)  # PDF layer cells: [text, bbox] per line, for number checks
+    # The cell's own box on its table block's page, in the block bbox's coordinates: set for the cells of ruled grids
+    # read from a PDF text layer. None: the cell's position is not known.
+    bbox: list[float] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"text": self.text}
@@ -69,6 +72,8 @@ class Cell:
             out["flags"] = list(self.flags)
         if self.readings:
             out["readings"] = [dict(r) for r in self.readings]
+        if self.bbox is not None:
+            out["bbox"] = _round_box(self.bbox)
         return out
 
 
@@ -491,6 +496,8 @@ def validate(payload: Any) -> list[str]:
                 errors.append(f"{where}.cells must be rows of cells with text")
             for row in cells if isinstance(cells, list) else []:
                 for c in row if isinstance(row, list) else []:
+                    if isinstance(c, dict) and "bbox" in c and not _is_box(c["bbox"]):
+                        errors.append(f"{where}.cells bbox must be [x0, y0, x1, y1]")
                     readings = c.get("readings") if isinstance(c, dict) else None
                     if readings is not None and not (
                         isinstance(readings, list)

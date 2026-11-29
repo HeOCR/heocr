@@ -4,6 +4,12 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+### Record
+
+- **Cells of ruled PDF tables have their own `bbox`** (optional, on by default). It is set from the ruled grid for the cells of tables read from a PDF's text layer, including empty and merged cells. Cells without a known position have none. [docs/record.md](docs/record.md#table-cells) now also documents the cells' logical (right-to-left) order and which page a cell is on. The schema and `heocr.validate` check the field. Text, Markdown, CSV, XLSX and DOCX output do not use it.
+
 ## 0.3.1
 
 ### Fixed
