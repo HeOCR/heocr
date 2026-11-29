@@ -2229,7 +2229,7 @@ def _ocr_blocks(
     def placed(box):
         return [offset[i % 2] + value * scale for i, value in enumerate(box)]
 
-    locate_numbers = (doc._ocr_settings or {}).get("flag_numbers")
+    locate_numbers = _number_flags_enabled(doc)
     for group in groups:
         lines = [Line(line.text, placed(line.bbox),
                       number_boxes=numberflags.number_locations(line.text, line.words, placed) if locate_numbers else None)
@@ -3037,7 +3037,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     """
     ox, oy = offset
     layout = (doc._ocr_settings or {}).get("layout") == "v1"
-    locate_numbers = (doc._ocr_settings or {}).get("flag_numbers")
+    locate_numbers = _number_flags_enabled(doc)
     flagger = _number_flagger(doc, engine) if grids else None
     dpi = round(scale * 72)
     blocks: list[Block] = []
@@ -3374,11 +3374,16 @@ def _second_number_reading(numbers, crop, dpi: int, psm: int, first: dict, cell_
     return text, None, reading
 
 
+def _number_flags_enabled(doc: Document) -> bool:
+    # Additional OCR calls could exhaust the document's deadline and truncate its text.
+    return bool((doc._ocr_settings or {}).get("flag_numbers")) and doc._deadline is None
+
+
 def _number_flagger(doc: Document, engine):
     """The number model for ``ocr_flag_numbers``, or None when it is off or has no second model to read with."""
     if not (doc._ocr_settings or {}).get("flag_numbers"):
         return None
-    numbers = number_engine_for(doc)
+    numbers = number_engine_for(doc) if _number_flags_enabled(doc) else None
     if numbers is None or numbers is engine or numbers.lang == engine.lang:
         if "number_flags_unavailable" not in doc.flags:
             doc.flags.append("number_flags_unavailable")

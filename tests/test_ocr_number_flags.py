@@ -240,6 +240,15 @@ class RecordTest(unittest.TestCase):
         self.assertIn("number_flags_unavailable", doc.flags)
         self.assertEqual(self.flags_of(doc), [])
 
+    def test_a_document_deadline_keeps_extra_reads_out_of_the_ocr_budget(self):
+        numbers = self.number_engine()
+        plain = self.extract(self.page_engine(), numbers, time_limit=60, check_numbers=False)
+        flagged = self.extract(self.page_engine(), numbers, time_limit=60, check_numbers=False,
+                               ocr_flag_numbers=True)
+        self.assertEqual(plain.text, flagged.text)
+        self.assertEqual(numbers.recognize.call_count, 0)
+        self.assertIn("number_flags_unavailable", flagged.flags)
+
     def test_a_table_cell_read_without_its_number_is_flagged_and_keeps_its_text(self):
         xs, ys = (100, 400, 700, 900), (100, 200, 300)
 

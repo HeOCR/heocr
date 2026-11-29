@@ -118,7 +118,8 @@ Each entry has `text`, `start`, `end`, and `bbox`. The offsets are zero-based Un
 that line or cell’s `text`, with an exclusive end. The box is in the page’s coordinate frame. A number
 assembled from multiple OCR words uses the union of their boxes. A token without matching OCR word
 evidence has no entry. These boxes locate numbers already in the text. The cell flags and unread
-entries below report possible omissions.
+entries below report possible omissions. A document time limit disables this optional pass so the extra
+OCR calls cannot truncate the primary text. The record reports `number_flags_unavailable`.
 
 ## Flags
 
@@ -159,7 +160,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
 - **Numbers:**
   - `number_read_by_number_model`, `numbers_from_second_reading`;
   - `number_disagreement`, `numbers_unconfirmed`, `numbers_not_checked`, `numbers_read_with_main_model`;
-  - `number_possibly_missed` (experimental `ocr_flag_numbers`: on a scanned table cell where a second reading finds more numbers than the text holds; the cell's `readings` keep both, and its text is unchanged), `number_flags_capped` (a page had more regions of unread ink than are asked about), `number_flags_unavailable` (the document: there is no second model to read with, so no such flags);
+  - `number_possibly_missed` (experimental `ocr_flag_numbers`: on a scanned table cell where a second reading finds more numbers than the text holds; the cell's `readings` keep both, and its text is unchanged), `number_flags_capped` (a page had more regions of unread ink than are asked about), `number_flags_unavailable` (the document: no usable second model or a document time limit prevents the extra OCR);
   - `digit_groups_suspect`, `digit_groups_confirmed`.
 - **Repairs:**
   - `brackets_mirrored`, `brackets_kept_valid_as_read`, `rtl_brackets_unverified`;
