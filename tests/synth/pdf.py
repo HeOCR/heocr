@@ -141,6 +141,7 @@ class PdfPage:
     # pages are. ``glyphs`` are drawn outside the turn (sideways on screen), for mixed pages.
     turn: int = 0
     crop: tuple[float, float, float, float] | None = None  # a CropBox, in the page's own coordinates (before origin)
+    inherit: tuple[str, ...] = ()  # "MediaBox" and/or "CropBox": written on the parent /Pages node, not on the page
 
 
 def lines_block(texts: list[str], *, right: float = 545.0, top: float = 780.0, leading: float = 18.0, size: float = 12.0) -> list[TextLine]:
@@ -161,6 +162,7 @@ def make_pdf(pages: list[PdfPage]) -> bytes:
         return f"<< /Length {len(data)} {extra}>>\nstream\n".encode() + data + b"\nendstream"
 
     page_ids = []
+    inherited: dict[str, str] = {}  # entries of the /Pages node; pages that inherit one must agree on it
     for page in pages:
         chars = sorted(
             {ch for line in page.lines for ch in line.text if page.real_spaces or ch != " "} | {g[0] for g in page.glyphs}
@@ -295,16 +297,22 @@ def make_pdf(pages: list[PdfPage]) -> bytes:
         if page.crop is not None:
             cx0, cy0, cx1, cy1 = page.crop
             crop = f" /CropBox [{cx0 + ox:g} {cy0 + oy:g} {cx1 + ox:g} {cy1 + oy:g}]"
+        entries = {"MediaBox": f" /MediaBox [{ox:g} {oy:g} {ox + box_w:g} {oy + box_h:g}]", "CropBox": crop}
+        for name in page.inherit:
+            if inherited.setdefault(name, entries[name]) != entries[name]:
+                raise ValueError(f"pages that inherit {name} must agree on it")
+            entries[name] = ""
         page_ids.append(
             new(
                 (
-                    f"<< /Type /Page /Parent 2 0 R /MediaBox [{ox:g} {oy:g} {ox + box_w:g} {oy + box_h:g}]{crop}{rotate} "
+                    f"<< /Type /Page /Parent 2 0 R{entries['MediaBox']}{entries['CropBox']}{rotate} "
                     f"/Resources << {font} {resources} >> /Contents {contents} 0 R >>"
                 ).encode()
             )
         )
     objects[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
-    objects[2] = f"<< /Type /Pages /Kids [{' '.join(f'{p} 0 R' for p in page_ids)}] /Count {len(page_ids)} >>".encode()
+    kids = " ".join(f"{p} 0 R" for p in page_ids)
+    objects[2] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)}{''.join(inherited.values())} >>".encode()
     out = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
     offsets = {}
     for oid in sorted(objects):

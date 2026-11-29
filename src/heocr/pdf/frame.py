@@ -5,8 +5,10 @@ page box or its rotation. heocr reads a page in **one frame**, and every positio
 in that frame: the top-left corner of the visible box is (0, 0), and y grows downwards.
 
 - **The visible box** is the CropBox (the MediaBox when there is none), clipped to the
-  MediaBox. Its origin need not be (0, 0): a box such as ``[-612 0 0 792]`` is a normal page
-  whose content sits at negative x.
+  MediaBox. Either may be written on the page or inherited from the page tree, so it is taken
+  from pdfium's own page box (``visible_box``), which is what pdfium renders. Its origin need
+  not be (0, 0): a box such as ``[-612 0 0 792]`` is a normal page whose content sits at
+  negative x. A CropBox wholly outside the MediaBox shows the MediaBox.
 - **The displayed frame** applies ``/Rotate`` (clockwise), as a viewer does. A page whose text is
   upright on screen is stored with its characters turned in user space; in the displayed frame
   they are upright, and are read like any other. Renders for OCR are as displayed too, so region
@@ -105,15 +107,28 @@ def _layer_mostly_upright_in_user_space(page) -> bool:
     return total >= MIN_ORIENTATION_CHARS and user >= SIDEWAYS_SHARE * total
 
 
+# A CropBox that takes in any page: set where a page's own one shows nothing, it leaves the MediaBox, inherited or not.
+_ANY_SHEET = (-1e7, -1e7, 1e7, 1e7)
+
+
+def visible_box(page) -> tuple[float, float, float, float]:
+    """What a viewer shows of a page, (left, bottom, right, top) in user space: pdfium's page box, the CropBox
+    clipped to the MediaBox wherever they are written. ``get_mediabox`` and ``get_cropbox`` read only the page's
+    own entries, and give 612 x 792 for a box the page inherits.
+
+    A CropBox wholly outside the MediaBox leaves pdfium a 0 x 0 page that it cannot render. Such a page is then
+    given its MediaBox, in this loaded copy of the document only, so take a page's size after its frame."""
+    left, bottom, right, top = page.get_bbox()
+    if right <= left or top <= bottom:
+        page.set_cropbox(*_ANY_SHEET)
+        left, bottom, right, top = page.get_bbox()
+    return left, bottom, right, top
+
+
 def frame_of(page) -> Frame:
     """The frame a page is read in: its visible box, displayed (``/Rotate`` applied) unless its
     layer is sideways on screen (see the module's documentation)."""
-    media = page.get_mediabox()
-    crop = page.get_cropbox()  # pypdfium2 falls back to the MediaBox
-    x0, y0 = max(media[0], crop[0]), max(media[1], crop[1])
-    x1, y1 = min(media[2], crop[2]), min(media[3], crop[3])
-    if x1 <= x0 or y1 <= y0:  # a crop box outside the media box: viewers show the media box
-        x0, y0, x1, y1 = media
+    x0, y0, x1, y1 = visible_box(page)
     rotate = page.get_rotation() % 360
     rotation = rotate
     if rotate and _layer_mostly_upright_in_user_space(page):
