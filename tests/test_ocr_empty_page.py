@@ -49,9 +49,9 @@ def png(image):
     return body.getvalue()
 
 
-def words(box=(300, 400, 900, 440), text="שולחן כחול"):
-    each = [OcrWord(part, list(box), 91.0) for part in text.split()]
-    return OcrResult([OcrLine(text, list(box), [91.0] * len(each), ("1", "1"), each)])
+def words(box=(300, 400, 900, 440), text="שולחן כחול", confidence=91.0):
+    each = [OcrWord(part, list(box), confidence) for part in text.split()]
+    return OcrResult([OcrLine(text, list(box), [confidence] * len(each), ("1", "1"), each)])
 
 
 class PhotoAngleTests(unittest.TestCase):
@@ -180,6 +180,43 @@ class EmptyPageTests(unittest.TestCase):
             self.assertTrue(0 <= box[0] < box[2] <= page.width + 0.01, box)
             self.assertTrue(0 <= box[1] < box[3] <= page.height + 0.01, box)
         self.assertGreater(block.bbox[3] - block.bbox[1], 40 / (turned.width / page.width) * 1.5)  # turned back, so taller
+
+    def test_a_retry_with_unsure_words_is_not_kept(self):
+        engine = self.engine(OcrResult([]), words(confidence=reader.PHOTO_MIN_CONFIDENCE - 1))
+        doc = self.extract(engine, ocr_retry_empty=True)
+        self.assertEqual(doc.blocks, [])
+        self.assertIn("ocr_found_no_text", doc.pages[0].flags)
+        self.assertNotIn("ocr_empty_page_retried", doc.pages[0].flags)
+
+    def test_a_retry_at_the_floor_is_kept(self):
+        doc = self.extract(self.engine(OcrResult([]), words(confidence=reader.PHOTO_MIN_CONFIDENCE)), ocr_retry_empty=True)
+        self.assertIn("ocr_empty_page_retried", doc.pages[0].flags)
+
+    def test_a_turn_that_reads_unsurely_is_dropped_and_the_page_read_as_it_is(self):
+        turned = photo(22)
+        engine = self.engine(words(confidence=20.0), words(text="חלון ירוק"))
+        doc = self.extract(engine, turned, ocr_straighten_photos=True)
+        self.assertEqual([call.args[0].size for call in engine.recognize.call_args_list][1], turned.size)
+        self.assertEqual([b.text for b in doc.blocks], ["חלון ירוק"])
+        self.assertNotIn("ocr_photo_straightened", doc.pages[0].flags)
+        self.assertNotIn("ocr_photo_turn_degrees", doc.pages[0].signals)
+
+    def test_a_kept_turn_is_read_once(self):
+        engine = self.engine(words())
+        doc = self.extract(engine, photo(22), ocr_straighten_photos=True)
+        self.assertEqual(engine.recognize.call_count, 1)
+        self.assertIn("ocr_photo_straightened", doc.pages[0].flags)
+
+    def test_a_turned_dim_photo_is_retried_on_the_straightened_image(self):
+        turned = photo(22)
+        engine = self.engine(OcrResult([]), words())
+        doc = self.extract(engine, turned, ocr_straighten_photos=True, ocr_retry_empty=True)
+        first, second = engine.recognize.call_args_list
+        self.assertGreater(first.args[0].width, turned.width)
+        self.assertIs(second.args[0], first.args[0])
+        self.assertEqual(second.kwargs["thresholding"], 2)
+        self.assertEqual({"ocr_photo_straightened", "ocr_empty_page_retried"} & set(doc.pages[0].flags),
+                         {"ocr_photo_straightened", "ocr_empty_page_retried"})
 
     def test_an_upright_photo_is_not_turned_when_asked(self):
         engine = self.engine(words())

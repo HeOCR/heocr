@@ -188,9 +188,11 @@ def extract(
     ``ocr_phone_latin_edges``, ``ocr_oblique_rivok`` or
     ``ocr_issuer_staggered_lanes`` with fast-mix-v1 to exercise each refinement alone.
     ``ocr_retry_empty=True`` (experimental, off by default) reads a page again with Tesseract's local
-    (Sauvola) threshold when the page-wide reading returns no word, and keeps that reading only if it has one.
+    (Sauvola) threshold when the page-wide reading returns no word.
     ``ocr_straighten_photos=True`` (experimental, off by default) looks on image inputs for a turn larger
-    than the 3 degrees heocr already straightens, up to 44 degrees, and straightens the image before reading.
+    than the 3 degrees heocr already straightens, up to 44 degrees, and reads the image straightened.
+    Either option's reading is kept only if its words' confidence averages at least 50; otherwise the page is
+    read as without it.
     ``ocr_flag_numbers=True`` (experimental, off by default) asks the number model about scanned table cells and
     about ink outside every word read, and flags ``number_possibly_missed`` where it reads a number the text does
     not have. It only adds flags and readings: no text changes. It costs one more Tesseract call per cell or region.
