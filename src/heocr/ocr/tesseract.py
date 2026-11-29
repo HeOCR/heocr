@@ -291,7 +291,7 @@ class Tesseract:
                     raise OcrUnavailable(f"tesseract failed with exit code {done.returncode}")
                 tsv = base.with_suffix(".tsv")
                 if not tsv.is_file():
-                    raise OcrUnavailable("tesseract produced no TSV output")
+                    raise OcrUnavailable("tesseract produced no TSV output" + self._tsv_config_cause())
                 try:
                     return parse_tsv(tsv.read_text(encoding="utf-8", errors="replace"))
                 except ValueError as exc:
@@ -302,6 +302,13 @@ class Tesseract:
         except OSError as exc:
             self.failures += 1
             raise _io_failure("tesseract image or output I/O failed", exc) from exc
+
+    def _tsv_config_cause(self) -> str:
+        """Why a call gave no TSV, when the tessdata folder shows it: without ``configs/tsv`` Tesseract exits with
+        code 0 and writes plain text. A folder given through TESSDATA_PREFIX often holds only models."""
+        if any((self.tessdata / name / "tsv").is_file() for name in ("configs", "tessconfigs")):
+            return ""
+        return ": the tessdata folder has no configs/tsv, which Tesseract needs for TSV output"
 
     def _recognize_call(self, source: Path, base: Path, dpi: int, psm: int | None,
                         thresholding: int | None = None) -> subprocess.CompletedProcess:
@@ -353,7 +360,7 @@ class Tesseract:
             done = self._recognize_call(source, base, dpi, psm)
             tsv = base.with_suffix(".tsv")
             if done.returncode != 0 or not tsv.is_file():
-                raise OcrUnavailable("tesseract line batch failed")
+                raise OcrUnavailable("tesseract line batch failed" + self._tsv_config_cause())
             return _parse_line_batch(tsv.read_text(encoding="utf-8", errors="replace"), sizes)
 
 

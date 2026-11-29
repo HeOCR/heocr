@@ -45,6 +45,10 @@ class HandwritingConfig:
             raise ValueError(
                 "the geometry detector requires automatic handwriting mode"
             )
+        for name in ("sha256", "segmenter_sha256"):  # the record's "sha256:" prefix is accepted on a pin
+            value = getattr(self, name)
+            if isinstance(value, str):
+                object.__setattr__(self, name, value.removeprefix("sha256:"))
         if (
             not SHA256.fullmatch(self.sha256)
             or Path(self.model).suffix != ".safetensors"

@@ -205,8 +205,6 @@ def photo_skew_angle(image) -> float:
 
 def border_level(image) -> int:
     """The median grey level of a grey image's outer rim: what surrounds the page in a photo."""
-    from PIL import Image
-
     w, h = image.size
     rim = max(1, min(w, h) // 100)
     strips = [image.crop(box) for box in ((0, 0, w, rim), (0, h - rim, w, h), (0, 0, rim, h), (w - rim, 0, w, h))]
