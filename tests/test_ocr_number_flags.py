@@ -8,10 +8,11 @@ from unittest import mock
 from PIL import Image, ImageDraw
 
 import heocr
+from heocr.contract import Block, Cell, Document, Line
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf import numberflags
 from heocr.pdf.ocrtables import isolated_cell_text_geometry
-from heocr.pdf.reader import _cell_number_boxes
+from heocr.pdf.reader import _cell_number_boxes, _unturn_photo_records
 
 WIDTH, HEIGHT = 1000, 600
 HEADING = (600, 80, 900, 120)  # drawn, and read by the scripted page engine
@@ -206,6 +207,20 @@ class RecordTest(unittest.TestCase):
         boxes = _cell_number_boxes("₪450−", observed, (origin, steps), (10, 20, 210, 120), 2, (5, 3))
         self.assertEqual(boxes, [{"text": "₪450−", "start": 0, "end": 5, "bbox": [25, 23, 65, 43]}])
         self.assertIsNone(_cell_number_boxes("₪451−", observed, (origin, steps), (10, 20, 210, 120), 2, (5, 3)))
+
+    def test_photo_unturn_restores_word_boxes_in_lines_and_cells(self):
+        box = [40, 20, 60, 30]
+
+        def number_boxes():
+            return [{"text": "15", "start": 0, "end": 2, "bbox": box.copy()}]
+
+        doc = Document(sha256="f" * 64, size=0, format="image", format_evidence=[])
+        line = Line("15", box.copy(), number_boxes=number_boxes())
+        cell = Cell("15", number_boxes=number_boxes())
+        doc.blocks.extend([Block("text", page=0, lines=[line]), Block("table", page=0, cells=[[cell]])])
+        _unturn_photo_records(doc, 0, 0, 0, 90, (100, 80), (80, 100))
+        self.assertEqual(line.to_dict()["number_boxes"][0]["bbox"], [50, 40, 60, 60])
+        self.assertEqual(cell.to_dict()["number_boxes"], line.to_dict()["number_boxes"])
 
     def test_a_joined_number_uses_only_its_source_word_boxes(self):
         observed = result(("1,", (10, 10, 20, 30), 99.0), ("250", (20, 10, 50, 30), 99.0))
