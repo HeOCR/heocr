@@ -37,7 +37,7 @@ _DIGIT_RUN = re.compile(r"\d(?:[\d.,/:\-]*\d)?")
 
 
 _TOKENS = re.compile(r"\S+")
-_LOCATED_NUMBER = re.compile(r"[+(\[\-−–]*\d+(?:[.,/:\-–]\d+)*[%‰)\].,:\-−–]*")
+_LOCATED_NUMBER = re.compile(r"[+\-−–%‰]*\d+(?:[.,/:\-–]\d+)*[%‰\-−–]*")
 
 
 def number_locations(text, words, box_in_page):
@@ -61,8 +61,12 @@ def number_locations(text, words, box_in_page):
         if joined != spelling:
             # A different logical order or a rewritten word invalidates the alignment.
             return []
-        plain = "".join(ch for ch in spelling if unicodedata.category(ch) != "Sc")
-        if not _LOCATED_NUMBER.fullmatch(plain):
+        numeric = spelling.lstrip("([")
+        start = token.start() + len(spelling) - len(numeric)
+        numeric = numeric.rstrip(")].,:")
+        # Currency signs obey the same boundary rules as percent marks.
+        normalized = "".join("%" if unicodedata.category(ch) == "Sc" else ch for ch in numeric)
+        if not _LOCATED_NUMBER.fullmatch(normalized):
             continue
         if not all(len(box) == 4 and all(map(isfinite, box)) and box[0] < box[2] and box[1] < box[3] for box in boxes):
             continue
@@ -70,7 +74,7 @@ def number_locations(text, words, box_in_page):
                  max(b[2] for b in boxes), max(b[3] for b in boxes)]
         mapped = box_in_page(union)
         if mapped is not None and mapped[0] < mapped[2] and mapped[1] < mapped[3]:
-            evidence.append({"text": spelling, "start": token.start(), "end": token.end(), "bbox": mapped})
+            evidence.append({"text": numeric, "start": start, "end": start + len(numeric), "bbox": mapped})
     return evidence if index == len(words) else []
 
 

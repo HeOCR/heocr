@@ -228,6 +228,12 @@ class RecordTest(unittest.TestCase):
                          [{"text": "1,250", "start": 0, "end": 5, "bbox": [10, 10, 50, 30]}])
         self.assertEqual(numberflags.number_locations("1,252", observed.lines[0].words, list), [])
 
+    def test_word_spans_exclude_punctuation_and_ambiguous_attached_currency(self):
+        observed = result(("(€18),", (20, 0, 65, 30), 99.0), ("12₪34", (70, 0, 110, 30), 99.0))
+        line = observed.lines[0]
+        self.assertEqual(numberflags.number_locations(line.text, line.words, list),
+                         [{"text": "€18", "start": 1, "end": 4, "bbox": [20, 0, 65, 30]}])
+
     def test_the_text_is_the_same_with_and_without_the_flags(self):
         plain = self.extract(self.page_engine(), self.number_engine())
         flagged = self.extract(self.page_engine(), self.number_engine(), ocr_flag_numbers=True)
