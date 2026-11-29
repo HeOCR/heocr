@@ -53,6 +53,7 @@ from heocr.pdf.ocrorder import order_across_disjoint_gaps
 from heocr.pdf.ocrrows import TableRows, table_rows
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
 from heocr.pdf.ocrpixel import recover_pixel_lines
+from heocr.pdf.ocrresegment import resegment
 from heocr.pdf.ocrsparse import recover_scan_lines
 from heocr.pdf.ocrlatin import reread_latin_edges, reread_latin_runs
 from heocr.pdf.ocrtables import (
@@ -2536,6 +2537,8 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         # Keep isolated table reads even if the page-level read failed.
         result = OcrResult([])
         page_failed = True
+    # Layout boxes the main reading drew and read nothing in (before later steps rebuild the result).
+    empty_boxes = result.empty
     historical = None
     settings = doc._ocr_settings or {}
     layout = settings.get("layout") == "v1"
@@ -2664,6 +2667,15 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
                 signals["ocr_phone_geometry_line_sha256"] = corrected.line_model_sha256
             elif profile := doc.options["ocr"].get("profile"):
                 signals["ocr_phone_geometry_line_sha256"] = profile["line_model_sha256"]
+    resegmented_lines = 0
+    if (settings.get("resegment") and doc._rtl and historical is None
+            and not (page_failed or rectified or time_up(doc))):
+        cut = resegment(engine, gray, result, empty_boxes, scale, stop=lambda: time_up(doc))
+        if cut is not result:
+            resegmented_lines = len(cut.lines) - len(result.lines)
+            result = cut
+            short, outside_share = short_for_ink(gray, result)
+            flags = flags + ["ocr_empty_boxes_reread"]
     columns = None
     if layout and doc._rtl:
         ltr_changes += ocr_layout.normalize_ltr(line for line in result.lines if id(line) not in taken)
@@ -2807,6 +2819,7 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
               **({"ocr_same_column_lines_recovered": recovered_lines} if recovered_lines else {}),
               **({"ocr_photo_gap_lines_recovered": photo_gap_lines} if photo_gap_lines else {}),
               **({"ocr_pixel_lines_recovered": pixel_gap_lines} if pixel_gap_lines else {}),
+              **({"ocr_empty_box_lines_recovered": resegmented_lines} if resegmented_lines else {}),
               **({"ocr_contained_fragments_removed": fragments_removed} if fragments_removed else {}),
               **({"ocr_camera_line_fragments_joined": joined_camera_lines} if joined_camera_lines else {}),
               **({"number_words_reread": number_words[0], "number_words_replaced": number_words[1]} if number_words else {}),

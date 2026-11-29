@@ -384,6 +384,11 @@ To use one refinement with `--profile fast-mix-v1`, pass
 `--ocr-phone-latin-edges`, `--ocr-oblique-rivok` or
 `--ocr-issuer-staggered-lanes`. Each flag applies only to its capture route.
 
+`--ocr-resegment` (experimental, off by default; Python: `ocr_resegment=True`) reads again inside
+layout boxes that Tesseract drew and read no word in. It splits their unread ink into rows and
+side-by-side pieces, and adds a piece only when two single-line readings agree. Existing lines are
+not changed.
+
 Add `--ocr-footer-order` to a fast-mix scan or issuer OCR run to finish the
 body before a short, detached footer. The rule preserves each block's text
 and geometry. It leaves tables, form entries and connected bottom text in

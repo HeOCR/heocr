@@ -4,6 +4,12 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+### Added
+
+- **Experimental, off by default: `--ocr-resegment`.** Reads again inside layout boxes in which Tesseract read no word, and adds a piece as a line only when two readings agree.
+
 ## 0.3.0
 
 ### Changed

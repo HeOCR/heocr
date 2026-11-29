@@ -72,6 +72,8 @@ class OcrLine:
 class OcrResult:
     lines: list[OcrLine]
     line_model_sha256: str | None = None
+    # Layout line boxes in which no word was read; they never become lines (heocr.pdf.ocrresegment).
+    empty: list[list[float]] = field(default_factory=list)
 
     @property
     def words(self) -> int:
@@ -385,8 +387,17 @@ def parse_tsv(tsv: str) -> OcrResult:
         raise ValueError("missing TSV header")
     lines: dict[tuple[str, str, str, str], OcrLine] = {}
     order: list[tuple[str, str, str, str]] = []
+    layout: dict[tuple[str, str, str, str], list[float]] = {}
     for row in rows[1:]:
         cols = row.split("\t")
+        if len(cols) >= 10 and cols[0] == "4":
+            try:
+                left, top, width, height = (float(v) for v in cols[6:10])
+            except ValueError:
+                continue
+            if width > 0 and height > 0 and all(map(isfinite, (left, top, width, height))):
+                layout[(cols[1], cols[2], cols[3], cols[4])] = [left, top, left + width, top + height]
+            continue
         if len(cols) < 12 or cols[0] != "5":
             continue
         text = cols[11].strip()
@@ -412,4 +423,4 @@ def parse_tsv(tsv: str) -> OcrResult:
             line.bbox = [min(line.bbox[0], box[0]), min(line.bbox[1], box[1]), max(line.bbox[2], box[2]), max(line.bbox[3], box[3])]
             line.confidences.append(conf)
             line.words.append(OcrWord(text, list(box), conf))
-    return OcrResult([lines[k] for k in order])
+    return OcrResult([lines[k] for k in order], empty=[box for key, box in layout.items() if key not in lines])

@@ -99,6 +99,7 @@ def extract(
     ocr_oblique_rivok: bool = False,
     ocr_issuer_staggered_lanes: bool = False,
     ocr_footer_order: bool = False,
+    ocr_resegment: bool = False,
     document_roles: bool = False,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
@@ -184,6 +185,8 @@ def extract(
     ``profile="fast-mix-v2"`` enables three refinements to that recipe. Use
     ``ocr_phone_latin_edges``, ``ocr_oblique_rivok`` or
     ``ocr_issuer_staggered_lanes`` with fast-mix-v1 to exercise each refinement alone.
+    ``ocr_resegment=True`` (experimental, off by default) reads again inside layout boxes in which no
+    word was read: each unread row or side-by-side piece is added as a line only when two readings agree.
     ``ocr_footer_order=True`` moves an isolated footer after the body on fast-mix
     scanner and issuer OCR pages.
     ``photo_preprocess="gray-otsu"`` explicitly selects internal Otsu thresholding for the
@@ -500,6 +503,9 @@ def extract(
         if ocr_footer_order and ocr_capture_type in ("issuer-render", "scanner"):
             doc._ocr_settings["footer_order"] = True
             doc.options["ocr"]["footer_order"] = True
+    if ocr_resegment and doc._ocr_settings is not None:
+        doc._ocr_settings["resegment"] = True
+        doc.options["ocr"]["resegment"] = True
     if ocr_old_print_model is not None:
         from heocr.ocr.old_print import PHIST_V2_SHA256
 
