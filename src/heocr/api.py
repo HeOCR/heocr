@@ -99,6 +99,8 @@ def extract(
     ocr_oblique_rivok: bool = False,
     ocr_issuer_staggered_lanes: bool = False,
     ocr_footer_order: bool = False,
+    ocr_retry_empty: bool = False,
+    ocr_straighten_photos: bool = False,
     document_roles: bool = False,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
@@ -184,6 +186,10 @@ def extract(
     ``profile="fast-mix-v2"`` enables three refinements to that recipe. Use
     ``ocr_phone_latin_edges``, ``ocr_oblique_rivok`` or
     ``ocr_issuer_staggered_lanes`` with fast-mix-v1 to exercise each refinement alone.
+    ``ocr_retry_empty=True`` (experimental, off by default) reads a page again with Tesseract's local
+    (Sauvola) threshold when the page-wide reading returns no word, and keeps that reading only if it has one.
+    ``ocr_straighten_photos=True`` (experimental, off by default) looks on image inputs for a turn larger
+    than the 3 degrees heocr already straightens, up to 44 degrees, and straightens the image before reading.
     ``ocr_footer_order=True`` moves an isolated footer after the body on fast-mix
     scanner and issuer OCR pages.
     ``photo_preprocess="gray-otsu"`` explicitly selects internal Otsu thresholding for the
@@ -266,10 +272,13 @@ def extract(
     if fast_mix and (
         not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != DEFAULT_PSM or ocr_model != DEFAULT_MODEL
         or check_numbers != "suspect" or ocr_number_batch or ocr_line_batch or ocr_phone_geometry
+        or ocr_retry_empty or ocr_straighten_photos
         or any(value is not None for value in (crnn_model, handwriting, ocr_hybrid, ocr_old_print_model,
               ocr_line_v6, photo_preprocess, phone_model, phone_model_sha256, ocr_phone_max_edge))
     ):
         raise ValueError(f"{fast_mix_profile} fixes the Hebrew PSM 3 reader, layout, and reread settings")
+    if (ocr_retry_empty or ocr_straighten_photos) and not ocr:
+        raise ValueError("ocr_retry_empty and ocr_straighten_photos need OCR")
     if ocr_router not in (None, "v2", "specialist"):
         raise ValueError("ocr_router must be 'v2' or 'specialist'")
     specialist_config = None
@@ -500,6 +509,10 @@ def extract(
         if ocr_footer_order and ocr_capture_type in ("issuer-render", "scanner"):
             doc._ocr_settings["footer_order"] = True
             doc.options["ocr"]["footer_order"] = True
+    for name, enabled in (("retry_empty", ocr_retry_empty), ("straighten_photos", ocr_straighten_photos)):
+        if enabled and doc._ocr_settings is not None:
+            doc._ocr_settings[name] = True
+            doc.options["ocr"][name] = True
     if ocr_old_print_model is not None:
         from heocr.ocr.old_print import PHIST_V2_SHA256
 

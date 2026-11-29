@@ -32,11 +32,13 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     SHORT_INK_MIN_PX,
     SHORT_INK_SHARE,
     RENDER_DPI,
+    border_level,
     dense_ink_outside,
     has_ink,
     ink_outside,
     mask_layer_text,
     paper_level,
+    photo_skew_angle,
     short_for_ink,
     skew_angle,
     text_rows,
@@ -403,6 +405,7 @@ def _close_word(word: list[int], font: str, words: dict, other_words: dict) -> N
     other_words[font] = other_words.get(font, 0) + 1
 
 
+SAUVOLA_THRESHOLDING = 2  # Tesseract's thresholding_method for the retry of an empty page
 DESKEW_TEXT_MIN_DEG = 1.0  # a page with no ruled table is turned straight only from this skew (degrees)
 RULE_PAD_PT = 2.0  # around a ruling found in a scan
 # A kept OCR layer whose scan has this share of its ink (and SHORT_INK_MIN_PX), in dense areas,
@@ -2274,6 +2277,52 @@ def _unrotate_records(doc: Document, first_block: int, first_unread: int, index:
             entry.bbox = unrotate_box(entry.bbox, angle, center)
 
 
+def _turned_photo(image, scale: float, form_image, angle: float):
+    """The photo (and its colour copy) turned by ``angle`` onto a larger canvas, so nothing is cut off. The new
+    corners take the level around the photo's rim: a lighter or darker fill would add a second tone for the
+    threshold to split on. A turned raster over ``MAX_RENDER_PIXELS`` is scaled down, with ``scale``."""
+    from PIL import Image
+
+    source = image if image.mode in ("L", "RGB") else image.convert("RGB")
+    level = border_level(source.convert("L"))
+    fill = level if source.mode == "L" else (level, level, level)
+    turned = source.rotate(angle, resample=_BICUBIC, expand=True, fillcolor=fill)
+    colour = None if form_image is None else form_image.rotate(angle, resample=_BICUBIC, expand=True, fillcolor=(level,) * 3)
+    if turned.width * turned.height > MAX_RENDER_PIXELS:
+        factor = (MAX_RENDER_PIXELS / (turned.width * turned.height)) ** 0.5
+        size = (max(1, int(turned.width * factor)), max(1, int(turned.height * factor)))
+        scale *= size[0] / turned.width
+        turned = turned.resize(size, Image.Resampling.BOX)
+        if colour is not None:
+            colour = colour.resize(size, Image.Resampling.BOX)
+    return turned, scale, colour
+
+
+def _unturn_photo_records(doc: Document, first_block: int, first_unread: int, index: int, angle: float,
+                          turned_size, page_size) -> None:
+    """Boxes read on a straightened photo, back in the page's own coordinates: turned back about the centre of
+    the larger canvas, moved to the page's centre, and kept inside the page."""
+    center = (turned_size[0] / 2, turned_size[1] / 2)
+    _unrotate_records(doc, first_block, first_unread, index, angle, center)
+    dx, dy = page_size[0] / 2 - center[0], page_size[1] / 2 - center[1]
+
+    def placed(box):
+        x0, x1 = (min(max(v + dx, 0.0), page_size[0]) for v in (box[0], box[2]))
+        y0, y1 = (min(max(v + dy, 0.0), page_size[1]) for v in (box[1], box[3]))
+        return [x0, y0, x1, y1]
+
+    for block in doc.blocks[first_block:]:
+        if block.page != index:
+            continue
+        if block.bbox:
+            block.bbox = placed(block.bbox)
+        for line in block.lines or []:
+            line.bbox = placed(line.bbox)
+    for entry in doc.unread[first_unread:]:
+        if entry.page == index and entry.bbox:
+            entry.bbox = placed(entry.bbox)
+
+
 def _order_ocr_paragraphs(blocks: list[Block], first: int) -> bool:
     """Put consecutive, well-aligned paragraphs in the same visual column in vertical order.
 
@@ -2406,6 +2455,15 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     if scale * 72 < RENDER_DPI and rendered is None:
         flags = flags + ["render_dpi_reduced"]
     signals = {**signals, "render_dpi": round(scale * 72, 1)}
+    photo_turn = None
+    if (doc._ocr_settings or {}).get("straighten_photos") and page is None:
+        angle = photo_skew_angle(image)
+        if angle:
+            image, scale, form_image = _turned_photo(image, scale, form_image, angle)
+            photo_turn = angle
+            flags = flags + ["ocr_photo_straightened"]
+            signals["ocr_photo_turn_degrees"] = angle
+            signals["render_dpi"] = round(scale * 72, 1)
     # A skewed scan is turned straight first: ruling detection looks for straight runs, and at a
     # degree of skew a ruling leaves its pixel row before it is long enough to count (set C's heavily
     # skewed table scans had no table found at all). Every box this page records is turned back.
@@ -2526,6 +2584,17 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
             engine = engine_for(doc)
             if switched:
                 result = engine.recognize(page_image, dpi=dpi)
+        if ((doc._ocr_settings or {}).get("retry_empty") and engine.psm == 3 and not result.words
+                and not (grids or rectified) and not time_up(doc)):
+            # Tesseract's default threshold is one level for the whole page. On a photo it can fall between
+            # the sheet and what surrounds it, and the sheet turns black. Sauvola's threshold is local.
+            try:
+                again = engine.recognize(page_image, dpi=dpi, thresholding=SAUVOLA_THRESHOLDING)
+            except OcrUnavailable:
+                again = None
+            if again is not None and again.words:
+                result = again
+                flags = flags + ["ocr_empty_page_retried"]
     except OcrUnavailable as exc:
         doc.unread.append(Unread(scope="page", reason="ocr_failed", page=index, detail=str(exc)))
         flags = flags + ["ocr_failed"]
@@ -2764,6 +2833,9 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
         _unrotate_records(doc, first_block, first_unread, index, deskew, center)
+    if photo_turn is not None:
+        turned_size = (image.size[0] / scale, image.size[1] / scale)
+        _unturn_photo_records(doc, first_block, first_unread, index, photo_turn, turned_size, (width, height))
     if settings.get("footer_order"):
         from heocr.pdf.furniture import order_isolated_ocr_footer
 
@@ -2783,6 +2855,8 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         doc.blocks.extend(learned_blocks)
         if deskew:
             _unrotate_records(doc, first_learned, first_cell_unread, index, deskew, center)
+        if photo_turn is not None:
+            _unturn_photo_records(doc, first_learned, first_cell_unread, index, photo_turn, turned_size, (width, height))
         read += learned_chars
         flags = flags + ["ocr_tables"]
         if any("table_cells_ink_unread" in block.flags for block in learned_blocks):
@@ -2793,6 +2867,7 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         flags = flags + ["text_layer_ignored_broken_mapping"]
     found = read > 0 or (doc._crnn is None and bool(result.lines))  # text read in table cells counts (D3e)
     if not found:
+        flags = flags + ["ocr_found_no_text"]
         doc.unread.append(Unread(scope="page", reason="ocr_found_no_text", page=index, detail=f"class {page_class}"))
     if short and found:
         flags = flags + ["ocr_short_for_ink"]
