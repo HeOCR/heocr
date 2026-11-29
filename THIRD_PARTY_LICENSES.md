@@ -3,7 +3,7 @@
 heocr is Apache-2.0. **Its wheel is pure Python and bundles no third-party code or binary.** It depends on three packages, which bring their own compiled libraries. Decision 0020 keeps the default install free of copyleft. This file records how that was checked, so the claim is checked rather than assumed.
 
 - **Audited:** 2026-11-17, with heocr 0.0.1.
-- **Versions:** the versions pip resolved then, Pillow 13.0.0 and pypdfium2 5.15.2. heocr accepts `Pillow>=10` and `pypdfium2>=4.30`.
+- **Versions:** the versions pip resolved then, Pillow 13.0.0 and pypdfium2 5.15.2. heocr accepts `Pillow>=10` and `pypdfium2>=5.14`.
 - **Wheels inspected:** macOS arm64, manylinux x86_64 and Windows amd64.
 - **Licence texts:** taken from each wheel's own licence files (`*.dist-info/licenses/`).
 - **In CI:** `scripts/package_smoke.py` checks every runtime dependency's declared licence against an allow-list on every CI run.
