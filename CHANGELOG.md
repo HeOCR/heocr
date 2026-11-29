@@ -14,6 +14,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ### Fixed
 
+- **`pypdfium2>=5.14` is now required** (was `>=4.30`). With older versions `heocr` installed but did not work: before 5.0 PDF reading raised errors, and from 5.0 to 5.13 some bracket repairs gave different results.
 - **A PDF page box inherited from the page tree is read.** A page may leave out its `MediaBox` or `CropBox` and take it from a parent `/Pages` node. `heocr` read only the page's own entries and took 612 × 792 points (or, for an inherited CropBox, the whole MediaBox) instead. Text outside that box was dropped (reported as `text_outside_page`), and the page size and positions were wrong. The page's box is now the one pdfium renders. Also fixed: a CropBox wholly outside the MediaBox left pdfium a 0 × 0 page that cannot be rendered, so on a scanned page `extract()` raised `ValueError`, and a page with nothing on it was recorded as 0 × 0. Such a page is now read as its MediaBox. Both fixes are on by default; 0.3.0 has both bugs.
 - **A tessdata folder without `configs/tsv` is named as the cause.** Tesseract exits with code 0 and writes no TSV from such a folder. With a stock Tesseract model, pages came out as failed OCR calls saying only "no TSV output". The `unread` detail now says that the folder has no `configs/tsv`; HeOCR models already said so. This is on by default.
 - **Checksum pins accept the record's `sha256:` prefix** (`phone_model_sha256`, `crnn_sha256`, the handwriting pins and specialist routing configs).
