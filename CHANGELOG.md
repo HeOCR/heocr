@@ -8,7 +8,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ### Record
 
-- **Opt-in number omission flags and boxes.** `--ocr-flag-numbers` (`ocr_flag_numbers=True`) asks the number reader about scanned cells and ink outside OCR words. The record locates possible omissions and keeps both readings. It also locates numbers already in OCR text when source word boxes match the emitted token. Exports keep the original text.
+- **Opt-in number omission flags and boxes.** `--ocr-flag-numbers` (`ocr_flag_numbers=True`) asks the number reader about scanned cells and ink outside OCR words. Possible body omissions use `unread` entries with `scope: "part_line"` and the suspected word's box. The schema also accepts `line` for a whole line. The record keeps both readings and locates emitted numbers when their source word boxes match. Exports keep the original text.
+- **OCR grid cells have a page-frame `bbox`.** Cell boxes follow the table back through deskew, rotation and perspective correction. Empty grid cells also have boxes.
 
 ### Fixed
 

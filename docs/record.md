@@ -87,12 +87,11 @@ its first row, with its `rowspan`; each later row it covers holds an empty place
 the same columns.
 
 **`bbox`** (optional) is the cell's own box, `[x0, y0, x1, y1]`:
-- **Which cells have one:** cells read from a ruled grid (lines the page draws) in a PDF's text layer, empty
-  cells included. This is on by default.
-- **No `bbox` means the position is not known**, never that the cell is empty. There is none on `merged_above`
-  placeholders (the box is on the cell above), on rows read without rulings below a ruled table
-  (`table_rows_unruled`; the ruled rows of that table keep theirs), on unruled tables, on learned table proposals
-  (`tableformer_proposed`), or on tables from OCR, Office files or web pages.
+- **Which cells have one:** ruled PDF text-layer cells and OCR cells read from a raster grid, empty cells
+  included. Raster grid positions are mapped back through any deskew, photo turn or perspective correction.
+- **Absent boxes:** `merged_above` placeholders inherit the grid location of the cell above. Tables from Office
+  files, web pages, and text-layer learned proposals omit boxes. Rows read without rulings below a ruled
+  table (`table_rows_unruled`) and OCR tables assembled without a grid also omit boxes.
 - **Coordinates** are those of the block's `bbox` and the page's `width` and `height`: points from the top-left
   corner of the page as `heocr` reads it. That is the visible box (the CropBox) as displayed, with `/Rotate`
   applied; a page flagged `text_sideways_on_screen` is read without the rotation. Values are not clipped to the page.
@@ -178,7 +177,8 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
 ## `unread`: what was not read, and why
 
 Each entry has:
-- a `scope`: `document`, `page` or `block`;
+- a `scope`: `document`, `page`, `block`, `line` or `part_line`. The last two describe a line or a smaller
+  region of one line, respectively;
 - a `reason`;
 - where possible a `page` and a `bbox`;
 - a human `detail`;
@@ -196,7 +196,7 @@ Reasons are an open list. Those in use:
 | `ocr_call_failed` | Tesseract calls that failed or timed out (a second reading, a check, a cell), counted for the document: what they would have read is missing |
 | `image_region_not_read`, `image_region_too_small`, `image_region_no_text_found`, `image_region_ocr_low_confidence` | Image regions on text-layer pages |
 | `image_not_read`, `image_too_small`, `image_too_large`, `image_blank`, `image_no_text_found`, `image_ocr_low_confidence`, `image_format_not_supported` | Embedded images and image files |
-| `number_possibly_missed` | Experimental `ocr_flag_numbers`: ink outside every word read on an OCR page, where a second reading finds a number. The `bbox` is the second reader’s word box. Separate number words get separate flags. The second reading can be wrong; the page's text is unchanged. Markdown leaves these entries out; the command line prints them with the others |
+| `number_possibly_missed` | Experimental `ocr_flag_numbers`: a second read of ink outside recognized words finds a possible missed number. Each word gets a `part_line` entry with its own `page` and `bbox` in the record's page frame. The primary text stays intact. The command line reports these entries on stderr and Markdown omits them. |
 | `table_row_ink_unread` | A table row with ink in its cells that OCR read none of |
 | `table_cell_unconfirmed` | A scanned table cell whose two readings disagree, neither confident; both readings are in the cell |
 | `table_cell_garbled` | A scanned table cell OCR read as letters and marks no cell holds (a final letter inside a word, ₪ against a letter, digits fused with letters) |

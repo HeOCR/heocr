@@ -21,7 +21,11 @@ The test suite checks every record it produces against both (`tests/__init__.py`
 
 ## Changing v1
 
-A consumer that reads v1 must never break on a later v1 record. So, within v1:
+V1 keeps its existing fields and values stable. The opt-in number omission feature extends the
+unread scope with `line` and `part_line`. It emits `part_line` for its word boxes. A reader that
+validates these opt-in records against a pre-extension schema needs the updated schema.
+
+For other changes within v1:
 
 - **Allowed (additive):**
   - a new optional field in any object;
@@ -41,4 +45,4 @@ A consumer that reads v1 must never break on a later v1 record. So, within v1:
   - CHANGELOG.md says what changed and how to read v2 coming from v1;
   - for at least one minor release, heocr can still produce v1 on request, and the v1 schema and this document stay, marked deprecated with the release that will drop them.
 
-The schema's objects are open (no `additionalProperties: false`) so that an older v1 schema keeps accepting a newer v1 record.
+The schema's objects are open (no `additionalProperties: false`) so older v1 validators accept additional fields.

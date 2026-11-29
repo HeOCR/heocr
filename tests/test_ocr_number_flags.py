@@ -156,7 +156,8 @@ class RecordTest(unittest.TestCase):
     def test_ink_outside_the_words_read_gets_a_located_flag_with_both_readings(self):
         doc = self.extract(self.page_engine(), self.number_engine(), ocr_flag_numbers=True)
         (entry,) = self.flags_of(doc)
-        self.assertEqual(entry["scope"], "block")
+        self.assertEqual(entry["scope"], "part_line")
+        self.assertEqual(entry["page"], 0)
         page = doc.pages[0]
         expected = [v * page.width / WIDTH for v in DROPPED]
         x0, y0, x1, y1 = entry["bbox"]
@@ -208,7 +209,7 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(boxes, [{"text": "₪450−", "start": 0, "end": 5, "bbox": [25, 23, 65, 43]}])
         self.assertIsNone(_cell_number_boxes("₪451−", observed, (origin, steps), (10, 20, 210, 120), 2, (5, 3)))
 
-    def test_photo_unturn_restores_word_boxes_in_lines_and_cells(self):
+    def test_photo_unturn_restores_grid_and_word_boxes(self):
         box = [40, 20, 60, 30]
 
         def number_boxes():
@@ -216,11 +217,12 @@ class RecordTest(unittest.TestCase):
 
         doc = Document(sha256="f" * 64, size=0, format="image", format_evidence=[])
         line = Line("15", box.copy(), number_boxes=number_boxes())
-        cell = Cell("15", number_boxes=number_boxes())
+        cell = Cell("15", bbox=[38, 18, 62, 32], number_boxes=number_boxes())
         doc.blocks.extend([Block("text", page=0, lines=[line]), Block("table", page=0, cells=[[cell]])])
         _unturn_photo_records(doc, 0, 0, 0, 90, (100, 80), (80, 100))
         self.assertEqual(line.to_dict()["number_boxes"][0]["bbox"], [50, 40, 60, 60])
         self.assertEqual(cell.to_dict()["number_boxes"], line.to_dict()["number_boxes"])
+        self.assertEqual(cell.to_dict()["bbox"], [48, 38, 62, 62])
 
     def test_a_joined_number_uses_only_its_source_word_boxes(self):
         observed = result(("1,", (10, 10, 20, 30), 99.0), ("250", (20, 10, 50, 30), 99.0))
@@ -295,6 +297,11 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(len(flagged), 6)
         self.assertEqual({c.text for c in flagged}, {"ימים"})
         self.assertEqual([(r["model"], r["text"]) for r in flagged[0].readings], [("heb", "ימים"), ("eng", "14")])
+        page_scale = doc.pages[0].width / WIDTH
+        record_table = next(b for b in doc.to_dict()["blocks"] if b["kind"] == "table")
+        self.assertEqual(record_table["page"], 0)
+        for actual, expected in zip(record_table["cells"][0][0]["bbox"], (700, 100, 900, 200)):
+            self.assertAlmostEqual(actual, expected * page_scale, delta=1)
         self.assertEqual(doc.text, plain.text)
         self.assertEqual(doc.markdown, plain.markdown)
         self.assertEqual(doc.tables_csv(), plain.tables_csv())

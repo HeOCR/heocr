@@ -2278,8 +2278,16 @@ def _move_number_boxes(record: Line | Cell, move) -> None:
                                if item["bbox"][0] < item["bbox"][2] and item["bbox"][1] < item["bbox"][3]]
 
 
+def _move_table_cells(block: Block, move) -> None:
+    for row in block.cells or []:
+        for cell in row:
+            if cell.bbox is not None:
+                cell.bbox = move(cell.bbox)
+            _move_number_boxes(cell, move)
+
+
 def _unrotate_records(doc: Document, first_block: int, first_unread: int, index: int, angle: float, center) -> None:
-    """Boxes a deskewed page recorded (its blocks, their lines, its unread entries), turned back
+    """Boxes a deskewed page recorded (its blocks, lines, cells and unread entries), turned back
     into the page's own coordinates."""
     for block in doc.blocks[first_block:]:
         if block.page != index:
@@ -2289,9 +2297,7 @@ def _unrotate_records(doc: Document, first_block: int, first_unread: int, index:
         for line in block.lines or []:
             line.bbox = unrotate_box(line.bbox, angle, center)
             _move_number_boxes(line, lambda box: unrotate_box(box, angle, center))
-        for row in block.cells or []:
-            for cell in row:
-                _move_number_boxes(cell, lambda box: unrotate_box(box, angle, center))
+        _move_table_cells(block, lambda box: unrotate_box(box, angle, center))
     for entry in doc.unread[first_unread:]:
         if entry.page == index and entry.bbox:
             entry.bbox = unrotate_box(entry.bbox, angle, center)
@@ -2360,9 +2366,7 @@ def _unturn_photo_records(doc: Document, first_block: int, first_unread: int, in
         for line in block.lines or []:
             line.bbox = placed(line.bbox)
             _move_number_boxes(line, placed)
-        for row in block.cells or []:
-            for cell in row:
-                _move_number_boxes(cell, placed)
+        _move_table_cells(block, placed)
     for entry in doc.unread[first_unread:]:
         if entry.page == index and entry.bbox:
             entry.bbox = placed(entry.bbox)
@@ -3029,9 +3033,7 @@ def _validated_rectified_tables(doc: Document, index: int, engine, rectified, sc
         return None
     for block in blocks:
         block.bbox = rectified.source_box(block.bbox, scale)
-        for row in block.cells or []:
-            for cell in row:
-                _move_number_boxes(cell, lambda box: rectified.source_box(box, scale))
+        _move_table_cells(block, lambda box: rectified.source_box(box, scale))
     for entry in unread:
         if entry.bbox is not None:
             entry.bbox = rectified.source_box(entry.bbox, scale)
@@ -3097,11 +3099,13 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 if cell["placeholder"]:
                     out_row.append(Cell("", colspan=cell["colspan"], flags=["merged_above"]))
                     continue
+                x0, y0, x1, y1 = cell["box"]
+                cell_bbox = [x0 + ox, y0 + oy, x1 + ox, y1 + oy]
                 crop = cell_crop(image, cell["box"], scale)
                 faint = False
                 if not cell_has_ink(crop):
                     if not cell_has_faint_ink(crop):
-                        out_row.append(Cell("", colspan=cell["colspan"], rowspan=cell["rowspan"]))
+                        out_row.append(Cell("", colspan=cell["colspan"], rowspan=cell["rowspan"], bbox=cell_bbox))
                         continue
                     # Ink too light for the ink test: read with its contrast stretched, and flagged so.
                     crop, faint = faint_cell_image(crop), True
@@ -3188,17 +3192,15 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                         # is a guess, and the record says so (fixed rule, not tuned to a measure).
                         cell_flags.append("table_cell_unconfirmed")
                         readings = readings or [first, second]
-                        x0, y0, x1, y1 = cell["box"]
                         doc.unread.append(Unread(scope="block", reason="table_cell_unconfirmed", page=index,
-                                                 bbox=[x0 + ox, y0 + oy, x1 + ox, y1 + oy],
+                                                 bbox=cell_bbox.copy(),
                                                  detail=f"row {len(rows)}, column {len(out_row)}: two readings differ and neither is confident"))
                 if text.strip() and _GARBLED_CELL.search(text) and not any(f.startswith("number_read_") for f in cell_flags):
                     # Letters and marks no table cell holds (letters and commas for an amount, ₪ fused with
                     # letters): a misreading, flagged on the cell itself, whatever the other cells' readings.
                     cell_flags.append("table_cell_garbled")
-                    x0, y0, x1, y1 = cell["box"]
                     doc.unread.append(Unread(scope="block", reason="table_cell_garbled", page=index,
-                                             bbox=[x0 + ox, y0 + oy, x1 + ox, y1 + oy],
+                                             bbox=cell_bbox.copy(),
                                              detail=f"row {len(rows)}, column {len(out_row)}: OCR read letters and marks no cell holds"))
                 if form_probe and text_scale is None and result is not None and readings is None:
                     augmented = preserve_form_cell_lines(engine, image, cell["box"], scale, result,
@@ -3221,7 +3223,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     window = cell_window(image.size, cell["box"], scale)
                     boxes = _cell_number_boxes(text, result, geometry, window, scale, offset)
                 out_row.append(Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=cell_flags,
-                                    readings=readings, number_boxes=boxes))
+                                    readings=readings, bbox=cell_bbox, number_boxes=boxes))
             unread_cells += empty
             if inked and empty == inked:
                 boxes = [c["box"] for c in row if c["box"] is not None]
@@ -3462,7 +3464,7 @@ def _flag_numbers_outside(doc: Document, index: int, numbers, engine, gray, cove
             loc = numberflags.project_word_box(word.bbox, origin, gray.size, scale)
             if loc is not None:
                 doc.unread.append(Unread(
-                    scope="block", reason=numberflags.FLAG, page=index, bbox=loc,
+                    scope="part_line", reason=numberflags.FLAG, page=index, bbox=loc,
                     detail="a second reading of ink outside every word read finds a number",
                     readings=[{"model": engine.lang, "text": "", "confidence": None}, numberflags.reading(numbers.lang, [word])],
                 ))
@@ -3505,6 +3507,7 @@ def _repeat_region(doc: Document, index: int, box, record: dict, digest: str) ->
         for line in block.lines or []:
             line.bbox = moved(line.bbox)
             _move_number_boxes(line, moved)
+        _move_table_cells(block, moved)
         block.flags = [f for f in block.flags if f != "repeated_image_text"] + ["repeated_image_text"]
         block.checks = {**(block.checks or {}), "repeated_image": {"first_page": record["page"], "image": digest}}
         chars += sum(1 for ch in block.text if not ch.isspace())

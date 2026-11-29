@@ -58,7 +58,7 @@ class SchemaTest(unittest.TestCase):
             "block source": lambda p: p["blocks"][0].update(source="magic"),
             "table without cells": lambda p: p["blocks"][0].update(kind="table"),
             "ocr without unverified": lambda p: p["blocks"][0].update(source="ocr", ocr={"status": "verified"}),
-            "unread scope": lambda p: p["unread"].append({"scope": "line", "reason": "x"}),
+            "unread scope": lambda p: p["unread"].append({"scope": "character", "reason": "x"}),
             "bad box": lambda p: p["blocks"][0].update(bbox=[1, 2, 3]),
         }
         for name, change in cases.items():
