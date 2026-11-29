@@ -101,6 +101,7 @@ def extract(
     ocr_footer_order: bool = False,
     ocr_retry_empty: bool = False,
     ocr_straighten_photos: bool = False,
+    ocr_flag_numbers: bool = False,
     document_roles: bool = False,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
@@ -190,6 +191,9 @@ def extract(
     (Sauvola) threshold when the page-wide reading returns no word, and keeps that reading only if it has one.
     ``ocr_straighten_photos=True`` (experimental, off by default) looks on image inputs for a turn larger
     than the 3 degrees heocr already straightens, up to 44 degrees, and straightens the image before reading.
+    ``ocr_flag_numbers=True`` (experimental, off by default) asks the number model about scanned table cells and
+    about ink outside every word read, and flags ``number_possibly_missed`` where it reads a number the text does
+    not have. It only adds flags and readings: no text changes. It costs one more Tesseract call per cell or region.
     ``ocr_footer_order=True`` moves an isolated footer after the body on fast-mix
     scanner and issuer OCR pages.
     ``photo_preprocess="gray-otsu"`` explicitly selects internal Otsu thresholding for the
@@ -279,6 +283,8 @@ def extract(
         raise ValueError(f"{fast_mix_profile} fixes the Hebrew PSM 3 reader, layout, and reread settings")
     if (ocr_retry_empty or ocr_straighten_photos) and not ocr:
         raise ValueError("ocr_retry_empty and ocr_straighten_photos need OCR")
+    if ocr_flag_numbers and not ocr:
+        raise ValueError("ocr_flag_numbers needs OCR")
     if ocr_router not in (None, "v2", "specialist"):
         raise ValueError("ocr_router must be 'v2' or 'specialist'")
     specialist_config = None
@@ -509,7 +515,8 @@ def extract(
         if ocr_footer_order and ocr_capture_type in ("issuer-render", "scanner"):
             doc._ocr_settings["footer_order"] = True
             doc.options["ocr"]["footer_order"] = True
-    for name, enabled in (("retry_empty", ocr_retry_empty), ("straighten_photos", ocr_straighten_photos)):
+    for name, enabled in (("retry_empty", ocr_retry_empty), ("straighten_photos", ocr_straighten_photos),
+                          ("flag_numbers", ocr_flag_numbers)):
         if enabled and doc._ocr_settings is not None:
             doc._ocr_settings[name] = True
             doc.options["ocr"][name] = True

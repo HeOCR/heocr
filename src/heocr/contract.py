@@ -226,6 +226,7 @@ class Unread:
     page: int | None = None
     detail: str | None = None
     bbox: list[float] | None = None  # the unread region, in the page's coordinates
+    readings: list[dict[str, Any]] | None = None  # number_possibly_missed: each model's reading of the region
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"scope": self.scope, "reason": self.reason}
@@ -235,6 +236,8 @@ class Unread:
             out["bbox"] = _round_box(self.bbox)
         if self.detail is not None:
             out["detail"] = self.detail
+        if self.readings:
+            out["readings"] = [dict(r) for r in self.readings]
         return out
 
 
@@ -545,6 +548,11 @@ def validate(payload: Any) -> list[str]:
             errors.append(f"unread[{i}] must have a scope in {UNREAD_SCOPES} and a reason")
         elif "bbox" in item and not _is_box(item["bbox"]):
             errors.append(f"unread[{i}].bbox must be [x0, y0, x1, y1]")
+        if isinstance(item, dict) and "readings" in item and not (
+            isinstance(item["readings"], list)
+            and all(isinstance(r, dict) and isinstance(r.get("model"), str) and isinstance(r.get("text"), str) for r in item["readings"])
+        ):
+            errors.append(f"unread[{i}].readings must be objects with a model and a text")
     if not _strings(payload.get("flags")):
         errors.append("flags must be a list of strings")
     for i, entry in enumerate(payload.get("font_maps", [])):
@@ -553,6 +561,12 @@ def validate(payload: Any) -> list[str]:
 
     # Provenance must be path-free. Block text and cells are content, not provenance.
     provenance = {key: value for key, value in payload.items() if key != "blocks"}
+    if isinstance(provenance.get("unread"), list):  # a reading is the page's content, like block text
+        provenance["unread"] = [
+            {**item, "readings": [{k: v for k, v in r.items() if k != "text"} if isinstance(r, dict) else r for r in item["readings"]]}
+            if isinstance(item, dict) and isinstance(item.get("readings"), list) else item
+            for item in provenance["unread"]
+        ]
     provenance["blocks"] = [
         {key: _without_readings(value) if key == "checks" else value for key, value in block.items() if key not in ("text", "cells", "lines", "label")}
         for block in blocks

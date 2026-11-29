@@ -150,6 +150,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
 - **Numbers:**
   - `number_read_by_number_model`, `numbers_from_second_reading`;
   - `number_disagreement`, `numbers_unconfirmed`, `numbers_not_checked`, `numbers_read_with_main_model`;
+  - `number_possibly_missed` (experimental `ocr_flag_numbers`: on a scanned table cell where a second reading finds more numbers than the text holds; the cell's `readings` keep both, and its text is unchanged), `number_flags_capped` (a page had more regions of unread ink than are asked about), `number_flags_unavailable` (the document: there is no second model to read with, so no such flags);
   - `digit_groups_suspect`, `digit_groups_confirmed`.
 - **Repairs:**
   - `brackets_mirrored`, `brackets_kept_valid_as_read`, `rtl_brackets_unverified`;
@@ -169,7 +170,8 @@ Each entry has:
 - a `scope`: `document`, `page` or `block`;
 - a `reason`;
 - where possible a `page` and a `bbox`;
-- a human `detail`.
+- a human `detail`;
+- for `number_possibly_missed`, `readings`: each model's reading of the region (`model`, `text`, `confidence`).
 
 Reasons are an open list. Those in use:
 
@@ -183,6 +185,7 @@ Reasons are an open list. Those in use:
 | `ocr_call_failed` | Tesseract calls that failed or timed out (a second reading, a check, a cell), counted for the document: what they would have read is missing |
 | `image_region_not_read`, `image_region_too_small`, `image_region_no_text_found`, `image_region_ocr_low_confidence` | Image regions on text-layer pages |
 | `image_not_read`, `image_too_small`, `image_too_large`, `image_blank`, `image_no_text_found`, `image_ocr_low_confidence`, `image_format_not_supported` | Embedded images and image files |
+| `number_possibly_missed` | Experimental `ocr_flag_numbers`: ink outside every word read on an OCR page, where a second reading finds a number. The `bbox` is the region. It is a flag, not proof that a number is missing; the page's text is unchanged. Markdown leaves these entries out; the command line prints them with the others |
 | `table_row_ink_unread` | A table row with ink in its cells that OCR read none of |
 | `table_cell_unconfirmed` | A scanned table cell whose two readings disagree, neither confident; both readings are in the cell |
 | `table_cell_garbled` | A scanned table cell OCR read as letters and marks no cell holds (a final letter inside a word, ₪ against a letter, digits fused with letters) |
