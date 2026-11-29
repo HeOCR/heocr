@@ -7,6 +7,9 @@ open synthetic data and the development split, and not measured on a held-out se
 
 from __future__ import annotations
 
+import math
+from array import array
+
 RENDER_DPI = 300
 # Rendering is capped at this many pixels (heocr-engine uses 40 M); the dpi drops to fit.
 MAX_RENDER_PIXELS = 40_000_000
@@ -150,6 +153,70 @@ def skew_angle(image) -> float:
         # pictures came out at exactly 3 degrees, and turning them lost most of their words.
         return 0.0
     return 0.0 if abs(best) < SKEW_MIN_DEG else round(best, 2)
+
+
+PHOTO_SKEW_MAX_DEG = 44.0  # a photo's turn is searched this far either way; nearer 45 a quarter turn looks the same
+PHOTO_SKEW_WIDTH_PX = 800  # the turn is measured on a copy this wide
+PHOTO_INK_RADIUS_PX = 6  # on that copy: ink is darker than the mean of this neighbourhood ...
+PHOTO_INK_DELTA = 18  # ... by this many grey levels, whatever the paper's or the surroundings' own level
+PHOTO_SKEW_PEAK = 1.6  # the best angle's score must stand this far above the median score of the search
+
+
+def photo_skew_angle(image) -> float:
+    """The angle (degrees, counter-clockwise, as ``Image.rotate`` takes it) that makes the text rows
+    of a photographed page horizontal, searched far beyond ``SKEW_MAX_DEG``. It returns 0.0 when no
+    angle stands out, or when the turn is within ``SKEW_MAX_DEG`` (``skew_angle`` covers that).
+
+    Ink is found against each pixel's own neighbourhood, so a dim sheet or a bright table doesn't
+    hide it. The score of an angle is how sharply the row profile changes from row to row: it peaks
+    when the rows of text line up. It can't tell a page turned by a quarter or half turn.
+    """
+    from PIL import Image, ImageChops, ImageFilter
+
+    gray = image.convert("L")
+    w, h = gray.size
+    if w < 50 or h < 50:
+        return 0.0
+    small = gray.resize((PHOTO_SKEW_WIDTH_PX, max(1, round(h * PHOTO_SKEW_WIDTH_PX / w))), Image.BILINEAR)
+    darker = ImageChops.subtract(small.filter(ImageFilter.BoxBlur(PHOTO_INK_RADIUS_PX)), small)
+    ink = darker.point(lambda v: 255 if v >= PHOTO_INK_DELTA else 0)
+    if not ink.getbbox():
+        return 0.0
+    side = math.ceil(math.hypot(*ink.size))  # a square that holds the copy at any angle, so nothing is cut off
+    canvas = Image.new("L", (side, side), 0)
+    canvas.paste(ink, ((side - ink.width) // 2, (side - ink.height) // 2))
+
+    def score(angle: float) -> float:
+        turned = canvas.rotate(angle, resample=Image.BILINEAR, fillcolor=0)
+        rows = array("f", turned.convert("F").resize((1, side), Image.BOX).tobytes())  # mean ink of each row
+        return sum((b - a) ** 2 for a, b in zip(rows, rows[1:]))
+
+    reach = int(PHOTO_SKEW_MAX_DEG)
+    coarse = {float(a): score(a) for a in range(-reach, reach + 1)}
+    nearest = max(coarse, key=lambda a: (coarse[a], -abs(a)))
+    fine = {a: score(a) for a in (nearest + k * 0.2 for k in range(-5, 6)) if abs(a) <= PHOTO_SKEW_MAX_DEG}
+    best = max(fine, key=lambda a: (fine[a], -abs(a)))
+    if abs(best) <= SKEW_MAX_DEG or abs(best) >= PHOTO_SKEW_MAX_DEG:
+        return 0.0
+    if fine[best] < PHOTO_SKEW_PEAK * sorted(coarse.values())[len(coarse) // 2]:
+        return 0.0
+    return round(best, 2)
+
+
+def border_level(image) -> int:
+    """The median grey level of a grey image's outer rim: what surrounds the page in a photo."""
+    from PIL import Image
+
+    w, h = image.size
+    rim = max(1, min(w, h) // 100)
+    strips = [image.crop(box) for box in ((0, 0, w, rim), (0, h - rim, w, h), (0, 0, rim, h), (w - rim, 0, w, h))]
+    histogram = [sum(values) for values in zip(*(strip.histogram() for strip in strips))]
+    seen, half = 0, sum(histogram) / 2
+    for level, count in enumerate(histogram):
+        seen += count
+        if seen >= half:
+            return level
+    return 255
 
 
 def unrotate_box(box, angle: float, center: tuple[float, float]) -> list[float]:

@@ -268,10 +268,11 @@ class Tesseract:
                 out[f"tesseract:{self.released.name}.hf_revision"] = self.released.hf_revision
         return out
 
-    def recognize(self, image, dpi: int = RENDER_DPI, psm: int | None = None) -> OcrResult:
+    def recognize(self, image, dpi: int = RENDER_DPI, psm: int | None = None, thresholding: int | None = None) -> OcrResult:
         """Recognize a PIL image rendered at ``dpi``; lines in Tesseract's reading order, with word confidences.
 
         ``psm`` overrides the engine's page segmentation mode for this call (8 for a single word).
+        ``thresholding`` sets Tesseract's ``thresholding_method`` for this call (2: Sauvola).
         """
         try:
             with tempfile.TemporaryDirectory(prefix="heocr-ocr-") as temp:
@@ -280,7 +281,8 @@ class Tesseract:
                     image = image.convert("L")
                 image.save(source, dpi=(dpi, dpi), compress_level=_TEMP_PNG_COMPRESSION)
                 base = Path(temp) / "result"
-                done = self._recognize_call(source, base, dpi, psm)
+                done = self._recognize_call(source, base, dpi, psm,
+                                            **({} if thresholding is None else {"thresholding": thresholding}))
                 if done.returncode < 0:
                     raise OcrUnavailable(f"tesseract terminated by signal {-done.returncode}")
                 if done.returncode:
@@ -301,7 +303,10 @@ class Tesseract:
             self.failures += 1
             raise _io_failure("tesseract image or output I/O failed", exc) from exc
 
-    def _recognize_call(self, source: Path, base: Path, dpi: int, psm: int | None) -> subprocess.CompletedProcess:
+    def _recognize_call(self, source: Path, base: Path, dpi: int, psm: int | None,
+                        thresholding: int | None = None) -> subprocess.CompletedProcess:
+        if thresholding is None and self.photo_gray_otsu:
+            thresholding = 0
         return _run(
             [
                 *self.cmd,
@@ -311,7 +316,7 @@ class Tesseract:
                 str(self.tessdata),
                 "-l",
                 self.lang,
-                *(["-c", "thresholding_method=0"] if self.photo_gray_otsu else []),
+                *([] if thresholding is None else ["-c", f"thresholding_method={thresholding}"]),
                 "--psm",
                 str(self.psm if psm is None else psm),
                 "--dpi",

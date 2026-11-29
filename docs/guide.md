@@ -954,7 +954,10 @@ replacements are flagged `latin_from_second_reading` on the affected block.
 
 ## When something goes wrong
 
-- **A page you expected text from is empty:** look at `unread` and at the page's `class` and `route`. `ocr_route_unavailable` means Tesseract or its `heb` model was not found.
+- **A page you expected text from is empty:** look at `unread` and at the page's `class` and `route`. `ocr_route_unavailable` means Tesseract or its `heb` model was not found. A page that OCR read and got no text from has the page flag `ocr_found_no_text`. Check that flag: the command still exits with 0.
+- **A photo comes out empty or garbled:** two experimental options may help. Both are off by default, and neither is measured on a held-out set yet, so compare the result with the page.
+  - `--ocr-retry-empty` (`ocr_retry_empty=True`) reads a page again when the first reading has no word. The second reading uses Tesseract's local (Sauvola) threshold instead of one level for the whole page, and is kept only if it has a word. It applies to page segmentation mode 3 (the default) and not to pages read through a table grid. On a page with no real text it may return noise.
+  - `--ocr-straighten-photos` (`ocr_straighten_photos=True`) applies to image inputs, not PDFs. It looks for a turn of more than 3 degrees (heocr already straightens smaller ones) and less than 44, and turns the image before reading it. It does not handle pages turned by a quarter or half turn. A strongly textured background may mislead it.
 - **An office file is not read:** `converter_unavailable` means LibreOffice was not found. `conversion_timeout` means it ran out of time.
 - **Brackets, numbers or labels look wrong:** look at the block's `repairs`, `flags` and `checks`, and try `repairs=False` to see the text exactly as extracted.
 

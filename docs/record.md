@@ -83,6 +83,9 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `possible_spread`, `spread_split`.
 - **OCR:**
   - `ocr_unverified`, `ocr_short_for_ink`, `ocr_empty_with_ink`, `render_dpi_reduced`, `deskewed`;
+  - `ocr_found_no_text` (a page that OCR read and got no text from; `unread` has an entry with the same name);
+  - `ocr_empty_page_retried` (experimental `ocr_retry_empty`: the first reading had no word, and the text comes from a second one with Tesseract's local threshold);
+  - `ocr_photo_straightened` (experimental `ocr_straighten_photos`: the image was turned before OCR, by `signals.ocr_photo_turn_degrees`, counter-clockwise; boxes are given back in the page's own coordinates, as upright rectangles around the turned ones, kept inside the page);
   - `ocr_pixel_lines_recovered` (isolated OCR confirmed new lines from unread pixel bands on a scan; the coverage key of the same name counts them);
   - `ocr_call_failed` (a page, and the document, where a Tesseract call failed or timed out; the page's `signals.ocr_calls_failed` counts them);
   - `latin_from_second_reading` (an aligned Latin run from the English page pass was confirmed by a stock Hebrew/English line read; `ocr.latin_runs_reread` counts the replacements);
