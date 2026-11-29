@@ -58,7 +58,7 @@
   },
   "$defs": {
     "box": {
-      "description": "[x0, y0, x1, y1] in points, top-left origin, in the page's frame as displayed.",
+      "description": "[x0, y0, x1, y1] in points from the top left of the record page. PDF boxes use the displayed frame unless the page has the text_sideways_on_screen flag, which indicates the unrotated frame.",
       "type": "array",
       "items": {"type": "number"},
       "minItems": 4,
