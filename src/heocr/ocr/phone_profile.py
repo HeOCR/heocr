@@ -1,9 +1,8 @@
 """Local line-model pin for the opt-in phone specialist profile."""
 
 from pathlib import Path
-import re
 
-from heocr.models import MODELS, sha256_of
+from heocr.models import MODELS, pin_sha256, sha256_of
 from heocr.ocr.tesseract import OcrUnavailable, Tesseract
 
 PHONE_SPECIALIST = "phone-specialist"
@@ -21,9 +20,10 @@ def model_pin(profile, model, sha256):
     if profile is None or model is None or sha256 is None:
         raise ValueError("phone_model and phone_model_sha256 must be supplied together with a phone-specialist profile")
     path = Path(model)
-    if path.suffix != ".traineddata" or not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
+    digest = pin_sha256(sha256)
+    if path.suffix != ".traineddata" or digest is None:
         raise ValueError("phone_model needs a local .traineddata file and a 64-digit SHA-256")
-    return path, sha256.lower()
+    return path, digest
 
 
 def check_model(pin):

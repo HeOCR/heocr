@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import sys
 import tempfile
 import urllib.request
@@ -140,6 +141,15 @@ def sha256_of(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def pin_sha256(value: object) -> str | None:
+    """A caller's SHA-256 pin as 64 lowercase hex digits, written with or without the ``sha256:`` prefix that
+    records put before a model's hash. None when ``value`` is neither."""
+    if not isinstance(value, str):
+        return None
+    digits = value.removeprefix("sha256:")
+    return digits.lower() if re.fullmatch(r"[0-9a-fA-F]{64}", digits) else None
 
 
 def bundled_dir() -> Path:

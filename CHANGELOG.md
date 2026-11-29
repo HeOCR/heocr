@@ -6,6 +6,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+### Fixed
+
+- **A tessdata folder without `configs/tsv` is named as the cause.** Tesseract exits with code 0 and writes no TSV from such a folder. With a stock Tesseract model, pages came out as failed OCR calls saying only "no TSV output". The `unread` detail now says that the folder has no `configs/tsv`; HeOCR models already said so. This is on by default.
+- **Checksum pins accept the record's `sha256:` prefix** (`phone_model_sha256`, `crnn_sha256`, the handwriting pins and specialist routing configs).
+
 ### Added
 
 - **A page flag for an empty reading.** A page that OCR reads and gets no text from now has the page flag `ocr_found_no_text`, beside the `unread` entry of the same name. This is on by default.

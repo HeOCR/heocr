@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import re
 from pathlib import Path
+
+from heocr.models import pin_sha256
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32
@@ -45,11 +46,12 @@ class CrnnReader:
     """A local SHA-256-pinned CRNN model with a dynamic-width, batch-one interface."""
 
     def __init__(self, model, sha256: str):
-        if not isinstance(sha256, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", sha256):
+        expected = pin_sha256(sha256)
+        if expected is None:
             raise ValueError("CRNN needs a 64-character model SHA-256")
         data = Path(model).read_bytes()
         self.sha256 = hashlib.sha256(data).hexdigest()
-        if self.sha256 != sha256.lower():
+        if self.sha256 != expected:
             raise ValueError("CRNN model SHA-256 mismatch")
         try:
             import numpy as np

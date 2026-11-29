@@ -5,10 +5,9 @@ from hashlib import sha256
 from importlib.resources import files
 import json
 from pathlib import Path
-import re
 import struct
 
-from heocr.models import MODELS
+from heocr.models import MODELS, pin_sha256
 from heocr.ocr.routes import CAPTURE_MODELS, PHOTO_CAPTURES
 from heocr.ocr.tesseract import OcrUnavailable
 
@@ -79,9 +78,9 @@ def _model(value, directory):
         return Model(value)
     if isinstance(value, dict) and set(value) == {"path", "sha256"}:
         path, digest = value["path"], value["sha256"]
-        if (isinstance(path, str) and "\x00" not in path and Path(path).suffix == ".traineddata" and isinstance(digest, str)
-                and re.fullmatch(r"[0-9a-fA-F]{64}", digest)):
-            return Model("heocr_specialist", directory / path, digest.lower())
+        digest = pin_sha256(digest)
+        if isinstance(path, str) and "\x00" not in path and Path(path).suffix == ".traineddata" and digest is not None:
+            return Model("heocr_specialist", directory / path, digest)
     raise ValueError("specialist model must be a registered name or a .traineddata path with SHA-256")
 
 
