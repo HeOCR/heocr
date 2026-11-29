@@ -29,6 +29,19 @@ Each page has:
 - `coverage`: what was read (`chars_total`, `chars_read`, `chars_ocr`, `status`, image region counts, number checks);
 - `flags`.
 
+### PDF coordinates
+
+A PDF page's `width`, `height` and boxes use the same frame. Coordinates are
+measured from the top left of the visible page and y increases downwards.
+Ordinarily the frame applies the page's `/Rotate`, as a PDF viewer does.
+
+When the page flag `text_sideways_on_screen` is present, the text layer is
+upright in PDF user space. HeOCR uses the visible page before applying
+`/Rotate` to read that text upright. Its dimensions and boxes use this
+unrotated frame, including boxes for OCR regions read alongside the layer.
+To overlay those boxes on a viewer's rotated page, apply the PDF page's
+`/Rotate`. Whole-page OCR uses the displayed frame.
+
 ## Blocks
 
 Each block has an `id` (`b0`, `b1`, …), a `kind`, a `role`, a `source`, a `tool`, `repairs` and `flags`, and depending on what it is:
