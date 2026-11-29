@@ -179,17 +179,23 @@ def _grid_continues(table: Table, horizontal: list[Rule], vertical: list[Rule], 
 
 def cell_crop(image, box, scale: float):
     """The cell's image inside its rulings, or None when the cell is too small to read."""
+    window = cell_window(image.size, box, scale)
+    return image.crop(window) if window else None
+
+
+def cell_window(size, box, scale: float):
+    """Pixel window for the inset crop inside a cell's rulings."""
     x0, y0, x1, y1 = box
     if x1 - x0 < MIN_CELL_PT or y1 - y0 < MIN_CELL_PT:
         return None
     inset = CELL_INSET_PT
     left, top = int((x0 + inset) * scale), int((y0 + inset) * scale)
     right, bottom = int((x1 - inset) * scale), int((y1 - inset) * scale)
-    w, h = image.size
+    w, h = size
     left, top, right, bottom = max(0, left), max(0, top), min(w, right), min(h, bottom)
     if right - left < 4 or bottom - top < 4:
         return None
-    return image.crop((left, top, right, bottom))
+    return left, top, right, bottom
 
 
 def cell_has_ink(crop) -> bool:
@@ -240,6 +246,11 @@ def cell_psm(crop) -> int:
 
 def isolated_cell_text(crop, factor: float):
     """Remove excess space inside a cell and give its text a clean margin at OCR scale."""
+    return isolated_cell_text_geometry(crop, factor)[0]
+
+
+def isolated_cell_text_geometry(crop, factor: float):
+    """Return the isolated image, crop origin and source pixels per OCR pixel."""
     from PIL import Image, ImageOps
 
     gray = crop.convert("L")
@@ -248,8 +259,12 @@ def isolated_cell_text(crop, factor: float):
     box = gray.point(lambda v: 255 if v < cut else 0).getbbox()
     if box is not None:
         crop = crop.crop(box)
+    original = crop.size
     if factor < 1:
         size = (max(1, round(crop.width * factor)), max(1, round(crop.height * factor)))
         crop = crop.resize(size, Image.Resampling.LANCZOS)
     fill = level if crop.mode == "L" else (level,) * 3
-    return ImageOps.expand(crop, CELL_TEXT_BORDER_PX, fill=fill)
+    sx, sy = original[0] / crop.width, original[1] / crop.height
+    left, top = box[:2] if box else (0, 0)
+    origin = left - CELL_TEXT_BORDER_PX * sx, top - CELL_TEXT_BORDER_PX * sy
+    return ImageOps.expand(crop, CELL_TEXT_BORDER_PX, fill=fill), origin, (sx, sy)

@@ -79,13 +79,24 @@
         "flags": {"$ref": "#/$defs/flags"}
       }
     },
+    "number_box": {
+      "type": "object",
+      "required": ["text", "start", "end", "bbox"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1},
+        "start": {"type": "integer", "minimum": 0},
+        "end": {"type": "integer", "minimum": 1},
+        "bbox": {"$ref": "#/$defs/box"}
+      }
+    },
     "line": {
       "type": "object",
       "required": ["text", "bbox"],
       "properties": {
         "text": {"type": "string"},
         "bbox": {"$ref": "#/$defs/box"},
-        "direction": {"enum": ["rtl", "ltr"]}
+        "direction": {"enum": ["rtl", "ltr"]},
+        "number_boxes": {"type": "array", "items": {"$ref": "#/$defs/number_box"}}
       }
     },
     "reading": {
@@ -106,7 +117,8 @@
         "rowspan": {"type": "integer", "minimum": 1, "maximum": 1000},
         "flags": {"$ref": "#/$defs/flags"},
         "readings": {"type": "array", "items": {"$ref": "#/$defs/reading"}},
-        "bbox": {"$ref": "#/$defs/box"}
+        "bbox": {"$ref": "#/$defs/box"},
+        "number_boxes": {"type": "array", "items": {"$ref": "#/$defs/number_box"}}
       }
     },
     "block": {

@@ -10,6 +10,8 @@ from PIL import Image, ImageDraw
 import heocr
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf import numberflags
+from heocr.pdf.ocrtables import isolated_cell_text_geometry
+from heocr.pdf.reader import _cell_number_boxes
 
 WIDTH, HEIGHT = 1000, 600
 HEADING = (600, 80, 900, 120)  # drawn, and read by the scripted page engine
@@ -127,7 +129,11 @@ class RecordTest(unittest.TestCase):
         return engine("heb", lambda image: result(("כותרת", HEADING, 92.0)))
 
     def number_engine(self, text="1,250", confidence=91.0):
-        return engine("eng", lambda image: result((text, (5, 5, 50, 30), confidence)))
+        def read(image):
+            box = image.convert("L").point(lambda value: 255 if value < 128 else 0).getbbox()
+            return result((text, box, confidence)) if box else result()
+
+        return engine("eng", read)
 
     def extract(self, main, numbers, image=None, **options):
         with mock.patch("heocr.pdf.reader.engine_for", return_value=main), \
@@ -157,6 +163,55 @@ class RecordTest(unittest.TestCase):
         self.assertGreater(overlap, 0.5 * (expected[2] - expected[0]) * (expected[3] - expected[1]))
         self.assertEqual([r["model"] for r in entry["readings"]], ["heb", "eng"])
         self.assertEqual([r["text"] for r in entry["readings"]], ["", "1,250"])
+
+    def test_two_omissions_in_the_same_region_get_separate_word_boxes(self):
+        def read(image):
+            x0, y0, x1, y1 = image.point(lambda value: 255 if value < 128 else 0).getbbox()
+            mid = (x0 + x1) // 2
+            return result(("24", (x0, y0, mid, y1), 98.0), ("36", (mid, y0, x1, y1), 98.0))
+
+        doc = self.extract(self.page_engine(), engine("eng", read), ocr_flag_numbers=True)
+        left, right = self.flags_of(doc)
+        self.assertEqual([left["readings"][1]["text"], right["readings"][1]["text"]], ["24", "36"])
+        self.assertEqual(left["bbox"][2], right["bbox"][0])
+
+    def test_word_boxes_locate_numbers_that_the_first_engine_emits(self):
+        def read(image):
+            return result(("קוד", (800, 80, 900, 120), 90.0),
+                          ("24", (640, 80, 690, 120), 99.0),
+                          ("R16", (700, 80, 760, 120), 99.0))
+
+        image = picture(boxes=(HEADING,))
+        plain = self.extract(engine("heb", read), self.number_engine(), image, check_numbers=False)
+        flagged = self.extract(engine("heb", read), self.number_engine(), image,
+                               check_numbers=False, ocr_flag_numbers=True)
+        self.assertEqual(flagged.text, plain.text)
+        self.assertNotIn("number_boxes", plain.blocks[0].to_dict(0)["lines"][0])
+        line = flagged.blocks[0].to_dict(0)["lines"][0]
+        scale = flagged.pages[0].width / WIDTH
+        self.assertEqual(line["number_boxes"],
+                         [{"text": "24", "start": 4, "end": 6,
+                           "bbox": [round(p * scale, 3) for p in (640, 80, 690, 120)]}])
+        line["number_boxes"][0]["start"] = 5
+        record = flagged.to_dict()
+        record["blocks"][0]["lines"][0] = line
+        self.assertTrue(any("number_boxes" in error for error in heocr.validate(record)))
+
+    def test_rectified_cell_word_box_accounts_for_padding_resize_and_offset(self):
+        cell = Image.new("L", (200, 100), 255)
+        ImageDraw.Draw(cell).rectangle((30, 20, 109, 59), fill=0)
+        crop, origin, steps = isolated_cell_text_geometry(cell, 0.5)
+        ink = crop.point(lambda value: 255 if value < 128 else 0).getbbox()
+        observed = result(("₪450−", ink, 99.0))
+        boxes = _cell_number_boxes("₪450−", observed, (origin, steps), (10, 20, 210, 120), 2, (5, 3))
+        self.assertEqual(boxes, [{"text": "₪450−", "start": 0, "end": 5, "bbox": [25, 23, 65, 43]}])
+        self.assertIsNone(_cell_number_boxes("₪451−", observed, (origin, steps), (10, 20, 210, 120), 2, (5, 3)))
+
+    def test_a_joined_number_uses_only_its_source_word_boxes(self):
+        observed = result(("1,", (10, 10, 20, 30), 99.0), ("250", (20, 10, 50, 30), 99.0))
+        self.assertEqual(numberflags.number_locations("1,250", observed.lines[0].words, list),
+                         [{"text": "1,250", "start": 0, "end": 5, "bbox": [10, 10, 50, 30]}])
+        self.assertEqual(numberflags.number_locations("1,252", observed.lines[0].words, list), [])
 
     def test_the_text_is_the_same_with_and_without_the_flags(self):
         plain = self.extract(self.page_engine(), self.number_engine())
@@ -198,7 +253,7 @@ class RecordTest(unittest.TestCase):
                     word_ink(pen, (xs[c] + 40, ys[r] + 30, xs[c] + 180, ys[r] + 70))
 
         def cell_answer(image):
-            return result(("ימים", (200, 10, 260, 40), 90.0))  # away from where the number is read
+            return result(("ימים", (180, 10, 198, 40), 90.0))  # away from where the number is read
 
         main = engine("heb", lambda image: result() if image.width >= WIDTH else cell_answer(image))
         numbers = self.number_engine("14")

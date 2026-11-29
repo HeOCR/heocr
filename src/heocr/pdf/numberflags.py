@@ -8,7 +8,7 @@ A number that OCR drops leaves nothing in the text to check, so the page image i
   number read where the cell's own reading has a confident Hebrew word is ignored: ``eng`` reads letters as digits.
 - **Ink outside every word read** on the page: the number model reads each such region, with the words already
   read painted out. When it reads a number there, an ``unread`` entry ``number_possibly_missed`` gives the
-  region's box and both readings (the page's reading of it is empty).
+  word's box and both readings (the page's reading of it is empty).
 
 A flag says that two readings differ, not that a number is missing: the second reading can be wrong. No flag
 says nothing is missing. The thresholds are provisional, set on made-up pages, and not measured on a held-out
@@ -17,7 +17,9 @@ set yet.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
+from math import isfinite
 from statistics import median
 
 from heocr.ocr.regions import INK_LEVEL
@@ -32,6 +34,44 @@ LINE_HEIGHT_PT = 11.0  # a line's height when the page gave no word to measure o
 _NUMBER_WORD = re.compile(r"[(\[₪$€+\-−–]*\d(?:[\d.,/:\-]*\d)?[%₪$€)\].,:]*")
 _HEBREW_WORD = re.compile(r"[\u05d0-\u05ea]{2,}")
 _DIGIT_RUN = re.compile(r"\d(?:[\d.,/:\-]*\d)?")
+
+
+_TOKENS = re.compile(r"\S+")
+_LOCATED_NUMBER = re.compile(r"[+(\[\-−–]*\d+(?:[.,/:\-–]\d+)*[%‰)\].,:\-−–]*")
+
+
+def number_locations(text, words, box_in_page):
+    """Locate whole-word numbers in emitted text, combining boxes for a joined token.
+
+    A number embedded in a word, or a rewritten run without a verifiable word
+    join, has no box. Currency characters count as part of a whole numeric token.
+    The caller supplies the same box projection used for the rest of the record.
+    """
+    evidence = []
+    index = 0
+    for token in _TOKENS.finditer(text):
+        spelling = token.group()
+        joined = ""
+        boxes = []
+        while len(joined) < len(spelling) and index < len(words):
+            word = words[index]
+            joined += word.text
+            boxes.append(word.bbox)
+            index += 1
+        if joined != spelling:
+            # A different logical order or a rewritten word invalidates the alignment.
+            return []
+        plain = "".join(ch for ch in spelling if unicodedata.category(ch) != "Sc")
+        if not _LOCATED_NUMBER.fullmatch(plain):
+            continue
+        if not all(len(box) == 4 and all(map(isfinite, box)) and box[0] < box[2] and box[1] < box[3] for box in boxes):
+            continue
+        union = [min(b[0] for b in boxes), min(b[1] for b in boxes),
+                 max(b[2] for b in boxes), max(b[3] for b in boxes)]
+        mapped = box_in_page(union)
+        if mapped is not None and mapped[0] < mapped[2] and mapped[1] < mapped[3]:
+            evidence.append({"text": spelling, "start": token.start(), "end": token.end(), "bbox": mapped})
+    return evidence if index == len(words) else []
 
 
 def _digits(text: str) -> str:
@@ -169,10 +209,26 @@ def regions(rest, height: float) -> tuple[list[tuple[int, int, int, int]], bool]
 
 
 def region_crop(rest, box, height: float):
-    """A region of the painted-out page, with white around it, for a one-line reading."""
+    """The padded region image and the page-pixel origin of its top-left corner."""
     from PIL import ImageOps
 
     pad = max(2, round(0.2 * height))
     x0, y0, x1, y1 = box
-    crop = rest.crop((max(0, x0 - pad), max(0, y0 - pad), min(rest.width, x1 + pad), min(rest.height, y1 + pad)))
-    return ImageOps.expand(crop, border=max(4, round(0.4 * height)), fill=255)
+    left, top = max(0, x0 - pad), max(0, y0 - pad)
+    crop = rest.crop((left, top, min(rest.width, x1 + pad), min(rest.height, y1 + pad)))
+    border = max(4, round(0.4 * height))
+    return ImageOps.expand(crop, border=border, fill=255), (left - border, top - border)
+
+
+def project_word_box(box, origin, size, scale):
+    """Place a word box from a padded crop inside the source bounds in page points."""
+    if len(box) != 4 or not all(map(isfinite, box)):
+        return None
+    ox, oy = origin
+    width, height = size
+    x0, y0, x1, y1 = box
+    x0, x1 = max(0, x0 + ox), min(width, x1 + ox)
+    y0, y1 = max(0, y0 + oy), min(height, y1 + oy)
+    if x0 >= x1 or y0 >= y1:
+        return None
+    return [v / scale for v in (x0, y0, x1, y1)]
