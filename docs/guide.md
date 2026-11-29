@@ -942,6 +942,10 @@ image regions on pages read through their text layer, or the hosted and handwrit
 Tesseract call per inked table cell and per region; with a `time_limit`, that time can leave later pages unread. Its
 thresholds are provisional, and it is not measured on a held-out set yet.
 
+### Fill-in forms with dotted leaders (experimental)
+
+A row of dots beside a label can keep Tesseract from reading the label, value or caption next to it, and the dots come out as junk. `--ocr-drop-leaders` (`ocr_drop_leaders=True`), off by default, paints over long rows (12 or more) of small, evenly spaced dots in the image Tesseract reads. Ellipses, decimal points and shorter rows stay, and table rules are still found on the page as it was. The thresholds were set on made-up pages and are not measured on a held-out set yet, so compare the result with the page.
+
 ### Latin review on OCR pages
 
 The primary OCR model reads the page. With number checks enabled, the

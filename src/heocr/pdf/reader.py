@@ -22,6 +22,7 @@ from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
+from heocr.ocr.leaders import drop_leaders
 from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the PDF route)
     INK_LEVEL,
     MAX_RENDER_PIXELS,
@@ -2592,6 +2593,12 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
 
         page_image = _without(image, scale, [t.bbox for t in grids],
                               polygons=[candidate.mask for candidate in rectified]) if grids or rectified else image
+        if (doc._ocr_settings or {}).get("drop_leaders") and not time_up(doc):
+            cleaned, leader_rows = drop_leaders(page_image, scale * 72)
+            if leader_rows:  # only the image Tesseract reads: table rules were found on the page as it was
+                page_image = cleaned
+                flags = flags + ["ocr_leader_dots_removed"]
+                signals["ocr_leader_rows"] = leader_rows
         # Bare paper outside a table can produce noise when Tesseract thresholds its texture.
         if (grids or rectified) and not _rest_has_ink(page_image, scale):
             result = OcrResult([])
