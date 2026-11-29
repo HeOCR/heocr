@@ -134,8 +134,9 @@ calibrated profile. An unpointed switch requires the selected model's probe
 score to exceed Modern MEASURED's score by at least 0.02. The decision is per
 document. The deciding page is reread after a switch, and earlier pages keep
 their own model and reason. A short or blank probe uses Modern MEASURED.
-Explicit capture profiles and custom Tesseract languages use their existing
-reader settings.
+Active capture profiles and custom Tesseract languages use their existing
+reader settings. A phone profile that declines an input leaves ordinary
+routing in place.
 
 The final decision appears in `options.ocr.model_route`, with the effective model on
 OCR blocks in `ocr.model_route`. The producer records each loaded model's revision

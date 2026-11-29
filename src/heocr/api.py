@@ -274,9 +274,9 @@ def extract(
     fallback_to_stock = ocr_model == "legacy-cli"
     if fallback_to_stock:
         ocr_model = routes.DEFAULT_DOMAIN
-    if ocr_model == DEFAULT_OCR_MODEL:
-        has_fixed_route = profile is not None or ocr_router is not None or ocr_capture_type is not None
-        ocr_model = DEFAULT_MODEL if has_fixed_route else "auto"
+    implicit_model = ocr_model == DEFAULT_OCR_MODEL
+    if implicit_model:
+        ocr_model = DEFAULT_MODEL  # explicit capture routes and profiles validate against this model
     if isinstance(ocr_model, str):
         ocr_model = routes.ROUTES.get(ocr_model, MODEL_ALIASES.get(ocr_model, ocr_model))
     fast_mix_profile = profile if profile in FAST_MIX_PROFILES else None
@@ -454,6 +454,10 @@ def extract(
         elif capture is None:
             capture_reason = "no_capture_evidence"
         specialist_selection = specialists.select(rules, ocr_category, capture)
+    if (implicit_model and ocr_lang == DEFAULT_LANG and ocr_router is None
+            and ocr_capture_type is None and phone_profile is None):
+        ocr_model = "auto"
+
     doc = Document(
         sha256=hashlib.sha256(body).hexdigest(),
         size=len(body),
