@@ -10,6 +10,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **Opt-in number omission flags and boxes.** `--ocr-flag-numbers` (`ocr_flag_numbers=True`) asks the number reader about scanned cells and ink outside OCR words. The record locates possible omissions and keeps both readings. It also locates numbers already in OCR text when source word boxes match the emitted token. Exports keep the original text.
 
+### Fixed
+
+- **The two experimental photo options keep only a confident reading.** With `--ocr-retry-empty` or `--ocr-straighten-photos`, a retried or straightened reading is now kept only if its words' confidence averages at least 50; otherwise the page is read as without the option. Before, both could return words from pictures with no text. **They stay off by default and haven't passed their gate:** on made-up pages the floor stops most of those words, but some textured pictures still yield them, and a kept straightened reading can occasionally read less than the page as it was.
+
 ## 0.3.1
 
 ### Fixed

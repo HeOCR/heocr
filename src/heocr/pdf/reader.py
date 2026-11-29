@@ -407,6 +407,9 @@ def _close_word(word: list[int], font: str, words: dict, other_words: dict) -> N
 
 
 SAUVOLA_THRESHOLDING = 2  # Tesseract's thresholding_method for the retry of an empty page
+# A photo option's reading is kept only if its words' confidence averages this much: on pictures with no text,
+# both options can otherwise return words. Set on made-up pages; not measured on real photos.
+PHOTO_MIN_CONFIDENCE = 50.0
 DESKEW_TEXT_MIN_DEG = 1.0  # a page with no ruled table is turned straight only from this skew (degrees)
 RULE_PAD_PT = 2.0  # around a ruling found in a scan
 # A kept OCR layer whose scan has this share of its ink (and SHORT_INK_MIN_PX), in dense areas,
@@ -2293,6 +2296,27 @@ def _unrotate_records(doc: Document, first_block: int, first_unread: int, index:
             entry.bbox = unrotate_box(entry.bbox, angle, center)
 
 
+def _confident(result) -> bool:
+    """Whether a photo option's reading is kept: it has words, confident enough on average."""
+    return bool(result.words) and result.mean_confidence >= PHOTO_MIN_CONFIDENCE
+
+
+def _kept_photo_reading(doc: Document, engine, image, dpi: int):
+    """The reading of a straightened photo, when it is confident enough to keep: ``(result, retried)``, or None.
+    With ``retry_empty``, a reading with no word is tried again with the local threshold, as an upright page is."""
+    try:
+        result = engine.recognize(image, dpi=dpi)
+        if _confident(result):
+            return result, False
+        if not result.words and (doc._ocr_settings or {}).get("retry_empty") and engine.psm == 3 and not time_up(doc):
+            result = engine.recognize(image, dpi=dpi, thresholding=SAUVOLA_THRESHOLDING)
+            if _confident(result):
+                return result, True
+    except OcrUnavailable:
+        pass
+    return None
+
+
 def _turned_photo(image, scale: float, form_image, angle: float):
     """The photo (and its colour copy) turned by ``angle`` onto a larger canvas, so nothing is cut off. The new
     corners take the level around the photo's rim: a lighter or darker fill would add a second tone for the
@@ -2476,14 +2500,19 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         flags = flags + ["render_dpi_reduced"]
     signals = {**signals, "render_dpi": round(scale * 72, 1)}
     photo_turn = None
-    if (doc._ocr_settings or {}).get("straighten_photos") and page is None:
+    turned_read = None  # (the turned image, its reading, whether that was the retry): reused as the page's reading
+    if (doc._ocr_settings or {}).get("straighten_photos") and page is None and not time_up(doc):
         angle = photo_skew_angle(image)
         if angle:
-            image, scale, form_image = _turned_photo(image, scale, form_image, angle)
-            photo_turn = angle
-            flags = flags + ["ocr_photo_straightened"]
-            signals["ocr_photo_turn_degrees"] = angle
-            signals["render_dpi"] = round(scale * 72, 1)
+            turned, turned_scale, turned_form = _turned_photo(image, scale, form_image, angle)
+            reading = _kept_photo_reading(doc, engine, turned, round(turned_scale * 72))
+            if reading is not None:  # a turn is taken only when the page then reads with confidence
+                image, scale, form_image = turned, turned_scale, turned_form
+                turned_read = (turned, *reading)
+                photo_turn = angle
+                flags = flags + ["ocr_photo_straightened"]
+                signals["ocr_photo_turn_degrees"] = angle
+                signals["render_dpi"] = round(scale * 72, 1)
     # A skewed scan is turned straight first: ruling detection looks for straight runs, and at a
     # degree of skew a ruling leaves its pixel row before it is long enough to count (set C's heavily
     # skewed table scans had no table found at all). Every box this page records is turned back.
@@ -2569,6 +2598,10 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
             flags = flags + ["ocr_rest_blank"]
         else:
             result = probe if probe is not None and page_image is image else None
+            if result is None and turned_read is not None and page_image is turned_read[0]:
+                result = turned_read[1]
+                if turned_read[2]:
+                    flags = flags + ["ocr_empty_page_retried"]
             if (page is not None and page_class == "T5" and doc._rtl and dpi == RENDER_DPI and engine.psm == 3
                     and not (grids or rectified or routes.pending(doc))):
                 from heocr.ocr.scan_gaps import bridge_scan_stroke_gaps, has_prose_column
@@ -2612,7 +2645,7 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
                 again = engine.recognize(page_image, dpi=dpi, thresholding=SAUVOLA_THRESHOLDING)
             except OcrUnavailable:
                 again = None
-            if again is not None and again.words:
+            if again is not None and _confident(again):
                 result = again
                 flags = flags + ["ocr_empty_page_retried"]
     except OcrUnavailable as exc:
