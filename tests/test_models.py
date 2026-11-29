@@ -319,7 +319,8 @@ class ModelRouteTest(unittest.TestCase):
             self.log.unlink(missing_ok=True)
             default = heocr.extract(SCAN, tesseract=FAKE, check_numbers=False)
             call = self.recognition_call()
-            self.assertEqual(call[call.index("-l") + 1], modern)
+            self.assertEqual(call[call.index("-l") + 1], "heb")
+            self.assertEqual(default.options["ocr"]["model_route"]["mode"], "auto")
             self.assertNotIn("router", default.options["ocr"])
 
     def test_v2_routes_a_metadata_free_photo_with_page_perspective(self) -> None:
