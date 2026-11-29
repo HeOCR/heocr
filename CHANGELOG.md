@@ -4,6 +4,12 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+### Record
+
+- **Opt-in number omission flags and boxes.** `--ocr-flag-numbers` (`ocr_flag_numbers=True`) asks the number reader about scanned cells and ink outside OCR words. The record locates possible omissions and keeps both readings. It also locates numbers already in OCR text when source word boxes match the emitted token. Exports keep the original text.
+
 ## 0.3.1
 
 ### Fixed

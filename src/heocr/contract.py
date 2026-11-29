@@ -61,6 +61,7 @@ class Cell:
     # The cell's own box on its table block's page, in the block bbox's coordinates: set for the cells of ruled grids
     # read from a PDF text layer. None: the cell's position is not known.
     bbox: list[float] | None = None
+    number_boxes: list[dict[str, Any]] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"text": self.text}
@@ -74,6 +75,9 @@ class Cell:
             out["readings"] = [dict(r) for r in self.readings]
         if self.bbox is not None:
             out["bbox"] = _round_box(self.bbox)
+        boxes = _number_boxes_for_text(self.text, self.number_boxes)
+        if boxes:
+            out["number_boxes"] = boxes
         return out
 
 
@@ -87,9 +91,14 @@ class Line:
     _pdf_punctuation: dict[int, str] = field(default_factory=dict, repr=False, compare=False)
     _form_mark_reading: tuple[str, str] | None = field(default=None, repr=False, compare=False)
     _form_grid_words: tuple[tuple[str, list[float]], ...] = field(default=(), repr=False, compare=False)
+    number_boxes: list[dict[str, Any]] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {"text": self.text, "bbox": _round_box(self.bbox), "direction": self.direction}
+        out = {"text": self.text, "bbox": _round_box(self.bbox), "direction": self.direction}
+        boxes = _number_boxes_for_text(self.text, self.number_boxes)
+        if boxes:
+            out["number_boxes"] = boxes
+        return out
 
 
 @dataclass
@@ -226,6 +235,7 @@ class Unread:
     page: int | None = None
     detail: str | None = None
     bbox: list[float] | None = None  # the unread region, in the page's coordinates
+    readings: list[dict[str, Any]] | None = None  # number_possibly_missed: each model's reading of the region
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"scope": self.scope, "reason": self.reason}
@@ -235,6 +245,8 @@ class Unread:
             out["bbox"] = _round_box(self.bbox)
         if self.detail is not None:
             out["detail"] = self.detail
+        if self.readings:
+            out["readings"] = [dict(r) for r in self.readings]
         return out
 
 
@@ -399,6 +411,32 @@ def _is_box(value: Any) -> bool:
     )
 
 
+def _number_boxes_for_text(text: str, boxes: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Drop stale evidence after a text repair and round using the record frame."""
+    kept = []
+    for item in boxes or []:
+        box = _round_box(item["bbox"])
+        if text[item["start"]:item["end"]] == item["text"] and box[0] < box[2] and box[1] < box[3]:
+            kept.append({**item, "bbox": box})
+    return kept
+
+
+def _is_number_boxes(value: Any, text: str) -> bool:
+    if not isinstance(value, list) or not isinstance(text, str):
+        return False
+    previous_end = 0
+    for item in value:
+        if not isinstance(item, dict):
+            return False
+        start, end, box = item.get("start"), item.get("end"), item.get("bbox")
+        if not (type(start) is int and type(end) is int and previous_end <= start < end <= len(text)
+                and item.get("text") == text[start:end] and _is_box(box)
+                and box[0] < box[2] and box[1] < box[3]):
+            return False
+        previous_end = end
+    return True
+
+
 def _strings(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
@@ -504,6 +542,8 @@ def validate(payload: Any) -> list[str]:
                         and all(isinstance(r, dict) and isinstance(r.get("model"), str) and isinstance(r.get("text"), str) for r in readings)
                     ):
                         errors.append(f"{where}.cells readings must be objects with a model and a text")
+                    if isinstance(c, dict) and "number_boxes" in c and not _is_number_boxes(c["number_boxes"], c.get("text", "")):
+                        errors.append(f"{where}.cells number_boxes must match sorted text spans and have nonempty boxes")
         elif not isinstance(block.get("text"), str):
             errors.append(f"{where}.text must be a string")
         if "slide" in block and not (isinstance(block["slide"], int) and not isinstance(block["slide"], bool) and block["slide"] >= 1):
@@ -520,6 +560,8 @@ def validate(payload: Any) -> list[str]:
             if not (isinstance(line, dict) and isinstance(line.get("text"), str) and _is_box(line.get("bbox"))):
                 errors.append(f"{where}.lines must have text and bbox")
                 break
+            if "number_boxes" in line and not _is_number_boxes(line["number_boxes"], line["text"]):
+                errors.append(f"{where}.lines number_boxes must match sorted text spans and have nonempty boxes")
         if block.get("source") == "ocr" and not (isinstance(block.get("ocr"), dict) and block["ocr"].get("status") == "unverified"):
             errors.append(f"{where}.ocr must be an object with status 'unverified' for OCR text")
         for ref in block.get("note_refs", []) or []:
@@ -545,6 +587,11 @@ def validate(payload: Any) -> list[str]:
             errors.append(f"unread[{i}] must have a scope in {UNREAD_SCOPES} and a reason")
         elif "bbox" in item and not _is_box(item["bbox"]):
             errors.append(f"unread[{i}].bbox must be [x0, y0, x1, y1]")
+        if isinstance(item, dict) and "readings" in item and not (
+            isinstance(item["readings"], list)
+            and all(isinstance(r, dict) and isinstance(r.get("model"), str) and isinstance(r.get("text"), str) for r in item["readings"])
+        ):
+            errors.append(f"unread[{i}].readings must be objects with a model and a text")
     if not _strings(payload.get("flags")):
         errors.append("flags must be a list of strings")
     for i, entry in enumerate(payload.get("font_maps", [])):
@@ -553,6 +600,12 @@ def validate(payload: Any) -> list[str]:
 
     # Provenance must be path-free. Block text and cells are content, not provenance.
     provenance = {key: value for key, value in payload.items() if key != "blocks"}
+    if isinstance(provenance.get("unread"), list):  # a reading is the page's content, like block text
+        provenance["unread"] = [
+            {**item, "readings": [{k: v for k, v in r.items() if k != "text"} if isinstance(r, dict) else r for r in item["readings"]]}
+            if isinstance(item, dict) and isinstance(item.get("readings"), list) else item
+            for item in provenance["unread"]
+        ]
     provenance["blocks"] = [
         {key: _without_readings(value) if key == "checks" else value for key, value in block.items() if key not in ("text", "cells", "lines", "label")}
         for block in blocks

@@ -111,6 +111,16 @@ link them in `checks.table_continuation`. On a split spread (`half`), boxes are 
 page. The joined view that `join_tables` gives the CSV and XLSX exports has no single page, so its cells carry no
 boxes: take positions from the record's blocks. CSV and XLSX hold no positions.
 
+## OCR number boxes
+
+With `ocr_flag_numbers=True` (`--ocr-flag-numbers`), OCR lines and scanned table cells can carry `number_boxes`.
+Each entry has `text`, `start`, `end`, and `bbox`. The offsets are zero-based Unicode code point offsets in
+that line or cell’s `text`, with an exclusive end. The box is in the page’s coordinate frame. A number
+assembled from multiple OCR words uses the union of their boxes. A token without matching OCR word
+evidence has no entry. These boxes locate numbers already in the text. The cell flags and unread
+entries below report possible omissions. A document time limit disables this optional pass so the extra
+OCR calls cannot truncate the primary text. The record reports `number_flags_unavailable`.
+
 ## Flags
 
 Flags are open lists of strings: a later v1 may add more. The main ones, by what they warn of:
@@ -150,6 +160,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
 - **Numbers:**
   - `number_read_by_number_model`, `numbers_from_second_reading`;
   - `number_disagreement`, `numbers_unconfirmed`, `numbers_not_checked`, `numbers_read_with_main_model`;
+  - `number_possibly_missed` (experimental `ocr_flag_numbers`: on a scanned table cell where a second reading finds more numbers than the text holds; the cell's `readings` keep both, and its text is unchanged), `number_flags_capped` (a page had more regions of unread ink than are asked about), `number_flags_unavailable` (the document: no usable second model or a document time limit prevents the extra OCR);
   - `digit_groups_suspect`, `digit_groups_confirmed`.
 - **Repairs:**
   - `brackets_mirrored`, `brackets_kept_valid_as_read`, `rtl_brackets_unverified`;
@@ -169,7 +180,8 @@ Each entry has:
 - a `scope`: `document`, `page` or `block`;
 - a `reason`;
 - where possible a `page` and a `bbox`;
-- a human `detail`.
+- a human `detail`;
+- for `number_possibly_missed`, `readings`: each model's reading at the flagged word (`model`, `text`, `confidence`).
 
 Reasons are an open list. Those in use:
 
@@ -183,6 +195,7 @@ Reasons are an open list. Those in use:
 | `ocr_call_failed` | Tesseract calls that failed or timed out (a second reading, a check, a cell), counted for the document: what they would have read is missing |
 | `image_region_not_read`, `image_region_too_small`, `image_region_no_text_found`, `image_region_ocr_low_confidence` | Image regions on text-layer pages |
 | `image_not_read`, `image_too_small`, `image_too_large`, `image_blank`, `image_no_text_found`, `image_ocr_low_confidence`, `image_format_not_supported` | Embedded images and image files |
+| `number_possibly_missed` | Experimental `ocr_flag_numbers`: ink outside every word read on an OCR page, where a second reading finds a number. The `bbox` is the second reader’s word box. Separate number words get separate flags. The second reading can be wrong; the page's text is unchanged. Markdown leaves these entries out; the command line prints them with the others |
 | `table_row_ink_unread` | A table row with ink in its cells that OCR read none of |
 | `table_cell_unconfirmed` | A scanned table cell whose two readings disagree, neither confident; both readings are in the cell |
 | `table_cell_garbled` | A scanned table cell OCR read as letters and marks no cell holds (a final letter inside a word, ₪ against a letter, digits fused with letters) |

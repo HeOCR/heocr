@@ -44,6 +44,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     text_rows,
     unrotate_box,
 )
+from heocr.pdf import numberflags
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.frame import frame_of
 from heocr.pdf.lines import Atom, PageLines, build_lines, line_is_rtl, logical_text, paragraphs
@@ -58,8 +59,8 @@ from heocr.pdf.ocrpixel import recover_pixel_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
 from heocr.pdf.ocrlatin import reread_latin_edges, reread_latin_runs
 from heocr.pdf.ocrtables import (
-    CELL_TEXT_PAGE_EDGE, cell_crop, cell_has_faint_ink, cell_has_ink, cell_psm, faint_cell_image,
-    image_rulings, isolated_cell_text, tables_in,
+    CELL_TEXT_PAGE_EDGE, cell_crop, cell_has_faint_ink, cell_has_ink, cell_psm, cell_window, faint_cell_image,
+    image_rulings, isolated_cell_text, isolated_cell_text_geometry, tables_in,
 )
 from heocr.pdf.perspective import rectify_grid
 from heocr.pdf.proposed import PROPOSED, image_spans, merge_proposals
@@ -2225,11 +2226,14 @@ def _ocr_blocks(
     attached = set()
     if margin_page is not None:
         groups, attached = attach_margin_numbers(groups, margin_page)
+    def placed(box):
+        return [offset[i % 2] + value * scale for i, value in enumerate(box)]
+
+    locate_numbers = _number_flags_enabled(doc)
     for group in groups:
-        lines = [
-            Line(line.text, [offset[0] + v * scale if i % 2 == 0 else offset[1] + v * scale for i, v in enumerate(line.bbox)])
-            for line in group
-        ]
+        lines = [Line(line.text, placed(line.bbox),
+                      number_boxes=numberflags.number_locations(line.text, line.words, placed) if locate_numbers else None)
+                 for line in group]
         block = _ocr_block(index, engine, lines, group, dpi, flags, attached)
         read += sum(not ch.isspace() for ch in block.text)
         doc.blocks.append(block)
@@ -2262,6 +2266,14 @@ def _order_ocr_gaps(blocks, first, index, engine, scale, records) -> bool:
     return True
 
 
+def _move_number_boxes(record: Line | Cell, move) -> None:
+    if record.number_boxes:
+        for item in record.number_boxes:
+            item["bbox"] = move(item["bbox"])
+        record.number_boxes = [item for item in record.number_boxes
+                               if item["bbox"][0] < item["bbox"][2] and item["bbox"][1] < item["bbox"][3]]
+
+
 def _unrotate_records(doc: Document, first_block: int, first_unread: int, index: int, angle: float, center) -> None:
     """Boxes a deskewed page recorded (its blocks, their lines, its unread entries), turned back
     into the page's own coordinates."""
@@ -2272,6 +2284,10 @@ def _unrotate_records(doc: Document, first_block: int, first_unread: int, index:
             block.bbox = unrotate_box(block.bbox, angle, center)
         for line in block.lines or []:
             line.bbox = unrotate_box(line.bbox, angle, center)
+            _move_number_boxes(line, lambda box: unrotate_box(box, angle, center))
+        for row in block.cells or []:
+            for cell in row:
+                _move_number_boxes(cell, lambda box: unrotate_box(box, angle, center))
     for entry in doc.unread[first_unread:]:
         if entry.page == index and entry.bbox:
             entry.bbox = unrotate_box(entry.bbox, angle, center)
@@ -2318,6 +2334,10 @@ def _unturn_photo_records(doc: Document, first_block: int, first_unread: int, in
             block.bbox = placed(block.bbox)
         for line in block.lines or []:
             line.bbox = placed(line.bbox)
+            _move_number_boxes(line, placed)
+        for row in block.cells or []:
+            for cell in row:
+                _move_number_boxes(cell, placed)
     for entry in doc.unread[first_unread:]:
         if entry.page == index and entry.bbox:
             entry.bbox = placed(entry.bbox)
@@ -2830,6 +2850,15 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
             for line in block.lines or ():
                 if reading := line_records.by_line.get(id(line)):
                     line._form_grid_words = tuple((word.text, word.bbox) for word in reading.words)
+    flagger = None if page_failed or rectified else _number_flagger(doc, engine)
+    if flagger is not None and not time_up(doc):  # the clock is read only when the option is on
+        # Words, not lines: a line's box would hide a number dropped from between its words. Tables are left to
+        # their cells.
+        words = [box for line in [*result.lines, *entries] for box in ([w.bbox for w in line.words] or [line.bbox])]
+        tables_px = [[v * scale for v in block.bbox] for block in doc.blocks[first:] if block.kind == "table" and block.bbox]
+        tables_px += [[v * scale for v in grid.bbox] for grid in [*grids, *learned_grids]]
+        if _flag_numbers_outside(doc, index, flagger, engine, gray, words + tables_px, words, scale):
+            flags = flags + ["number_flags_capped"]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
         _unrotate_records(doc, first_block, first_unread, index, deskew, center)
@@ -2960,10 +2989,43 @@ def _validated_rectified_tables(doc: Document, index: int, engine, rectified, sc
         return None
     for block in blocks:
         block.bbox = rectified.source_box(block.bbox, scale)
+        for row in block.cells or []:
+            for cell in row:
+                _move_number_boxes(cell, lambda box: rectified.source_box(box, scale))
     for entry in unread:
         if entry.bbox is not None:
             entry.bbox = rectified.source_box(entry.bbox, scale)
     return blocks, chars
+
+
+def _cell_number_boxes(text, result, geometry, window, scale, offset):
+    """Project matched cell words through crop and resize geometry to page points."""
+    if result is None:
+        return None
+    lines = [line for line in result.lines if line.text.strip()]
+    if "\n".join(line.text for line in lines) != text:
+        return None  # the emitted cell came from a different reading
+
+    (crop_x, crop_y), (step_x, step_y) = geometry
+    left, top, right, bottom = window
+
+    def placed(box):
+        return numberflags.project_word_box(
+            [box[0] * step_x + crop_x, box[1] * step_y + crop_y,
+             box[2] * step_x + crop_x, box[3] * step_y + crop_y],
+            (0, 0), (right - left, bottom - top), scale,
+        )
+
+    found, start = [], 0
+    dx, dy = left / scale + offset[0], top / scale + offset[1]
+    for line in lines:
+        for item in numberflags.number_locations(line.text, line.words, placed):
+            item["start"] += start
+            item["end"] += start
+            item["bbox"] = [v + (dy if i % 2 else dx) for i, v in enumerate(item["bbox"])]
+            found.append(item)
+        start += len(line.text) + 1
+    return found
 
 
 def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, numbers=None, offset=(0.0, 0.0), *, text_scale=None, form_probe=()) -> tuple[list[Block], int]:
@@ -2975,6 +3037,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     """
     ox, oy = offset
     layout = (doc._ocr_settings or {}).get("layout") == "v1"
+    locate_numbers = _number_flags_enabled(doc)
+    flagger = _number_flagger(doc, engine) if grids else None
     dpi = round(scale * 72)
     blocks: list[Block] = []
     read = 0
@@ -3003,8 +3067,13 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     crop, faint = faint_cell_image(crop), True
                 inked += 1
                 native_crop = crop if text_scale is not None and text_scale < 1 else None
+                geometry = ((0, 0), (1, 1))
                 if text_scale is not None:
-                    crop = isolated_cell_text(crop, text_scale)
+                    if locate_numbers:
+                        crop, origin, pixel_scale = isolated_cell_text_geometry(crop, text_scale)
+                        geometry = origin, pixel_scale
+                    else:
+                        crop = isolated_cell_text(crop, text_scale)
                 psm = cell_psm(crop)
                 result = None
                 try:
@@ -3015,7 +3084,11 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     text, cell_flags = "", ["ocr_failed"]
                 if result is not None and not text and native_crop is not None and not time_up(doc):
                     # Reducing a rectified crop can erase weak strokes in an otherwise readable cell.
-                    native_crop = isolated_cell_text(native_crop, 1)
+                    if locate_numbers:
+                        native_crop, origin, pixel_scale = isolated_cell_text_geometry(native_crop, 1)
+                        native_geometry = origin, pixel_scale
+                    else:
+                        native_crop = isolated_cell_text(native_crop, 1)
                     native_psm = cell_psm(native_crop)
                     try:
                         native = engine.recognize(native_crop, dpi=dpi, psm=native_psm)
@@ -3026,6 +3099,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                         if ((native.mean_confidence or 0) >= REGION_MIN_CONFIDENCE
                                 and any(ch.isalnum() for ch in native_text)):
                             crop, psm, result, text = native_crop, native_psm, native, native_text
+                            if locate_numbers:
+                                geometry = native_geometry
                             cell_flags.append("ocr_cell_native_scale_retry")
                 if layout and result is not None:
                     if not time_up(doc):
@@ -3097,8 +3172,16 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             empty -= 1
                             cell_flags.remove("ocr_empty_with_ink")
                         text = "\n".join(line.text for line in augmented.lines if line.text.strip())
+                if flagger is not None and not time_up(doc):
+                    first_kept = {"model": engine.lang, "text": text, "confidence": first["confidence"]}
+                    readings = _flag_cell_numbers(flagger, crop, dpi, psm, result, first_kept, readings, cell_flags)
                 read += sum(1 for ch in text if not ch.isspace())
-                out_row.append(Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=cell_flags, readings=readings))
+                boxes = None
+                if locate_numbers:
+                    window = cell_window(image.size, cell["box"], scale)
+                    boxes = _cell_number_boxes(text, result, geometry, window, scale, offset)
+                out_row.append(Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=cell_flags,
+                                    readings=readings, number_boxes=boxes))
             unread_cells += empty
             if inked and empty == inked:
                 boxes = [c["box"] for c in row if c["box"] is not None]
@@ -3291,6 +3374,61 @@ def _second_number_reading(numbers, crop, dpi: int, psm: int, first: dict, cell_
     return text, None, reading
 
 
+def _number_flags_enabled(doc: Document) -> bool:
+    # Additional OCR calls could exhaust the document's deadline and truncate its text.
+    return bool((doc._ocr_settings or {}).get("flag_numbers")) and doc._deadline is None
+
+
+def _number_flagger(doc: Document, engine):
+    """The number model for ``ocr_flag_numbers``, or None when it is off or has no second model to read with."""
+    if not (doc._ocr_settings or {}).get("flag_numbers"):
+        return None
+    numbers = number_engine_for(doc) if _number_flags_enabled(doc) else None
+    if numbers is None or numbers is engine or numbers.lang == engine.lang:
+        if "number_flags_unavailable" not in doc.flags:
+            doc.flags.append("number_flags_unavailable")
+        return None
+    return numbers
+
+
+def _flag_cell_numbers(numbers, crop, dpi: int, psm: int, cell_result, first: dict, readings, cell_flags: list[str]):
+    """A table cell read once more for numbers its text does not have. Returns the cell's readings; the flag is
+    added to ``cell_flags`` and the text is left as it is."""
+    try:
+        result = numbers.recognize(crop, dpi=dpi, psm=psm)
+    except OcrUnavailable:
+        return readings
+    found = numberflags.missing_in_cell(first["text"], result, cell_result or OcrResult([]))
+    if not found:
+        return readings
+    cell_flags.append(numberflags.FLAG)
+    return [*(readings or [first]), numberflags.reading(numbers.lang, found)]
+
+
+def _flag_numbers_outside(doc: Document, index: int, numbers, engine, gray, covered_px, words_px, scale: float) -> bool:
+    """Add one located flag per number word read in the ink outside each prior word."""
+    height = numberflags.line_height(words_px, scale)
+    rest = numberflags.paint_out(gray, covered_px, max(2, round(0.12 * height)))
+    found_regions, capped = numberflags.regions(rest, height)
+    for box in found_regions:
+        if time_up(doc):
+            break
+        crop, origin = numberflags.region_crop(rest, box, height)
+        try:
+            result = numbers.recognize(crop, dpi=round(scale * 72), psm=7)
+        except OcrUnavailable:
+            continue
+        for word in numberflags.missing_numbers("", result):
+            loc = numberflags.project_word_box(word.bbox, origin, gray.size, scale)
+            if loc is not None:
+                doc.unread.append(Unread(
+                    scope="block", reason=numberflags.FLAG, page=index, bbox=loc,
+                    detail="a second reading of ink outside every word read finds a number",
+                    readings=[{"model": engine.lang, "text": "", "confidence": None}, numberflags.reading(numbers.lang, [word])],
+                ))
+    return capped
+
+
 def _layer_line_boxes(boxes) -> list[list[float]]:
     """A text layer's character boxes merged into line boxes (points): characters whose vertical
     centres lie within half a height of each other and that sit at most three heights apart."""
@@ -3326,6 +3464,7 @@ def _repeat_region(doc: Document, index: int, box, record: dict, digest: str) ->
             block.bbox = moved(block.bbox)
         for line in block.lines or []:
             line.bbox = moved(line.bbox)
+            _move_number_boxes(line, moved)
         block.flags = [f for f in block.flags if f != "repeated_image_text"] + ["repeated_image_text"]
         block.checks = {**(block.checks or {}), "repeated_image": {"first_page": record["page"], "image": digest}}
         chars += sum(1 for ch in block.text if not ch.isspace())

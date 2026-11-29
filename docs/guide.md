@@ -926,6 +926,22 @@ In scanned tables, each number cell keeps every model's reading in `readings`. A
 
 Without the `eng` model, heb reads the numbers alone, and the document is flagged `numbers_read_with_main_model`.
 
+### Flags for numbers OCR may have missed (experimental)
+
+A number that OCR drops leaves nothing in the text to check. `--ocr-flag-numbers` (`ocr_flag_numbers=True`), off by
+default, asks Tesseract's `eng` model about the page image again:
+- **a scanned table cell** with ink: where `eng` reads more numbers than the cell's text holds, the cell is flagged
+  `number_possibly_missed`;
+- **ink outside every word read** on an OCR page: where `eng` reads a number there, `unread` gets a
+  `number_possibly_missed` entry with the region's `bbox` (at most 24 regions a page, those with the most ink).
+
+Both readings are kept, and **no text changes**: text, Markdown, CSV, XLSX and DOCX are the same with the option on or
+off. Treat a flag as a place to look: `eng` can read letters or marks as digits. **No flag does not mean nothing is
+missing**: a number misread in place, or dropped inside a word's box, has no unread ink. The option does not cover
+image regions on pages read through their text layer, or the hosted and handwriting readers. It costs one more
+Tesseract call per inked table cell and per region; with a `time_limit`, that time can leave later pages unread. Its
+thresholds are provisional, and it is not measured on a held-out set yet.
+
 ### Latin review on OCR pages
 
 The primary OCR model reads the page. With number checks enabled, the

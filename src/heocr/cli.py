@@ -133,6 +133,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: read a page again with a local threshold when it comes out with no word")
     parser.add_argument("--ocr-straighten-photos", action="store_true",
                         help="experimental: straighten image inputs turned by more than 3 degrees before OCR")
+    parser.add_argument("--ocr-flag-numbers", action="store_true",
+                        help="experimental: flag numbers the OCR text may have missed; no text changes")
     parser.add_argument("--ocr-footer-order", action="store_true",
                         help="finish the body before an isolated footer on fast-mix scan and issuer OCR pages")
     parser.add_argument("--ocr-phone-geometry", action="store_true",
@@ -257,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
             ocr_footer_order=args.ocr_footer_order,
             ocr_retry_empty=args.ocr_retry_empty,
             ocr_straighten_photos=args.ocr_straighten_photos,
+            ocr_flag_numbers=args.ocr_flag_numbers,
             document_roles=args.document_roles,
             phone_model=args.phone_model,
             phone_model_sha256=args.phone_model_sha256,
