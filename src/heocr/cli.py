@@ -137,6 +137,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
     parser.add_argument("--ocr-drop-leaders", action="store_true",
                         help="experimental: paint over the dotted leaders of fill-in forms before OCR")
+    parser.add_argument("--ocr-try-turns", action="store_true",
+                        help="experimental: read a page on its side or head, when it does not read well as it stands")
     parser.add_argument("--ocr-footer-order", action="store_true",
                         help="finish the body before an isolated footer on fast-mix scan and issuer OCR pages")
     parser.add_argument("--ocr-phone-geometry", action="store_true",
@@ -263,6 +265,7 @@ def main(argv: list[str] | None = None) -> int:
             ocr_straighten_photos=args.ocr_straighten_photos,
             ocr_flag_numbers=args.ocr_flag_numbers,
             ocr_drop_leaders=args.ocr_drop_leaders,
+            ocr_try_turns=args.ocr_try_turns,
             document_roles=args.document_roles,
             phone_model=args.phone_model,
             phone_model_sha256=args.phone_model_sha256,

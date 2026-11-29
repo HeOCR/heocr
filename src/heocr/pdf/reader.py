@@ -21,6 +21,7 @@ from heocr import repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
+from heocr.ocr import orientation
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.ocr.leaders import drop_leaders
 from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the PDF route)
@@ -2318,6 +2319,28 @@ def _kept_photo_reading(doc: Document, engine, image, dpi: int):
     return None
 
 
+def _unquarter_records(doc: Document, first_block: int, first_unread: int, index: int, degrees: int, size) -> None:
+    """Boxes a page recorded after a quarter or half turn (blocks, lines, number boxes, unread entries), back in
+    the coordinates it had before (``size`` points)."""
+    def before(box):
+        return orientation.box_before_turn(box, degrees, size)
+
+    for block in doc.blocks[first_block:]:
+        if block.page != index:
+            continue
+        if block.bbox:
+            block.bbox = before(block.bbox)
+        for line in block.lines or []:
+            line.bbox = before(line.bbox)
+            _move_number_boxes(line, before)
+        for row in block.cells or []:
+            for cell in row:
+                _move_number_boxes(cell, before)
+    for entry in doc.unread[first_unread:]:
+        if entry.page == index and entry.bbox:
+            entry.bbox = before(entry.bbox)
+
+
 def _turned_photo(image, scale: float, form_image, angle: float):
     """The photo (and its colour copy) turned by ``angle`` onto a larger canvas, so nothing is cut off. The new
     corners take the level around the photo's rim: a lighter or darker fill would add a second tone for the
@@ -2514,6 +2537,21 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
                 flags = flags + ["ocr_photo_straightened"]
                 signals["ocr_photo_turn_degrees"] = angle
                 signals["render_dpi"] = round(scale * 72, 1)
+    quarter_turn = 0
+    quarter_read = None  # (the image read for orientation, its reading): reused as the page's reading
+    if (doc._ocr_settings or {}).get("try_turns") and engine.psm == 3 and not time_up(doc):
+        # A straightened photo has been read already: that reading stands for the page as it is.
+        read_already = turned_read[1] if turned_read is not None and turned_read[0] is image else None
+        chosen = orientation.best_turn(engine, image, round(scale * 72), stop=lambda: time_up(doc), first=read_already)
+        if chosen is not None:
+            quarter_turn, upright, reading = chosen
+            if quarter_turn:
+                size_before_turn = (image.size[0] / scale, image.size[1] / scale)
+                image = upright
+                form_image = None if form_image is None else orientation.turned(form_image, quarter_turn)
+                flags = flags + ["ocr_page_turned"]
+                signals["ocr_page_turn_degrees"] = quarter_turn
+            quarter_read = (image, reading)
     # A skewed scan is turned straight first: ruling detection looks for straight runs, and at a
     # degree of skew a ruling leaves its pixel row before it is long enough to count (set C's heavily
     # skewed table scans had no table found at all). Every box this page records is turned back.
@@ -2609,6 +2647,8 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
                 result = turned_read[1]
                 if turned_read[2]:
                     flags = flags + ["ocr_empty_page_retried"]
+            if result is None and quarter_read is not None and page_image is quarter_read[0]:
+                result = quarter_read[1]
             if (page is not None and page_class == "T5" and doc._rtl and dpi == RENDER_DPI and engine.psm == 3
                     and not (grids or rectified or routes.pending(doc))):
                 from heocr.ocr.scan_gaps import bridge_scan_stroke_gaps, has_prose_column
@@ -2902,6 +2942,8 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
         _unrotate_records(doc, first_block, first_unread, index, deskew, center)
+    if quarter_turn:
+        _unquarter_records(doc, first_block, first_unread, index, quarter_turn, size_before_turn)
     if photo_turn is not None:
         turned_size = (image.size[0] / scale, image.size[1] / scale)
         _unturn_photo_records(doc, first_block, first_unread, index, photo_turn, turned_size, (width, height))
@@ -2924,6 +2966,8 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         doc.blocks.extend(learned_blocks)
         if deskew:
             _unrotate_records(doc, first_learned, first_cell_unread, index, deskew, center)
+        if quarter_turn:
+            _unquarter_records(doc, first_learned, first_cell_unread, index, quarter_turn, size_before_turn)
         if photo_turn is not None:
             _unturn_photo_records(doc, first_learned, first_cell_unread, index, photo_turn, turned_size, (width, height))
         read += learned_chars
