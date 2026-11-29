@@ -44,6 +44,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     text_rows,
     unrotate_box,
 )
+from heocr.pdf import numberflags
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.frame import frame_of
 from heocr.pdf.lines import Atom, PageLines, build_lines, line_is_rtl, logical_text, paragraphs
@@ -2830,6 +2831,15 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
             for line in block.lines or ():
                 if reading := line_records.by_line.get(id(line)):
                     line._form_grid_words = tuple((word.text, word.bbox) for word in reading.words)
+    flagger = None if page_failed or rectified else _number_flagger(doc, engine)
+    if flagger is not None and not time_up(doc):  # the clock is read only when the option is on
+        # Words, not lines: a line's box would hide a number dropped from between its words. Tables are left to
+        # their cells.
+        words = [box for line in [*result.lines, *entries] for box in ([w.bbox for w in line.words] or [line.bbox])]
+        tables_px = [[v * scale for v in block.bbox] for block in doc.blocks[first:] if block.kind == "table" and block.bbox]
+        tables_px += [[v * scale for v in grid.bbox] for grid in [*grids, *learned_grids]]
+        if _flag_numbers_outside(doc, index, flagger, engine, gray, words + tables_px, words, scale):
+            flags = flags + ["number_flags_capped"]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
         _unrotate_records(doc, first_block, first_unread, index, deskew, center)
@@ -2975,6 +2985,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     """
     ox, oy = offset
     layout = (doc._ocr_settings or {}).get("layout") == "v1"
+    flagger = _number_flagger(doc, engine) if grids else None
     dpi = round(scale * 72)
     blocks: list[Block] = []
     read = 0
@@ -3097,6 +3108,9 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             empty -= 1
                             cell_flags.remove("ocr_empty_with_ink")
                         text = "\n".join(line.text for line in augmented.lines if line.text.strip())
+                if flagger is not None and not time_up(doc):
+                    first_kept = {"model": engine.lang, "text": text, "confidence": first["confidence"]}
+                    readings = _flag_cell_numbers(flagger, crop, dpi, psm, result, first_kept, readings, cell_flags)
                 read += sum(1 for ch in text if not ch.isspace())
                 out_row.append(Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=cell_flags, readings=readings))
             unread_cells += empty
@@ -3289,6 +3303,56 @@ def _second_number_reading(numbers, crop, dpi: int, psm: int, first: dict, cell_
     if disagreed:
         cell_flags.append("number_disagreement")
     return text, None, reading
+
+
+def _number_flagger(doc: Document, engine):
+    """The number model for ``ocr_flag_numbers``, or None when it is off or has no second model to read with."""
+    if not (doc._ocr_settings or {}).get("flag_numbers"):
+        return None
+    numbers = number_engine_for(doc)
+    if numbers is None or numbers is engine or numbers.lang == engine.lang:
+        if "number_flags_unavailable" not in doc.flags:
+            doc.flags.append("number_flags_unavailable")
+        return None
+    return numbers
+
+
+def _flag_cell_numbers(numbers, crop, dpi: int, psm: int, cell_result, first: dict, readings, cell_flags: list[str]):
+    """A table cell read once more for numbers its text does not have. Returns the cell's readings; the flag is
+    added to ``cell_flags`` and the text is left as it is."""
+    try:
+        result = numbers.recognize(crop, dpi=dpi, psm=psm)
+    except OcrUnavailable:
+        return readings
+    found = numberflags.missing_in_cell(first["text"], result, cell_result or OcrResult([]))
+    if not found:
+        return readings
+    cell_flags.append(numberflags.FLAG)
+    return [*(readings or [first]), numberflags.reading(numbers.lang, found)]
+
+
+def _flag_numbers_outside(doc: Document, index: int, numbers, engine, gray, covered_px, words_px, scale: float) -> bool:
+    """Ink outside every word read, asked again for numbers: an ``unread`` entry with its box for each region
+    where the number model reads one. Returns whether the page had more regions than are read."""
+    height = numberflags.line_height(words_px, scale)
+    rest = numberflags.paint_out(gray, covered_px, max(2, round(0.12 * height)))
+    found_regions, capped = numberflags.regions(rest, height)
+    for box in found_regions:
+        if time_up(doc):
+            break
+        try:
+            result = numbers.recognize(numberflags.region_crop(rest, box, height), dpi=round(scale * 72), psm=7)
+        except OcrUnavailable:
+            continue
+        found = numberflags.missing_numbers("", result)
+        if not found:
+            continue
+        doc.unread.append(Unread(
+            scope="block", reason=numberflags.FLAG, page=index, bbox=[v / scale for v in box],
+            detail="a second reading of ink outside every word read finds a number",
+            readings=[{"model": engine.lang, "text": "", "confidence": None}, numberflags.reading(numbers.lang, found)],
+        ))
+    return capped
 
 
 def _layer_line_boxes(boxes) -> list[list[float]]:

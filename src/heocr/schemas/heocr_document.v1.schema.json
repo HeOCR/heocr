@@ -158,7 +158,8 @@
         "reason": {"type": "string"},
         "page": {"type": "integer", "minimum": 0},
         "bbox": {"$ref": "#/$defs/box"},
-        "detail": {"type": "string"}
+        "detail": {"type": "string"},
+        "readings": {"type": "array", "items": {"$ref": "#/$defs/reading"}}
       }
     }
   }
