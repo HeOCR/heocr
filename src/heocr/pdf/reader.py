@@ -1133,8 +1133,8 @@ def _report_side_losses(doc: Document, index: int, text: PageText, flags: list[s
 
 
 def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | None = None, shifted: dict | None = None) -> None:
-    width, height = page.get_size()
     text = page_text(page, eth_fonts, font_maps, shifted=shifted)
+    width, height = page.get_size()  # after the frame: a page whose CropBox shows nothing has its MediaBox by now
     stats = object_stats(page)
     built = build_lines(text.atoms)
     chars = "".join(a.text for a in text.atoms)
