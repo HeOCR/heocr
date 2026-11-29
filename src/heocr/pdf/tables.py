@@ -391,15 +391,19 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                 text = ledger.text(mine, rtl, cell_lines)
                 placed += sum(1 for a in mine if not a.is_space)
                 narrow = cell["box"][2] - cell["box"][0] < NARROW_CELL and cell["rowspan"] == 1 and not mine
+                box = None if proposed else list(cell["box"])  # a learned grid's boxes are not lines the page draws
                 if narrow and out_row and "merged_above" not in out_row[-1].flags:
                     # An empty sliver between doubled borders: folded into its neighbour's span.
                     out_row[-1].colspan += cell["colspan"]
+                    out_row[-1].bbox = _around(out_row[-1].bbox, box)
                     continue
-                out_row.append(Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=["narrow"] if narrow else [], _lines=cell_lines))
+                out_row.append(Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=["narrow"] if narrow else [], _lines=cell_lines, bbox=box))
             # A leading sliver joins the cell after it.
             while len(out_row) > 1 and "narrow" in out_row[0].flags:
                 sliver = out_row.pop(0)
                 out_row[0].colspan += sliver.colspan
+                if "merged_above" not in out_row[0].flags:  # a placeholder has no box: its cell is above
+                    out_row[0].bbox = _around(out_row[0].bbox, sliver.bbox)
             for cell_out in out_row:
                 if "narrow" in cell_out.flags:
                     cell_out.flags.remove("narrow")
@@ -420,6 +424,13 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
         )
         grids.append(list(table.xs))
     return blocks, remaining, placed, len(rejected), grids
+
+
+def _around(box: list[float] | None, other: list[float] | None) -> list[float] | None:
+    """The box around two cell boxes, or None when either is unknown."""
+    if box is None or other is None:
+        return None
+    return [min(box[0], other[0]), min(box[1], other[1]), max(box[2], other[2]), max(box[3], other[3])]
 
 
 NARROW_CELL = 12.0  # pt: an empty cell narrower than this is a sliver between doubled borders

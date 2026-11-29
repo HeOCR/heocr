@@ -105,7 +105,8 @@
         "colspan": {"type": "integer", "minimum": 1, "maximum": 1000},
         "rowspan": {"type": "integer", "minimum": 1, "maximum": 1000},
         "flags": {"$ref": "#/$defs/flags"},
-        "readings": {"type": "array", "items": {"$ref": "#/$defs/reading"}}
+        "readings": {"type": "array", "items": {"$ref": "#/$defs/reading"}},
+        "bbox": {"$ref": "#/$defs/box"}
       }
     },
     "block": {
