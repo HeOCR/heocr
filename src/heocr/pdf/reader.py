@@ -52,6 +52,7 @@ from heocr.pdf.ocrmargins import attach_margin_numbers
 from heocr.pdf.ocrorder import order_across_disjoint_gaps
 from heocr.pdf.ocrrows import TableRows, table_rows
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
+from heocr.pdf.ocrhalfsize import add_halfsize_lines
 from heocr.pdf.ocrpixel import recover_pixel_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
 from heocr.pdf.ocrlatin import reread_latin_edges, reread_latin_runs
@@ -2664,6 +2665,18 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
                 signals["ocr_phone_geometry_line_sha256"] = corrected.line_model_sha256
             elif profile := doc.options["ocr"].get("profile"):
                 signals["ocr_phone_geometry_line_sha256"] = profile["line_model_sha256"]
+    halfsize_lines = 0
+    if (settings.get("halfsize_lines") and english_page is not None and doc._rtl and historical is None
+            and not (page_failed or rectified or time_up(doc))):
+        english, english_size = english_page
+        added = add_halfsize_lines(engine, gray, result, [line.bbox for line in english.lines], english_size,
+                                   scale, blocked=[table.bbox for table in unruled],
+                                   stop=lambda: time_up(doc))
+        if added is not result:
+            halfsize_lines = len(added.lines) - len(result.lines)
+            result = added
+            short, outside_share = short_for_ink(gray, result)
+            flags = flags + ["ocr_halfsize_lines_added"]
     columns = None
     if layout and doc._rtl:
         ltr_changes += ocr_layout.normalize_ltr(line for line in result.lines if id(line) not in taken)
@@ -2807,6 +2820,7 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
               **({"ocr_same_column_lines_recovered": recovered_lines} if recovered_lines else {}),
               **({"ocr_photo_gap_lines_recovered": photo_gap_lines} if photo_gap_lines else {}),
               **({"ocr_pixel_lines_recovered": pixel_gap_lines} if pixel_gap_lines else {}),
+              **({"ocr_halfsize_lines_added": halfsize_lines} if halfsize_lines else {}),
               **({"ocr_contained_fragments_removed": fragments_removed} if fragments_removed else {}),
               **({"ocr_camera_line_fragments_joined": joined_camera_lines} if joined_camera_lines else {}),
               **({"number_words_reread": number_words[0], "number_words_replaced": number_words[1]} if number_words else {}),

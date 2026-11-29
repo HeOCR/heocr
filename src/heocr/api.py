@@ -99,6 +99,7 @@ def extract(
     ocr_oblique_rivok: bool = False,
     ocr_issuer_staggered_lanes: bool = False,
     ocr_footer_order: bool = False,
+    ocr_halfsize_lines: bool = False,
     document_roles: bool = False,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
@@ -184,6 +185,9 @@ def extract(
     ``profile="fast-mix-v2"`` enables three refinements to that recipe. Use
     ``ocr_phone_latin_edges``, ``ocr_oblique_rivok`` or
     ``ocr_issuer_staggered_lanes`` with fast-mix-v1 to exercise each refinement alone.
+    ``ocr_halfsize_lines=True`` (experimental, off by default) adds lines that the half-size number
+    pass cut and the page reading missed, each only when two readings of its crop agree. It does
+    nothing when numbers are not checked.
     ``ocr_footer_order=True`` moves an isolated footer after the body on fast-mix
     scanner and issuer OCR pages.
     ``photo_preprocess="gray-otsu"`` explicitly selects internal Otsu thresholding for the
@@ -500,6 +504,9 @@ def extract(
         if ocr_footer_order and ocr_capture_type in ("issuer-render", "scanner"):
             doc._ocr_settings["footer_order"] = True
             doc.options["ocr"]["footer_order"] = True
+    if ocr_halfsize_lines and doc._ocr_settings is not None:
+        doc._ocr_settings["halfsize_lines"] = True
+        doc.options["ocr"]["halfsize_lines"] = True
     if ocr_old_print_model is not None:
         from heocr.ocr.old_print import PHIST_V2_SHA256
 

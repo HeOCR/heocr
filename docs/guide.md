@@ -384,6 +384,13 @@ To use one refinement with `--profile fast-mix-v1`, pass
 `--ocr-phone-latin-edges`, `--ocr-oblique-rivok` or
 `--ocr-issuer-staggered-lanes`. Each flag applies only to its capture route.
 
+`--ocr-halfsize-lines` (experimental, off by default; Python: `ocr_halfsize_lines=True`) uses the
+layout of the half-size page reading that the number check already makes. Where it has a line-sized
+box on a spot no line covers, next to a line in the same column and with clear space at both ends,
+the page's model reads the crop as one line. The line is added only when two readings agree.
+Existing lines are not changed or moved, and added lines get no second number reading. It does
+nothing when numbers are not checked.
+
 Add `--ocr-footer-order` to a fast-mix scan or issuer OCR run to finish the
 body before a short, detached footer. The rule preserves each block's text
 and geometry. It leaves tables, form entries and connected bottom text in

@@ -4,6 +4,12 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+### Added
+
+- **Experimental, off by default: `--ocr-halfsize-lines`.** The number check also reads the page at half size. Where that reading has a line-sized box on a spot no line covers, its ends are clear, and its place in the reading order is clear, the page's model reads the crop. The line is added only when two readings agree.
+
 ## 0.3.0
 
 ### Changed
