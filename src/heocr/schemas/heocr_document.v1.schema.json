@@ -167,7 +167,7 @@
       "type": "object",
       "required": ["scope", "reason"],
       "properties": {
-        "scope": {"enum": ["document", "page", "block"]},
+        "scope": {"enum": ["document", "page", "block", "line", "part_line"]},
         "reason": {"type": "string"},
         "page": {"type": "integer", "minimum": 0},
         "bbox": {"$ref": "#/$defs/box"},

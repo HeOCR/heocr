@@ -110,20 +110,21 @@ class ChoiceTest(unittest.TestCase):
 
 
 class EveryBoxTest(unittest.TestCase):
-    def test_number_boxes_of_lines_and_cells_are_turned_back_too(self):
+    def test_cells_and_number_boxes_are_turned_back(self):
         size = (400.0, 300.0)
 
         def number():
             return [{"start": 0, "end": 2, "text": "14", "bbox": [10.0, 20.0, 30.0, 40.0]}]
 
         line = Line("14", [10.0, 20.0, 30.0, 40.0], number_boxes=number())
-        cell = Cell("14", number_boxes=number())
+        cell = Cell("14", bbox=[8.0, 18.0, 35.0, 45.0], number_boxes=number())
         text = Block(kind="text", text="14", page=0, bbox=[10.0, 20.0, 30.0, 40.0], lines=[line], source="ocr", tool="t")
         table = Block(kind="table", cells=[[cell]], page=0, bbox=[10.0, 20.0, 30.0, 40.0], source="ocr", tool="t")
         reader._unquarter_records(mock.Mock(blocks=[text, table], unread=[]), 0, 0, 0, 90, size)
         expected = orientation.box_before_turn([10.0, 20.0, 30.0, 40.0], 90, size)
         for box in (text.bbox, line.bbox, line.number_boxes[0]["bbox"], table.bbox, cell.number_boxes[0]["bbox"]):
             self.assertEqual(box, expected)
+        self.assertEqual(cell.bbox, orientation.box_before_turn([8.0, 18.0, 35.0, 45.0], 90, size))
 
 
 class ReaderTest(unittest.TestCase):
@@ -168,6 +169,26 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(engine.recognize.call_count, 1)
         self.assertIn("ocr_photo_straightened", doc.pages[0].flags)
         self.assertNotIn("ocr_page_turned", doc.pages[0].flags)
+
+    def test_photo_and_quarter_turns_use_the_original_straightened_canvas(self):
+        image = upright_page()
+        visited_sizes = []
+
+        def answer(picture):
+            visited_sizes.append(picture.size)
+            # One confident word justifies a shallow photo turn. The quarter turn
+            # gives a stronger reading on the landscape canvas.
+            return reading(count=1) if picture.width < picture.height else reading()
+
+        with mock.patch.object(reader, "photo_skew_angle", return_value=12.0), \
+             mock.patch.object(reader, "skew_angle", return_value=0.0), \
+             mock.patch.object(reader, "_unturn_photo_records", wraps=reader._unturn_photo_records) as map_photo:
+            doc, _ = self.extract(answer, image, ocr_try_turns=True, ocr_straighten_photos=True)
+        self.assertIn("ocr_photo_straightened", doc.pages[0].flags)
+        self.assertIn("ocr_page_turned", doc.pages[0].flags)
+        self.assertNotEqual(visited_sizes[0], visited_sizes[1])
+        for actual, expected in zip(map_photo.call_args.args[5], visited_sizes[0], strict=True):
+            self.assertAlmostEqual(actual, expected * doc.pages[0].width / image.width, delta=0.1)
 
     def test_off_by_default_and_free_on_a_page_that_reads(self):
         doc, engine = self.extract(lambda image: reading(), upright_page())

@@ -3,7 +3,7 @@ import json
 import unittest
 
 import heocr
-from heocr.contract import SCHEMA_ID, Block, Cell, ContractError, Document, Line, Page, Unread, validate
+from heocr.contract import SCHEMA_ID, Block, Cell, ContractError, Document, Line, Page, Unread, json_schema, validate
 
 
 def _doc() -> Document:
@@ -96,6 +96,13 @@ class ContractTest(unittest.TestCase):
         doc.unread.append(Unread(scope="page", reason="class_T5_no_route", page=0))
         payload = doc.to_dict()
         self.assertEqual(payload["unread"], [{"scope": "page", "reason": "class_T5_no_route", "page": 0}])
+
+    def test_line_unread_scopes_are_additive(self) -> None:
+        scopes = ("document", "page", "block", "line", "part_line")
+        doc = _doc()
+        doc.unread.extend(Unread(scope=scope, reason="invented", page=0, bbox=[10, 10, 20, 20]) for scope in scopes)
+        self.assertEqual(tuple(entry["scope"] for entry in doc.to_dict()["unread"]), scopes)
+        self.assertEqual(tuple(json_schema()["$defs"]["unread"]["properties"]["scope"]["enum"]), scopes)
 
     def test_not_an_object(self) -> None:
         self.assertEqual(validate([]), ["record is not an object"])
