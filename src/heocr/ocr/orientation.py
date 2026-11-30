@@ -36,6 +36,13 @@ def sure_words(result) -> int:
     return sum(c >= SURE_WORD for line in result.lines if not _on_end(line) for c in line.confidences)
 
 
+def read_words(result) -> int:
+    """The confident words of a reading's flat lines that hold two letters or digits or more. A single sign, a stray
+    character or a run of dots, as textures give, doesn't count."""
+    return sum(word.confidence >= SURE_WORD and sum(c.isalnum() for c in word.text) >= 2
+               for line in result.lines if not _on_end(line) for word in line.words)
+
+
 def stands(result) -> bool:
     return lies_flat(result) and (result.mean_confidence or 0) >= STANDS and sure_words(result) >= MIN_STANDING
 

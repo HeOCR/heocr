@@ -14,6 +14,7 @@ import heocr
 from heocr import contract
 from heocr.cli import main
 from tests.synth.docx import Docx, image_run, para
+from tests.synth.photofixes import switch_off
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 from tests.test_docx_images import png
 from tests.test_images import encoded, page_image
@@ -95,6 +96,7 @@ class TimeLimitTest(unittest.TestCase):
 
 class TimeLimitOcrTest(unittest.TestCase):
     def setUp(self) -> None:
+        switch_off(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         tessdata = Path(self.tmp.name) / "tessdata"

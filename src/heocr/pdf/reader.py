@@ -2355,20 +2355,50 @@ def _confident(result) -> bool:
     return bool(result.words) and result.mean_confidence >= PHOTO_MIN_CONFIDENCE
 
 
+def _near_empty(result) -> bool:
+    """Whether a page-wide reading is empty or nearly so: too few confident words for the page to count as read."""
+    return orientation.read_words(result) < orientation.MIN_STANDING
+
+
+def _more_sure(candidate, current) -> bool:
+    """Whether a photo fix's reading replaces another one: confident enough, with enough confident words for the page
+    to count as read, and more of them than the other."""
+    return (_confident(candidate) and not _near_empty(candidate)
+            and orientation.read_words(candidate) > orientation.read_words(current))
+
+
+def _retried(doc: Document, engine, image, dpi: int, result):
+    """A near-empty reading's second try with Tesseract's local (Sauvola) threshold, when ``retry_empty`` asks for it:
+    ``(the better result, "kept" or "dropped" for the second try, or None when there was none)``.
+
+    Tesseract's default threshold is one level for the whole page. On a photo it can fall between the sheet and what
+    surrounds it, and the sheet turns black. Sauvola's threshold is local."""
+    if not ((doc._ocr_settings or {}).get("retry_empty") and engine.psm == 3 and _near_empty(result)
+            and not time_up(doc)):
+        return result, None
+    try:
+        again = engine.recognize(image, dpi=dpi, thresholding=SAUVOLA_THRESHOLDING)
+    except OcrUnavailable:
+        return result, None
+    return (again, "kept") if _more_sure(again, result) else (result, "dropped")
+
+
+def _note_photo_fix(signals: dict, fix: str, outcome: str) -> None:
+    """A page's record of a photo fix that fired: ``signals.ocr_photo_fixes[fix]`` says whether its reading was
+    ``kept`` or ``dropped``. A page where no fix fired has no such signal."""
+    signals["ocr_photo_fixes"] = {**signals.get("ocr_photo_fixes", {}), fix: outcome}
+
+
 def _kept_photo_reading(doc: Document, engine, image, dpi: int):
-    """The reading of a straightened photo, when it is confident enough to keep: ``(result, retried)``, or None.
-    With ``retry_empty``, a reading with no word is tried again with the local threshold, as an upright page is."""
+    """The reading of a straightened photo, when it is confident enough to keep: ``(result, second try's outcome)``,
+    or None.
+    With ``retry_empty``, a near-empty reading is tried again with the local threshold, as an upright page is."""
     try:
         result = engine.recognize(image, dpi=dpi)
-        if _confident(result):
-            return result, False
-        if not result.words and (doc._ocr_settings or {}).get("retry_empty") and engine.psm == 3 and not time_up(doc):
-            result = engine.recognize(image, dpi=dpi, thresholding=SAUVOLA_THRESHOLDING)
-            if _confident(result):
-                return result, True
     except OcrUnavailable:
-        pass
-    return None
+        return None
+    result, retry = _retried(doc, engine, image, dpi, result)
+    return (result, retry) if _confident(result) else None
 
 
 def _unquarter_records(doc: Document, first_block: int, first_unread: int, index: int, degrees: int, size) -> None:
@@ -2572,15 +2602,23 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         flags = flags + ["render_dpi_reduced"]
     signals = {**signals, "render_dpi": round(scale * 72, 1)}
     photo_turn = None
-    turned_read = None  # (the turned image, its reading, whether that was the retry): reused as the page's reading
+    photo_read = None  # (an image, its reading, its second try's outcome): reused as the page's reading
     if (doc._ocr_settings or {}).get("straighten_photos") and page is None and not time_up(doc):
         angle = photo_skew_angle(image)
         if angle:
             turned, turned_scale, turned_form = _turned_photo(image, scale, form_image, angle)
             reading = _kept_photo_reading(doc, engine, turned, round(turned_scale * 72))
-            if reading is not None:  # a turn is taken only when the page then reads with confidence
+            if reading is not None:
+                try:  # the page as it stands, to compare with; if the turn is dropped, this is its reading
+                    as_is = engine.recognize(image, dpi=round(scale * 72))
+                except OcrUnavailable:
+                    as_is = None
+                if as_is is not None and not _more_sure(reading[0], as_is):
+                    photo_read, reading = (image, as_is, None), None
+            _note_photo_fix(signals, "straighten", "dropped" if reading is None else "kept")
+            if reading is not None:  # a turn is taken only when the page then reads better, with confidence
                 image, scale, form_image = turned, turned_scale, turned_form
-                turned_read = (turned, *reading)
+                photo_read = (turned, *reading)
                 photo_turn = angle
                 turned_size = (image.size[0] / scale, image.size[1] / scale)
                 flags = flags + ["ocr_photo_straightened"]
@@ -2589,11 +2627,13 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     quarter_turn = 0
     quarter_read = None  # (the image read for orientation, its reading): reused as the page's reading
     if (doc._ocr_settings or {}).get("try_turns") and engine.psm == 3 and not time_up(doc):
-        # A straightened photo has been read already: that reading stands for the page as it is.
-        read_already = turned_read[1] if turned_read is not None and turned_read[0] is image else None
+        # A reading made while straightening stands for the page as it is.
+        read_already = photo_read[1] if photo_read is not None and photo_read[0] is image else None
         chosen = orientation.best_turn(engine, image, round(scale * 72), stop=lambda: time_up(doc), first=read_already)
         if chosen is not None:
             quarter_turn, upright, reading = chosen
+            if quarter_turn or not orientation.stands(reading):  # the other turns were read
+                _note_photo_fix(signals, "quarter_turn", "kept" if quarter_turn else "dropped")
             if quarter_turn:
                 size_before_turn = (image.size[0] / scale, image.size[1] / scale)
                 image = upright
@@ -2692,9 +2732,11 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
             flags = flags + ["ocr_rest_blank"]
         else:
             result = probe if probe is not None and page_image is image else None
-            if result is None and turned_read is not None and page_image is turned_read[0]:
-                result = turned_read[1]
-                if turned_read[2]:
+            if result is None and photo_read is not None and page_image is photo_read[0]:
+                result = photo_read[1]
+                if photo_read[2]:
+                    _note_photo_fix(signals, "empty_retry", photo_read[2])
+                if photo_read[2] == "kept":
                     flags = flags + ["ocr_empty_page_retried"]
             if result is None and quarter_read is not None and page_image is quarter_read[0]:
                 result = quarter_read[1]
@@ -2733,16 +2775,12 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
             engine = engine_for(doc)
             if switched:
                 result = engine.recognize(page_image, dpi=dpi)
-        if ((doc._ocr_settings or {}).get("retry_empty") and engine.psm == 3 and not result.words
-                and not (grids or rectified) and not time_up(doc)):
-            # Tesseract's default threshold is one level for the whole page. On a photo it can fall between
-            # the sheet and what surrounds it, and the sheet turns black. Sauvola's threshold is local.
-            try:
-                again = engine.recognize(page_image, dpi=dpi, thresholding=SAUVOLA_THRESHOLDING)
-            except OcrUnavailable:
-                again = None
-            if again is not None and _confident(again):
-                result = again
+        # A page that already carries the second try's reading is not tried again.
+        if not (grids or rectified) and "empty_retry" not in signals.get("ocr_photo_fixes", {}):
+            result, retry = _retried(doc, engine, page_image, dpi, result)
+            if retry:
+                _note_photo_fix(signals, "empty_retry", retry)
+            if retry == "kept":
                 flags = flags + ["ocr_empty_page_retried"]
     except OcrUnavailable as exc:
         doc.unread.append(Unread(scope="page", reason="ocr_failed", page=index, detail=str(exc)))

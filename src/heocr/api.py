@@ -99,12 +99,12 @@ def extract(
     ocr_oblique_rivok: bool = False,
     ocr_issuer_staggered_lanes: bool = False,
     ocr_footer_order: bool = False,
-    ocr_retry_empty: bool = False,
-    ocr_straighten_photos: bool = False,
+    ocr_retry_empty: bool | None = None,
+    ocr_straighten_photos: bool | None = None,
     ocr_flag_numbers: bool = False,
     ocr_drop_leaders: bool = False,
     ocr_recover_lines: bool = True,
-    ocr_try_turns: bool = False,
+    ocr_try_turns: bool | None = None,
     document_roles: bool = False,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
@@ -190,12 +190,21 @@ def extract(
     ``profile="fast-mix-v2"`` enables three refinements to that recipe. Use
     ``ocr_phone_latin_edges``, ``ocr_oblique_rivok`` or
     ``ocr_issuer_staggered_lanes`` with fast-mix-v1 to exercise each refinement alone.
-    ``ocr_retry_empty=True`` (experimental, off by default) reads a page again with Tesseract's local
-    (Sauvola) threshold when the page-wide reading returns no word.
-    ``ocr_straighten_photos=True`` (experimental, off by default) looks on image inputs for a turn larger
-    than the 3 degrees heocr already straightens, up to 44 degrees, and reads the image straightened.
-    Either option's reading is kept only if its words' confidence averages at least 50; otherwise the page is
-    read as without it.
+    Three photo fixes run by default with OCR. Each acts only when its own check on the page calls for it, and
+    its reading is kept only when it is the more confident one; pass ``False`` to switch one off. The
+    ``fast-mix`` profiles are fixed recipes, so they are off there. Their checks and thresholds were set on made-up pages
+    and are not measured on a held-out set yet.
+
+    * ``ocr_retry_empty``: a page-wide reading with fewer than 5 confident words (70 or higher, with two letters
+      or digits or more) is tried again with Tesseract's local (Sauvola) threshold.
+    * ``ocr_straighten_photos``: on image inputs where the text rows stand at more than the 3 degrees heocr
+      already straightens, up to 44 degrees, the image is read straightened.
+    * ``ocr_try_turns``: an OCR page that does not read well as it stands is also read at its three other
+      quarter turns, and one is taken only when it reads far better. Such a page takes up to four readings.
+
+    A straightened or second reading is kept only if its words average at least 50 in confidence and it holds
+    at least 5 confident words (70 or higher, with two letters or digits or more), and more of them than the
+    reading it replaces.
     ``ocr_flag_numbers=True`` (experimental, off by default) asks the number model about scanned table cells and
     about ink outside every word read, and flags ``number_possibly_missed`` where it reads a number the text does
     not have. It only adds flags and readings: no text changes. It costs one more Tesseract call per cell or region.
@@ -203,8 +212,6 @@ def extract(
     leaders of fill-in forms) in the image Tesseract reads on OCR pages.
     Missed-line recovery runs on standalone OCR images of any format by default.
     ``ocr_recover_lines=False`` restores the earlier PDF and JPEG coverage.
-    ``ocr_try_turns=True`` (experimental, off by default): an OCR page that does not read well as it stands is
-    also read at its three other quarter turns, and one is taken only when it reads far better.
     ``ocr_footer_order=True`` moves an isolated footer after the body on fast-mix
     scanner and issuer OCR pages.
     ``photo_preprocess="gray-otsu"`` explicitly selects internal Otsu thresholding for the
@@ -300,6 +307,11 @@ def extract(
         raise ValueError("ocr_drop_leaders needs OCR")
     if ocr_try_turns and not ocr:
         raise ValueError("ocr_try_turns needs OCR")
+    # The photo fixes run unless switched off. A fast-mix profile is a fixed recipe, and they are not part of it.
+    photo_fix_default = ocr and not fast_mix
+    ocr_retry_empty, ocr_straighten_photos, ocr_try_turns = (
+        photo_fix_default if asked is None else asked
+        for asked in (ocr_retry_empty, ocr_straighten_photos, ocr_try_turns))
     if ocr_router not in (None, "v2", "specialist"):
         raise ValueError("ocr_router must be 'v2' or 'specialist'")
     specialist_config = None
@@ -532,8 +544,8 @@ def extract(
             doc.options["ocr"]["footer_order"] = True
     if doc._ocr_settings is not None:
         doc._ocr_settings["recover_lines"] = ocr_recover_lines and not fast_mix
-        if not ocr_recover_lines and not fast_mix:
-            doc.options["ocr"]["recover_lines"] = False
+        if not fast_mix:  # like the other photo fixes, the record says it is on; unlike them, also that it is off
+            doc.options["ocr"]["recover_lines"] = bool(ocr_recover_lines)
     for name, enabled in (("retry_empty", ocr_retry_empty), ("straighten_photos", ocr_straighten_photos),
                           ("flag_numbers", ocr_flag_numbers),
                           ("drop_leaders", ocr_drop_leaders),

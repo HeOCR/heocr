@@ -129,18 +129,21 @@ def _parser() -> argparse.ArgumentParser:
                         help="use local Rivok Full on supported rectified phone lines with fast-mix")
     parser.add_argument("--ocr-issuer-staggered-lanes", action="store_true",
                         help="split overlapping OCR lines at a supported issuer lane boundary with fast-mix")
-    parser.add_argument("--ocr-retry-empty", action="store_true",
-                        help="experimental: read a page again with a local threshold when it comes out with no word")
-    parser.add_argument("--ocr-straighten-photos", action="store_true",
-                        help="experimental: straighten image inputs turned by more than 3 degrees before OCR")
+    parser.add_argument("--ocr-retry-empty", action=argparse.BooleanOptionalAction, default=None,
+                        help="try a page again with a local threshold when it comes out empty or nearly so "
+                             "(on by default, except with a fast-mix profile)")
+    parser.add_argument("--ocr-straighten-photos", action=argparse.BooleanOptionalAction, default=None,
+                        help="straighten image inputs turned by more than 3 degrees, when they then read better "
+                             "(on by default, except with a fast-mix profile)")
     parser.add_argument("--ocr-flag-numbers", action="store_true",
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
     parser.add_argument("--ocr-drop-leaders", action="store_true",
                         help="experimental: paint over the dotted leaders of fill-in forms before OCR")
     parser.add_argument("--ocr-recover-lines", action=argparse.BooleanOptionalAction, default=True,
                         help="recover missed OCR lines in all image formats (default: on)")
-    parser.add_argument("--ocr-try-turns", action="store_true",
-                        help="experimental: read a page on its side or head, when it does not read well as it stands")
+    parser.add_argument("--ocr-try-turns", action=argparse.BooleanOptionalAction, default=None,
+                        help="read a page on its side or head, when it does not read well as it stands "
+                             "(on by default, except with a fast-mix profile)")
     parser.add_argument("--ocr-footer-order", action="store_true",
                         help="finish the body before an isolated footer on fast-mix scan and issuer OCR pages")
     parser.add_argument("--ocr-phone-geometry", action="store_true",

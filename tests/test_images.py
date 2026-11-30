@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import heocr
+from tests.synth.photofixes import switch_off
 from tests.test_ocr_tables import LEVELS, TEXTS, scan
 
 FAKE = [sys.executable, str(Path(__file__).parent / "synth" / "fake_tesseract.py")]
@@ -33,6 +34,7 @@ def encoded(image, fmt: str, **kwargs) -> bytes:
 
 class ImageInputTest(unittest.TestCase):
     def setUp(self) -> None:
+        switch_off(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         tessdata = Path(self.tmp.name) / "tessdata"
@@ -266,6 +268,7 @@ class PageLimitTest(unittest.TestCase):
     """At most max_pages pages or frames are read; the rest are one unread entry, never silent."""
 
     def setUp(self) -> None:
+        switch_off(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         tessdata = Path(self.tmp.name) / "tessdata"

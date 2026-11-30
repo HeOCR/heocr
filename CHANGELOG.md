@@ -8,6 +8,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **Compact borderless PDF tables can retain cells.** Stable, tightly spaced text-layer rows with two numeric lanes and labels get a second look at their gutters.
 
+### Changed
+
+- **Photo fixes now run by default.** With OCR, `heocr` now straightens turned image inputs, reads pages that stand on their side or head, and tries a page again with a local threshold when it comes out empty or nearly so. Each acts only when its own check on the page calls for it, and keeps its reading only when that is the more confident one. A straightened or second reading needs an average word confidence of at least 50 and at least 5 confident words (70 or higher, with two letters or digits or more), more of them than the reading it replaces; a turned reading must read far better. A clean upright page that reads well is read as before. A page that doesn't read well can take several more readings, so it takes longer. Switch a fix off with `--no-ocr-straighten-photos`, `--no-ocr-try-turns` or `--no-ocr-retry-empty` (`False` in Python). The `fast-mix` profiles are unchanged: they don't use these fixes. On made-up pages, some textured pictures with no text can still yield words. Not measured on a held-out set yet.
+
 ### Record
 
 - **Opt-in number omission flags and boxes.** `--ocr-flag-numbers` (`ocr_flag_numbers=True`) asks the number reader about scanned cells and ink outside OCR words. Possible body omissions use `unread` entries with `scope: "part_line"` and the suspected word's box. The schema also accepts `line` for a whole line. The record keeps both readings and locates emitted numbers when their source word boxes match. Exports keep the original text.
@@ -19,8 +23,6 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **PDF ligatures, word gaps and unread text.** The text-layer reader expands Latin presentation ligatures and recovers position-only word gaps from the same spacing rule in both directions. Glyphs without recoverable Unicode and pages with no resulting text are recorded. The CLI reports unread pages on stderr and preserves exit status 0 when export succeeds.
 
-- **The two experimental photo options keep only a confident reading.** With `--ocr-retry-empty` or `--ocr-straighten-photos`, a retried or straightened reading is now kept only if its words' confidence averages at least 50; otherwise the page is read as without the option. Before, both could return words from pictures with no text. **They stay off by default and haven't passed their gate:** on made-up pages the floor stops most of those words, but some textured pictures still yield them, and a kept straightened reading can occasionally read less than the page as it was.
-
 - **Possible outlined headings are marked unread on text-layer PDFs.** The page records the bounding box and partial coverage, and the CLI warns on stderr.
 
 - **OCR table claims and nearby text.** Unruled claims validate the whole aligned run, including supported longer cells. Ambiguous partial runs and separate side-by-side lists stay as running text. Pixel-line recovery can use ink outside a confirmed table.
@@ -30,7 +32,6 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 - **Missed-line recovery on standalone images.** PNG, TIFF and other formats now use the same OCR text-gap recovery as JPEG. The page signal `ocr_line_recovery` records attempted gaps and added lines. Use `--no-ocr-recover-lines` to restore the previous format coverage.
 
 - **Experimental, off by default: removing dotted leaders before OCR.** `--ocr-drop-leaders` (`ocr_drop_leaders=True`) paints over long rows of small, evenly spaced dots, such as a fill-in form's leaders, in the image Tesseract reads. The page flag `ocr_leader_dots_removed` and the signal `ocr_leader_rows` say when it did. **Opt-in, and it hasn't passed its gate:** on made-up pages no page read fewer words with it, but a few read some extra wrong words along with many more right ones. Not measured on a held-out set yet.
-- **Experimental, off by default: pages on their side or head.** `--ocr-try-turns` (`ocr_try_turns=True`) reads an OCR page that does not read well as it stands at its other quarter turns too, and takes one only when it reads far better. Boxes stay in the page's own coordinates; the page flag `ocr_page_turned` says so. Not measured on a held-out set yet.
 
 ## 0.3.1
 

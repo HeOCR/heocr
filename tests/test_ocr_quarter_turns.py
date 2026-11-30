@@ -132,6 +132,7 @@ class EveryBoxTest(unittest.TestCase):
 
 class ReaderTest(unittest.TestCase):
     def extract(self, answer, image, **options):
+        options = {"ocr_retry_empty": False, "ocr_straighten_photos": False, **options}
         engine = mock.Mock(lang="heb", psm=3, version="tesseract invented", route=None, failures=0)
         engine.recognize.side_effect = lambda picture, *a, **k: answer(picture)
         body = BytesIO()
@@ -159,17 +160,14 @@ class ReaderTest(unittest.TestCase):
             self.assertAlmostEqual(got, want * 72 / 300, delta=0.1)
         self.assertEqual(engine.recognize.call_count, 4)  # as it stands and three turns; the chosen one is reused
 
-    def test_with_straightening_the_straightened_reading_is_not_read_again(self):
-        engine_calls = []
-
-        def answer(image):
-            engine_calls.append(image.size)
-            return reading()
+    def test_with_straightening_neither_compared_reading_is_made_again(self):
+        def answer(image):  # the page as it stands reads worse than straightened
+            return reading() if image.size != (WIDTH, HEIGHT) else reading(count=8)
 
         with mock.patch("heocr.pdf.reader.photo_skew_angle", return_value=12.0), \
              mock.patch("heocr.pdf.reader.skew_angle", return_value=0.0):  # no further deskew of the drawn page
             doc, engine = self.extract(answer, upright_page(), ocr_try_turns=True, ocr_straighten_photos=True)
-        self.assertEqual(engine.recognize.call_count, 1)
+        self.assertEqual(engine.recognize.call_count, 2)
         self.assertIn("ocr_photo_straightened", doc.pages[0].flags)
         self.assertNotIn("ocr_page_turned", doc.pages[0].flags)
 
@@ -179,9 +177,17 @@ class ReaderTest(unittest.TestCase):
 
         def answer(picture):
             visited_sizes.append(picture.size)
-            # One confident word justifies a shallow photo turn. The quarter turn
+            if picture.size == image.size:  # as it stands: nothing is read
+                return OcrResult([])
+            # Five confident words justify a shallow photo turn. The quarter turn
             # gives a stronger reading on the landscape canvas.
-            return reading(count=1) if picture.width < picture.height else reading()
+            if picture.width > picture.height:
+                return reading(count=5 * orientation.TIMES)
+            portrait = reading(count=10)
+            portrait.lines[0].confidences[5:] = [30.0] * 5  # enough to straighten by, too weak to stand
+            for word in portrait.lines[0].words[5:]:
+                word.confidence = 30.0
+            return portrait
 
         with mock.patch.object(reader, "photo_skew_angle", return_value=12.0), \
              mock.patch.object(reader, "skew_angle", return_value=0.0), \
@@ -193,8 +199,8 @@ class ReaderTest(unittest.TestCase):
         for actual, expected in zip(map_photo.call_args.args[5], visited_sizes[0], strict=True):
             self.assertAlmostEqual(actual, expected * doc.pages[0].width / image.width, delta=0.1)
 
-    def test_off_by_default_and_free_on_a_page_that_reads(self):
-        doc, engine = self.extract(lambda image: reading(), upright_page())
+    def test_switched_off_or_not_it_costs_nothing_on_a_page_that_reads(self):
+        doc, engine = self.extract(lambda image: reading(), upright_page(), ocr_try_turns=False)
         self.assertNotIn("try_turns", doc.options["ocr"])
         plain_calls = engine.recognize.call_count
         doc, engine = self.extract(lambda image: reading(), upright_page(), ocr_try_turns=True)

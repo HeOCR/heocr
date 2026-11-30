@@ -9,6 +9,7 @@ from heocr.ocr.scan_gaps import bridge_scan_stroke_gaps
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord, Tesseract
 from heocr.pdf import reader
 from tests.synth.pdf import PdfPage, make_pdf
+from tests.synth.photofixes import switch_off
 
 
 def striped_scan(*streaks):
@@ -23,6 +24,9 @@ def striped_scan(*streaks):
 
 
 class ScanStrokeGapTest(unittest.TestCase):
+    def setUp(self):
+        switch_off(self)
+
     def test_repeated_short_streaks_restore_only_missing_strokes(self):
         source = striped_scan(208, 408)
         bridged, bands = bridge_scan_stroke_gaps(source)

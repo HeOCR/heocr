@@ -141,10 +141,11 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
 - **OCR:**
   - `ocr_unverified`, `ocr_short_for_ink`, `ocr_empty_with_ink`, `render_dpi_reduced`, `deskewed`;
   - `ocr_found_no_text` (a page that OCR read and got no text from; `unread` has an entry with the same name);
-  - `ocr_empty_page_retried` (experimental `ocr_retry_empty`: the first reading had no word, and the text comes from a second one with Tesseract's local threshold);
+  - `ocr_empty_page_retried` (`ocr_retry_empty`: the first reading was empty or nearly so, and the text comes from a second one with Tesseract's local threshold);
   - `ocr_leader_dots_removed` (experimental `ocr_drop_leaders`: dotted leaders were painted over in the image OCR read; `signals.ocr_leader_rows` counts the rows);
-  - `ocr_page_turned` (experimental `ocr_try_turns`: the page was read turned by `signals.ocr_page_turn_degrees`, counter-clockwise, 90, 180 or 270; boxes are given back in the page's own coordinates, and `width` and `height` are the page's as received);
-  - `ocr_photo_straightened` (experimental `ocr_straighten_photos`: the image was turned before OCR, by `signals.ocr_photo_turn_degrees`, counter-clockwise; boxes are given back in the page's own coordinates, as upright rectangles around the turned ones, kept inside the page);
+  - `ocr_page_turned` (`ocr_try_turns`: the page was read turned by `signals.ocr_page_turn_degrees`, counter-clockwise, 90, 180 or 270; boxes are given back in the page's own coordinates, and `width` and `height` are the page's as received);
+  - `ocr_photo_straightened` (`ocr_straighten_photos`: the image was turned before OCR, by `signals.ocr_photo_turn_degrees`, counter-clockwise; boxes are given back in the page's own coordinates, as upright rectangles around the turned ones, kept inside the page);
+  - A page where a photo fix fired also has `signals.ocr_photo_fixes`, an object with `straighten`, `quarter_turn` or `empty_retry` set to `kept` or `dropped` (whether that fix's reading was used). A page where none fired has no such signal;
   - `ocr_pixel_lines_recovered` (isolated OCR confirmed new lines from unread pixel bands on a scan; the coverage key of the same name counts them);
   - `ocr_call_failed` (a page, and the document, where a Tesseract call failed or timed out; the page's `signals.ocr_calls_failed` counts them);
   - `latin_from_second_reading` (an aligned Latin run from the English page pass was confirmed by a stock Hebrew/English line read; `ocr.latin_runs_reread` counts the replacements);

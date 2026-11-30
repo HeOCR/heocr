@@ -12,6 +12,7 @@ import heocr
 from heocr.cli import main
 from heocr.ocr.tesseract import OcrResult, Tesseract
 from heocr.pdf.form_marks import _repair_mark_reading
+from tests.synth.photofixes import switch_off
 from tests.synth.pdf import PdfPage, make_pdf
 from tests.test_ocr import FAKE
 from tests.test_ocr_forms import reading, word
@@ -33,6 +34,10 @@ def bracket_pair(image, x, y, mark, *, square=True):
 
 
 class FormScanMarksTest(TestCase):
+
+    def setUp(self):
+        switch_off(self)
+
     def test_reads_printed_x_in_square_and_round_brackets(self):
         image = Image.new("L", (500, 300), 255)
         square = bracket_pair(image, 300, 60, "X")

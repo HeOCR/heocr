@@ -17,6 +17,7 @@ from unittest import mock
 
 import heocr
 from tests.synth.pdf import PdfPage, make_pdf
+from tests.synth.photofixes import switch_off
 
 FAKE = [sys.executable, str(Path(__file__).parent / "synth" / "fake_tesseract.py")]
 DPI = 150
@@ -69,6 +70,7 @@ TEXTS = {40: "סכום", 50: "תפקיד", 60: "שם", 70: "100", 80: "מנהל"
 
 class OcrTableTest(unittest.TestCase):
     def setUp(self) -> None:
+        switch_off(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         tessdata = Path(self.tmp.name) / "tessdata"

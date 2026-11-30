@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw
 import heocr
 from heocr.ocr.leaders import MIN_DOTS, drop_leaders
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
+from tests.synth.photofixes import switch_off
 
 WIDTH, HEIGHT = 1200, 500
 
@@ -108,6 +109,9 @@ class DropLeadersTest(unittest.TestCase):
 
 
 class ReaderTest(unittest.TestCase):
+    def setUp(self):
+        switch_off(self)
+
     def extract(self, **options):
         box = list(WORD)
         reading = OcrResult([OcrLine("שולחן", box, [91.0], ("1", "1"), [OcrWord("שולחן", box, 91.0)])])

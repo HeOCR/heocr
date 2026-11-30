@@ -49,6 +49,18 @@ def png(image):
     return body.getvalue()
 
 
+def many(text="שולחן כחול", confidence=91.0):
+    """A reading with enough confident words for a page to count as read."""
+    return words(text=" ".join([text] * 6), confidence=confidence)
+
+
+def mixed(sure, unsure, low=8.0):
+    """A reading with ``sure`` confident words (confidence 92) and ``unsure`` words at ``low``."""
+    box = [300, 400, 900, 440]
+    each = [OcrWord("שולחן", box, 92.0) for _ in range(sure)] + [OcrWord("כחול", box, low) for _ in range(unsure)]
+    return OcrResult([OcrLine(" ".join(w.text for w in each), box, [w.confidence for w in each], ("1", "1"), each)])
+
+
 def words(box=(300, 400, 900, 440), text="שולחן כחול", confidence=91.0):
     each = [OcrWord(part, list(box), confidence) for part in text.split()]
     return OcrResult([OcrLine(text, list(box), [confidence] * len(each), ("1", "1"), each)])
@@ -115,20 +127,26 @@ class TurnedRecordTests(unittest.TestCase):
         self.assertAlmostEqual(turned.width / scale, full.width / 2.0, delta=1)
 
 
+OFF = {"ocr_retry_empty": False, "ocr_straighten_photos": False, "ocr_try_turns": False}
+
+
 class EmptyPageTests(unittest.TestCase):
+    """Each fix on its own: a test turns on the ones it is about."""
+
     def engine(self, *readings):
         engine = mock.Mock(lang="heb", psm=3, version="tesseract invented", route=None)
         engine.recognize.side_effect = list(readings)
         return engine
 
     def extract(self, engine, image=None, **options):
+        options = {**OFF, **options}
         with mock.patch("heocr.pdf.reader.engine_for", return_value=engine), \
              mock.patch("heocr.pdf.reader.number_engine_for", return_value=None):
             doc = heocr.extract(png(image or photo()), check_numbers=False, **options)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         return doc
 
-    def test_an_empty_page_is_flagged_and_by_default_read_once(self):
+    def test_an_empty_page_is_flagged_and_with_the_fixes_off_read_once(self):
         engine = self.engine(OcrResult([]))
         doc = self.extract(engine)
         self.assertIn("ocr_found_no_text", doc.pages[0].flags)
@@ -138,16 +156,16 @@ class EmptyPageTests(unittest.TestCase):
         self.assertNotIn("straighten_photos", doc.options["ocr"])
 
     def test_a_page_with_text_is_not_flagged_or_read_again(self):
-        engine = self.engine(words())
+        engine = self.engine(many())
         doc = self.extract(engine, ocr_retry_empty=True)
         self.assertNotIn("ocr_found_no_text", doc.pages[0].flags)
         self.assertNotIn("ocr_empty_page_retried", doc.pages[0].flags)
         self.assertEqual(engine.recognize.call_count, 1)
 
     def test_the_retry_uses_the_local_threshold_and_keeps_a_reading_with_words(self):
-        engine = self.engine(OcrResult([]), words())
+        engine = self.engine(OcrResult([]), many())
         doc = self.extract(engine, ocr_retry_empty=True)
-        self.assertEqual([b.text for b in doc.blocks], ["שולחן כחול"])
+        self.assertEqual([b.text for b in doc.blocks], [" ".join(["שולחן כחול"] * 6)])
         self.assertIn("ocr_empty_page_retried", doc.pages[0].flags)
         self.assertNotIn("ocr_found_no_text", doc.pages[0].flags)
         self.assertEqual(engine.recognize.call_args.kwargs["thresholding"], 2)
@@ -161,16 +179,16 @@ class EmptyPageTests(unittest.TestCase):
         self.assertNotIn("ocr_empty_page_retried", doc.pages[0].flags)
         self.assertEqual(engine.recognize.call_count, 2)
 
-    def test_a_turned_photo_is_straightened_only_when_asked(self):
+    def test_a_turned_photo_is_not_straightened_when_switched_off(self):
         turned = photo(22)
         plain = self.engine(words())
         doc = self.extract(plain, turned)
         self.assertEqual(plain.recognize.call_args.args[0].size, turned.size)
         self.assertNotIn("ocr_photo_straightened", doc.pages[0].flags)
 
-        engine = self.engine(words())
+        engine = self.engine(many(), OcrResult([]))  # straightened, then as it stands
         doc = self.extract(engine, turned, ocr_straighten_photos=True)
-        read = engine.recognize.call_args.args[0]
+        read = engine.recognize.call_args_list[0].args[0]
         self.assertGreater(read.width, turned.width)  # turned onto a larger canvas
         self.assertIn("ocr_photo_straightened", doc.pages[0].flags)
         self.assertAlmostEqual(doc.pages[0].signals["ocr_photo_turn_degrees"], -22, delta=1.0)
@@ -181,15 +199,15 @@ class EmptyPageTests(unittest.TestCase):
             self.assertTrue(0 <= box[1] < box[3] <= page.height + 0.01, box)
         self.assertGreater(block.bbox[3] - block.bbox[1], 40 / (turned.width / page.width) * 1.5)  # turned back, so taller
 
-    def test_a_retry_with_unsure_words_is_not_kept(self):
-        engine = self.engine(OcrResult([]), words(confidence=reader.PHOTO_MIN_CONFIDENCE - 1))
+    def test_a_retry_that_averages_under_the_floor_is_not_kept(self):
+        engine = self.engine(OcrResult([]), mixed(6, 6, low=7.0))  # averages 49.5
         doc = self.extract(engine, ocr_retry_empty=True)
         self.assertEqual(doc.blocks, [])
         self.assertIn("ocr_found_no_text", doc.pages[0].flags)
         self.assertNotIn("ocr_empty_page_retried", doc.pages[0].flags)
 
     def test_a_retry_at_the_floor_is_kept(self):
-        doc = self.extract(self.engine(OcrResult([]), words(confidence=reader.PHOTO_MIN_CONFIDENCE)), ocr_retry_empty=True)
+        doc = self.extract(self.engine(OcrResult([]), mixed(6, 6)), ocr_retry_empty=True)  # averages 50
         self.assertIn("ocr_empty_page_retried", doc.pages[0].flags)
 
     def test_a_turn_that_reads_unsurely_is_dropped_and_the_page_read_as_it_is(self):
@@ -201,32 +219,87 @@ class EmptyPageTests(unittest.TestCase):
         self.assertNotIn("ocr_photo_straightened", doc.pages[0].flags)
         self.assertNotIn("ocr_photo_turn_degrees", doc.pages[0].signals)
 
-    def test_a_kept_turn_is_read_once(self):
-        engine = self.engine(words())
+    def test_a_kept_turn_is_compared_once_with_the_page_as_it_stands(self):
+        engine = self.engine(many(), OcrResult([]))
         doc = self.extract(engine, photo(22), ocr_straighten_photos=True)
-        self.assertEqual(engine.recognize.call_count, 1)
+        self.assertEqual(engine.recognize.call_count, 2)
         self.assertIn("ocr_photo_straightened", doc.pages[0].flags)
+
+    def test_a_turn_that_reads_no_better_is_dropped_and_the_page_is_not_read_a_third_time(self):
+        engine = self.engine(many(), many(text="חלון ירוק"))  # as many confident words either way
+        doc = self.extract(engine, photo(22), ocr_straighten_photos=True)
+        self.assertEqual(engine.recognize.call_count, 2)
+        self.assertNotIn("ocr_photo_straightened", doc.pages[0].flags)
+        self.assertEqual(engine.recognize.call_args.args[0].size, (1320, 1750))
+        self.assertTrue(doc.blocks[0].text.startswith("חלון"))
 
     def test_a_turned_dim_photo_is_retried_on_the_straightened_image(self):
         turned = photo(22)
-        engine = self.engine(OcrResult([]), words())
+        engine = self.engine(OcrResult([]), many(), OcrResult([]))
         doc = self.extract(engine, turned, ocr_straighten_photos=True, ocr_retry_empty=True)
-        first, second = engine.recognize.call_args_list
+        first, second, _ = engine.recognize.call_args_list
         self.assertGreater(first.args[0].width, turned.width)
         self.assertIs(second.args[0], first.args[0])
         self.assertEqual(second.kwargs["thresholding"], 2)
         self.assertEqual({"ocr_photo_straightened", "ocr_empty_page_retried"} & set(doc.pages[0].flags),
                          {"ocr_photo_straightened", "ocr_empty_page_retried"})
 
-    def test_an_upright_photo_is_not_turned_when_asked(self):
+    def test_an_upright_photo_is_not_turned(self):
         engine = self.engine(words())
         doc = self.extract(engine, ocr_straighten_photos=True)
         self.assertEqual(engine.recognize.call_args.args[0].size, (1320, 1750))
         self.assertNotIn("ocr_photo_straightened", doc.pages[0].flags)
 
+    def test_a_nearly_empty_reading_is_retried_and_replaced_only_by_a_better_one(self):
+        few, junk = words(), many(confidence=30.0)  # two confident words; many unsure ones
+        for first in (few, junk):
+            with self.subTest(first=first.words):
+                engine = self.engine(first, many(text="חלון ירוק"))
+                doc = self.extract(engine, ocr_retry_empty=True)
+                self.assertIn("ocr_empty_page_retried", doc.pages[0].flags)
+                self.assertTrue(doc.blocks[0].text.startswith("חלון"))
+        stray = many(text="₪ .. 7 - א ₪")  # confident, but no word of two letters or digits
+        for second in (words(text="חלון ירוק"), words(text="חלון", confidence=99.0), many(confidence=45.0), stray,
+                       mixed(4, 0)):
+            with self.subTest(second=(second.words, second.mean_confidence)):
+                engine = self.engine(few, second)
+                doc = self.extract(engine, ocr_retry_empty=True)
+                self.assertNotIn("ocr_empty_page_retried", doc.pages[0].flags)
+                self.assertEqual([b.text for b in doc.blocks], ["שולחן כחול"])
+                self.assertEqual(engine.recognize.call_count, 2)
+
+    def test_the_record_says_which_fix_fired_and_whether_its_reading_was_kept(self):
+        doc = self.extract(self.engine(words(), many()), ocr_retry_empty=True)
+        self.assertEqual(doc.pages[0].signals["ocr_photo_fixes"], {"empty_retry": "kept"})
+        doc = self.extract(self.engine(OcrResult([]), OcrResult([])), ocr_retry_empty=True)
+        self.assertEqual(doc.pages[0].signals["ocr_photo_fixes"], {"empty_retry": "dropped"})
+        doc = self.extract(self.engine(many(), many()), photo(22), ocr_straighten_photos=True)
+        self.assertEqual(doc.pages[0].signals["ocr_photo_fixes"], {"straighten": "dropped"})
+        doc = self.extract(self.engine(many()), ocr_retry_empty=True, ocr_straighten_photos=True, ocr_try_turns=True)
+        self.assertNotIn("ocr_photo_fixes", doc.pages[0].signals)  # no fix fired
+
+    def test_a_page_with_enough_confident_words_is_not_retried(self):
+        engine = self.engine(many())
+        self.extract(engine, ocr_retry_empty=True)
+        self.assertEqual(engine.recognize.call_count, 1)
+
+    def test_the_photo_fixes_run_by_default_and_cost_nothing_on_a_page_that_reads(self):
+        engine = self.engine(many())
+        with mock.patch("heocr.pdf.reader.engine_for", return_value=engine), \
+             mock.patch("heocr.pdf.reader.number_engine_for", return_value=None):
+            doc = heocr.extract(png(sheet(255, 0)), check_numbers=False)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+        for name in ("retry_empty", "straighten_photos", "try_turns"):
+            self.assertIs(doc.options["ocr"][name], True)
+        self.assertEqual(engine.recognize.call_count, 1)
+
+    def test_without_ocr_the_defaults_ask_for_nothing(self):
+        heocr.extract(png(photo()), ocr=False)
+
     def test_the_options_need_ocr_and_a_fixed_profile_refuses_them(self):
         body = png(photo())
         for name in ("ocr_retry_empty", "ocr_straighten_photos"):
+            heocr.extract(body, ocr=False, **{name: False})
             with self.assertRaisesRegex(ValueError, "need OCR"):
                 heocr.extract(body, ocr=False, **{name: True})
             with self.assertRaisesRegex(ValueError, "fixes"):
