@@ -1,0 +1,88 @@
+"""Opt-in reading of pages that stand on their side or on their head (``ocr_try_turns``).
+
+Tesseract, as ``heocr`` runs it, does not detect a page's orientation. A half turn reads as noise. On its side, a
+page reads either as noise or, in one of the two directions, with its lines standing upright (tall, narrow line
+boxes), which ``heocr`` cannot lay out. So a reading counts only when its lines lie flat. When a page does not read
+well and flat as it stands, it is read at the other three quarter turns, and one of them is taken only if it reads
+far better. The thresholds are provisional, set on made-up pages, and not measured on a held-out set
+yet.
+"""
+from __future__ import annotations
+
+from heocr.ocr.tesseract import OcrUnavailable
+
+TURNS = (90, 180, 270)  # degrees counter-clockwise
+SURE_WORD = 70.0  # a word at least this confident counts as read
+STANDS = 70.0  # a page whose words average this much, with MIN_STANDING sure words, is left as it is
+MIN_STANDING = 5
+TAKEN = 70.0  # a turned reading is taken only when its words average this much ...
+MIN_TAKEN = 10  # ... it has at least this many sure words ...
+TIMES = 3  # ... and at least this many times as many as the page had as it stood
+UPRIGHT_LINE = 1.5  # a line of two words or more this many times taller than wide is standing on end
+
+
+def _on_end(line) -> bool:
+    x0, y0, x1, y1 = line.bbox
+    return len(line.confidences) > 1 and y1 - y0 > UPRIGHT_LINE * (x1 - x0)
+
+
+def lies_flat(result) -> bool:
+    """Whether most words of a reading are in lines that lie flat."""
+    return 2 * sum(len(line.confidences) for line in result.lines if _on_end(line)) < result.words
+
+
+def sure_words(result) -> int:
+    """The confident words of a reading's flat lines: a line read standing on end counts for nothing."""
+    return sum(c >= SURE_WORD for line in result.lines if not _on_end(line) for c in line.confidences)
+
+
+def stands(result) -> bool:
+    return lies_flat(result) and (result.mean_confidence or 0) >= STANDS and sure_words(result) >= MIN_STANDING
+
+
+def turned(image, degrees: int):
+    """The image turned by a quarter, half or three-quarter turn counter-clockwise, without resampling."""
+    from PIL import Image
+
+    return image.transpose({90: Image.Transpose.ROTATE_90, 180: Image.Transpose.ROTATE_180,
+                            270: Image.Transpose.ROTATE_270}[degrees])
+
+
+def best_turn(engine, image, dpi: int, stop=lambda: False, first=None):
+    """``(degrees, image, result)``: the reading the page should be taken in. ``degrees`` is 0, with the page's own
+    image and reading, unless a turn reads far better. ``first`` is the page's reading as it stands, when there is one
+    already. None when the page cannot be read as it stands."""
+    if first is None:
+        try:
+            first = engine.recognize(image, dpi=dpi)
+        except OcrUnavailable:
+            return None
+    if stands(first):
+        return 0, image, first
+    best = None
+    for degrees in TURNS:
+        if stop():
+            break
+        candidate = turned(image, degrees)
+        try:
+            result = engine.recognize(candidate, dpi=dpi)
+        except OcrUnavailable:
+            continue
+        if best is None or sure_words(result) > sure_words(best[2]):
+            best = degrees, candidate, result
+    if (best is not None and lies_flat(best[2]) and (best[2].mean_confidence or 0) >= TAKEN and sure_words(best[2]) >= MIN_TAKEN
+            and sure_words(best[2]) >= TIMES * max(sure_words(first), 1)):
+        return best
+    return 0, image, first
+
+
+def box_before_turn(box, degrees: int, size: tuple[float, float]) -> list[float]:
+    """A box read on the turned image, in the coordinates of the image before it was turned, whose ``size`` is
+    ``(width, height)`` in the same units."""
+    x0, y0, x1, y1 = box
+    width, height = size
+    if degrees == 90:
+        return [width - y1, x0, width - y0, x1]
+    if degrees == 180:
+        return [width - x1, height - y1, width - x0, height - y0]
+    return [y0, height - x1, y1, height - x0]

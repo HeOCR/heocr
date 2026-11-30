@@ -946,6 +946,10 @@ thresholds are provisional, and it is not measured on a held-out set yet.
 
 A row of dots beside a label can keep Tesseract from reading the label, value or caption next to it, and the dots come out as junk. `--ocr-drop-leaders` (`ocr_drop_leaders=True`), off by default, paints over long rows (12 or more) of small, evenly spaced dots in the image Tesseract reads. Ellipses, decimal points and shorter rows stay, and table rules are still found on the page as it was. The thresholds were set on made-up pages and are not measured on a held-out set yet, so compare the result with the page.
 
+### Pages on their side or on their head (experimental)
+
+`heocr` does not otherwise detect a page's orientation: a half-turned scan or photo reads as noise, and one on its side reads as noise or as lines standing on end that `heocr` cannot lay out. With `--ocr-try-turns` (`ocr_try_turns=True`), off by default, an OCR page that does not read well as it stands is also read at its three other quarter turns, and one is taken only when its lines lie flat and it reads far better. A page that reads well costs no extra reading unless it has a ruled table or skew; a page that doesn't costs three more. It applies to page segmentation mode 3 (the default). The thresholds were set on made-up pages and are not measured on a held-out set yet.
+
 ### Latin review on OCR pages
 
 The primary OCR model reads the page. With number checks enabled, the
