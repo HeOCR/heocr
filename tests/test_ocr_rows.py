@@ -102,6 +102,47 @@ class OcrRowsTest(unittest.TestCase):
         lines.append(line([("QX-418", 1640, 1700)], 300 + 80 * 1, "4"))
         self.assertEqual(table_rows(lines, SCALE, rtl=True), [])
 
+    def test_a_long_aligned_cell_does_not_end_the_table(self) -> None:
+        words = [(text, 2000 + i*16, 2012 + i*16) for i, text in enumerate("ערך ארוך בתוך תא אחד".split())]
+        extra = [line(words, 620, "1"), line([("12.08.2022", *X[1])], 620, "2"),
+                 line([("100", *X[2])], 620, "3")]
+        table, = table_rows(column_major() + extra, SCALE, rtl=True)
+        self.assertEqual(len(table.rows), 5)
+        self.assertEqual(len(table.lines), 15)
+
+    def test_a_neighbor_continuing_a_lane_prevents_a_partial_claim(self) -> None:
+        extra = line([("תפריט המשך", *X[0])], 620, "1")
+        self.assertEqual(table_rows(column_major() + [extra], SCALE, rtl=True), [])
+
+    def test_a_large_gutter_between_independent_lists_is_not_a_table(self) -> None:
+        coords = [(300, 360), (420, 480), (1150, 1210), (1270, 1330)]
+        lines = [
+            line([(str(r + 10 * c), x0, x1)], 300 + 80 * r, str(c))
+            for c, (x0, x1) in enumerate(coords)
+            for r in range(4)
+        ]
+        self.assertEqual(table_rows(lines, SCALE, rtl=True), [])
+
+    def budget(self):
+        coords = [(300, 360), (420, 480), (1150, 1210), (1270, 1390)]
+        rows = [[str(r), str(10 + r), str(20 + r), "סעיף"] for r in range(4)]
+        lines = [line([(row[c], *bounds)], 300 + 80 * r, str(c))
+                 for c, bounds in enumerate(coords) for r, row in enumerate(rows)]
+        return lines, rows
+
+    def test_amount_columns_can_be_set_apart_from_a_label_column(self) -> None:
+        lines, rows = self.budget()
+        table, = table_rows(lines, SCALE, rtl=True)
+        self.assertEqual([[cell[0].text for cell in row] for row in table.rows], [r[::-1] for r in rows])
+
+    def test_a_wrapped_label_does_not_discard_complete_budget_rows(self) -> None:
+        lines, rows = self.budget()
+        # The label's next baseline stays available to the body reader.
+        wrap = line([("המשך", 1310, 1390)], 610, "3")
+        table, = table_rows([*lines, wrap], SCALE, rtl=True)
+        self.assertEqual(len(table.rows), len(rows))
+        self.assertCountEqual([id(ln) for ln in table.lines], [id(ln) for ln in lines])
+
     def test_a_line_crossing_the_table_edge_keeps_the_page_as_read(self) -> None:
         lines = column_major()
         # A long caption line under the table whose first words sit in the table's last row band.
@@ -157,6 +198,37 @@ class OcrRowsReaderTest(unittest.TestCase):
         self.assertIn("unruled_tables", doc.pages[0].flags)
         self.assertEqual(doc.text, "סיכום תשלומים לשנה\n" + "\n".join(" | ".join(row) for row in ROWS) + "\n")
         self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_table_claim_leaves_outside_ink_eligible_for_recovery(self) -> None:
+        from PIL import Image, ImageDraw
+
+        from heocr.ocr.tesseract import OcrResult
+        from tests.synth.pdf import PdfPage, make_pdf
+
+        with self.tsv.open("a", encoding="utf-8") as tsv:
+            tsv.write("5\t1\t9\t1\t1\t1\t1400\t940\t200\t40\t90.0\tסוף\n")
+        raster = Image.new("L", (595, 842), 255)
+        draw = ImageDraw.Draw(raster)
+        draw.rectangle((365, 124, 375, 135), fill=0)
+        draw.rectangle((35, 109, 55, 119), fill=0)
+        pdf = make_pdf([PdfPage(rasters=[(0, 0, 595, 842, raster)])])
+
+        def recover(engine, gray, body, scale, outside_share, **options):
+            self.assertEqual(len(body.lines), 2)
+            self.assertEqual(gray.getpixel((1540, 540)), 255)
+            self.assertEqual(gray.crop((0, 300, 500, 720)).getextrema()[0], 0)
+            outside = line([("שורה שהושלמה", 153, 240)], 440, "7")
+            inside = line([("הכפלה", 1500, 1600)], 550, "8")
+            return OcrResult([body.lines[0], outside, inside, body.lines[1]])
+
+        with mock.patch("heocr.pdf.reader.recover_pixel_lines", side_effect=recover) as patched:
+            doc = heocr.extract(pdf, tesseract=self.FAKE, ocr_model="heb", check_numbers=False)
+        self.assertEqual(doc.pages[0].coverage["ocr_pixel_lines_recovered"], 1)
+        self.assertIn("שורה שהושלמה", doc.text)
+        self.assertNotIn("הכפלה", doc.text)
+        table, = (b for b in doc.blocks if b.kind == "table")
+        self.assertEqual([[c.text for c in row] for row in table.cells], [list(r) for r in ROWS])
+        patched.assert_called_once()
 
     def test_detached_clause_numbers_rejoin_only_unique_lines_in_a_margin_track(self) -> None:
         header = self.tsv.read_text(encoding="utf-8").splitlines()[0]

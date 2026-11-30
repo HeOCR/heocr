@@ -70,7 +70,9 @@ RTL_BRACKET_ORDER = Rule(
         "bracket order valid in at least 3 lines that are not valid as read, and in more than 3 times as many as "
         "reading them as they are does the other way round (decided per document; a line valid both ways does not "
         "vote); "
-        "a paragraph balanced as read and broken when mirrored is left as read"
+        "a paragraph balanced as read and broken when mirrored is left as read; a complete reversed inline "
+        "span with surrounding text can establish the orientation of an invalid line on its own; individual "
+        "glyph observations and balanced Latin sub-levels are preserved for their own decisions"
     ),
 )
 
@@ -455,15 +457,35 @@ def mirror_brackets(text: str, lead: bool = False) -> str:
     return "".join(ch if i in keep else ch.translate(_MIRROR) for i, ch in enumerate(text))
 
 
-def rtl_bracket_order(text: str, lead: bool = False) -> tuple[str, Counter]:
-    """Mirror every bracket but a Latin reference's sub-levels. The per-document evidence is checked
-    by the reader. ``lead``: the line continues a Latin reference from the line before it."""
+def rtl_bracket_order(text: str, lead: bool = False, *, witnessed: dict[int, str] | None = None) -> tuple[str, Counter]:
+    """Mirror the brackets that have no Latin-run or direct glyph evidence."""
+    keep = latin_sub_levels(text, lead) | (witnessed or {}).keys()
+    result = []
     changes: Counter = Counter()
-    keep = latin_sub_levels(text, lead)
     for i, ch in enumerate(text):
-        if ch in "()[]{}" and i not in keep:
-            changes[(f"U+{ord(ch):04X}", ch.translate(_MIRROR))] += 1
-    return mirror_brackets(text, lead), changes
+        out = ch if i in keep else ch.translate(_MIRROR)
+        if out != ch:
+            changes[(f"U+{ord(ch):04X}", out)] += 1
+        result.append(out)
+    return "".join(result), changes
+
+
+def inline_brackets_mirrored(text: str, lead: bool = False) -> bool:
+    """Recognize a reversed bracket span surrounded by text on a single line.
+
+    Leave line boundaries to the paragraph and document checks. Both ends and
+    the enclosed content must be present before a line can vote on its own.
+    """
+    slots = [i for i, ch in enumerate(text) if ch in "()[]{}"]
+    if len(slots) < 2:
+        return False
+    first, last = slots[0], slots[-1]
+    return (
+        text[first] in ")]}" and text[last] in "([{"
+        and all(any(ch.isalnum() for ch in part) for part in (text[:first], text[first + 1:last], text[last + 1:]))
+        and not bracket_order_valid(text)
+        and bool(bracket_order_valid(mirror_brackets(text, lead)))
+    )
 
 
 def continues_latin(previous: str) -> bool:

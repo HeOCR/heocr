@@ -12,9 +12,11 @@ rows:
   at least ``COLUMN_GAP_MIN_PT``), each keeping Tesseract's word order.
 - **Rows.** A Tesseract line's pieces stay in one row. A line joins the row it overlaps most, when that
   overlap is at least ``SAME_ROW`` of the smaller height.
-- **Runs.** At least ``MIN_ROWS`` consecutive rows, each with two pieces or more, each piece short
-  (``MAX_CELL_WORDS`` words: prose in columns has longer lines), each row close to the one before
-  (``NEAR`` line heights).
+- **Runs.** Several short rows establish a possible table. Adjacent rows with longer cells must
+  fit the same gutters and have a corroborating amount column. An unresolved neighboring row
+  that continues a table lane prevents a partial claim.
+- **Side-by-side lists.** A dominant middle gutter between independently read panels prevents
+  one table claim from joining them.
 - **Read apart.** A run is a table only when Tesseract read it apart: at least ``SPLIT_ROWS`` of its rows
   are made of two Tesseract lines or more. A table Tesseract read row by row keeps its order.
 - **Columns.** The run's gutters, strips free of ink in every row, at least ``GUTTER_HEIGHTS`` line
@@ -43,6 +45,8 @@ SAME_ROW = 0.5  # two pieces are one row when their vertical overlap is at least
 # narrower than a column gap: two date columns side by side are a line height apart, and Tesseract
 # already reads them as lines of their own.
 GUTTER_HEIGHTS = 0.8
+PANEL_GAP_HEIGHTS = 3.0
+PANEL_GAP_RATIO = 1.8
 SPLIT_ROWS = 0.5  # at least this share of a run's rows is made of two Tesseract lines or more
 LEFTOVER_CHARS = 3  # at most this many characters left over inside a number's box
 DUPLICATE_OVERLAP = 0.9  # a piece whose text is in another's, with this share of its box inside the other's, is that piece again
@@ -166,7 +170,52 @@ def _band(piece: Piece, gutters) -> int:
     return sum(1 for g in gutters if (g[0] + g[1]) / 2 < centre)
 
 
-def _table(run: list[list[Piece]], width: float, rtl: bool, layout: bool = False) -> TableRows | None:
+def _text_cell(text: str) -> bool:
+    return sum(ch.isalpha() for ch in text) > sum(ch.isdecimal() for ch in text)
+
+
+def _lane_kind(lane, row_count):
+    if len(lane) >= .5 * row_count:
+        if sum(bool(_AMOUNT.fullmatch(text)) for text in lane) >= .75 * len(lane):
+            return "amount"
+        if sum(_text_cell(text) for text in lane) >= .75 * len(lane):
+            return "label"
+    return None
+
+
+def _separate_panels(grid, gutters, height, lanes):
+    """Decline independently read panels unless one side is the table's amount columns."""
+    widths = [right - left for left, right in gutters]
+    for i in range(1, len(gutters) - 1):
+        width = widths[i]
+        if width < PANEL_GAP_HEIGHTS * height or width < PANEL_GAP_RATIO * max(widths[:i] + widths[i+1:]):
+            continue
+        left_lanes, right_lanes = lanes[:i + 1], lanes[i + 1:]
+        if (("label" in left_lanes and all(kind == "amount" for kind in right_lanes))
+                or ("label" in right_lanes and all(kind == "amount" for kind in left_lanes))):
+            continue
+        left = {id(piece.line) for row in grid for cell in row[:i + 1] for piece in cell}
+        right = {id(piece.line) for row in grid for cell in row[i + 1:] for piece in cell}
+        if left.isdisjoint(right):
+            return True
+    return False
+
+
+def _short_row(row):
+    return all(len(piece.words) <= MAX_CELL_WORDS for piece in row)
+
+
+def _continues_lane(single, edge):
+    """A nearby single piece from an aligned OCR column may be an incomplete row."""
+    left, _, right, _ = single.bbox
+    return any(
+        single.line.paragraph[0] == piece.line.paragraph[0]
+        and min(right, piece.bbox[2]) - max(left, piece.bbox[0]) >= .5 * min(right - left, piece.bbox[2] - piece.bbox[0])
+        for piece in edge
+    )
+
+
+def _table(run: list[list[Piece]], width: float, rtl: bool, layout: bool, neighbors) -> TableRows | None:
     # Tesseract's order is wrong only where it read the columns apart: a row put together from lines of
     # its own. When most rows are one line each (cut at a wide gap), Tesseract read the table row by row,
     # and its order stands.
@@ -185,22 +234,30 @@ def _table(run: list[list[Piece]], width: float, rtl: bool, layout: bool = False
             if cells[band]:
                 return None  # two pieces of one row in one column: the columns are not stable
             cells[band].append(piece)
-        grid.append(cells[::-1] if rtl else cells)
-    if not split:
-        # A stable amount/ID column corroborates cell segmentation when the engine
-        # already read across the rows. Pure prose columns keep their existing flow.
-        populated = [[cell[0].text for cell in col if cell] for col in zip(*grid, strict=True)]
-        if not any(
-            sum(bool(_AMOUNT.fullmatch(text)) for text in col) >= max(3, .75 * len(run))
-            for col in populated
-        ):
+        grid.append(cells)
+    populated = [[cell[0].text for cell in col if cell] for col in zip(*grid, strict=True)]
+    lanes = [_lane_kind(col, len(run)) for col in populated]
+    if _separate_panels(grid, gutters, width / GUTTER_HEIGHTS, lanes):
+        return None
+    for single, edge in neighbors:
+        if _continues_lane(single, edge):
+            # A wrapped label or adjacent heading can sit on its own baseline.
+            # Keep it in body text when the aligned lane and several amount
+            # columns independently support the table's complete rows.
+            if (lanes.count("amount") < 3 or lanes[_band(single, gutters)] != "label"
+                    or not _text_cell(single.text)):
+                return None
+    if not split or not all(_short_row(row) for row in run):
+        # An amount column corroborates an extended region or a row-wise engine reading.
+        support = max(3, (.5 if split else .75) * len(run))
+        if not any(sum(bool(_AMOUNT.fullmatch(text)) for text in col) >= support for col in populated):
             return None
     lines = []
     for row in run:
         for piece in row:
             if not any(piece.line is line for line in lines):
                 lines.append(piece.line)
-    return TableRows(grid, lines)
+    return TableRows([row[::-1] for row in grid] if rtl else grid, lines)
 
 
 def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False) -> list[TableRows]:
@@ -228,23 +285,31 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
             twins.append((piece, twin))
     rows = _rows(pieces)
     tables: list[TableRows] = []
-    run: list[list[Piece]] = []
+    first = None
 
-    def close():
-        if len(run) >= MIN_ROWS:
-            table = _table(run, GUTTER_HEIGHTS * height, rtl, layout)
-            if table is not None:
-                tables.append(table)
+    def close(start, stop):
+        run = rows[start:stop]
+        if sum(_short_row(row) for row in run) < MIN_ROWS:
+            return
+        neighbors = []
+        if start and _top(run[0]) - _bottom(rows[start - 1]) <= NEAR * height:
+            neighbors.append((rows[start - 1], run[0]))
+        if stop < len(rows) and _top(rows[stop]) - _bottom(run[-1]) <= NEAR * height:
+            neighbors.append((rows[stop], run[-1]))
+        singles = [(row[0], edge) for row, edge in neighbors if len(row) == 1]
+        table = _table(run, GUTTER_HEIGHTS * height, rtl, layout, singles)
+        if table is not None:
+            tables.append(table)
 
-    for row in rows:
-        cellish = len(row) >= 2 and all(len(p.words) <= MAX_CELL_WORDS for p in row)
-        near = run and _top(row) - _bottom(run[-1]) <= NEAR * height
-        if cellish and (not run or near):
-            run.append(row)
-            continue
-        close()
-        run = [row] if cellish else []
-    close()
+    for i, row in enumerate(rows):
+        multi = len(row) >= 2
+        if first is not None and (not multi or _top(row) - _bottom(rows[i - 1]) > NEAR * height):
+            close(first, i)
+            first = None
+        if first is None and multi:
+            first = i
+    if first is not None:
+        close(first, len(rows))
     # A line cut across a table's edge (part in the table, part out) would lose words: such a table is dropped.
     out = []
     for table in tables:

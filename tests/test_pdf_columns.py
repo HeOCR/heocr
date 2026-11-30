@@ -52,6 +52,41 @@ class UnruledTableTest(unittest.TestCase):
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
 
+class CompactBorderlessTableTest(unittest.TestCase):
+    rows = [
+        ("מספר פרח", "תיאור", "מחיר"),
+        ("8.2", "צבע ורוד", "29"),
+        ("7.1", "פרח כתום", "71"),
+        ("3.6", "זר סגול", "48"),
+        ("1.6", "עלה חום", "16"),
+    ]
+
+    @staticmethod
+    def lines(rows, spacing):
+        return [TextLine(text, 538 - col * spacing, 670 - row * 21, size=11)
+                for row, values in enumerate(rows) for col, text in enumerate(values)]
+
+    def test_recovers_compact_and_wide_rtl_grids(self):
+        for spacing in (60, 85):
+            with self.subTest(spacing=spacing):
+                doc = extract(self.lines(self.rows, spacing))
+                table, = tables_of(doc)
+                self.assertEqual([[c.text for c in row] for row in table.cells], [list(r) for r in self.rows])
+                self.assertEqual(table.direction, "rtl")
+                self.assertFalse(doc.pages[0].coverage["selection_safe"])
+                self.assertEqual(doc.pages[0].coverage["chars_total"], doc.pages[0].coverage["chars_read"])
+                self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_tight_rows_need_two_numeric_lanes(self):
+        rows = [self.rows[0], *[(number, desc, color) for (number, desc, _), color
+                              in zip(self.rows[1:], ("אדום", "צהוב", "שחור", "כחול"))]]
+        doc = extract(self.lines(rows, 60))
+        self.assertEqual(tables_of(doc), [])
+        for row in rows:
+            for text in row:
+                self.assertIn(text, doc.text)
+
+
 class ColumnFlowTest(unittest.TestCase):
     def test_two_columns_of_running_text_read_right_column_first(self) -> None:
         lines = lines_block([sentence("כותרת", 0, FULL)], top=780)

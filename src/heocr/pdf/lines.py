@@ -161,13 +161,13 @@ def rows(atoms: list[Atom], median_height: float) -> list[list[Atom]]:
     return out
 
 
-def components(row: list[Atom], median_height: float) -> list[list[Atom]]:
+def components(row: list[Atom], median_height: float, *, column_gap: float | None = None) -> list[list[Atom]]:
     """Split a visual row only at a clearly column-sized gap. Left to right."""
     left_to_right = sorted(row, key=lambda a: (a.cx, a.index))
     ink = [a for a in left_to_right if not a.is_space]
     if not ink:
         return []
-    gap_limit = max(COLUMN_GAP_MIN, median_height * COLUMN_GAP_HEIGHTS)
+    gap_limit = max(COLUMN_GAP_MIN, median_height * COLUMN_GAP_HEIGHTS) if column_gap is None else column_gap
     groups: list[list[Atom]] = [[]]
     previous: Atom | None = None
     for atom in left_to_right:
@@ -616,7 +616,8 @@ def clear_two_column_gutter(rendered_rows: list[list[BuiltLine]], median_height:
     return True
 
 
-def build_lines(atoms: list[Atom], rtl: bool | None = None, default_rtl: bool | None = None) -> PageLines:
+def build_lines(atoms: list[Atom], rtl: bool | None = None, default_rtl: bool | None = None,
+                *, column_gap: float | None = None) -> PageLines:
     """Lines in reading order, with the page's reading-order flags.
 
     ``selection_safe`` says when a geometric reading order may be used without review: every atom has
@@ -640,7 +641,7 @@ def build_lines(atoms: list[Atom], rtl: bool | None = None, default_rtl: bool | 
         page_rtl = is_rtl("".join(a.text for a in ink))
     built_rows: list[list[BuiltLine]] = []
     for row_index, row in enumerate(rows(valid, median_height)):
-        comps = components(row, median_height)
+        comps = components(row, median_height, column_gap=column_gap)
         # Column direction follows the page script.
         comps.sort(key=lambda c: max(a.x1 for a in c), reverse=page_rtl)
         rendered: list[BuiltLine] = []

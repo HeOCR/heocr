@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Compact borderless PDF tables can retain cells.** Stable, tightly spaced text-layer rows with two numeric lanes and labels get a second look at their gutters.
+
 ### Record
 
 - **Opt-in number omission flags and boxes.** `--ocr-flag-numbers` (`ocr_flag_numbers=True`) asks the number reader about scanned cells and ink outside OCR words. Possible body omissions use `unread` entries with `scope: "part_line"` and the suspected word's box. The schema also accepts `line` for a whole line. The record keeps both readings and locates emitted numbers when their source word boxes match. Exports keep the original text.
@@ -13,11 +15,15 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ### Fixed
 
+- **Text-layer PDF bracket repair handles short pages.** An unmistakably reversed inline pair can be repaired from its own line. Direct glyph evidence and already resolved Latin pairs keep their positions.
+
 - **PDF ligatures, word gaps and unread text.** The text-layer reader expands Latin presentation ligatures and recovers position-only word gaps from the same spacing rule in both directions. Glyphs without recoverable Unicode and pages with no resulting text are recorded. The CLI reports unread pages on stderr and preserves exit status 0 when export succeeds.
 
 - **The two experimental photo options keep only a confident reading.** With `--ocr-retry-empty` or `--ocr-straighten-photos`, a retried or straightened reading is now kept only if its words' confidence averages at least 50; otherwise the page is read as without the option. Before, both could return words from pictures with no text. **They stay off by default and haven't passed their gate:** on made-up pages the floor stops most of those words, but some textured pictures still yield them, and a kept straightened reading can occasionally read less than the page as it was.
 
 - **Possible outlined headings are marked unread on text-layer PDFs.** The page records the bounding box and partial coverage, and the CLI warns on stderr.
+
+- **OCR table claims and nearby text.** Unruled claims validate the whole aligned run, including supported longer cells. Ambiguous partial runs and separate side-by-side lists stay as running text. Pixel-line recovery can use ink outside a confirmed table.
 
 ### Added
 
