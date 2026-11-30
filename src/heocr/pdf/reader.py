@@ -51,7 +51,7 @@ from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats,
 from heocr.pdf.frame import frame_of
 from heocr.pdf.outlines import outlined_headings
 from heocr.pdf.lines import Atom, PageLines, build_lines, line_is_rtl, logical_text, paragraphs
-from heocr.pdf.columns import UNRESOLVED, Segment, arrange
+from heocr.pdf.columns import UNRESOLVED, Segment, arrange, compact_table_hint
 from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
 from heocr.pdf.ocrmargins import attach_margin_numbers
@@ -1433,7 +1433,7 @@ def _read_region(doc: Document, index: int, atoms: list[Atom], tables, built: Pa
     if built is None or t_blocks:
         built = build_lines(body_atoms, default_rtl=doc._rtl)
     # Side-by-side rows: rows of a ruled table, unruled tables, column flows (D3c).
-    if t_blocks or built.has_columns:
+    if t_blocks or built.has_columns or compact_table_hint(built.lines):
         segments, t_blocks, moved = arrange(body_atoms, doc._rtl, index, list(zip(t_blocks, grids)), repairs_on,
                                             page_height=page_height)
         in_tables += moved

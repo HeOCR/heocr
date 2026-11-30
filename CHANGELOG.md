@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Compact borderless PDF tables can retain cells.** Stable, tightly spaced text-layer rows with two numeric lanes and labels get a second look at their gutters.
+
 ### Record
 
 - **Opt-in number omission flags and boxes.** `--ocr-flag-numbers` (`ocr_flag_numbers=True`) asks the number reader about scanned cells and ink outside OCR words. Possible body omissions use `unread` entries with `scope: "part_line"` and the suspected word's box. The schema also accepts `line` for a whole line. The record keeps both readings and locates emitted numbers when their source word boxes match. Exports keep the original text.
