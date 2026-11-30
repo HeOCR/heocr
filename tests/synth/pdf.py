@@ -121,6 +121,7 @@ class PdfPage:
     real_spaces: bool = True
     invisible: bool = False
     remap: dict[str, str] = field(default_factory=dict)  # displayed char -> char in the ToUnicode map
+    unmapped: set[str] = field(default_factory=set)  # visible glyphs omitted from ToUnicode
     images: list[tuple[float, float, float, float]] = field(default_factory=list)  # x, y, w, h
     image_gray: int = 0x80  # grey level of every image (0xFF: a blank background)
     rasters: list[tuple] = field(default_factory=list)  # (x, y, w, h, PIL "L" image): real pixels, as a scan
@@ -257,9 +258,11 @@ def make_pdf(pages: list[PdfPage]) -> bytes:
                 "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def",
                 "/CMapName /Synth-UCS def /CMapType 2 def",
                 "1 begincodespacerange <00> <FF> endcodespacerange",
-                f"{len(codes)} beginbfchar",
+                f"{len(codes.keys() - page.unmapped)} beginbfchar",
             ]
             for ch, code in codes.items():
+                if ch in page.unmapped:
+                    continue
                 mapped = page.remap.get(ch, ch)
                 cmap_lines.append(f"<{code:02X}> <{''.join(f'{u:04X}' for u in _utf16(mapped))}>")
             cmap_lines.append("endbfchar endcmap CMapName currentdict /CMap defineresource pop end end")

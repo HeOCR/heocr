@@ -16,7 +16,6 @@ flagged ``bidi_ambiguous_ltr_run``.
 
 from __future__ import annotations
 
-import re
 import statistics
 import unicodedata
 from collections import defaultdict
@@ -46,7 +45,6 @@ _OPENING = frozenset("([{")
 _CLOSING = frozenset(".,;:!?)]}")
 _BRACKETS = frozenset("()[]{}<>")
 _PUNCT_HUG = _OPENING | _CLOSING
-_HEBREW_LETTER = re.compile(r"[א-ת]")
 
 
 @dataclass
@@ -230,25 +228,29 @@ def _side_gap(component: list[Atom], index: int, step: int) -> float | None:
 
 
 def _word_gap(ink: list[Atom]) -> float:
-    """Infer word gaps on Hebrew lines with uniform tracking and repeated wider spaces.
+    """Infer word gaps on lines with uniform tracking and repeated wider spaces.
 
     Some producers draw a justified line as individually positioned letters. Added tracking can make
     every letter gap look like a word break. Condensed tracking can make even the word boxes overlap.
     Use the two bands of gaps only when both are visible in the geometry of the line.
     """
-    if len(ink) < 10 or any(_unit_type(atom.text) in ("L", "EN") for atom in ink):
+    if len(ink) < 10:
+        return WORD_GAP_EM
+    directions = {_unit_type(atom.text) for atom in ink} - {"N"}
+    if directions not in ({"R"}, {"L"}):
         return WORD_GAP_EM
     gaps = [
         (right.x0 - left.x1) / max(left.height, right.height)
         for left, right in zip(ink, ink[1:])
-        if _HEBREW_LETTER.match(left.text) and _HEBREW_LETTER.match(right.text)
+        if left.text[0].isalpha() and right.text[0].isalpha()
+        and (left.x0, left.x1) != (right.x0, right.x1)  # e.g. letters of one ligature
         and max(left.height, right.height) > 0
     ]
     if len(gaps) < 9:
         return WORD_GAP_EM
     tracking = statistics.median(gaps)
     tolerance = 0.02
-    if abs(tracking) < 0.07 or sum(abs(gap - tracking) <= tolerance for gap in gaps) < 0.75 * len(gaps):
+    if sum(abs(gap - tracking) <= tolerance for gap in gaps) < 0.75 * len(gaps):
         return WORD_GAP_EM
     wider = [gap for gap in gaps if gap - tracking > 2 * tolerance]
     # Three short words can supply two repeated word gaps.
@@ -272,7 +274,7 @@ def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
     previous: Atom | None = None
     previous_index = -1
     ink = [a for a in component if not a.is_space]
-    word_gap = _word_gap(ink)
+    word_gap = _word_gap(ink) if len(ink) == len(component) else WORD_GAP_EM
     for index, atom in enumerate(component):
         if atom.is_space:
             # A space glyph drawn over a letter (a geresh placed on it, say) is not a visual gap.
