@@ -25,7 +25,6 @@ from __future__ import annotations
 import io
 
 from heocr.contract import Document, Page, Unread, page_limit, pages_left_unread, time_up
-from heocr.ocr.routes import PHOTO_CAPTURES
 from heocr.ocr.regions import MAX_RENDER_PIXELS, RENDER_DPI, has_ink
 
 MIN_DPI = 50  # a smaller declared resolution is a placeholder (JFIF's 1:1 aspect, 72 by default in some tools)
@@ -116,15 +115,10 @@ def read_image(body: bytes, doc: Document) -> None:
                                          detail="image below the ink threshold; OCR was not run"))
             doc.pages.append(Page(index, round(width, 2), round(height, 2), "empty", "none", signals, {"chars_total": 0, "chars_read": 0, "status": "nothing_to_read"}, flags))
             continue
-        settings = doc._ocr_settings or {}
-        recover_lines = settings.get("recover_lines", False)
-        exif = image.getexif() if (recover_lines or image.format == "JPEG") and doc._rtl else {}
+        exif = image.getexif() if image.format == "JPEG" and doc._rtl else {}
         camera_jpeg = bool(exif.get(271) or exif.get(272))  # Camera Make or Model.
-        if recover_lines and settings.get("capture_type") is not None:
-            camera_jpeg = settings["capture_type"] in PHOTO_CAPTURES
-        scan_scaling = not camera_jpeg if recover_lines else image_format in ("png", "tiff")
         if (doc._ocr_settings is not None and doc._handwriting is None
-                and scan_scaling and not assumed and dpi <= LOW_SCAN_DPI
+                and image_format in ("png", "tiff") and not assumed and dpi <= LOW_SCAN_DPI
                 and min(width, height) >= MIN_SCAN_EDGE_PT
                 and 4 * frame.width * frame.height <= MAX_RENDER_PIXELS
                 and frame.getcolors(maxcolors=2) is None):
@@ -134,7 +128,7 @@ def read_image(body: bytes, doc: Document) -> None:
             signals["ocr_pixels"] = list(frame.size)
             flags.append("image_ocr_upsampled")
         options = {}
-        if ((recover_lines or image_format in ("png", "tiff")) and copied.mode == "RGB"
+        if (image_format in ("png", "tiff") and copied.mode == "RGB"
                 and frame.size == copied.size and min(width, height) >= MIN_SCAN_EDGE_PT):
             from PIL import ImageOps
 

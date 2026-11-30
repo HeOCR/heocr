@@ -137,8 +137,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
     parser.add_argument("--ocr-drop-leaders", action="store_true",
                         help="experimental: paint over the dotted leaders of fill-in forms before OCR")
-    parser.add_argument("--ocr-recover-lines", action=argparse.BooleanOptionalAction, default=False,
-                        help="experimental: recover missed OCR lines using pixels and capture evidence")
+    parser.add_argument("--ocr-recover-lines", action=argparse.BooleanOptionalAction, default=True,
+                        help="recover missed OCR lines in all image formats (default: on)")
     parser.add_argument("--ocr-try-turns", action="store_true",
                         help="experimental: read a page on its side or head, when it does not read well as it stands")
     parser.add_argument("--ocr-footer-order", action="store_true",
