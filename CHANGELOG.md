@@ -19,6 +19,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **The two experimental photo options keep only a confident reading.** With `--ocr-retry-empty` or `--ocr-straighten-photos`, a retried or straightened reading is now kept only if its words' confidence averages at least 50; otherwise the page is read as without the option. Before, both could return words from pictures with no text. **They stay off by default and haven't passed their gate:** on made-up pages the floor stops most of those words, but some textured pictures still yield them, and a kept straightened reading can occasionally read less than the page as it was.
 
+- **Possible outlined headings are marked unread on text-layer PDFs.** The page records the bounding box and partial coverage, and the CLI warns on stderr.
+
 ### Added
 
 - **Experimental, off by default: removing dotted leaders before OCR.** `--ocr-drop-leaders` (`ocr_drop_leaders=True`) paints over long rows of small, evenly spaced dots, such as a fill-in form's leaders, in the image Tesseract reads. The page flag `ocr_leader_dots_removed` and the signal `ocr_leader_rows` say when it did. **Opt-in, and it hasn't passed its gate:** on made-up pages no page read fewer words with it, but a few read some extra wrong words along with many more right ones. Not measured on a held-out set yet.
