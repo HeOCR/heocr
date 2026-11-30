@@ -79,6 +79,8 @@ RTL_DOCUMENT_SHARE = 0.25
 SYMBOL_FONT = re.compile(r"wingdings|webdings|symbol|dingbats", re.I)
 # Characters whose baseline angle has a sine above this are rotated text.
 ROTATED_SIN = 0.1
+# PDFium generally expands these into separate characters before handing them to us.
+LATIN_LIGATURES = {chr(code): unicodedata.normalize("NFKD", chr(code)) for code in range(0xFB00, 0xFB07)}
 OCR_LAYER_NUMBER = re.compile(r"\d+(?:[.,:/]\d+)*%?")
 
 
@@ -90,6 +92,7 @@ class PageText:
     chars_total: int = 0  # non-space characters drawn by the page's own text objects
     outside: int = 0  # non-space characters drawn outside the page's visible box (not read)
     controls: int = 0
+    unmapped: int = 0
     invisible: int = 0
     lone_surrogates: int = 0
     rotated: int = 0  # characters drawn at an angle (vertical or rotated text) and not built into lines
@@ -156,19 +159,21 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             if not obj:
                 continue  # inserted by pdfium (spaces, line ends), not drawn by the page
             code = raw.FPDFText_GetUnicode(textpage, index)
-            if 0xD800 <= code <= 0xDFFF and index + 1 < count:
+            unmapped = code in (0, 0xFFFE) or raw.FPDFText_HasUnicodeMapError(textpage, index) == 1
+            if not unmapped and 0xD800 <= code <= 0xDFFF and index + 1 < count:
                 # pdfium returns UTF-16 code units per index: join a surrogate pair into one character.
                 # In a line it has reordered as RTL, the low unit can come first.
                 other = raw.FPDFText_GetUnicode(textpage, index + 1)
                 high, low = (code, other) if code <= 0xDBFF else (other, code)
-                if 0xD800 <= high <= 0xDBFF and 0xDC00 <= low <= 0xDFFF:
+                if (0xD800 <= high <= 0xDBFF and 0xDC00 <= low <= 0xDFFF
+                        and raw.FPDFText_HasUnicodeMapError(textpage, index + 1) != 1):
                     code = 0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00)
                     skip_next = True
             if 0xD800 <= code <= 0xDFFF:
                 out.lone_surrogates += 1
                 code = 0xFFFD
             ch = chr(code) if 0 <= code <= 0x10FFFF else "\ufffd"
-            if unicodedata.category(ch) == "Cc" and ch not in "\t":
+            if not unmapped and unicodedata.category(ch) == "Cc" and ch != "\t":
                 out.controls += 1
                 continue
             mode = raw.FPDFTextObj_GetTextRenderMode(obj)
@@ -183,23 +188,8 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             if frame.outside(box):
                 # Drawn outside the visible box: a viewer never shows it (a facing page left in the
                 # layer, a slug). Counted and recorded as unread, never read into the page.
-                if not ch.isspace():
+                if unmapped or not ch.isspace():
                     out.outside += 1
-                continue
-            name = ""
-            if not ch.isspace() and not unicodedata.combining(ch):
-                out.chars_total += 1
-                name = _font_name(raw, textpage, index)
-                out.fonts[name] = out.fonts.get(name, 0) + 1
-            if not ch.isspace():
-                # Invisible text (render mode 3) is masked too: it sits over the image that holds the same words.
-                out.drawn_boxes.append(box)
-            angle = raw.FPDFText_GetCharAngle(textpage, index)
-            if angle >= 0 and abs(math.sin(frame.angle(angle))) > ROTATED_SIN and not ch.isspace():
-                # Rotated text has no horizontal baseline; line building would make one line per letter.
-                # It is kept apart and built in its own frame (_rotated_blocks).
-                out.rotated += 1
-                out.rotated_atoms.append((Atom(ch, *box, size or 1.0, index), round(math.degrees(frame.angle(angle))) % 360))
                 continue
             font = ""
             repaired = None
@@ -213,7 +203,8 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             elif is_private_use(ch):
                 font = _font_name(raw, textpage, index)
                 symbolic = SYMBOL_FONT.search(font) is not None
-                (out.symbol_pua if symbolic else out.other_pua).add(ch)
+                if not unmapped:
+                    (out.symbol_pua if symbolic else out.other_pua).add(ch)
                 if symbolic:
                     font = ""
                 elif font_maps and ch in font_maps.get(font, {}):
@@ -222,13 +213,34 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 font = _font_name(raw, textpage, index)
             if ch == "ð" and eth_fonts and _font_name(raw, textpage, index) in eth_fonts:
                 ch, repaired = "נ", repairs.LATIN1_ETH_NUN.rule_id
-            atom = Atom(ch, *box, size or 1.0, index, repaired, font)
-            (marks if unicodedata.combining(ch) else out.atoms).append(atom)
-            if mode == 3 and name.rsplit("+", 1)[-1] == "GlyphLessFont":
-                key = ctypes.cast(obj, ctypes.c_void_p).value
-                if key not in glyphless_objects:
-                    glyphless_objects[key] = (obj, [])
-                glyphless_objects[key][1].append(atom)
+            if unmapped and repaired is None:
+                # PDFium can return an arbitrary character-code fallback, including a space or control.
+                ch = "\ufffd"
+                out.unmapped += 1
+            characters = LATIN_LIGATURES.get(ch, ch)
+            name = ""
+            if not ch.isspace() and not unicodedata.combining(ch):
+                out.chars_total += len(characters)
+                name = _font_name(raw, textpage, index)
+                out.fonts[name] = out.fonts.get(name, 0) + len(characters)
+            if not ch.isspace():
+                # Invisible text is masked too: it sits over the image that holds the same words.
+                out.drawn_boxes.append(box)
+            angle = raw.FPDFText_GetCharAngle(textpage, index)
+            rotated = angle >= 0 and abs(math.sin(frame.angle(angle))) > ROTATED_SIN and not ch.isspace()
+            # Keep the ligature letters at the same position, as PDFium does for mapped ligatures.
+            for char in characters:
+                atom = Atom(char, *box, size or 1.0, index, repaired, font)
+                if rotated:
+                    out.rotated += 1
+                    out.rotated_atoms.append((atom, round(math.degrees(frame.angle(angle))) % 360))
+                    continue
+                (marks if unicodedata.combining(char) else out.atoms).append(atom)
+                if mode == 3 and name.rsplit("+", 1)[-1] == "GlyphLessFont":
+                    key = ctypes.cast(obj, ctypes.c_void_p).value
+                    if key not in glyphless_objects:
+                        glyphless_objects[key] = (obj, [])
+                    glyphless_objects[key][1].append(atom)
         _mark_reflected_ocr_numbers(raw, glyphless_objects.values())
     finally:
         textpage.close()
@@ -796,16 +808,19 @@ def read_pdf(body: bytes, doc: Document) -> None:
                 break
             page = pdf[index]
             failed = call_failures(doc)
+            first_unread = len(doc.unread)
             try:
                 _read_page(doc, index, page, eth_fonts, font_maps, doc._shifted_fonts)
             finally:
                 page.close()
             failed = call_failures(doc) - failed
-            if failed and doc.pages and doc.pages[-1].index == index:
+            record = doc.pages[-1]
+            if failed:
                 # A Tesseract call on this page failed or timed out (a second reading, a check, a cell):
                 # whatever it would have read is missing, and the page says so.
-                doc.pages[-1].flags.append("ocr_call_failed")
-                doc.pages[-1].signals["ocr_calls_failed"] = failed
+                record.flags.append("ocr_call_failed")
+                record.signals["ocr_calls_failed"] = failed
+            _report_page_text_losses(doc, record, first_unread)
         if doc.options.get("check_numbers"):
             _check_numbers(doc, pdf, doc.options["check_numbers"])
     finally:
@@ -821,6 +836,22 @@ def read_pdf(body: bytes, doc: Document) -> None:
     mark_ocr_running_headers(doc)
     mark_site_menu(doc)
     mark_site_footer(doc)
+
+
+def _report_page_text_losses(doc: Document, page: Page, first_unread: int) -> None:
+    unmapped = page.signals.get("text_layer_unmapped_glyphs", 0)
+    if unmapped and page.coverage.get("status") != "ocr":
+        doc.unread.append(Unread(scope="page", reason="text_layer_unmapped_glyphs", page=page.index,
+                                 detail=f"glyphs without recoverable Unicode: {unmapped}"))
+    ocr_chars = page.coverage.get("chars_ocr", 0)
+    layer_chars = page.coverage.get("chars_read", 0)
+    if ocr_chars or layer_chars > unmapped:
+        return
+    page.flags.append("pdf_page_no_text")
+    if "pdf_pages_without_text" not in doc.flags:
+        doc.flags.append("pdf_pages_without_text")
+    if not any(item.scope == "page" and item.page == page.index for item in doc.unread[first_unread:]):
+        doc.unread.append(Unread(scope="page", reason="pdf_page_no_text", page=page.index))
 
 
 def _learn_font_maps(doc: Document, pdf) -> dict[str, dict[str, str]]:
@@ -1164,6 +1195,9 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     if shifted_chars:
         signals["cp1255_shifted_chars"] = shifted_chars
     page_class, flags = classify(signals)
+    if text.unmapped:
+        signals["text_layer_unmapped_glyphs"] = text.unmapped
+        flags.append("text_layer_unmapped_glyphs")
     if page_class in ("T1", "T2", "T3", "T6") and stats.text_objects and not text.invisible and stats.image_coverage < PAGE_IMAGE:
         routes.born_digital(doc)
     if shifted_chars:
@@ -1313,7 +1347,8 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                            layer_is_ocr="text_layer_is_ocr" in flags, digests=stats.image_digests)
     if regions.pop("layer_scan_short_for_ink", 0):
         flags = flags + ["ocr_short_for_ink"]
-    status = "read" if read >= text.chars_total and not regions["image_regions_unread"] else "partial"
+    incomplete = text.unmapped or regions["image_regions_unread"] or read < text.chars_total
+    status = "partial" if incomplete else "read"
     route = "text_layer+ocr_regions" if regions["image_regions_ocr"] else "text_layer"
     doc.pages.append(
         Page(
@@ -1330,7 +1365,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                 "chars_in_lines": in_lines,
                 **regions,
                 "status": status,
-                "selection_safe": selection_safe,
+                "selection_safe": selection_safe and not text.unmapped,
             },
             flags + body_flags + table_flags + (["ruled_tables"] if t_blocks else []) + (["unruled_tables"] if unruled else [])
             + (["image_region_tables"] if regions.get("image_region_tables") else []),

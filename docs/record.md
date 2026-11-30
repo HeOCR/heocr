@@ -202,11 +202,15 @@ Reasons are an open list. Those in use:
 | `table_cell_unconfirmed` | A scanned table cell whose two readings disagree, neither confident; both readings are in the cell |
 | `table_cell_garbled` | A scanned table cell OCR read as letters and marks no cell holds (a final letter inside a word, ₪ against a letter, digits fused with letters) |
 | `table_cell_not_a_number` | A scanned table cell read with no digit in a column whose other cells mostly hold numbers |
+| `text_layer_unmapped_glyphs` | The PDF text layer has glyphs without recoverable Unicode and whole-page OCR did not supply a complete reading. The page signal of the same name counts them. Text read from the layer shows U+FFFD in place of an unresolved glyph. |
+| `pdf_page_no_text` | A PDF page produced no text and has no more specific page diagnostic. Every PDF page without text gets a page flag of this name. The document flag `pdf_pages_without_text` summarizes their presence. |
 | `rotated_text_not_read` | Characters drawn at an angle other than vertical |
 | `text_outside_page` | Characters drawn outside the page's visible box |
 | `html_rendered_by_script`, `html_too_large`, `html_truncated` | A web page filled in by JavaScript, or over a limit |
 | `page_limit`, `sheet_truncated`, `merges_not_applied`, `sheet_missing`, `sheet_not_read`, `slide_missing` | A limit reached, or a part missing |
 | `time_limit` | The document's time limit (`time_limit`) was reached: the pages, frames or embedded images not yet read |
 | `chart_not_read`, `smartart_not_read`, `xlsx_drawing_not_read`, `embedded_content_not_read`, `docx_altchunk_not_read` | Charts, drawings and embedded objects |
+
+The CLI prints unread entries to stderr unless `--quiet` is set. A successful export returns exit status 0 even when the record has unread entries.
 
 What is **no loss** is counted in `coverage`, not listed here: an image region whose text is already in the layer (`image_regions_text_in_layer`), a blank one (`image_regions_blank`), the scan under a kept OCR layer (`image_regions_layer_scan`), and a repeated image (`image_regions_repeated`).
