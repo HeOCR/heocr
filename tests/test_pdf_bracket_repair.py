@@ -1,0 +1,73 @@
+"""Invented PDF regressions for the bracket decisions in issue #131."""
+
+import unittest
+from unittest.mock import patch
+
+import heocr
+from heocr.pdf.reader import _repair_latin_wraps, _repair_rtl_brackets, _repair_witnessed_punctuation
+from tests.synth.pdf import PdfPage, lines_block, make_pdf
+
+
+class PdfBracketRepairTest(unittest.TestCase):
+    def test_short_pdf_repairs_complete_inline_pairs_without_document_votes(self):
+        expected = ["לפי השלט הישן (1746) התחיל המופע ליד הנהר.",
+                    "הזמנו מקום (שורה 47) עבור הקבוצה הירוקה."]
+        source = make_pdf([PdfPage(lines=lines_block(expected))])
+        off = heocr.extract(source, ocr=False, repairs=False)
+        self.assertEqual(off.text.splitlines(), [line.translate(str.maketrans("()", ")(")) for line in expected])
+        doc = heocr.extract(source, ocr=False)
+        self.assertEqual(doc.text.splitlines(), expected)
+        self.assertIn("brackets_mirrored", doc.blocks[0].flags)
+        self._assert_idempotent(doc)
+
+    def test_document_mirroring_keeps_a_year_and_its_latin_parenthetical(self):
+        # Three Hebrew-only votes trigger the document pass. Keep this mixed
+        # line in the same paragraph as another pair that needs that pass.
+        expected = [
+            "הכניסה (מצד הגן) פתוחה.",
+            "הציוד (ליד השער) מוכן.",
+            "נפגשנו בשנת 2018 (Garden Workshop), ליד הנהר.",
+            "המופע (באולם הקטן) נמשך.",
+        ]
+        mixed = expected[2].translate(str.maketrans("()", "﹙﹚"))
+        data = make_pdf([PdfPage(lines=lines_block(expected[:2])),
+                         PdfPage(lines=lines_block([mixed, expected[3]]), remap={"﹙": ")", "﹚": ")"})])
+        doc = heocr.extract(data, ocr=False)
+        self.assertEqual(doc.text.splitlines(), expected)
+        mixed_block = doc.blocks[-1]
+        self.assertEqual(sum(change["count"] for change in mixed_block.repairs), 2)
+        self._assert_idempotent(doc)
+
+    def test_directly_witnessed_brackets_are_repaired_by_their_own_pass(self):
+        expected = ["הכניסה (מצד הגן) פתוחה.",
+                    "הציוד (ליד השער) מוכן.",
+                    "המופע (באולם הקטן) נמשך."]
+
+        def witness_last_line(page, atoms):
+            bottom = max(atom.y0 for atom in atoms)
+            marks = sorted((atom for atom in atoms if atom.y0 == bottom), key=lambda atom: atom.x0)
+            for atom, mark in zip(marks, ")("):
+                atom.pdf_punctuation = mark
+
+        source = make_pdf([PdfPage(lines=lines_block(expected))])
+        with patch("heocr.pdf.punctuation.observe", side_effect=witness_last_line):
+            doc = heocr.extract(source, ocr=False)
+        self.assertEqual(doc.text.splitlines(), expected)
+        changes = [change for block in doc.blocks for change in block.repairs]
+        self.assertEqual(sum(change["count"] for change in changes if change["rule"] == "pdf_bidi_punctuation"), 2)
+        self.assertEqual(sum(change["count"] for change in changes if change["rule"] == "rtl_bracket_order"), 4)
+        self._assert_idempotent(doc)
+
+    def test_a_logically_mapped_wrap_stays_as_read(self):
+        expected = ["בשלט מופיע (הסבר ארוך", "למבקרים שמגיעים מחר) והוא נשאר."]
+        data = make_pdf([PdfPage(lines=lines_block(expected), remap={"(": ")", ")": "("})])
+        doc = heocr.extract(data, ocr=False)
+        self.assertEqual(doc.text.splitlines(), expected)
+        self.assertFalse(any(block.repairs for block in doc.blocks))
+
+    def _assert_idempotent(self, doc):
+        before = doc.to_dict()
+        _repair_rtl_brackets(doc)
+        _repair_latin_wraps(doc)
+        _repair_witnessed_punctuation(doc)
+        self.assertEqual(doc.to_dict(), before)

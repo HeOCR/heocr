@@ -13,6 +13,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ### Fixed
 
+- **Text-layer PDF bracket repair handles short pages.** An unmistakably reversed inline pair can be repaired from its own line. Direct glyph evidence and already resolved Latin pairs keep their positions.
+
 - **PDF ligatures, word gaps and unread text.** The text-layer reader expands Latin presentation ligatures and recovers position-only word gaps from the same spacing rule in both directions. Glyphs without recoverable Unicode and pages with no resulting text are recorded. The CLI reports unread pages on stderr and preserves exit status 0 when export succeeds.
 
 - **The two experimental photo options keep only a confident reading.** With `--ocr-retry-empty` or `--ocr-straighten-photos`, a retried or straightened reading is now kept only if its words' confidence averages at least 50; otherwise the page is read as without the option. Before, both could return words from pictures with no text. **They stay off by default and haven't passed their gate:** on made-up pages the floor stops most of those words, but some textured pictures still yield them, and a kept straightened reading can occasionally read less than the page as it was.

@@ -1015,17 +1015,14 @@ def _check_numbers(doc: Document, pdf, scope: str = "suspect") -> None:
 
 
 def _repair_rtl_brackets(doc: Document) -> None:
-    """``rtl_bracket_order``, decided once per document on its RTL text-layer paragraphs.
-
-    Mirroring is its own inverse, so a block or table it already changed is never changed again:
-    a second pass would put every bracket back as the layer had it."""
+    """Repair RTL text-layer brackets once, using complete local spans or document evidence."""
     done = ("brackets_mirrored", "brackets_kept_valid_as_read")
     blocks = [b for b in doc.blocks if b.source == "text_layer" and b.direction == "rtl" and b.lines]
     lines = [line.text for b in blocks for line in b.lines if line.direction == "rtl"]
-    if not repairs.brackets_mirrored_in(lines):
-        return
-    # Table cells read from the layer follow the same document decision, cell by cell (D3).
-    for table in (b for b in doc.blocks if b.kind == "table" and b.source == "text_layer" and b.direction == "rtl" and "brackets_mirrored" not in b.flags):
+    document_mirrored = repairs.brackets_mirrored_in(lines)
+    # Table cells keep their document-level decision (D3).
+    for table in (b for b in doc.blocks if document_mirrored and b.kind == "table" and b.source == "text_layer"
+                  and b.direction == "rtl" and "brackets_mirrored" not in b.flags):
         changes: Counter = Counter()
         for row in table.cells or []:
             for cell in row:
@@ -1049,9 +1046,12 @@ def _repair_rtl_brackets(doc: Document) -> None:
         if any(flag in block.flags for flag in done):
             continue
         flat = block.text.replace("\n", " ")
+        flat_valid = repairs.bracket_order_valid(flat)
+        if not document_mirrored and flat_valid is not False:
+            continue
         mirrored = repairs.mirror_brackets(flat)
         labels_say_mirror = repairs.bracket_labels(mirrored) > repairs.bracket_labels(flat)
-        if repairs.bracket_order_valid(flat) and not repairs.bracket_order_valid(mirrored) and not labels_say_mirror:
+        if document_mirrored and flat_valid and not repairs.bracket_order_valid(mirrored) and not labels_say_mirror:
             # The paragraph's own evidence wins: balanced as read, broken when mirrored (another
             # source inside the document, such as photo credits). Left as read. Unless its section
             # labels read right only mirrored ("(ג)" read as ")ג("): then the balance as read is a
@@ -1061,8 +1061,11 @@ def _repair_rtl_brackets(doc: Document) -> None:
         changes: Counter = Counter()
         previous = ""
         for line in block.lines:
-            if line.direction == "rtl":
-                line.text, changed = repairs.rtl_bracket_order(line.text, repairs.continues_latin(previous))
+            lead = repairs.continues_latin(previous)
+            if line.direction == "rtl" and (
+                document_mirrored or repairs.inline_brackets_mirrored(line.text, lead)
+            ):
+                line.text, changed = repairs.rtl_bracket_order(line.text, lead, witnessed=line._pdf_punctuation)
                 changes.update(changed)
             previous = line.text
         if changes:
