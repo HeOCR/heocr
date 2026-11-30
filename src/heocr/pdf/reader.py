@@ -2758,8 +2758,9 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     settings = doc._ocr_settings or {}
     layout = settings.get("layout") == "v1"
     phone_fast = settings.get("phone_fast", False)
+    jpeg = page is None and signals.get("image_format") == "jpeg"
     if (settings.get("photo_dpi_retry") and page is None and doc._rtl and engine.psm == 3
-            and signals.get("image_format") == "jpeg" and dpi == signals.get("dpi") == 72
+            and jpeg and dpi == signals.get("dpi") == 72
             and not (grids or rectified or learned_grids or page_failed or time_up(doc))
             and not (OCR_TABLE_ROWS and table_rows(result.lines, scale, doc._rtl, layout=layout))):
         retry = retry_photo_dpi(engine, page_image, result)
@@ -2814,7 +2815,8 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     recovered_lines = 0
     pixel_gap_lines = 0
     fragments_removed = 0
-    if page is not None and page_class == "T5" and doc._rtl and not (unruled or grids or rectified) and not time_up(doc):
+    recovery_eligible = page_class == "T5" and doc._rtl and not (unruled or grids or rectified)
+    if page is not None and recovery_eligible and not time_up(doc):
         supplemented = recover_scan_lines(engine, gray, result, scale, outside_share)
         if supplemented is not result:
             recovered_lines = len(supplemented.lines) - len(result.lines)
@@ -2836,9 +2838,13 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
             flags = flags + ["ocr_contained_fragments_removed"]
     photo_gap_lines = 0
     joined_camera_lines = 0
-    if (page is None and page_class == "T5" and signals.get("image_format") == "jpeg" and doc._rtl
-            and not (unruled or grids or rectified) and not time_up(doc)):
-        supplemented = recover_photo_lines(engine, gray, result, dpi)
+    extend_recovery = settings.get("recover_lines", True)
+    if page is None and recovery_eligible and (jpeg or extend_recovery) and (not jpeg or not time_up(doc)):
+        firing = {} if extend_recovery else None
+        supplemented = recover_photo_lines(engine, gray, result, dpi,
+                                           stop=lambda: not jpeg and time_up(doc), firing=firing)
+        if firing:
+            signals["ocr_line_recovery"] = firing
         if supplemented is not result:
             photo_gap_lines = len(supplemented.lines) - len(result.lines)
             result = supplemented

@@ -168,39 +168,46 @@ class PhotoGapTest(unittest.TestCase):
         self.assertIs(recover_photo_lines(probe, image, native, 72), native)
         self.assertEqual(probe.calls, 0)
 
-    def test_image_entry_point_reports_recovery_for_jpeg_only(self):
+    def test_standalone_formats_recover_the_same_gap_and_log_attempts(self):
         image, native = fixture()
-        with TemporaryDirectory() as tmp:
+        jpeg = BytesIO()
+        # Lossless transcodes of the decoded JPEG keep the working pixels and DPI equal.
+        image.save(jpeg, format="JPEG", dpi=(150, 150))
+        image = Image.open(jpeg).convert("L")
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"FAKE_TESSDATA": tmp}):
             (Path(tmp) / "heb.traineddata").write_bytes(b"invented OCR model")
-            with patch.dict(os.environ, {"FAKE_TESSDATA": tmp}):
-                os.environ.pop("TESSDATA_PREFIX", None)
-                for fmt, added in (("JPEG", 3), ("PNG", 0)):
-                    probe = Probe(native)
-                    encoded = BytesIO()
-                    image.save(encoded, format=fmt, dpi=(72, 72))
+            os.environ.pop("TESSDATA_PREFIX", None)
+            texts = []
+            for fmt in ("JPEG", "PNG", "TIFF"):
+                for opt_out, disagree in ((False, False), (False, True), (True, False)):
+                    with self.subTest(format=fmt, opt_out=opt_out, disagree=disagree):
+                        encoded = jpeg if fmt == "JPEG" else BytesIO()
+                        if fmt != "JPEG":
+                            # Avoid the legacy low-DPI scan upsampling on these fixtures.
+                            image.save(encoded, format=fmt, dpi=(150, 150))
+                        probe = Probe(native, disagree=disagree)
 
-                    def recognize(engine, raster, dpi=300, psm=None):
-                        return probe.recognize(raster, dpi, psm)
+                        def recognize(engine, raster, dpi=300, psm=None):
+                            return probe.recognize(raster, dpi, psm)
 
-                    with (
-                        patch.object(Tesseract, "recognize", recognize),
-                        patch("heocr.pdf.reader.skew_angle", return_value=0),
-                    ):
-                        doc = heocr.extract(
-                            encoded.getvalue(),
-                            tesseract=FAKE,
-                            ocr_model="heb",
-                            check_numbers=False,
-                        )
-                    self.assertEqual(
-                        doc.pages[0].coverage.get("ocr_photo_gap_lines_recovered", 0),
-                        added,
-                    )
-                    self.assertEqual(
-                        "ocr_photo_gap_lines_recovered" in doc.pages[0].flags,
-                        bool(added),
-                    )
-                    self.assertEqual(heocr.validate(doc.to_dict()), [])
+                        opts = {"ocr_recover_lines": False} if opt_out else {}
+                        with (
+                            patch.object(Tesseract, "recognize", recognize),
+                            patch("heocr.pdf.reader.skew_angle", return_value=0),
+                        ):
+                            doc = heocr.extract(encoded.getvalue(), tesseract=FAKE, ocr_model="heb",
+                                                check_numbers=False, **opts)
+                        visited = not opt_out or fmt == "JPEG"
+                        added = 3 if visited and not disagree else 0
+                        self.assertEqual(doc.pages[0].coverage.get("ocr_photo_gap_lines_recovered", 0), added)
+                        self.assertEqual(bool(probe.calls), visited)
+                        self.assertEqual(doc.pages[0].signals.get("ocr_line_recovery"),
+                                         {"gaps_retried": 1, "lines_added": added} if not opt_out else None)
+                        self.assertNotIn("image_ocr_upsampled", doc.pages[0].flags)
+                        self.assertEqual(heocr.validate(doc.to_dict()), [])
+                        if not opt_out and not disagree:
+                            texts.append(doc.text)
+            self.assertEqual(len(set(texts)), 1)
 
     def jpeg_with_native_fragments(self, first_line, fragment_count):
         image, native = fixture()
@@ -242,7 +249,7 @@ class PhotoGapTest(unittest.TestCase):
 
                 with patch(
                     "heocr.pdf.reader.recover_photo_lines",
-                    side_effect=lambda engine, image, result, dpi: result,
+                    side_effect=lambda engine, image, result, dpi, **options: result,
                 ):
                     baseline, baseline_calls = extract()
                 doc, candidate_calls = extract()
@@ -267,5 +274,6 @@ class PhotoGapTest(unittest.TestCase):
     def test_jpeg_rejects_strip_when_dedup_leaves_a_lone_numeral(self):
         baseline, doc = self.jpeg_with_native_fragments("גן נפתח 37", 2)
         self.assertNotIn("37", doc.text.split())
+        self.assertEqual(doc.pages[0].signals.pop("ocr_line_recovery"), {"gaps_retried": 1, "lines_added": 0})
         self.assertEqual(doc.to_dict(), baseline.to_dict())
         self.assertEqual(heocr.validate(doc.to_dict()), [])

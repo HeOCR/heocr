@@ -231,7 +231,7 @@ def _without_read_words(line, occupied_words) -> OcrLine | None:
     )
 
 
-def recover_photo_lines(engine, image, result: OcrResult, dpi) -> OcrResult:
+def recover_photo_lines(engine, image, result: OcrResult, dpi, *, stop=lambda: False, firing=None) -> OcrResult:
     """Retry at most two large, on-track gaps and retain every native line."""
     if engine.psm != 3 or len(result.lines) < 4:
         return result
@@ -255,6 +255,8 @@ def recover_photo_lines(engine, image, result: OcrResult, dpi) -> OcrResult:
         strip = _strip(image, upper, lower, height)
         if strip is None:
             continue
+        if stop():
+            continue
         attempts += 1
         found = _read_strip(engine, strip, height, dpi, lower.paragraph, image.width)
         novel = []
@@ -273,6 +275,8 @@ def recover_photo_lines(engine, image, result: OcrResult, dpi) -> OcrResult:
             occupied.extend(novel)
             occupied_words.extend(word.bbox for line in novel for word in line.words)
             added += len(novel)
+    if attempts and firing is not None:
+        firing.update(gaps_retried=attempts, lines_added=added)
     if not added:
         return result
     return OcrResult([*restored, result.lines[-1]])
