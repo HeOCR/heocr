@@ -203,6 +203,7 @@ Reasons are an open list. Those in use:
 | `table_cell_garbled` | A scanned table cell OCR read as letters and marks no cell holds (a final letter inside a word, ₪ against a letter, digits fused with letters) |
 | `table_cell_not_a_number` | A scanned table cell read with no digit in a column whose other cells mostly hold numbers |
 | `text_layer_unmapped_glyphs` | The PDF text layer has glyphs without recoverable Unicode and whole-page OCR did not supply a complete reading. The page signal of the same name counts them. Text read from the layer shows U+FFFD in place of an unresolved glyph. |
+| `pdf_outlined_heading_unread` | A row of filled, letter-like PDF outlines above body text may be a missing heading. The unread entry locates the row in the page frame. The page is partial, and `outlined_headings_unread` counts the rows. |
 | `pdf_page_no_text` | A PDF page produced no text and has no more specific page diagnostic. Every PDF page without text gets a page flag of this name. The document flag `pdf_pages_without_text` summarizes their presence. |
 | `rotated_text_not_read` | Characters drawn at an angle other than vertical |
 | `text_outside_page` | Characters drawn outside the page's visible box |
