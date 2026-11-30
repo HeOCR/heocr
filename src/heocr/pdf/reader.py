@@ -49,6 +49,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
 from heocr.pdf import numberflags
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.frame import frame_of
+from heocr.pdf.outlines import outlined_headings
 from heocr.pdf.lines import Atom, PageLines, build_lines, line_is_rtl, logical_text, paragraphs
 from heocr.pdf.columns import UNRESOLVED, Segment, arrange
 from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
@@ -1347,7 +1348,14 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                            layer_is_ocr="text_layer_is_ocr" in flags, digests=stats.image_digests)
     if regions.pop("layer_scan_short_for_ink", 0):
         flags = flags + ["ocr_short_for_ink"]
-    incomplete = text.unmapped or regions["image_regions_unread"] or read < text.chars_total
+    headings = outlined_headings(page, layer, built.lines) if stats.paths and not time_up(doc) else []
+    if headings:
+        flags.append("pdf_outlined_heading_unread")
+        regions["outlined_headings_unread"] = len(headings)
+        for box in headings:
+            doc.unread.append(Unread(scope="line", reason="pdf_outlined_heading_unread", page=index, bbox=box,
+                                     detail="Possible heading drawn as vector outlines"))
+    incomplete = text.unmapped or headings or regions["image_regions_unread"] or read < text.chars_total
     status = "partial" if incomplete else "read"
     route = "text_layer+ocr_regions" if regions["image_regions_ocr"] else "text_layer"
     doc.pages.append(
@@ -1365,7 +1373,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                 "chars_in_lines": in_lines,
                 **regions,
                 "status": status,
-                "selection_safe": selection_safe and not text.unmapped,
+                "selection_safe": selection_safe and not text.unmapped and not headings,
             },
             flags + body_flags + table_flags + (["ruled_tables"] if t_blocks else []) + (["unruled_tables"] if unruled else [])
             + (["image_region_tables"] if regions.get("image_region_tables") else []),

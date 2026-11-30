@@ -133,6 +133,7 @@ class PdfPage:
     rule_gap: float = 3.0  # distance between the two lines of a "double" ruling
     fills: list[tuple[float, float, float, float]] = field(default_factory=list)  # shading: filled, unstroked x, y, w, h
     paths: int = 0
+    vector_paths: list[str] = field(default_factory=list)  # raw PDF drawing operators
     rotate: int = 0
     unit_font_size: bool = False  # "Tf 1" with the size in the text matrix, as many producers write
     glyphs: list[tuple[str, float, float]] = field(default_factory=list)  # extra glyphs (char, x, y), drawn as is
@@ -243,6 +244,7 @@ def make_pdf(pages: list[PdfPage]) -> bytes:
             image = new(stream(data, extra))
             xobjects.append(f"/Ra{n} {image} 0 R")
             content.append(f"q {w:g} 0 0 {h:g} {x:g} {y:g} cm /Ra{n} Do Q")
+        content.extend(page.vector_paths)
         font = ""
         if codes:
             procs = []
