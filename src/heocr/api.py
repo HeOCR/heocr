@@ -102,6 +102,7 @@ def extract(
     ocr_retry_empty: bool = False,
     ocr_straighten_photos: bool = False,
     ocr_flag_numbers: bool = False,
+    ocr_drop_leaders: bool = False,
     document_roles: bool = False,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
@@ -196,6 +197,8 @@ def extract(
     ``ocr_flag_numbers=True`` (experimental, off by default) asks the number model about scanned table cells and
     about ink outside every word read, and flags ``number_possibly_missed`` where it reads a number the text does
     not have. It only adds flags and readings: no text changes. It costs one more Tesseract call per cell or region.
+    ``ocr_drop_leaders=True`` (experimental, off by default) paints over long rows of evenly spaced dots (the
+    leaders of fill-in forms) in the image Tesseract reads on OCR pages.
     ``ocr_footer_order=True`` moves an isolated footer after the body on fast-mix
     scanner and issuer OCR pages.
     ``photo_preprocess="gray-otsu"`` explicitly selects internal Otsu thresholding for the
@@ -278,7 +281,7 @@ def extract(
     if fast_mix and (
         not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != DEFAULT_PSM or ocr_model != DEFAULT_MODEL
         or check_numbers != "suspect" or ocr_number_batch or ocr_line_batch or ocr_phone_geometry
-        or ocr_retry_empty or ocr_straighten_photos
+        or ocr_retry_empty or ocr_straighten_photos or ocr_drop_leaders
         or any(value is not None for value in (crnn_model, handwriting, ocr_hybrid, ocr_old_print_model,
               ocr_line_v6, photo_preprocess, phone_model, phone_model_sha256, ocr_phone_max_edge))
     ):
@@ -287,6 +290,8 @@ def extract(
         raise ValueError("ocr_retry_empty and ocr_straighten_photos need OCR")
     if ocr_flag_numbers and not ocr:
         raise ValueError("ocr_flag_numbers needs OCR")
+    if ocr_drop_leaders and not ocr:
+        raise ValueError("ocr_drop_leaders needs OCR")
     if ocr_router not in (None, "v2", "specialist"):
         raise ValueError("ocr_router must be 'v2' or 'specialist'")
     specialist_config = None
@@ -518,7 +523,8 @@ def extract(
             doc._ocr_settings["footer_order"] = True
             doc.options["ocr"]["footer_order"] = True
     for name, enabled in (("retry_empty", ocr_retry_empty), ("straighten_photos", ocr_straighten_photos),
-                          ("flag_numbers", ocr_flag_numbers)):
+                          ("flag_numbers", ocr_flag_numbers),
+                          ("drop_leaders", ocr_drop_leaders)):
         if enabled and doc._ocr_settings is not None:
             doc._ocr_settings[name] = True
             doc.options["ocr"][name] = True
