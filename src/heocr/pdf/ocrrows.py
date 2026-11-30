@@ -170,17 +170,32 @@ def _band(piece: Piece, gutters) -> int:
     return sum(1 for g in gutters if (g[0] + g[1]) / 2 < centre)
 
 
-def _separate_panels(run, gutters, height):
-    """A dominant gutter with at least two lanes on each side can divide two lists."""
+def _text_cell(text: str) -> bool:
+    return sum(ch.isalpha() for ch in text) > sum(ch.isdecimal() for ch in text)
+
+
+def _lane_kind(lane, row_count):
+    if len(lane) >= .5 * row_count:
+        if sum(bool(_AMOUNT.fullmatch(text)) for text in lane) >= .75 * len(lane):
+            return "amount"
+        if sum(_text_cell(text) for text in lane) >= .75 * len(lane):
+            return "label"
+    return None
+
+
+def _separate_panels(grid, gutters, height, lanes):
+    """Decline independently read panels unless one side is the table's amount columns."""
     widths = [right - left for left, right in gutters]
     for i in range(1, len(gutters) - 1):
         width = widths[i]
         if width < PANEL_GAP_HEIGHTS * height or width < PANEL_GAP_RATIO * max(widths[:i] + widths[i+1:]):
             continue
-        left, right = set(), set()
-        for row in run:
-            for piece in row:
-                (left if _band(piece, gutters) <= i else right).add(id(piece.line))
+        left_lanes, right_lanes = lanes[:i + 1], lanes[i + 1:]
+        if (("label" in left_lanes and all(kind == "amount" for kind in right_lanes))
+                or ("label" in right_lanes and all(kind == "amount" for kind in left_lanes))):
+            continue
+        left = {id(piece.line) for row in grid for cell in row[:i + 1] for piece in cell}
+        right = {id(piece.line) for row in grid for cell in row[i + 1:] for piece in cell}
         if left.isdisjoint(right):
             return True
     return False
@@ -200,7 +215,7 @@ def _continues_lane(single, edge):
     )
 
 
-def _table(run: list[list[Piece]], width: float, rtl: bool, layout: bool = False) -> TableRows | None:
+def _table(run: list[list[Piece]], width: float, rtl: bool, layout: bool, neighbors) -> TableRows | None:
     # Tesseract's order is wrong only where it read the columns apart: a row put together from lines of
     # its own. When most rows are one line each (cut at a wide gap), Tesseract read the table row by row,
     # and its order stands.
@@ -208,7 +223,7 @@ def _table(run: list[list[Piece]], width: float, rtl: bool, layout: bool = False
     if not split and not layout:
         return None
     gutters = _gutters(run, width)
-    if not gutters or _separate_panels(run, gutters, width / GUTTER_HEIGHTS):
+    if not gutters:
         return None
     count = len(gutters) + 1
     grid = []
@@ -219,10 +234,21 @@ def _table(run: list[list[Piece]], width: float, rtl: bool, layout: bool = False
             if cells[band]:
                 return None  # two pieces of one row in one column: the columns are not stable
             cells[band].append(piece)
-        grid.append(cells[::-1] if rtl else cells)
+        grid.append(cells)
+    populated = [[cell[0].text for cell in col if cell] for col in zip(*grid, strict=True)]
+    lanes = [_lane_kind(col, len(run)) for col in populated]
+    if _separate_panels(grid, gutters, width / GUTTER_HEIGHTS, lanes):
+        return None
+    for single, edge in neighbors:
+        if _continues_lane(single, edge):
+            # A wrapped label or adjacent heading can sit on its own baseline.
+            # Keep it in body text when the aligned lane and several amount
+            # columns independently support the table's complete rows.
+            if (lanes.count("amount") < 3 or lanes[_band(single, gutters)] != "label"
+                    or not _text_cell(single.text)):
+                return None
     if not split or not all(_short_row(row) for row in run):
         # An amount column corroborates an extended region or a row-wise engine reading.
-        populated = [[cell[0].text for cell in col if cell] for col in zip(*grid, strict=True)]
         support = max(3, (.5 if split else .75) * len(run))
         if not any(sum(bool(_AMOUNT.fullmatch(text)) for text in col) >= support for col in populated):
             return None
@@ -231,7 +257,7 @@ def _table(run: list[list[Piece]], width: float, rtl: bool, layout: bool = False
         for piece in row:
             if not any(piece.line is line for line in lines):
                 lines.append(piece.line)
-    return TableRows(grid, lines)
+    return TableRows([row[::-1] for row in grid] if rtl else grid, lines)
 
 
 def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False) -> list[TableRows]:
@@ -270,9 +296,8 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
             neighbors.append((rows[start - 1], run[0]))
         if stop < len(rows) and _top(rows[stop]) - _bottom(run[-1]) <= NEAR * height:
             neighbors.append((rows[stop], run[-1]))
-        if any(len(row) == 1 and _continues_lane(row[0], edge) for row, edge in neighbors):
-            return
-        table = _table(run, GUTTER_HEIGHTS * height, rtl, layout)
+        singles = [(row[0], edge) for row, edge in neighbors if len(row) == 1]
+        table = _table(run, GUTTER_HEIGHTS * height, rtl, layout, singles)
         if table is not None:
             tables.append(table)
 

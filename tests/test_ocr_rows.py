@@ -123,6 +123,26 @@ class OcrRowsTest(unittest.TestCase):
         ]
         self.assertEqual(table_rows(lines, SCALE, rtl=True), [])
 
+    def budget(self):
+        coords = [(300, 360), (420, 480), (1150, 1210), (1270, 1390)]
+        rows = [[str(r), str(10 + r), str(20 + r), "סעיף"] for r in range(4)]
+        lines = [line([(row[c], *bounds)], 300 + 80 * r, str(c))
+                 for c, bounds in enumerate(coords) for r, row in enumerate(rows)]
+        return lines, rows
+
+    def test_amount_columns_can_be_set_apart_from_a_label_column(self) -> None:
+        lines, rows = self.budget()
+        table, = table_rows(lines, SCALE, rtl=True)
+        self.assertEqual([[cell[0].text for cell in row] for row in table.rows], [r[::-1] for r in rows])
+
+    def test_a_wrapped_label_does_not_discard_complete_budget_rows(self) -> None:
+        lines, rows = self.budget()
+        # The label's next baseline stays available to the body reader.
+        wrap = line([("המשך", 1310, 1390)], 610, "3")
+        table, = table_rows([*lines, wrap], SCALE, rtl=True)
+        self.assertEqual(len(table.rows), len(rows))
+        self.assertCountEqual([id(ln) for ln in table.lines], [id(ln) for ln in lines])
+
     def test_a_line_crossing_the_table_edge_keeps_the_page_as_read(self) -> None:
         lines = column_major()
         # A long caption line under the table whose first words sit in the table's last row band.
