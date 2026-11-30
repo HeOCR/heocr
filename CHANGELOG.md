@@ -23,6 +23,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **Possible outlined headings are marked unread on text-layer PDFs.** The page records the bounding box and partial coverage, and the CLI warns on stderr.
 
+- **OCR table claims and nearby text.** Unruled claims validate the whole aligned run, including supported longer cells. Ambiguous partial runs and separate side-by-side lists stay as running text. Pixel-line recovery can use ink outside a confirmed table.
+
 ### Added
 
 - **Experimental, off by default: removing dotted leaders before OCR.** `--ocr-drop-leaders` (`ocr_drop_leaders=True`) paints over long rows of small, evenly spaced dots, such as a fill-in form's leaders, in the image Tesseract reads. The page flag `ocr_leader_dots_removed` and the signal `ocr_leader_rows` say when it did. **Opt-in, and it hasn't passed its gate:** on made-up pages no page read fewer words with it, but a few read some extra wrong words along with many more right ones. Not measured on a held-out set yet.
