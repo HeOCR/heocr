@@ -17,7 +17,7 @@ The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face 
 pip install git+https://github.com/HeOCR/heocr
 ```
 
-The CLI defaults to [Modern MEASURED](#automatic-ocr-routing) for Hebrew OCR. Install the pinned weights with `heocr --download-model heocr_modern_measured`. An empty model cache triggers a warning and a fallback to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
+The CLI and Python API default to [Automatic routing](#automatic-ocr-routing) for Hebrew OCR. Install the four pinned models with `heocr --download-model auto`. If the selected model is missing, HeOCR records the fallback to installed stock Tesseract when available. See the [user guide](docs/guide.md#install) for setup.
 
 ```python
 import heocr
@@ -48,16 +48,17 @@ The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with
 
 ## Automatic OCR routing
 
-Automatic routing is experimental. Opt in with `--ocr-model auto`. Install the
-four measured models once, then use Automatic or a manual selector:
+Install the four measured models once. The default reader selects a model when OCR is needed.
 
 ```sh
 heocr --download-model auto
-heocr scan.pdf --ocr-model auto
+heocr scan.pdf
 heocr book.pdf --ocr-model old-print
 ```
 
-In Python, pass the same selector to `heocr.extract("scan.pdf", ocr_model="auto")`.
+The Python equivalent is `heocr.extract("scan.pdf")`. Use `--ocr-model legacy-cli`
+for the fixed 0.3.0 CLI reader with its stock fallback, or `ocr_model="modern"`
+for the fixed 0.3.0 Python reader.
 The model setup downloads about 23 MB into the local model cache, checking the
 pinned release sizes and SHA-256 digests. Extraction runs offline.
 
@@ -71,10 +72,10 @@ pinned release sizes and SHA-256 digests. Extraction runs offline.
 The model cards describe the held-out measurements for the individual weights.
 Automatic uses modern documents for born-digital inputs. For scans, it checks
 for sustained niqqud, then compares the documents, literature and old-print
-probe scores. A clear winner routes directly. A close three-way probe matches
-the nearest calibrated domain profile. The final decision is in
-`options.ocr.model_route` and each OCR block records its effective route in
-`ocr.model_route`.
+probe scores. An unpointed switch requires an advantage over Modern MEASURED.
+The final decision is in `options.ocr.model_route`. Each OCR block has its
+effective route in `ocr.model_route`, and `options.ocr.model_pages` counts the
+pages that produced OCR blocks for each model.
 See the [Automatic routing guide](docs/guide.md#automatic-routing-for-the-app).
 
 ## Opt-in routes and profiles

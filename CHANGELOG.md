@@ -6,6 +6,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+### Changed for 0.4.0
+
+- **Automatic Hebrew OCR is the CLI and Python default.** Install all four pinned models with `heocr --download-model auto`. Use `legacy-cli` for the 0.3.0 CLI reader and its stock fallback, or `modern` for the 0.3.0 Python reader. The record reports the effective OCR models by page.
+
 ### Record
 
 - **Opt-in number omission flags and boxes.** `--ocr-flag-numbers` (`ocr_flag_numbers=True`) asks the number reader about scanned cells and ink outside OCR words. Possible body omissions use `unread` entries with `scope: "part_line"` and the suspected word's box. The schema also accepts `line` for a whole line. The record keeps both readings and locates emitted numbers when their source word boxes match. Exports keep the original text.
