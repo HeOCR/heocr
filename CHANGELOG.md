@@ -21,6 +21,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ### Added
 
+- **Experimental, off by default: capture-based OCR line recovery.** `--ocr-recover-lines` applies the existing scan or photo line recovery to standalone rasters at the same effective DPI and capture evidence, including PNG and TIFF.
+
 - **Experimental, off by default: removing dotted leaders before OCR.** `--ocr-drop-leaders` (`ocr_drop_leaders=True`) paints over long rows of small, evenly spaced dots, such as a fill-in form's leaders, in the image Tesseract reads. The page flag `ocr_leader_dots_removed` and the signal `ocr_leader_rows` say when it did. **Opt-in, and it hasn't passed its gate:** on made-up pages no page read fewer words with it, but a few read some extra wrong words along with many more right ones. Not measured on a held-out set yet.
 - **Experimental, off by default: pages on their side or head.** `--ocr-try-turns` (`ocr_try_turns=True`) reads an OCR page that does not read well as it stands at its other quarter turns too, and takes one only when it reads far better. Boxes stay in the page's own coordinates; the page flag `ocr_page_turned` says so. Not measured on a held-out set yet.
 

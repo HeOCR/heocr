@@ -2755,8 +2755,12 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     settings = doc._ocr_settings or {}
     layout = settings.get("layout") == "v1"
     phone_fast = settings.get("phone_fast", False)
+    capture_recovery = settings.get("recover_lines", False)
+    photo_image = page is None and signals.get("image_format") == "jpeg"
+    if capture_recovery:
+        photo_image = camera_jpeg or settings.get("capture_type") in routes.PHOTO_CAPTURES
     if (settings.get("photo_dpi_retry") and page is None and doc._rtl and engine.psm == 3
-            and signals.get("image_format") == "jpeg" and dpi == signals.get("dpi") == 72
+            and photo_image and dpi == signals.get("dpi") == 72
             and not (grids or rectified or learned_grids or page_failed or time_up(doc))
             and not (OCR_TABLE_ROWS and table_rows(result.lines, scale, doc._rtl, layout=layout))):
         retry = retry_photo_dpi(engine, page_image, result)
@@ -2811,7 +2815,11 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     recovered_lines = 0
     pixel_gap_lines = 0
     fragments_removed = 0
-    if page is not None and page_class == "T5" and doc._rtl and not (unruled or grids or rectified) and not time_up(doc):
+    scan_recovery = not photo_image and (capture_recovery or page is not None)
+    recovery_allowed = page_class == "T5" and doc._rtl and not (unruled or grids or rectified) and not time_up(doc)
+    if capture_recovery and recovery_allowed:
+        signals["ocr_line_recovery"] = "photo" if photo_image else "scan"
+    if recovery_allowed and scan_recovery:
         supplemented = recover_scan_lines(engine, gray, result, scale, outside_share)
         if supplemented is not result:
             recovered_lines = len(supplemented.lines) - len(result.lines)
@@ -2833,15 +2841,14 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
             flags = flags + ["ocr_contained_fragments_removed"]
     photo_gap_lines = 0
     joined_camera_lines = 0
-    if (page is None and page_class == "T5" and signals.get("image_format") == "jpeg" and doc._rtl
-            and not (unruled or grids or rectified) and not time_up(doc)):
+    if photo_image and recovery_allowed:
         supplemented = recover_photo_lines(engine, gray, result, dpi)
         if supplemented is not result:
             photo_gap_lines = len(supplemented.lines) - len(result.lines)
             result = supplemented
             short, outside_share = short_for_ink(gray, result)
             flags = flags + ["ocr_photo_gap_lines_recovered"]
-        if camera_jpeg and short:
+        if (camera_jpeg or capture_recovery) and short:
             # Bound the proposal analysis on large camera images. Crop reads still
             # use the original raster.
             narrow = recover_narrow_lines(engine, gray, result, scale, outside_share,
@@ -2851,7 +2858,7 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
                 result = narrow
                 short, outside_share = short_for_ink(gray, result)
                 flags = flags + ["ocr_pixel_lines_recovered"]
-        if camera_jpeg:
+        if camera_jpeg or capture_recovery:
             joined = join_camera_line_fragments(engine, gray, result, scale, stop=lambda: time_up(doc))
             if joined is not result:
                 joined_camera_lines = len(result.lines) - len(joined.lines)
