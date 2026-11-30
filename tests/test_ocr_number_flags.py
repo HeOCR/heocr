@@ -8,11 +8,11 @@ from unittest import mock
 from PIL import Image, ImageDraw
 
 import heocr
-from heocr.contract import Block, Cell, Document, Line
+from heocr.contract import Block, Cell, Document, Line, Unread
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf import numberflags
 from heocr.pdf.ocrtables import isolated_cell_text_geometry
-from heocr.pdf.reader import _cell_number_boxes, _unturn_photo_records
+from heocr.pdf.reader import _cell_number_boxes, _unrotate_records, _unturn_photo_records
 
 WIDTH, HEIGHT = 1000, 600
 HEADING = (600, 80, 900, 120)  # drawn, and read by the scripted page engine
@@ -209,20 +209,34 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(boxes, [{"text": "₪450−", "start": 0, "end": 5, "bbox": [25, 23, 65, 43]}])
         self.assertIsNone(_cell_number_boxes("₪451−", observed, (origin, steps), (10, 20, 210, 120), 2, (5, 3)))
 
-    def test_photo_unturn_restores_grid_and_word_boxes(self):
+    def test_deskew_and_photo_unturn_restore_grid_and_flag_boxes(self):
         box = [40, 20, 60, 30]
 
         def number_boxes():
             return [{"text": "15", "start": 0, "end": 2, "bbox": box.copy()}]
 
-        doc = Document(sha256="f" * 64, size=0, format="image", format_evidence=[])
-        line = Line("15", box.copy(), number_boxes=number_boxes())
-        cell = Cell("15", bbox=[38, 18, 62, 32], number_boxes=number_boxes())
-        doc.blocks.extend([Block("text", page=0, lines=[line]), Block("table", page=0, cells=[[cell]])])
-        _unturn_photo_records(doc, 0, 0, 0, 90, (100, 80), (80, 100))
-        self.assertEqual(line.to_dict()["number_boxes"][0]["bbox"], [50, 40, 60, 60])
-        self.assertEqual(cell.to_dict()["number_boxes"], line.to_dict()["number_boxes"])
-        self.assertEqual(cell.to_dict()["bbox"], [48, 38, 62, 62])
+        cases = (
+            ("deskew", lambda doc: _unrotate_records(doc, 0, 0, 0, 5, (50, 40)),
+             [40.91, 19.20, 61.71, 30.91], [38.74, 17.04, 63.87, 33.08], [26.40, 12.92, 37.24, 23.75]),
+            ("photo", lambda doc: _unturn_photo_records(doc, 0, 0, 0, 30, (120, 128), (80, 100)),
+             [39.68, 1.89, 62.00, 20.56], [36.95, 0, 64.73, 23.29], [29.19, 0, 42.85, 3.73]),
+        )
+        for name, restore, word_box, cell_box, flag_box in cases:
+            with self.subTest(transform=name):
+                doc = Document(sha256="f" * 64, size=0, format="image", format_evidence=[])
+                line = Line("15", box.copy(), number_boxes=number_boxes())
+                cell = Cell("15", bbox=[38, 18, 62, 32], number_boxes=number_boxes())
+                flag = Unread("part_line", numberflags.FLAG, page=0, bbox=[25, 15, 35, 25])
+                doc.blocks.extend([Block("text", page=0, lines=[line]), Block("table", page=0, cells=[[cell]])])
+                doc.unread.append(flag)
+
+                restore(doc)
+
+                self.assertEqual(line.to_dict()["number_boxes"][0]["bbox"], word_box)
+                self.assertEqual(cell.to_dict()["number_boxes"], line.to_dict()["number_boxes"])
+                self.assertEqual(cell.to_dict()["bbox"], cell_box)
+                self.assertEqual(flag.to_dict(),
+                                 {"scope": "part_line", "reason": numberflags.FLAG, "page": 0, "bbox": flag_box})
 
     def test_a_joined_number_uses_only_its_source_word_boxes(self):
         observed = result(("1,", (10, 10, 20, 30), 99.0), ("250", (20, 10, 50, 30), 99.0))

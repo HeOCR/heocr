@@ -8,7 +8,7 @@ from unittest import mock
 from PIL import Image, ImageDraw
 
 import heocr
-from heocr.contract import Block, Cell, Line
+from heocr.contract import Block, Cell, Line, Unread
 from heocr.ocr import orientation
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf import reader
@@ -110,7 +110,7 @@ class ChoiceTest(unittest.TestCase):
 
 
 class EveryBoxTest(unittest.TestCase):
-    def test_cells_and_number_boxes_are_turned_back(self):
+    def test_cells_number_boxes_and_part_line_flags_are_turned_back(self):
         size = (400.0, 300.0)
 
         def number():
@@ -120,11 +120,14 @@ class EveryBoxTest(unittest.TestCase):
         cell = Cell("14", bbox=[8.0, 18.0, 35.0, 45.0], number_boxes=number())
         text = Block(kind="text", text="14", page=0, bbox=[10.0, 20.0, 30.0, 40.0], lines=[line], source="ocr", tool="t")
         table = Block(kind="table", cells=[[cell]], page=0, bbox=[10.0, 20.0, 30.0, 40.0], source="ocr", tool="t")
-        reader._unquarter_records(mock.Mock(blocks=[text, table], unread=[]), 0, 0, 0, 90, size)
+        flag = Unread("part_line", "number_possibly_missed", page=0, bbox=[5.0, 15.0, 15.0, 35.0])
+        reader._unquarter_records(mock.Mock(blocks=[text, table], unread=[flag]), 0, 0, 0, 90, size)
         expected = orientation.box_before_turn([10.0, 20.0, 30.0, 40.0], 90, size)
         for box in (text.bbox, line.bbox, line.number_boxes[0]["bbox"], table.bbox, cell.number_boxes[0]["bbox"]):
             self.assertEqual(box, expected)
-        self.assertEqual(cell.bbox, orientation.box_before_turn([8.0, 18.0, 35.0, 45.0], 90, size))
+        self.assertEqual(cell.bbox, [355.0, 8.0, 382.0, 35.0])
+        self.assertEqual(flag.to_dict(),
+                         {"scope": "part_line", "reason": "number_possibly_missed", "page": 0, "bbox": [365, 5, 385, 15]})
 
 
 class ReaderTest(unittest.TestCase):
