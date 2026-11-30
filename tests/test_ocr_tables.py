@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from math import cos, radians, sin
 from pathlib import Path
 from unittest import mock
 
@@ -359,6 +360,8 @@ class OcrTableTest(unittest.TestCase):
                     (table,) = [b for b in doc.blocks if b.kind == "table"]
                     self.assertEqual([[c.text for c in row] for row in table.cells], expected)
                     self.assertAlmostEqual(table.bbox[0], 50 + 20, delta=2)
+                    for actual, expected_edge in zip(table.cells[0][0].bbox, [380, 152, 525, 202], strict=True):
+                        self.assertAlmostEqual(actual, expected_edge, delta=2)
                 doc = heocr.extract(body, tesseract=FAKE)
                 (table,) = [b for b in doc.blocks if b.kind == "table"]
                 self.assertEqual([[c.text for c in row] for row in table.cells], expected)
@@ -387,6 +390,8 @@ class OcrTableTest(unittest.TestCase):
         self.assertEqual([[c.text for c in row] for row in table.cells], [["שם", "", "סכום"], ["", "מנהל", ""], ["ספק ב", "", "200"]])
         self.assertEqual(self.calls("6|7"), 5)
         self.assertEqual(doc.unread, [])
+        for actual, expected in zip(table.cells[0][1].bbox, [XS[1], YS[0], XS[2], YS[1]], strict=True):
+            self.assertAlmostEqual(actual, expected, delta=1)
 
     def test_a_row_whose_ink_ocr_cannot_read_is_never_silent(self) -> None:
         # Grey 140 is ink the fake engine cannot read. The middle row has nothing else.
@@ -417,6 +422,15 @@ class OcrTableTest(unittest.TestCase):
         # Its box is in the page's own coordinates: the skewed table's corners, enclosed.
         self.assertLess(abs(table.bbox[0] - XS[0]), 15)
         self.assertLess(abs(table.bbox[3] - YS[-1]), 15)
+        # The top-right cell encloses the same four corners after the scan's clockwise turn.
+        angle = radians(2.5)
+        cx, cy = 595 / 2, 842 / 2
+        corners = [(cx + (x - cx) * cos(angle) - (y - cy) * sin(angle),
+                    cy + (x - cx) * sin(angle) + (y - cy) * cos(angle))
+                   for x in XS[-2:] for y in YS[:2]]
+        xs, ys = zip(*corners)
+        for actual, expected in zip(table.cells[0][0].bbox, [min(xs), min(ys), max(xs), max(ys)], strict=True):
+            self.assertAlmostEqual(actual, expected, delta=2)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
     def test_a_perspective_grid_keeps_cells_and_source_coordinates(self) -> None:
@@ -429,6 +443,9 @@ class OcrTableTest(unittest.TestCase):
         self.assertEqual(self.calls("6|7"), 9)
         for value, expected in zip(table.bbox, [115, 356, 641, 579]):
             self.assertAlmostEqual(value, expected, delta=4)
+        # The four corners of the top-right fixture cell projected by capture_obliquely.
+        for actual, expected in zip(table.cells[0][0].bbox, [449.44, 388.91, 629.90, 461.75], strict=True):
+            self.assertAlmostEqual(actual, expected, delta=4)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
     def test_camera_grid_recovers_rules_with_small_breaks(self) -> None:

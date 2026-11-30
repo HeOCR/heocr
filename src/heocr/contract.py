@@ -22,7 +22,7 @@ ROLES = ("body", "header", "footer", "footnote", "endnote", "comment", "textbox"
 SOURCES = ("text_layer", "office_xml", "converted_docx", "converted_xlsx", "converted_pptx", "html", "ocr", "none")
 PAGE_CLASSES = ("T1", "T2", "T3", "T4", "T5", "T6", "empty")
 DIRECTIONS = ("rtl", "ltr")
-UNREAD_SCOPES = ("document", "page", "block")
+UNREAD_SCOPES = ("document", "page", "block", "line", "part_line")
 
 # Strings that look like local filesystem locations. Provenance must stay path-free;
 # document content (block text, cells) is content and is not path-checked.
@@ -58,8 +58,7 @@ class Cell:
     # OCR'd cells whose number was read by two models: each reading, {"model", "text", "confidence"}.
     readings: list[dict[str, Any]] | None = None
     _lines: Any = field(default=None, repr=False, compare=False)  # PDF layer cells: [text, bbox] per line, for number checks
-    # The cell's own box on its table block's page, in the block bbox's coordinates: set for the cells of ruled grids
-    # read from a PDF text layer. None: the cell's position is not known.
+    # The cell's own grid box in its table block's page coordinates.
     bbox: list[float] | None = None
     number_boxes: list[dict[str, Any]] | None = None
 
