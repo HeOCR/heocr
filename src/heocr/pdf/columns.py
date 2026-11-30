@@ -55,6 +55,8 @@ from heocr.pdf.tables import CellRepairs
 
 TOOL = "heocr.pdf"
 MIN_TABLE_ROWS = 3
+COMPACT_GAP_HEIGHTS = 1.05
+_COMPACT_NUMBER = re.compile(r"[+−-]?\d+(?:[.,:/-]\d+)*%?")
 MIN_FLOW_ROWS = 6
 MAX_FLOW_BANDS = 3
 FLOW_FILL = 0.6  # a prose line fills at least this share of its band
@@ -133,7 +135,8 @@ def arrange(
     built = build_lines(atoms)
     tables = [block for block, _ in ruled]
     if not built.has_columns or built.clear_two_columns:
-        return [Segment("lines", atoms)], tables, 0
+        compact = _compact_segments(atoms, built.lines, rtl, page_index, repairs_on) if not ruled else []
+        return compact or [Segment("lines", atoms)], tables, 0
     rows = _rows(built.lines)
     heights = [line.bbox[3] - line.bbox[1] for line in built.lines]
     median_height = statistics.median(heights) if heights else 0.0
@@ -165,7 +168,66 @@ def arrange(
         i = run[-1] + 1
     if pending:
         segments.append(Segment("lines", pending))
+    if not ruled and not any(segment.kind in ("table", "flow") for segment in segments):
+        segments = _compact_segments(atoms, built.lines, rtl, page_index, repairs_on) or segments
     return segments, tables, moved
+
+
+def compact_table_hint(lines: list[BuiltLine]) -> bool:
+    """Look for multiple numbers on repeated physical rows before retrying the geometry."""
+    counts: dict[int, int] = {}
+    for line in lines:
+        counts[line.row] = counts.get(line.row, 0) + len(_COMPACT_NUMBER.findall(line.text))
+    return sum(count >= 2 for count in counts.values()) >= MIN_TABLE_ROWS
+
+
+def _compact_grid(members: list[_Row], height: float) -> bool:
+    """Require rectangular compact rows with two consistent number lanes and readable labels."""
+    count = len(members[0].lines)
+    if len(members) < MIN_TABLE_ROWS or count < 3 or any(len(row.lines) != count for row in members):
+        return False
+    if any(b.top - a.bottom > NEAR * height for a, b in zip(members, members[1:])):
+        return False
+    support = max(MIN_TABLE_ROWS, len(members) - 1)  # permit one text header
+    bands = [[line.text.strip() for line in col] for col in zip(*(row.lines for row in members), strict=True)]
+    amounts = sum(sum(bool(_COMPACT_NUMBER.fullmatch(text)) for text in band) >= support for band in bands)
+    labels = any(sum(any(ch.isalpha() for ch in text) and len(text.split()) < PROSE_WORDS
+                     for text in band) >= support for band in bands)
+    return amounts >= 2 and labels
+
+
+def _compact_segments(atoms, lines, rtl, page_index, repairs_on) -> list[Segment]:
+    """Retry compact rows. Use the narrower gaps only in accepted table segments."""
+    if not compact_table_hint(lines):
+        return []
+    height = statistics.median(line.bbox[3] - line.bbox[1] for line in lines)
+    gap = COMPACT_GAP_HEIGHTS * height
+    finer = _rows(build_lines(atoms, column_gap=gap).lines)
+    candidates = {}
+    for run in _runs(finer, set(), gap):
+        if not _compact_grid([finer[i] for i in run], height):
+            continue
+        segment = _decide(finer, run, set(), height, gap, rtl, page_index, repairs_on)
+        if segment.kind == "table":
+            candidates[run[0]] = (run[-1], segment)
+    if not candidates:
+        return []
+    output, pending = [], []
+    i = 0
+    while i < len(finer):
+        if i in candidates:
+            if pending:
+                output.append(Segment("lines", pending))
+                pending = []
+            end, segment = candidates[i]
+            output.append(segment)
+            i = end + 1
+        else:
+            pending.extend(finer[i].atoms)
+            i += 1
+    if pending:
+        output.append(Segment("lines", pending))
+    return output
 
 
 def _rows(lines: list[BuiltLine]) -> list[_Row]:
