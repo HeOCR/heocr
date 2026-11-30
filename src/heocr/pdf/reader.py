@@ -2816,7 +2816,9 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     pixel_gap_lines = 0
     fragments_removed = 0
     scan_recovery = not photo_image and (capture_recovery or page is not None)
-    recovery_allowed = page_class == "T5" and doc._rtl and not (unruled or grids or rectified) and not time_up(doc)
+    recovery_allowed = (scan_recovery or photo_image) and page_class == "T5" and doc._rtl and not (
+        unruled or grids or rectified
+    ) and not time_up(doc)
     if capture_recovery and recovery_allowed:
         signals["ocr_line_recovery"] = "photo" if photo_image else "scan"
     if recovery_allowed and scan_recovery:
