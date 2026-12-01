@@ -114,6 +114,35 @@ class ImageInputTest(unittest.TestCase):
                 self.assertEqual([round(v, 1) for v in doc.blocks[0].lines[0].bbox], [72, 108, 477, 120.6])
                 self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    def test_a_scan_below_300_dpi_is_read_normalised_to_it_at_most_twice_enlarged(self) -> None:
+        from PIL import ImageDraw
+
+        scan = page_image(size=(1200, 1600), ink=False)  # at least 360 pt a side at 200 dpi
+        pen = ImageDraw.Draw(scan)
+        pen.rectangle((160, 240, 1060, 270), fill=40)
+        pen.rectangle((180, 246, 1040, 262), fill=80)
+        for dpi, pixels, upscale in ((200, [1800, 2400], 1.5), (144, [2400, 3200], 2.0), (100, [2400, 3200], 2.0)):
+            with self.subTest(dpi=dpi):
+                doc = heocr.extract(encoded(scan, "PNG", dpi=(dpi, dpi)), tesseract=FAKE, ocr_model="heb", check_numbers=False)
+                page, = doc.pages
+                self.assertIn("image_ocr_upsampled", page.flags)
+                self.assertEqual(page.signals["ocr_pixels"], pixels)
+                self.assertEqual(page.signals["ocr_upscale"], upscale)
+                self.assertEqual(round(page.signals["render_dpi"]), round(dpi * upscale))
+                self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_an_image_file_turns_running_text_from_the_smaller_skew(self) -> None:
+        from heocr.ocr.regions import SKEW_MIN_DEG
+        from heocr.pdf.reader import DESKEW_TEXT_MIN_DEG
+
+        self.assertLess(SKEW_MIN_DEG, DESKEW_TEXT_MIN_DEG)
+        angle = (SKEW_MIN_DEG + DESKEW_TEXT_MIN_DEG) / 2  # turned for an image file, left for a PDF page
+        with mock.patch("heocr.pdf.reader.skew_angle", return_value=angle):
+            doc = heocr.extract(encoded(page_image(), "PNG", dpi=(300, 300)), tesseract=FAKE, ocr_model="heb", check_numbers=False)
+        page, = doc.pages
+        self.assertIn("deskewed", page.flags)
+        self.assertEqual(page.signals["deskew_degrees"], angle)
+
     def test_upsampling_skips_unsupported_images_and_respects_the_pixel_cap(self) -> None:
         from PIL import ImageDraw
 
@@ -123,7 +152,7 @@ class ImageInputTest(unittest.TestCase):
         pen.rectangle((90, 123, 520, 131), fill=80)
         cases = [
             (encoded(scan, "PNG"), 40_000_000),  # no declared DPI
-            (encoded(scan, "PNG", dpi=(150, 150)), 40_000_000),
+            (encoded(scan, "PNG", dpi=(300, 300)), 40_000_000),  # already at the normal resolution
             (encoded(scan, "JPEG", dpi=(80, 80)), 40_000_000),
             (encoded(scan.convert("1"), "PNG", dpi=(80, 80)), 40_000_000),
             (encoded(scan, "PNG", dpi=(80, 80)), 700_000),

@@ -441,8 +441,10 @@ class OcrTableTest(unittest.TestCase):
         self.assertEqual([[c.text for c in row] for row in table.cells],
                          [["שם", "תפקיד", "סכום"], ["ספק א", "מנהל", "100"], ["ספק ב", "עובד", "200"]])
         self.assertEqual(self.calls("6|7"), 9)
+        # The table's outer edge falls on one side or the other of the 8-px ruling (about 3.8 pt at 150 dpi);
+        # read normalised to 300 dpi, the left edge lands 1.3 pt further in than at 150 dpi.
         for value, expected in zip(table.bbox, [115, 356, 641, 579]):
-            self.assertAlmostEqual(value, expected, delta=4)
+            self.assertAlmostEqual(value, expected, delta=5)
         # The four corners of the top-right fixture cell projected by capture_obliquely.
         for actual, expected in zip(table.cells[0][0].bbox, [449.44, 388.91, 629.90, 461.75], strict=True):
             self.assertAlmostEqual(actual, expected, delta=4)
@@ -577,7 +579,10 @@ class OcrTableTest(unittest.TestCase):
              mock.patch.object(Tesseract, "recognize", new=fail_full_page), \
              mock.patch("heocr.pdf.reader._rest_has_ink", return_value=False):
             doc = heocr.extract(scan_png(image), tesseract=FAKE, ocr_model="auto", check_numbers=False)
-        self.assertEqual(page_calls, [image.size])
+        # The page is read normalised to 300 dpi (heocr.images.NORM_DPI), at most twice enlarged.
+        from heocr.images import MAX_UPSCALE, NORM_DPI
+        up = min(NORM_DPI / DPI, MAX_UPSCALE)
+        self.assertEqual(page_calls, [tuple(round(v * up) for v in image.size)])
         (table,) = doc.blocks
         self.assertEqual(table.kind, "table")
         self.assertEqual([[c.text for c in row] for row in table.cells],
