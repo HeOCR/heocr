@@ -155,6 +155,54 @@ def skew_angle(image) -> float:
     return 0.0 if abs(best) < SKEW_MIN_DEG else round(best, 2)
 
 
+TEXT_BAND_WIDTH_PX = 1000  # text size is measured on a copy this wide
+TEXT_BAND_STRIPS = 4  # in this many vertical strips, so columns and a little skew keep their bands apart
+TEXT_BAND_RADIUS_PX = 8  # ink is darker than the mean of this neighbourhood ...
+TEXT_BAND_DELTA = 18  # ... by this many grey levels
+TEXT_BAND_ROW_INK = 0.04  # a row of a strip is inky from this share of ink pixels
+TEXT_BAND_DROP = 0.3  # the thinnest bands (rulings, leaders, underlines) are left out
+TEXT_BAND_MIN = 8  # fewer bands than this: no estimate
+
+
+def text_band_height(image) -> float | None:
+    """The median height, in the image's pixels, of its text lines' ink bands: in each vertical strip
+    the row profile of ink is cut into runs of inky rows, one per text line. Ink is found against each
+    pixel's own neighbourhood, so a dim photo or a grey scan is measured alike. None when there are
+    fewer than TEXT_BAND_MIN bands (a page with little text)."""
+    from PIL import Image, ImageChops, ImageFilter
+
+    gray = image.convert("L")
+    w, h = gray.size
+    if w < 50 or h < 50:
+        return None
+    f = TEXT_BAND_WIDTH_PX / w
+    small = gray.resize((TEXT_BAND_WIDTH_PX, max(1, round(h * f))), Image.BILINEAR)
+    local = small.filter(ImageFilter.BoxBlur(TEXT_BAND_RADIUS_PX))
+    ink = ImageChops.subtract(local, small).point(lambda v: 255 if v >= TEXT_BAND_DELTA else 0)
+    sw, sh = ink.size
+    step = sw // TEXT_BAND_STRIPS
+    heights = []
+    for k in range(TEXT_BAND_STRIPS):
+        rows = ink.crop((k * step, 0, (k + 1) * step, sh)).resize((1, sh), Image.BOX).tobytes()
+        inky = [v >= 255 * TEXT_BAND_ROW_INK for v in rows]
+        i = 0
+        while i < sh:
+            if not inky[i]:
+                i += 1
+                continue
+            j = i
+            while j < sh and inky[j]:
+                j += 1
+            if 2 <= j - i <= sh // 8:
+                heights.append(j - i)
+            i = j
+    if len(heights) < TEXT_BAND_MIN:
+        return None
+    heights.sort()
+    heights = heights[int(TEXT_BAND_DROP * len(heights)):]
+    return heights[len(heights) // 2] / f
+
+
 PHOTO_SKEW_MAX_DEG = 44.0  # a photo's turn is searched this far either way; nearer 45 a quarter turn looks the same
 PHOTO_SKEW_WIDTH_PX = 800  # the turn is measured on a copy this wide
 PHOTO_INK_RADIUS_PX = 6  # on that copy: ink is darker than the mean of this neighbourhood ...

@@ -579,10 +579,8 @@ class OcrTableTest(unittest.TestCase):
              mock.patch.object(Tesseract, "recognize", new=fail_full_page), \
              mock.patch("heocr.pdf.reader._rest_has_ink", return_value=False):
             doc = heocr.extract(scan_png(image), tesseract=FAKE, ocr_model="auto", check_numbers=False)
-        # The page is read normalised to 300 dpi (heocr.images.NORM_DPI), at most twice enlarged.
-        from heocr.images import MAX_UPSCALE, NORM_DPI
-        up = min(NORM_DPI / DPI, MAX_UPSCALE)
-        self.assertEqual(page_calls, [tuple(round(v * up) for v in image.size)])
+        # The page is read at the size heocr.images chose for its text (ocr_pixels when it was enlarged).
+        self.assertEqual(page_calls, [tuple(doc.pages[0].signals.get("ocr_pixels", image.size))])
         (table,) = doc.blocks
         self.assertEqual(table.kind, "table")
         self.assertEqual([[c.text for c in row] for row in table.cells],

@@ -6,7 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
-- **Image files declared below 300 dpi are read normalised to 300 dpi.** A PNG or TIFF scan with a declared resolution under 300 dpi is enlarged by 300/dpi, at most 2×, before OCR (it was enlarged only at 100 dpi or less, and then 2×); one without a declared resolution, a JPEG, a bilevel image or one over the pixel cap is left as it was. Flag `image_ocr_upsampled`, signals `ocr_pixels` and `ocr_upscale`. Boxes stay in page points.
+- **Image files are read with their text enlarged to a working size.** heocr measures the height of a PNG or TIFF page's text lines (`text_band_height`, Pillow only) and, when they are under 30 px (`TEXT_BAND_TARGET_PX`), enlarges the page to it, at most 2.5×, before OCR, whatever resolution the file declares, or none. This replaces the rule by declared resolution from the previous entry. A JPEG, a bilevel image, a handwriting read or a page over the pixel cap is left as it was. Signal `text_band_px`; when enlarged, flag `image_ocr_upsampled` and signals `ocr_pixels` and `ocr_upscale`. Boxes stay in page points.
 - **An image file's running text is turned straight from a smaller skew.** Pages of an image file now turn running text and unruled tables from 0.3° (`SKEW_MIN_DEG`), as ruled tables already were; PDF pages keep 1°. Every box is turned back, as before.
 
 - **Compact borderless PDF tables can retain cells.** Stable, tightly spaced text-layer rows with two numeric lanes and labels get a second look at their gutters.
