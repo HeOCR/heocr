@@ -23,8 +23,6 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **Possible outlined headings are marked unread on text-layer PDFs.** The page records the bounding box and partial coverage, and the CLI warns on stderr.
 
-- **OCR table claims and nearby text.** Unruled claims validate the whole aligned run, including supported longer cells. Ambiguous partial runs and separate side-by-side lists stay as running text. Pixel-line recovery can use ink outside a confirmed table.
-
 ### Added
 
 - **Missed-line recovery on standalone images.** PNG, TIFF and other formats now use the same OCR text-gap recovery as JPEG. The page signal `ocr_line_recovery` records attempted gaps and added lines. Use `--no-ocr-recover-lines` to restore the previous format coverage.
