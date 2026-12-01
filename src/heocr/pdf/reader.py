@@ -15,7 +15,7 @@ from itertools import groupby, pairwise
 import math
 import re
 import unicodedata
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from heocr import repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_up
@@ -2866,16 +2866,6 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
                 joined_camera_lines = len(result.lines) - len(joined.lines)
                 result = joined
                 flags = flags + ["ocr_camera_line_fragments_joined"]
-    if (page_class == "T5" and doc._rtl and not page_failed and (unruled or grids or rectified)
-            and (page is not None or signals.get("image_format") == "jpeg" or settings.get("recover_lines"))
-            and not time_up(doc)):
-        result, recovered_outside = _recover_outside_table_claims(
-            doc, engine, gray, result, scale, unruled, grids, rectified, taken,
-        )
-        if recovered_outside:
-            pixel_gap_lines += recovered_outside
-            short, outside_share = short_for_ink(gray, result)
-            flags = flags + ["ocr_pixel_lines_recovered"]
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
@@ -3117,35 +3107,6 @@ def _without(image, scale: float, boxes, *, polygons=()) -> object:
     for polygon in polygons:
         draw.polygon(polygon, fill=fill)
     return out
-
-
-def _recover_outside_table_claims(doc, engine, gray, result, scale, unruled, grids, rectified, taken):
-    """Run the existing ink-band recovery on the text left outside accepted tables."""
-    body = [line for line in result.lines if id(line) not in taken]
-    if engine.psm != 3 or len(body) < 2:
-        return result, 0
-    row_boxes = [table.bbox for table in unruled]  # OCR rows already use pixels
-    mask = _without(gray, 1, row_boxes) if row_boxes else gray  # ruled masks already applied
-    body_result = OcrResult(body)
-    short, outside = short_for_ink(mask, body_result)
-    recovered = recover_pixel_lines(engine, mask, body_result, scale, outside,
-                                    stop=lambda: time_up(doc), short=short)
-    if recovered is body_result:
-        return result, 0
-    claimed = row_boxes + [[v * scale for v in grid.bbox] for grid in grids]
-    for table in rectified:
-        xs, ys = zip(*table.mask)
-        claimed.append([min(xs), min(ys), max(xs), max(ys)])
-    native = {id(line) for line in body}
-    accepted = [line for line in recovered.lines if id(line) in native or not any(
-        min(line.bbox[2], x1) > max(line.bbox[0], x0) and min(line.bbox[3], y1) > max(line.bbox[1], y0)
-        for x0, y0, x1, y1 in claimed
-    )]
-    added = len(accepted) - len(body)
-    if not added:
-        return result, 0
-    table_lines = [line for line in result.lines if id(line) in taken]
-    return replace(result, lines=accepted + table_lines), added
 
 
 def _validated_rectified_tables(doc: Document, index: int, engine, rectified, scale: float, numbers, page_size) -> tuple[list[Block], int] | None:
