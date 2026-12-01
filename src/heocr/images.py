@@ -25,12 +25,13 @@ from __future__ import annotations
 import io
 
 from heocr.contract import Document, Page, Unread, page_limit, pages_left_unread, time_up
-from heocr.ocr.regions import MAX_RENDER_PIXELS, RENDER_DPI, has_ink
+from heocr.ocr.regions import MAX_RENDER_PIXELS, RENDER_DPI, SKEW_MIN_DEG, has_ink
 
 MIN_DPI = 50  # a smaller declared resolution is a placeholder (JFIF's 1:1 aspect, 72 by default in some tools)
 MAX_DPI = 2400
 ASSUMED_DPI = RENDER_DPI
-LOW_SCAN_DPI = RENDER_DPI / 3
+NORM_DPI = RENDER_DPI  # a scan with a smaller declared resolution is read normalised to this one ...
+MAX_UPSCALE = 2.0  # ... enlarged at most this many times
 MIN_SCAN_EDGE_PT = 360  # smallest side of a page, to exclude labels and other cropped regions
 
 
@@ -117,15 +118,20 @@ def read_image(body: bytes, doc: Document) -> None:
             continue
         exif = image.getexif() if image.format == "JPEG" and doc._rtl else {}
         camera_jpeg = bool(exif.get(271) or exif.get(272))  # Camera Make or Model.
+        upscale = min(NORM_DPI / dpi, MAX_UPSCALE)
         if (doc._ocr_settings is not None and doc._handwriting is None
-                and image_format in ("png", "tiff") and not assumed and dpi <= LOW_SCAN_DPI
+                and image_format in ("png", "tiff") and not assumed and upscale > 1
                 and min(width, height) >= MIN_SCAN_EDGE_PT
-                and 4 * frame.width * frame.height <= MAX_RENDER_PIXELS
+                and upscale * upscale * frame.width * frame.height <= MAX_RENDER_PIXELS
                 and frame.getcolors(maxcolors=2) is None):
-            # Interpolate gray edges for layout and recognition at the working scale.
-            frame = frame.resize((2 * frame.width, 2 * frame.height), Image.Resampling.BICUBIC)
-            scale *= 2
+            # A scan declared below NORM_DPI is read normalised to it (at most MAX_UPSCALE times): gray
+            # edges are interpolated for layout and recognition at the working scale, as Tesseract's
+            # models expect text of about that size.
+            old_width = frame.width
+            frame = frame.resize((round(frame.width * upscale), round(frame.height * upscale)), Image.Resampling.BICUBIC)
+            scale *= frame.width / old_width
             signals["ocr_pixels"] = list(frame.size)
+            signals["ocr_upscale"] = round(upscale, 4)
             flags.append("image_ocr_upsampled")
         options = {}
         if (image_format in ("png", "tiff") and copied.mode == "RGB"
@@ -144,7 +150,8 @@ def read_image(body: bytes, doc: Document) -> None:
             flags.append("ocr_phone_raster_downscaled")
             signals["ocr_pixels"] = list(size)
         _ocr_page(doc, index, None, round(width, 2), round(height, 2), "T5", signals, PageText(), flags,
-                  rendered=(frame, scale), camera_jpeg=camera_jpeg, hybrid_image=hybrid_image, **options)
+                  rendered=(frame, scale), camera_jpeg=camera_jpeg, hybrid_image=hybrid_image,
+                  text_deskew_min=SKEW_MIN_DEG, **options)
         if doc._handwriting is None and "form_image" in options and signals.get("ocr_hybrid") != "hosted":
             from heocr.pdf.checkboxes import append_checkmarks
 

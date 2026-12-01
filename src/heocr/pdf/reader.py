@@ -2532,7 +2532,8 @@ def _rest_has_ink(image, scale: float) -> bool:
 
 
 def _ocr_page(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-              rendered=None, *, camera_jpeg: bool = False, form_image=None, hybrid_image=None) -> None:
+              rendered=None, *, camera_jpeg: bool = False, form_image=None, hybrid_image=None,
+              text_deskew_min: float = DESKEW_TEXT_MIN_DEG) -> None:
     """Read a page by OCR. ``rendered`` is (image, pixels per point) when the page is already an
     image (an image file, D4b); otherwise the PDF page is rendered."""
     hybrid = doc._hybrid
@@ -2606,7 +2607,8 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     # skewed table scans had no table found at all). Every box this page records is turned back.
     # A page with ruled tables is turned from SKEW_MIN_DEG: its cells are read one by one and need
     # straight rows. Ordinary OCR turns running text and unruled tables only from
-    # DESKEW_TEXT_MIN_DEG. The dropout repair below can corroborate a smaller turn.
+    # DESKEW_TEXT_MIN_DEG (``text_deskew_min``; an image file turns them from SKEW_MIN_DEG). The
+    # dropout repair below can corroborate a smaller turn.
     deskew = skew_angle(image)
     shallow_turn = None
     first_block, first_unread = len(doc.blocks), len(doc.unread)
@@ -2616,7 +2618,7 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         level = paper_level(source)
         turned = source.rotate(deskew, resample=_BICUBIC, fillcolor=level if source.mode == "L" else (level, level, level))
         turned_grids = tables_in(turned, scale)
-        if turned_grids or (not grids and abs(deskew) >= DESKEW_TEXT_MIN_DEG):
+        if turned_grids or (not grids and abs(deskew) >= text_deskew_min):
             image, grids = turned, turned_grids
             if form_image is not None:
                 form_image = form_image.rotate(deskew, resample=_BICUBIC, fillcolor=(level,) * 3)
