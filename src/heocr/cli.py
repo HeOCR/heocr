@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
 from pathlib import Path
 
@@ -156,7 +157,27 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _terminate(signum, frame) -> None:
+    # Python's default for SIGTERM ends the process at once; leaving through SystemExit runs the context managers
+    # and atexit handlers that remove temporary folders (and subprocess.run kills a running Tesseract on the way).
+    raise SystemExit(128 + signal.SIGTERM)
+
+
 def main(argv: list[str] | None = None) -> int:
+    """The command line. SIGTERM ends it with status 143 after the usual clean-up; library use installs no handler."""
+    if signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:  # ignored, or the calling program has its own
+        return _main(argv)
+    try:
+        signal.signal(signal.SIGTERM, _terminate)
+    except (ValueError, OSError):  # not the main thread, or signals cannot be set here
+        return _main(argv)
+    try:
+        return _main(argv)
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
+def _main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["regress"]:
         from heocr.regress import main as regress
