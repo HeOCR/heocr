@@ -44,6 +44,7 @@ CELL_GAP_HEIGHTS = 0.8
 _OPENING = frozenset("([{")
 _CLOSING = frozenset(".,;:!?)]}")
 _BRACKETS = frozenset("()[]{}<>")
+FRACTIONS = frozenset("¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞↉")
 _PUNCT_HUG = _OPENING | _CLOSING
 
 
@@ -528,6 +529,16 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
     if not rtl and page_rtl and _cells_follow_page(texts, types):
         rtl = True
     base = "R" if rtl else "L"
+    if rtl:
+        # "2½" is shown as "½2" (a fraction is a neutral, and turns with the line) or, by some programs, as "2½". It is the
+        # number and then its fraction either way.
+        for i, text in enumerate(texts):
+            if text in FRACTIONS and types[i] == "N":
+                around = [next((types[k] for k in way if types[k] in ("L", "R", "EN")), "R") for way in (range(i - 1, -1, -1), range(i + 1, n))]
+                if i > 0 and types[i - 1] == "EN":
+                    types[i] = "EN"
+                elif around != ["L", "L"]:
+                    types[i] = "R"
     # Neutrals between two LTR units (Latin or number) join them; otherwise base.
     ltr_like = [("L" if t in ("L", "EN") else t) for t in types]
     resolved = list(ltr_like)

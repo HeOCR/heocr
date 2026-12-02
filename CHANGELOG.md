@@ -7,6 +7,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 ## Unreleased
 
 - **Slanted text in PDFs is read.** Browsers, Word and LibreOffice lean the letters of a font that has no italics of its own, as most Hebrew fonts haven't. heocr took such letters for rotated text: the line or word was left out and reported as `rotated_text_not_read`. It now goes by the line the letters stand on, and reads them in their place in the sentence, heading or table cell with their spaces. Text whose line is really turned is reported as before.
+- **Fractions in PDFs keep their number.** "2½ כוסות" came out as "1/22 כוסות": the PDF library spells ½ out as 1/2 in a right-to-left line, and its figures joined the 2. The sign is now kept as the page has it, after its number, also where a program draws the two the other way round. The same goes for the other fractions and for №, ™, ℠, ℡, ℃ and ℉, which came out as "No" or "TM" on the wrong side of a number. A fraction written with three characters, such as "2 1/2", stays as written.
 
 ## 0.4.0
 

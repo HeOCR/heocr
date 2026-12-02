@@ -87,7 +87,32 @@ SYMBOL_FONT = re.compile(r"wingdings|webdings|symbol|dingbats", re.I)
 ROTATED_SIN = 0.1
 # PDFium generally expands these into separate characters before handing them to us.
 LATIN_LIGATURES = {chr(code): unicodedata.normalize("NFKD", chr(code)) for code in range(0xFB00, 0xFB07)}
+# In a line it reads right to left, PDFium also spells out signs such as ½, № and ™. Each piece has the sign's own place, and
+# in inverse bidi the figures of "1/2" would join the number beside them. The sign is put back. Not "...", nor a circled number.
+SPELLED_OUT = {unicodedata.normalize("NFKD", ch).replace("\u2044", "/"): ch for ch in "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞↉№™℠℡℃℉"}
+_SPELLED_STARTS = {text[0] for text in SPELLED_OUT}
+_SPELLED_SIZES = sorted({len(text) for text in SPELLED_OUT}, reverse=True)
 OCR_LAYER_NUMBER = re.compile(r"\d+(?:[.,:/]\d+)*%?")
+
+
+def _spelled_out(raw, textpage, index: int, count: int, obj) -> tuple[str, int]:
+    """The sign PDFium spelled out from this character on, and how many characters it made of it ("", 1 for none)."""
+    codes = [raw.FPDFText_GetUnicode(textpage, i) for i in range(index, min(index + _SPELLED_SIZES[0], count))]
+    text = "".join(chr(c) if 0 < c < 0xD800 else "\0" for c in codes).replace("\u2044", "/")
+    place = None
+    for size in _SPELLED_SIZES:
+        sign = SPELLED_OUT.get(text[:size]) if len(text) >= size else None
+        if sign is None:
+            continue
+        place = place or textpage.get_charbox(index, loose=True)
+        if all(_same_object(raw.FPDFText_GetTextObject(textpage, i), obj) and textpage.get_charbox(i, loose=True) == place
+               for i in range(index + 1, index + size)):
+            return sign, size
+    return "", 1
+
+
+def _same_object(a, b) -> bool:
+    return bool(a) and ctypes.cast(a, ctypes.c_void_p).value == ctypes.cast(b, ctypes.c_void_p).value
 
 
 @dataclass
@@ -157,9 +182,13 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
     try:
         count = raw.FPDFText_CountChars(textpage)
         skip_next = False
+        skip = 0
         for index in range(count):
             if skip_next:
                 skip_next = False
+                continue
+            if skip:
+                skip -= 1
                 continue
             obj = raw.FPDFText_GetTextObject(textpage, index)
             if not obj:
@@ -179,6 +208,10 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 out.lone_surrogates += 1
                 code = 0xFFFD
             ch = chr(code) if 0 <= code <= 0x10FFFF else "\ufffd"
+            if ch in _SPELLED_STARTS and not unmapped:
+                sign, size = _spelled_out(raw, textpage, index, count, obj)
+                if sign:
+                    ch, skip = sign, size - 1
             if not unmapped and unicodedata.category(ch) == "Cc" and ch != "\t":
                 out.controls += 1
                 continue
