@@ -1,6 +1,6 @@
 # Third-party licences of the heocr installation
 
-heocr is Apache-2.0. **Its wheel is pure Python and bundles no third-party code or binary.** It depends on three packages, which bring their own compiled libraries. Decision 0020 keeps the default install free of copyleft. This file records how that was checked, so the claim is checked rather than assumed.
+heocr is Apache-2.0. **Its wheel is pure Python and bundles no third-party code or binary.** It depends on five packages, which bring their own compiled libraries. Decision 0020 keeps the default install free of copyleft. This file records how that was checked, so the claim is checked rather than assumed.
 
 - **Audited:** 2026-11-17, with heocr 0.0.1.
 - **Versions:** the versions pip resolved then, Pillow 13.0.0 and pypdfium2 5.15.2. heocr accepts `Pillow>=10` and `pypdfium2>=5.14`.
@@ -15,6 +15,13 @@ heocr is Apache-2.0. **Its wheel is pure Python and bundles no third-party code 
 | **defusedxml** 0.7.1 | PSF-2.0 | Nothing (pure Python) |
 | **Pillow** 13.0.0 | MIT-CMU (HPND) | Image libraries, listed below. They are shared libraries on macOS and Linux, and linked into the extension module on Windows |
 | **pypdfium2** 5.15.2 | Apache-2.0 or BSD-3-Clause; the binary under its dependencies' licences | **PDFium** (`libpdfium.dylib` / `.so` / `pdfium.dll`), with the libraries listed below built in |
+
+Added for the photo reader, and audited on 2026-12-02 (numpy 2.5.5 and onnxruntime 1.32.0; manylinux x86_64 and Windows amd64 wheels, licence files inside them):
+
+| Package | Licence | What it bundles |
+|---|---|---|
+| **numpy** | BSD-3-Clause (parts 0BSD, MIT, Zlib, CC0-1.0) | OpenBLAS (BSD-3-Clause) with LAPACK (BSD), and GCC runtime code under GPL-3.0 **with the GCC Runtime Library Exception**, which allows use in programs under any terms |
+| **onnxruntime** | MIT | Libraries listed in its `ThirdPartyNotices.txt`: permissive ones, and Eigen, whose MPL-2.0 covers changes to Eigen's own files only. Its dependencies are flatbuffers (Apache-2.0), packaging (Apache-2.0 or BSD-2-Clause) and protobuf (BSD-3-Clause) |
 
 ## Libraries inside pypdfium2's PDFium
 

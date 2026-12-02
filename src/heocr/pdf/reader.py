@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 from itertools import groupby, pairwise
 import math
 import re
+import statistics
 import unicodedata
 from dataclasses import dataclass, field
 
@@ -39,6 +40,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     dense_ink_outside,
     has_ink,
     ink_outside,
+    is_photo,
     mask_layer_text,
     paper_level,
     photo_skew_angle,
@@ -2543,7 +2545,7 @@ PLAIN_REREAD_MIN = 40  # ... and to at least this many
 PLAIN_REREAD_PIECE = 4  # words: a line this short may be a table cell
 PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by side, and the reading is a scrambled table
 PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
-                         "photo_dpi_retry", "number_batch", "retry_empty", "try_turns"}
+                         "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces"}
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
 
@@ -2596,7 +2598,24 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
 
 def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                    rendered=None, *, turn=None, **options) -> None:
-    """Read a page by OCR (``_ocr_page_once``); when it comes out mostly unread, try one plain reading."""
+    """Read a page by OCR: a photo piece by piece, when that reads well (``heocr.ocr.pieces``); else the ordinary way."""
+    first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
+    pieces = None
+    if page is None and _reads_photos(doc) and _taken_by_camera(rendered[0], signals, flags):
+        sure = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn)
+        if sure is not None and (sure >= PIECES_SURE or time_up(doc)):
+            return
+        if sure is not None:  # doubtful: the page is read the ordinary way too, and the fuller reading stays
+            pieces = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+            del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+    _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
+    if pieces is not None and _sure_letters(pieces[0]) * PIECES_AGAINST >= _sure_letters(doc.blocks[first_block:]):
+        doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
+
+
+def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
+                       rendered=None, *, turn=None, **options) -> None:
+    """``_ocr_page_once``; when the page comes out mostly unread, one plain reading."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     _ocr_page_once(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _ordinary_reading(doc)
@@ -2608,6 +2627,146 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
         image, flags = turn[1], flags + ["ocr_page_turned"]
     if _plain_reread(doc, index, (image, scale), list(flags), first_block, first_unread) and turn is not None:
         _unquarter_records(doc, first_block, first_unread, index, turn[0], (size[0] / scale, size[1] / scale))
+
+
+PIECES_MIN_CONFIDENCE = 60.0  # a photo read piece by piece is kept when its words average this much; else it is read as any page
+PIECES_SURE = 85.0  # words averaging less: the page is read the ordinary way too ...
+PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters
+PIECES_PARAGRAPH = 0.8  # line heights of space between two lines start a new block
+
+
+def _reads_photos(doc: Document) -> bool:
+    return bool((doc._ocr_settings or {}).get("photo_pieces")) and doc._rtl and _ordinary_reading(doc)
+
+
+def _taken_by_camera(image, signals, flags) -> bool:
+    """Whether an image file is a photo: by its light, or a JPEG that names no resolution. A scanner writes one; a chat or
+    scanning app on a phone, which may also clean the paper to white, does not."""
+    return signals.get("image_format") == "jpeg" and "dpi_assumed" in flags or is_photo(image)
+
+
+def _sure_letters(blocks) -> int:
+    """The letters and digits of the blocks whose words average ``PLAIN_REREAD_SURE`` or more."""
+    return sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
+               for block in blocks if ((block.ocr or {}).get("mean_confidence") or 0) >= PLAIN_REREAD_SURE)
+
+
+def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn) -> float | None:
+    """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so."""
+    from heocr.ocr import pieces as found
+
+    engine = engine_for(doc)
+    if engine is None or engine.psm != 3 or not hasattr(engine, "recognize_batch"):
+        return None
+    detector = found.detector_for(doc)
+    if detector is None or time_up(doc):
+        return None
+    (image, scale), flags = rendered, list(flags)
+    size = image.size[0] / scale, image.size[1] / scale
+    if turn is not None:
+        image, flags = turn[1], flags + ["ocr_page_turned"]
+    pieces = detector.find(image)
+    if not pieces or not found.upright(pieces):
+        return None
+    dpi = round(scale * 72)
+    engine.hebrew_page = True
+    try:
+        read = found.read(engine, image, pieces, RENDER_DPI)
+    except OcrUnavailable:
+        return None
+    result = OcrResult([line for line, _ in read])
+    if not result.words or (result.mean_confidence or 0) < PIECES_MIN_CONFIDENCE:
+        return None
+    gray = image.convert("L")
+    numbers = number_engine_for(doc) if doc.options.get("check_numbers", "suspect") else None
+    number_words = None
+    if numbers is not None and numbers is not engine:
+        number_words = _reread_number_words(numbers, gray, result, dpi, batch=doc._deadline is None)
+    first_block, first_unread = len(doc.blocks), len(doc.unread)
+    characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale)
+    short, outside = short_for_ink(gray, result)
+    signals = {**signals, "render_dpi": round(scale * 72, 1), "ocr_pieces": len(pieces)}
+    restored = sum(line.word_order_restored for line in result.lines)
+    if restored:
+        signals["ocr_word_order_lines"] = restored
+    if turn is not None:
+        signals["ocr_page_turn_degrees"] = turn[0]
+        _unquarter_records(doc, first_block, first_unread, index, turn[0], size)
+    flags = flags + ["ocr_photo_pieces"] + (["unruled_tables"] if has_tables else []) + (["ocr_short_for_ink"] if short else [])
+    if short:
+        doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index,
+                                 detail=f"{outside:.0%} of the ink lies outside every OCR line"))
+    doc.pages.append(Page(index, width, height, page_class, "ocr", signals,
+                          {"chars_total": text.chars_total, "chars_read": 0, "chars_ocr": characters, "ink_outside_ocr_share": outside,
+                           **({"number_words_reread": number_words[0], "number_words_replaced": number_words[1]} if number_words else {}),
+                           "status": "partial" if short else "ocr"}, flags))
+    return result.mean_confidence
+
+
+def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float) -> tuple[int, bool]:
+    """The pieces' lines as blocks in reading order, tables in rows. Returns the characters and whether there are tables."""
+    from heocr.ocr import pieces as found
+
+    level = found.Level(pieces)
+    on_page = {}
+    for line, i in read:  # rows are found where the page's rows are level; the record keeps boxes on the page
+        x0, y0, x1, y1 = level.boxes[i]
+        for item in (line, *line.words):
+            on_page[id(item)] = item.bbox
+            item.bbox = [item.bbox[0], y0, item.bbox[2], y1]
+        line.bbox = [x0, y0, x1, y1]
+    lines = [line for line, _ in read]
+    tables = sorted(table_rows(lines, scale, doc._rtl), key=lambda t: t.bbox[1]) if OCR_TABLE_ROWS else []
+    held = {id(line) for table in tables for line in table.lines}
+    rest = [[*line.bbox, line] for line in lines if id(line) not in held]
+    parts = []  # a table splits the page: what is above it, the table, what is below
+    for table in tables:
+        middle = (table.bbox[1] + table.bbox[3]) / 2
+        parts += [[b for b in rest if b[1] + b[3] < 2 * middle], table]
+        rest = [b for b in rest if b[1] + b[3] >= 2 * middle]
+    parts.append(rest)
+    ordered, number = [], 0
+    for part in parts:
+        if isinstance(part, TableRows):
+            ordered.append(part)
+            continue
+        out = []
+        for block in found.in_order(part, doc._rtl):
+            number, above = number + 1, None
+            for row in block:
+                top, bottom = min(line.bbox[1] for line in row), max(line.bbox[3] for line in row)
+                tall = statistics.median(line.bbox[3] - line.bbox[1] for line in row)
+                if above is not None and (top - above[0] > PIECES_PARAGRAPH * min(tall, above[1]) or not 0.7 < tall / above[1] < 1.4):
+                    number += 1
+                above = bottom, tall
+                out.append((row, number))
+        ordered.append(out)
+    for line, _ in read:
+        for item in (line, *line.words):
+            item.bbox = on_page[id(item)]
+    characters = 0
+    for part in ordered:
+        if isinstance(part, TableRows):
+            blocks, count = _ocr_row_tables(doc, index, engine, [part], scale)
+            for block in blocks:
+                block.flags.append("ocr_photo_pieces")
+            doc.blocks.extend(blocks)
+        else:
+            joined = [_one_line(row, number) for row, number in part]
+            count = _ocr_blocks(doc, index, engine, OcrResult(joined), scale, flags=["ocr_photo_pieces"])
+        characters += count
+    return characters, bool(tables)
+
+
+def _one_line(row: list[OcrLine], number: int) -> OcrLine:
+    """The pieces of one row of running text as one line."""
+    boxes = [line.bbox for line in row]
+    return OcrLine(" ".join(line.text for line in row),
+                   [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)],
+                   [c for line in row for c in line.confidences], ("photo", str(number)), [w for line in row for w in line.words],
+                   numbers_replaced=sum(line.numbers_replaced for line in row),
+                   number_readings=[r for line in row for r in line.number_readings],
+                   word_order_restored=any(line.word_order_restored for line in row))
 
 
 def _scrambled(lines) -> bool:

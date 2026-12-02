@@ -36,6 +36,7 @@ class ReleasedModel:
     domain: str = "unassigned"  # the print it is meant for (heocr.ocr.routes); set from evaluation's default-model study
     bundled: bool = False  # shipped inside the wheel (heocr/models_data/), so it needs no download
     hf_revision: str | None = None  # immutable Hugging Face release revision, when pinned
+    suffix: str = ".traineddata"  # of the file in the cache
 
 
 def _measured(name: str, domain: str, repo: str, revision: str, filename: str, sha256: str, doi: str) -> ReleasedModel:
@@ -43,6 +44,12 @@ def _measured(name: str, domain: str, repo: str, revision: str, filename: str, s
                          url=f"https://huggingface.co/HeOCR/{repo}/resolve/{revision}/{filename}.traineddata",
                          doi=f"10.5281/zenodo.{doi}", licence="Apache-2.0", domain=domain, hf_revision=revision)
 
+
+# The text detector of the photo reader (heocr.ocr.pieces): PaddlePaddle's own ONNX release of PP-OCRv5 mobile detection.
+PHOTO_DETECTOR = ReleasedModel(
+    name="ppocrv5_mobile_det", sha256="a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d", size=4_826_518,
+    url="https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx",
+    doi=None, licence="Apache-2.0", hf_revision="e6f4fa85f00e168c862bc462aebca69eef9b3d3d", suffix=".onnx")
 
 MODELS: dict[str, ReleasedModel] = {
     model.name: model
@@ -190,10 +197,10 @@ def resolve(spec: str) -> tuple[Path, str, ReleasedModel | None]:
 
 def download(name: str, *, timeout: float = 120.0) -> Path:
     """Download a released model on purpose, check it against its pin, and keep it in the cache."""
-    model = MODELS.get(name)
+    model = PHOTO_DETECTOR if name == PHOTO_DETECTOR.name else MODELS.get(name)
     if model is None:
-        raise ModelError(f"unknown model {name!r}; known: {', '.join(sorted(MODELS))}")
-    target = cache_dir() / f"{name}.traineddata"
+        raise ModelError(f"unknown model {name!r}; known: {', '.join(sorted([*MODELS, PHOTO_DETECTOR.name]))}")
+    target = cache_dir() / f"{name}{model.suffix}"
     if target.is_file() and sha256_of(target) == model.sha256:
         return target
     target.parent.mkdir(parents=True, exist_ok=True)

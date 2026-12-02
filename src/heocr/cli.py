@@ -90,7 +90,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--download-model",
         metavar="NAME",
-        help="install a SHA-256-verified model in the local cache. Use auto to install all four measured models once.",
+        help="install a SHA-256-verified model in the local cache. Use auto to install all four measured models and the photo detector once.",
     )
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
                         help="opt into experimental OCR routing for a declared capture")
@@ -142,6 +142,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="recover missed OCR lines in all image formats (default: on)")
     parser.add_argument("--ocr-try-turns", action=argparse.BooleanOptionalAction, default=None,
                         help="read a page on its side or head, when it does not read well as it stands (default: on)")
+    parser.add_argument("--ocr-photo-pieces", action=argparse.BooleanOptionalAction, default=None,
+                        help="read a photographed page piece by piece, with the text detector (default: on)")
     parser.add_argument("--ocr-footer-order", action="store_true",
                         help="finish the body before an isolated footer on fast-mix scan and issuer OCR pages")
     parser.add_argument("--ocr-phone-geometry", action="store_true",
@@ -190,9 +192,9 @@ def _main(argv: list[str] | None = None) -> int:
             parser.error("phone specialist options cannot download a model")
         if args.ocr_hybrid_dry_run:
             parser.error("--ocr-hybrid-dry-run cannot download a model")
-        from heocr.models import ModelError, download
+        from heocr.models import PHOTO_DETECTOR, ModelError, download
 
-        names = tuple(candidates().values()) if args.download_model == "auto" else (args.download_model,)
+        names = (*candidates().values(), PHOTO_DETECTOR.name) if args.download_model == "auto" else (args.download_model,)
         try:
             for name in names:
                 path = download(name)
@@ -290,6 +292,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_drop_leaders=args.ocr_drop_leaders,
             ocr_recover_lines=args.ocr_recover_lines,
             ocr_try_turns=args.ocr_try_turns,
+            ocr_photo_pieces=args.ocr_photo_pieces,
             document_roles=args.document_roles,
             phone_model=args.phone_model,
             phone_model_sha256=args.phone_model_sha256,
@@ -350,6 +353,8 @@ def _main(argv: list[str] | None = None) -> int:
     # A missing OCR model changes the results, so it is reported even with --quiet.
     for line in _model_warnings(doc):
         print(line, file=sys.stderr)
+    if "photo_detector_unavailable" in doc.flags:
+        print("heocr: this page looks like a photo. For photos, run heocr --download-model auto once.", file=sys.stderr)
     if "ocr_old_print_model_unavailable" in doc.flags:
         print("heocr: warning: the local P-hist v2 model is missing or failed its pin. Using router v2.", file=sys.stderr)
     if "ocr_hybrid_local_fallback" in doc.flags:

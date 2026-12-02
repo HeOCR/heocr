@@ -203,6 +203,20 @@ def text_band_height(image) -> float | None:
     return heights[len(heights) // 2] / f
 
 
+PHOTO_LIGHT = 12  # grey levels: the paper of a photographed page varies at least this much
+
+
+def is_photo(image) -> bool:
+    """Whether a page image is a photo by its light: the paper of a photo is brighter here and darker there, with a desk
+    beside it; a scan's, and a photo's that an app has cleaned, is one level. Text is filled in before the paper is measured."""
+    from PIL import Image, ImageFilter
+
+    small = image.convert("L").resize((192, 256), Image.Resampling.BOX).filter(ImageFilter.MaxFilter(9))
+    paper = small.resize((24, 32), Image.Resampling.BOX).crop((2, 2, 22, 30))
+    levels = sorted(paper.tobytes())
+    return levels[int(0.95 * (len(levels) - 1))] - levels[int(0.05 * (len(levels) - 1))] >= PHOTO_LIGHT
+
+
 PHOTO_SKEW_MAX_DEG = 44.0  # a photo's turn is searched this far either way; nearer 45 a quarter turn looks the same
 PHOTO_SKEW_WIDTH_PX = 800  # the turn is measured on a copy this wide
 PHOTO_INK_RADIUS_PX = 6  # on that copy: ink is darker than the mean of this neighbourhood ...

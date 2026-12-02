@@ -7,7 +7,7 @@ Run from the repository root with the installed ``heocr`` (a wheel in a fresh ve
 The fixtures are the synthetic ones of the test suite (invented text only). The script checks:
 
 - **the installed package is the one under test,** not ``src/``;
-- **its declared dependencies** are exactly the core three;
+- **its declared dependencies** are exactly the core five;
 - **its licence files** (LICENSE and NOTICE) ship with it;
 - **the ``heocr`` entry point** reads a synthetic DOCX, PDF, HTML, XLSX and PPTX, and JSON output is a valid ``heocr_document.v1`` record;
 - **every runtime dependency's licence** is on the allow-list.
@@ -29,7 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # for tests.synth only; heocr itself must come from the installed package
 
-CORE = {"defusedxml", "pypdfium2", "pillow"}
+CORE = {"defusedxml", "numpy", "onnxruntime", "pypdfium2", "pillow"}
 # Licences a runtime dependency may have (SPDX ids, or the name a package's metadata uses).
 # Copyleft is never in the default install (decision 0020).
 ALLOWED = re.compile(r"\b(MIT|MIT-CMU|BSD|BSD-2-Clause|BSD-3-Clause|Apache-2\.0|Apache Software License|PSF|PSFL|Python Software Foundation|HPND|ISC|Zlib)\b", re.I)

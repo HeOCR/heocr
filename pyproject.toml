@@ -29,8 +29,11 @@ classifiers = [
   "Topic :: Text Processing :: Linguistic",
 ]
 # The core stays permissive (decision 0020): no copyleft dependency in the default install.
+# numpy and onnxruntime read photos (heocr.ocr.pieces) and are imported only then.
 dependencies = [
   "defusedxml>=0.7",
+  "numpy>=1.26",
+  "onnxruntime>=1.20",
   "pypdfium2>=5.14",
   "Pillow>=10",
 ]

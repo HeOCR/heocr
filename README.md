@@ -46,6 +46,10 @@ Image-only pages can also use the [experimental opt-in Kraken handwriting route]
 
 The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with 1 only when the file cannot be opened or an option is invalid. A document read only in part, or not at all, exits with 0, and its `unread` entries say why.
 
+## Photos of pages
+
+For photos, run `heocr --download-model auto` once. heocr then reads a photographed page piece by piece, with a small text detector that finds the lines and table cells, and turns sideways pages upright. See [the guide](docs/guide.md#photographed-pages).
+
 ## Automatic OCR routing
 
 Automatic routing is experimental. Opt in with `--ocr-model auto`. Install the

@@ -1,0 +1,418 @@
+"""A photographed page read piece by piece: a text detector finds the pieces of text (lines, and the cells of a table),
+each is cut out straight and read by the page's own Tesseract model, and their positions give the reading order.
+
+Tesseract's own page layout is made for flat scans. On a photo the sheet is tilted and bent, its light is uneven and the desk
+shows around it, and ruled tables lose their rules: Tesseract then drops lines, joins table cells or reads them column by
+column. A detector trained on photographs finds the text itself, so nothing depends on rules or straight rows.
+
+The detector is PP-OCRv5 mobile (PaddlePaddle, Apache-2.0), run on the CPU by onnxruntime. Any model that gives a text
+probability map can take its place (``Detector``). numpy and onnxruntime are imported only when a photo is read."""
+from __future__ import annotations
+
+import hashlib
+import math
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from statistics import median
+
+LONG_SIDE = 1440  # pixels: the size the page is shown to the detector at
+PROBABILITY = 0.3  # a pixel is text from this probability ...
+SCORE = 0.6  # ... and a piece is kept when its pixels average this much
+GROW = 1.5  # the detector draws pieces thinner than the text: each grows by this times its area over its outline
+BEND_FROM = 4.0  # times as long as high: a shorter piece is taken as straight
+MIN_SIDE = 3  # pixels at the detector's size: anything thinner is dropped
+MAX_PIECES = 3000
+MARGIN_ENDS = 0.15  # of a piece's height, added at both ends of its cut ...
+MARGIN_SIDES = 0.10  # ... and above and below it, or
+MARGIN_NEAR = 0.05  # this much where another piece is closer than that
+THREADS = 4  # of the detector, at most: left to itself it takes one per core of the machine, in every process
+BATCH = 40  # pieces per Tesseract call
+COLUMN_ROWS = 3  # rows a column of running text has at least
+COLUMN_WIDTH = 8.0  # line heights: a narrower column is table cells or list numbers, read row by row
+COLUMN_SINGLE = 0.7  # of a column's rows are one piece ...
+COLUMN_FILL = 0.6  # ... and its middle row is this long against its longest
+_MEAN, _STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
+
+
+class Unavailable(RuntimeError):
+    """The detector cannot run here: its file, onnxruntime or numpy is missing."""
+
+
+@dataclass
+class Piece:
+    """One piece of text, in page pixels: a rectangle turned to run along it, and how far its middle bends away from that."""
+
+    centre: tuple[float, float]
+    width: float  # along the text
+    height: float  # of the text, not of the rectangle a bent line fills
+    angle: float  # radians, clockwise on the page (y grows downwards); the text runs within 45 degrees of level
+    bend: tuple[float, ...] = ()  # a polynomial (highest power first) of the place along the text, -1 to 1: the middle's offset
+
+    def offset(self, along: float) -> float:
+        """How far below the rectangle's middle line the text's middle is, ``along`` pixels from the centre."""
+        place, value = max(-1.0, min(1.0, 2 * along / self.width)), 0.0
+        for factor in self.bend:
+            value = value * place + factor
+        return value
+
+    def corners(self) -> list[tuple[float, float]]:
+        """Top left, top right, bottom right, bottom left."""
+        c, s = math.cos(self.angle), math.sin(self.angle)
+        (x, y), w, h = self.centre, self.width / 2, self.height / 2
+        return [(x + a * w * c - b * h * s, y + a * w * s + b * h * c) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+
+    def bbox(self) -> list[float]:
+        xs, ys = zip(*self.corners())
+        return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def detector_for(doc) -> Detector | None:
+    """The document's detector, loaded once; None, with a document flag, when it cannot run here."""
+    from heocr.models import PHOTO_DETECTOR, cache_dir
+
+    key = ("photo_detector",)
+    if key not in doc._ocr_engines:
+        path = cache_dir() / f"{PHOTO_DETECTOR.name}{PHOTO_DETECTOR.suffix}"
+        try:
+            if not path.is_file():
+                raise Unavailable(f"run: heocr --download-model {PHOTO_DETECTOR.name}")
+            doc._ocr_engines[key] = Detector(path, PHOTO_DETECTOR.sha256)
+            doc.components[f"photo_detector:{PHOTO_DETECTOR.name}"] = f"sha256:{PHOTO_DETECTOR.sha256}"
+        except Unavailable:
+            doc._ocr_engines[key] = None
+            doc.flags.append("photo_detector_unavailable")
+    return doc._ocr_engines[key]
+
+
+class Detector:
+    """The text detector: ``find(image)`` gives the pieces of a PIL image."""
+
+    def __init__(self, path: Path, sha256: str, threads: int = THREADS):
+        try:
+            import numpy  # noqa: F401
+            import onnxruntime
+        except ImportError as exc:
+            raise Unavailable(f"the photo reader needs {exc.name}") from None
+        data = Path(path).read_bytes()
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise Unavailable("the detector's file is not the pinned one")
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = min(threads, os.cpu_count() or 1)
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")  # idle threads sleep: other work may need the CPU
+        options.log_severity_level = 3
+        self.sha256 = sha256
+        self._session = onnxruntime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
+        self._input = self._session.get_inputs()[0].name
+
+    def probabilities(self, image):
+        """The text probability map of the page at the detector's size, and the page's pixels per map pixel (x, y)."""
+        import numpy as np
+        from PIL import Image
+
+        scale = LONG_SIDE / max(image.size)
+        size = tuple(max(32, round(edge * scale / 32) * 32) for edge in image.size)
+        small = image.convert("RGB").resize(size, Image.Resampling.BILINEAR, reducing_gap=2.0)
+        pixels = np.asarray(small, np.float32)[:, :, ::-1] / 255
+        pixels = ((pixels - np.array(_MEAN, np.float32)) / np.array(_STD, np.float32)).transpose(2, 0, 1)[None]
+        found = self._session.run(None, {self._input: np.ascontiguousarray(pixels)})[0][0, 0]
+        return found, (image.width / size[0], image.height / size[1])
+
+    def find(self, image) -> list[Piece]:
+        found, scale = self.probabilities(image)
+        return pieces_in(found, scale)
+
+
+def _components(mask):
+    """The connected groups (8 neighbours) of a mask's pixels: ``(rows, first columns, last columns)`` of each one's runs."""
+    import numpy as np
+
+    padded = np.zeros((mask.shape[0], mask.shape[1] + 2), np.int8)
+    padded[:, 1:-1] = mask
+    step = np.diff(padded, axis=1)
+    rows, first = np.nonzero(step == 1)
+    last = np.nonzero(step == -1)[1] - 1
+    parent = list(range(len(rows)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    starts = np.searchsorted(rows, np.arange(mask.shape[0] + 1)).tolist()
+    a, b = first.tolist(), last.tolist()
+    for y in range(1, mask.shape[0]):
+        i, j = starts[y - 1], starts[y]
+        while i < starts[y] and j < starts[y + 1]:
+            if a[i] <= b[j] + 1 and a[j] <= b[i] + 1:
+                one, two = root(i), root(j)
+                if one != two:
+                    parent[max(one, two)] = min(one, two)
+            if b[i] < b[j]:
+                i += 1
+            else:
+                j += 1
+    roots = np.array([root(i) for i in range(len(parent))], np.int64)
+    order = np.argsort(roots, kind="stable")
+    cuts = np.nonzero(np.diff(roots[order]))[0] + 1
+    for group in np.split(order, cuts) if len(order) else ():
+        yield rows[group], first[group], last[group]
+
+
+def _hull(points):
+    """The convex hull of integer points, in order."""
+    points = sorted(set(points))
+    if len(points) < 3:
+        return points
+
+    def half(points):
+        out = []
+        for p in points:
+            while len(out) >= 2 and (out[-1][0] - out[-2][0]) * (p[1] - out[-2][1]) <= (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0]):
+                out.pop()
+            out.append(p)
+        return out[:-1]
+
+    return half(points) + half(points[::-1])
+
+
+def _tightest(hull):
+    """The smallest rectangle around a hull: centre, the sides along and across its angle, and the angle."""
+    import numpy as np
+
+    points = np.array(hull, float)
+    edges = np.roll(points, -1, axis=0) - points
+    angles = np.unique(np.arctan2(edges[:, 1], edges[:, 0]) % (math.pi / 2)) if len(points) > 1 else np.zeros(1)
+    c, s = np.cos(angles), np.sin(angles)
+    along = points @ np.stack([c, s])
+    across = points @ np.stack([-s, c])
+    width, height = np.ptp(along, axis=0), np.ptp(across, axis=0)
+    k = int(np.argmin(width * height))
+    u, v = (along[:, k].max() + along[:, k].min()) / 2, (across[:, k].max() + across[:, k].min()) / 2
+    return (u * c[k] - v * s[k], u * s[k] + v * c[k]), float(width[k]), float(height[k]), float(angles[k])
+
+
+def pieces_in(found, scale=(1.0, 1.0)) -> list[Piece]:
+    """The pieces of text a probability map shows, in page pixels (``scale``: page pixels per map pixel)."""
+    import numpy as np
+
+    out = []
+    sums = np.concatenate([np.zeros((found.shape[0], 1)), np.cumsum(found, axis=1, dtype=np.float64)], axis=1)
+    for rows, first, last in _components(found > PROBABILITY):
+        if len(out) >= MAX_PIECES:
+            break
+        count = int((last - first + 1).sum())
+        if (sums[rows, last + 1] - sums[rows, first]).sum() / count < SCORE:
+            continue
+        hull = _hull([*zip(first.tolist(), rows.tolist()), *zip(last.tolist(), rows.tolist())])
+        (x, y), width, height, angle = _tightest(hull)
+        if min(width, height) < MIN_SIDE:
+            continue
+        outline = sum(math.dist(p, q) for p, q in zip(hull, hull[1:] + hull[:1]))
+        area = max(1.0, count - outline / 2 - 1)  # inside the line through the outer pixels' centres, as the outline is
+        grow = 2 * GROW * area / outline
+        width, height = width + grow, height + grow
+        if angle > math.pi / 4:  # the side nearer to level is the text's own
+            width, height, angle = height, width, angle - math.pi / 2
+        out.append(_scaled(_bent(Piece((x, y), width, height, angle), grow, rows, first, last), scale))
+    return out
+
+
+def _bent(piece: Piece, grow: float, rows, first, last) -> Piece:
+    """The piece with the bend its pixels show, and the height of its text alone. A short piece stays straight."""
+    import numpy as np
+
+    length = piece.width - grow
+    if length < BEND_FROM * (piece.height - grow):
+        return piece
+    count = last - first + 1
+    xs = np.repeat(first - np.concatenate([[0], np.cumsum(count)[:-1]]), count) + np.arange(count.sum()) - piece.centre[0]
+    ys = np.repeat(rows, count) - piece.centre[1]
+    c, s = math.cos(piece.angle), math.sin(piece.angle)
+    along, across = xs * c + ys * s, ys * c - xs * s
+    place = np.clip(np.floor(along + length / 2).astype(int), 0, int(length))
+    thick = np.bincount(place)
+    middle = np.bincount(place, across) / np.maximum(thick, 1)
+    inner = (thick > 0) & (np.abs(np.arange(len(thick)) - len(thick) / 2) < 0.48 * len(thick))
+    if inner.sum() < 12:
+        return piece
+    thickness = float(np.median(thick[inner]))
+    x = (np.nonzero(inner)[0] + 0.5 - length / 2) * 2 / piece.width
+    ratio = length / max(thickness, 1.0)
+    bend = np.polyfit(x, middle[inner], 2 if ratio < 20 else 3 if ratio < 60 else 4)
+    return Piece(piece.centre, piece.width, min(piece.height, thickness + grow_of(thickness)), piece.angle, tuple(bend.tolist()))
+
+
+def grow_of(thickness: float) -> float:
+    """What a long piece this thick grows by, both sides together: its area is half its outline's length times its thickness."""
+    return 2 * GROW * thickness / 2
+
+
+def _scaled(piece: Piece, scale) -> Piece:
+    sx, sy = scale
+    c, s = math.cos(piece.angle), math.sin(piece.angle)
+    along, across = math.hypot(c * sx, s * sy), math.hypot(s * sx, c * sy)
+    return Piece((piece.centre[0] * sx, piece.centre[1] * sy), piece.width * along, piece.height * across, math.atan2(s * sy, c * sx),
+                 tuple(factor * across for factor in piece.bend))
+
+
+def upright(pieces) -> bool:
+    """Whether the text runs level rather than standing on its side: most of the pieces' length lies along the rows."""
+    level = sum(p.width for p in pieces if p.width > 1.5 * p.height)
+    standing = sum(p.height for p in pieces if p.height > 1.5 * p.width)
+    return level >= standing
+
+
+def cut(gray, piece: Piece, near: bool = False, paper: int = 255):
+    """The piece as a level image at the page's own resolution, with its margins; and ``back(x, y)``, the page position of a
+    position in that image. Where the cut reaches past the page it is filled with ``paper``."""
+    from PIL import Image
+
+    ends, sides = MARGIN_ENDS * piece.height, (MARGIN_NEAR if near else MARGIN_SIDES) * piece.height
+    width, height = max(8, round(piece.width + 2 * ends)), max(8, round(piece.height + 2 * sides))
+    c, s = math.cos(piece.angle), math.sin(piece.angle)
+
+    def back(x, y):
+        along, across = x - width / 2, y - height / 2
+        if piece.bend:
+            across += piece.offset(along)
+        return piece.centre[0] + c * along - s * across, piece.centre[1] + s * along + c * across
+
+    if piece.bend:
+        step = max(4, round(piece.height / 2))
+        edges = [*range(0, width, step), width]
+        patches = [((x0, 0, x1, height), [v for x, y in ((x0, 0), (x0, height), (x1, height), (x1, 0)) for v in back(x, y)])
+                   for x0, x1 in zip(edges, edges[1:])]
+        image = gray.transform((width, height), Image.Transform.MESH, patches, Image.Resampling.BICUBIC, fillcolor=paper)
+    else:
+        (x0, y0) = back(0, 0)
+        image = gray.transform((width, height), Image.Transform.AFFINE, (c, -s, x0, s, c, y0), Image.Resampling.BICUBIC, fillcolor=paper)
+    return image, back
+
+
+def _near(pieces, i: int) -> bool:
+    x0, y0, x1, y1 = pieces[i].bbox()
+    reach = MARGIN_SIDES * pieces[i].height
+    return any(min(x1, b[2]) > max(x0, b[0]) and b[1] < y1 + reach and b[3] > y0 - reach
+               for j, other in enumerate(pieces) if j != i for b in (other.bbox(),))
+
+
+class Level:
+    """The page with its rows made level: a camera held at an angle tilts them by an amount that changes over the page.
+    ``boxes`` are the pieces' boxes there."""
+
+    def __init__(self, pieces):
+        import numpy as np
+
+        slope = np.tan([p.angle for p in pieces])
+        centres = np.array([p.centre for p in pieces], float)
+        long = np.array([p.width > 3 * p.height and abs(math.tan(p.angle)) < 0.6 for p in pieces])
+        if long.sum() < 6:
+            a, b, c = (float(np.median(slope[long])) if long.any() else 0.0), 0.0, 0.0
+        else:
+            origin, spread = centres.mean(0), max(1.0, np.abs(centres - centres.mean(0)).max())
+            design = np.c_[np.ones(len(pieces)), (centres - origin) / spread]
+            length = np.array([p.width for p in pieces]) * long
+            weight = length
+            for _ in range(8):  # the middle plane, not the mean: a title set at a slant does not tilt the page
+                root = np.sqrt(weight)
+                plane = np.linalg.lstsq(design * root[:, None], slope * root, rcond=None)[0]
+                weight = length / np.maximum(np.abs(design @ plane - slope), 0.003)
+            b, c = (plane[1:] / spread).tolist()
+            a = float(plane[0]) - b * origin[0] - c * origin[1]
+        self._plane = a, b, c
+        self.boxes = []
+        for piece in pieces:
+            xs = [x for x, _ in piece.corners()]
+            bend = [piece.offset(place * piece.width / 2) for place in (-0.8, -0.4, 0.0, 0.4, 0.8)]
+            y = self._to(piece.centre[0], piece.centre[1] + sum(bend) / len(bend))
+            self.boxes.append([min(xs), y - piece.height / 2, max(xs), y + piece.height / 2])
+
+    def _to(self, x, y):
+        a, b, c = self._plane
+        return y - (a * x + b * x * x / 2 + c * x * y)
+
+
+def _rows(boxes):
+    """Boxes ``(x0, y0, x1, y1, item)`` in rows, top to bottom, each right to left."""
+    rows = []
+    for box in sorted(boxes, key=lambda b: b[1] + b[3]):
+        middle, height = (box[1] + box[3]) / 2, box[3] - box[1]
+        if rows and abs(middle - rows[-1][0]) <= 0.5 * min(height, rows[-1][1]):
+            rows[-1][2].append(box)
+        else:
+            rows.append((middle, height, [box]))
+    return [sorted(row, key=lambda b: -b[2]) for _, _, row in rows]
+
+
+def read(engine, image, pieces, dpi: int):
+    """The pieces' texts as Tesseract lines in the page's own pixels, read in batches, and the index of each one's piece.
+    A piece with no text is left out. ``engine`` has Tesseract's ``recognize_batch``; another reader can stand in for it."""
+    from heocr.ocr.tesseract import OcrLine, OcrWord
+
+    gray = image.convert("L")
+    paper = int(median(gray.resize((32, 32)).tobytes()))
+    cuts = [cut(gray, piece, _near(pieces, i), paper) for i, piece in enumerate(pieces)]
+    lines = []
+    for start in range(0, len(cuts), BATCH):
+        for i, result in enumerate(engine.recognize_batch([c for c, _ in cuts[start:start + BATCH]], dpi, psm=7), start):
+            words = [word for line in result.lines for word in line.words]
+            if not words:
+                continue
+            back = cuts[i][1]
+            on_page = []
+            for word in words:
+                x0, y0, x1, y1 = word.bbox
+                xs, ys = zip(*(back(x, y) for x in (x0, x1) for y in (y0, y1)))
+                on_page.append(OcrWord(word.text, [min(xs), min(ys), max(xs), max(ys)], word.confidence))
+            lines.append((OcrLine(" ".join(w.text for w in words), pieces[i].bbox(), [w.confidence for w in words],
+                                  (str(i), "0"), on_page,
+                                  word_order_restored=any(line.word_order_restored for line in result.lines)), i))
+    return lines
+
+
+def in_order(boxes, rtl: bool = True) -> list[list[list]]:
+    """Levelled boxes ``[x0, y0, x1, y1, item]`` as blocks in reading order, each a list of rows of items. Columns of running
+    text are read one after the other, the first one first; anything else row by row."""
+    if not boxes:
+        return []
+    if not rtl:
+        boxes = [[-b[2], b[1], -b[0], b[3], b[4]] for b in boxes]
+    return [[[b[4] for b in row] for row in block] for block in _blocks(boxes, median(b[3] - b[1] for b in boxes), 0)]
+
+
+def _running(side, height) -> bool:
+    """Whether a side of the page is a column of running text: rows of one piece each, long ones, that fill the column. Rows of
+    several pieces, or of short ones, are a table's, however well they keep to a column."""
+    rows = _rows(side)
+    widths = [max(b[2] for b in row) - min(b[0] for b in row) for row in rows]
+    return (len(rows) >= COLUMN_ROWS and median(widths) >= COLUMN_WIDTH * height
+            and sum(len(row) == 1 for row in rows) >= COLUMN_SINGLE * len(rows)
+            and median(widths) >= COLUMN_FILL * sorted(widths)[-1 - len(widths) // 10])  # not a stray piece's reach
+
+
+def _blocks(boxes, height, depth):
+    if not boxes:
+        return []
+    best = None
+
+    def middle(b):
+        return (b[1] + b[3]) / 2
+
+    if len(boxes) >= 2 * COLUMN_ROWS and depth < 12:
+        half = height / 2
+        for x in sorted({b[2] + half for b in boxes} | {b[0] - half for b in boxes}):
+            crossing = sorted(middle(b) for b in boxes if b[0] < x + half - 1e-6 and b[2] > x - half + 1e-6)
+            cuts = [-math.inf, *crossing, math.inf]
+            for low, high in zip(cuts, cuts[1:]):
+                between = [b for b in boxes if low < middle(b) < high]
+                right, left = [b for b in between if b[0] >= x], [b for b in between if b[2] <= x]
+                size = min(len(right), len(left)), len(between)
+                if size[0] >= COLUMN_ROWS and (best is None or size > best[0]) and _running(right, height) and _running(left, height):
+                    best = size, low, high, right, left
+    if best is None:
+        return [_rows(boxes)]
+    _, low, high, right, left = best
+    parts = [b for b in boxes if middle(b) <= low], right, left, [b for b in boxes if middle(b) >= high]
+    return [block for part in parts for block in _blocks(part, height, depth + 1)]
