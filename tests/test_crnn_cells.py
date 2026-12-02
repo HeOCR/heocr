@@ -1,0 +1,162 @@
+"""CRNN reading of table cells and recovered form-entry lines, and the model-declared input height.
+
+Everything here is opt-in: without ``crnn_model`` the table reading is the Tesseract one it always was.
+The reader is a mock whose answer is known, and the runtime is faked where only the model's declared shapes matter.
+"""
+
+import hashlib
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from PIL import Image
+
+import heocr
+from heocr.ocr import crnn
+from heocr.ocr.tesseract import OcrLine
+from tests.test_ocr_tables import FAKE, LEVELS, TEXTS, scan, scanned_pdf
+
+
+class FakeSession:
+    """Stands in for an ONNX runtime session: only the declared shapes and metadata matter."""
+
+    def __init__(self, height, *, metadata=None, width_dim="width"):
+        alphabet = json.dumps(["א", "ב"])
+        self._meta = {"heocr.crnn.schema": crnn.SCHEMA, "heocr.crnn.alphabet": alphabet, **(metadata or {})}
+        self._height = height
+        self._width_dim = width_dim
+        self.fed = []
+
+    def get_modelmeta(self):
+        return SimpleNamespace(custom_metadata_map=self._meta)
+
+    def get_inputs(self):
+        return [SimpleNamespace(name="image", type="tensor(float)", shape=[1, 1, self._height, self._width_dim])]
+
+    def get_outputs(self):
+        return [SimpleNamespace(name="logits", type="tensor(float)", shape=[1, "frames", 3])]
+
+    def run(self, outputs, feed):
+        import numpy as np
+
+        tensor = feed["image"]
+        self.fed.append(tensor.shape)
+        return [np.zeros((1, tensor.shape[3] // 4, 3), dtype=np.float32)]
+
+
+def reader_with(session, directory):
+    model = Path(directory) / "reader.onnx"
+    model.write_bytes(b"model bytes")
+    digest = hashlib.sha256(b"model bytes").hexdigest()
+    import onnxruntime
+
+    with mock.patch.object(onnxruntime, "InferenceSession", return_value=session):
+        return crnn.CrnnReader(model, digest)
+
+
+class HeightTest(unittest.TestCase):
+    def test_the_models_input_shape_sets_the_height(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            for height in (32, 48):
+                session = FakeSession(height)
+                reader = reader_with(session, directory)
+                self.assertEqual(reader.height, height)
+                reader.recognize(Image.new("L", (120, 40), 255))
+                self.assertEqual(session.fed[-1][:3], (1, 1, height))
+                self.assertEqual(session.fed[-1][3] % 4, 0)
+
+    def test_other_heights_and_a_fixed_width_are_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            for session in (FakeSession(40), FakeSession(64), FakeSession(48, width_dim=256)):
+                with self.assertRaisesRegex(ValueError, "incompatible image or logits dimensions"):
+                    reader_with(session, directory)
+
+    def test_declared_height_metadata_must_agree(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(reader_with(FakeSession(48, metadata={"heocr.crnn.height": "48"}), directory).height, 48)
+            with self.assertRaisesRegex(ValueError, "metadata height differs"):
+                reader_with(FakeSession(48, metadata={"heocr.crnn.height": "32"}), directory)
+
+    def test_input_width_scales_to_the_target_height(self) -> None:
+        self.assertEqual(crnn.input_width(300, 40), crnn.input_width(300, 40, 32))
+        self.assertEqual(crnn.input_width(300, 40, 48), 360)
+        self.assertEqual(crnn.input_width(1, 400, 48), 4)
+        self.assertEqual(crnn.input_width(5000, 10, 48), 2048)
+
+
+class MarginTest(unittest.TestCase):
+    def test_the_box_grows_by_a_share_of_its_height_and_stays_in_the_image(self) -> None:
+        image = Image.new("L", (100, 75))
+        self.assertEqual(crnn.line_box(image, [10, 20, 60, 30], 1.0), (10, 20, 60, 30))
+        self.assertEqual(crnn.line_box(image, [10, 20, 60, 30], 1.0, 0.2), (8, 18, 62, 32))
+        self.assertEqual(crnn.line_box(image, [1, 1, 99, 11], 2.0, 0.5), (0, 0, 100, 32))
+
+
+class RereadLinesTest(unittest.TestCase):
+    def doc(self, text="קרא"):
+        reader = mock.Mock()
+        reader.recognize.return_value = text
+        return SimpleNamespace(_crnn=reader, _time_limit=None, _deadline=None)
+
+    def test_each_line_is_cropped_with_a_margin_clamped_and_read(self) -> None:
+        image = Image.new("L", (100, 60), 255)
+        lines = [OcrLine("a", [-5.0, 2.2, 50.0, 20.1]), OcrLine("b", [10.0, 30.0, 140.0, 58.0])]
+        doc = self.doc()
+        with mock.patch("heocr.contract.time_up", return_value=False):
+            self.assertEqual(crnn.reread_lines(doc, image, lines), ["קרא", "קרא"])
+        sizes = [call.args[0].size for call in doc._crnn.recognize.call_args_list]
+        self.assertEqual(sizes, [(53, 23), (95, 35)])
+
+    def test_an_unreadable_box_or_expired_time_leaves_the_group_to_tesseract(self) -> None:
+        image = Image.new("L", (100, 60), 255)
+        doc = self.doc()
+        with mock.patch("heocr.contract.time_up", return_value=False):
+            self.assertIsNone(crnn.reread_lines(doc, image, [OcrLine("a", [10.0, 10.0, 10.0, 20.0])]))
+            self.assertIsNone(crnn.reread_lines(doc, image, [OcrLine("a", [200.0, 10.0, 300.0, 20.0])]))
+        with mock.patch("heocr.contract.time_up", return_value=True):
+            self.assertIsNone(crnn.reread_lines(doc, image, [OcrLine("a", [1.0, 1.0, 50.0, 20.0])]))
+
+
+class CellReadingTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        tessdata = Path(self.tmp.name) / "tessdata"
+        tessdata.mkdir()
+        (tessdata / "heb.traineddata").write_bytes(b"fake heb model")
+        cells = Path(self.tmp.name) / "cells.json"
+        cells.write_text(json.dumps({str(k): v for k, v in TEXTS.items()}), encoding="utf-8")
+        patcher = mock.patch.dict(os.environ, {"FAKE_TESSDATA": str(tessdata), "FAKE_CELLS": str(cells)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("TESSDATA_PREFIX", None)
+
+    def test_default_table_reading_is_unchanged_and_cells_carry_no_crnn_flag(self) -> None:
+        doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual([[c.text for c in row] for row in table.cells],
+                         [["שם", "תפקיד", "סכום"], ["ספק א", "מנהל", "100"], ["ספק ב", "עובד", "200"]])
+        self.assertTrue(all("crnn_cell_read" not in c.flags for row in table.cells for c in row))
+
+    def test_with_a_crnn_model_the_cells_are_read_by_it(self) -> None:
+        with mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:
+            reader = constructor.return_value
+            reader.recognize.return_value = "קרנן"
+            reader.version = "onnxruntime test"
+            reader.sha256 = "0" * 64
+            doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, crnn_model="local.onnx", crnn_sha256="0" * 64)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        cells = [c for row in table.cells for c in row]
+        self.assertEqual(len(cells), 9)
+        self.assertTrue(all(c.text == "קרנן" and "crnn_cell_read" in c.flags for c in cells))
+        self.assertGreaterEqual(reader.recognize.call_count, 9)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+        self.assertNotIn("local.onnx", doc.to_json())
+
+
+if __name__ == "__main__":
+    unittest.main()

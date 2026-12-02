@@ -811,13 +811,16 @@ heocr scan.pdf -f json --ocr-model heb --crnn-model reader.onnx --crnn-sha256 "$
 
 In Python, use `heocr.extract(path, crnn_model=model, crnn_sha256=digest)`. Tesseract provides
 page segmentation, line boxes and reading order. The CRNN reads those printed Hebrew prose lines
-from the working raster. Tesseract reads table cells, separately recovered form entries and
-embedded image regions. Text-layer pages follow the usual routing rules. CRNN blocks record the
+from the working raster. It also reads the lines Tesseract found inside table cells (the cell keeps
+its grid, its flag `crnn_cell_read` and its first reading's model `crnn`) and the separately recovered
+colored form entries (flag `crnn_form_entry_read`). Tesseract still reads embedded image regions. Text-layer pages follow the usual routing rules. CRNN blocks record the
 engine, the model checksum and unverified status. Missing readings from the model are flagged.
+A cell or entry whose line box is empty, or read after the time limit, keeps Tesseract's text. Each crop is cut with a margin of 15% of the line's height on every side.
 
-Models use an ONNX float32 input of shape `[1, 1, 32, width]` and logits of shape
+Models use an ONNX float32 input of shape `[1, 1, H, width]`, with H of 32 or 48 taken from the
+model's own input shape (the optional metadata `heocr.crnn.height` must agree with it), and logits of shape
 `[1, width/4, classes]`, with dynamic width and time. Each grayscale crop is resized
-proportionally to 32 pixels high, with width rounded up to a multiple of four and capped at
+proportionally to H pixels high, with width rounded up to a multiple of four and capped at
 2,048. Input pixels use `1 - pixel/255`. Set ONNX metadata `heocr.crnn.schema=heocr.crnn.line.v1`
 and `heocr.crnn.alphabet` to a JSON array of unique single-character strings in visual-order
 CTC class order after the blank class at index zero. HeOCR decodes to a logical Hebrew line.
