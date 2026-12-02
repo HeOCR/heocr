@@ -16,6 +16,7 @@ from heocr.contract import Block
 from heocr.ocr.regions import border_level, photo_skew_angle
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord, Tesseract
 from heocr.pdf import reader
+from tests.test_plain_reread import without_plain_reread
 
 
 def sheet(paper, ink):
@@ -115,6 +116,7 @@ class TurnedRecordTests(unittest.TestCase):
         self.assertAlmostEqual(turned.width / scale, full.width / 2.0, delta=1)
 
 
+@without_plain_reread
 class EmptyPageTests(unittest.TestCase):
     def engine(self, *readings):
         engine = mock.Mock(lang="heb", psm=3, version="tesseract invented", route=None)
@@ -231,6 +233,21 @@ class EmptyPageTests(unittest.TestCase):
                 heocr.extract(body, ocr=False, **{name: True})
             with self.assertRaisesRegex(ValueError, "fixes"):
                 heocr.extract(body, profile="fast-mix-v3", ocr_capture_type="phone", **{name: True})
+
+
+class EmptyPageRereadTests(unittest.TestCase):
+    """An empty page is mostly unread: by default it is read once more, plainly (tests/test_plain_reread.py)."""
+
+    def test_an_empty_page_is_read_once_more_and_stays_flagged(self):
+        engine = mock.Mock(lang="heb", psm=3, version="tesseract invented", route=None)
+        engine.recognize.side_effect = [OcrResult([]), OcrResult([])]
+        with mock.patch("heocr.pdf.reader.engine_for", return_value=engine), \
+             mock.patch("heocr.pdf.reader.number_engine_for", return_value=None):
+            doc = heocr.extract(png(photo()), check_numbers=False)
+        self.assertEqual([call.kwargs["dpi"] for call in engine.recognize.call_args_list][1:], [reader.PLAIN_REREAD_DPI])
+        self.assertEqual(doc.pages[0].signals["ocr_plain_reread"], "rejected")
+        self.assertIn("ocr_found_no_text", [u.reason for u in doc.unread])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
 
 
 class TesseractCallTests(unittest.TestCase):

@@ -14,6 +14,7 @@ import heocr
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord, Tesseract
 from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from tests.test_ocr import FAKE
+from tests.test_plain_reread import without_plain_reread
 
 
 RECOVERED = ("השביל נפתח מחדש", "אפשר להמתין בחצר", "הכניסה ליד המגדל")
@@ -99,6 +100,7 @@ class PhotoDpiRetryTest(unittest.TestCase):
         engine.recognize.side_effect = OcrUnavailable("test failure")
         self.assertIs(retry_photo_dpi(engine, image, native), native)
 
+    @without_plain_reread
     def test_jpeg_entry_point_retries_the_same_pixels_and_preserves_page_size(self):
         from PIL import ExifTags
         from PIL.TiffImagePlugin import IFDRational

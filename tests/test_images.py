@@ -11,6 +11,7 @@ from unittest import mock
 
 import heocr
 from tests.test_ocr_tables import LEVELS, TEXTS, scan
+from tests.test_plain_reread import without_plain_reread
 
 FAKE = [sys.executable, str(Path(__file__).parent / "synth" / "fake_tesseract.py")]
 
@@ -273,6 +274,7 @@ class ImageInputTest(unittest.TestCase):
         self.assertEqual([u.reason for u in doc.unread], ["ocr_route_unavailable"])
         self.assertEqual(doc.pages[0].route, "none")
 
+    @without_plain_reread
     def test_colored_entry_requires_new_geometry_and_a_confirming_crop(self) -> None:
         from PIL import Image, ImageDraw
 
@@ -330,6 +332,7 @@ class PageLimitTest(unittest.TestCase):
         self.assertEqual(doc.options["max_pages"], limit)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    @without_plain_reread
     def test_tiff_frames_beyond_the_limit(self) -> None:
         frames = [page_image(size=(300, 400)) for _ in range(6)]
         body = encoded(frames[0], "TIFF", save_all=True, append_images=frames[1:], dpi=(150, 150))

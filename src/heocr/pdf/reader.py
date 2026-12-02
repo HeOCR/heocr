@@ -2531,9 +2531,112 @@ def _rest_has_ink(image, scale: float) -> bool:
     return densest * tile * tile / 255 >= MIN_INK_PIXELS
 
 
+# A page heocr itself finds mostly unread is read once more, plainly: the whole page, no ruled tables or layout steps, declared
+# to Tesseract at one resolution whatever the file says. A phone camera writes 72 dpi into every file, and at that size
+# Tesseract can miss most of a page; a table claimed over the whole page can read empty.
+PLAIN_REREAD_INK = 0.80  # of the ink outside every OCR line
+PLAIN_REREAD_DPI = 200
+PLAIN_REREAD_SURE = 70.0  # a word at least this confident counts
+PLAIN_REREAD_TIMES = 1.10  # its letters and digits must come to this many times all that the page had ...
+PLAIN_REREAD_MIN = 40  # ... and to at least this many
+PLAIN_REREAD_PIECE = 4  # words: a line this short may be a table cell
+PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by side, and the reading is a scrambled table
+PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
+                         "photo_dpi_retry", "number_batch", "retry_empty", "try_turns"}
+_PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
+
+
+def _letters_digits(text: str) -> int:
+    return sum(ch.isalnum() for ch in text)
+
+
+def _ordinary_reading(doc: Document) -> bool:
+    """Whether the page was read in the ordinary way. A reader or a layout the caller chose is not replaced."""
+    return (set(doc._ocr_settings or ()) <= PLAIN_REREAD_SETTINGS
+            and not any((doc._crnn, doc._hybrid, doc._handwriting, doc._table_proposer)))
+
+
+def _mostly_unread(record: Page, unread) -> bool:
+    reasons = {entry.reason for entry in unread}
+    return ("ocr_found_no_text" in reasons or "table_row_ink_unread" in reasons
+            or "ocr_short_for_ink" in reasons and round(record.coverage.get("ink_outside_ocr_share", 0), 2) >= PLAIN_REREAD_INK)
+
+
 def _ocr_page(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-              rendered=None, *, camera_jpeg: bool = False, form_image=None, hybrid_image=None,
-              text_deskew_min: float = DESKEW_TEXT_MIN_DEG) -> None:
+              rendered=None, **options) -> None:
+    """Read a page by OCR (``_ocr_page_once``); when it comes out mostly unread, try one plain reading."""
+    first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
+    _ocr_page_once(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+    if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _ordinary_reading(doc)
+            or not _mostly_unread(doc.pages[-1], doc.unread[first_unread:]) or time_up(doc)):
+        return
+    _plain_reread(doc, index, rendered if rendered is not None else _render(page), list(flags), first_block, first_unread)
+
+
+def _scrambled(lines) -> bool:
+    """Whether many short pieces stand beside other pieces: the cells of a table that were not put in rows, read column by
+    column. Their words are all there, in an order nobody can use."""
+    def beside(line, other):
+        height = min(line.bbox[3] - line.bbox[1], other.bbox[3] - other.bbox[1])
+        return (other is not line and min(line.bbox[3], other.bbox[3]) - max(line.bbox[1], other.bbox[1]) >= 0.5 * height
+                and (other.bbox[2] <= line.bbox[0] or other.bbox[0] >= line.bbox[2]))
+
+    pieces = sum(0 < len(line.words) <= PLAIN_REREAD_PIECE and any(beside(line, other) for other in lines) for line in lines)
+    return pieces > PLAIN_REREAD_PIECES * len(lines)
+
+
+def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_block: int, first_unread: int) -> None:
+    """Replace the page's reading by a plain one, if that one is clearly better. What stays unread is still reported."""
+    engine = engine_for(doc)
+    if engine is None or engine.psm != 3:
+        return
+    image, scale = rendered
+    record = doc.pages[-1]
+    had = sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
+              for block in doc.blocks[first_block:])
+    record.signals["ocr_plain_reread"] = "rejected"
+    try:
+        result = engine.recognize(image, dpi=PLAIN_REREAD_DPI)
+    except OcrUnavailable:
+        return
+    sure = sum(_letters_digits(word.text) for line in result.lines for word in line.words if word.confidence >= PLAIN_REREAD_SURE)
+    if sure < max(PLAIN_REREAD_MIN, PLAIN_REREAD_TIMES * had):
+        return
+    # Tesseract reads an unruled table, or one whose rules it cannot see, column by column: its cells go back in rows.
+    tables = table_rows(result.lines, scale, doc._rtl) if OCR_TABLE_ROWS else []
+    in_tables = {id(line) for table in tables for line in table.lines}
+    running = [line for line in result.lines if id(line) not in in_tables]
+    if _scrambled(running):
+        return
+    short, outside = short_for_ink(image.convert("L"), result)
+    del doc.blocks[first_block:]
+    del doc.unread[first_unread:]
+    read = _ocr_blocks(doc, index, engine, OcrResult(running), scale, flags=["ocr_plain_reread"])
+    if tables:
+        blocks, in_rows = _ocr_row_tables(doc, index, engine, tables, scale)
+        for block in blocks:
+            block.flags.append("ocr_plain_reread")
+        _place_tables(doc, first_block, blocks)
+        read += in_rows
+    record.signals = {key: value for key, value in record.signals.items() if key not in ("deskew_degrees", "ocr_word_order_lines")}
+    record.signals["ocr_plain_reread"] = "kept"
+    restored = sum(line.word_order_restored for line in result.lines)
+    if restored:
+        record.signals["ocr_word_order_lines"] = restored
+    record.flags = flags + [flag for flag in record.flags if flag in _PLAIN_KEPT_FLAGS and flag not in flags] + ["ocr_plain_reread"]
+    if tables:
+        record.flags.append("unruled_tables")
+    if short:
+        record.flags.append("ocr_short_for_ink")
+        doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index,
+                                 detail=f"{outside:.0%} of the ink lies outside every OCR line"))
+    record.coverage = {"chars_total": record.coverage.get("chars_total", 0), "chars_read": 0, "chars_ocr": read,
+                     "ink_outside_ocr_share": outside, "status": "partial" if short else "ocr"}
+
+
+def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
+                   rendered=None, *, camera_jpeg: bool = False, form_image=None, hybrid_image=None,
+                   text_deskew_min: float = DESKEW_TEXT_MIN_DEG) -> None:
     """Read a page by OCR. ``rendered`` is (image, pixels per point) when the page is already an
     image (an image file, D4b); otherwise the PDF page is rendered."""
     hybrid = doc._hybrid
