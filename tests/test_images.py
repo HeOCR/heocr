@@ -31,6 +31,25 @@ def encoded(image, fmt: str, **kwargs) -> bytes:
     return out.getvalue()
 
 
+
+def text_lines_page(size, height, count=14):
+    """An invented page of `count` text-like lines (outlined glyph boxes) `height` px tall."""
+    from PIL import Image, ImageDraw
+
+    image = Image.new("L", size, 235)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, 3, 3), fill=128)  # a third gray: a bilevel image is not measured
+    width, page_height = size
+    y = int(page_height * 0.1)
+    for _ in range(count):
+        x = int(width * 0.1)
+        while x < width * 0.9:
+            glyph = max(2, int(height * 0.6))
+            draw.rectangle((x, y, x + glyph, y + height), outline=20, width=max(1, height // 6))
+            x += glyph + max(2, height // 3)
+        y += 2 * height
+    return image
+
 class ImageInputTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -83,52 +102,48 @@ class ImageInputTest(unittest.TestCase):
                     self.assertEqual(checked[0].lines[0].bbox, checked[0].bbox)
                 self.assertEqual(heocr.validate(doc.to_dict()), [])
 
-    def test_small_low_dpi_scans_keep_their_point_geometry(self) -> None:
-        from PIL import ImageDraw
-
+    def test_an_enlarged_scan_keeps_its_point_geometry(self) -> None:
         from heocr.ocr.tesseract import OcrLine, OcrResult, Tesseract
 
-        image = page_image(size=(600, 800), ink=False)
-        draw = ImageDraw.Draw(image)
-        draw.rectangle((80, 120, 530, 134), fill=50)
-        draw.rectangle((90, 122, 520, 132), fill=12)
+        image = text_lines_page((1200, 1600), 10)  # 12-px text bands: read 2.5 times enlarged
         calls = []
 
         def recognize(_engine, raster, dpi, psm=None):
             calls.append((raster.size, dpi))
             factor = raster.width / image.width
-            return OcrResult([OcrLine("העץ הצעיר", [v * factor for v in (80, 120, 530, 134)], [95])])
+            return OcrResult([OcrLine("העץ הצעיר", [v * factor for v in (120, 160, 1080, 172)], [95])])
 
         for kind in ("PNG", "TIFF"):
             with self.subTest(kind=kind), mock.patch.object(Tesseract, "recognize", recognize):
-                body = encoded(image, kind, dpi=(80, 80))
                 calls.clear()
-                doc = heocr.extract(body, tesseract=FAKE, ocr_model="heb", check_numbers=False)
-                self.assertEqual(calls, [((1200, 1600), 160)])
+                doc = heocr.extract(encoded(image, kind, dpi=(200, 200)), tesseract=FAKE, ocr_model="heb", check_numbers=False)
+                self.assertEqual(calls[0], ((3000, 4000), 500))
                 (page,) = doc.pages
-                self.assertEqual((page.width, page.height), (540, 720))
+                self.assertEqual((page.width, page.height), (432, 576))  # points come from the declared 200 dpi
                 self.assertIn("image_ocr_upsampled", page.flags)
-                self.assertEqual(page.signals["pixels"], [600, 800])
-                self.assertEqual(page.signals["ocr_pixels"], [1200, 1600])
-                self.assertEqual((page.signals["dpi"], page.signals["render_dpi"]), (80, 160))
-                self.assertEqual([round(v, 1) for v in doc.blocks[0].lines[0].bbox], [72, 108, 477, 120.6])
+                self.assertEqual(page.signals["ocr_pixels"], [3000, 4000])
+                self.assertEqual(page.signals["ocr_upscale"], 2.5)
+                self.assertEqual([round(v, 1) for v in doc.blocks[0].lines[0].bbox], [43.2, 57.6, 388.8, 61.9])
                 self.assertEqual(heocr.validate(doc.to_dict()), [])
 
-    def test_a_scan_below_300_dpi_is_read_normalised_to_it_at_most_twice_enlarged(self) -> None:
-        from PIL import ImageDraw
+    def test_small_text_is_read_enlarged_to_the_target_line_height(self) -> None:
+        from heocr.images import MAX_UPSCALE, TEXT_BAND_TARGET_PX
 
-        scan = page_image(size=(1200, 1600), ink=False)  # at least 360 pt a side at 200 dpi
-        pen = ImageDraw.Draw(scan)
-        pen.rectangle((160, 240, 1060, 270), fill=40)
-        pen.rectangle((180, 246, 1040, 262), fill=80)
-        for dpi, pixels, upscale in ((200, [1800, 2400], 1.5), (144, [2400, 3200], 2.0), (100, [2400, 3200], 2.0)):
-            with self.subTest(dpi=dpi):
-                doc = heocr.extract(encoded(scan, "PNG", dpi=(dpi, dpi)), tesseract=FAKE, ocr_model="heb", check_numbers=False)
+        for drawn, declared in ((10, (300, 300)), (15, (300, 300)), (15, None), (40, (300, 300))):
+            with self.subTest(height=drawn, dpi=declared):
+                image = text_lines_page((1600, 2000), drawn)
+                body = encoded(image, "PNG", dpi=declared) if declared else encoded(image, "PNG")
+                doc = heocr.extract(body, tesseract=FAKE, ocr_model="heb", check_numbers=False)
                 page, = doc.pages
+                band = page.signals["text_band_px"]
+                self.assertAlmostEqual(band, drawn + 2, delta=1.5)  # the outline adds a pixel above and below
+                if band >= TEXT_BAND_TARGET_PX:
+                    self.assertNotIn("image_ocr_upsampled", page.flags)
+                    continue
+                up = min(TEXT_BAND_TARGET_PX / band, MAX_UPSCALE)
                 self.assertIn("image_ocr_upsampled", page.flags)
-                self.assertEqual(page.signals["ocr_pixels"], pixels)
-                self.assertEqual(page.signals["ocr_upscale"], upscale)
-                self.assertEqual(round(page.signals["render_dpi"]), round(dpi * upscale))
+                self.assertEqual(page.signals["ocr_upscale"], round(up, 4))
+                self.assertEqual(page.signals["ocr_pixels"], [round(1600 * up), round(2000 * up)])
                 self.assertEqual(heocr.validate(doc.to_dict()), [])
 
     def test_an_image_file_turns_running_text_from_the_smaller_skew(self) -> None:
