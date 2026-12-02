@@ -25,11 +25,12 @@ from tests.test_ocr_tables import FAKE, LEVELS, TEXTS, scan, scanned_pdf
 class FakeSession:
     """Stands in for an ONNX runtime session: only the declared shapes and metadata matter."""
 
-    def __init__(self, height, *, metadata=None, width_dim="width", logit=None):
+    def __init__(self, height, *, metadata=None, width_dim="width", logit=None, batch_dim=1):
         alphabet = json.dumps(["א", "ב"])
         self._meta = {"heocr.crnn.schema": crnn.SCHEMA, "heocr.crnn.alphabet": alphabet, **(metadata or {})}
         self._height = height
         self._width_dim = width_dim
+        self._batch = batch_dim
         self._logit = logit   # None: all zeros; else the logit of class 1 on every frame (classes 0 and 2 at zero)
         self.fed = []
 
@@ -37,20 +38,26 @@ class FakeSession:
         return SimpleNamespace(custom_metadata_map=self._meta)
 
     def get_inputs(self):
-        return [SimpleNamespace(name="image", type="tensor(float)", shape=[1, 1, self._height, self._width_dim])]
+        return [SimpleNamespace(name="image", type="tensor(float)", shape=[self._batch, 1, self._height, self._width_dim])]
 
     def get_outputs(self):
-        return [SimpleNamespace(name="logits", type="tensor(float)", shape=[1, "frames", 3])]
+        return [SimpleNamespace(name="logits", type="tensor(float)", shape=[self._batch, "frames", 3])]
 
     def run(self, outputs, feed):
         import numpy as np
 
         tensor = feed["image"]
         self.fed.append(tensor.shape)
-        frames = np.zeros((1, tensor.shape[3] // 4, 3), dtype=np.float32)
+        frames = np.zeros((tensor.shape[0], tensor.shape[3] // 4, 3), dtype=np.float32)
         if self._logit is not None:
             frames[:, :, 1] = self._logit
         return [frames]
+
+
+def many_from_one(reader):
+    """A mock reader whose ``recognize_many`` answers with ``recognize`` for each crop, in order."""
+    reader.recognize_many.side_effect = lambda crops: [reader.recognize(crop) for crop in crops]
+    return reader
 
 
 def reader_with(session, directory):
@@ -64,6 +71,41 @@ def reader_with(session, directory):
 
 
 RUNTIME = all(importlib.util.find_spec(name) for name in ("numpy", "onnxruntime", "bidi"))
+
+
+@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime, python-bidi)")
+class BatchTest(unittest.TestCase):
+    """A model with a dynamic batch axis reads lines of nearly the same width in one run; any other model reads one line per run."""
+
+    def crops(self, widths):
+        return [Image.new("L", (width, 40), 255) for width in widths]
+
+    def test_a_fixed_batch_model_reads_one_line_per_run(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            session = FakeSession(48, logit=9.0)
+            reader = reader_with(session, directory)
+            self.assertFalse(reader.batchable)
+            readings = reader.recognize_many(self.crops([200, 200, 210]))
+        self.assertEqual(len(readings), 3)
+        self.assertEqual([shape[0] for shape in session.fed], [1, 1, 1])
+
+    def test_a_dynamic_batch_model_reads_similar_widths_together_and_keeps_the_order(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            session = FakeSession(48, batch_dim="batch", logit=9.0)
+            reader = reader_with(session, directory)
+            self.assertTrue(reader.batchable)
+            widths = [210, 800, 200, 205, 820]               # two clusters, given out of order
+            readings = reader.recognize_many(self.crops(widths))
+            self.assertEqual(sorted(shape[0] for shape in session.fed), [2, 3])
+            self.assertEqual(readings, [reader.recognize(crop) for crop in self.crops(widths)])   # same answer as one by one
+
+    def test_a_batch_is_capped_and_a_doubtful_line_is_gated_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            session = FakeSession(48, batch_dim="batch", logit=0.0, metadata={"heocr.crnn.min_confidence": "0.9"})
+            reader = reader_with(session, directory)
+            readings = reader.recognize_many(self.crops([200] * (crnn.BATCH_LINES + 1)))
+        self.assertEqual(sorted(shape[0] for shape in session.fed), [1, crnn.BATCH_LINES])
+        self.assertEqual(readings, [""] * (crnn.BATCH_LINES + 1))   # no frame emits a character: empty, not doubtful
 
 
 @unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime, python-bidi)")
@@ -136,6 +178,7 @@ class MarginTest(unittest.TestCase):
 class RereadLinesTest(unittest.TestCase):
     def doc(self, text="קרא"):
         reader = mock.Mock()
+        many_from_one(reader)
         reader.recognize.return_value = text
         return SimpleNamespace(_crnn=reader, _time_limit=None, _deadline=None)
 
@@ -212,6 +255,7 @@ class FormEntryTest(unittest.TestCase):
 
         crops = []
         reader = mock.Mock()
+        many_from_one(reader)
         reader.recognize.side_effect = lambda crop: (crops.append(crop.copy()), "קרנן")[1]
         marks: list = []
         entries = recover_colored_form_entries(Engine(), rgb, rgb.convert("L"), OcrResult([]), [], 150, lambda: False,
@@ -224,6 +268,7 @@ class FormEntryTest(unittest.TestCase):
         self.assertLess(histogram[0], 121 * 17 + 40)     # about the blue rectangle, not the 80x24 label too
         # a reader that is not confident reads nothing: the entries stay Tesseract's
         doubtful = mock.Mock()
+        many_from_one(doubtful)
         doubtful.recognize.return_value = None
         marks = []
         kept = recover_colored_form_entries(Engine(), rgb, rgb.convert("L"), OcrResult([]), [], 150, lambda: False,
@@ -248,6 +293,7 @@ class PageGateTest(unittest.TestCase):
             baseline = heocr.extract(pdf, **options)
             with mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:
                 reader = constructor.return_value
+                many_from_one(reader)
                 reader.recognize.return_value = None
                 reader.version, reader.sha256 = "onnxruntime test", "0" * 64
                 gated = heocr.extract(pdf, **options, crnn_model="local.onnx", crnn_sha256="0" * 64)
@@ -283,6 +329,7 @@ class CellReadingTest(unittest.TestCase):
     def test_with_a_crnn_model_the_cells_are_read_by_it(self) -> None:
         with mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:
             reader = constructor.return_value
+            many_from_one(reader)
             reader.recognize.return_value = "קרנן"
             reader.version = "onnxruntime test"
             reader.sha256 = "0" * 64
