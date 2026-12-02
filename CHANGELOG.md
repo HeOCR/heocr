@@ -10,6 +10,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **Scans whose tables the ordinary reading knows it misread are read again, piece by piece.** When heocr's own reading of a scanned page reports table cells that came out as letters and marks no cell holds, or a column of numbers with a cell that has no digit, the page is read with the photo reader (the detector's pieces, each cut out and read by the page's Tesseract model) as well. That reading replaces the ordinary one unless the ordinary one has clearly more sure letters. A page that reads well is not touched and its output stays the same. The page has the flags `ocr_photo_pieces` and `ocr_pieces_for_misread_tables`.
 - **A photo placed on a PDF page is read like the same photo as an image file.** A page that is one picture and nothing else, with no usable text layer, and whose picture is a photo by its light (what a phone scanning app writes), is read at the picture's own resolution, piece by piece, with its boxes in the page's coordinates. A page's `/Rotate` entry and its crop box are applied. The page has the flag `ocr_photo_pieces` and the signal `photo_in_pdf_dpi`. `--no-ocr-photo-pieces` turns both off.
+- **A table cell with several lines of text is one cell of one row on photos,** where it came out as several rows. A line that stands under a cell of the row above, one line gap away, is that cell's next line: the cell keeps both lines, joined with a line break. A table whose rows are as close together as the lines of one cell, or whose cells all wrap alike, keeps one row to a line.
+- **Tables on a tilted photo are found more often.** The columns of a table lean on a tilted sheet; they are followed now, and a strip between two columns may be narrower than before when the first try leaves two cells in one column.
+- **Two tables side by side on a photo are two tables,** when their rows are not at the same heights, where they were read across both.
+- Scans and PDF pages are read as before.
 
 ## 0.4.0
 
