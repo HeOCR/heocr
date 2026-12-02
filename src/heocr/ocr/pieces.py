@@ -279,11 +279,8 @@ def upright(pieces) -> bool:
     return level >= standing
 
 
-def cut(gray, piece: Piece, near: bool = False, paper: int = 255):
-    """The piece as a level image at the page's own resolution, with its margins; and ``back(x, y)``, the page position of a
-    position in that image. Where the cut reaches past the page it is filled with ``paper``."""
-    from PIL import Image
-
+def frame(piece: Piece, near: bool = False):
+    """The size of a piece's level image, with its margins, and ``back(x, y)``: the page position of a position in that image."""
     ends, sides = MARGIN_ENDS * piece.height, (MARGIN_NEAR if near else MARGIN_SIDES) * piece.height
     width, height = max(8, round(piece.width + 2 * ends)), max(8, round(piece.height + 2 * sides))
     c, s = math.cos(piece.angle), math.sin(piece.angle)
@@ -294,6 +291,15 @@ def cut(gray, piece: Piece, near: bool = False, paper: int = 255):
             across += piece.offset(along)
         return piece.centre[0] + c * along - s * across, piece.centre[1] + s * along + c * across
 
+    return width, height, back
+
+
+def cut(gray, piece: Piece, near: bool = False, paper: int = 255):
+    """The piece as a level image at the page's own resolution, and ``back`` (``frame``). Where the cut reaches past the page
+    it is filled with ``paper``."""
+    from PIL import Image
+
+    width, height, back = frame(piece, near)
     if piece.bend:
         step = max(4, round(piece.height / 2))
         edges = [*range(0, width, step), width]
@@ -301,7 +307,8 @@ def cut(gray, piece: Piece, near: bool = False, paper: int = 255):
                    for x0, x1 in zip(edges, edges[1:])]
         image = gray.transform((width, height), Image.Transform.MESH, patches, Image.Resampling.BICUBIC, fillcolor=paper)
     else:
-        (x0, y0) = back(0, 0)
+        c, s = math.cos(piece.angle), math.sin(piece.angle)
+        x0, y0 = back(0, 0)
         image = gray.transform((width, height), Image.Transform.AFFINE, (c, -s, x0, s, c, y0), Image.Resampling.BICUBIC, fillcolor=paper)
     return image, back
 
