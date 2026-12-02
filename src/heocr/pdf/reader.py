@@ -2642,7 +2642,7 @@ def _ocr_page_enlarged(doc: Document, index: int, page, width, height, page_clas
     route = copy.deepcopy(doc._route)
     own_signals = {key: value for key, value in signals.items() if key not in ("ocr_pixels", "ocr_upscale")}
     own_flags = [flag for flag in flags if flag != "image_ocr_upsampled"]
-    _ocr_page(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+    _ocr_page(doc, index, page, width, height, page_class, signals, text, flags, rendered=rendered, **options)
 
     def taken() -> tuple:
         reading = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:], doc._route
@@ -2657,7 +2657,7 @@ def _ocr_page_enlarged(doc: Document, index: int, page, width, height, page_clas
         return
     enlarged = taken()
     doc._route = route
-    _ocr_page(doc, index, page, width, height, page_class, own_signals, text, own_flags, own_size, **options)
+    _ocr_page(doc, index, page, width, height, page_class, own_signals, text, own_flags, rendered=own_size, **options)
     own = taken()
     stays = (_sure_letters(enlarged[0]) >= ENLARGED_LETTERS * _sure_letters(own[0])
              and _sure_letters(enlarged[0], digits=True) >= ENLARGED_DIGITS * _sure_letters(own[0], digits=True))
