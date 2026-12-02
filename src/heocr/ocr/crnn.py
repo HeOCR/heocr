@@ -5,6 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
+import unicodedata
+from collections import Counter
 from pathlib import Path
 
 from heocr.models import pin_sha256
@@ -36,6 +39,38 @@ def line_box(image, bbox, scale: float, margin_x: float = 0.0, margin_y: float =
 def input_width(width: int, height: int, target: int = HEIGHT) -> int:
     proportional = (width * target + height - 1) // height
     return min(MAX_WIDTH, max(STRIDE, ((proportional + STRIDE - 1) // STRIDE) * STRIDE))
+
+
+_ZERO_IN_WORD = re.compile(r"(?<=[א-ת])0(?=[א-ת])")
+_FIGURE = re.compile(r"\d(?:[\d.,:/]*\d)?")
+_CONTROLS = "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+NUMBER_FLAG = "number_readers_differ"
+NIQQUD_LINE = 3  # marks in Tesseract's line: fewer are specks, and the line counts as printed without niqqud
+
+
+def samekh_in_words(text: str) -> str:
+    """A zero between two Hebrew letters is a samekh: no Hebrew word holds one, and in small print the two look alike."""
+    return _ZERO_IN_WORD.sub("ס", text)
+
+
+def unwritable(text: str, alphabet) -> bool:
+    """Whether a line holds print the model has no character for: niqqud, or a letter outside its alphabet."""
+    missing = [c for c in text if c not in alphabet and not c.isspace() and c not in _CONTROLS]
+    marks = sum(unicodedata.category(c) == "Mn" for c in missing)
+    return marks >= NIQQUD_LINE or any(c.isalpha() for c in missing)
+
+
+def figures_differ(first: str, second: str) -> bool:
+    """Whether two readings of a line hold different figures, in whatever order."""
+    return Counter(_FIGURE.findall(first)) != Counter(_FIGURE.findall(second))
+
+
+def number_readers_differ(doc, page: int, bbox, first: str, second: str) -> None:
+    """Report a line whose two readings hold different figures. The text keeps the model's; the entry gives both."""
+    from heocr.contract import Unread
+
+    doc.unread.append(Unread(scope="part_line", reason=NUMBER_FLAG, page=page, bbox=list(bbox),
+                             readings=[{"model": "tesseract", "text": first}, {"model": "crnn", "text": second}]))
 
 
 def ctc_characters(tokens, alphabet: tuple[str, ...]) -> str:
@@ -137,7 +172,7 @@ class CrnnReader:
             best = (best.max(axis=-1) / best.sum(axis=-1))[tokens != 0]
             if best.size and float(best.mean()) < self.min_confidence:
                 return None
-        return self._get_display(ctc_characters(tokens, self.alphabet), base_dir="R")
+        return samekh_in_words(self._get_display(ctc_characters(tokens, self.alphabet), base_dir="R"))
 
     def recognize_many(self, crops) -> list[str | None]:
         """Read many line crops; one result per crop, as ``recognize`` gives for one.
@@ -195,22 +230,36 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         readings = everything[position:position + len(boxes)]
         position += len(boxes)
         original = block.text
+        kept = [reading is not None and unwritable(line.text, reader.alphabet)
+                for line, reading in zip(block.lines, readings, strict=True)]
+        doubtful = any(reading is None for reading in readings)
+        if any(kept):  # Tesseract's line stays: the model has no character for what is printed there
+            block.flags.append("crnn_characters_missing")
+            readings = [None if keep else reading for keep, reading in zip(kept, readings, strict=True)]
         if all(reading is None for reading in readings):
-            block.flags.append("crnn_low_confidence")
+            if doubtful:
+                block.flags.append("crnn_low_confidence")
             continue
         for line, reading in zip(block.lines, readings, strict=True):
             if reading is not None:
+                if figures_differ(line.text, reading):
+                    number_readers_differ(doc, block.page, line.bbox, line.text, reading)
+                    if NUMBER_FLAG not in block.flags:
+                        block.flags.append(NUMBER_FLAG)
                 line.text = reading
         block.text = "\n".join(line.text for line in block.lines)
         difference += sum(not c.isspace() for c in block.text) - sum(not c.isspace() for c in original)
         stale = set(text_flags(original)) | {"numbers_from_second_reading", "latin_from_second_reading"}
         block.flags[:] = [flag for flag in block.flags if flag not in stale] + text_flags(block.text)
-        if any(reading is None for reading in readings):
+        if doubtful:
             block.flags.append("crnn_low_confidence_lines")
         if any(reading is not None and not reading.strip() for reading in readings):
             block.flags.append("crnn_empty_line")
+        found = block.ocr or {}
         block.ocr = {"engine": "crnn", "layout_engine": "tesseract", "dpi": round(scale * 72, 1),
                      "model_sha256": reader.sha256, "status": "unverified"}
+        if found.get("mean_confidence") is not None:  # of the reading whose lines these are; whether the page stands is judged by it
+            block.ocr |= {"layout_words": found.get("words", 0), "layout_confidence": found["mean_confidence"]}
         block.tool = reader.version
         block.checks = None
     return difference
@@ -220,7 +269,8 @@ def reread_lines(doc, image, lines) -> list[str] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
     Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
-    invents text for rules and specks), a line below the model's minimum confidence keeps Tesseract's text,
+    invents text for rules and specks), a line below the model's minimum confidence or with print the model has no
+    character for keeps Tesseract's text,
     and a group where the CRNN read no line, a line whose box is empty, or an expired time limit leaves the
     whole group to Tesseract.
     """
@@ -239,6 +289,8 @@ def reread_lines(doc, image, lines) -> list[str] | None:
     read_any = False
     for k, line in enumerate(lines):
         reading = found[k] if k in found else ""
+        if reading is not None and unwritable(line.text, reader.alphabet):
+            reading = None
         readings.append(line.text if reading is None else reading)
         read_any = read_any or (reading is not None and bool(line.text.strip()))
     return readings if read_any or not any(line.text.strip() for line in lines) else None

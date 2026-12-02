@@ -2569,9 +2569,10 @@ def _letters_digits(text: str) -> int:
 
 
 def _ordinary_reading(doc: Document) -> bool:
-    """Whether the page was read in the ordinary way. A reader or a layout the caller chose is not replaced."""
+    """Whether the page was laid out in the ordinary way. A reader or a layout the caller chose is not replaced; a line
+    model (``crnn_model``) reads the lines of whichever layout is kept."""
     return (set(doc._ocr_settings or ()) <= PLAIN_REREAD_SETTINGS
-            and not any((doc._crnn, doc._hybrid, doc._handwriting, doc._table_proposer)))
+            and not any((doc._hybrid, doc._handwriting, doc._table_proposer)))
 
 
 def _mostly_unread(record: Page, unread) -> bool:
@@ -2652,7 +2653,7 @@ PIECES_PARAGRAPH = 0.8  # line heights of space between two lines start a new bl
 
 
 def _reads_photos(doc: Document) -> bool:
-    return bool((doc._ocr_settings or {}).get("photo_pieces")) and doc._rtl and _ordinary_reading(doc)
+    return bool((doc._ocr_settings or {}).get("photo_pieces")) and doc._rtl and doc._crnn is None and _ordinary_reading(doc)
 
 
 PAPERS = ((595.3, 841.9), (612.0, 792.0), (612.0, 1008.0), (841.9, 1190.6), (419.5, 595.3))  # points: A4, Letter, Legal, A3, A5
@@ -2894,6 +2895,10 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
             block.flags.append("ocr_plain_reread")
         _place_tables(doc, first_block, blocks)
         read += in_rows
+    if doc._crnn is not None:
+        from heocr.ocr.crnn import read_page_lines
+
+        read += read_page_lines(doc, doc.blocks[first_block:], image, scale)
     record.signals = {key: value for key, value in record.signals.items() if key not in ("deskew_degrees", "ocr_word_order_lines")}
     record.signals["ocr_plain_reread"] = "kept"
     restored = sum(line.word_order_restored for line in result.lines)
@@ -3642,10 +3647,13 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     text = "\n".join(line.text for line in result.lines if line.text.strip())
                 cell_crnn = False
                 if doc._crnn is not None and result is not None and result.lines:
-                    from heocr.ocr.crnn import reread_lines
+                    from heocr.ocr.crnn import NUMBER_FLAG, figures_differ, number_readers_differ, reread_lines
 
                     reading = reread_lines(doc, crop, result.lines)
                     if reading is not None and any(line.strip() for line in reading):
+                        if figures_differ(text, "\n".join(reading)):
+                            cell_flags.append(NUMBER_FLAG)
+                            number_readers_differ(doc, index, cell_bbox, text, "\n".join(reading))
                         text, cell_crnn = "\n".join(line for line in reading if line.strip()), True
                         cell_flags.append("crnn_cell_read")
                 if result is not None and not cell_crnn and any(line.word_order_restored for line in result.lines):

@@ -3,13 +3,16 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
 import heocr
+from heocr.contract import Block, Line
+from heocr.ocr.orientation import page_stands
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import CrnnReader, ctc_characters, input_width, line_box
+from heocr.ocr.crnn import CrnnReader, ctc_characters, figures_differ, input_width, line_box, read_page_lines, samekh_in_words, unwritable
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -18,6 +21,56 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(line_box(Image.new("L", (100, 75)), [-0.5, 3.1, 105, 9.6], 2), (0, 6, 100, 20))
         self.assertEqual([input_width(w, h) for w, h in [(1, 400), (13, 8), (900, 1)]], [4, 52, 2048])
         self.assertEqual(ctc_characters([0, 1, 1, 0, 1, 2, 2, 0], ("ב", "א")), "בבא")
+
+    def test_a_zero_inside_a_word_is_a_samekh(self):
+        self.assertEqual(samekh_in_words("מ0פר 10 ב-0 פנ0יה"), "מספר 10 ב-0 פנסיה")
+        self.assertEqual(samekh_in_words("10שקל 0א ב0 2026/0841"), "10שקל 0א ב0 2026/0841")
+
+    def test_print_the_model_cannot_write(self):
+        alphabet = tuple("אבגדהוזחטיכלםמנסעפצקרשת 0123456789.,")
+        self.assertTrue(unwritable("שָׁלוֹם", alphabet))
+        self.assertTrue(unwritable("café", alphabet))
+        self.assertFalse(unwritable("שלוֹם 12\u200f \u200e3 © ■", alphabet))  # a speck, controls and marks are no reason
+
+    def test_figures_are_compared_as_a_set(self):
+        self.assertTrue(figures_differ("סעיף 9197", "סעיף 919"))
+        self.assertTrue(figures_differ("סעיף", "סעיף 5"))
+        self.assertFalse(figures_differ("2 מתוך 40, 15%", "15% מתוך 40 2"))
+
+    def read_lines(self, pairs):
+        """A block of OCR lines, each Tesseract's reading with the line model's, after ``read_page_lines``."""
+        lines = [Line(text, [10, 20 * i, 90, 20 * i + 12]) for i, (text, _) in enumerate(pairs)]
+        block = Block("text", "\n".join(line.text for line in lines), page=3, bbox=[10, 0, 90, 200], lines=lines, source="ocr",
+                      ocr={"engine": "tesseract", "words": 7, "mean_confidence": 91.0})
+        reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789.,:/-% "))
+        reader.recognize_many.return_value = [reading for _, reading in pairs]
+        doc = SimpleNamespace(_crnn=reader, _deadline=None, unread=[])
+        read_page_lines(doc, [block], Image.new("L", (100, 220), 255), 1.0)
+        return block, doc
+
+    def test_lines_whose_figures_differ_are_reported_with_both_readings(self):
+        block, doc = self.read_lines([("סעיף 9197", "סעיף 919"), ("שורה 5", "שורה 5"), ("בלי מספר", "בלי מספר")])
+        self.assertEqual([line.text for line in block.lines], ["סעיף 919", "שורה 5", "בלי מספר"])
+        self.assertIn("number_readers_differ", block.flags)
+        (entry,) = doc.unread
+        self.assertEqual((entry.scope, entry.reason, entry.page, entry.bbox), ("part_line", "number_readers_differ", 3, [10, 0, 90, 12]))
+        self.assertEqual([r["text"] for r in entry.readings], ["סעיף 9197", "סעיף 919"])
+
+    def test_a_line_the_model_cannot_write_keeps_tesseracts_text(self):
+        block, doc = self.read_lines([("שָׁלוֹם 12", "שלום 18"), ("שורה", "שורת")])
+        self.assertEqual(block.text, "שָׁלוֹם 12\nשורת")
+        self.assertIn("crnn_characters_missing", block.flags)
+        self.assertNotIn("crnn_low_confidence_lines", block.flags)
+        self.assertEqual(doc.unread, [])
+        self.assertEqual(block.ocr["engine"], "crnn")
+        block, _ = self.read_lines([("שָׁלוֹם", "שלום")])
+        self.assertEqual((block.ocr["engine"], block.flags), ("tesseract", ["crnn_characters_missing"]))
+
+    def test_whether_a_page_stands_is_still_judged_by_tesseracts_reading(self):
+        block, _ = self.read_lines([("שורה אחת כאן", "שורה אחת כאן")])
+        for words, confidence, stands in ((90, 95.0, True), (90, 20.0, False)):
+            block.ocr |= {"layout_words": words, "layout_confidence": confidence}
+            self.assertEqual(page_stands([block], mostly_unread=True), stands)
 
     def test_model_checksum_precedes_runtime(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -57,6 +57,7 @@ class FakeSession:
 def many_from_one(reader):
     """A mock reader whose ``recognize_many`` answers with ``recognize`` for each crop, in order."""
     reader.recognize_many.side_effect = lambda crops: [reader.recognize(crop) for crop in crops]
+    reader.alphabet = tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789 .,:;/-()%₪\"'") + tuple(chr(c) for c in range(0x21, 0x7f))
     return reader
 
 

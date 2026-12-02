@@ -44,7 +44,8 @@ def page_stands(blocks, mostly_unread: bool) -> bool:
     page with little on it is left as it is unless much of its ink is unread."""
     words = flat = on_end = weight = 0
     for block in blocks:
-        read, confidence = (block.ocr or {}).get("words", 0), (block.ocr or {}).get("mean_confidence")
+        seen = block.ocr or {}
+        read, confidence = seen.get("words", seen.get("layout_words", 0)), seen.get("mean_confidence", seen.get("layout_confidence"))
         if confidence is not None:
             words += read
             weight += read * confidence
