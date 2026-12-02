@@ -215,6 +215,55 @@ class ReaderTest(unittest.TestCase):
         for got, want in zip(doc.blocks[0].lines[0].bbox, (150, 235, 1050, 265)):
             self.assertAlmostEqual(got, want * scale, delta=0.5)
 
+    ON_DESK = [Piece((600, 400 + 60 * k), 640, 30, 0.0) for k in range(10)] + [Piece((330, 1200), 60, 60, 0.0), Piece((60, 800), 20, 900, 0.0)]
+    INVENTED = [f"שורה {name} של מכתב שלא נכתב" for name in ("ראשונה", "שנייה", "שלישית", "רביעית", "חמישית", "שישית", "שביעית", "שמינית", "תשיעית", "עשירית")]
+
+    def on_desk(self):
+        """A sheet with ten lines and a square code on it, on a dark desk that fills half the picture."""
+        page = Image.new("L", (1200, 1600), 40)
+        draw = ImageDraw.Draw(page)
+        draw.rectangle((230, 300, 970, 1300), fill=235)
+        for piece in self.ON_DESK[:11]:
+            x0, y0, x1, y1 = piece.bbox()
+            for x in range(int(x0), int(x1), 12):
+                draw.rectangle((x, y0 + 6, x + 6, y1 - 6), fill=30)
+        return shadow(page)
+
+    def test_a_dark_desk_is_not_missing_text(self):
+        doc = self.extract(self.ON_DESK, Reader([*self.INVENTED, "", ""]), image=self.on_desk(), kind="JPEG")
+        (page,) = doc.pages
+        self.assertIn("ocr_photo_pieces", page.flags)
+        self.assertNotIn("ocr_short_for_ink", page.flags)
+        self.assertEqual((page.coverage["status"], doc.unread), ("ocr", []))
+        self.assertAlmostEqual(page.coverage["pieces_unread_share"], 80 / 6480, places=3)  # the code and the desk's grain
+        self.assertNotIn("ink_outside_ocr_share", page.coverage)
+
+    def test_lines_that_gave_no_words_are_reported(self):
+        texts = [*self.INVENTED[:6], "", "", "", self.INVENTED[9], "", ""]
+        doc = self.extract(self.ON_DESK, Reader(texts), image=self.on_desk(), kind="JPEG")
+        (page,), (entry,) = doc.pages, doc.unread
+        self.assertIn("ocr_photo_pieces", page.flags)
+        self.assertIn("ocr_short_for_ink", page.flags)
+        self.assertEqual(page.coverage["status"], "partial")
+        self.assertEqual((entry.reason, entry.scope, entry.page), ("ocr_short_for_ink", "page", 0))
+        self.assertEqual(entry.detail, "31% of the text found on the photo, by length, gave no words or only doubtful ones")
+
+    def test_lines_that_gave_doubtful_words_are_unread(self):
+        def line(i, confidence):
+            return OcrLine("מילה", [0, 0, 9, 9], [confidence], (str(i), "0"), []), i
+
+        share = pieces.unread_share(self.ON_DESK[:10], [line(0, 59.0), *(line(i, 95.0) for i in range(2, 10))])
+        self.assertAlmostEqual(share, 0.2)
+
+    def test_a_photo_with_hardly_a_word_is_still_tried_at_its_other_turns(self):
+        """The ink decides that, as before, although the page is not reported for it."""
+        for image, asked in ((self.on_desk(), 1), (Image.new("L", (1200, 1600), 250), 0)):
+            with self.subTest(asked=asked), mock.patch.object(reader.orientation, "best_turn", return_value=None) as best, \
+                    mock.patch.object(pieces, "stand", lambda engine, image, found, find, vote: (0, image, found)):
+                doc = self.extract(self.ON_DESK[:1], Reader(["שתי מילים"]), image=image, kind="JPEG", **self.TURNS)
+                self.assertNotIn("ocr_short_for_ink", doc.pages[0].flags)
+                self.assertEqual(best.call_count, asked)
+
     def test_cells_come_out_as_a_table_in_rows(self):
         cells = [Piece((x, 200 + 60 * row), 160, 30, 0.02) for row in range(5) for x in (1000, 600, 200)]
         cells = [Piece((p.centre[0], p.centre[1] + 0.02 * p.centre[0]), p.width, p.height, 0.02) for p in cells]

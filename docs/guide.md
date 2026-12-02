@@ -888,7 +888,7 @@ Its page: `{"index": 0, "class": "T1", "route": "text_layer"}`.
 **Flags** mark where the reading is a guess, or where heocr kept something as read because the evidence was too thin. For example:
 - a one-line document with one bracketed phrase can't show whether its producer mirrored brackets, so the block is flagged `rtl_brackets_unverified` and its brackets are left as the layer holds them;
 - `unruled_table`: a table inferred from layout alone;
-- `ocr_short_for_ink`: ink that OCR left unread;
+- `ocr_short_for_ink`: ink that OCR left unread; on a photo read piece by piece, text that was found but could not be read;
 - `reading_order_unresolved_columns`: side-by-side text in an unknown order.
 
 The full list is in [record.md](record.md).
@@ -978,6 +978,8 @@ Tesseract's page layout is made for flat scans. On a photo the sheet is tilted a
 It applies to image files that look like photos: the paper is lighter here and darker there, or the file is a JPEG that names no resolution, as chat apps save them. Scans and PDF pages are read as before. A sideways or upside-down photo is turned first: the pieces show which way its lines run, and a small classifier that comes with heocr looks at a few long lines to see where its head is. Only when it can't tell are those lines read both ways up. When the words average under 85 confidence, the page is read the ordinary way too, and the reading with more sure letters stays.
 
 The page has the flag `ocr_photo_pieces` and the signal `ocr_pieces`. An install without the detector's file (one from the GitHub repository) reads a photo the ordinary way, and the document has the flag `photo_detector_unavailable`; `heocr --download-model ppocrv5_mobile_det` adds the file. `--no-ocr-photo-pieces` (`ocr_photo_pieces=False`) turns the photo reader off. Opt-in readers and layouts, and the fixed profiles, are not replaced by it.
+
+Text may be missing when at least a tenth of the text found on the photo, by its length along the lines, gave no words or only doubtful ones (averaging under 60 confidence). The page then has the flag `ocr_short_for_ink`, the status `partial` and an `unread` entry with that share; `coverage.pieces_unread_share` has it on every such page. Other OCR pages measure the ink outside the lines that were read (`coverage.ink_outside_ocr_share`), which on a photo would count the desk and the shadows. Text the detector did not find is not in the share, nor are words that were read wrongly but with confidence.
 
 Known limits: a cell with several lines of text can come out as several rows, and a page with two tables side by side can be read across both.
 

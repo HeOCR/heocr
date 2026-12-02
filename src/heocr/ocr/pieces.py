@@ -28,6 +28,8 @@ MARGIN_SIDES = 0.10  # ... and above and below it, or
 MARGIN_NEAR = 0.05  # this much where another piece is closer than that
 THREADS = 4  # of the detector, at most: left to itself it takes one per core of the machine, in every process
 BATCH = 40  # pieces per Tesseract call
+DOUBTFUL = 60.0  # a piece whose words average less counts as unread ...
+UNREAD_SHARE = 0.10  # ... and text may be missing from a page when this much of its text, by length, is unread
 WAY_LINES = 6  # long lines read to see which way up a page is
 WAY_SURE = 80.0  # a word counts from this confidence
 WAY_PLAIN = 0.7  # of the letters sure as the page stands: it is the right way up
@@ -448,6 +450,14 @@ def read(engine, image, pieces, dpi: int):
                                   (str(i), "0"), on_page,
                                   word_order_restored=any(line.word_order_restored for line in result.lines)), i))
     return lines
+
+
+def unread_share(pieces, read) -> float:
+    """How much of the text found, by its length along the lines, gave no words or only doubtful ones (averaging under
+    ``DOUBTFUL``). By length, a code or a logo weighs little, and the grain of a desk, which stands on end, next to nothing."""
+    sure = {i for line, i in read if line.confidences and sum(line.confidences) / len(line.confidences) >= DOUBTFUL}
+    total = sum(piece.width for piece in pieces)
+    return round(sum(piece.width for i, piece in enumerate(pieces) if i not in sure) / total, 4) if total else 0.0
 
 
 def in_order(boxes, rtl: bool = True, lean: float = 0.0) -> list[list[list]]:

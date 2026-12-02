@@ -2561,7 +2561,7 @@ def _ordinary_reading(doc: Document) -> bool:
 
 def _mostly_unread(record: Page, unread) -> bool:
     reasons = {entry.reason for entry in unread}
-    return ("ocr_found_no_text" in reasons or "table_row_ink_unread" in reasons
+    return (record.ink_unread or "ocr_found_no_text" in reasons or "table_row_ink_unread" in reasons
             or "ocr_short_for_ink" in reasons and round(record.coverage.get("ink_outside_ocr_share", 0), 2) >= PLAIN_REREAD_INK)
 
 
@@ -2692,7 +2692,11 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         number_words = _reread_number_words(numbers, gray, result, dpi, batch=doc._deadline is None)
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale)
-    short, outside = short_for_ink(gray, result)
+    # Ink says little about a photo: the desk, shadows and the paper's shading are dark too. What counts here is the text the
+    # detector found and the reader could not read. The ink still decides, as before, whether other turns are looked at.
+    unread = found.unread_share(pieces, read)
+    short = unread >= found.UNREAD_SHARE
+    ink_short, outside = short_for_ink(gray, result)
     signals = {**signals, "render_dpi": round(scale * 72, 1), "ocr_pieces": len(pieces)}
     restored = sum(line.word_order_restored for line in result.lines)
     if restored:
@@ -2703,11 +2707,12 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     flags = flags + ["ocr_photo_pieces"] + (["unruled_tables"] if has_tables else []) + (["ocr_short_for_ink"] if short else [])
     if short:
         doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index,
-                                 detail=f"{outside:.0%} of the ink lies outside every OCR line"))
+                                 detail=f"{unread:.0%} of the text found on the photo, by length, gave no words or only doubtful ones"))
     doc.pages.append(Page(index, width, height, page_class, "ocr", signals,
-                          {"chars_total": text.chars_total, "chars_read": 0, "chars_ocr": characters, "ink_outside_ocr_share": outside,
+                          {"chars_total": text.chars_total, "chars_read": 0, "chars_ocr": characters, "pieces_unread_share": unread,
                            **({"number_words_reread": number_words[0], "number_words_replaced": number_words[1]} if number_words else {}),
-                           "status": "partial" if short else "ocr"}, flags))
+                           "status": "partial" if short else "ocr"}, flags,
+                          ink_unread=ink_short and round(outside, 2) >= PLAIN_REREAD_INK))
     return result.mean_confidence, turn
 
 
