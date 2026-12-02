@@ -5,6 +5,7 @@ The reader is a mock whose answer is known, and the runtime is faked where only 
 """
 
 import hashlib
+import importlib.util
 import json
 import os
 import tempfile
@@ -58,6 +59,10 @@ def reader_with(session, directory):
         return crnn.CrnnReader(model, digest)
 
 
+RUNTIME = all(importlib.util.find_spec(name) for name in ("numpy", "onnxruntime", "bidi"))
+
+
+@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime, python-bidi)")
 class HeightTest(unittest.TestCase):
     def test_the_models_input_shape_sets_the_height(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -134,7 +139,6 @@ class FormEntryTest(unittest.TestCase):
     """The entries are found on the blue-only mask, so the CRNN must read that mask, not the page."""
 
     def test_the_crnn_reads_the_blue_only_crop_not_the_printed_page(self) -> None:
-        import numpy as np
         from PIL import ImageDraw
 
         from heocr.ocr.tesseract import OcrResult, OcrWord
@@ -165,15 +169,16 @@ class FormEntryTest(unittest.TestCase):
 
         crops = []
         reader = mock.Mock()
-        reader.recognize.side_effect = lambda crop: (crops.append(np.asarray(crop)), "קרנן")[1]
+        reader.recognize.side_effect = lambda crop: (crops.append(crop.copy()), "קרנן")[1]
         marks: list = []
         entries = recover_colored_form_entries(Engine(), rgb, rgb.convert("L"), OcrResult([]), [], 150, lambda: False,
                                                crnn=reader, crnn_read=marks)
         self.assertEqual([e.text for e in entries], ["קרנן"] * 3)
         self.assertEqual(len(marks), 3)
         first = crops[0]
-        self.assertEqual(set(np.unique(first)), {0, 255})            # a mask: no grey, no printed black beyond blue ink
-        self.assertLess(int((first == 0).sum()), 121 * 17 + 40)     # about the blue rectangle, not the 80x24 label too
+        histogram = first.histogram()
+        self.assertEqual(histogram[0] + histogram[255], first.width * first.height)   # a mask: no grey
+        self.assertLess(histogram[0], 121 * 17 + 40)     # about the blue rectangle, not the 80x24 label too
         # without a reader, the entries are Tesseract's, unchanged
         plain = recover_colored_form_entries(Engine(), rgb, rgb.convert("L"), OcrResult([]), [], 150, lambda: False)
         self.assertEqual([e.text for e in plain], texts)
