@@ -23,6 +23,7 @@ from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, lati
 from heocr.ocr import layout as ocr_layout
 from heocr.ocr import orientation
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
+from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
 from heocr.ocr.leaders import drop_leaders
 from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the PDF route)
     INK_LEVEL,
@@ -2564,13 +2565,49 @@ def _mostly_unread(record: Page, unread) -> bool:
 
 def _ocr_page(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
               rendered=None, **options) -> None:
+    """Read a page by OCR; when it does not read well as it stands, try it on its side and on its head, and read it
+    again the way one of those turns reads far better (``heocr.ocr.orientation``)."""
+    first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
+    asked = (doc._ocr_settings or {}).get("try_turns")
+    route = copy.deepcopy(doc._route)
+    _ocr_page_kept(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+    if (not asked or len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr"
+            or asked == "default" and not _ordinary_reading(doc)
+            or "ocr_photo_straightened" in doc.pages[-1].flags  # settled on the straightened image
+            or orientation.page_stands(doc.blocks[first_block:], _mostly_unread(doc.pages[-1], doc.unread[first_unread:]))
+            or time_up(doc)):
+        return
+    engine = engine_for(doc)
+    if engine is None or engine.psm != 3:
+        return
+    if rendered is None:
+        rendered = _render(page)
+        if rendered[1] * 72 < RENDER_DPI:
+            flags = flags + ["render_dpi_reduced"]
+    turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc))
+    if turn is None or not turn[0]:
+        return
+    del doc.blocks[first_block:]
+    del doc.unread[first_unread:]
+    del doc.pages[first_page:]
+    doc._route = route  # an automatic model choice is made from the turned page, not from the noise before it
+    _ocr_page_kept(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
+
+
+def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
+                   rendered=None, *, turn=None, **options) -> None:
     """Read a page by OCR (``_ocr_page_once``); when it comes out mostly unread, try one plain reading."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
-    _ocr_page_once(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+    _ocr_page_once(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _ordinary_reading(doc)
             or not _mostly_unread(doc.pages[-1], doc.unread[first_unread:]) or time_up(doc)):
         return
-    _plain_reread(doc, index, rendered if rendered is not None else _render(page), list(flags), first_block, first_unread)
+    image, scale = rendered if rendered is not None else _render(page)
+    size = image.size
+    if turn is not None:
+        image, flags = turn[1], flags + ["ocr_page_turned"]
+    if _plain_reread(doc, index, (image, scale), list(flags), first_block, first_unread) and turn is not None:
+        _unquarter_records(doc, first_block, first_unread, index, turn[0], (size[0] / scale, size[1] / scale))
 
 
 def _scrambled(lines) -> bool:
@@ -2585,11 +2622,12 @@ def _scrambled(lines) -> bool:
     return pieces > PLAIN_REREAD_PIECES * len(lines)
 
 
-def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_block: int, first_unread: int) -> None:
-    """Replace the page's reading by a plain one, if that one is clearly better. What stays unread is still reported."""
+def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_block: int, first_unread: int) -> bool:
+    """Replace the page's reading by a plain one, if that one is clearly better, and say whether it was. What stays unread
+    is still reported."""
     engine = engine_for(doc)
     if engine is None or engine.psm != 3:
-        return
+        return False
     image, scale = rendered
     record = doc.pages[-1]
     had = sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
@@ -2598,16 +2636,16 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     try:
         result = engine.recognize(image, dpi=PLAIN_REREAD_DPI)
     except OcrUnavailable:
-        return
+        return False
     sure = sum(_letters_digits(word.text) for line in result.lines for word in line.words if word.confidence >= PLAIN_REREAD_SURE)
     if sure < max(PLAIN_REREAD_MIN, PLAIN_REREAD_TIMES * had):
-        return
+        return False
     # Tesseract reads an unruled table, or one whose rules it cannot see, column by column: its cells go back in rows.
     tables = table_rows(result.lines, scale, doc._rtl) if OCR_TABLE_ROWS else []
     in_tables = {id(line) for table in tables for line in table.lines}
     running = [line for line in result.lines if id(line) not in in_tables]
     if _scrambled(running):
-        return
+        return False
     short, outside = short_for_ink(image.convert("L"), result)
     del doc.blocks[first_block:]
     del doc.unread[first_unread:]
@@ -2632,13 +2670,15 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
                                  detail=f"{outside:.0%} of the ink lies outside every OCR line"))
     record.coverage = {"chars_total": record.coverage.get("chars_total", 0), "chars_read": 0, "chars_ocr": read,
                      "ink_outside_ocr_share": outside, "status": "partial" if short else "ocr"}
+    return True
 
 
 def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                    rendered=None, *, camera_jpeg: bool = False, form_image=None, hybrid_image=None,
-                   text_deskew_min: float = DESKEW_TEXT_MIN_DEG) -> None:
+                   text_deskew_min: float = DESKEW_TEXT_MIN_DEG, turn=None) -> None:
     """Read a page by OCR. ``rendered`` is (image, pixels per point) when the page is already an
-    image (an image file, D4b); otherwise the PDF page is rendered."""
+    image (an image file, D4b); otherwise the PDF page is rendered. ``turn`` is the quarter turn the page is to be read
+    in, as ``orientation.best_turn`` gives it."""
     hybrid = doc._hybrid
     gated = hybrid is not None and hybrid.confidence is not None
     if hybrid is not None and not gated and hybrid.eligible(doc, signals):
@@ -2678,7 +2718,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     signals = {**signals, "render_dpi": round(scale * 72, 1)}
     photo_turn = None
     turned_read = None  # (the turned image, its reading, whether that was the retry): reused as the page's reading
-    if (doc._ocr_settings or {}).get("straighten_photos") and page is None and not time_up(doc):
+    if turn is None and (doc._ocr_settings or {}).get("straighten_photos") and page is None and not time_up(doc):
         angle = photo_skew_angle(image)
         if angle:
             turned, turned_scale, turned_form = _turned_photo(image, scale, form_image, angle)
@@ -2693,19 +2733,21 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 signals["render_dpi"] = round(scale * 72, 1)
     quarter_turn = 0
     quarter_read = None  # (the image read for orientation, its reading): reused as the page's reading
-    if (doc._ocr_settings or {}).get("try_turns") and engine.psm == 3 and not time_up(doc):
-        # A straightened photo has been read already: that reading stands for the page as it is.
-        read_already = turned_read[1] if turned_read is not None and turned_read[0] is image else None
-        chosen = orientation.best_turn(engine, image, round(scale * 72), stop=lambda: time_up(doc), first=read_already)
-        if chosen is not None:
-            quarter_turn, upright, reading = chosen
-            if quarter_turn:
-                size_before_turn = (image.size[0] / scale, image.size[1] / scale)
-                image = upright
-                form_image = None if form_image is None else orientation.turned(form_image, quarter_turn)
-                flags = flags + ["ocr_page_turned"]
-                signals["ocr_page_turn_degrees"] = quarter_turn
-            quarter_read = (image, reading)
+    if (turn is None and (doc._ocr_settings or {}).get("try_turns") is True and engine.psm == 3
+            and turned_read is not None and not time_up(doc)):
+        # Other pages are tried at other turns only after they read badly (``_ocr_page``). A straightened photo has been
+        # read already, and that reading stands for the page as it is.
+        turn = orientation.best_turn(engine, image, round(scale * 72), stop=lambda: time_up(doc), first=turned_read[1])
+    if turn is not None:
+        quarter_turn, upright, reading = turn
+        engine.hebrew_page = is_hebrew(reading.lines) if len(reading.lines) >= PAGE_LINES else None
+        if quarter_turn:
+            size_before_turn = (image.size[0] / scale, image.size[1] / scale)
+            image = upright
+            form_image = None if form_image is None else orientation.turned(form_image, quarter_turn)
+            flags = flags + ["ocr_page_turned"]
+            signals["ocr_page_turn_degrees"] = quarter_turn
+        quarter_read = (image, reading)
     # A skewed scan is turned straight first: ruling detection looks for straight runs, and at a
     # degree of skew a ruling leaves its pixel row before it is long enough to count (set C's heavily
     # skewed table scans had no table found at all). Every box this page records is turned back.

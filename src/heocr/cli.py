@@ -139,8 +139,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: paint over the dotted leaders of fill-in forms before OCR")
     parser.add_argument("--ocr-recover-lines", action=argparse.BooleanOptionalAction, default=True,
                         help="recover missed OCR lines in all image formats (default: on)")
-    parser.add_argument("--ocr-try-turns", action="store_true",
-                        help="experimental: read a page on its side or head, when it does not read well as it stands")
+    parser.add_argument("--ocr-try-turns", action=argparse.BooleanOptionalAction, default=None,
+                        help="read a page on its side or head, when it does not read well as it stands (default: on)")
     parser.add_argument("--ocr-footer-order", action="store_true",
                         help="finish the body before an isolated footer on fast-mix scan and issuer OCR pages")
     parser.add_argument("--ocr-phone-geometry", action="store_true",

@@ -1,11 +1,10 @@
-"""Opt-in reading of pages that stand on their side or on their head (``ocr_try_turns``).
+"""Reading of pages that stand on their side or on their head (``ocr_try_turns``, on by default).
 
 Tesseract, as ``heocr`` runs it, does not detect a page's orientation. A half turn reads as noise. On its side, a
 page reads either as noise or, in one of the two directions, with its lines standing upright (tall, narrow line
-boxes), which ``heocr`` cannot lay out. So a reading counts only when its lines lie flat. When a page does not read
-well and flat as it stands, it is read at the other three quarter turns, and one of them is taken only if it reads
-far better. The thresholds are provisional, set on made-up pages, and not measured on a held-out set
-yet.
+boxes), which ``heocr`` cannot lay out. So a reading counts only when its lines lie flat. A page that reads well and flat
+as it stands is left as it is, at no cost. One that does not is read at the other three quarter turns, and one of them is
+taken only if it reads far better.
 """
 from __future__ import annotations
 
@@ -40,6 +39,25 @@ def stands(result) -> bool:
     return lies_flat(result) and (result.mean_confidence or 0) >= STANDS and sure_words(result) >= MIN_STANDING
 
 
+def page_stands(blocks, mostly_unread: bool) -> bool:
+    """``stands`` for a page's finished blocks, its table cells among them: whether it needs no look at its other turns. A
+    page with little on it is left as it is unless much of its ink is unread."""
+    words = flat = on_end = weight = 0
+    for block in blocks:
+        read, confidence = (block.ocr or {}).get("words", 0), (block.ocr or {}).get("mean_confidence")
+        if confidence is not None:
+            words += read
+            weight += read * confidence
+        for line in block.lines or ():
+            x0, y0, x1, y1 = line.bbox
+            count = len(line.text.split())
+            on_end += count if count > 1 and y1 - y0 > UPRIGHT_LINE * (x1 - x0) else 0
+            flat += count
+    if words < MIN_STANDING:
+        return not mostly_unread
+    return 2 * on_end < max(flat, 1) and weight >= STANDS * words
+
+
 def turned(image, degrees: int):
     """The image turned by a quarter, half or three-quarter turn counter-clockwise, without resampling."""
     from PIL import Image
@@ -53,6 +71,7 @@ def best_turn(engine, image, dpi: int, stop=lambda: False, first=None):
     image and reading, unless a turn reads far better. ``first`` is the page's reading as it stands, when there is one
     already. None when the page cannot be read as it stands."""
     if first is None:
+        engine.hebrew_page = None
         try:
             first = engine.recognize(image, dpi=dpi)
         except OcrUnavailable:
@@ -64,6 +83,7 @@ def best_turn(engine, image, dpi: int, stop=lambda: False, first=None):
         if stop():
             break
         candidate = turned(image, degrees)
+        engine.hebrew_page = None  # each reading says for itself whether the page is Hebrew
         try:
             result = engine.recognize(candidate, dpi=dpi)
         except OcrUnavailable:
