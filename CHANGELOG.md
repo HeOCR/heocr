@@ -4,7 +4,35 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
-## Unreleased
+## 0.4.0
+
+### What you will notice
+
+- **`pip install heocr` and Tesseract are enough.** The default Hebrew recognizer and the photo reader's files are in the package. Nothing more is downloaded.
+- **Photographs have a reader of their own.** heocr finds the lines and table cells of a photo itself, follows the bend of the sheet, and reads two to four columns and open books in order.
+- **Photos can be taken any way up.** A page on its side or on its head is turned before it is read, and takes about as long as an upright one.
+- **Text and Word output has whole paragraphs,** not a break at the end of every printed line. Lists, verse and tables keep their lines.
+- **Scans are read faster,** because their numbers are no longer read twice.
+
+### What a default run uses
+
+heocr 0.4.0 from PyPI, with no options, reads page images with these parts together:
+
+- **Finding the text:** on photos, the PP-OCRv5 mobile detector by PaddlePaddle (`ppocrv5_mobile_det`). On scans, Tesseract's page segmentation.
+- **Which way up:** on photos, our own classifier `orient-v1`. Any page that still reads badly is tried at the four quarter turns.
+- **Reading the letters:** `heocr_modern_measured` (Modern MEASURED v1.0), run by the installed Tesseract.
+- **Order of the text:** on photos, heocr's rules for columns and open books. On scans, Tesseract's order.
+- **Tables:** heocr's rules: from the places of the pieces on photos, cell by cell inside ruled lines on scans.
+
+### When you upgrade from 0.3.1
+
+- **Python reads with a different model.** `heocr.extract()` now has the command line's default, `heocr_modern_measured`. For the earlier one, run `heocr --download-model heocr_modern_v1` once and pass `ocr_model="heocr_modern_v1"`.
+- **Plain text from scans and photos no longer has one printed line per line.** To compare with older output, or to count lines, use `--no-join-paragraphs` (`join_paragraphs=False`) or read the JSON record, which still has every line with its box.
+- **A model you name and have not installed is reported,** with the command that installs it. Before, stock Tesseract could read in its place.
+- **New dependencies:** numpy and onnxruntime. They are imported only when a photo is read.
+- **To switch a change off:** `--no-ocr-photo-pieces`, `--no-ocr-try-turns` and `--no-join-paragraphs`. `--check-numbers suspect` brings the second reading of numbers back.
+
+### Details
 
 - **`heocr.extract()` reads with the command line's default model.** The Python default `ocr_model` was `heocr_modern_v1`; it is now `"modern-documents"`, the model `heocr_modern_measured` that the command line has used since the measured models, with the same stock Tesseract fallback when its file is missing (flag `routed_model_unavailable`, as on the command line, no longer `bundled_model_unavailable`). **Python output will differ from 0.3.1** wherever OCR reads a page. To keep the old model, pass `ocr_model="heocr_modern_v1"` (or `"modern"`). That model is not in the wheel: install it first with `heocr --download-model heocr_modern_v1`. Explicit choices are unchanged: a model named by the caller, `"heb"`, `"stock"`, `None`, a path, `"auto"`, and the fixed profiles, the capture router and the phone specialist, which keep `heocr_modern_v1` as their model when `ocr_model` is not given (a document the phone specialist passes over is read as without the profile, so with the new default). Every other default of `extract()` already matched the command line's, and a test now checks that they stay the same (`tests/test_cli.py`, `DefaultsAgreeTest`).
 - **Text, Markdown and Word join the lines of an OCR paragraph.** Tesseract often reads each printed line as its own paragraph, or a whole column as one, so the output was cut at the end of every printed line, with an empty line between lines or none at all. The three views now regroup the lines of OCR text into paragraphs from the line boxes the record already keeps, with one empty line between paragraphs (a Word paragraph each). A paragraph ends at a line that stops well short of the column's width, a larger gap, an indented next line (the right edge, in Hebrew), a line in a larger type, and the end of a column or page when its last line ends a sentence; an unfinished sentence goes on in the next column or page. Verse, lists, forms and rows of figures keep their lines. A hyphen at a line end is kept, with no space after it, and is dropped only when the word without it is written elsewhere in the document and the word with it is not; a maqaf is never dropped. A line set in from both edges alike (a centred heading) stands alone, even in the size of the text. On photos read piece by piece, two or more rows in a row whose pieces stand a clear gap apart (wider than a word space), such as the rows of a table the detector did not take for one, now fall in a block of their own, flagged `ocr_rows`, which the views write one row to a line; each row's text and the order are as before, only the block they are in is new. The record is unchanged, byte for byte, except for that block and its flag: the joining is done when the text is rendered (`heocr.paragraphs`), and text layers, DOCX, HTML and the other formats are not touched. `--no-join-paragraphs` (`join_paragraphs=False`) gives the earlier line-by-line text. Known limits: a table that OCR read as lines with no figures in them, and verse whose lines all reach nearly the same width, look like prose and are joined.
