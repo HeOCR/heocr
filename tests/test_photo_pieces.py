@@ -347,15 +347,15 @@ class ReaderTest(unittest.TestCase):
                              [OcrWord("מילה", [150 + 180 * j, 85 + 60 * k, 320 + 180 * j, 115 + 60 * k], 90.0) for j in range(5)]) for k in range(count)]
             return OcrResult(lines)
 
-        full = self.extract(self.LINES, Reader([words] * 3, confidence=78.0, page=page(6)))
+        full = self.extract(self.LINES, Reader([words] * 12, confidence=78.0, page=page(6)))
         self.assertNotIn("ocr_photo_pieces", full.pages[0].flags)
         self.assertEqual(len(full.pages), 1)
-        thin = self.extract(self.LINES, Reader([words] * 3, confidence=78.0, page=page(2)))
+        thin = self.extract(self.LINES, Reader([words] * 12, confidence=78.0, page=page(2)))
         self.assertIn("ocr_photo_pieces", thin.pages[0].flags)
         self.assertEqual(sum(len(block.lines) for block in thin.blocks), 3)
 
     def test_noise_is_not_kept(self):
-        engine = Reader(["א ב", "ג ד", "ה ו"], confidence=30.0)
+        engine = Reader(["א ב", "ג ד", "ה ו"] * 4, confidence=30.0)
         self.assertNotIn("ocr_photo_pieces", self.extract(self.LINES, engine).pages[0].flags)
 
     def turned_page(self, transpose):

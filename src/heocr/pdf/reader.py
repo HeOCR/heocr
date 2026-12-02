@@ -2740,7 +2740,7 @@ def _sure_letters(blocks) -> int:
 def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn) -> tuple:
     """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so, and the turn the
     page is to be read in from here on (``turn``, or the one found here)."""
-    from heocr.ocr import pieces as found, wayup
+    from heocr.ocr import hardphoto, pieces as found, wayup
 
     engine = engine_for(doc)
     if engine is None or engine.psm != 3 or not hasattr(engine, "recognize_batch"):
@@ -2765,7 +2765,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 flags = flags + ["ocr_page_turned"]
         if not pieces or not found.upright(pieces):
             return None, turn
-        read = found.read(engine, image, pieces, RENDER_DPI)
+        read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc))
     except OcrUnavailable:
         return None, turn
     result = OcrResult([line for line, _ in read])
