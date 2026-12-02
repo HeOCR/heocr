@@ -166,7 +166,7 @@ class PhoneGeometryTest(unittest.TestCase):
             ):
                 with self.subTest(capture=capture, enabled=enabled, deadline=deadline):
                     extract(payload.getvalue(), ocr_capture_type=capture, ocr_phone_geometry=enabled,
-                            time_limit=deadline)
+                            time_limit=deadline, check_numbers="suspect")
                     self.assertEqual(reread.call_args.kwargs["batch"], batch)
 
     def test_batch_failure_leaves_native_result_available(self):

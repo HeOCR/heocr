@@ -700,7 +700,7 @@ class OcrTableTest(unittest.TestCase):
         cells = Path(self.tmp.name) / "cells.json"
         cells.write_text(json.dumps({str(k): v for k, v in texts.items()}), encoding="utf-8")
         self.numbers_setup({70: "8,500,000", 100: "200"})
-        doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE)
+        doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, check_numbers="suspect")
         (table,) = [b for b in doc.blocks if b.kind == "table"]
         amount = table.cells[1][2]
         self.assertEqual(amount.text, "8,500,000")
@@ -722,7 +722,7 @@ class OcrTableTest(unittest.TestCase):
         cells = Path(self.tmp.name) / "cells.json"
         cells.write_text(json.dumps({str(k): v for k, v in texts.items()}), encoding="utf-8")
         self.numbers_setup({70: "4,370 |", 100: "| 200"})
-        doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE)
+        doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, check_numbers="suspect")
         (table,) = [b for b in doc.blocks if b.kind == "table"]
         amount = table.cells[1][2]
         self.assertEqual(amount.text, "4,370")
@@ -740,7 +740,7 @@ class OcrTableTest(unittest.TestCase):
                 cells.write_text(json.dumps({str(k): v for k, v in texts.items()}), encoding="utf-8")
                 self.numbers_setup({70: second, 100: "200"})
                 with mock.patch.dict(os.environ, {"FAKE_CELLS_CONF": "40.0"}):
-                    doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE)
+                    doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, check_numbers="suspect")
                 (table,) = [b for b in doc.blocks if b.kind == "table"]
                 self.assertEqual(table.cells[1][2].text, second if taken else "₪11.22")
 
@@ -750,7 +750,7 @@ class OcrTableTest(unittest.TestCase):
         cells.write_text(json.dumps({str(k): v for k, v in texts.items()}), encoding="utf-8")
         self.numbers_setup({70: eng, 100: "200"})
         with mock.patch.dict(os.environ, {"FAKE_CELLS_CONF": eng_conf, "FAKE_CELLS_CONF_HEB": heb_conf}):
-            doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE)
+            doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, check_numbers="suspect")
         (table,) = [b for b in doc.blocks if b.kind == "table"]
         return doc, table.cells[1][2]
 
@@ -764,7 +764,7 @@ class OcrTableTest(unittest.TestCase):
         halves.write_text(json.dumps({"70": half, "100": "200"}), encoding="utf-8")
         env = {"FAKE_CELLS_ENG_HALF": str(halves), "FAKE_CELLS_CONF": eng_conf, "FAKE_CELLS_CONF_HALF": half_conf, "FAKE_CELLS_CONF_HEB": "60.0"}
         with mock.patch.dict(os.environ, env):
-            doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE)
+            doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, check_numbers="suspect")
         (table,) = [b for b in doc.blocks if b.kind == "table"]
         return doc, table.cells[1][2]
 
@@ -927,7 +927,7 @@ class OcrTableTest(unittest.TestCase):
         cells = Path(self.tmp.name) / "cells.json"
         cells.write_text(json.dumps({str(k): v for k, v in texts.items()}), encoding="utf-8")
         self.numbers_setup({70: "XXX 300", 100: "200"})
-        doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE)
+        doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, check_numbers="suspect")
         (table,) = [b for b in doc.blocks if b.kind == "table"]
         cell = table.cells[1][2]
         self.assertEqual(cell.text, "סך 100")  # never resolved by a guess

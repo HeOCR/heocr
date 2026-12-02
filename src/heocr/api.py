@@ -113,7 +113,7 @@ def extract(
     crnn_model: str | os.PathLike[str] | None = None,
     crnn_sha256: str | None = None,
     handwriting: HandwritingConfig | None = None,
-    check_numbers: str | bool = "suspect",
+    check_numbers: str | bool | None = None,
     form_fields: bool = False,
     form_scan_marks: bool = False,
     form_grid_recovery: bool = False,
@@ -236,12 +236,13 @@ def extract(
     SHA-256-pinned recognition model. Auto mode requires a segmenter with handwriting line tags.
     Use force mode for input known to be handwritten. Tesseract remains the fallback.
 
-    ``check_numbers`` reads text-layer lines a second time, by OCR of their own image
-    (``heocr.pdf.numbers``). ``"suspect"`` (the default) reads only lines with a reversed-looking
-    digit group, which is the evidence the ``reversed_digit_groups`` repair needs. ``"tables"``
-    also reads every table cell with amounts, percentages or dates. ``"all"`` reads every line
-    and cell with them, and flags trustworthy disagreements. ``False`` turns the check off,
-    including the second reading of numbers in OCR'd table cells.
+    ``check_numbers`` reads numbers a second time. By default only text-layer lines with a
+    reversed-looking digit group are read again, by OCR of their own image (``heocr.pdf.numbers``):
+    the evidence the ``reversed_digit_groups`` repair needs. ``"suspect"`` does that and also reads
+    the numbers of OCR pages a second time, with Tesseract's ``eng`` model, which takes much longer
+    and can change a number that was right. ``"tables"`` also reads every text-layer table cell with
+    amounts, percentages or dates. ``"all"`` reads every line and cell with them, and flags
+    trustworthy disagreements. ``False`` turns every second reading off.
 
     ``convert`` reads DOC, RTF and ODT by converting them to DOCX with LibreOffice
     (``heocr.convert``), when it is installed; ``soffice`` names the program when it is not on
@@ -277,6 +278,9 @@ def extract(
         isinstance(time_limit, bool) or not isinstance(time_limit, (int, float)) or not math.isfinite(time_limit) or time_limit <= 0
     ):
         raise ValueError("time_limit must be a positive number of seconds, or None")
+    ocr_numbers = check_numbers is not None  # the numbers of OCR pages are read a second time only when asked for
+    if check_numbers is None:
+        check_numbers = "suspect"
     if check_numbers not in (False, "suspect", "tables", "all"):
         raise ValueError("check_numbers must be 'suspect', 'tables', 'all' or False")
     if ocr:
@@ -473,6 +477,8 @@ def extract(
             else False,
         },
     )
+    if ocr and not (ocr_numbers or fast_mix or profile is not None and ocr_capture_type in PHOTO_CAPTURES):
+        doc._ocr_numbers = doc.options["ocr"]["reread_numbers"] = False
     if hybrid is not None:
         doc.options["ocr"]["hybrid"] = hybrid.record
     if force_ocr:

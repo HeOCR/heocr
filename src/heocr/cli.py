@@ -60,8 +60,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--check-numbers",
         choices=("suspect", "tables", "all", "off"),
-        default="suspect",
-        help="read numbers a second time by OCR: suspect digit groups only (default), also every table cell, all amounts and dates, or off",
+        help="read numbers a second time: suspect digit groups of text layers and the numbers of OCR pages, also every table cell, "
+             "all amounts and dates, or off (default: only the suspect digit groups of text layers)",
     )
     parser.add_argument("--form-fields", action="store_true",
                         help="include supported label/value associations in JSON block checks")
