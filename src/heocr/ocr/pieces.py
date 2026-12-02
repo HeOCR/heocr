@@ -40,6 +40,11 @@ COLUMN_ROWS = 3  # rows a column of running text has at least
 COLUMN_WIDTH = 8.0  # line heights: a narrower column is table cells or list numbers, read row by row
 COLUMN_SINGLE = 0.7  # of a column's rows are one piece ...
 COLUMN_FILL = 0.6  # ... and its middle row is this long against its longest
+COLUMN_FULL, COLUMN_FULL_WIDTH = 0.33, 14.0  # or this share of its rows is nearly as long as the longest, and that is this many line heights long
+BESIDE_ROWS = 5  # rows a narrow column has at least, to be told from a table's by where its lines stand
+BESIDE_MATCH = 0.6  # of the shorter column's rows stand level with one of the other's, after the best shift: rows of a table
+BESIDE_WIDE = 7.0  # line heights: one of the two sides has lines about this long, at least; two narrow ones are a table's
+BESIDE_NEAR = 0.2  # line heights: rows this near are level
 COLUMN_CROSSED = 0.05  # of the pieces may cross the empty strip between two columns
 _MEAN, _STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 
@@ -491,9 +496,11 @@ def _running(side, height, depth: int = 0) -> bool:
     table's, however well they keep to a column."""
     rows = _rows(side)
     widths = [max(b[2] for b in row) - min(b[0] for b in row) for row in rows]
+    longest = sorted(widths)[-1 - len(widths) // 10] if widths else 0.0  # not a stray piece's reach
     if (len(rows) >= COLUMN_ROWS and median(widths) >= COLUMN_WIDTH * height
             and sum(len(row) == 1 for row in rows) >= COLUMN_SINGLE * len(rows)
-            and median(widths) >= COLUMN_FILL * sorted(widths)[-1 - len(widths) // 10]):  # not a stray piece's reach
+            and (median(widths) >= COLUMN_FILL * longest
+                 or longest >= COLUMN_FULL_WIDTH * height and sum(w >= 0.85 * longest for w in widths) >= max(COLUMN_ROWS, COLUMN_FULL * len(rows)))):
         return True
     if depth >= 2 or len(rows) < COLUMNS_ROWS:
         return False
@@ -502,6 +509,19 @@ def _running(side, height, depth: int = 0) -> bool:
         if min(len(right), len(left)) >= COLUMN_ROWS and _running(right, height, depth + 1) and _running(left, height, depth + 1):
             return True
     return False
+
+
+def _beside(right, left, height) -> bool:
+    """Whether two sides are columns set on their own, however narrow: the side column of a CV, its lines at heights of their
+    own. The rows of a table stand level on both sides, perhaps all of them moved by the same amount on a curled sheet."""
+    sides = [_rows(side) for side in (right, left)]
+    if min(map(len, sides)) < BESIDE_ROWS or any(sum(len(row) == 1 for row in rows) < COLUMN_SINGLE * len(rows) for rows in sides):
+        return False
+    if max(median(row[0][2] - row[0][0] for row in rows) for rows in sides) < BESIDE_WIDE * height:
+        return False
+    few, many = sorted(([(row[0][1] + row[0][3]) / 2 for row in rows] for rows in sides), key=len)
+    shifts = {0.0} | {b - a for a in few for b in many if abs(b - a) <= height}
+    return max(sum(any(abs(a + shift - b) <= BESIDE_NEAR * height for b in many) for a in few) for shift in shifts) < BESIDE_MATCH * len(few)
 
 
 def _gutters(side, height) -> list[float]:
@@ -535,6 +555,15 @@ def _blocks(boxes, height, depth):
                 right, left = [b for b in between if b[0] >= x], [b for b in between if b[2] <= x]
                 size = min(len(right), len(left)), len(between)
                 if size[0] >= COLUMN_ROWS and (best is None or size > best[0]) and _running(right, height) and _running(left, height):
+                    best = size, low, high, right, left
+        for x in _gutters(boxes, height) if best is None else ():
+            crossing = sorted(middle(b) for b in boxes if b[0] < x < b[2])
+            cuts = [-math.inf, *crossing, math.inf]
+            for low, high in zip(cuts, cuts[1:]):
+                between = [b for b in boxes if low < middle(b) < high]
+                right, left = [b for b in between if b[0] >= x], [b for b in between if b[2] <= x]
+                size = min(len(right), len(left)), len(between)
+                if (best is None or size > best[0]) and _beside(right, left, height):
                     best = size, low, high, right, left
     if best is None:
         return [_rows(boxes)]

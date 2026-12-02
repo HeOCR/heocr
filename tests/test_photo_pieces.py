@@ -129,6 +129,25 @@ class OrderTest(unittest.TestCase):
                 for lean in (0.0, 0.1, -0.1):
                     self.assertEqual(" ".join(item for block in pieces.in_order(found, True, lean) for row in block for item in row), want)
 
+    def test_a_narrow_side_column_is_read_on_its_own(self):
+        # A CV: a list of short lines beside a wide column. Their lines stand at heights of their own; a table's rows do not.
+        side = boxes(*[(26 * k, [(700 - 40 * (k % 3), 800, f"s{k}")]) for k in range(9)])
+        wide = boxes(*[(37 * k, [(160 + 60 * (k % 2), 560, f"w{k}")]) for k in range(7)])
+        want = " ".join([*(f"s{k}" for k in range(9)), *(f"w{k}" for k in range(7))])
+        self.assertEqual(" ".join(self.names(side + wide)), want)
+        rows = boxes(*[(37 * k, [(700 - 40 * (k % 3), 800, f"s{k}"), (160 + 60 * (k % 2), 560, f"w{k}")]) for k in range(9)])
+        for shift in (0, 12):  # a table, also when a curled sheet moves one side down
+            moved = [[b[0], b[1] + shift * (b[4][0] == "w"), b[2], b[3] + shift * (b[4][0] == "w"), b[4]] for b in rows]
+            self.assertIn(" ".join(f"s{k} w{k}" for k in range(9)) if not shift else "s0", " ".join(self.names(moved)))
+            self.assertNotEqual(" ".join(self.names(moved)).split()[:3], ["s0", "s1", "s2"])
+
+    def test_a_column_with_many_short_lines_is_still_a_column(self):
+        # A newsletter: headings, last lines and a short list take up half of the left column's rows.
+        long, short = (0, 460), (300, 460)
+        left = [short, long, long, long, (250, 460), long, long, (240, 460), (320, 460), (290, 460), (200, 460), (280, 460)]
+        found = boxes(*[(40 * k, [(520, 980, f"r{k}"), (*left[k], f"l{k}")]) for k in range(12)])
+        self.assertEqual(" ".join(self.names(found)), " ".join(f"{c}{k}" for c in "rl" for k in range(12)))
+
     def test_a_stray_mark_beside_a_column_changes_nothing(self):
         two = boxes((-300, [(-900, -880, "x")]), *[(40 * k, [(520, 980, f"r{k}"), (0, 460, f"l{k}")]) for k in range(6)])
         self.assertEqual(" ".join(self.names(two)), "r0 r1 r2 r3 r4 r5 x l0 l1 l2 l3 l4 l5")
