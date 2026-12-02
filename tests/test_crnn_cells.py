@@ -25,11 +25,12 @@ from tests.test_ocr_tables import FAKE, LEVELS, TEXTS, scan, scanned_pdf
 class FakeSession:
     """Stands in for an ONNX runtime session: only the declared shapes and metadata matter."""
 
-    def __init__(self, height, *, metadata=None, width_dim="width"):
+    def __init__(self, height, *, metadata=None, width_dim="width", logit=None):
         alphabet = json.dumps(["א", "ב"])
         self._meta = {"heocr.crnn.schema": crnn.SCHEMA, "heocr.crnn.alphabet": alphabet, **(metadata or {})}
         self._height = height
         self._width_dim = width_dim
+        self._logit = logit   # None: all zeros; else the logit of class 1 on every frame (classes 0 and 2 at zero)
         self.fed = []
 
     def get_modelmeta(self):
@@ -46,7 +47,10 @@ class FakeSession:
 
         tensor = feed["image"]
         self.fed.append(tensor.shape)
-        return [np.zeros((1, tensor.shape[3] // 4, 3), dtype=np.float32)]
+        frames = np.zeros((1, tensor.shape[3] // 4, 3), dtype=np.float32)
+        if self._logit is not None:
+            frames[:, :, 1] = self._logit
+        return [frames]
 
 
 def reader_with(session, directory):
@@ -93,6 +97,33 @@ class HeightTest(unittest.TestCase):
         self.assertEqual(crnn.input_width(5000, 10, 48), 2048)
 
 
+@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime, python-bidi)")
+class ConfidenceGateTest(unittest.TestCase):
+    """A model may declare ``heocr.crnn.min_confidence``; a line below it is not read (None)."""
+
+    CROP = Image.new("L", (120, 40), 255)
+
+    def read(self, logit, metadata):
+        with tempfile.TemporaryDirectory() as directory:
+            return reader_with(FakeSession(32, metadata=metadata, logit=logit), directory).recognize(self.CROP)
+
+    def test_a_confident_line_is_read_and_a_doubtful_one_is_not(self) -> None:
+        gate = {"heocr.crnn.min_confidence": "0.9"}
+        self.assertEqual(self.read(3.64, gate), "א")     # softmax(0, 3.64, 0) puts 0.95 on class 1
+        self.assertIsNone(self.read(1.1, gate))           # 0.60
+        self.assertEqual(self.read(1.1, {}), "א")         # no metadata: nothing is gated
+
+    def test_a_line_with_no_characters_is_empty_not_doubtful(self) -> None:
+        self.assertEqual(self.read(-9.0, {"heocr.crnn.min_confidence": "0.99"}), "")
+
+    def test_an_invalid_minimum_confidence_is_refused(self) -> None:
+        for value in ("0", "1.5", "-1", "high", "nan"):
+            with self.subTest(value=value):
+                with tempfile.TemporaryDirectory() as directory:
+                    with self.assertRaisesRegex(ValueError, "minimum-confidence"):
+                        reader_with(FakeSession(32, metadata={"heocr.crnn.min_confidence": value}), directory)
+
+
 class MarginTest(unittest.TestCase):
     def test_the_box_grows_by_shares_of_its_height_and_stays_in_the_image(self) -> None:
         image = Image.new("L", (100, 75))
@@ -124,6 +155,18 @@ class RereadLinesTest(unittest.TestCase):
             self.assertEqual(crnn.reread_lines(doc, image, [OcrLine("  ", [10.0, 10.0, 50.0, 20.0]), OcrLine("a", [10.0, 30.0, 50.0, 40.0])]),
                              ["", "קרא"])
         self.assertEqual(doc._crnn.recognize.call_count, 1)
+
+    def test_a_doubtful_line_keeps_tesseracts_text_and_a_group_with_none_read_is_left_alone(self) -> None:
+        image = Image.new("L", (100, 60), 255)
+        lines = [OcrLine("אבג", [10.0, 10.0, 50.0, 20.0]), OcrLine("דהו", [10.0, 30.0, 50.0, 40.0])]
+        doc = self.doc()
+        doc._crnn.recognize.side_effect = [None, "קרא"]
+        with mock.patch("heocr.contract.time_up", return_value=False):
+            self.assertEqual(crnn.reread_lines(doc, image, lines), ["אבג", "קרא"])
+            doc._crnn.recognize.side_effect = [None, None]
+            self.assertIsNone(crnn.reread_lines(doc, image, lines))
+            doc._crnn.recognize.side_effect = None
+            self.assertEqual(crnn.reread_lines(doc, image, [OcrLine("", [10.0, 10.0, 50.0, 20.0])]), [""])
 
     def test_an_unreadable_box_or_expired_time_leaves_the_group_to_tesseract(self) -> None:
         image = Image.new("L", (100, 60), 255)
@@ -179,9 +222,41 @@ class FormEntryTest(unittest.TestCase):
         histogram = first.histogram()
         self.assertEqual(histogram[0] + histogram[255], first.width * first.height)   # a mask: no grey
         self.assertLess(histogram[0], 121 * 17 + 40)     # about the blue rectangle, not the 80x24 label too
+        # a reader that is not confident reads nothing: the entries stay Tesseract's
+        doubtful = mock.Mock()
+        doubtful.recognize.return_value = None
+        marks = []
+        kept = recover_colored_form_entries(Engine(), rgb, rgb.convert("L"), OcrResult([]), [], 150, lambda: False,
+                                            crnn=doubtful, crnn_read=marks)
+        self.assertEqual(([e.text for e in kept], marks), (texts, []))
         # without a reader, the entries are Tesseract's, unchanged
         plain = recover_colored_form_entries(Engine(), rgb, rgb.convert("L"), OcrResult([]), [], 150, lambda: False)
         self.assertEqual([e.text for e in plain], texts)
+
+
+class PageGateTest(unittest.TestCase):
+    def test_a_reader_that_trusts_no_line_leaves_the_pages_text_to_tesseract(self) -> None:
+        from tests.synth.pdf import PdfPage, lines_block, make_pdf
+
+        scan = PdfPage(images=[(0, 0, 595, 842)], image_gray=0xFF)
+        digital = PdfPage(lines=lines_block(["בגינה צומחים פרחים", "החלון פונה מערבה"]))
+        pdf = make_pdf([scan, digital])
+        options = {"tesseract": FAKE, "ocr_model": "heb", "check_numbers": False}
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {"FAKE_TESSDATA": directory}):
+            os.environ.pop("TESSDATA_PREFIX", None)
+            (Path(directory) / "heb.traineddata").write_bytes(b"fake heb model")
+            baseline = heocr.extract(pdf, **options)
+            with mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:
+                reader = constructor.return_value
+                reader.recognize.return_value = None
+                reader.version, reader.sha256 = "onnxruntime test", "0" * 64
+                gated = heocr.extract(pdf, **options, crnn_model="local.onnx", crnn_sha256="0" * 64)
+        for old, new in zip(baseline.blocks, gated.blocks, strict=True):
+            self.assertEqual([line.text for line in old.lines or []], [line.text for line in new.lines or []])
+            if old.source == "ocr":
+                self.assertIn("crnn_low_confidence", new.flags)
+                self.assertNotEqual((new.ocr or {}).get("engine"), "crnn")
+        self.assertEqual(heocr.validate(gated.to_dict()), [])
 
 
 class CellReadingTest(unittest.TestCase):

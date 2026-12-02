@@ -93,13 +93,26 @@ class CrnnReader:
         if declared is not None and declared != str(image.shape[2]):
             raise ValueError("CRNN ONNX model metadata height differs from its input height")
         self.height = image.shape[2]
+        # A model may declare the lowest mean confidence at which it trusts a line: the optional metadata
+        # ``heocr.crnn.min_confidence``, a number in (0, 1]. Without it nothing is gated.
+        gate = metadata.get("heocr.crnn.min_confidence")
+        self.min_confidence = None
+        if gate is not None:
+            try:
+                self.min_confidence = float(gate)
+            except ValueError:
+                pass
+            if self.min_confidence is None or not 0 < self.min_confidence <= 1:
+                raise ValueError("CRNN ONNX model has an invalid minimum-confidence metadata value")
         self.alphabet = tuple(alphabet)
         self._input, self._output = image.name, logits.name
         self._np = np
         self._get_display = get_display
         self.version = f"onnxruntime {ort.__version__}"
 
-    def recognize(self, crop) -> str:
+    def recognize(self, crop) -> str | None:
+        """The line's text in logical order, or None when the model declares a minimum confidence and
+        the line falls below it (a CRNN writes text for rules and specks; the caller keeps Tesseract's)."""
         from PIL import Image
 
         width = input_width(*crop.size, self.height)
@@ -112,7 +125,15 @@ class CrnnReader:
             raise ValueError("CRNN ONNX line inference failed") from exc
         if logits.shape != (1, width // STRIDE, len(self.alphabet) + 1):
             raise ValueError("CRNN ONNX model returned incompatible line logits")
-        text = ctc_characters(logits[0].argmax(axis=-1), self.alphabet)
+        frames = logits[0]
+        tokens = frames.argmax(axis=-1)
+        if self.min_confidence is not None:
+            # Mean best-class probability over the frames that emit a character; a line that emits none is empty.
+            best = self._np.exp(frames - frames.max(axis=-1, keepdims=True))
+            best = (best.max(axis=-1) / best.sum(axis=-1))[tokens != 0]
+            if best.size and float(best.mean()) < self.min_confidence:
+                return None
+        text = ctc_characters(tokens, self.alphabet)
         return self._get_display(text, base_dir="R")
 
 
@@ -132,13 +153,19 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             continue
         original = block.text
         readings = [reader.recognize(image.crop(box)) for box in boxes]
+        if all(reading is None for reading in readings):
+            block.flags.append("crnn_low_confidence")
+            continue
         for line, reading in zip(block.lines, readings, strict=True):
-            line.text = reading
+            if reading is not None:
+                line.text = reading
         block.text = "\n".join(line.text for line in block.lines)
         difference += sum(not c.isspace() for c in block.text) - sum(not c.isspace() for c in original)
         stale = set(text_flags(original)) | {"numbers_from_second_reading", "latin_from_second_reading"}
         block.flags[:] = [flag for flag in block.flags if flag not in stale] + text_flags(block.text)
-        if any(not reading.strip() for reading in readings):
+        if any(reading is None for reading in readings):
+            block.flags.append("crnn_low_confidence_lines")
+        if any(reading is not None and not reading.strip() for reading in readings):
             block.flags.append("crnn_empty_line")
         block.ocr = {"engine": "crnn", "layout_engine": "tesseract", "dpi": round(scale * 72, 1),
                      "model_sha256": reader.sha256, "status": "unverified"}
@@ -151,16 +178,20 @@ def reread_lines(doc, image, lines) -> list[str] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
     Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
-    invents text for rules and specks); a line whose box is empty, or an expired time limit, leaves the whole
-    group to Tesseract.
+    invents text for rules and specks), a line below the model's minimum confidence keeps Tesseract's text,
+    and a group where the CRNN read no line, a line whose box is empty, or an expired time limit leaves the
+    whole group to Tesseract.
     """
     from heocr.contract import time_up
 
     reader = doc._crnn
     readings = []
+    read_any = False
     for line in lines:
         box = line_box(image, line.bbox, 1.0, CROP_MARGIN_X, CROP_MARGIN_Y)
         if box[0] >= box[2] or box[1] >= box[3] or time_up(doc):
             return None
-        readings.append(reader.recognize(image.crop(box)) if line.text.strip() else "")
-    return readings
+        reading = reader.recognize(image.crop(box)) if line.text.strip() else ""
+        readings.append(line.text if reading is None else reading)
+        read_any = read_any or (reading is not None and bool(line.text.strip()))
+    return readings if read_any or not any(line.text.strip() for line in lines) else None

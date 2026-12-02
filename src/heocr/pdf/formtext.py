@@ -78,7 +78,7 @@ def recover_colored_form_entries(engine, rgb, gray, native, tables, dpi, stop, c
             entry = replace(line, paragraph=("heocr-form-entry", str(len(confirmed))))
             if crnn is not None and not stop():
                 reading = crnn.recognize(padded)
-                if reading.strip():
+                if reading is not None and reading.strip():
                     entry = replace(entry, text=reading, words=[])
                     if crnn_read is not None:
                         crnn_read.append(entry.paragraph[1])
