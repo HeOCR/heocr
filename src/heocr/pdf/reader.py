@@ -2568,6 +2568,7 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         )
         doc.unread.append(Unread(scope="page", reason="ocr_route_unavailable", page=index, detail=f"class {page_class}; {reason}"))
         return
+    engine.hebrew_page = None
     image, scale = rendered if rendered is not None else _render(page)
     if scale * 72 < RENDER_DPI and rendered is None:
         flags = flags + ["render_dpi_reduced"]
@@ -2805,6 +2806,9 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
             if edges_read:
                 signals["ocr_phone_latin_edges"] = edges_read
     # An unruled table is read by Tesseract column by column; its cells are given back in rows.
+    restored = sum(line.word_order_restored for line in result.lines)
+    if restored:
+        signals["ocr_word_order_lines"] = restored
     ltr_changes = ocr_layout.normalize_ltr(result.lines) if layout and doc._rtl else 0
     unruled = table_rows(result.lines, scale, doc._rtl, layout=layout) if OCR_TABLE_ROWS else []
     taken = {id(line) for table in unruled for line in table.lines}
@@ -3262,6 +3266,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     if reading is not None and any(line.strip() for line in reading):
                         text, cell_crnn = "\n".join(line for line in reading if line.strip()), True
                         cell_flags.append("crnn_cell_read")
+                if result is not None and not cell_crnn and any(line.word_order_restored for line in result.lines):
+                    cell_flags.append("ocr_word_order")
                 psms[psm] += 1
                 if result is not None:
                     lines_all.extend(result.lines)
