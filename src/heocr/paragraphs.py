@@ -72,14 +72,13 @@ class _Line:
     bottom: float
     block: int
     page: int | None
-    rows: bool = False
+    rows: bool = False  # in a block flagged ``ocr_rows``: rows of cells, kept one to a line
     run: int = -1  # the column run it belongs to (``_runs``)
     # Set by ``_measure``: the reference edges of its neighbours, and whether it reaches the far one.
     first: float | None = None
     last: float | None = None
     pitch: float | None = None  # the usual distance from a line to the next, near this one
     full: bool = True
-    rows: bool = False  # in a block flagged ``ocr_rows``: rows of cells, kept one to a line
     centred: bool = False  # set in from both edges alike: a heading, which stands alone
     verse: bool = False  # in a stretch of lines that stop short, one after another: not prose
 

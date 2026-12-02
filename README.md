@@ -50,6 +50,20 @@ The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with
 
 heocr reads a photographed page piece by piece, with a small text detector that finds the lines and table cells, and turns sideways pages upright. The detector's file is in the wheel; an install from GitHub lacks it, reads photos the ordinary way and says `photo_detector_unavailable` (`heocr --download-model ppocrv5_mobile_det` adds it). See [the guide](docs/guide.md#photographed-pages).
 
+## What a default run uses
+
+heocr 0.4.0 from PyPI, with no options, reads page images with these parts. A result of "heocr 0.4.0" is a result of all of them together, not of one model.
+
+| Part | Photos of pages | Scans, and images in documents |
+| --- | --- | --- |
+| **Finding the text** | PP-OCRv5 mobile detector, by PaddlePaddle (`ppocrv5_mobile_det.onnx`, in the wheel) | Tesseract's page segmentation |
+| **Which way up** | heocr's own classifier (`orient-v1.onnx`, in the package); the four quarter turns if the page still reads badly | The four quarter turns, when a page reads badly |
+| **Reading the letters** | `heocr_modern_measured` (Modern MEASURED v1.0, in the wheel), run by your Tesseract | The same |
+| **Order of the text** | heocr's rules: columns from the right, an open book's right page first | Tesseract's order; heocr reads the two pages of a PDF spread one after the other |
+| **Tables** | heocr's rules: rows and columns from the places of the pieces | heocr finds ruled tables and reads them cell by cell |
+
+A PDF page with a good text layer, and an office or web file, is read by heocr's own code with no model. The record's `producer` names the heocr version, the Tesseract version, the recognizer and the photo detector, each model with its SHA-256. The classifier is part of heocr itself.
+
 ## Automatic OCR routing
 
 Automatic routing is experimental. Opt in with `--ocr-model auto`. Install the
@@ -88,7 +102,7 @@ needs a different route.
 
 | Document or goal | Option |
 | --- | --- |
-| Angled standalone phone photo | [`--profile phone-specialist`](docs/guide.md#phone-specialist-profile) uses local modern_v1 and guarded perspective correction. |
+| Angled phone photo that reads badly by default (photos need no option) | [`--profile phone-specialist`](docs/guide.md#phone-specialist-profile) uses local modern_v1 and guarded perspective correction. |
 | Scanned page with columns, mixed-direction lines or possible tables | [`--ocr-layout v1`](docs/guide.md#geometric-ocr-layout) enables geometric OCR layout. |
 | Borderless table in a text-layer PDF | The [`heocr[tables]` extra](docs/guide.md#learned-tables-extra) enables TableFormer through Python with pinned local weights. |
 | Form fields, checkboxes and groups | [`-f forms`](docs/guide.md#structured-form-output) writes an `hdoc_form.v1` array. |
@@ -106,7 +120,7 @@ The format is decided from the content, never from the file name. The file name 
 |---|---|---|
 | **PDF**, page by page | The text layer, read with our own right-to-left line building, ruled and unruled tables, page furniture (running headers and footers) and repairs. | Each page gets a class from its signals; see the class table below. |
 | | Region OCR for images on text-layer pages. | Ruled tables inside such images are read cell by cell. |
-| | Whole-page OCR for scans. | Ruled tables are read cell by cell; amounts in cells get a second reading by `eng`. |
+| | Whole-page OCR for scans. | Ruled tables are read cell by cell. |
 | | Spreads (two pages side by side) are read as two, the right half first in RTL. | A web page printed from a browser has its site menu given the `navigation` role. |
 | **DOCX** | Our own WordprocessingML reader. | List numbering rendered, foot/endnotes tied to their place, hidden and white text dropped and flagged, embedded images OCR'd. |
 | **DOC, RTF, ODT** | LibreOffice converts to DOCX (optional, see below), then the DOCX reader. | |
@@ -206,7 +220,7 @@ Read once:
 
 The core runs without them. Without them, the parts that need them are reported in `unread`, never guessed.
 
-- **Tesseract** (Apache-2.0), for OCR, with the `heb` model (and `eng` for the second reading of numbers). heocr finds it on the `PATH`, in `$HEOCR_TESSERACT`, or through `tesseract=` / `--tesseract`. Other options:
+- **Tesseract** (Apache-2.0), for OCR, with the `heb` model (and `eng`, for checking reversed digits in PDF text layers and for `--check-numbers`). heocr finds it on the `PATH`, in `$HEOCR_TESSERACT`, or through `tesseract=` / `--tesseract`. Other options:
   - `ocr_lang` / `--ocr-lang` for the languages (default `heb`);
   - `ocr_model` / `--ocr-model` for the OCR model. Use `--ocr-model heb` (or `stock`) to choose stock Tesseract explicitly, or pass a local `.traineddata` file to use your own model.
 - **LibreOffice** (MPL-2.0), for DOC, RTF, ODT, ODS, XLS, ODP and PPT. heocr finds it on the `PATH`, in `$HEOCR_SOFFICE`, or through `soffice=` / `--soffice`; on macOS also in `/Applications`. It runs with a throwaway profile and a time limit. `convert=False` / `--no-convert` turns conversion off.
