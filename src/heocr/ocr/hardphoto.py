@@ -182,15 +182,14 @@ def straightened(gray, piece, near: bool = False, paper: int = 255, rounds: int 
 
     from heocr.ocr import pieces
 
-    image, back = pieces.cut(gray, piece, near, paper)
+    width, height, back = pieces.frame(piece, near)
     if piece.width < 4 * piece.height:
         rounds = 0
-    width = image.width
     places, offsets = np.array([0.0, width]), np.zeros(2)
 
     def along(tall: int):
         """The cut ``tall`` pixels high about the line's middle as it is known now."""
-        middle = (tall - image.height) / 2
+        middle = (tall - height) / 2
         step = max(4, round(piece.height / 4))
         edges = [*range(0, width, step), width]
         moved = np.interp(edges, places, offsets).tolist()
@@ -210,9 +209,9 @@ def straightened(gray, piece, near: bool = False, paper: int = 255, rounds: int 
         offsets = np.interp(at, places, offsets) + np.interp(at, *found)
         places = at
     if not offsets.any() and not lean:
-        return image, back
-    half = image.height / 2
-    return along(image.height), lambda x, y: back(x + lean * (half - y), y + float(np.interp(x, places, offsets)))
+        return pieces.cut(gray, piece, near, paper)
+    half = height / 2
+    return along(height), lambda x, y: back(x + lean * (half - y), y + float(np.interp(x, places, offsets)))
 
 
 LEANS = 33  # sideways moves tried, per pixel up the letters ...
