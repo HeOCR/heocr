@@ -28,9 +28,11 @@ MARGIN_SIDES = 0.10  # ... and above and below it, or
 MARGIN_NEAR = 0.05  # this much where another piece is closer than that
 THREADS = 4  # of the detector, at most: left to itself it takes one per core of the machine, in every process
 BATCH = 40  # pieces per Tesseract call
+COLUMNS_ROWS = 8  # rows of several columns side by side: fewer, and they may be the cells of a wide table
 COLUMN_ROWS = 3  # rows a column of running text has at least
 COLUMN_WIDTH = 8.0  # line heights: a narrower column is table cells or list numbers, read row by row
 COLUMN_SINGLE = 0.7  # of a column's rows are one piece ...
+COLUMN_CROSSED = 0.05  # of the pieces may cross the empty strip between two columns
 COLUMN_FILL = 0.6  # ... and its middle row is this long against its longest
 _MEAN, _STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 
@@ -300,7 +302,7 @@ def _near(pieces, i: int) -> bool:
 
 class Level:
     """The page with its rows made level: a camera held at an angle tilts them by an amount that changes over the page.
-    ``boxes`` are the pieces' boxes there."""
+    ``boxes`` are the pieces' boxes there, and ``lean`` is how far the columns lean (``_lean``)."""
 
     def __init__(self, pieces):
         import numpy as np
@@ -322,6 +324,7 @@ class Level:
             b, c = (plane[1:] / spread).tolist()
             a = float(plane[0]) - b * origin[0] - c * origin[1]
         self._plane = a, b, c
+        self.lean = _lean(pieces)
         self.boxes = []
         for piece in pieces:
             xs = [x for x, _ in piece.corners()]
@@ -332,6 +335,36 @@ class Level:
     def _to(self, x, y):
         a, b, c = self._plane
         return y - (a * x + b * x * x / 2 + c * x * y)
+
+
+LEANS = 25  # sideways moves tried, per pixel down the page ...
+LEAN_MOST = 0.15  # ... up to this much either way
+LEAN_ACROSS = 0.5  # of the jumps from side to side may be left when the columns are taken as leaning
+LEAN_BETTER = 1.1  # times as well stacked as without one: else the columns stand
+
+
+def _lean(pieces) -> float:
+    """How far the columns lean: the sideways move, per pixel down the page, that stacks the ends of the long pieces best."""
+    import numpy as np
+
+    long = [p for p in pieces if p.width > 4 * p.height]
+    if len(long) < 2 * COLUMN_ROWS:
+        return 0.0
+    height = median(p.height for p in long)
+    ends = np.array([[(p.centre[0] + side * math.cos(p.angle) * p.width / 2, p.centre[1] + side * math.sin(p.angle) * p.width / 2) for p in long]
+                     for side in (-1, 1)])
+
+    def stacked(lean):
+        total = 0
+        for x, y in ((side[:, 0], side[:, 1]) for side in ends):
+            place = (x + lean * y) / height
+            for start in (0.0, 0.5):  # bins a line high, at two offsets
+                total += int((np.unique(np.floor(place + start), return_counts=True)[1] ** 2).sum())
+        return total
+
+    leans = np.linspace(-LEAN_MOST, LEAN_MOST, LEANS).tolist()
+    best = max(leans, key=lambda lean: (stacked(lean), -abs(lean)))
+    return best if stacked(best) > LEAN_BETTER * stacked(0.0) else 0.0
 
 
 def _rows(boxes):
@@ -372,24 +405,61 @@ def read(engine, image, pieces, dpi: int):
     return lines
 
 
-def in_order(boxes, rtl: bool = True) -> list[list[list]]:
+def in_order(boxes, rtl: bool = True, lean: float = 0.0) -> list[list[list]]:
     """Levelled boxes ``[x0, y0, x1, y1, item]`` as blocks in reading order, each a list of rows of items. Columns of running
-    text are read one after the other, the first one first; anything else row by row."""
+    text are read one after the other, the first one first; anything else row by row. On a page seen from the side or turned a
+    little, the strip between two columns can lean and seem crossed: columns are looked for along ``lean`` too, and those taken
+    that leave far fewer jumps from one to the other."""
     if not boxes:
         return []
+    height = median(b[3] - b[1] for b in boxes)
     if not rtl:
-        boxes = [[-b[2], b[1], -b[0], b[3], b[4]] for b in boxes]
-    return [[[b[4] for b in row] for row in block] for block in _blocks(boxes, median(b[3] - b[1] for b in boxes), 0)]
+        boxes, lean = [[-b[2], b[1], -b[0], b[3], b[4]] for b in boxes], -lean
+    blocks = _blocks(boxes, height, 0)
+    if lean and (across := _across(blocks)) >= COLUMN_ROWS:
+        leaning = _blocks([[b[0] + lean * (b[1] + b[3]) / 2, b[1], b[2] + lean * (b[1] + b[3]) / 2, b[3], b[4]] for b in boxes], height, 0)
+        if _across(leaning) <= LEAN_ACROSS * across:
+            blocks = leaning
+    return [[[b[4] for b in row] for row in block] for block in blocks]
 
 
-def _running(side, height) -> bool:
-    """Whether a side of the page is a column of running text: rows of one piece each, long ones, that fill the column. Rows of
-    several pieces, or of short ones, are a table's, however well they keep to a column."""
+def _across(blocks) -> int:
+    """How often the reading jumps sideways, from a piece to one that is not above or below it: between a table's cells, between
+    columns that were not told apart, and once from each column to the next."""
+    pieces = [piece for block in blocks for row in block for piece in row]
+    return sum(a[0] >= b[2] or b[0] >= a[2] for a, b in zip(pieces, pieces[1:]))
+
+
+def _running(side, height, depth: int = 0) -> bool:
+    """Whether a side of the page is running text: a column of it, or several side by side, as on the two pages of an open
+    book. A column has rows of one piece each, long ones, that fill it. Rows of several pieces, or of short ones, are a
+    table's, however well they keep to a column."""
     rows = _rows(side)
     widths = [max(b[2] for b in row) - min(b[0] for b in row) for row in rows]
-    return (len(rows) >= COLUMN_ROWS and median(widths) >= COLUMN_WIDTH * height
+    if (len(rows) >= COLUMN_ROWS and median(widths) >= COLUMN_WIDTH * height
             and sum(len(row) == 1 for row in rows) >= COLUMN_SINGLE * len(rows)
-            and median(widths) >= COLUMN_FILL * sorted(widths)[-1 - len(widths) // 10])  # not a stray piece's reach
+            and median(widths) >= COLUMN_FILL * sorted(widths)[-1 - len(widths) // 10]):  # not a stray piece's reach
+        return True
+    if depth >= 2 or len(rows) < COLUMNS_ROWS:
+        return False
+    for x in _gutters(side, height):
+        right, left = [b for b in side if b[0] >= x], [b for b in side if b[2] <= x]
+        if min(len(right), len(left)) >= COLUMN_ROWS and _running(right, height, depth + 1) and _running(left, height, depth + 1):
+            return True
+    return False
+
+
+def _gutters(side, height) -> list[float]:
+    """The middles of the side's empty strips, a line high or wider, that hardly a piece crosses; the widest first."""
+    few = COLUMN_CROSSED * len(side)
+    edges = sorted([(b[0], 1) for b in side] + [(b[2], -1) for b in side])
+    found, over, start = [], 0, None
+    for x, step in edges:
+        if start is not None and x - start >= height:
+            found.append((x - start, (x + start) / 2))
+        over += step
+        start = x if over <= few else None
+    return [x for _, x in sorted(found, reverse=True)[:4]]
 
 
 def _blocks(boxes, height, depth):
