@@ -52,7 +52,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
 )
 from heocr.pdf import numberflags
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
-from heocr.pdf.frame import frame_of
+from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
 from heocr.pdf.lines import Atom, PageLines, build_lines, line_is_rtl, logical_text, paragraphs
 from heocr.pdf.columns import UNRESOLVED, Segment, arrange, compact_table_hint
@@ -232,7 +232,10 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             if not ch.isspace():
                 # Invisible text is masked too: it sits over the image that holds the same words.
                 out.drawn_boxes.append(box)
-            angle = raw.FPDFText_GetCharAngle(textpage, index)
+            angle, slant = char_angle(raw, textpage, index)
+            if slant is not None:
+                # The lean would close the gaps between words.
+                box = frame.box(*slant.upright_box(left, bottom, right, top))
             rotated = angle >= 0 and abs(math.sin(frame.angle(angle))) > ROTATED_SIN and not ch.isspace()
             # Keep the ligature letters at the same position, as PDFium does for mapped ligatures.
             for char in characters:

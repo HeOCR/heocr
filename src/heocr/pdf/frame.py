@@ -24,6 +24,7 @@ in that frame: the top-left corner of the visible box is (0, 0), and y grows dow
 
 from __future__ import annotations
 
+import ctypes
 import math
 from dataclasses import dataclass
 
@@ -81,6 +82,47 @@ class Frame:
         return not (0.0 <= cx <= self.width and 0.0 <= cy <= self.height)
 
 
+@dataclass(frozen=True)
+class Slant:
+    """A shear that leans letters over an upright baseline: how browsers and office programs draw italics in a font
+    that has none, as most Hebrew fonts haven't. pdfium's loose boxes take in the lean, so each reaches into the next."""
+
+    matrix: tuple[float, float, float, float, float, float]
+
+    def upright_box(self, left: float, bottom: float, right: float, top: float) -> tuple[float, float, float, float]:
+        """A slanted character's user-space box as it would be without the lean. Boxes along another line stay."""
+        a, b, c, d, e, f = self.matrix
+        if abs(b) <= ROTATED_SIN * abs(a) and d:
+            lean = sorted(((bottom - f) * c / d, (top - f) * c / d))
+            x0, x1 = left - lean[0], right - lean[1]
+            return (x0, bottom, x1, top) if x1 > x0 else (left, bottom, right, top)
+        if abs(a) <= ROTATED_SIN * abs(b) and c:
+            lean = sorted(((left - e) * d / c, (right - e) * d / c))
+            y0, y1 = bottom - lean[0], top - lean[1]
+            return (left, y0, right, y1) if y1 > y0 else (left, bottom, right, top)
+        return left, bottom, right, top
+
+
+def char_angle(raw, textpage, index: int) -> tuple[float, Slant | None]:
+    """A character's angle (pdfium's, in radians, below zero for an error) and its slant, if it has one.
+
+    pdfium takes the angle from the letter's side (atan2(c, a) of its matrix), so slanted letters on an upright
+    baseline seem rotated. For them it is taken from the baseline instead."""
+    angle = raw.FPDFText_GetCharAngle(textpage, index)
+    if angle <= 0:
+        return angle, None
+    matrix = raw.FS_MATRIX()
+    if not raw.FPDFText_GetMatrix(textpage, index, ctypes.byref(matrix)):
+        return angle, None
+    a, b, c, d = matrix.a, matrix.b, matrix.c, matrix.d
+    size = math.hypot(a, b) * math.hypot(c, d)
+    if not size or abs(a * c + b * d) <= ROTATED_SIN * size:
+        return angle, None
+    if min(abs(math.sin(angle)), abs(math.cos(angle))) > ROTATED_SIN:
+        angle = -math.atan2(b, a) % (2 * math.pi)
+    return angle, Slant((a, b, c, d, matrix.e, matrix.f))
+
+
 def upright(angle: float) -> bool:
     return abs(math.sin(angle)) <= ROTATED_SIN and math.cos(angle) > 0
 
@@ -97,7 +139,7 @@ def _layer_mostly_upright_in_user_space(page) -> bool:
             code = raw.FPDFText_GetUnicode(textpage, index)
             if code <= 32 or not raw.FPDFText_GetTextObject(textpage, index):
                 continue
-            angle = raw.FPDFText_GetCharAngle(textpage, index)
+            angle, _ = char_angle(raw, textpage, index)
             if angle < 0:  # pdfium's error value
                 continue
             total += 1
