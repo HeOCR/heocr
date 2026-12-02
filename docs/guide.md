@@ -777,7 +777,7 @@ The options, all keyword-only:
 | `tesseract` | found | The Tesseract program, when it is not on the `PATH` |
 | `ocr_model` | `"heocr_modern_v1"` | The GitHub install has no bundled models and falls back to stock Tesseract with `bundled_model_unavailable`. Choose `"heb"`, `"stock"` or `None` to select stock explicitly, or pass a local `.traineddata` path. |
 | `force_ocr` | `False` | Read every PDF page by OCR, its text layer ignored (`--force-ocr`); flags each page `ocr_forced`. Needs `ocr` |
-| `check_numbers` | `"suspect"` | The second reading of numbers (below) |
+| `check_numbers` | `None` | The second reading of numbers (below) |
 | `repairs` | `True` | `False` turns every repair rule off: the text exactly as extracted |
 | `convert`, `soffice`, `convert_timeout` | `True`, found, 180 s | LibreOffice for the older office formats |
 | `max_pages` | 2,000 | Pages or image frames read at most (below) |
@@ -912,20 +912,20 @@ if "time_limit_reached" in doc.flags:
 
 ## The number checks
 
-Numbers matter most in the documents heocr is built for, so it reads them a second time. Every second reading is logged next to the first, and a reviewer or a program can revert it.
+heocr can read numbers a second time. Every second reading is logged next to the first, and a reviewer or a program can revert it. By default it does so only for text-layer lines whose digit groups look reversed.
 
 **On text-layer PDFs,** `check_numbers` chooses which lines are read again by OCR of their own image:
 
 | `check_numbers` | |
 |---|---|
-| `"suspect"` (default) | Only lines with a reversed-looking digit group (`000,005,8`): the evidence the `reversed_digit_groups` repair needs |
+| not given (default), `"suspect"` | Only lines with a reversed-looking digit group (`000,005,8`): the evidence the `reversed_digit_groups` repair needs |
 | `"tables"` | Also every table cell with an amount, a percentage or a date |
 | `"all"` | Every line and cell with them; trustworthy disagreements are flagged |
 | `False` (`--check-numbers off`) | No second reading |
 
 A digit group is repaired only when the second reading confirms one of its two readings (`digit_groups_confirmed`). Otherwise it stays as read, flagged `digit_groups_suspect`. A block whose numbers disagree with the second reading is flagged `number_disagreement`, and one whose numbers could not all be confirmed is flagged `numbers_unconfirmed`.
 
-**On OCR pages,** words with digits are read again by Tesseract's `eng` model, the number model, which reads digits better than `heb`. So are number segments, cut section labels, and the whole page once more. A reading replaces heb's only on fixed rules:
+**On OCR pages,** numbers are read once by default. With `--check-numbers suspect` (or `tables`, `all`) they are read again. It was the default until it was measured: on our own pages the second reading broke more numbers than it fixed and took much longer. What it does when asked for: words with digits are read again by Tesseract's `eng` model, the number model, which reads digits better than `heb`. So are number segments, cut section labels, and the whole page once more. A reading replaces heb's only on fixed rules:
 - the number model must be confident, or the label sequence must vouch for it;
 - it never adds text that heb did not read.
 
@@ -990,10 +990,8 @@ Selecting `heocr_modern_v1` sets the primary model. The mixed reviewer
 continues to use installed stock Hebrew and English. The HeOCR-based mixed
 reviewer produced the same fixture outputs in a paired check, so the product
 keeps the stock reviewer. If either reviewer model is unavailable or the
-review cannot confirm the proposal, the primary reading is retained. Use
-`--check-numbers off` (`check_numbers=False` in Python) to skip this English
-page pass and its mixed review on the ordinary OCR route. This also disables
-number checks.
+review cannot confirm the proposal, the primary reading is retained. This English page pass and its mixed review belong to the number checks of
+OCR pages, so they run only with `--check-numbers suspect`, `tables` or `all`.
 
 For a reproducible product run, check the primary route in
 `ocr.model_route` and pin the Tesseract binary plus every model recorded in

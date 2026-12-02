@@ -51,7 +51,7 @@ class NumberWordsTest(unittest.TestCase):
 
     def read(self, words: list[str], second: str, confidence: str = "90.0", gaps: list[int] | None = None, **kwargs) -> heocr.Document:
         with mock.patch.dict(os.environ, {"FAKE_TSV": self.page(words, gaps), "FAKE_WORD": second or NOTHING, "FAKE_CONF": confidence}):
-            return heocr.extract(make_pdf([PdfPage(images=[(0, 0, 595, 842)])]), tesseract=FAKE, **kwargs)
+            return heocr.extract(make_pdf([PdfPage(images=[(0, 0, 595, 842)])]), tesseract=FAKE, **{"check_numbers": "suspect", **kwargs})
 
     def second_readings(self) -> list[str]:
         calls = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
@@ -142,7 +142,7 @@ class NumberWordsTest(unittest.TestCase):
         Path(state).unlink(missing_ok=True)
         env = {"FAKE_TSV": str(path), "FAKE_WORD_SEQ": "|".join(a or NOTHING for a in answers), "FAKE_WORD_STATE": state, "FAKE_CONF": confidence}
         with mock.patch.dict(os.environ, env):
-            return heocr.extract(make_pdf([PdfPage(images=[(0, 0, 595, 842)])]), tesseract=FAKE)
+            return heocr.extract(make_pdf([PdfPage(images=[(0, 0, 595, 842)])]), tesseract=FAKE, check_numbers="suspect")
 
     def test_a_cut_label_read_whole_with_low_confidence_is_used(self) -> None:
         # set C pdf_t3_pua_font: heb reads "2.2.4." at a line's start as "4."; eng reads the same crop
@@ -532,6 +532,14 @@ class NumberWordsTest(unittest.TestCase):
     def test_a_currency_sign_is_not_taken_into_a_run(self) -> None:
         doc = self.read(["סכום", "20000", "₪"], "256,000")
         self.assertEqual(doc.blocks[0].text, "סכום 256,000 ₪")
+
+    def test_no_second_reading_unless_asked_for(self) -> None:
+        doc = self.read(["1.", "תאגיד"], "1.1.", check_numbers=None)
+        self.assertEqual(doc.blocks[0].text, "1. תאגיד")
+        self.assertEqual(self.second_readings(), [])
+        self.assertIs(doc.options["ocr"]["reread_numbers"], False)
+        self.assertEqual(doc.options["check_numbers"], "suspect")  # the repair of a text layer's reversed digit groups
+        self.assertNotIn("reread_numbers", self.read(["1.", "תאגיד"], "1.1.").options["ocr"])
 
     def test_no_second_reading_when_number_checks_are_off(self) -> None:
         doc = self.read(["1.", "תאגיד"], "1.1.", check_numbers=False)

@@ -2678,7 +2678,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if not result.words or (result.mean_confidence or 0) < PIECES_MIN_CONFIDENCE:
         return None
     gray = image.convert("L")
-    numbers = number_engine_for(doc) if doc.options.get("check_numbers", "suspect") else None
+    numbers = _ocr_number_engine(doc)
     number_words = None
     if numbers is not None and numbers is not engine:
         number_words = _reread_number_words(numbers, gray, result, dpi, batch=doc._deadline is None)
@@ -2965,7 +2965,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             if switched:
                 probe = None
         if rectified:
-            numbers = number_engine_for(doc) if doc.options.get("check_numbers", "suspect") else None
+            numbers = _ocr_number_engine(doc)
             accepted, blocks, chars = [], [], 0
             for candidate in rectified:
                 validated = _validated_rectified_tables(doc, index, engine, candidate, scale, numbers, image.size)
@@ -3088,7 +3088,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             engine, result = historical
             signals["ocr_old_print"] = "phist_v2"
     first = len(doc.blocks)
-    numbers = number_engine_for(doc) if doc.options.get("check_numbers", "suspect") else None
+    numbers = _ocr_number_engine(doc)
     number_words = None
     if numbers is not None and numbers is not engine:
         batch_numbers = settings.get("number_batch") or (page is None and settings.get("phone_geometry"))
@@ -3838,6 +3838,11 @@ def _second_number_reading(numbers, crop, dpi: int, psm: int, first: dict, cell_
     return text, None, reading
 
 
+def _ocr_number_engine(doc: Document):
+    """The reader of an OCR page's numbers, or None when they are read once."""
+    return number_engine_for(doc) if doc._ocr_numbers and doc.options.get("check_numbers", "suspect") else None
+
+
 def _number_flags_enabled(doc: Document) -> bool:
     # Additional OCR calls could exhaust the document's deadline and truncate its text.
     return bool((doc._ocr_settings or {}).get("flag_numbers")) and doc._deadline is None
@@ -4091,7 +4096,7 @@ def _ocr_regions(
             # In a region, ink beyond the text is often the drawing itself: flagged on the block, for review.
             flags += ("ocr_short_for_ink",)
         first = len(doc.blocks)
-        numbers = number_engine_for(doc) if doc.options.get("check_numbers", "suspect") else None
+        numbers = _ocr_number_engine(doc)
         if numbers is not None and numbers is not engine:
             reread, replaced = _reread_number_words(numbers, region, result, round(scale * 72))
             if reread:
@@ -4195,7 +4200,7 @@ def _region_tables(doc: Document, index: int, engine, region, scale: float, offs
     grids = [g for g in grids if _solid_share(region, g, scale) <= REGION_TABLE_MAX_SOLID_CELLS]
     if not grids:
         return [], 0
-    numbers = number_engine_for(doc) if doc.options.get("check_numbers", "suspect") else None
+    numbers = _ocr_number_engine(doc)
     kept: list[Block] = []
     total = 0
     for grid in grids:
