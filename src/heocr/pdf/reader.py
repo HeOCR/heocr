@@ -183,6 +183,7 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
         count = raw.FPDFText_CountChars(textpage)
         skip_next = False
         skip = 0
+        after_space = False
         for index in range(count):
             if skip_next:
                 skip_next = False
@@ -192,7 +193,12 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 continue
             obj = raw.FPDFText_GetTextObject(textpage, index)
             if not obj:
-                continue  # inserted by pdfium (spaces, line ends), not drawn by the page
+                # Inserted by pdfium (spaces, line ends), not drawn by the page.
+                after_space = raw.FPDFText_GetUnicode(textpage, index) == 0x20
+                if after_space and out.atoms and out.atoms[-1].index == index - 1:
+                    out.atoms[-1].before_space = True
+                continue
+            follows_space, after_space = after_space, False
             code = raw.FPDFText_GetUnicode(textpage, index)
             unmapped = code in (0, 0xFFFE) or raw.FPDFText_HasUnicodeMapError(textpage, index) == 1
             if not unmapped and 0xD800 <= code <= 0xDFFF and index + 1 < count:
@@ -272,7 +278,7 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             rotated = angle >= 0 and abs(math.sin(frame.angle(angle))) > ROTATED_SIN and not ch.isspace()
             # Keep the ligature letters at the same position, as PDFium does for mapped ligatures.
             for char in characters:
-                atom = Atom(char, *box, size or 1.0, index, repaired, font)
+                atom = Atom(char, *box, size or 1.0, index, repaired, font, after_space=follows_space)
                 if rotated:
                     out.rotated += 1
                     out.rotated_atoms.append((atom, round(math.degrees(frame.angle(angle))) % 360))
