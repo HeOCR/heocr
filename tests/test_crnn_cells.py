@@ -89,11 +89,12 @@ class HeightTest(unittest.TestCase):
 
 
 class MarginTest(unittest.TestCase):
-    def test_the_box_grows_by_a_share_of_its_height_and_stays_in_the_image(self) -> None:
+    def test_the_box_grows_by_shares_of_its_height_and_stays_in_the_image(self) -> None:
         image = Image.new("L", (100, 75))
         self.assertEqual(crnn.line_box(image, [10, 20, 60, 30], 1.0), (10, 20, 60, 30))
-        self.assertEqual(crnn.line_box(image, [10, 20, 60, 30], 1.0, 0.2), (8, 18, 62, 32))
-        self.assertEqual(crnn.line_box(image, [1, 1, 99, 11], 2.0, 0.5), (0, 0, 100, 32))
+        self.assertEqual(crnn.line_box(image, [10, 20, 60, 30], 1.0, 0.2, 0.1), (8, 19, 62, 31))
+        self.assertEqual(crnn.line_box(image, [1, 1, 99, 11], 2.0, 0.5, 0.5), (0, 0, 100, 32))
+        self.assertEqual(crnn.line_box(image, [10, 10, 10, 20], 1.0, 0.5, 0.5), (10, 10, 10, 20))   # empty stays empty
 
 
 class RereadLinesTest(unittest.TestCase):
@@ -109,7 +110,15 @@ class RereadLinesTest(unittest.TestCase):
         with mock.patch("heocr.contract.time_up", return_value=False):
             self.assertEqual(crnn.reread_lines(doc, image, lines), ["קרא", "קרא"])
         sizes = [call.args[0].size for call in doc._crnn.recognize.call_args_list]
-        self.assertEqual(sizes, [(53, 23), (95, 35)])
+        self.assertEqual(sizes, [(53, 20), (95, 32)])
+
+    def test_a_line_tesseract_read_as_blank_is_not_read(self) -> None:
+        image = Image.new("L", (100, 60), 255)
+        doc = self.doc()
+        with mock.patch("heocr.contract.time_up", return_value=False):
+            self.assertEqual(crnn.reread_lines(doc, image, [OcrLine("  ", [10.0, 10.0, 50.0, 20.0]), OcrLine("a", [10.0, 30.0, 50.0, 40.0])]),
+                             ["", "קרא"])
+        self.assertEqual(doc._crnn.recognize.call_count, 1)
 
     def test_an_unreadable_box_or_expired_time_leaves_the_group_to_tesseract(self) -> None:
         image = Image.new("L", (100, 60), 255)
@@ -119,6 +128,55 @@ class RereadLinesTest(unittest.TestCase):
             self.assertIsNone(crnn.reread_lines(doc, image, [OcrLine("a", [200.0, 10.0, 300.0, 20.0])]))
         with mock.patch("heocr.contract.time_up", return_value=True):
             self.assertIsNone(crnn.reread_lines(doc, image, [OcrLine("a", [1.0, 1.0, 50.0, 20.0])]))
+
+
+class FormEntryTest(unittest.TestCase):
+    """The entries are found on the blue-only mask, so the CRNN must read that mask, not the page."""
+
+    def test_the_crnn_reads_the_blue_only_crop_not_the_printed_page(self) -> None:
+        import numpy as np
+        from PIL import ImageDraw
+
+        from heocr.ocr.tesseract import OcrResult, OcrWord
+        from heocr.pdf.formtext import recover_colored_form_entries
+
+        rgb = Image.new("RGB", (800, 400), (255, 255, 255))
+        draw = ImageDraw.Draw(rgb)
+        boxes = [(300, 40, 420, 56), (300, 120, 420, 136), (300, 200, 420, 216)]
+        for box in boxes:
+            draw.rectangle(box, fill=(0, 0, 200))
+        draw.rectangle((250, 36, 330, 60), fill=(0, 0, 0))      # a printed label overlapping the first entry
+        draw.rectangle((40, 300, 700, 390), fill=(0, 0, 0))     # enough black print for the ink test
+        texts = ["אבגד", "הוזח", "טיכל"]
+
+        class Engine:
+            psm, lang = 3, "heb"
+
+            def __init__(self):
+                self.rereads = 0
+
+            def recognize(self, image, dpi=None, psm=None):
+                if psm == 11:
+                    return OcrResult([OcrLine(t, list(map(float, b)), [90.0], words=[OcrWord(t, list(map(float, b)), 90.0)])
+                                      for t, b in zip(texts, boxes)])
+                text, box = texts[self.rereads], boxes[self.rereads]
+                self.rereads += 1
+                return OcrResult([OcrLine(text, list(map(float, box)), [90.0], words=[OcrWord(text, list(map(float, box)), 90.0)])])
+
+        crops = []
+        reader = mock.Mock()
+        reader.recognize.side_effect = lambda crop: (crops.append(np.asarray(crop)), "קרנן")[1]
+        marks: list = []
+        entries = recover_colored_form_entries(Engine(), rgb, rgb.convert("L"), OcrResult([]), [], 150, lambda: False,
+                                               crnn=reader, crnn_read=marks)
+        self.assertEqual([e.text for e in entries], ["קרנן"] * 3)
+        self.assertEqual(len(marks), 3)
+        first = crops[0]
+        self.assertEqual(set(np.unique(first)), {0, 255})            # a mask: no grey, no printed black beyond blue ink
+        self.assertLess(int((first == 0).sum()), 121 * 17 + 40)     # about the blue rectangle, not the 80x24 label too
+        # without a reader, the entries are Tesseract's, unchanged
+        plain = recover_colored_form_entries(Engine(), rgb, rgb.convert("L"), OcrResult([]), [], 150, lambda: False)
+        self.assertEqual([e.text for e in plain], texts)
 
 
 class CellReadingTest(unittest.TestCase):

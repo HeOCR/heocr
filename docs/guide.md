@@ -815,7 +815,7 @@ from the working raster. It also reads the lines Tesseract found inside table ce
 its grid, its flag `crnn_cell_read` and its first reading's model `crnn`) and the separately recovered
 colored form entries (flag `crnn_form_entry_read`). Tesseract still reads embedded image regions. Text-layer pages follow the usual routing rules. CRNN blocks record the
 engine, the model checksum and unverified status. Missing readings from the model are flagged.
-A cell or entry whose line box is empty, or read after the time limit, keeps Tesseract's text. Each crop is cut with a margin of 15% of the line's height on every side.
+A cell or entry whose line box is empty, or read after the time limit, keeps Tesseract's text. Each crop is cut with a margin of 15% of the line's height at both ends and 5% above and below. Entries are read from the blue-only crop they were found on; a cell line Tesseract read as blank is not re-read.
 
 Models use an ONNX float32 input of shape `[1, 1, H, width]`, with H of 32 or 48 taken from the
 model's own input shape (the optional metadata `heocr.crnn.height` must agree with it), and logits of shape

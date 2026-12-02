@@ -14,18 +14,20 @@ HEIGHT = 32          # the default and the first models' input height
 HEIGHTS = (32, 48)   # input heights a model may declare (its ONNX input shape)
 STRIDE = 4
 MAX_WIDTH = 2048
-CROP_MARGIN = 0.15   # of the line's height, added on every side of Tesseract's tight box (it can clip end glyphs)
+CROP_MARGIN_X = 0.15  # of the line's height, added at both ends of Tesseract's tight box (it can clip end glyphs)
+CROP_MARGIN_Y = 0.05  # and above and below it (less: neighbouring lines' ascenders and descenders)
 
 
-def line_box(image, bbox, scale: float, margin: float = 0.0) -> tuple[int, int, int, int]:
-    """Convert a working-raster box from points to clipped pixel bounds, grown by ``margin`` of its height."""
+def line_box(image, bbox, scale: float, margin_x: float = 0.0, margin_y: float = 0.0) -> tuple[int, int, int, int]:
+    """Convert a working-raster box from points to clipped pixel bounds, grown by shares of its height."""
     x0, y0, x1, y1 = bbox
-    grow = margin * (y1 - y0) if x1 > x0 and y1 > y0 else 0.0   # an empty box stays empty
+    full = x1 > x0 and y1 > y0   # an empty box stays empty
+    grow_x, grow_y = (margin_x * (y1 - y0), margin_y * (y1 - y0)) if full else (0.0, 0.0)
     return (
-        max(0, math.floor((x0 - grow) * scale)),
-        max(0, math.floor((y0 - grow) * scale)),
-        min(image.width, math.ceil((x1 + grow) * scale)),
-        min(image.height, math.ceil((y1 + grow) * scale)),
+        max(0, math.floor((x0 - grow_x) * scale)),
+        max(0, math.floor((y0 - grow_y) * scale)),
+        min(image.width, math.ceil((x1 + grow_x) * scale)),
+        min(image.height, math.ceil((y1 + grow_y) * scale)),
     )
 
 
@@ -124,7 +126,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
     for block in blocks:
         if not block.lines or block.source != "ocr" or block.kind != "text":
             continue
-        boxes = [line_box(image, line.bbox, scale, CROP_MARGIN) for line in block.lines]
+        boxes = [line_box(image, line.bbox, scale, CROP_MARGIN_X, CROP_MARGIN_Y) for line in block.lines]
         if time_up(doc) or any(x0 >= x1 or y0 >= y1 for x0, y0, x1, y1 in boxes):
             block.flags.append("crnn_line_read_skipped")
             continue
@@ -148,16 +150,17 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
 def reread_lines(doc, image, lines) -> list[str] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
-    Used for table cells and separately recovered form entries, where Tesseract found the lines. A line
-    whose box is empty or outside the image, or an expired time limit, leaves the whole group to Tesseract.
+    Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
+    invents text for rules and specks); a line whose box is empty, or an expired time limit, leaves the whole
+    group to Tesseract.
     """
     from heocr.contract import time_up
 
     reader = doc._crnn
     readings = []
     for line in lines:
-        box = line_box(image, line.bbox, 1.0, CROP_MARGIN)
+        box = line_box(image, line.bbox, 1.0, CROP_MARGIN_X, CROP_MARGIN_Y)
         if box[0] >= box[2] or box[1] >= box[3] or time_up(doc):
             return None
-        readings.append(reader.recognize(image.crop(box)))
+        readings.append(reader.recognize(image.crop(box)) if line.text.strip() else "")
     return readings

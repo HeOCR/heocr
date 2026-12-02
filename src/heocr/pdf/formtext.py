@@ -34,8 +34,12 @@ def _covered(box, other):
     return _overlap(box, other, 0) * _overlap(box, other, 1) >= .4 * (box[2] - box[0]) * (box[3] - box[1])
 
 
-def recover_colored_form_entries(engine, rgb, gray, native, tables, dpi, stop):
-    """Find and reread blue-only text in areas without a native word or table."""
+def recover_colored_form_entries(engine, rgb, gray, native, tables, dpi, stop, crnn=None, crnn_read=None):
+    """Find and reread blue-only text in areas without a native word or table.
+
+    With a CRNN reader, each confirmed entry is read again from the same blue-only crop Tesseract confirmed it on
+    (so printed labels and field rules the mask removed stay out), and the lines it read are listed in ``crnn_read``.
+    """
     if engine.psm != 3 or stop():
         return []
     mask = _ink_mask(rgb, BLUE_MARGIN)
@@ -64,12 +68,20 @@ def recover_colored_form_entries(engine, rgb, gray, native, tables, dpi, stop):
         crop = relaxed.crop((max(0, a - margin), max(0, b - margin),
                              min(rgb.width, c + margin), min(rgb.height, d + margin)))
         checks += 1
+        padded = ImageOps.expand(crop, max(10, margin), 255)
         try:
-            reread = engine.recognize(ImageOps.expand(crop, max(10, margin), 255), dpi=dpi, psm=7)
+            reread = engine.recognize(padded, dpi=dpi, psm=7)
         except OcrUnavailable:
             continue
         if (len(reread.lines) == 1 and _confident(reread.lines[0])
                 and reread.lines[0].text.split() == line.text.split()):
-            confirmed.append(replace(line, paragraph=("heocr-form-entry", str(len(confirmed)))))
+            entry = replace(line, paragraph=("heocr-form-entry", str(len(confirmed))))
+            if crnn is not None and not stop():
+                reading = crnn.recognize(padded)
+                if reading.strip():
+                    entry = replace(entry, text=reading, words=[])
+                    if crnn_read is not None:
+                        crnn_read.append(entry.paragraph[1])
+            confirmed.append(entry)
             excluded.append(line.bbox)
     return confirmed
