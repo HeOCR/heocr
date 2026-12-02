@@ -26,7 +26,7 @@ Nothing is published before the report and before the lead's and Shay's go-ahead
   - whole-page OCR: 0.81 / 0.83.
   - Per document: DOCX 0.02 s without OCR and 0.15 s with it; DOC through LibreOffice 2.8 s.
 - **Packaging dry run:**
-  - the sdist and the pure-Python wheel build;
+  - the sdist and the wheel build (the Python code is pure; the release build adds the two bundled model files);
   - a fresh install, from either, pulls only defusedxml, pypdfium2 and Pillow;
   - the CLI reads the synthetic DOCX, PDF, HTML, XLSX, PPTX and PNG fixtures;
   - NOTICE ships in the wheel.

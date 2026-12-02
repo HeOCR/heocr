@@ -24,9 +24,22 @@ from heocr.ocr.routes import FAST_MIX_DOC_V1, FAST_MIX_PROFILES, FAST_MIX_TABLE_
 from heocr.ocr.tesseract import DEFAULT_LANG, DEFAULT_PSM, _temporary_models, check_settings
 from heocr.tableformer import TableFormerSession
 
-# The default OCR model: HeOCR's modern-print model, bundled in the package (``heocr.models``).
-DEFAULT_MODEL = "heocr_modern_v1"
-# Short names for the bundled models.
+class _DefaultModel(str):
+    """The value of ``ocr_model`` when the caller names none. It equals the plain string, but ``extract`` can tell
+    it from the same words typed by the caller: only the default may fall back to stock Tesseract when the model
+    is missing, and only the default is replaced by ``FIXED_PROFILE_MODEL`` for the options below."""
+
+    __slots__ = ()
+
+
+# The default OCR model: HeOCR's modern-documents model (``heocr_modern_measured``), the same as the command line's.
+# When its file is not installed, stock Tesseract reads instead, and the document says so.
+DEFAULT_MODEL = _DefaultModel("modern-documents")
+# The model the fixed profiles, the capture router and the phone specialist build on, and what they check ``ocr_model``
+# against. With the default ``ocr_model`` and one of those options, this is the model that reads (as it was before
+# the default changed, and as the command line passes it).
+FIXED_PROFILE_MODEL = "heocr_modern_v1"
+# Short names for models.
 MODEL_ALIASES = {"modern": "heocr_modern_v1", "oldprint": "heocr_oldprint_v1"}
 # ``ocr_model`` values that read with stock Tesseract ``ocr_lang`` (the escape hatch from the default).
 STOCK_MODELS = ("heb", "stock")
@@ -139,15 +152,21 @@ def extract(
     ``ocr`` runs the OCR route on pages and regions that need it, through stock Tesseract
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
-    ``ocr_model`` requests HeOCR's modern-print model, ``heocr_modern_v1``, by default. The GitHub
-    install has no bundled models. If you have local model files, ``"oldprint"`` requests
-    ``heocr_oldprint_v1``, and
-    ``"auto"`` picks one of four measured models using a short probe, recorded in ``options.ocr.model_route``
+    ``ocr_model`` requests HeOCR's modern-documents model, ``heocr_modern_measured``, by default: the command
+    line's default. ``"modern"`` requests ``heocr_modern_v1`` (the earlier default), ``"oldprint"`` requests
+    ``heocr_oldprint_v1``; both are downloads (``heocr --download-model NAME``), as is
+    any other model but the one in the release wheel. ``"auto"`` picks one of four measured models using a short probe, recorded in ``options.ocr.model_route``
     and in OCR blocks. A domain name such as ``"pointed"`` sets the model explicitly. The default and
     ``auto`` apply when
-    ``ocr_lang`` is ``heb``; with another ``ocr_lang``, stock Tesseract reads with it. When a bundled model's
+    ``ocr_lang`` is ``heb``; with another ``ocr_lang``, stock Tesseract reads with it. When the default model's
     file is missing (an install from the repository), stock Tesseract reads instead and the document is
-    flagged ``bundled_model_unavailable``. ``ocr_model="heb"`` (or ``"stock"``, or ``None``) reads with stock
+    flagged ``routed_model_unavailable``; a model asked for by name that is not here is reported unread
+    (``ocr_route_unavailable``), except a model of the release wheel, which falls back the same way and is
+    flagged ``bundled_model_unavailable``. With a fast-mix ``profile``, ``ocr_router`` or ``ocr_capture_type``, and with
+    ``profile="phone-specialist"`` on the photos it applies to, the default is the model those options are built on
+    (``heocr_modern_v1``), as it was before the default changed; a document the phone profile passes over is read
+    as it would be without it.
+    ``ocr_model="heb"`` (or ``"stock"``, or ``None``) reads with stock
     Tesseract ``ocr_lang``. A local ``.traineddata`` path runs that model instead of ``ocr_lang``.
     ``form_scan_marks=True`` lets ``Document.to_forms()`` verify printed X marks using scan
     pixels. ``form_grid_recovery=True`` enables geometry-based field pairing in the same
@@ -289,6 +308,15 @@ def extract(
         raise ValueError("check_numbers must be 'suspect', 'tables', 'all' or False")
     if ocr:
         check_settings(ocr_lang, ocr_psm)
+    default_model = isinstance(ocr_model, _DefaultModel)
+    if default_model:
+        # What the command line does when no --ocr-model is given.
+        if ocr_lang != DEFAULT_LANG:
+            ocr_model = None  # a language list that a Hebrew model would replace: stock Tesseract
+        elif ocr_router or ocr_capture_type or profile in FAST_MIX_PROFILES:
+            ocr_model = FIXED_PROFILE_MODEL  # the fast-mix profiles and the routers keep their own model
+        else:  # (the phone-specialist profile takes it below, on the photos it applies to; anything else reads as without it)
+            _ocr_fallback_to_stock = True  # the default model: stock Tesseract reads when its file is missing
     if isinstance(ocr_model, str):
         ocr_model = routes.ROUTES.get(ocr_model, MODEL_ALIASES.get(ocr_model, ocr_model))
     fast_mix_profile = profile if profile in FAST_MIX_PROFILES else None
@@ -298,7 +326,7 @@ def extract(
     if fast_mix_profile in (FAST_MIX_V2, *FAST_MIX_TABLE_PROFILES):
         ocr_phone_latin_edges = ocr_oblique_rivok = ocr_issuer_staggered_lanes = True
     if fast_mix and (
-        not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != DEFAULT_PSM or ocr_model != DEFAULT_MODEL
+        not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != DEFAULT_PSM or ocr_model != FIXED_PROFILE_MODEL
         or check_numbers != "suspect" or ocr_number_batch or ocr_line_batch or ocr_phone_geometry
         or ocr_retry_empty or ocr_straighten_photos or ocr_drop_leaders or ocr_try_turns or ocr_photo_pieces
         or any(value is not None for value in (crnn_model, handwriting, ocr_hybrid, ocr_old_print_model,
@@ -359,7 +387,7 @@ def extract(
     if ocr_router is not None or ocr_capture_type is not None:
         from heocr.ocr.routes import capture_model_for
 
-        if not ocr or ocr_lang != DEFAULT_LANG or ocr_model != DEFAULT_MODEL or crnn_model is not None or handwriting is not None:
+        if not ocr or ocr_lang != DEFAULT_LANG or ocr_model != FIXED_PROFILE_MODEL or crnn_model is not None or handwriting is not None:
             option = "ocr_router" if ocr_router is not None else "ocr_capture_type"
             raise ValueError(f"{option} needs Hebrew Tesseract OCR with the default model option")
         if ocr_capture_type is not None:
@@ -380,7 +408,7 @@ def extract(
             raise ValueError("ocr_line_v6 needs Rivok Full page OCR without CRNN or handwriting")
         if Path(ocr_line_v6).suffix != ".traineddata":
             raise ValueError("ocr_line_v6 needs a local .traineddata file")
-    if ocr_model in STOCK_MODELS or (ocr_model in ("auto", DEFAULT_MODEL) and ocr_lang != DEFAULT_LANG):
+    if ocr_model in STOCK_MODELS or (ocr_model in ("auto", FIXED_PROFILE_MODEL) and ocr_lang != DEFAULT_LANG):
         ocr_model = None  # stock Tesseract: asked for, or a Hebrew model with a language list it would replace
     body = _source_bytes(source)
 
@@ -418,7 +446,7 @@ def extract(
             profile = None
             ocr_layout = "v1"
             check_numbers = False
-            ocr_model = RIVOK_FULL if ocr_capture_type == "scanner" else DEFAULT_MODEL
+            ocr_model = RIVOK_FULL if ocr_capture_type == "scanner" else FIXED_PROFILE_MODEL
             ocr_router = "v2"
     if profile is not None or phone_model is not None or phone_model_sha256 is not None:
         from heocr.models import MODELS
@@ -432,17 +460,19 @@ def extract(
                 classified = classify_capture(body, kind.format)
                 capture = classified[0]
             if capture in PHOTO_CAPTURES:
-                if (not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != 3 or ocr_model != DEFAULT_MODEL
-                        or crnn_model is not None or handwriting is not None or hybrid is not None
+                if (not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != 3
+                        or (ocr_model != FIXED_PROFILE_MODEL and not default_model) or crnn_model is not None or handwriting is not None or hybrid is not None
                         or ocr_old_print_model is not None):
                     raise ValueError("phone-specialist needs local Hebrew Tesseract OCR in page mode 3 "
                                      "with the default page model")
                 if pin is not None:
                     specialist.check_model(pin)
+                if default_model:  # the profile reads photos with the model it is built on, as before
+                    ocr_model, _ocr_fallback_to_stock = FIXED_PROFILE_MODEL, False
                 ocr_router, ocr_layout, ocr_phone_geometry = "v2", "v1", True
                 phone_profile = {
                     "name": profile,
-                    "line_model_sha256": pin[1] if pin is not None else MODELS[DEFAULT_MODEL].sha256,
+                    "line_model_sha256": pin[1] if pin is not None else MODELS[FIXED_PROFILE_MODEL].sha256,
                 }
     whole_document = fast_mix_profile == FAST_MIX_DOC_V1
     if whole_document:

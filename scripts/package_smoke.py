@@ -2,7 +2,7 @@
 
 Run from the repository root with the installed ``heocr`` (a wheel in a fresh venv):
 
-    python scripts/package_smoke.py
+    python scripts/package_smoke.py [--require-models]
 
 The fixtures are the synthetic ones of the test suite (invented text only). The script checks:
 
@@ -10,14 +10,20 @@ The fixtures are the synthetic ones of the test suite (invented text only). The 
 - **its declared dependencies** are exactly the core five;
 - **its licence files** (LICENSE and NOTICE) ship with it;
 - **the ``heocr`` entry point** reads a synthetic DOCX, PDF, HTML, XLSX and PPTX, and JSON output is a valid ``heocr_document.v1`` record;
-- **every runtime dependency's licence** is on the allow-list.
+- **every runtime dependency's licence** is on the allow-list;
+- **the bundled model files** (the default recognizer and the photo detector, heocr.models) match their pins, nothing
+  else of that kind rides along, and each file's licence and notice ship with the package. Without ``--require-models``
+  the two files may be absent (a build from the source tree has neither); with it, which the release build uses,
+  both must be there, and a clean model cache must not stop them from being found.
 
 No OCR and no LibreOffice are needed. Exit code 0 means every check passed.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -47,7 +53,48 @@ def licence_of(dist) -> str:
     )
 
 
+def check_models(require: bool) -> str:
+    """The bundled files: pinned, alone, and found with an empty model cache. Returns a line for the summary."""
+    import heocr
+    from heocr import models
+
+    folder = Path(heocr.__file__).resolve().parent / "models_data"
+    bundled = [m for m in (*models.MODELS.values(), models.PHOTO_DETECTOR) if m.bundled]
+    from heocr.ocr.wayup import SHA256 as orient_sha256
+
+    orient = folder / "orient-v1.onnx"  # HeOCR's own model: in every install, not fetched
+    if not orient.is_file() or models.sha256_of(orient) != orient_sha256:
+        fail("orient-v1.onnx is missing from the installed package or is not the pinned file")
+    if not (folder / "NOTICE.orient-v1").is_file():
+        fail("NOTICE.orient-v1 does not ship with the package")
+    names = {f"{m.name}{m.suffix}" for m in bundled} | {orient.name}
+    for stray in sorted(p.name for p in folder.iterdir() if p.suffix in (".traineddata", ".onnx", ".part") and p.name not in names):
+        fail(f"{stray} is in models_data but is not a bundled file")
+    present = []
+    for model in bundled:
+        for kind in ("LICENSE", "NOTICE"):
+            if not (folder / f"{kind}.{model.name}").is_file():
+                fail(f"{kind}.{model.name} does not ship with the package")
+        path = folder / f"{model.name}{model.suffix}"
+        if not path.is_file():
+            if require:
+                fail(f"{path.name} is not in the installed package")
+            continue
+        if path.stat().st_size != model.size or models.sha256_of(path) != model.sha256:
+            fail(f"{path.name} is not the pinned file")
+        present.append(model)
+    with tempfile.TemporaryDirectory() as empty:
+        os.environ["HEOCR_MODELS"] = empty  # nothing downloaded: the packaged copy must be found
+        for model in present:
+            if models.locate(model).parent != folder:
+                fail(f"{model.name} was not found in the package with an empty model cache")
+    return f"{len(present)} of {len(bundled)} fetched model files, and orient-v1.onnx"
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--require-models", action="store_true", help="fail unless both bundled model files are installed")
+    args = parser.parse_args()
     import heocr
 
     location = Path(heocr.__file__).resolve()
@@ -66,6 +113,7 @@ def main() -> None:
         if not ALLOWED.search(text) or re.search(r"\bGPL\b|General Public", text):
             fail(f"{name}'s licence is not on the allow-list: {text!r}")
 
+    models_line = check_models(args.require_models)
     from tests.synth import html as H
     from tests.synth.docx import Docx, para, table
     from tests.synth.pdf import PdfPage, lines_block, make_pdf
@@ -101,7 +149,7 @@ def main() -> None:
         version = subprocess.run([exe, "--version"], capture_output=True, check=True, text=True).stdout.strip()
         if version != f"heocr {dist.version}":
             fail(f"--version says {version!r}, the package is {dist.version}")
-    print(f"package smoke: OK (heocr {dist.version} from {location.parent}; {len(fixtures)} formats; dependencies {sorted(requires)})")
+    print(f"package smoke: OK (heocr {dist.version} from {location.parent}; {len(fixtures)} formats; dependencies {sorted(requires)}; {models_line})")
 
 
 if __name__ == "__main__":

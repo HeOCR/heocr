@@ -7,9 +7,11 @@ The registry includes HeOCR's releases and optional upstream components.
   the user supplies by path, or one downloaded on purpose with ``heocr --download-model NAME``
   (``download()``). The download is checked against the pinned sha256 and size before it is
   kept.
-- **Bundled models.** ``heocr_modern_v1`` (the default OCR model since 0.2.0) and
-  ``heocr_oldprint_v1`` can ship in model-enabled wheels and resolve without a download.
-  Plain source builds use the same pins and resolve named models from the local cache.
+- **Bundled files.** Two files ship inside the wheel (``heocr/models_data/``) and need no download:
+  the default recognizer ``heocr_modern_measured`` and the photo detector ``ppocrv5_mobile_det``.
+  They are the ones flagged ``bundled``; every other model is a download. The release build fetches
+  the two files by their pins (``scripts/fetch_models.py``); they are never committed, so a source
+  install (for example from GitHub) has neither and falls back as documented.
   ``ocr_model="heb"`` (or ``"stock"``) reads with stock Tesseract ``heb``.
 """
 
@@ -34,29 +36,32 @@ class ReleasedModel:
     doi: str | None  # the release DOI, when one exists
     licence: str
     domain: str = "unassigned"  # the print it is meant for (heocr.ocr.routes); set from evaluation's default-model study
-    bundled: bool = False  # shipped inside the wheel (heocr/models_data/), so it needs no download
+    bundled: bool = False  # shipped inside the release wheel (heocr/models_data/), so it needs no download; only true for what the wheel holds
     hf_revision: str | None = None  # immutable Hugging Face release revision, when pinned
     suffix: str = ".traineddata"  # of the file in the cache
 
 
-def _measured(name: str, domain: str, repo: str, revision: str, filename: str, sha256: str, doi: str) -> ReleasedModel:
+def _measured(name: str, domain: str, repo: str, revision: str, filename: str, sha256: str, doi: str,
+              bundled: bool = False) -> ReleasedModel:
     return ReleasedModel(name=name, sha256=sha256, size=5_678_607,
                          url=f"https://huggingface.co/HeOCR/{repo}/resolve/{revision}/{filename}.traineddata",
-                         doi=f"10.5281/zenodo.{doi}", licence="Apache-2.0", domain=domain, hf_revision=revision)
+                         doi=f"10.5281/zenodo.{doi}", licence="Apache-2.0", domain=domain, hf_revision=revision,
+                         bundled=bundled)
 
 
 # The text detector of the photo reader (heocr.ocr.pieces): PaddlePaddle's own ONNX release of PP-OCRv5 mobile detection.
+# Bundled in the release wheel, like the default recognizer.
 PHOTO_DETECTOR = ReleasedModel(
     name="ppocrv5_mobile_det", sha256="a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d", size=4_826_518,
     url="https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx",
-    doi=None, licence="Apache-2.0", hf_revision="e6f4fa85f00e168c862bc462aebca69eef9b3d3d", suffix=".onnx")
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="e6f4fa85f00e168c862bc462aebca69eef9b3d3d", suffix=".onnx")
 
 MODELS: dict[str, ReleasedModel] = {
     model.name: model
     for model in (
         _measured("heocr_modern_measured", "modern-documents", "heocr-modern-measured",
                   "4641f621ca4a212c5acf1d007f72b716bc2ca10f", "modern_measured",
-                  "17b957f3998d334efda3208bdd49e334e7c4d4da760291e73fec7b013d5ca680", "24615080"),
+                  "17b957f3998d334efda3208bdd49e334e7c4d4da760291e73fec7b013d5ca680", "24615080", bundled=True),
         _measured("heocr_phist_measured", "old-print", "heocr-p-hist-measured",
                   "43999beffe4e4cd88ee80317f237194ce782123b", "phist_v2",
                   "d30f49a830390e90177240b55515c3ba4cd2646250dc34799bc2b4963f3fddd8", "24581274"),
@@ -83,7 +88,6 @@ MODELS: dict[str, ReleasedModel] = {
             doi="10.5281/zenodo.24395097",
             licence="Apache-2.0",
             domain="modern",
-            bundled=True,
         ),
         ReleasedModel(
             # The P-hist v1 pick (r7 arm, heb_final), continued from R7: old and rabbinic print.
@@ -94,7 +98,6 @@ MODELS: dict[str, ReleasedModel] = {
             doi="10.5281/zenodo.24395013",
             licence="Apache-2.0",
             domain="old",
-            bundled=True,
         ),
         ReleasedModel(
             name="heocr_r7",
@@ -166,12 +169,28 @@ def bundled_dir() -> Path:
     return Path(str(files("heocr") / "models_data"))
 
 
+def locate(model: ReleasedModel) -> Path:
+    """The file of a released model that is here: its name in the download cache (``cache_dir``), then, for a
+    bundled model, in the package (``bundled_dir``). The first one whose sha256 is the pin wins, so a wrong
+    file in the cache (a partial or older download) does not hide a good packaged copy. ModelError when
+    neither is there, or when what is there is not the released file."""
+    name = f"{model.name}{model.suffix}"
+    places = [cache_dir() / name, *([bundled_dir() / name] if model.bundled else [])]
+    present = [place for place in places if place.is_file()]
+    if not present:
+        raise ModelError(f"model {model.name} is not downloaded; run: heocr --download-model {model.name}")
+    for place in present:
+        if sha256_of(place) == model.sha256:
+            return place
+    raise ModelError(f"{name} is not the released file (sha256 differs from {model.sha256[:12]}…)")
+
+
 def resolve(spec: str) -> tuple[Path, str, ReleasedModel | None]:
     """(file, language name, released model or None) for a model name or a ``.traineddata`` path.
 
-    A name resolves to the download cache first (``cache_dir``), then to the copy bundled in the
-    package, if any (``bundled_dir``). A released model's file must match its pinned sha256,
-    wherever it came from.
+    A name resolves through ``locate``: the download cache first, then the copy bundled in the package,
+    if the model is one of the bundled ones. A released model's file must match its pinned sha256,
+    wherever it came from; an explicit path is checked the same way and never replaced by another copy.
     """
     path = Path(spec)
     if path.suffix == ".traineddata" or path.is_file():
@@ -179,12 +198,7 @@ def resolve(spec: str) -> tuple[Path, str, ReleasedModel | None]:
             raise ModelError(f"no model file {path.name}")
         name = path.name[: -len(".traineddata")] if path.name.endswith(".traineddata") else path.stem
     elif spec in MODELS:
-        name = spec
-        path = cache_dir() / f"{spec}.traineddata"
-        if not path.is_file() and (bundled_dir() / f"{spec}.traineddata").is_file():
-            path = bundled_dir() / f"{spec}.traineddata"
-        if not path.is_file():
-            raise ModelError(f"model {spec} is not downloaded; run: heocr --download-model {spec}")
+        return locate(MODELS[spec]), spec, MODELS[spec]
     else:
         raise ModelError(f"unknown model {spec!r}; known: {', '.join(sorted(MODELS))}, or a path to a .traineddata file")
     if not name.replace("_", "").replace("-", "").isalnum():

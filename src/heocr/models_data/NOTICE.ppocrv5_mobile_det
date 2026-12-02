@@ -1,0 +1,18 @@
+ppocrv5_mobile_det.onnx (PP-OCRv5_mobile_det), bundled in the heocr wheel.
+sha256 a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d, 4,826,518 bytes.
+
+This file is PaddlePaddle's own ONNX release of PP-OCRv5_mobile_det, one of the
+PP-OCRv5_det text detection models developed by the PaddleOCR team, from
+https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx at revision
+e6f4fa85f00e168c862bc462aebca69eef9b3d3d (file inference.onnx). heocr has not
+changed it. Its Hugging Face page declares the licence apache-2.0 and gives no
+copyright line; that page is the source of the facts here.
+
+The model is licensed under the Apache License, Version 2.0. The licence text
+is in LICENSE.ppocrv5_mobile_det: the standard Apache-2.0 text, supplied by
+heocr because the model's page ships none.
+
+heocr uses it to find the pieces of text on a photographed page
+(heocr.ocr.pieces). It is run on the CPU with onnxruntime.
+
+Neither PaddlePaddle nor the PaddleOCR team endorses heocr.

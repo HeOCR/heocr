@@ -1,22 +1,37 @@
-`orient-v1.onnx` is in the repository and in every install: HeOCR's classifier of lines that stand or are upside down
-(`heocr/ocr/wayup.py`), Apache-2.0. Notice: `NOTICE.orient-v1`.
+`orient-v1.onnx` is in the repository and in every install, GitHub included: HeOCR's own classifier of
+lines that stand or are upside down (`heocr/ocr/wayup.py`, which pins its sha256), Apache-2.0 like heocr.
+Notice: `NOTICE.orient-v1`. It is not fetched at build time.
 
-The GitHub install has no bundled OCR weights. These notices document the models
-from earlier distributions, pinned in `heocr/models.py`:
+The release wheel bundles two more files here, and nothing else. The release build fetches them by their
+pinned revision (`scripts/fetch_models.py`), checks their size and sha256 against `heocr/models.py`, and
+the repository does not hold them. A GitHub install has neither file.
+
+- `heocr_modern_measured.traineddata`: the default recognizer for Hebrew OCR (HeOCR modern MEASURED, a
+  Tesseract model). Licence: `LICENSE.heocr_modern_measured`. Notice: `NOTICE.heocr_modern_measured`.
+- `ppocrv5_mobile_det.onnx`: the text detector that reads photographed pages piece by piece, PaddlePaddle's
+  PP-OCRv5_mobile_det in its own ONNX release. Licence: `LICENSE.ppocrv5_mobile_det`. Notice:
+  `NOTICE.ppocrv5_mobile_det`.
+
+The cache (`$HEOCR_MODELS`, or the user's cache folder) is looked at first, then these files; the sha256
+of each is checked, and a wrong file in the cache does not hide a good one here.
+
+When the default recognizer is missing (an install without the file), heocr falls back to stock
+Tesseract and records `routed_model_unavailable` (or `bundled_model_unavailable` when the model was
+asked for by name). Without the detector, photos are read the old way and the document is flagged
+`photo_detector_unavailable`.
+
+These notices document models that are not in the wheel. They are optional downloads
+(`heocr --download-model NAME`), pinned in `heocr/models.py`:
 
 - `heocr_modern_v1.traineddata`: modern and office print. Notice: `NOTICE.heocr_modern_v1`.
 - `heocr_oldprint_v1.traineddata`: old and rabbinic print. Notices: `NOTICE.heocr_oldprint_v1`, and
   `NOTICE.heocr_oldprint_v1.r7`, since it continues R7.
 
-When the requested bundled model is unavailable, heocr falls back to stock
-Tesseract and records `bundled_model_unavailable`.
-
 Rivok Full and Lite v2.0 int8 are optional downloads from Rivok Labs. See their
 [component model card](MODEL_CARD.heb_rivok.md),
 [licence](LICENSE.heb_rivok) and [notice](NOTICE.heb_rivok).
 
-
-The four measured models used by `--ocr-model auto` are explicitly installed
+The four measured models used by `--ocr-model auto` (one of them is the bundled default) are installed
 with `heocr --download-model auto`. Their immutable revisions, SHA-256 pins, DOIs
 and Apache-2.0 licence are in `heocr/models.py`. The Hugging Face releases
 include each model's licence and notices.

@@ -114,33 +114,74 @@ class ModelRouteTest(unittest.TestCase):
         doc = heocr.extract(SCAN, tesseract=FAKE, ocr_model=str(model))
         self.assertIn("configs/tsv", doc.unread[0].detail)
 
-    def test_the_default_is_the_modern_model(self) -> None:
-        # One model for every document, no router. The test package has no bundled files, so stock heb reads
-        # instead and the document says so.
-        doc = heocr.extract(SCAN, tesseract=FAKE)
-        self.assertEqual(doc.to_dict()["options"]["ocr"]["model"], "heocr_modern_v1")
+    def test_the_packaged_folder_of_the_tests_keeps_the_repositorys_own_files(self) -> None:
+        folder = models.bundled_dir()
+        self.assertTrue((folder / "orient-v1.onnx").is_file())
+        self.assertFalse((folder / "heocr_modern_measured.traineddata").exists())
+        self.assertFalse((folder / "ppocrv5_mobile_det.onnx").exists())
+
+    def test_the_default_is_the_modern_measured_model(self) -> None:
+        # The command line's default. One model for every document, no router. The model is not here, so
+        # stock heb reads instead and the document says so.
+        with mock.patch.object(models, "bundled_dir", return_value=self.cache / "none"):
+            doc = heocr.extract(SCAN, tesseract=FAKE)
+        self.assertEqual(doc.to_dict()["options"]["ocr"]["model"], "heocr_modern_measured")
         self.assertEqual(doc.blocks[0].ocr["model_route"],
-                         {"mode": "fixed", "model": "heb", "unavailable": "heocr_modern_v1"})
-        self.assertIn("bundled_model_unavailable", doc.flags)
+                         {"mode": "fixed", "domain": "modern-documents", "model": "heb",
+                          "reason": "manual_override", "unavailable": "heocr_modern_measured"})
+        self.assertIn("routed_model_unavailable", doc.flags)
         self.assertEqual(doc.blocks[0].ocr["lang"], "heb")
         self.assertEqual(doc.unread, [])
 
-    def test_the_default_reads_with_verified_bundled_weights(self) -> None:
-        bundled = Path(self.tmp.name) / "bundled"
-        bundled.mkdir()
+    def test_the_default_reads_with_the_verified_default_model(self) -> None:
         body = b"invented default model"
-        name = "heocr_modern_v1"
-        (bundled / f"{name}.traineddata").write_bytes(body)
+        name = "heocr_modern_measured"
+        self.cache.mkdir()
+        (self.cache / f"{name}.traineddata").write_bytes(body)
         digest = hashlib.sha256(body).hexdigest()
-        released = models.ReleasedModel(name, digest, len(body), "https://example.invalid/m",
-                                        None, "Apache-2.0", bundled=True)
-        with mock.patch.dict(models.MODELS, {name: released}), mock.patch.object(models, "bundled_dir", return_value=bundled):
+        released = replace(models.MODELS[name], sha256=digest, size=len(body))
+        with mock.patch.dict(models.MODELS, {name: released}):
             doc = heocr.extract(SCAN, tesseract=FAKE, check_numbers=False)
         call = self.recognition_call()
         self.assertEqual(call[call.index("-l") + 1], name)
         self.assertEqual(doc.components[f"tesseract:{name}.traineddata"], f"sha256:{digest}")
-        self.assertEqual(doc.blocks[0].ocr["model_route"], {"mode": "fixed", "model": name})
+        self.assertEqual(doc.blocks[0].ocr["model_route"]["model"], name)
+        self.assertNotIn("routed_model_unavailable", doc.flags)
         self.assertNotIn("bundled_model_unavailable", doc.flags)
+
+    def test_the_names_typed_by_the_caller_are_explicit_choices(self) -> None:
+        # The default falls back to stock Tesseract when its file is missing and says routed_model_unavailable.
+        # The same words, typed, ask for the model by name: the model is in the wheel, so a missing file also
+        # falls back, but the flag is bundled_model_unavailable. A model that is a download is reported unread.
+        typed = heocr.extract(SCAN, tesseract=FAKE, ocr_model="modern-documents")
+        self.assertEqual(typed.unread, [])
+        self.assertIn("bundled_model_unavailable", typed.flags)
+        self.assertNotIn("routed_model_unavailable", typed.flags)
+        # A model that is not in the wheel is a download: asked for by name and not here, it is unread, with the way
+        # to get it, and is never called bundled.
+        explicit = heocr.extract(SCAN, tesseract=FAKE, ocr_model="heocr_modern_v1")
+        self.assertEqual(explicit.unread[0].reason, "ocr_route_unavailable")
+        self.assertIn("run: heocr --download-model heocr_modern_v1", explicit.unread[0].detail)
+        self.assertNotIn("bundled_model_unavailable", explicit.flags)
+        self.assertEqual(explicit.to_dict()["options"]["ocr"]["model"], "heocr_modern_v1")
+        # One that is in the wheel and missing falls back to stock, flagged.
+        wheel_model = heocr.extract(SCAN, tesseract=FAKE, ocr_model="heocr_modern_measured")
+        self.assertIn("bundled_model_unavailable", wheel_model.flags)
+        self.assertEqual(wheel_model.blocks[0].ocr["lang"], "heb")
+
+    def test_the_default_with_another_language_list_is_stock(self) -> None:
+        doc = heocr.extract(SCAN, tesseract=FAKE, ocr_lang="heb+eng")
+        self.assertNotIn("model", doc.to_dict()["options"]["ocr"])
+        self.assertNotIn("routed_model_unavailable", doc.flags)
+
+    def test_the_default_with_a_profile_or_router_keeps_the_model_they_are_built_on(self) -> None:
+        with mock.patch.dict(models.MODELS, self.capture_models()):
+            routed = heocr.extract(SCAN, tesseract=FAKE, ocr_router="v2", ocr_capture_type="phone", check_numbers=False)
+            self.assertEqual(routed.options["ocr"]["model"], "heocr_modern_v1")
+            profiled = heocr.extract(SCAN, tesseract=FAKE, profile="fast-mix-v1", ocr_capture_type="issuer-render")
+            self.assertEqual(profiled.options["ocr"]["model"], "heocr_modern_v1")
+        with self.assertRaisesRegex(ValueError, "default model option"):  # a model chosen by name is still refused
+            heocr.extract(SCAN, tesseract=FAKE, ocr_router="v2", ocr_model="heocr_modern_measured")
 
     def test_short_names_for_the_bundled_models(self) -> None:
         for alias, name in (("modern", "heocr_modern_v1"), ("oldprint", "heocr_oldprint_v1")):
@@ -316,9 +357,7 @@ class ModelRouteTest(unittest.TestCase):
 
             self.log.unlink(missing_ok=True)
             default = heocr.extract(SCAN, tesseract=FAKE, check_numbers=False)
-            call = self.recognition_call()
-            self.assertEqual(call[call.index("-l") + 1], modern)
-            self.assertNotIn("router", default.options["ocr"])
+            self.assertNotIn("router", default.options["ocr"])  # no router unless asked for
 
     def test_v2_routes_a_metadata_free_photo_with_page_perspective(self) -> None:
         from tests.test_phone_geometry import phone_page
@@ -659,6 +698,47 @@ class BundledAndRoutesTest(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def add_own_model(self, wheel, body=None) -> None:
+        """The repository's own model and its notice, which every wheel holds: the real files."""
+        from tests import PACKAGED_DIR
+
+        wheel.writestr("heocr/models_data/orient-v1.onnx", (PACKAGED_DIR / "orient-v1.onnx").read_bytes() if body is None else body)
+        wheel.writestr("heocr/models_data/NOTICE.orient-v1", b"a notice")
+
+    def add_own_model_tar(self, sdist) -> None:
+        from tests import PACKAGED_DIR
+
+        for name in ("orient-v1.onnx", "NOTICE.orient-v1"):
+            sdist.add(PACKAGED_DIR / name, arcname=f"heocr-0.0/src/heocr/models_data/{name}")
+
+    def test_the_repositorys_own_model_is_checked_in_the_wheel_and_the_sdist(self) -> None:
+        import tarfile
+        from zipfile import ZipFile
+
+        from scripts.fetch_models import main as fetch_models
+
+        wheel_path = self.cache / "own.whl"
+        args = ["--check-wheel", str(wheel_path), "--model", self.model.name]
+        member = f"heocr/models_data/{self.model.name}.traineddata"
+        for own, message in ((None, None), (b"another file", "is not the pinned file"), ("absent", "expected exactly one")):
+            with ZipFile(wheel_path, "w") as wheel:
+                wheel.writestr(member, self.body)
+                if own != "absent":
+                    self.add_own_model(wheel, own)
+            if message is None:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(fetch_models(args), 0)
+            else:
+                with self.assertRaisesRegex(SystemExit, message):
+                    fetch_models(args)
+        path = self.cache / "own.tar.gz"  # an sdist without it
+        source = self.cache / "payload"
+        source.write_bytes(self.body)
+        with tarfile.open(path, "w:gz") as sdist:
+            sdist.add(source, arcname=f"heocr-0.0/src/heocr/{member[len('heocr/'):]}")
+        with self.assertRaisesRegex(SystemExit, "expected exactly one"):
+            fetch_models(["--check-sdist", str(path), "--model", self.model.name])
+
     def test_wheel_check_requires_the_selected_model_bytes(self) -> None:
         from zipfile import ZipFile
 
@@ -669,10 +749,12 @@ class BundledAndRoutesTest(unittest.TestCase):
         member = f"heocr/models_data/{self.model.name}.traineddata"
         with ZipFile(wheel_path, "w") as wheel:
             wheel.writestr("heocr/models_data/README.md", b"source-built wheel")
+            self.add_own_model(wheel)
         with self.assertRaisesRegex(SystemExit, "expected exactly one"):
             fetch_models(args)
         for payload in (self.body + b"x", self.body):
             with ZipFile(wheel_path, "w") as wheel:
+                self.add_own_model(wheel)
                 wheel.writestr(member, payload)
             if payload == self.body:
                 with contextlib.redirect_stdout(io.StringIO()):
@@ -693,6 +775,99 @@ class BundledAndRoutesTest(unittest.TestCase):
         (self.cache / "heocr_test.traineddata").write_bytes(self.body)
         self.assertEqual(models.resolve("heocr_test")[0].parent, self.cache)
 
+    def test_a_wrong_file_in_the_cache_does_not_hide_the_packaged_copy(self) -> None:
+        (self.bundled / "heocr_test.traineddata").write_bytes(self.body)
+        (self.cache / "heocr_test.traineddata").write_bytes(b"a partial download")
+        path, name, released = models.resolve("heocr_test")
+        self.assertEqual((path.parent, name, released), (self.bundled, "heocr_test", self.model))
+        self.assertEqual(models.locate(self.model).parent, self.bundled)
+
+    def test_wrong_files_in_both_places_are_refused(self) -> None:
+        (self.bundled / "heocr_test.traineddata").write_bytes(b"another file")
+        (self.cache / "heocr_test.traineddata").write_bytes(b"a partial download")
+        with self.assertRaisesRegex(models.ModelError, "not the released file"):
+            models.resolve("heocr_test")
+
+    def test_an_explicit_path_is_never_replaced_by_another_copy(self) -> None:
+        (self.bundled / "heocr_test.traineddata").write_bytes(self.body)
+        elsewhere = self.cache / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "heocr_test.traineddata").write_bytes(b"not the released file")
+        with self.assertRaisesRegex(models.ModelError, "not the released file"):
+            models.resolve(str(elsewhere / "heocr_test.traineddata"))
+
+    def test_only_a_bundled_model_is_looked_for_in_the_package(self) -> None:
+        other = replace(self.model, name="heocr_other", bundled=False)
+        (self.bundled / "heocr_other.traineddata").write_bytes(self.body)
+        with mock.patch.dict(models.MODELS, {"heocr_other": other}):
+            with self.assertRaisesRegex(models.ModelError, "download-model heocr_other"):
+                models.resolve("heocr_other")
+
+    def test_the_bundled_files_are_the_default_recognizer_and_the_photo_detector(self) -> None:
+        with mock.patch.dict(models.MODELS, clear=False):
+            models.MODELS.pop("heocr_test")
+            bundled = {m.name for m in (*models.MODELS.values(), models.PHOTO_DETECTOR) if m.bundled}
+        self.assertEqual(bundled, {"heocr_modern_measured", "ppocrv5_mobile_det"})
+        self.assertEqual(models.PHOTO_DETECTOR.suffix, ".onnx")
+        for old in ("heocr_modern_v1", "heocr_oldprint_v1"):
+            self.assertFalse(models.MODELS[old].bundled, old)
+
+    def test_the_files_in_the_source_tree_are_the_pinned_ones_or_absent(self) -> None:
+        from tests import PACKAGED_DIR
+
+        for model in (models.MODELS["heocr_modern_measured"], models.PHOTO_DETECTOR):
+            path = PACKAGED_DIR / f"{model.name}{model.suffix}"
+            if path.is_file():
+                self.assertEqual((path.stat().st_size, models.sha256_of(path)), (model.size, model.sha256), path.name)
+
+    def test_the_wheel_check_covers_the_detector_and_refuses_stray_files(self) -> None:
+        from zipfile import ZipFile
+
+        from scripts.fetch_models import main as fetch_models
+
+        wheel_path = self.cache / "test.whl"
+        detector = replace(models.PHOTO_DETECTOR, sha256=hashlib.sha256(self.body).hexdigest(), size=len(self.body))
+        args = ["--check-wheel", str(wheel_path), "--model", "ppocrv5_mobile_det"]
+        with mock.patch.object(models, "PHOTO_DETECTOR", detector), \
+                mock.patch("scripts.fetch_models.PHOTO_DETECTOR", detector):
+            with ZipFile(wheel_path, "w") as wheel:
+                self.add_own_model(wheel)
+                wheel.writestr("heocr/models_data/ppocrv5_mobile_det.onnx", self.body)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(fetch_models(args), 0)
+            with ZipFile(wheel_path, "w") as wheel:
+                self.add_own_model(wheel)
+                wheel.writestr("heocr/models_data/ppocrv5_mobile_det.onnx", self.body + b"x")
+            with self.assertRaisesRegex(SystemExit, "does not match the pinned hash and size"):
+                fetch_models(args)
+            with ZipFile(wheel_path, "w") as wheel:
+                self.add_own_model(wheel)
+                wheel.writestr("heocr/models_data/ppocrv5_mobile_det.onnx", self.body)
+                wheel.writestr("heocr/models_data/heocr_stale.traineddata", b"left over")
+            with self.assertRaisesRegex(SystemExit, "is not a bundled file"):
+                fetch_models(args)
+
+    def test_the_sdist_check_reads_the_source_distribution(self) -> None:
+        import tarfile
+
+        from scripts.fetch_models import main as fetch_models
+
+        path = self.cache / "heocr-0.0.tar.gz"
+        member = f"heocr-0.0/src/heocr/models_data/{self.model.name}.traineddata"
+        args = ["--check-sdist", str(path), "--model", self.model.name]
+        for payload in (self.body, self.body + b"x"):
+            source = self.cache / "payload"
+            source.write_bytes(payload)
+            with tarfile.open(path, "w:gz") as sdist:
+                sdist.add(source, arcname=member)
+                self.add_own_model_tar(sdist)
+            if payload == self.body:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(fetch_models(args), 0)
+            else:
+                with self.assertRaisesRegex(SystemExit, "does not match the pinned hash and size"):
+                    fetch_models(args)
+
     def test_a_bundled_copy_must_match_its_pin(self) -> None:
         (self.bundled / "heocr_test.traineddata").write_bytes(b"not the released file")
         with self.assertRaises(models.ModelError):
@@ -705,7 +880,8 @@ class BundledAndRoutesTest(unittest.TestCase):
         self.assertIn(routes.DEFAULT_DOMAIN, routes.DOMAINS)
         for domain in routes.DOMAINS:
             model = models.MODELS[routes.model_for(domain)]
-            self.assertEqual((model.domain, model.bundled, model.licence), (domain, False, "Apache-2.0"))
+            self.assertEqual((model.domain, model.bundled, model.licence),
+                             (domain, domain == routes.DEFAULT_DOMAIN, "Apache-2.0"))
             self.assertRegex(model.sha256, r"^[0-9a-f]{64}$")
             self.assertRegex(model.hf_revision, r"^[0-9a-f]{40}$")
             self.assertIn(f"/resolve/{model.hf_revision}/", model.url)

@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from heocr import validate
+from heocr.api import DEFAULT_MODEL
 from heocr.cli import main
 
 
@@ -64,7 +65,8 @@ class CliTest(unittest.TestCase):
         doc = heocr.cli.extract(self.input, ocr=False)
         with mock.patch.object(heocr.cli, "extract", return_value=doc) as extract:
             self.assertEqual(main([str(self.input), "--profile", "phone-specialist", "-q"]), 0)
-        self.assertEqual(extract.call_args.kwargs["ocr_model"], "heocr_modern_v1")
+        # The command line passes the default; extract gives a profile the model it is built on (test_models).
+        self.assertEqual(extract.call_args.kwargs["ocr_model"], DEFAULT_MODEL)
 
     def test_declared_capture_reaches_extract(self) -> None:
         out = Path(self.tmp.name) / "out.json"
@@ -121,6 +123,20 @@ class CliTest(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
         self.assertEqual(err.getvalue(), "")
 
+    def test_a_missing_photo_detector_is_reported_with_the_way_to_get_it(self) -> None:
+        from unittest import mock
+
+        import heocr.cli
+
+        doc = heocr.extract(self.input, ocr=False)
+        doc.flags.append("photo_detector_unavailable")
+        err = io.StringIO()
+        with mock.patch.object(heocr.cli, "extract", return_value=doc), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(main([str(self.input), "-q"]), 0)
+        self.assertIn("ppocrv5_mobile_det.onnx", err.getvalue())
+        self.assertIn("heocr --download-model ppocrv5_mobile_det", err.getvalue())
+        self.assertNotIn("download-model auto", err.getvalue())
+
     def test_a_missing_ocr_model_is_reported_even_when_quiet(self) -> None:
         # An install from the repository has no bundled models: stock Tesseract reads instead, and says so.
         from unittest import mock
@@ -155,3 +171,51 @@ class CliTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DefaultsAgreeTest(unittest.TestCase):
+    """``heocr.extract()`` and the command line read a document the same way when no option is given.
+
+    The test runs the command line with only a file name and compares each argument it gives ``extract`` with
+    that parameter's default in the signature, so a new option, or a default changed on one side, is caught here
+    with no change to this test."""
+
+    # Parameters whose default is meant to differ from what the command line passes, with the reason. Empty:
+    # there is none today. A new entry needs a reason that is not "it was easier".
+    INTENDED_DIFFERENCES: dict[str, str] = {}
+
+    def run_cli(self) -> dict:
+        from unittest import mock
+
+        import heocr
+        import heocr.cli
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "input.bin"
+            source.write_bytes(b"not a document")
+            doc = heocr.extract(source, ocr=False)
+            with mock.patch.object(heocr.cli, "extract", return_value=doc) as extract, \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main([str(source)]), 0)
+        self.assertEqual(len(extract.call_args.args), 1)
+        return extract.call_args.kwargs
+
+    def test_every_default_is_the_command_lines(self) -> None:
+        import inspect
+
+        import heocr
+
+        defaults = {name: p.default for name, p in inspect.signature(heocr.extract).parameters.items()
+                    if p.kind is p.KEYWORD_ONLY}
+        passed = self.run_cli()
+        self.assertEqual(sorted(set(passed) - set(defaults)), [], "the command line passes what extract does not take")
+        different = {name: (passed[name], defaults[name]) for name in passed
+                     if name not in self.INTENDED_DIFFERENCES and passed[name] != defaults[name]}
+        self.assertEqual(different, {}, "command line value, extract default")
+        for name, reason in self.INTENDED_DIFFERENCES.items():
+            self.assertTrue(reason)
+            self.assertNotEqual(passed.get(name), defaults[name], f"{name} no longer differs: drop it from the list")
+
+    def test_the_default_model_is_the_modern_documents_domain(self) -> None:
+        self.assertEqual(self.run_cli()["ocr_model"], "modern-documents")
+        self.assertEqual(DEFAULT_MODEL, "modern-documents")
