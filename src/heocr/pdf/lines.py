@@ -36,6 +36,10 @@ TIGHT_JOIN = 0.35
 HUG_MARGIN = 1.1
 # A vertical gap above this many median line heights starts a new paragraph.
 PARAGRAPH_GAP = 0.9
+# Where the PDF library saw a word break between two Latin letters or digits, a gap this much wider than the line's letter
+# gaps is one: a letter that leans into the space ("f", "J") leaves less than WORD_GAP_EM.
+SEEN_WORD_GAP_EM = 0.05
+DRAWN_WORD_GAP_EM = 0.02  # the same where the page draws a space glyph there: only a space taken back leaves less
 # A word break wider than this share of the loose box height, still under a column gap, between two words that
 # hold digits, is a cell gap: table cells set side by side ("QX-418" and "62" in an RTL table). Bidi treats it
 # as a segment separator (a tab, UAX #9 L1), so no direction run crosses it and each cell keeps its place in the row.
@@ -65,6 +69,8 @@ class Atom:
     font: str = ""  # the font's name, recorded for private-use codes (font_private_use_by_ocr)
     reflected_number: tuple[int, int] | None = None  # first stream index and length of this numeric object
     pdf_punctuation: str | None = None  # logical mark witnessed by the PDF's visible glyph
+    after_space: bool = False  # the PDF library put a word break between the character before it in the stream and this one
+    before_space: bool = False  # and between this one and the next
 
     @property
     def cx(self) -> float:
@@ -262,6 +268,27 @@ def _word_gap(ink: list[Atom]) -> float:
     return (tracking + typical_space) / 2
 
 
+def _letter_gap(ink: list[Atom]) -> float:
+    """The usual gap between two Latin letters of a line, in letter heights. Below 0 in a slanted or condensed face."""
+    gaps = [
+        (right.x0 - left.x1) / max(left.height, right.height)
+        for left, right in zip(ink, ink[1:])
+        if not right.after_space and _unit_type(left.text) == _unit_type(right.text) == "L" and max(left.height, right.height) > 0
+    ]
+    return statistics.median(gaps) if gaps else 0.0
+
+
+def _seen_word_break(previous: Atom, atom: Atom, space: bool, least: float) -> bool:
+    """Whether a space (``space``: the stream has one right after ``previous``) stands between two neighbours of a
+    sentence read left to right, and the page shows some of it. The second may be the end of a Hebrew phrase."""
+    kinds = (_unit_type(previous.text), _unit_type(atom.text))
+    return (
+        space and kinds[0] in ("L", "EN")
+        and (kinds == ("L", "R") or (kinds[1] in ("L", "EN") and previous.index == atom.index - 2))
+        and atom.x0 - previous.x1 > least * max(atom.height, previous.height)
+    )
+
+
 def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
     """Visual sequence of character units, with word breaks made explicit as spaces.
 
@@ -275,10 +302,14 @@ def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
     previous_index = -1
     ink = [a for a in component if not a.is_space]
     word_gap = _word_gap(ink) if len(ink) == len(component) else WORD_GAP_EM
+    letter_gap = _letter_gap(ink)
     for index, atom in enumerate(component):
         if atom.is_space:
-            # A space glyph drawn over a letter (a geresh placed on it, say) is not a visual gap.
-            if any(_overlap(atom, other) > 0.5 * min(atom.x1 - atom.x0, other.x1 - other.x0) for other in ink):
+            # A space glyph drawn over a letter (a geresh placed on it, say) is not a visual gap; a letter that
+            # leans into the space of its own sentence ("to join") leaves one.
+            around = component[index - 1 : index + 2 : 2] if 0 < index < len(component) - 1 else []
+            leans = len(around) == 2 and _seen_word_break(*around, around[0].index == atom.index - 1, letter_gap + DRAWN_WORD_GAP_EM)
+            if not leans and any(_overlap(atom, other) > 0.5 * min(atom.x1 - atom.x0, other.x1 - other.x0) for other in ink):
                 continue
             if units and units[-1][0] != " ":
                 units.append((" ", atom))
@@ -299,6 +330,8 @@ def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
                     hugs = other is None or other > gap * HUG_MARGIN
                 if not hugs:
                     units.append((" ", None))
+            elif _seen_word_break(previous, atom, previous.before_space, max(0.0, letter_gap) + SEEN_WORD_GAP_EM):
+                units.append((" ", None))
         units.append((atom.text, atom))
         previous = atom
         previous_index = index
