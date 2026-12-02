@@ -1,0 +1,28 @@
+HeOCR line orientation v1 (upright or turned by 180 degrees)
+Copyright (c) 2026 HeOCR maintainers
+
+This model (orient-v1.onnx, sha256
+30fa4ea26ec2f50aee435c9ac90fb4d0ee349488d5e0e52d2be726ea16f96792, 255,131 bytes)
+and its training and inference code (research/line_orientation_v1) are licensed
+under the Apache License, Version 2.0. See LICENSE.
+
+The network was trained from scratch; it has no base model.
+
+Training data, by group: real line images of official gazette print and other
+public-domain print; openly licensed documents printed and photographed or
+scanned by HeOCR; Knesset documents (plenary protocols), used for training only;
+published Hebrew OCR training pairs (line images with their text) from the
+dataset Rivok/tesseract-heb-rivok-v2-lines by Rivok Labs
+(https://huggingface.co/datasets/Rivok/tesseract-heb-rivok-v2-lines), licensed
+CC BY-SA 4.0, made from Wikimedia Commons scans (public domain) and Hebrew
+Wikisource transcriptions, used for training only (credit: Rivok Labs, Hebrew
+Wikisource contributors, Wikimedia Commons); HeOCR's own photographed and
+scanned pages;
+crops of synthetic phone-photographed pages (invented text); and lines rendered with 69 open-licence fonts. The fonts
+are listed with their file names in TRAINING_RECORD.json; each keeps its own
+licence. The Latin words used in the synthetic lines come from a system word
+list. No held-out test page and no partner document was used.
+
+Tools: PyTorch (BSD-3-Clause), ONNX and ONNX Runtime (MIT), Pillow (HPND),
+python-bidi (LGPL; used at training time for visual-order text only, not in
+the model or the inference code).

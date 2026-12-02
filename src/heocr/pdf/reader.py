@@ -2575,7 +2575,7 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     _ocr_page_kept(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
     if (not asked or len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr"
             or asked == "default" and not _ordinary_reading(doc)
-            or "ocr_photo_straightened" in doc.pages[-1].flags  # settled on the straightened image
+            or {"ocr_photo_straightened", "ocr_page_turned"} & set(doc.pages[-1].flags)  # settled already
             or orientation.page_stands(doc.blocks[first_block:], _mostly_unread(doc.pages[-1], doc.unread[first_unread:]))
             or time_up(doc)):
         return
@@ -2602,7 +2602,7 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     pieces = None
     if page is None and _reads_photos(doc) and _taken_by_camera(rendered[0], signals, flags):
-        sure = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn)
+        sure, turn = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn)
         if sure is not None and (sure >= PIECES_SURE or time_up(doc)):
             return
         if sure is not None:  # doubtful: the page is read the ordinary way too, and the fuller reading stays
@@ -2651,32 +2651,40 @@ def _sure_letters(blocks) -> int:
                for block in blocks if ((block.ocr or {}).get("mean_confidence") or 0) >= PLAIN_REREAD_SURE)
 
 
-def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn) -> float | None:
-    """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so."""
-    from heocr.ocr import pieces as found
+def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn) -> tuple:
+    """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so, and the turn the
+    page is to be read in from here on (``turn``, or the one found here)."""
+    from heocr.ocr import pieces as found, wayup
 
     engine = engine_for(doc)
     if engine is None or engine.psm != 3 or not hasattr(engine, "recognize_batch"):
-        return None
+        return None, turn
     detector = found.detector_for(doc)
     if detector is None or time_up(doc):
-        return None
+        return None, turn
     (image, scale), flags = rendered, list(flags)
     size = image.size[0] / scale, image.size[1] / scale
     if turn is not None:
         image, flags = turn[1], flags + ["ocr_page_turned"]
     pieces = detector.find(image)
-    if not pieces or not found.upright(pieces):
-        return None
+    if not pieces:
+        return None, turn
     dpi = round(scale * 72)
     engine.hebrew_page = True
     try:
+        if turn is None and (doc._ocr_settings or {}).get("try_turns"):
+            degrees, image, pieces = found.stand(engine, image, pieces, detector.find, wayup.vote)
+            if degrees:
+                turn = degrees, image, None
+                flags = flags + ["ocr_page_turned"]
+        if not pieces or not found.upright(pieces):
+            return None, turn
         read = found.read(engine, image, pieces, RENDER_DPI)
     except OcrUnavailable:
-        return None
+        return None, turn
     result = OcrResult([line for line, _ in read])
     if not result.words or (result.mean_confidence or 0) < PIECES_MIN_CONFIDENCE:
-        return None
+        return None, turn
     gray = image.convert("L")
     numbers = _ocr_number_engine(doc)
     number_words = None
@@ -2700,7 +2708,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                           {"chars_total": text.chars_total, "chars_read": 0, "chars_ocr": characters, "ink_outside_ocr_share": outside,
                            **({"number_words_reread": number_words[0], "number_words_replaced": number_words[1]} if number_words else {}),
                            "status": "partial" if short else "ocr"}, flags))
-    return result.mean_confidence
+    return result.mean_confidence, turn
 
 
 def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float) -> tuple[int, bool]:
@@ -2837,7 +2845,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                    text_deskew_min: float = DESKEW_TEXT_MIN_DEG, turn=None) -> None:
     """Read a page by OCR. ``rendered`` is (image, pixels per point) when the page is already an
     image (an image file, D4b); otherwise the PDF page is rendered. ``turn`` is the quarter turn the page is to be read
-    in, as ``orientation.best_turn`` gives it."""
+    in, as ``orientation.best_turn`` gives it; its reading may be missing (None)."""
     hybrid = doc._hybrid
     gated = hybrid is not None and hybrid.confidence is not None
     if hybrid is not None and not gated and hybrid.eligible(doc, signals):
@@ -2899,7 +2907,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         turn = orientation.best_turn(engine, image, round(scale * 72), stop=lambda: time_up(doc), first=turned_read[1])
     if turn is not None:
         quarter_turn, upright, reading = turn
-        engine.hebrew_page = is_hebrew(reading.lines) if len(reading.lines) >= PAGE_LINES else None
+        engine.hebrew_page = is_hebrew(reading.lines) if reading is not None and len(reading.lines) >= PAGE_LINES else None
         if quarter_turn:
             size_before_turn = (image.size[0] / scale, image.size[1] / scale)
             image = upright

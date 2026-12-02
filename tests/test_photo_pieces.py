@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw
 
 import heocr
 from heocr import models
-from heocr.ocr import pieces
+from heocr.ocr import pieces, wayup
 from heocr.ocr.pieces import Piece
 from heocr.ocr.regions import is_photo
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
@@ -190,6 +190,7 @@ class Reader:
 class ReaderTest(unittest.TestCase):
     def extract(self, found, engine, *, image=None, kind="PNG", **options):
         image = image or shadow(Image.new("L", (1200, 1600), 250))
+        options.setdefault("ocr_try_turns", False)
         body = BytesIO()
         image.save(body, kind, **({"dpi": (200, 200)} if kind == "PNG" else {}))
         self.detector = mock.Mock()
@@ -200,7 +201,8 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         return doc
 
-    LINES = [Piece((600, 100 + 60 * k), 900, 30, 0.0) for k in range(3)]
+    LINES = [Piece((600, 250 + 60 * k), 900, 30, 0.0) for k in range(3)]
+    TURNS = {"ocr_try_turns": None}  # the default; the tests that script each reading leave the page as it stands
 
     def test_the_pieces_become_the_page(self):
         engine = Reader(["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"])
@@ -210,7 +212,7 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual([line.text for block in doc.blocks for line in block.lines], ["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"])
         self.assertEqual((engine.batches, engine.pages), (1, 0))
         scale = doc.pages[0].width / 1200
-        for got, want in zip(doc.blocks[0].lines[0].bbox, (150, 85, 1050, 115)):
+        for got, want in zip(doc.blocks[0].lines[0].bbox, (150, 235, 1050, 265)):
             self.assertAlmostEqual(got, want * scale, delta=0.5)
 
     def test_cells_come_out_as_a_table_in_rows(self):
@@ -259,29 +261,132 @@ class ReaderTest(unittest.TestCase):
         engine = Reader(["א ב", "ג ד", "ה ו"], confidence=30.0)
         self.assertNotIn("ocr_photo_pieces", self.extract(self.LINES, engine).pages[0].flags)
 
-    def test_a_page_on_its_head_is_turned_first_and_its_boxes_come_back(self):
+    def turned_page(self, transpose):
+        """A page seen turned, its detector and its reader: the lines lie, and read, only as the page stands."""
         upright = Image.new("L", (1200, 1600), 250)
         ImageDraw.Draw(upright).rectangle((100, 100, 300, 160), fill=0)  # dark near the top left when the page stands
-        upside = shadow(upright).transpose(Image.Transpose.ROTATE_180)
+        test = self
 
-        def stands(image):
-            return np.asarray(image.convert("L"))[110:150, 120:280].mean() < 100
+        class Photo(Reader):
+            here, seen = None, []
 
-        good = [OcrLine("מילה " * 12, [150, 85, 1050, 115], [95.0] * 12, ("1", "1"), [OcrWord("מילה", [150, 85, 1050, 115], 95.0)] * 12)]
-        engine = Reader([], page=lambda image: OcrResult(good if stands(image) else []))
-        texts = iter([["א", "ב", "ג"], ["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"]])
+            def recognize_batch(self, images, dpi, *, psm):
+                self.batches += 1
+                # A cut turned by 180 degrees is marked: the black bar drawn at its right end has gone to the left.
+                out = []
+                for image in images:
+                    level = np.asarray(image)
+                    head_down = level[:, : image.width // 8].mean() < level[:, -image.width // 8:].mean()
+                    out.append(self.result("שורה טובה מאוד כאן", image.size) if not head_down else OcrResult([]))
+                return out
 
         def find(image):
-            engine.texts, engine.confidence = next(texts), 95.0 if stands(image) else 20.0
-            return self.LINES
+            dark = np.asarray(image.convert("L")) < 60
+            lines = [piece.centre for piece in test.LINES]
+            if dark[110:150, 120:280].mean() > 0.9:
+                return test.LINES
+            if image.width < image.height:
+                return [Piece((1200 - x, 1600 - y), 900, 30, 0.0) for x, y in lines]
+            if dark[:, :200].mean() > dark[:, -200:].mean():
+                return [Piece((y, 1200 - x), 30, 900, 0.0) for x, y in lines]
+            return [Piece((1600 - y, x), 30, 900, 0.0) for x, y in lines]
 
-        doc = self.extract(find, engine, image=upside)
-        self.assertLessEqual({"ocr_photo_pieces", "ocr_page_turned"}, set(doc.pages[0].flags))
-        self.assertEqual(doc.pages[0].signals["ocr_page_turn_degrees"], 180)
-        self.assertEqual(doc.blocks[0].lines[0].text, "ראשונה אחת")
-        scale = doc.pages[0].width / 1200
-        for got, want in zip(doc.blocks[0].lines[0].bbox, (150, 1485, 1050, 1515)):
-            self.assertAlmostEqual(got, want * scale, delta=0.5)
+        page = upright.copy()
+        for piece in self.LINES:
+            x0, y0, x1, y1 = map(int, piece.bbox())
+            ImageDraw.Draw(page).rectangle((x0, y0, x1, y1), fill=255)
+            ImageDraw.Draw(page).rectangle((x1 - 60, y0, x1, y1), fill=0)
+        image = shadow(page)
+        return (image.transpose(transpose) if transpose is not None else image), find, Photo([])
+
+    def test_which_way_up_is_settled_before_the_page_is_read(self):
+        for transpose, degrees in ((None, None), (Image.Transpose.ROTATE_180, 180), (Image.Transpose.ROTATE_90, 270), (Image.Transpose.ROTATE_270, 90)):
+            with self.subTest(degrees=degrees):
+                image, find, engine = self.turned_page(transpose)
+                doc = self.extract(find, engine, image=image, **self.TURNS)
+                self.assertIn("ocr_photo_pieces", doc.pages[0].flags)
+                self.assertEqual(doc.pages[0].signals.get("ocr_page_turn_degrees"), degrees)
+                self.assertEqual("ocr_page_turned" in doc.pages[0].flags, degrees is not None)
+                self.assertEqual(sum(len(block.lines) for block in doc.blocks), 3)
+                self.assertEqual(engine.pages, 0)  # no whole page was read to find out
+                first = doc.blocks[0].lines[0].bbox
+                scale = doc.pages[0].width / image.width
+                want = {None: (150, 235, 1050, 265), 180: (150, 1335, 1050, 1365), 270: (235, 150, 265, 1050), 90: (1335, 150, 1365, 1050)}[degrees]
+                for got, value in zip(first, want):
+                    self.assertAlmostEqual(got, value * scale, delta=0.6)
+
+    def test_turning_can_be_switched_off(self):
+        image, find, engine = self.turned_page(Image.Transpose.ROTATE_180)
+        self.assertNotIn("ocr_page_turned", self.extract(find, engine, image=image, ocr_try_turns=False).pages[0].flags)
+
+    def test_a_doubtful_turned_page_is_read_again_as_it_was_turned(self):
+        image, find, engine = self.turned_page(Image.Transpose.ROTATE_180)
+        engine.confidence, read = 82.0, []
+        engine.page = lambda seen: read.append(np.asarray(seen.convert("L"))[110:150, 120:280].mean()) or OcrResult([])
+        doc = self.extract(find, engine, image=image, **self.TURNS)
+        self.assertIn("ocr_photo_pieces", doc.pages[0].flags)  # the ordinary reading found nothing
+        self.assertTrue(read)
+        self.assertLess(max(read), 120)  # every whole page read stood: its dark corner was at the top left
+
+
+class StandTest(unittest.TestCase):
+    LINES = [Piece((300, 50 + 40 * k), 500, 20, 0.0) for k in range(8)]
+
+    def stand(self, as_is, turned, vote=None, lines=None):
+        asked = []
+
+        class Engine:
+            @staticmethod
+            def recognize_batch(images, dpi, *, psm):
+                asked.append(len(images))
+                letters, confidence = (as_is, turned)[len(asked) - 1]
+                word = OcrWord("א" * letters, [0, 0, 9, 9], confidence)
+                return [OcrResult([OcrLine(word.text, [0, 0, 9, 9], [confidence], ("1", "1"), [word])] if letters else []) for _ in images]
+
+        degrees, _, _ = pieces.stand(Engine, Image.new("L", (600, 400), 255), lines or self.LINES, lambda image: self.LINES, vote)
+        return degrees, asked
+
+    def test_a_page_that_reads_costs_one_small_reading(self):
+        self.assertEqual(self.stand((10, 95.0), (0, 0)), (0, [pieces.WAY_LINES]))
+
+    def test_only_a_clearly_better_reading_turns_the_page(self):
+        self.assertEqual(self.stand((10, 30.0), (10, 95.0))[0], 180)
+        self.assertEqual(self.stand((10, 30.0), (10, 40.0))[0], 0)
+        self.assertEqual(self.stand((0, 0.0), (2, 95.0))[0], 0)  # too little to go by
+
+    def test_a_vote_is_asked_first_and_read_only_when_it_cannot_tell(self):
+        self.assertEqual(self.stand((10, 30.0), (10, 95.0), vote=lambda cuts: 1), (0, []))  # nothing is read
+        self.assertEqual(self.stand((10, 30.0), (0, 0.0), vote=lambda cuts: -1)[0], 180)
+        self.assertEqual(self.stand((10, 95.0), (0, 0.0), vote=lambda cuts: -1)[0], 0)  # they read well as they are
+        self.assertEqual(self.stand((10, 30.0), (10, 95.0), vote=lambda cuts: 0)[0], 180)
+
+
+class WayUpTest(unittest.TestCase):
+    def test_the_packaged_file_is_the_pinned_one_and_runs(self):
+        import hashlib
+
+        self.assertEqual(hashlib.sha256((models.bundled_dir() / "orient-v1.onnx").read_bytes()).hexdigest(), wayup.SHA256)
+        found = wayup.scores([Image.new("L", (300, 40), 255), Image.new("L", (30, 40), 200)])
+        self.assertEqual(len(found), 2)
+        self.assertTrue(all(math.isfinite(score) for score in found))
+
+    def vote(self, *found):
+        with mock.patch.object(wayup, "scores", return_value=list(found)):
+            return wayup.vote([None] * len(found))
+
+    def test_it_answers_only_when_the_lines_agree(self):
+        self.assertEqual(self.vote(5, 6, 4, 5, 5, 6), -1)
+        self.assertEqual(self.vote(-5, -6, -4, -5, -5, -6), 1)
+        self.assertEqual(self.vote(5, 5, 5, 5, -5, -5), 0)
+        self.assertEqual(self.vote(9, 9, 0.5, 0.5, 0.5, 0.5), 0)  # two lines alone do not speak for six
+        self.assertEqual(self.vote(9, 9), 0)
+        self.assertEqual(self.vote(1.2, 1.2, 1.2, 1.2, 1.2, 1.2), 0)  # all say so, none by much
+
+    def test_another_file_is_not_used(self):
+        wayup._session.cache_clear()
+        self.addCleanup(wayup._session.cache_clear)
+        with mock.patch.object(wayup, "SHA256", "0" * 64):
+            self.assertEqual(wayup.vote([Image.new("L", (300, 40), 255)] * 6), 0)
 
 
 class DetectorFileTest(unittest.TestCase):

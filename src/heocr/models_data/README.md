@@ -1,3 +1,6 @@
+`orient-v1.onnx` is in the repository and in every install: HeOCR's classifier of lines that stand or are upside down
+(`heocr/ocr/wayup.py`), Apache-2.0. Notice: `NOTICE.orient-v1`.
+
 The GitHub install has no bundled OCR weights. These notices document the models
 from earlier distributions, pinned in `heocr/models.py`:
 

@@ -28,12 +28,17 @@ MARGIN_SIDES = 0.10  # ... and above and below it, or
 MARGIN_NEAR = 0.05  # this much where another piece is closer than that
 THREADS = 4  # of the detector, at most: left to itself it takes one per core of the machine, in every process
 BATCH = 40  # pieces per Tesseract call
+WAY_LINES = 6  # long lines read to see which way up a page is
+WAY_SURE = 80.0  # a word counts from this confidence
+WAY_PLAIN = 0.7  # of the letters sure as the page stands: it is the right way up
+WAY_TIMES = 1.5  # the other way up needs this many times the sure letters ...
+WAY_LETTERS = 20  # ... and this many
 COLUMNS_ROWS = 8  # rows of several columns side by side: fewer, and they may be the cells of a wide table
 COLUMN_ROWS = 3  # rows a column of running text has at least
 COLUMN_WIDTH = 8.0  # line heights: a narrower column is table cells or list numbers, read row by row
 COLUMN_SINGLE = 0.7  # of a column's rows are one piece ...
-COLUMN_CROSSED = 0.05  # of the pieces may cross the empty strip between two columns
 COLUMN_FILL = 0.6  # ... and its middle row is this long against its longest
+COLUMN_CROSSED = 0.05  # of the pieces may cross the empty strip between two columns
 _MEAN, _STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 
 
@@ -298,6 +303,45 @@ def _near(pieces, i: int) -> bool:
     reach = MARGIN_SIDES * pieces[i].height
     return any(min(x1, b[2]) > max(x0, b[0]) and b[1] < y1 + reach and b[3] > y0 - reach
                for j, other in enumerate(pieces) if j != i for b in (other.bbox(),))
+
+
+def stand(engine, image, pieces, find, vote=None):
+    """Which way up the page is, before it is read: ``(degrees, image, pieces)``, turned counter-clockwise by ``degrees`` so
+    that it stands, with its pieces found again (``find``). Lines that run up and down show a page on its side. Its head is
+    found by reading a few long lines both ways up; a page whose lines read well as they are costs that one small reading.
+    ``vote(cuts)``, when given, is asked first: 1 (they stand: nothing is read), -1 (they are on their heads: believed
+    unless they read well as they are), or 0 when it cannot tell."""
+    from PIL import Image
+
+    degrees = 0
+    if not upright(pieces):
+        degrees, image = 90, image.transpose(Image.Transpose.ROTATE_90)
+        pieces = find(image)
+    longest = sorted(pieces, key=lambda p: p.width / max(p.height, 1) ** 0.5, reverse=True)[:WAY_LINES]
+    if not longest:
+        return 0, None, []
+    gray = image.convert("L")
+    cuts = [cut(gray, piece)[0] for piece in longest]
+
+    def sure(images):
+        results = engine.recognize_batch(images, 300, psm=7)
+        words = [word for result in results for line in result.lines for word in line.words]
+        letters = [(sum(ch.isalnum() for ch in word.text), word.confidence) for word in words]
+        total = sum(count for count, _ in letters)
+        return sum(count for count, confidence in letters if confidence >= WAY_SURE), total
+
+    answer = vote(cuts) if vote is not None else 0
+    if answer < 1:
+        read, total = sure(cuts)
+        if total and read >= WAY_PLAIN * total:
+            answer = 1  # lines that read well stand, whatever the vote
+        elif answer == 0:
+            other, _ = sure([c.transpose(Image.Transpose.ROTATE_180) for c in cuts])
+            answer = -1 if other > WAY_TIMES * read and other >= WAY_LETTERS else 1
+    if answer < 0:
+        degrees, image = degrees + 180, image.transpose(Image.Transpose.ROTATE_180)
+        pieces = find(image)
+    return degrees, image, pieces
 
 
 class Level:

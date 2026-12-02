@@ -23,6 +23,10 @@ Added for the photo reader, and audited on 2026-12-02 (numpy 2.5.5 and onnxrunti
 | **numpy** | BSD-3-Clause (parts 0BSD, MIT, Zlib, CC0-1.0) | OpenBLAS (BSD-3-Clause) with LAPACK (BSD), and GCC runtime code under GPL-3.0 **with the GCC Runtime Library Exception**, which allows use in programs under any terms |
 | **onnxruntime** | MIT | Libraries listed in its `ThirdPartyNotices.txt`: permissive ones, and Eigen, whose MPL-2.0 covers changes to Eigen's own files only. Its dependencies are flatbuffers (Apache-2.0), packaging (Apache-2.0 or BSD-2-Clause) and protobuf (BSD-3-Clause) |
 
+## HeOCR's own model in the package
+
+`orient-v1.onnx` (255 KB) tells whether a line of text stands or is upside down. HeOCR trained it from scratch; it is Apache-2.0 like heocr. Its training data, with their licences and credits, are named in `heocr/models_data/NOTICE.orient-v1`.
+
 ## Libraries inside pypdfium2's PDFium
 
 These are from the wheel's `BUILD_LICENSES`.
