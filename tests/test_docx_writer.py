@@ -280,5 +280,111 @@ class ApiAndCliTest(unittest.TestCase):
             main([str(self.input), "--no-ocr", "-f", "docx"])
 
 
+class OcrDirectionTest(unittest.TestCase):
+    """OCR states "rtl" for every block, so the writer decides from the letters. Text is invented."""
+
+    @staticmethod
+    def _ocr(kind: str = "text", text: str = "", **kw) -> Block:
+        return Block(kind=kind, text=text, source="ocr", direction="rtl", **kw)
+
+    @staticmethod
+    def _bidi(para) -> bool:
+        node = para.find(f"{W}pPr/{W}bidi")
+        return node is not None and node.get(W + "val") != "0"
+
+    def _paras(self, blocks: list[Block]) -> list:
+        doc = _doc(format="image")
+        doc.blocks = blocks
+        return _body_xml(doc).findall(W + "p")
+
+    def test_english_ocr_paragraphs_are_left_to_right(self) -> None:
+        paras = self._paras([
+            self._ocr(text="The meeting starts at nine. Bring the green folder."),
+            self._ocr("heading", "Quarterly Notes", level=1),
+            self._ocr("list_item", "Order twelve boxes.", label="1."),
+        ])
+        self.assertEqual([self._bidi(p) for p in paras], [False, False, False])
+        self.assertIsNone(_find_rtl(paras))
+
+    def test_hebrew_ocr_paragraph_with_english_stays_right_to_left(self) -> None:
+        paras = self._paras([self._ocr(text="הרצאה על Machine Learning ועוד נושאים"), self._ocr(text="Short sentence here, indeed.")])
+        self.assertEqual([self._bidi(p) for p in paras], [True, False])
+
+    def test_mostly_latin_starting_with_latin_is_left_to_right(self) -> None:
+        paras = self._paras([
+            self._ocr(text="Invoice number seventeen was paid by דנה in full"),
+            self._ocr(text="דנה wrote Invoice number seventeen"),
+        ])
+        self.assertEqual([self._bidi(p) for p in paras], [False, True])
+
+    def test_a_line_with_no_letters_follows_its_neighbours(self) -> None:
+        paras = self._paras([self._ocr(text="12/03/2025"), self._ocr(text="Dear customer, thank you."), self._ocr(text="1,250.00")])
+        self.assertEqual([self._bidi(p) for p in paras], [False, False, False])
+        paras = self._paras([self._ocr(text="שלום וברכה"), self._ocr(text="12/03/2025")])
+        self.assertEqual([self._bidi(p) for p in paras], [True, True])
+        paras = self._paras([self._ocr(text="12/03/2025")])
+        self.assertTrue(self._bidi(paras[0]))  # nothing around it: the document's default
+
+    def test_a_short_latin_line_follows_the_paragraphs_around_it(self) -> None:
+        letter = [self._ocr(text="ספריית השקד רחוב הזית"), self._ocr(text="shaked@example.org"), self._ocr(text="ח' באדר תשפ\"ז")]
+        paras = self._paras(letter)
+        self.assertEqual([self._bidi(p) for p in paras], [True, True, True])
+        self.assertIsNone(paras[1].find(f".//{W}rtl"))  # the address itself carries no right-to-left mark
+        # Around it, the nearest paragraph that decides for itself, not another short line.
+        paras = self._paras([self._ocr(text="www.example.org"), self._ocr(text="QX-418"), self._ocr(text="שלום וברכה לכולם")])
+        self.assertEqual([self._bidi(p) for p in paras], [True, True, True])
+        paras = self._paras([self._ocr(text="Dana Golan"), self._ocr(text="שלום וברכה")])
+        self.assertEqual([self._bidi(p) for p in paras], [True, True])
+        # On an English page the surroundings are left to right; only short lines: left to right.
+        paras = self._paras([self._ocr(text="Garden Club"), self._ocr(text="Thank you for coming to the meeting."), self._ocr(text="info@example.org")])
+        self.assertEqual([self._bidi(p) for p in paras], [False, False, False])
+        paras = self._paras([self._ocr(text="info@example.org"), self._ocr(text="Dana Golan")])
+        self.assertEqual([self._bidi(p) for p in paras], [False, False])
+        # Four words or a sentence decide for themselves.
+        paras = self._paras([self._ocr(text="שלום וברכה"), self._ocr(text="Thank you."), self._ocr(text="one two three four")])
+        self.assertEqual([self._bidi(p) for p in paras], [True, False, False])
+
+    def test_a_short_latin_cell_in_a_hebrew_table_follows_the_table(self) -> None:
+        table = self._ocr("table")
+        table.cells = [[Cell("פריט"), Cell("מחיר")], [Cell("עט"), Cell("USD")], [Cell("Pen Set"), Cell("12")]]
+        doc = _doc(format="image")
+        doc.blocks = [table]
+        body = _body_xml(doc)
+        self.assertIsNotNone(body.find(f"{W}tbl/{W}tblPr/{W}bidiVisual"))
+        self.assertTrue(all(self._bidi(p) for p in body.findall(f".//{W}tc/{W}p")))
+
+    def test_table_direction_follows_its_cells(self) -> None:
+        english = self._ocr("table")
+        english.cells = [[Cell("Item"), Cell("Price")], [Cell("Pen"), Cell("12")]]
+        hebrew = self._ocr("table")
+        hebrew.cells = [[Cell("פריט"), Cell("מחיר")], [Cell("עט"), Cell("12")]]
+        for block, expected in ((english, False), (hebrew, True)):
+            doc = _doc(format="image")
+            doc.blocks = [block]
+            body = _body_xml(doc)
+            self.assertEqual(body.find(f"{W}tbl/{W}tblPr/{W}bidiVisual") is not None, expected)
+            cells = body.findall(f".//{W}tc/{W}p")
+            self.assertTrue(all(self._bidi(p) == expected for p in cells if "".join(p.itertext()) != "12"))
+
+    def test_a_source_that_states_its_direction_keeps_it(self) -> None:
+        doc = _doc()
+        doc.blocks = [
+            Block(kind="text", text="Plain English", source="text_layer", direction="rtl"),
+            Block(kind="text", text="Plain English", source="office_xml", direction="ltr"),
+            Block(kind="text", text="Plain English", source="html"),
+        ]
+        paras = _body_xml(doc).findall(W + "p")
+        self.assertEqual([self._bidi(p) for p in paras], [True, False, False])
+
+
+def _find_rtl(paras):
+    for p in paras:
+        found = p.find(f".//{W}rtl")
+        if found is not None:
+            return found
+    return None
+
+
+
 if __name__ == "__main__":
     unittest.main()

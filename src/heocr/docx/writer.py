@@ -3,7 +3,8 @@
 The file is a minimal OOXML package written with :mod:`zipfile` and our own XML: no new dependency.
 It holds what ``Document.text`` holds, in the same order, laid out the way a Word user expects:
 
-- **Paragraphs** right to left (``w:bidi``), with right-to-left runs (``w:rtl``) for Hebrew and Arabic
+- **Paragraphs** right to left (``w:bidi``; left to right when OCR read a page whose letters are
+  Latin, see ``_ocr_rtl``), with right-to-left runs (``w:rtl``) for Hebrew and Arabic
   script, and Arial, which has Hebrew letters on Windows, macOS and in Google Docs, at 12 pt for both
   Latin and complex script (``w:sz``, ``w:szCs``). Line breaks in a block become ``w:br``, tabs ``w:tab``.
 - **Headings** in the built-in styles Heading 1 to Heading 6 (deeper levels in Heading 6), so Word's
@@ -53,6 +54,7 @@ _MAIN = "application/vnd.openxmlformats-officedocument.wordprocessingml"
 
 _RTL_LETTER = re.compile(r"[֐-ࣿיִ-﷿ﹰ-﻿]")
 _LTR_LETTER = re.compile(r"[A-Za-zÀ-ɏͰ-ϿЀ-ӿ]")
+_STRONG_LETTER = re.compile(r"[A-Za-zÀ-ɏͰ-ϿЀ-ӿ֐-ࣿיִ-﷿ﹰ-﻿]")
 # Characters XML 1.0 cannot carry (C0 controls but tab, line feed and carriage return; lone surrogates; U+FFFE/F).
 _NOT_XML = re.compile(r"[\x00-\x08\x0b-\x1f\ud800-\udfff￾￿]")
 
@@ -84,6 +86,68 @@ def _is_rtl(text: str, direction: str | None, default: bool) -> bool:
     if _LTR_LETTER.search(text):
         return False
     return default
+
+
+def _short_latin(text: str) -> bool:
+    """A short Latin-only line: at most three words, no sentence (an address, a name, a code)."""
+    words = text.split()
+    return 0 < len(words) <= 3 and not words[-1].endswith((".", "!", "?", ":", ";", "…"))
+
+
+def _ocr_rtl(text: str, whole: bool = False) -> bool | None:
+    """The direction of text that OCR read: from its letters, not from the direction OCR states.
+
+    OCR states "rtl" for every block, so it says nothing. Left to right when the strong letters are
+    Latin: no Hebrew or Arabic letter at all, or the first strong letter is Latin and Latin letters
+    are at least three times as many as Hebrew and Arabic ones. Otherwise right to left when there
+    is a Hebrew or Arabic letter. ``None`` when the text decides nothing for itself: no letters (a
+    number, a date), or a short Latin-only line, which follows the paragraphs around it (``whole``:
+    the text of a table, which always decides)."""
+    latin = len(_LTR_LETTER.findall(text))
+    other = len(_RTL_LETTER.findall(text))
+    if not latin and not other:
+        return None
+    if not other:
+        return False if whole or not _short_latin(text) else None
+    first = _STRONG_LETTER.search(text)
+    if latin >= 3 * other and first is not None and _LTR_LETTER.match(first.group()):
+        return False
+    return True
+
+
+def _block_text(block: "Block", prefix: str = "") -> str:
+    if block.kind == "table":
+        return " ".join(c.text for row in block.cells or [] for c in row)
+    return prefix + _labelled(block)
+
+
+def _decided(block: "Block", prefix: str = "") -> bool | None:
+    """The direction the block's own text and statement give; ``None`` when they give none."""
+    text = _block_text(block, prefix)
+    if block.source == "ocr":
+        return _ocr_rtl(text)
+    if block.direction in ("rtl", "ltr"):
+        return block.direction == "rtl"
+    if _RTL_LETTER.search(text):
+        return True
+    return False if _LTR_LETTER.search(text) else None
+
+
+def _around(blocks: list["Block"], prefixes: list[str], default: bool) -> list[bool]:
+    """For each block, the direction a line with no letters takes: that of the nearest paragraph
+    before it, else after it, else the document's."""
+    decided = [_decided(b, p) for b, p in zip(blocks, prefixes)]
+    out: list[bool] = []
+    last: bool | None = None
+    for i, value in enumerate(decided):
+        if value is not None:
+            last = value
+            out.append(value)
+        elif last is not None:
+            out.append(last)
+        else:
+            out.append(next((v for v in decided[i + 1 :] if v is not None), default))
+    return out
 
 
 # -- runs ----------------------------------------------------------------------
@@ -220,7 +284,7 @@ def _grid(rows: list[list["Cell"]]) -> list[list[tuple[str, "Cell | None", int]]
     return out
 
 
-def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, restart: bool) -> str:
+def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, restart: bool, ocr: bool = False) -> str:
     tcpr = [f'<w:tcW w:w="{width * span}" w:type="dxa"/>']
     if span > 1:
         tcpr.append(f'<w:gridSpan w:val="{span}"/>')
@@ -229,16 +293,23 @@ def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, 
     elif restart:
         tcpr.append('<w:vMerge w:val="restart"/>')
     text = cell.text if cell is not None and kind == "cell" else ""
-    paragraphs = "".join(_paragraph(line, _is_rtl(line, None, rtl)) for line in text.split("\n"))
+    if ocr:
+        paragraphs = "".join(_paragraph(line, rtl if (d := _ocr_rtl(line)) is None else d) for line in text.split("\n"))
+    else:
+        paragraphs = "".join(_paragraph(line, _is_rtl(line, None, rtl)) for line in text.split("\n"))
     return f"<w:tc><w:tcPr>{''.join(tcpr)}</w:tcPr>{paragraphs}</w:tc>"
 
 
-def _table(block: "Block", default_rtl: bool) -> str:
+def _table(block: "Block", default_rtl: bool, around: bool | None = None) -> str:
     rows = _grid(block.cells or [])
     if not rows or not any(rows):
         return ""
     texts = " ".join(c.text for row in block.cells or [] for c in row)
-    rtl = _is_rtl(texts, block.direction, default_rtl)
+    if block.source == "ocr":
+        rtl = _ocr_rtl(texts, whole=True)
+        rtl = default_rtl if rtl is None and around is None else around if rtl is None else rtl
+    else:
+        rtl = _is_rtl(texts, block.direction, default_rtl)
     columns = max(sum(span for _, _, span in row) for row in rows)
     columns = max(columns, 1)
     width = max(TEXT_WIDTH // columns, 1)
@@ -250,7 +321,7 @@ def _table(block: "Block", default_rtl: bool) -> str:
         used = 0
         for kind, cell, span in row:
             restart = kind == "cell" and cell is not None and min(max(cell.rowspan, 1), MAX_SPAN) > 1
-            cells.append(_cell_xml(kind, cell, span, width, rtl, restart))
+            cells.append(_cell_xml(kind, cell, span, width, rtl, restart, block.source == "ocr"))
             used += span
         if used < columns:  # a short row: empty cells fill it, so every row has the grid's columns
             cells.append(_cell_xml("cell", None, columns - used, width, rtl, False))
@@ -268,12 +339,12 @@ def _labelled(block: "Block") -> str:
     return f"{block.label}{joiner}{block.text}"
 
 
-def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = "") -> list[str]:
+def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = "", around: bool | None = None) -> list[str]:
     """The block's XML; a page break before it, if asked, on its first paragraph."""
     if block.kind == "figure":
         return []
     if block.kind == "table":
-        table = _table(block, default_rtl)
+        table = _table(block, default_rtl, around)
         if not table:
             return []
         # A table cannot carry the break: an empty paragraph does (heocr's reader drops empty paragraphs).
@@ -281,7 +352,12 @@ def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = ""
     text = prefix + _labelled(block)
     if not text:
         return []
-    rtl = _is_rtl(text, block.direction, default_rtl)
+    if block.source == "ocr":
+        rtl = _ocr_rtl(text)
+        if rtl is None:
+            rtl = default_rtl if around is None else around
+    else:
+        rtl = _is_rtl(text, block.direction, default_rtl)
     if block.kind == "heading":
         level = min(max(block.level or 1, 1), 6)
         return [_paragraph(text, rtl, style=f"Heading{level}", page_break=page_break)]
@@ -301,15 +377,15 @@ def _body(doc: "Document") -> str:
     parts: list[str] = []
     previous: int | None = None
     page_break = False
-    for block, _ in view_blocks(doc, doc.blocks):
-        if block.role not in _INLINE_ROLES:
-            continue
+    body = [block for block, _ in view_blocks(doc, doc.blocks) if block.role in _INLINE_ROLES]
+    around = _around(body, [""] * len(body), rtl)
+    for block, near in zip(body, around):
         where = block.page if block.page is not None else block.slide
         if previous is not None and where is not None and where != previous:
             page_break = True
         previous = where if where is not None else previous
         # The break waits for a block that writes something: a figure or an empty block does not take it.
-        xml = _block(block, rtl, page_break and bool(parts))
+        xml = _block(block, rtl, page_break and bool(parts), around=near)
         if xml:
             parts.extend(xml)
             page_break = False
@@ -336,9 +412,9 @@ def _with_sections(doc: "Document", rtl: bool, parts: list[str]) -> str:
             title = HEBREW_TITLES[role]
         items = [b for b in doc.blocks if b.role == role]
         written: list[str] = []
-        for block in items:
-            prefix = f"[{block.note_id}] " if block.note_id and block.kind != "table" else ""
-            written.extend(_block(block, rtl, False, prefix))
+        prefixes = [f"[{b.note_id}] " if b.note_id and b.kind != "table" else "" for b in items]
+        for block, prefix, near in zip(items, prefixes, _around(items, prefixes, rtl)):
+            written.extend(_block(block, rtl, False, prefix, near))
         if written:
             # The sections start on a page of their own, after the body, and follow one another on it.
             parts.append(_paragraph(title, rtl, style="heocrSection", page_break=first and bool(parts)))
