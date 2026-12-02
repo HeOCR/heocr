@@ -20,7 +20,14 @@ class CrnnTest(unittest.TestCase):
     def test_crop_and_ctc_alignment(self):
         self.assertEqual(line_box(Image.new("L", (100, 75)), [-0.5, 3.1, 105, 9.6], 2), (0, 6, 100, 20))
         self.assertEqual([input_width(w, h) for w, h in [(1, 400), (13, 8), (900, 1)]], [4, 52, 2048])
-        self.assertEqual(ctc_characters([0, 1, 1, 0, 1, 2, 2, 0], ("ב", "א")), "בבא")
+        self.assertEqual(ctc_characters([0, 1, 1, 0, 1, 2, 2, 0], ("ב", "א")), ("בבא", [1.0, 1.0, 1.0]))
+        self.assertEqual(ctc_characters([1, 1, 0, 2], ("ב", "א"), [0.5, 0.75, 1.0, 0.25]), ("בא", [0.75, 0.25]))
+
+    def test_a_wide_gap_between_characters_is_a_space(self):
+        alphabet = ("ב", "א", " ")
+        self.assertEqual(ctc_characters([1, 0, 0, 0, 2], alphabet, wide=4)[0], "ב א")
+        self.assertEqual(ctc_characters([1, 1, 0, 0, 2], alphabet, wide=4)[0], "בא")   # from the character's last frame
+        self.assertEqual(ctc_characters([0, 0, 0, 0, 1, 0, 3, 0, 0, 0, 0, 2], alphabet, wide=4)[0], "ב א")   # one is enough
 
     def test_a_zero_inside_a_word_is_a_samekh(self):
         self.assertEqual(samekh_in_words("מ0פר 10 ב-0 פנ0יה"), "מספר 10 ב-0 פנסיה")

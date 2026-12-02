@@ -46,6 +46,7 @@ _ZERO_IN_WORD = re.compile(r"(?<=[א-ת])0(?=[א-ת])")
 _FIGURE = re.compile(r"\d(?:[\d.,:/]*\d)?")
 _CONTROLS = "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 NUMBER_FLAG = "number_readers_differ"
+WIDE_GAP = 4 / 3  # line heights from one character to the next: two fields stand there, with a space between them
 NIQQUD_LINE = 3  # marks in Tesseract's line: fewer are specks, and the line counts as printed without niqqud
 
 
@@ -98,15 +99,27 @@ def number_reading(words, text: str, reading: LineReading, bbox) -> dict:
             "second_model": "crnn", "bbox": [round(v, 2) for v in bbox], "used": True}
 
 
-def ctc_characters(tokens, alphabet: tuple[str, ...]) -> str:
-    """Collapse adjacent repeats before removing CTC's blank (class zero)."""
-    letters = []
-    previous = 0
-    for token in tokens:
+def ctc_characters(tokens, alphabet: tuple[str, ...], sure=None, wide: float = math.inf) -> tuple[str, list[float]]:
+    """Collapse adjacent repeats before removing CTC's blank (class zero). Returns the characters and, from the frames'
+    probabilities ``sure``, each one's most certain frame. Characters ``wide`` frames apart or more get a space between
+    them where the model wrote none: one trained on running text joins two fields of a form."""
+    letters, certain = [], []
+    previous, last = 0, None
+    for frame, token in enumerate(tokens):
+        probability = 1.0 if sure is None else float(sure[frame])
         if token and token != previous:
-            letters.append(alphabet[token - 1])
+            letter = alphabet[token - 1]
+            if last is not None and frame - last >= wide and letter != " " and letters[-1] != " ":
+                letters.append(" ")
+                certain.append(1.0)
+            letters.append(letter)
+            certain.append(probability)
+        elif token:
+            certain[-1] = max(certain[-1], probability)
+        if token:
+            last = frame
         previous = token
-    return "".join(letters)
+    return "".join(letters), certain
 
 
 class CrnnReader:
@@ -196,13 +209,7 @@ class CrnnReader:
         # The mean over the frames that emit a character; a line that emits none is empty.
         if self.min_confidence is not None and (tokens != 0).any() and float(best[tokens != 0].mean()) < self.min_confidence:
             return None
-        characters, sure, previous = ctc_characters(tokens, self.alphabet), [], 0
-        for token, probability in zip(tokens, best, strict=True):  # each character's most certain frame
-            if token and token != previous:
-                sure.append(float(probability))
-            elif token:
-                sure[-1] = max(sure[-1], float(probability))
-            previous = token
+        characters, sure = ctc_characters(tokens, self.alphabet, best, WIDE_GAP * self.height / STRIDE)
         # The model writes the line as it looks, left to right, and a figure stands the same way there as in the text.
         found = tuple((m.group(), min(sure[m.start():m.end()])) for m in _FIGURE.finditer(characters))
         return LineReading(samekh_in_words(self._get_display(characters, base_dir="R")), found)
