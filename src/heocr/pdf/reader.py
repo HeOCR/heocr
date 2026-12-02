@@ -1224,7 +1224,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     text = page_text(page, eth_fonts, font_maps, shifted=shifted)
     width, height = page.get_size()  # after the frame: a page whose CropBox shows nothing has its MediaBox by now
     stats = object_stats(page)
-    built = build_lines(text.atoms)
+    built = build_lines(text.atoms, ltr_document=not doc._rtl)
     chars = "".join(a.text for a in text.atoms)
     signals = text_signals(chars, built.lines, text.invisible, text.chars_total, text.symbol_pua - text.other_pua)
     signals.update(stream_signals(stats.stream_text))
