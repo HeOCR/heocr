@@ -437,6 +437,20 @@ NARROW_CELL = 12.0  # pt: an empty cell narrower than this is a sliver between d
 CROSSING_SHARE = 0.02  # a grid whose interior boundaries cut through more of its characters is not a table
 
 
+def usable_tables(tables: list[Table], atoms: list[Atom]) -> tuple[list[Table], bool]:
+    """The grids ``table_blocks`` would fill from these characters, and whether it would reject one that crosses text."""
+    usable, crossed = [], False
+    for table in tables:
+        inside = [a for a in atoms if _within(a, table.bbox, 0.0)] if table.rows else []
+        if not any(not a.is_space for a in inside):
+            continue
+        if "tableformer_proposed" not in table.flags and _crosses_text(table, inside):
+            crossed = True
+        else:
+            usable.append(table)
+    return usable, crossed
+
+
 def _crosses_text(table: Table, atoms: list[Atom]) -> bool:
     ink = [a for a in atoms if not a.is_space]
     crossed = 0

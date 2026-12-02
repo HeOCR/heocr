@@ -71,7 +71,8 @@ from heocr.pdf.ocrtables import (
 )
 from heocr.pdf.perspective import rectify_grid
 from heocr.pdf.proposed import PROPOSED, image_spans, merge_proposals
-from heocr.pdf.tables import find_tables, rulings, table_blocks
+from heocr.pdf.tables import find_tables, rulings, table_blocks, usable_tables
+from heocr.pdf.textcolumns import COLUMN_MAJOR, Part, column_parts
 from heocr.pdf.desnake import desnake
 from heocr.pdf.tabletidy import tidy
 from heocr.textflags import is_private_use, text_flags
@@ -1292,7 +1293,8 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         doc.unread.append(Unread(scope="page", reason=f"class_{page_class}_no_route", page=index, detail=_NO_ROUTE[page_class]))
         return
     # Ruled tables first: their characters go to cells, the rest to lines (D3b).
-    tables = find_tables(*rulings(page)) if stats.paths else []
+    rules = rulings(page) if stats.paths else ([], [])
+    tables = find_tables(*rules)
     table_flags = sorted({f for t in tables if not t.rows for f in t.flags if f == "table_grid_unresolved"})
     if doc._table_proposer is not None:
         # Learned proposals (D3g) for tables without rulings: native grids keep first claim, before arrange.
@@ -1320,9 +1322,21 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     selection_safe = True
     unruled = False
     all_tables: list[Block] = []
+    pieces: list[tuple[str | None, Part, PageLines | None]] = []
     for half, atoms, region_tables in parts:
+        # Running text in columns is cut at its gutters first, whatever the heights of its lines.
+        usable, crossed = usable_tables(region_tables, atoms)
+        cut = column_parts(atoms, usable, rules[0], doc._rtl)
+        if cut and crossed and "table_rejected_crosses_text" not in table_flags:
+            table_flags.append("table_rejected_crosses_text")
+        pieces += [(half, part, None) for part in cut] if cut else [(half, Part(atoms, region_tables), built if half is None else None)]
+    for half, part, lines_built in pieces:
         first = len(doc.blocks)
-        region = _read_region(doc, index, atoms, region_tables, built if half is None else None, repairs_on, height)
+        region = _read_region(doc, index, part.atoms, part.tables, lines_built, repairs_on, height)
+        if part.column:
+            region["selection_safe"] = False
+            if COLUMN_MAJOR not in body_flags:
+                body_flags.append(COLUMN_MAJOR)
         if half is not None:
             for block in doc.blocks[first:]:
                 block.half = half
