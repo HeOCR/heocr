@@ -2616,8 +2616,13 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
     """Read a page by OCR: a photo piece by piece, when that reads well (``heocr.ocr.pieces``); else the ordinary way."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     pieces = None
-    doc._photo = page is None and _taken_by_camera(rendered[0], signals, flags, width, height)
-    if doc._photo and _reads_photos(doc):
+    photo_in_pdf = False
+    if page is not None and rendered is None and page_class in OCR_CLASSES and _reads_photos(doc):
+        rendered = _photo_in_pdf(page, signals)  # a phone scanning app's page: one photo and no text layer
+        photo_in_pdf = rendered is not None
+    doc._photo = (page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height)
+    by_camera = doc._photo and _reads_photos(doc)
+    if by_camera:
         sure, turn = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn)
         if sure is not None and (sure >= PIECES_SURE or time_up(doc)):
             return
@@ -2627,6 +2632,39 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
     _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
     if pieces is not None and _sure_letters(pieces[0]) * PIECES_AGAINST >= _sure_letters(doc.blocks[first_block:]):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
+    elif not by_camera and page_class in OCR_CLASSES:
+        _read_misread_tables_by_pieces(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn,
+                                       (first_block, first_unread, first_page))
+
+
+def _misread_tables(unread) -> bool:
+    """Whether the ordinary reading of a page reports table cells it knows it misread."""
+    return any(entry.reason in MISREAD_CELLS for entry in unread)
+
+
+def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
+                                   rendered, turn, first: tuple[int, int, int]) -> None:
+    """A page whose table cells the ordinary reading flags as misread is read piece by piece too, and that reading replaces
+    it unless the ordinary one has clearly more sure letters. A page that reads well is never touched."""
+    first_block, first_unread, first_page = first
+    if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc) or time_up(doc)
+            or not _misread_tables(doc.unread[first_unread:])):
+        return
+    ordinary = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+    del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+    if rendered is None:
+        rendered = _render(page) if page is not None else None
+        if rendered is None:
+            doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = ordinary
+            return
+        if rendered[1] * 72 < RENDER_DPI:
+            flags = flags + ["render_dpi_reduced"]
+    sure, _ = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn)
+    if sure is not None and _sure_letters(doc.blocks[first_block:]) * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0]):
+        doc.pages[-1].flags.append("ocr_pieces_for_misread_tables")
+        return
+    del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+    doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = ordinary
 
 
 def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
@@ -2648,6 +2686,8 @@ def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_clas
 PIECES_MIN_CONFIDENCE = 60.0  # a photo read piece by piece is kept when its words average this much; else it is read as any page
 PIECES_SURE = 85.0  # words averaging less: the page is read the ordinary way too ...
 PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters
+PIECES_ON_SCANS_AGAINST = 1.25  # a page the ordinary reading misread tables of, read piece by piece: that reading stays unless the ordinary has this many times its sure letters
+MISREAD_CELLS = ("table_cell_garbled", "table_cell_not_a_number")  # the ordinary reading's own entries for table cells it knows it misread
 PIECES_PARAGRAPH = 0.8  # line heights of space between two lines start a new block
 
 
@@ -2677,6 +2717,40 @@ def _taken_by_camera(image, signals, flags, width, height) -> bool:
     if signals.get("image_format") == "jpeg" and "dpi_assumed" in flags:
         return True
     return is_photo(image) and not (_scanned(signals, flags, width, height) and in_flat_tones(image))
+
+
+PHOTO_PDF_PROBE_DPI = 40  # a page is looked at this small to tell whether its one image is a photo
+
+
+def _photo_in_pdf(page, signals) -> tuple | None:
+    """A page that is one photo, and nothing else, as ``(image, pixels per point)`` at the photo's own resolution, the way the
+    photo reader gets it from an image file; None for any other page (several images, paper-white scans, no image).
+    The page is rendered as displayed, so ``/Rotate`` and the crop box are applied."""
+    import pypdfium2.raw as raw
+
+    if signals.get("images") != 1 or signals.get("image_coverage", 0.0) < PAGE_IMAGE:
+        return None
+    size = None
+    for obj in page.get_objects(max_depth=8):
+        if obj.type == raw.FPDF_PAGEOBJ_IMAGE:
+            try:
+                (pixels, (x0, y0, x1, y1)) = obj.get_px_size(), obj.get_bounds()
+            except Exception:  # an image pdfium cannot describe
+                return None
+            if (x1 - x0) * (y1 - y0) > 0:
+                size = pixels[0] * pixels[1] / ((x1 - x0) * (y1 - y0))  # pixels per square point
+    if not size:
+        return None
+    width, height = page.get_size()
+    probe = page.render(scale=PHOTO_PDF_PROBE_DPI / 72).to_pil()
+    if not is_photo(probe):
+        return None
+    scale = min(size ** 0.5, (MAX_RENDER_PIXELS / (width * height)) ** 0.5)
+    image = page.render(scale=scale).to_pil().convert("L")  # an image file is read in grey levels
+    if not is_photo(image):
+        return None
+    signals["photo_in_pdf_dpi"] = round(scale * 72, 1)
+    return image, scale
 
 
 def _sure_letters(blocks) -> int:

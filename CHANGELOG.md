@@ -4,6 +4,13 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+### What you will notice
+
+- **Scans whose tables the ordinary reading knows it misread are read again, piece by piece.** When heocr's own reading of a scanned page reports table cells that came out as letters and marks no cell holds, or a column of numbers with a cell that has no digit, the page is read with the photo reader (the detector's pieces, each cut out and read by the page's Tesseract model) as well. That reading replaces the ordinary one unless the ordinary one has clearly more sure letters. A page that reads well is not touched and its output stays the same. The page has the flags `ocr_photo_pieces` and `ocr_pieces_for_misread_tables`.
+- **A photo placed on a PDF page is read like the same photo as an image file.** A page that is one picture and nothing else, with no usable text layer, and whose picture is a photo by its light (what a phone scanning app writes), is read at the picture's own resolution, piece by piece, with its boxes in the page's coordinates. A page's `/Rotate` entry and its crop box are applied. The page has the flag `ocr_photo_pieces` and the signal `photo_in_pdf_dpi`. `--no-ocr-photo-pieces` turns both off.
+
 ## 0.4.0
 
 ### What you will notice
