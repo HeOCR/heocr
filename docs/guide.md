@@ -949,9 +949,11 @@ thresholds are provisional, and it is not measured on a held-out set yet.
 
 A row of dots beside a label can keep Tesseract from reading the label, value or caption next to it, and the dots come out as junk. `--ocr-drop-leaders` (`ocr_drop_leaders=True`), off by default, paints over long rows (12 or more) of small, evenly spaced dots in the image Tesseract reads. Ellipses, decimal points and shorter rows stay, and table rules are still found on the page as it was. The thresholds were set on made-up pages and are not measured on a held-out set yet, so compare the result with the page.
 
-### Pages on their side or on their head (experimental)
+### Pages on their side or on their head
 
-`heocr` does not otherwise detect a page's orientation: a half-turned scan or photo reads as noise, and one on its side reads as noise or as lines standing on end that `heocr` cannot lay out. With `--ocr-try-turns` (`ocr_try_turns=True`), off by default, an OCR page that does not read well as it stands is also read at its three other quarter turns, and one is taken only when its lines lie flat and it reads far better. A page that reads well costs no extra reading unless it has a ruled table or skew; a page that doesn't costs three more. It applies to page segmentation mode 3 (the default). The thresholds were set on made-up pages and are not measured on a held-out set yet.
+A half-turned scan or photo reads as noise, and one on its side reads as noise or as lines standing on end that cannot be laid out. `heocr` reads each page as it stands; when that reading is poor, it reads the page at its four quarter turns too and takes a turn only when its lines lie flat and it reads far better. The page is then read again that way, with its tables. A page that reads well costs nothing extra; one that reads badly at every turn costs four more readings and stays as it was. The page has the flag `ocr_page_turned` and the signal `ocr_page_turn_degrees`, and every box is in the page's own coordinates.
+
+It applies to page segmentation mode 3 (the default) and the ordinary readers. `--no-ocr-try-turns` (`ocr_try_turns=False`) leaves every page as it stands. `--ocr-try-turns` (`ocr_try_turns=True`) adds the turns to the opt-in readers and layouts too.
 
 ### Latin review on OCR pages
 

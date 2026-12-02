@@ -104,7 +104,7 @@ def extract(
     ocr_flag_numbers: bool = False,
     ocr_drop_leaders: bool = False,
     ocr_recover_lines: bool = True,
-    ocr_try_turns: bool = False,
+    ocr_try_turns: bool | None = None,
     document_roles: bool = False,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
@@ -203,8 +203,9 @@ def extract(
     leaders of fill-in forms) in the image Tesseract reads on OCR pages.
     Missed-line recovery runs on standalone OCR images of any format by default.
     ``ocr_recover_lines=False`` restores the earlier PDF and JPEG coverage.
-    ``ocr_try_turns=True`` (experimental, off by default): an OCR page that does not read well as it stands is
-    also read at its three other quarter turns, and one is taken only when it reads far better.
+    An OCR page that does not read well as it stands is also read at its three other quarter turns, and one is taken
+    only when it reads far better. ``ocr_try_turns=False`` leaves every page as it stands; ``True`` tries the turns with
+    the other opt-in readers and layouts too.
     ``ocr_footer_order=True`` moves an isolated footer after the body on fast-mix
     scanner and issuer OCR pages.
     ``photo_preprocess="gray-otsu"`` explicitly selects internal Otsu thresholding for the
@@ -541,6 +542,10 @@ def extract(
         if enabled and doc._ocr_settings is not None:
             doc._ocr_settings[name] = True
             doc.options["ocr"][name] = True
+    if doc._ocr_settings is not None and ocr_try_turns is None and not fast_mix:
+        doc._ocr_settings["try_turns"] = "default"
+    elif ocr_try_turns is False and doc._ocr_settings is not None and not fast_mix:
+        doc.options["ocr"]["try_turns"] = False
     if ocr_old_print_model is not None:
         from heocr.ocr.old_print import PHIST_V2_SHA256
 

@@ -109,6 +109,26 @@ class ChoiceTest(unittest.TestCase):
         self.assertEqual(orientation.best_turn(engine, page, 300)[0], 0)
 
 
+class PageStandsTest(unittest.TestCase):
+    def block(self, words=12, confidence=92.0, box=(60, 90, 200, 120), kind="text"):
+        ocr = {"words": words, "mean_confidence": confidence}
+        if kind == "table":
+            return Block(kind="table", cells=[[Cell("מילה")]], page=0, bbox=list(box), source="ocr", tool="t", ocr=ocr)
+        line = Line(" ".join(["מילה"] * words), list(box))
+        return Block(kind="text", text=line.text, page=0, bbox=list(box), lines=[line], source="ocr", tool="t", ocr=ocr)
+
+    def test_a_page_stands_by_its_words_and_by_its_table_cells(self):
+        self.assertTrue(orientation.page_stands([self.block()], False))
+        self.assertTrue(orientation.page_stands([self.block(words=3, confidence=30.0), self.block(words=40, kind="table")], True))
+        self.assertFalse(orientation.page_stands([self.block(confidence=40.0)], False))
+        self.assertFalse(orientation.page_stands([self.block(box=(60, 90, 90, 400))], False))
+
+    def test_a_page_with_little_on_it_is_looked_at_only_when_its_ink_is_unread(self):
+        for blocks in ([], [self.block(words=2, confidence=20.0)]):
+            self.assertTrue(orientation.page_stands(blocks, False))
+            self.assertFalse(orientation.page_stands(blocks, True))
+
+
 class EveryBoxTest(unittest.TestCase):
     def test_cells_number_boxes_and_part_line_flags_are_turned_back(self):
         size = (400.0, 300.0)
@@ -157,7 +177,7 @@ class ReaderTest(unittest.TestCase):
         (block,) = doc.blocks
         for got, want in zip(block.lines[0].bbox, found):
             self.assertAlmostEqual(got, want * 72 / 300, delta=0.1)
-        self.assertEqual(engine.recognize.call_count, 4)  # as it stands and three turns; the chosen one is reused
+        self.assertEqual(engine.recognize.call_count, 5)  # read, tried at four turns (as it stands again), the chosen one reused
 
     def test_with_straightening_the_straightened_reading_is_not_read_again(self):
         engine_calls = []
@@ -193,13 +213,66 @@ class ReaderTest(unittest.TestCase):
         for actual, expected in zip(map_photo.call_args.args[5], visited_sizes[0], strict=True):
             self.assertAlmostEqual(actual, expected * doc.pages[0].width / image.width, delta=0.1)
 
-    def test_off_by_default_and_free_on_a_page_that_reads(self):
-        doc, engine = self.extract(lambda image: reading(), upright_page())
+    def upside_down(self):
+        page = orientation.turned(upright_page(), 180)
+        return page, lambda image: reading(box=MARK) if image.getpixel((MARK[0] + 5, MARK[1] + 5)) < 128 else JUNK
+
+    def test_on_by_default_and_off_on_request(self):
+        page, answer = self.upside_down()
+        doc, _ = self.extract(answer, page)
+        self.assertEqual(doc.pages[0].signals["ocr_page_turn_degrees"], 180)
+        self.assertEqual([block.text for block in doc.blocks], [reading().lines[0].text])
+        self.assertEqual(len(doc.pages), 1)
         self.assertNotIn("try_turns", doc.options["ocr"])
-        plain_calls = engine.recognize.call_count
-        doc, engine = self.extract(lambda image: reading(), upright_page(), ocr_try_turns=True)
-        self.assertEqual(engine.recognize.call_count, plain_calls)
+        doc, engine = self.extract(answer, page, ocr_try_turns=False)
         self.assertNotIn("ocr_page_turned", doc.pages[0].flags)
+        self.assertIs(doc.options["ocr"]["try_turns"], False)
+
+    def test_free_on_a_page_that_reads(self):
+        _, off = self.extract(lambda image: reading(), upright_page(), ocr_try_turns=False)
+        doc, on = self.extract(lambda image: reading(), upright_page())
+        self.assertEqual(on.recognize.call_count, off.recognize.call_count)
+        self.assertNotIn("ocr_page_turned", doc.pages[0].flags)
+
+    def test_a_page_that_reads_badly_at_every_turn_stays_as_it_was(self):
+        off, _ = self.extract(lambda image: JUNK, upright_page(), ocr_try_turns=False)
+        on, engine = self.extract(lambda image: JUNK, upright_page())
+        self.assertEqual([b.to_dict(0) for b in on.blocks], [b.to_dict(0) for b in off.blocks])
+        self.assertEqual([p.to_dict() for p in on.pages], [p.to_dict() for p in off.pages])
+        self.assertEqual([u.to_dict() for u in on.unread], [u.to_dict() for u in off.unread])
+
+    def test_by_default_an_opt_in_reader_keeps_its_page(self):
+        page, answer = self.upside_down()
+        doc, _ = self.extract(answer, page, ocr_drop_leaders=True)
+        self.assertNotIn("ocr_page_turned", doc.pages[0].flags)
+        doc, _ = self.extract(answer, page, ocr_drop_leaders=True, ocr_try_turns=True)
+        self.assertIn("ocr_page_turned", doc.pages[0].flags)
+
+    def test_a_plain_second_reading_of_a_turned_page_gives_boxes_in_the_pages_own_coordinates(self):
+        page, answer = self.upside_down()
+        with mock.patch.object(reader, "PLAIN_REREAD_TIMES", 1.0), \
+             mock.patch.object(reader, "_mostly_unread", side_effect=lambda record, unread: "ocr_page_turned" in record.flags):
+            doc, _ = self.extract(answer, page)
+        self.assertEqual(doc.pages[0].signals["ocr_plain_reread"], "kept")
+        self.assertLessEqual({"ocr_page_turned", "ocr_plain_reread"}, set(doc.pages[0].flags))
+        self.assertEqual(doc.pages[0].signals["ocr_page_turn_degrees"], 180)
+        found = page.point(lambda v: 255 if v < 128 else 0).getbbox()
+        for got, want in zip(doc.blocks[0].lines[0].bbox, found):
+            self.assertAlmostEqual(got, want * 72 / 300, delta=0.1)
+
+    def test_an_automatic_model_choice_is_made_from_the_turned_page(self):
+        page, answer = self.upside_down()
+        seen = []
+
+        def observe(doc, image, result, dpi, last_page):
+            seen.append((doc._route["pages"], result.mean_confidence))
+            doc._route["pages"] += 1
+            return False
+
+        with mock.patch.object(reader.routes, "observe", side_effect=observe):
+            doc, _ = self.extract(answer, page, ocr_model="auto")
+        self.assertIn("ocr_page_turned", doc.pages[0].flags)
+        self.assertEqual(seen, [(0, 25.0), (0, 92.0)])
 
     def test_the_option_needs_ocr_and_a_fixed_profile_refuses_it(self):
         with self.assertRaisesRegex(ValueError, "needs OCR"):

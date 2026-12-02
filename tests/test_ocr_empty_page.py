@@ -243,7 +243,7 @@ class EmptyPageRereadTests(unittest.TestCase):
         engine.recognize.side_effect = [OcrResult([]), OcrResult([])]
         with mock.patch("heocr.pdf.reader.engine_for", return_value=engine), \
              mock.patch("heocr.pdf.reader.number_engine_for", return_value=None):
-            doc = heocr.extract(png(photo()), check_numbers=False)
+            doc = heocr.extract(png(photo()), check_numbers=False, ocr_try_turns=False)
         self.assertEqual([call.kwargs["dpi"] for call in engine.recognize.call_args_list][1:], [reader.PLAIN_REREAD_DPI])
         self.assertEqual(doc.pages[0].signals["ocr_plain_reread"], "rejected")
         self.assertIn("ocr_found_no_text", [u.reason for u in doc.unread])
