@@ -1,6 +1,6 @@
 """Photos in uneven or weak light, out of focus, smeared, folded or taken from the side: how a piece of text is made ready for the
 reader, and which readings are kept. A piece's light is evened out, its contrast stretched and its edges sharpened a little. A photo
-that still reads badly is tried with softer preparations on a few pieces; a doubtful piece is read a second time."""
+that still reads badly is tried with softer preparations, and with none, on a few pieces; a doubtful piece is read a second time."""
 from __future__ import annotations
 
 PAPER, INK = 235, 20  # grey levels a piece's paper and ink are brought to
@@ -78,7 +78,7 @@ def read(engine, image, found, dpi: int, more=lambda: True):
         return straight[id(piece)]
 
     def again(chosen, prepare):
-        lines = pieces.read(engine, image, [found[i] for i in chosen], dpi, prepare, cut, around=found)
+        lines = pieces.read(engine, image, [found[i] for i in chosen], dpi, prepare, pieces.cut if prepare is None else cut, around=found)
         return {chosen[i]: line for line, i in lines}
 
     every = list(range(len(found)))
@@ -105,12 +105,12 @@ def _page_again(found, lines, again):
     def sure(read):
         return sum(_surely(read[i]) if i in read else 0.0 for i in long) / len(long)
 
-    tried = {way: again(long, way) for way in (softer, plain)}
+    tried = {way: again(long, way) for way in (softer, plain, None)}  # None: as it was photographed
     best = max(tried, key=lambda way: sure(tried[way]))
     if sure(tried[best]) <= sure(lines) + BETTER:
         return lines, softer
     rest = [i for i in range(len(found)) if i not in long]
-    return {**tried[best], **(again(rest, best) if rest else {})}, sharp if best is softer else softer
+    return {**tried[best], **(again(rest, best) if rest else {})}, sharp
 
 
 ROWS = 24  # rows a piece's height is measured in
@@ -216,6 +216,7 @@ def straightened(gray, piece, near: bool = False, paper: int = 255, rounds: int 
 
 LEANS = 33  # sideways moves tried, per pixel up the letters ...
 LEAN_MOST = 0.64  # ... up to this much either way
+LEAN_PIECES, LEAN_LONG = 40, 16  # the longest pieces are measured, over this many heights of each
 LEAN_FROM = 0.06  # a smaller one is left
 
 
@@ -229,9 +230,11 @@ def leans(gray, found) -> list[float]:
 
     tall, tries = 32, np.linspace(-LEAN_MOST, LEAN_MOST, LEANS)
     places, answers, weights = [], [], []
-    for piece in sorted((p for p in found if p.width > 4 * p.height), key=lambda p: -p.width / p.height)[:60]:
+    for piece in sorted((p for p in found if p.width > 4 * p.height), key=lambda p: -p.width / p.height)[:LEAN_PIECES]:
         image, _ = pieces.cut(gray, piece)
-        wide = min(900, round(image.width * tall / image.height))
+        part = min(image.width, round(LEAN_LONG * image.height))  # the middle of a long line is enough
+        image = image.crop(((image.width - part) // 2, 0, (image.width - part) // 2 + part, image.height))
+        wide = round(image.width * tall / image.height)
         ink = np.asarray(image.resize((wide, tall), Image.Resampling.BOX if image.height > tall else Image.Resampling.BICUBIC), np.float32)
         ink = np.clip(1 - ink / max(float(np.percentile(ink, 85)), 8) - 0.06, 0, 1)[3:-3]
         ink = (ink + np.roll(ink, 1, 1) + np.roll(ink, -1, 1)) / 3  # else the lean that moves whole pixels looks the sharpest
@@ -239,9 +242,9 @@ def leans(gray, found) -> list[float]:
         for lean in tries:  # the ink of the letters' columns, sharpest where the strokes stand
             at = np.arange(wide) - (lean * rows)[:, None]
             low = np.floor(at).astype(int)
-            part = at - low
+            share = at - low
             row = np.arange(len(ink))[:, None]
-            column = (ink[row, np.clip(low, 0, wide - 1)] * (1 - part) + ink[row, np.clip(low + 1, 0, wide - 1)] * part).sum(0)
+            column = (ink[row, np.clip(low, 0, wide - 1)] * (1 - share) + ink[row, np.clip(low + 1, 0, wide - 1)] * share).sum(0)
             sums.append(float((np.diff(column) ** 2).sum()))
         sums = np.array(sums)
         top = int(sums.argmax())

@@ -2669,7 +2669,7 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
                    rendered=None, *, turn=None, **options) -> None:
     """Read a page by OCR: a photo piece by piece, when that reads well (``heocr.ocr.pieces``); else the ordinary way."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
-    pieces = None
+    pieces, sure = None, False
     photo_in_pdf = False
     if page is not None and rendered is None and page_class in OCR_CLASSES and _reads_photos(doc):
         rendered = _photo_in_pdf(page, signals)  # a phone scanning app's page: one photo and no text layer
@@ -2679,6 +2679,7 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
     if by_camera:
         sure, turn = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn)
         if sure is not None and (sure >= PIECES_SURE or time_up(doc)):
+            _photo_unsure(doc, index, first_block, first_page)
             return
         if sure is not None:  # doubtful: the page is read the ordinary way too, and the fuller reading stays
             pieces = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
@@ -2686,9 +2687,27 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
     _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
     if pieces is not None and _sure_letters(pieces[0]) * PIECES_AGAINST >= _sure_letters(doc.blocks[first_block:]):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
+    if sure is not False:  # it was read as a photo first
+        _photo_unsure(doc, index, first_block, first_page)
     elif not by_camera and page_class in OCR_CLASSES:
         _read_misread_tables_by_pieces(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn,
                                        (first_block, first_unread, first_page))
+
+
+def _photo_unsure(doc: Document, index: int, first_block: int, first_page: int) -> None:
+    """Warn about a photo that stays hard to read, whichever way it was read in the end: the words that were read average too low a
+    confidence, so text, and figures above all, may be wrong though they look right. A page already warned about is left."""
+    if len(doc.pages) != first_page + 1 or "ocr_short_for_ink" in doc.pages[-1].flags:
+        return
+    read = [(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row)), sure)
+            for block in doc.blocks[first_block:] if (sure := (block.ocr or {}).get("mean_confidence")) is not None]
+    total = sum(count for count, _ in read)
+    average = sum(count * sure for count, sure in read) / total if total else 100.0
+    if average < PHOTO_UNSURE:
+        doc.pages[-1].flags.append("ocr_short_for_ink")
+        doc.pages[-1].coverage["status"] = "partial"
+        doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index,
+                                 detail=f"a photo that is hard to read: its words average a confidence of {average:.0f}"))
 
 
 def _misread_tables(blocks, unread) -> bool:
@@ -2749,6 +2768,7 @@ PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than thi
 PIECES_ON_SCANS_AGAINST = 1.25  # a page the ordinary reading misread tables of, read piece by piece: that reading stays unless the ordinary has this many times its sure letters
 MISREAD_CELLS = ("table_cell_garbled", "table_cell_not_a_number")  # the ordinary reading's own entries for table cells it knows it misread
 MISREAD_CELLS_MIN, MISREAD_CELLS_SHARE = 4, 0.08  # a page with this many of them, or this share of its filled cells, is read piece by piece
+PHOTO_UNSURE = 70.0  # a photo whose words average less carries a warning
 PIECES_PARAGRAPH = 0.8  # line heights of space between two lines start a new block
 
 
