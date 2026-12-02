@@ -2763,7 +2763,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
             item.bbox = [item.bbox[0], y0, item.bbox[2], y1]
         line.bbox = [x0, y0, x1, y1]
     lines = [line for line, _ in read]
-    tables = sorted(table_rows(lines, scale, doc._rtl), key=lambda t: t.bbox[1]) if OCR_TABLE_ROWS else []
+    tables = sorted(table_rows(lines, scale, doc._rtl, cell_lines=True), key=lambda t: t.bbox[1]) if OCR_TABLE_ROWS else []
     held = {id(line) for table in tables for line in table.lines}
     rest = [[*line.bbox, line] for line in lines if id(line) not in held]
     parts = []  # a table splits the page: what is above it, the table, what is below
@@ -3459,7 +3459,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
     blocks: list[Block] = []
     read = 0
     for table in tables:
-        cells = [[Cell(" ".join(piece.text for piece in cell)) for cell in row] for row in table.rows]
+        cells = [[Cell("\n".join(piece.text for piece in cell)) for cell in row] for row in table.rows]
         read += sum(1 for row in cells for cell in row for ch in cell.text if not ch.isspace())
         replaced = sum(line.numbers_replaced for line in table.lines)
         readings = [r for line in table.lines for r in line.number_readings]

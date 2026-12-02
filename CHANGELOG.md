@@ -4,6 +4,15 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+### What you will notice
+
+- **A table cell with several lines of text is one cell of one row on photos,** where it came out as several rows. A line that stands under a cell of the row above, one line gap away, is that cell's next line: the cell keeps both lines, joined with a line break. A table whose rows are as close together as the lines of one cell, or whose cells all wrap alike, keeps one row to a line.
+- **Tables on a tilted photo are found more often.** The columns of a table lean on a tilted sheet; they are followed now, and a strip between two columns may be narrower than before when the first try leaves two cells in one column.
+- **Two tables side by side on a photo are two tables,** when their rows are not at the same heights, where they were read across both.
+- Scans and PDF pages are read as before.
+
 ## 0.4.0
 
 ### What you will notice
