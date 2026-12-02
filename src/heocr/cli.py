@@ -17,7 +17,6 @@ from heocr.ocr.routes import (
     CAPTURE_MODELS, DEFAULT_DOMAIN, DOMAINS, FAST_MIX_PROFILES, FAST_MIX_TABLE_PROFILES, candidates,
 )
 from heocr.ocr.specialists import CATEGORIES
-from heocr.ocr.tesseract import DEFAULT_LANG
 
 _FORMATS = ("text", "markdown", "json", "docx", "xlsx", "csv", "forms")
 _BY_SUFFIX = {".md": "markdown", ".markdown": "markdown", ".json": "json", ".txt": "text", ".docx": "docx", ".xlsx": "xlsx", ".csv": "csv"}
@@ -252,13 +251,8 @@ def _main(argv: list[str] | None = None) -> int:
             else:
                 content = "Page images and local OCR drafts" if args.ocr_hybrid_old_print else "Page images"
             print(f"heocr: {content} may be sent to Anthropic when ANTHROPIC_API_KEY is set.", file=sys.stderr)
-        implicit_measured_model = (
-            args.ocr_model is None and args.ocr_lang == DEFAULT_LANG
-            and not (args.profile or args.ocr_router or args.ocr_capture_type)
-        )
-        ocr_model = DEFAULT_DOMAIN if implicit_measured_model else (
-            DEFAULT_MODEL if args.ocr_model is None else args.ocr_model
-        )
+        # No --ocr-model: heocr.extract's own default, which decides the model and the stock fallback.
+        ocr_model = DEFAULT_MODEL if args.ocr_model is None else args.ocr_model
         doc = extract(
             args.file,
             repairs=not args.no_repairs,
@@ -316,7 +310,6 @@ def _main(argv: list[str] | None = None) -> int:
             tables_models=args.tables_models,
             join_tables=args.join_tables,
             join_paragraphs=args.join_paragraphs,
-            _ocr_fallback_to_stock=implicit_measured_model,
         )
     except ImportError as exc:
         if args.tables is None and args.profile not in FAST_MIX_TABLE_PROFILES:

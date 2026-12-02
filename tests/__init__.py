@@ -2,6 +2,17 @@
 suite produces is also checked against heocr_document.v1's JSON Schema: Document.to_dict is wrapped
 so a record that ``heocr.validate`` accepts but the schema does not fails the test that made it."""
 
+import atexit
+import os
+import shutil
+import tempfile
+
+# The default model is one a developer may well have downloaded: a test that does not set HEOCR_MODELS itself
+# reads an empty download cache, not the user's. (A subprocess started by a test inherits it.)
+_NO_CACHED_FILES = tempfile.mkdtemp(prefix="heocr-no-cached-files-")
+atexit.register(shutil.rmtree, _NO_CACHED_FILES, ignore_errors=True)
+os.environ["HEOCR_MODELS"] = _NO_CACHED_FILES
+
 try:
     import jsonschema
 except ImportError:  # pragma: no cover - the schema tests skip without it

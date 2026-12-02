@@ -15,11 +15,7 @@ with `heocr --download-model heocr_modern_measured`. When the weights are
 unavailable, the CLI warns, uses installed stock Tesseract when available, and
 records `routed_model_unavailable`.
 
-The Python API defaults to `heocr_modern_v1`. It loads the pinned file from
-`HEOCR_MODELS`, the user model cache, or a model-enabled wheel. If that model is
-unavailable, it falls back to installed stock `heb` and records
-`bundled_model_unavailable`. Use `--ocr-model heb` or `ocr_model="heb"` for
-explicit stock OCR.
+The Python API has the same defaults as the command line. `heocr.extract()` reads with Modern MEASURED (`ocr_model="modern-documents"`, the file `heocr_modern_measured`) from `HEOCR_MODELS` or the user model cache. If that file is unavailable, it falls back to installed stock `heb` and records `routed_model_unavailable`. Use `--ocr-model heb` or `ocr_model="heb"` for explicit stock OCR. Before 0.4.0 the Python default was `heocr_modern_v1`; pass `ocr_model="heocr_modern_v1"` for it, after `heocr --download-model heocr_modern_v1`.
 
 To build a candidate wheel from a clean checkout and local pinned model files:
 
@@ -785,7 +781,7 @@ The options, all keyword-only:
 | `ocr` | `True` | Run OCR where the text exists only as an image. `False` reports those pages unread. |
 | `ocr_lang`, `ocr_psm` | `"heb"`, `3` | Tesseract's languages and page segmentation mode |
 | `tesseract` | found | The Tesseract program, when it is not on the `PATH` |
-| `ocr_model` | `"heocr_modern_v1"` | The GitHub install has no bundled models and falls back to stock Tesseract with `bundled_model_unavailable`. Choose `"heb"`, `"stock"` or `None` to select stock explicitly, or pass a local `.traineddata` path. |
+| `ocr_model` | `"modern-documents"` | The command line's default, the model `heocr_modern_measured`. When its file is not installed, stock Tesseract reads and the document says `routed_model_unavailable`. With a fast-mix `profile`, `ocr_router` or `ocr_capture_type`, and with `profile="phone-specialist"` on the photos it applies to, the default is `heocr_modern_v1`, the model they are built on. Choose `"heb"`, `"stock"` or `None` to select stock explicitly, or pass a local `.traineddata` path. |
 | `force_ocr` | `False` | Read every PDF page by OCR, its text layer ignored (`--force-ocr`); flags each page `ocr_forced`. Needs `ocr` |
 | `check_numbers` | `None` | The second reading of numbers (below) |
 | `repairs` | `True` | `False` turns every repair rule off: the text exactly as extracted |

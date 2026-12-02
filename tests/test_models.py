@@ -114,33 +114,59 @@ class ModelRouteTest(unittest.TestCase):
         doc = heocr.extract(SCAN, tesseract=FAKE, ocr_model=str(model))
         self.assertIn("configs/tsv", doc.unread[0].detail)
 
-    def test_the_default_is_the_modern_model(self) -> None:
-        # One model for every document, no router. The test package has no bundled files, so stock heb reads
-        # instead and the document says so.
-        doc = heocr.extract(SCAN, tesseract=FAKE)
-        self.assertEqual(doc.to_dict()["options"]["ocr"]["model"], "heocr_modern_v1")
+    def test_the_default_is_the_modern_measured_model(self) -> None:
+        # The command line's default. One model for every document, no router. The model is not here, so
+        # stock heb reads instead and the document says so.
+        with mock.patch.object(models, "bundled_dir", return_value=self.cache / "none"):
+            doc = heocr.extract(SCAN, tesseract=FAKE)
+        self.assertEqual(doc.to_dict()["options"]["ocr"]["model"], "heocr_modern_measured")
         self.assertEqual(doc.blocks[0].ocr["model_route"],
-                         {"mode": "fixed", "model": "heb", "unavailable": "heocr_modern_v1"})
-        self.assertIn("bundled_model_unavailable", doc.flags)
+                         {"mode": "fixed", "domain": "modern-documents", "model": "heb",
+                          "reason": "manual_override", "unavailable": "heocr_modern_measured"})
+        self.assertIn("routed_model_unavailable", doc.flags)
         self.assertEqual(doc.blocks[0].ocr["lang"], "heb")
         self.assertEqual(doc.unread, [])
 
-    def test_the_default_reads_with_verified_bundled_weights(self) -> None:
-        bundled = Path(self.tmp.name) / "bundled"
-        bundled.mkdir()
+    def test_the_default_reads_with_the_verified_default_model(self) -> None:
         body = b"invented default model"
-        name = "heocr_modern_v1"
-        (bundled / f"{name}.traineddata").write_bytes(body)
+        name = "heocr_modern_measured"
+        self.cache.mkdir()
+        (self.cache / f"{name}.traineddata").write_bytes(body)
         digest = hashlib.sha256(body).hexdigest()
-        released = models.ReleasedModel(name, digest, len(body), "https://example.invalid/m",
-                                        None, "Apache-2.0", bundled=True)
-        with mock.patch.dict(models.MODELS, {name: released}), mock.patch.object(models, "bundled_dir", return_value=bundled):
+        released = replace(models.MODELS[name], sha256=digest, size=len(body))
+        with mock.patch.dict(models.MODELS, {name: released}):
             doc = heocr.extract(SCAN, tesseract=FAKE, check_numbers=False)
         call = self.recognition_call()
         self.assertEqual(call[call.index("-l") + 1], name)
         self.assertEqual(doc.components[f"tesseract:{name}.traineddata"], f"sha256:{digest}")
-        self.assertEqual(doc.blocks[0].ocr["model_route"], {"mode": "fixed", "model": name})
+        self.assertEqual(doc.blocks[0].ocr["model_route"]["model"], name)
+        self.assertNotIn("routed_model_unavailable", doc.flags)
         self.assertNotIn("bundled_model_unavailable", doc.flags)
+
+    def test_the_names_typed_by_the_caller_are_explicit_choices(self) -> None:
+        # Only the default falls back to stock Tesseract when its file is missing. The same words, typed, ask for
+        # the model, and a model that is not here is reported unread (as they were before the default changed).
+        with mock.patch.object(models, "bundled_dir", return_value=self.cache / "none"):
+            typed = heocr.extract(SCAN, tesseract=FAKE, ocr_model="modern-documents")
+        self.assertEqual(typed.unread[0].reason, "ocr_route_unavailable")
+        self.assertNotIn("routed_model_unavailable", typed.flags)
+        explicit = heocr.extract(SCAN, tesseract=FAKE, ocr_model="heocr_modern_v1")
+        self.assertIn("bundled_model_unavailable", explicit.flags)
+        self.assertEqual(explicit.to_dict()["options"]["ocr"]["model"], "heocr_modern_v1")
+
+    def test_the_default_with_another_language_list_is_stock(self) -> None:
+        doc = heocr.extract(SCAN, tesseract=FAKE, ocr_lang="heb+eng")
+        self.assertNotIn("model", doc.to_dict()["options"]["ocr"])
+        self.assertNotIn("routed_model_unavailable", doc.flags)
+
+    def test_the_default_with_a_profile_or_router_keeps_the_model_they_are_built_on(self) -> None:
+        with mock.patch.dict(models.MODELS, self.capture_models()):
+            routed = heocr.extract(SCAN, tesseract=FAKE, ocr_router="v2", ocr_capture_type="phone", check_numbers=False)
+            self.assertEqual(routed.options["ocr"]["model"], "heocr_modern_v1")
+            profiled = heocr.extract(SCAN, tesseract=FAKE, profile="fast-mix-v1", ocr_capture_type="issuer-render")
+            self.assertEqual(profiled.options["ocr"]["model"], "heocr_modern_v1")
+        with self.assertRaisesRegex(ValueError, "default model option"):  # a model chosen by name is still refused
+            heocr.extract(SCAN, tesseract=FAKE, ocr_router="v2", ocr_model="heocr_modern_measured")
 
     def test_short_names_for_the_bundled_models(self) -> None:
         for alias, name in (("modern", "heocr_modern_v1"), ("oldprint", "heocr_oldprint_v1")):
@@ -316,9 +342,7 @@ class ModelRouteTest(unittest.TestCase):
 
             self.log.unlink(missing_ok=True)
             default = heocr.extract(SCAN, tesseract=FAKE, check_numbers=False)
-            call = self.recognition_call()
-            self.assertEqual(call[call.index("-l") + 1], modern)
-            self.assertNotIn("router", default.options["ocr"])
+            self.assertNotIn("router", default.options["ocr"])  # no router unless asked for
 
     def test_v2_routes_a_metadata_free_photo_with_page_perspective(self) -> None:
         from tests.test_phone_geometry import phone_page
