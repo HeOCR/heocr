@@ -17,9 +17,7 @@ from pathlib import Path
 from statistics import median
 
 LONG_SIDE = 1440  # pixels: the size the page is shown to the detector at
-PROBABILITY = 0.3  # a pixel is text from this probability ...
-SCORE = 0.6  # ... and a piece is kept when its pixels average this much
-GROW = 1.5  # the detector draws pieces thinner than the text: each grows by this times its area over its outline
+PROBABILITY = 0.3  # a pixel is text from this probability
 BEND_FROM = 4.0  # times as long as high: a shorter piece is taken as straight
 MIN_SIDE = 3  # pixels at the detector's size: anything thinner is dropped
 MAX_PIECES = 3000
@@ -46,7 +44,23 @@ BESIDE_MATCH = 0.6  # of the shorter column's rows stand level with one of the o
 BESIDE_WIDE = 7.0  # line heights: one of the two sides has lines about this long, at least; two narrow ones are a table's
 BESIDE_NEAR = 0.2  # line heights: rows this near are level
 COLUMN_CROSSED = 0.05  # of the pieces may cross the empty strip between two columns
-_MEAN, _STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
+
+
+@dataclass(frozen=True)
+class Drawing:
+    """How a detector takes a page and draws its pieces: thinner than the text, each by its own rule."""
+
+    score: float  # a piece is kept when its pixels average this much
+    grow: float  # both sides together, times the thickness it drew ...
+    less: float  # ... less this many pixels
+    mean: tuple[float, float, float]  # of the three channels
+    std: tuple[float, float, float]
+    bgr: bool = False
+
+
+PPOCR = Drawing(score=0.6, grow=1.5, less=0.0, mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225), bgr=True)
+# Trained by HeOCR on lines drawn at 0.6 of their size: 0.36 of their height is left.
+OWN = Drawing(score=0.5, grow=(1 - 0.36) / 0.36, less=2.0 * (1 - 0.36) / 0.36 + 1, mean=(0.798, 0.785, 0.772), std=(0.264, 0.2749, 0.287))
 
 
 class Unavailable(RuntimeError):
@@ -103,7 +117,7 @@ def detector_for(doc) -> Detector | None:
 class Detector:
     """The text detector: ``find(image)`` gives the pieces of a PIL image."""
 
-    def __init__(self, path: Path, sha256: str, threads: int = THREADS):
+    def __init__(self, path: Path, sha256: str, threads: int = THREADS, drawing: Drawing = PPOCR):
         try:
             import numpy  # noqa: F401
             import onnxruntime
@@ -117,6 +131,7 @@ class Detector:
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")  # idle threads sleep: other work may need the CPU
         options.log_severity_level = 3
         self.sha256 = sha256
+        self.drawing = drawing
         self._session = onnxruntime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
         self._input = self._session.get_inputs()[0].name
 
@@ -128,14 +143,14 @@ class Detector:
         scale = LONG_SIDE / max(image.size)
         size = tuple(max(32, round(edge * scale / 32) * 32) for edge in image.size)
         small = image.convert("RGB").resize(size, Image.Resampling.BILINEAR, reducing_gap=2.0)
-        pixels = np.asarray(small, np.float32)[:, :, ::-1] / 255
-        pixels = ((pixels - np.array(_MEAN, np.float32)) / np.array(_STD, np.float32)).transpose(2, 0, 1)[None]
+        pixels = np.asarray(small, np.float32)[:, :, ::-1 if self.drawing.bgr else 1] / 255
+        pixels = ((pixels - np.array(self.drawing.mean, np.float32)) / np.array(self.drawing.std, np.float32)).transpose(2, 0, 1)[None]
         found = self._session.run(None, {self._input: np.ascontiguousarray(pixels)})[0][0, 0]
         return found, (image.width / size[0], image.height / size[1])
 
     def find(self, image) -> list[Piece]:
         found, scale = self.probabilities(image)
-        return pieces_in(found, scale)
+        return pieces_in(found, scale, self.drawing)
 
 
 def _components(mask):
@@ -208,7 +223,7 @@ def _tightest(hull):
     return (u * c[k] - v * s[k], u * s[k] + v * c[k]), float(width[k]), float(height[k]), float(angles[k])
 
 
-def pieces_in(found, scale=(1.0, 1.0)) -> list[Piece]:
+def pieces_in(found, scale=(1.0, 1.0), drawing: Drawing = PPOCR) -> list[Piece]:
     """The pieces of text a probability map shows, in page pixels (``scale``: page pixels per map pixel)."""
     import numpy as np
 
@@ -218,7 +233,7 @@ def pieces_in(found, scale=(1.0, 1.0)) -> list[Piece]:
         if len(out) >= MAX_PIECES:
             break
         count = int((last - first + 1).sum())
-        if (sums[rows, last + 1] - sums[rows, first]).sum() / count < SCORE:
+        if (sums[rows, last + 1] - sums[rows, first]).sum() / count < drawing.score:
             continue
         hull = _hull([*zip(first.tolist(), rows.tolist()), *zip(last.tolist(), rows.tolist())])
         (x, y), width, height, angle = _tightest(hull)
@@ -226,15 +241,15 @@ def pieces_in(found, scale=(1.0, 1.0)) -> list[Piece]:
             continue
         outline = sum(math.dist(p, q) for p, q in zip(hull, hull[1:] + hull[:1]))
         area = max(1.0, count - outline / 2 - 1)  # inside the line through the outer pixels' centres, as the outline is
-        grow = 2 * GROW * area / outline
+        grow = max(0.0, drawing.grow * 2 * area / outline - drawing.less)
         width, height = width + grow, height + grow
         if angle > math.pi / 4:  # the side nearer to level is the text's own
             width, height, angle = height, width, angle - math.pi / 2
-        out.append(_scaled(_bent(Piece((x, y), width, height, angle), grow, rows, first, last), scale))
+        out.append(_scaled(_bent(Piece((x, y), width, height, angle), grow, rows, first, last, drawing), scale))
     return out
 
 
-def _bent(piece: Piece, grow: float, rows, first, last) -> Piece:
+def _bent(piece: Piece, grow: float, rows, first, last, drawing: Drawing) -> Piece:
     """The piece with the bend its pixels show, and the height of its text alone. A short piece stays straight."""
     import numpy as np
 
@@ -256,12 +271,7 @@ def _bent(piece: Piece, grow: float, rows, first, last) -> Piece:
     x = (np.nonzero(inner)[0] + 0.5 - length / 2) * 2 / piece.width
     ratio = length / max(thickness, 1.0)
     bend = np.polyfit(x, middle[inner], 2 if ratio < 20 else 3 if ratio < 60 else 4)
-    return Piece(piece.centre, piece.width, min(piece.height, thickness + grow_of(thickness)), piece.angle, tuple(bend.tolist()))
-
-
-def grow_of(thickness: float) -> float:
-    """What a long piece this thick grows by, both sides together: its area is half its outline's length times its thickness."""
-    return 2 * GROW * thickness / 2
+    return Piece(piece.centre, piece.width, min(piece.height, thickness + max(0.0, drawing.grow * thickness - drawing.less)), piece.angle, tuple(bend.tolist()))
 
 
 def _scaled(piece: Piece, scale) -> Piece:
