@@ -144,6 +144,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `ocr_empty_page_retried` (experimental `ocr_retry_empty`: the first reading had no word, and the text comes from a second one with Tesseract's local threshold);
   - `ocr_leader_dots_removed` (experimental `ocr_drop_leaders`: dotted leaders were painted over in the image OCR read; `signals.ocr_leader_rows` counts the rows);
   - `ocr_page_turned` (experimental `ocr_try_turns`: the page was read turned by `signals.ocr_page_turn_degrees`, counter-clockwise, 90, 180 or 270; boxes are given back in the page's own coordinates, and `width` and `height` are the page's as received);
+  - cell flag `ocr_word_order`, and page signal `ocr_word_order_lines` (how many lines of the page's reading): Tesseract had read a Hebrew line with English in it left to right, and its words were put back in reading order from their boxes (`heocr.ocr.wordorder`);
   - `ocr_photo_straightened` (experimental `ocr_straighten_photos`: the image was turned before OCR, by `signals.ocr_photo_turn_degrees`, counter-clockwise; boxes are given back in the page's own coordinates, as upright rectangles around the turned ones, kept inside the page);
   - `ocr_pixel_lines_recovered` (isolated OCR confirmed new lines from unread pixel bands on a scan; the coverage key of the same name counts them);
   - `ocr_call_failed` (a page, and the document, where a Tesseract call failed or timed out; the page's `signals.ocr_calls_failed` counts them);

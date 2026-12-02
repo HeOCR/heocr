@@ -33,6 +33,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from heocr.ocr.wordorder import PAGE_LINES, is_hebrew, restore
+
 DEFAULT_LANG = "heb"
 DEFAULT_PSM = 3
 RENDER_DPI = 300
@@ -66,6 +68,7 @@ class OcrLine:
     numbers_replaced: int = 0  # words replaced by a second reading of numbers (pdf.reader)
     number_readings: list[dict] = field(default_factory=list)  # each replacement, both readings (pdf.reader)
     latin_runs_reread: int = 0  # English runs confirmed against a mixed Hebrew/English crop
+    word_order_restored: bool = False  # Tesseract read the Hebrew line left to right (heocr.ocr.wordorder)
 
 
 @dataclass
@@ -181,6 +184,7 @@ class Tesseract:
     released: object = None  # the heocr.models.ReleasedModel in use, if any
     route: dict | None = None  # how a routed model was chosen (heocr.ocr.routes)
     failures: int = 0  # recognize() calls that failed or timed out (heocr.ocr.call_failures)
+    hebrew_page: bool | None = None  # the page being read, by its own letters; None until it has been read
 
     @classmethod
     def find(
@@ -293,15 +297,28 @@ class Tesseract:
                 if not tsv.is_file():
                     raise OcrUnavailable("tesseract produced no TSV output" + self._tsv_config_cause())
                 try:
-                    return parse_tsv(tsv.read_text(encoding="utf-8", errors="replace"))
+                    result = parse_tsv(tsv.read_text(encoding="utf-8", errors="replace"))
                 except ValueError as exc:
                     raise OcrUnavailable("tesseract produced invalid TSV output") from exc
+                return self._in_reading_order(result, self.psm if psm is None else psm)
         except OcrUnavailable:
             self.failures += 1
             raise
         except OSError as exc:
             self.failures += 1
             raise _io_failure("tesseract image or output I/O failed", exc) from exc
+
+    def _in_reading_order(self, result: OcrResult, psm: int) -> OcrResult:
+        """The words of Hebrew lines Tesseract read left to right, put back in reading order (heocr.ocr.wordorder).
+
+        A page read says whether the page is Hebrew, for itself and for the crops read after it; ``hebrew_page`` is
+        cleared when a page starts. A crop read before it goes by its own letters."""
+        own = is_hebrew(result.lines)
+        if psm == DEFAULT_PSM and len(result.lines) >= PAGE_LINES:
+            self.hebrew_page = own
+        if own if self.hebrew_page is None else self.hebrew_page:
+            restore(result.lines)
+        return result
 
     def _tsv_config_cause(self) -> str:
         """Why a call gave no TSV, when the tessdata folder shows it: without ``configs/tsv`` Tesseract exits with
@@ -361,7 +378,8 @@ class Tesseract:
             tsv = base.with_suffix(".tsv")
             if done.returncode != 0 or not tsv.is_file():
                 raise OcrUnavailable("tesseract line batch failed" + self._tsv_config_cause())
-            return _parse_line_batch(tsv.read_text(encoding="utf-8", errors="replace"), sizes)
+            results = _parse_line_batch(tsv.read_text(encoding="utf-8", errors="replace"), sizes)
+            return [self._in_reading_order(result, psm) for result in results]
 
 
 def _parse_line_batch(tsv: str, sizes: Sequence[tuple[int, int]]) -> list[OcrResult]:
