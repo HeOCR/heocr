@@ -963,7 +963,7 @@ Tesseract's page layout is made for flat scans. On a photo the sheet is tilted a
 
 1. A text detector (PP-OCRv5 mobile by PaddlePaddle) finds the pieces of text: lines, and the cells of a table.
 2. Each piece is cut out along its own bend and read by the page's Tesseract model, in batches.
-3. The pieces are put in order by their positions, after the tilt of the sheet is taken off: columns of running text one after the other, tables in rows, anything else row by row.
+3. The pieces are put in order by their positions, after the tilt of the sheet is taken off: columns of running text one after the other (also three, or the columns of an open book: its right page first), tables in rows, anything else row by row.
 
 It applies to image files that look like photos: the paper is lighter here and darker there, or the file is a JPEG that names no resolution, as chat apps save them. Scans and PDF pages are read as before. A sideways or upside-down photo is turned first (see below). When the words average under 85 confidence, the page is read the ordinary way too, and the reading with more sure letters stays.
 

@@ -2731,7 +2731,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
             ordered.append(part)
             continue
         out = []
-        for block in found.in_order(part, doc._rtl):
+        for block in found.in_order(part, doc._rtl, level.lean):
             number, above = number + 1, None
             for row in block:
                 top, bottom = min(line.bbox[1] for line in row), max(line.bbox[3] for line in row)

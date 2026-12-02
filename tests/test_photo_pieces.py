@@ -89,6 +89,46 @@ class OrderTest(unittest.TestCase):
         self.assertEqual(" ".join(self.names(two)), "r0 r1 r2 r3 r4 r5 l0 l1 l2 l3 l4 l5")
         self.assertEqual(" ".join(self.names(two, rtl=False)), "l0 l1 l2 l3 l4 l5 r0 r1 r2 r3 r4 r5")
 
+    def columns(self, count, rows=8, width=400, gap=60, lean=0.0):
+        """Columns of running text, named from the right: a0 a1 ... b0 b1 ...; ``lean`` moves each row sideways."""
+        out = []
+        for row in range(rows):
+            y = 40 * row
+            line = [(x + lean * y, x + lean * y + width - (90 if row == rows - 1 else 0), f"{'abcdef'[count - 1 - k]}{row}")
+                    for k in range(count) for x in [k * (width + gap)]]
+            out.append((y, line))
+        return boxes(*out), " ".join(f"{'abcdef'[k]}{row}" for k in range(count) for row in range(rows))
+
+    def test_three_and_four_columns_are_told_apart(self):
+        for count in (2, 3, 4):
+            with self.subTest(columns=count):
+                found, want = self.columns(count)
+                self.assertEqual(" ".join(self.names(found)), want)
+
+    def test_an_open_book_gives_its_right_page_first(self):
+        right, _ = self.columns(2)
+        left = [[b[0] - 1100, b[1], b[2] - 1100, b[3], b[4].upper()] for b in right]
+        heads = boxes((-80, [(300, 500, "head"), (-800, -600, "HEAD")]))
+        read = " ".join(self.names(heads + right + left)).split()
+        body = [name for name in read if name.lower() != "head"]
+        self.assertEqual(body, [f"{c}{k}" for c in "abAB" for k in range(8)])
+
+    def test_columns_that_lean_are_told_apart(self):
+        found, want = self.columns(2, rows=20, gap=40, lean=0.12)
+        pieces_ = [Piece(((b[0] + b[2]) / 2, (b[1] + b[3]) / 2), b[2] - b[0], 20, 0.0) for b in found]
+        lean = pieces.Level(pieces_).lean
+        self.assertAlmostEqual(lean, -0.12, delta=0.02)
+        self.assertNotEqual(" ".join(self.names(found)), want)
+        self.assertEqual(" ".join(item for block in pieces.in_order(found, True, lean) for row in block for item in row), want)
+
+    def test_a_wide_table_is_never_taken_for_columns(self):
+        for count, width in ((4, 120), (6, 120), (4, 155)):  # lines are 20 high: no column of text is this narrow
+            with self.subTest(columns=count, width=width):
+                found, _ = self.columns(count, rows=15, width=width, gap=80)
+                want = " ".join(f"{'abcdef'[k]}{row}" for row in range(15) for k in range(count))
+                for lean in (0.0, 0.1, -0.1):
+                    self.assertEqual(" ".join(item for block in pieces.in_order(found, True, lean) for row in block for item in row), want)
+
     def test_a_stray_mark_beside_a_column_changes_nothing(self):
         two = boxes((-300, [(-900, -880, "x")]), *[(40 * k, [(520, 980, f"r{k}"), (0, 460, f"l{k}")]) for k in range(6)])
         self.assertEqual(" ".join(self.names(two)), "r0 r1 r2 r3 r4 r5 x l0 l1 l2 l3 l4 l5")
