@@ -2630,7 +2630,7 @@ def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_clas
 
 
 ENLARGED_INK = 0.005  # of an enlarged page's ink outside every line: from this share, it is read in its own size too
-ENLARGED_LETTERS = 0.97  # the enlarged reading stays when it has this share of the other's sure letters, and all its sure digits
+ENLARGED_LETTERS, ENLARGED_DIGITS = 0.97, 0.9  # the enlarged reading stays when it has this share of the other's sure letters, and of its digits
 
 
 def _ocr_page_enlarged(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
@@ -2660,7 +2660,7 @@ def _ocr_page_enlarged(doc: Document, index: int, page, width, height, page_clas
     _ocr_page(doc, index, page, width, height, page_class, own_signals, text, own_flags, own_size, **options)
     own = taken()
     stays = (_sure_letters(enlarged[0]) >= ENLARGED_LETTERS * _sure_letters(own[0])
-             and _sure_letters(enlarged[0], digits=True) >= _sure_letters(own[0], digits=True))
+             and _sure_letters(enlarged[0], digits=True) >= ENLARGED_DIGITS * _sure_letters(own[0], digits=True))
     put(enlarged if stays else own)
 
 

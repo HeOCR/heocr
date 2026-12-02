@@ -32,6 +32,7 @@ MAX_DPI = 2400
 ASSUMED_DPI = RENDER_DPI
 TEXT_BAND_TARGET_PX = 30  # an image whose text lines are smaller is read enlarged to this text-line height ...
 MAX_UPSCALE = 2.5  # ... at most this many times
+MIN_UPSCALE = 1.4  # ... and only when it grows this much: a smaller step gains nothing, and Tesseract's page layout can come out worse
 MIN_SCAN_EDGE_PT = 360  # smallest side of a page, to exclude labels and other cropped regions
 
 
@@ -123,7 +124,7 @@ def read_image(body: bytes, doc: Document) -> None:
                 and frame.getcolors(maxcolors=2) is None):
             band = text_band_height(frame)  # a JPEG (a camera photo) keeps the photo route's own scaling
         upscale = min(TEXT_BAND_TARGET_PX / band, MAX_UPSCALE) if band else 1.0
-        if (upscale > 1.05 and min(width, height) >= MIN_SCAN_EDGE_PT
+        if (upscale >= MIN_UPSCALE and min(width, height) >= MIN_SCAN_EDGE_PT
                 and upscale * upscale * frame.width * frame.height <= MAX_RENDER_PIXELS):
             # Text is read at about the size Tesseract's models expect: an image whose text lines are
             # smaller than TEXT_BAND_TARGET_PX is enlarged to it (at most MAX_UPSCALE times), whatever
