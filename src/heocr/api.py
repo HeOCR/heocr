@@ -661,10 +661,11 @@ def extract(
         if index < len(doc.pages):
             doc.pages[index].flags.append(f"table_detector_{table_detector}")
     if repairs:
-        from heocr.repairs import repair_hebrew_commas, repair_ocr_date_brackets, repair_ocr_ellipses
+        from heocr.repairs import repair_hebrew_commas, repair_ocr_date_brackets, repair_ocr_ellipses, repair_ocr_ltr_line_brackets
 
         repair_hebrew_commas(doc)
         repair_ocr_date_brackets(doc)
+        repair_ocr_ltr_line_brackets(doc)
         repair_ocr_ellipses(doc)
     from heocr.ocr import call_failures
 

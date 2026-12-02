@@ -57,6 +57,20 @@ class OcrDateBracketTest(unittest.TestCase):
                 self.assertEqual(block.repairs, [])
 
 
+class OcrLtrLineBracketTest(unittest.TestCase):
+    def test_the_mirrored_closing_bracket(self) -> None:
+        before, after = repairs.OCR_LTR_LINE_BRACKET.example
+        self.assertEqual(repairs.ocr_ltr_line_bracket(before)[0], after)
+        for text in (
+            after,
+            "תמר אלון(‎",  # nothing opened before it
+            "Ask Tamar (תמר אלון( about it",  # no mark: not Tesseract's
+            "(תמר אלון(‎",  # no Latin letter
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(repairs.ocr_ltr_line_bracket(text), (text, {}))
+
+
 def bullet_docx() -> bytes:
     d = Docx()
     d.abstracts = [abstract_num(0, [lvl(0, "bullet", "")])]

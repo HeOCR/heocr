@@ -108,6 +108,15 @@ class OcrRouteTest(unittest.TestCase):
         }])
         self.assertEqual(heocr.validate(on.to_dict()), [])
 
+    def test_turn_a_closing_bracket_after_hebrew_in_an_english_line(self) -> None:
+        raw = "Ask Tamar (תמר אלון(\u200e about it"
+        body = make_pdf([PdfPage(images=FULL_PAGE, image_gray=0xFF)])
+        with mock.patch.dict(os.environ, {"FAKE_LINE": raw}):
+            doc = heocr.extract(body, tesseract=FAKE, ocr_model="heb", ocr_psm=7, check_numbers=False)
+        self.assertEqual(doc.blocks[0].text, "Ask Tamar (תמר אלון)\u200e about it")
+        self.assertEqual(doc.blocks[0].lines[0].text, doc.blocks[0].text)
+        self.assertEqual(doc.blocks[0].repairs, [{"rule": "ocr_ltr_line_bracket", "from": "U+0028", "to": ")", "count": 1}])
+
     def test_restore_hebrew_ellipsis_after_ocr(self) -> None:
         raw = "השועל חיכה... והרוח התחזקה"
         body = make_pdf([PdfPage(images=FULL_PAGE, image_gray=0xFF)])

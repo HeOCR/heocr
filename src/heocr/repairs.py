@@ -127,6 +127,17 @@ OCR_DATE_BRACKET_ORDER = Rule(
     ),
 )
 
+OCR_LTR_LINE_BRACKET = Rule(
+    rule_id="ocr_ltr_line_bracket",
+    reason="Tesseract mirrors the closing bracket of a Hebrew parenthetical in a line it reads left to right, and marks the end of the Hebrew.",
+    example=("Ask Tamar (תמר אלון(\u200e about it", "Ask Tamar (תמר אלון)\u200e about it"),
+    formats=("ocr",),
+    evidence=(
+        "an opening bracket right after a Hebrew letter and right before a left-to-right mark, in a line with Latin letters "
+        "whose brackets are in order once it is turned, and are not as read"
+    ),
+)
+
 OCR_HEBREW_ELLIPSIS = Rule(
     rule_id="ocr_hebrew_ellipsis",
     reason="OCR transcribes the ellipsis glyph as three full stops.",
@@ -206,7 +217,7 @@ def cp1255_letter(code: int) -> str | None:
 RULES: dict[str, Rule] = {
     rule.rule_id: rule
     for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, LATIN_WRAP_BRACKETS,
-                 HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_HEBREW_ELLIPSIS, FONT_PRIVATE_USE_BY_OCR,
+                 HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_LTR_LINE_BRACKET, OCR_HEBREW_ELLIPSIS, FONT_PRIVATE_USE_BY_OCR,
                  REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT)
 }
 
@@ -329,6 +340,38 @@ def repair_ocr_date_brackets(doc: Document) -> None:
                 line.text = updated
             block.text = text
             block.repairs += record(OCR_DATE_BRACKET_ORDER, changes)
+
+
+_OCR_LTR_LINE_BRACKET = re.compile(r"(?<=[א-ת])[(\[](?=\u200e)")
+
+
+def ocr_ltr_line_bracket(text: str) -> tuple[str, Counter]:
+    """Turn the mirrored closing bracket of a Hebrew parenthetical in each physical line with Latin letters."""
+    if "\u200e" not in text:
+        return text, Counter()
+    changes: Counter = Counter()
+    lines = []
+    for line in text.split("\n"):
+        turned = _OCR_LTR_LINE_BRACKET.sub(lambda match: match.group().translate(_MIRROR), line)
+        if turned != line and re.search("[A-Za-z]", line) and not bracket_order_valid(line) and bracket_order_valid(turned):
+            changes.update((f"U+{ord(a):04X}", b) for a, b in zip(line, turned) if a != b)
+            line = turned
+        lines.append(line)
+    return "\n".join(lines), changes
+
+
+def repair_ocr_ltr_line_brackets(doc: Document) -> None:
+    for block in doc.blocks:
+        if block.source != "ocr":
+            continue
+        block.text, changes = ocr_ltr_line_bracket(block.text)
+        for line in block.lines or []:
+            line.text, _ = ocr_ltr_line_bracket(line.text)
+        for row in block.cells or []:
+            for cell in row:
+                cell.text, edits = ocr_ltr_line_bracket(cell.text)
+                changes.update(edits)
+        block.repairs += record(OCR_LTR_LINE_BRACKET, changes)
 
 
 _HEBREW_ELLIPSIS = re.compile(r"(?<=[א-ת])\.\.\.(?=[ \t]+[א-ת]|[ \t]*$)")
