@@ -10,24 +10,29 @@ from pathlib import Path
 from heocr.models import pin_sha256
 
 SCHEMA = "heocr.crnn.line.v1"
-HEIGHT = 32
+HEIGHT = 32          # the default and the first models' input height
+HEIGHTS = (32, 48)   # input heights a model may declare (its ONNX input shape)
 STRIDE = 4
 MAX_WIDTH = 2048
+CROP_MARGIN_X = 0.15  # of the line's height, added at both ends of Tesseract's tight box (it can clip end glyphs)
+CROP_MARGIN_Y = 0.05  # and above and below it (less: neighbouring lines' ascenders and descenders)
 
 
-def line_box(image, bbox, scale: float) -> tuple[int, int, int, int]:
-    """Convert a working-raster box from points to clipped pixel bounds."""
+def line_box(image, bbox, scale: float, margin_x: float = 0.0, margin_y: float = 0.0) -> tuple[int, int, int, int]:
+    """Convert a working-raster box from points to clipped pixel bounds, grown by shares of its height."""
     x0, y0, x1, y1 = bbox
+    full = x1 > x0 and y1 > y0   # an empty box stays empty
+    grow_x, grow_y = (margin_x * (y1 - y0), margin_y * (y1 - y0)) if full else (0.0, 0.0)
     return (
-        max(0, math.floor(x0 * scale)),
-        max(0, math.floor(y0 * scale)),
-        min(image.width, math.ceil(x1 * scale)),
-        min(image.height, math.ceil(y1 * scale)),
+        max(0, math.floor((x0 - grow_x) * scale)),
+        max(0, math.floor((y0 - grow_y) * scale)),
+        min(image.width, math.ceil((x1 + grow_x) * scale)),
+        min(image.height, math.ceil((y1 + grow_y) * scale)),
     )
 
 
-def input_width(width: int, height: int) -> int:
-    proportional = (width * HEIGHT + height - 1) // height
+def input_width(width: int, height: int, target: int = HEIGHT) -> int:
+    proportional = (width * target + height - 1) // height
     return min(MAX_WIDTH, max(STRIDE, ((proportional + STRIDE - 1) // STRIDE) * STRIDE))
 
 
@@ -79,11 +84,15 @@ class CrnnReader:
             raise ValueError("CRNN ONNX model needs one image input and one logits output")
         image, logits = inputs[0], outputs[0]
         if (image.type != "tensor(float)" or logits.type != "tensor(float)"
-                or len(image.shape) != 4 or image.shape[:3] != [1, 1, HEIGHT]
+                or len(image.shape) != 4 or image.shape[:2] != [1, 1] or image.shape[2] not in HEIGHTS
                 or isinstance(image.shape[3], int) or len(logits.shape) != 3
                 or logits.shape[0] != 1 or isinstance(logits.shape[1], int)
                 or logits.shape[2] != len(alphabet) + 1):
             raise ValueError("CRNN ONNX model has incompatible image or logits dimensions")
+        declared = metadata.get("heocr.crnn.height")
+        if declared is not None and declared != str(image.shape[2]):
+            raise ValueError("CRNN ONNX model metadata height differs from its input height")
+        self.height = image.shape[2]
         self.alphabet = tuple(alphabet)
         self._input, self._output = image.name, logits.name
         self._np = np
@@ -93,8 +102,8 @@ class CrnnReader:
     def recognize(self, crop) -> str:
         from PIL import Image
 
-        width = input_width(*crop.size)
-        image = crop.convert("L").resize((width, HEIGHT), Image.Resampling.BILINEAR)
+        width = input_width(*crop.size, self.height)
+        image = crop.convert("L").resize((width, self.height), Image.Resampling.BILINEAR)
         pixels = self._np.asarray(image, dtype=self._np.float32)
         tensor = (1.0 - pixels / 255.0)[None, None, :, :]
         try:
@@ -117,7 +126,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
     for block in blocks:
         if not block.lines or block.source != "ocr" or block.kind != "text":
             continue
-        boxes = [line_box(image, line.bbox, scale) for line in block.lines]
+        boxes = [line_box(image, line.bbox, scale, CROP_MARGIN_X, CROP_MARGIN_Y) for line in block.lines]
         if time_up(doc) or any(x0 >= x1 or y0 >= y1 for x0, y0, x1, y1 in boxes):
             block.flags.append("crnn_line_read_skipped")
             continue
@@ -136,3 +145,22 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         block.tool = reader.version
         block.checks = None
     return difference
+
+
+def reread_lines(doc, image, lines) -> list[str] | None:
+    """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
+
+    Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
+    invents text for rules and specks); a line whose box is empty, or an expired time limit, leaves the whole
+    group to Tesseract.
+    """
+    from heocr.contract import time_up
+
+    reader = doc._crnn
+    readings = []
+    for line in lines:
+        box = line_box(image, line.bbox, 1.0, CROP_MARGIN_X, CROP_MARGIN_Y)
+        if box[0] >= box[2] or box[1] >= box[3] or time_up(doc):
+            return None
+        readings.append(reader.recognize(image.crop(box)) if line.text.strip() else "")
+    return readings

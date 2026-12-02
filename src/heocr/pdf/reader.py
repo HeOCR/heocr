@@ -2970,9 +2970,12 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         from heocr.pdf.formtext import recover_colored_form_entries
 
         tables = [[v * scale for v in block.bbox] for block in doc.blocks[first:] if block.kind == "table"]
-        entries = recover_colored_form_entries(engine, form_image, gray, result, tables, dpi, lambda: time_up(doc))
+        crnn_read: list[str] = []
+        entries = recover_colored_form_entries(engine, form_image, gray, result, tables, dpi, lambda: time_up(doc),
+                                               crnn=doc._crnn, crnn_read=crnn_read)
         if entries:
-            read += _ocr_blocks(doc, index, engine, OcrResult(entries), scale, flags=["ocr_form_entry"])
+            read += _ocr_blocks(doc, index, engine, OcrResult(entries), scale,
+                                flags=["ocr_form_entry", *(["crnn_form_entry_read"] if crnn_read else [])])
             flags = flags + ["ocr_form_entries_recovered"]
     if gated:
         read += hybrid.read_lines(doc, doc.blocks[first:], page_image, line_records, signals)
@@ -3251,6 +3254,14 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     if doc._rtl and ocr_layout.normalize_ltr(result.lines):
                         cell_flags.append("ocr_layout_ltr_runs")
                     text = "\n".join(line.text for line in result.lines if line.text.strip())
+                cell_crnn = False
+                if doc._crnn is not None and result is not None and result.lines:
+                    from heocr.ocr.crnn import reread_lines
+
+                    reading = reread_lines(doc, crop, result.lines)
+                    if reading is not None and any(line.strip() for line in reading):
+                        text, cell_crnn = "\n".join(line for line in reading if line.strip()), True
+                        cell_flags.append("crnn_cell_read")
                 psms[psm] += 1
                 if result is not None:
                     lines_all.extend(result.lines)
@@ -3266,7 +3277,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 else:
                     half = None
                 second = None
-                first = {"model": engine.lang, "text": text, "confidence": result.mean_confidence if text.strip() else None}
+                first = {"model": "crnn" if cell_crnn else engine.lang, "text": text,
+                         "confidence": None if cell_crnn else (result.mean_confidence if text.strip() else None)}
                 checked = bool(text.strip()) and numbers is not None and any(ch.isdigit() for ch in text)
                 if checked:
                     text, readings, second = _second_number_reading(numbers, crop, dpi, psm, first, cell_flags, checks)
@@ -3310,12 +3322,16 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             empty -= 1
                             cell_flags.remove("ocr_empty_with_ink")
                         text = "\n".join(line.text for line in augmented.lines if line.text.strip())
+                        if cell_crnn:   # the text is Tesseract's again, and the cell says so
+                            cell_crnn = False
+                            cell_flags.remove("crnn_cell_read")
                 if flagger is not None and not time_up(doc):
-                    first_kept = {"model": engine.lang, "text": text, "confidence": first["confidence"]}
+                    first_kept = {"model": "crnn" if cell_crnn else engine.lang, "text": text,
+                                  "confidence": None if cell_crnn else first["confidence"]}
                     readings = _flag_cell_numbers(flagger, crop, dpi, psm, result, first_kept, readings, cell_flags)
                 read += sum(1 for ch in text if not ch.isspace())
                 boxes = None
-                if locate_numbers:
+                if locate_numbers and not cell_crnn:
                     window = cell_window(image.size, cell["box"], scale)
                     boxes = _cell_number_boxes(text, result, geometry, window, scale, offset)
                 out_row.append(Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=cell_flags,
