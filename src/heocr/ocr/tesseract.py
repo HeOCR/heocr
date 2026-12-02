@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
@@ -141,10 +142,26 @@ def _temporary_models():
             _model_files.reset(token)
 
 
-def _private_tessdata(installation: Path, model_path: Path, name: str) -> Path:
-    """A temporary tessdata folder: the model, plus the installation's ``configs`` for TSV output."""
+def _remove_folder(folder: Path, owner: int) -> None:
+    # A forked child inherits its parent's handlers; only the process that made the folder may remove it.
+    if os.getpid() == owner:
+        shutil.rmtree(folder, True)
+
+
+def _remove_at_exit(folder: Path) -> None:
+    """Remove ``folder`` when this process ends. A multiprocessing worker leaves through ``os._exit``, which skips
+    ``atexit`` but runs multiprocessing's finalizers, so the folder is registered with both."""
     import atexit
 
+    owner = os.getpid()
+    atexit.register(_remove_folder, folder, owner)
+    util = sys.modules.get("multiprocessing.util")  # loaded already in any worker; do not import it for the rest
+    if util is not None:
+        util.Finalize(None, _remove_folder, args=(folder, owner), exitpriority=10)
+
+
+def _private_tessdata(installation: Path, model_path: Path, name: str) -> Path:
+    """A temporary tessdata folder: the model, plus the installation's ``configs`` for TSV output."""
     configs = installation / "configs"
     if not (configs / "tsv").is_file():
         raise OcrUnavailable("the Tesseract installation has no configs/tsv, needed for TSV output")
@@ -152,7 +169,7 @@ def _private_tessdata(installation: Path, model_path: Path, name: str) -> Path:
     try:
         if files is None:
             folder = Path(tempfile.mkdtemp(prefix="heocr-tessdata-"))
-            atexit.register(shutil.rmtree, folder, True)
+            _remove_at_exit(folder)
         else:
             folder = Path(files.enter_context(tempfile.TemporaryDirectory(prefix="heocr-tessdata-")))
         shutil.copyfile(model_path, folder / f"{name}.traineddata")
