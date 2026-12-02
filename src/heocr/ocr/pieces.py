@@ -437,14 +437,19 @@ def _rows(boxes):
     return [sorted(row, key=lambda b: -b[2]) for _, _, row in rows]
 
 
-def read(engine, image, pieces, dpi: int):
+def read(engine, image, pieces, dpi: int, prepare=None, cut=cut, around=None):
     """The pieces' texts as Tesseract lines in the page's own pixels, read in batches, and the index of each one's piece.
-    A piece with no text is left out. ``engine`` has Tesseract's ``recognize_batch``; another reader can stand in for it."""
+    A piece with no text is left out. ``engine`` has Tesseract's ``recognize_batch``; another reader can stand in for it.
+    ``prepare(image, piece)`` makes a cut ready for it."""
     from heocr.ocr.tesseract import OcrLine, OcrWord
 
     gray = image.convert("L")
     paper = int(median(gray.resize((32, 32)).tobytes()))
-    cuts = [cut(gray, piece, _near(pieces, i), paper) for i, piece in enumerate(pieces)]
+    every = pieces if around is None else around  # all of the page's pieces, when only some are read
+    places = {id(piece): i for i, piece in enumerate(every)}
+    cuts = [cut(gray, piece, _near(every, places[id(piece)]), paper) for piece in pieces]
+    if prepare is not None:  # an image of the same size
+        cuts = [(prepare(image, piece), back) for (image, back), piece in zip(cuts, pieces)]
     lines = []
     for start in range(0, len(cuts), BATCH):
         for i, result in enumerate(engine.recognize_batch([c for c, _ in cuts[start:start + BATCH]], dpi, psm=7), start):
