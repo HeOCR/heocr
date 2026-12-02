@@ -825,6 +825,12 @@ proportionally to H pixels high, with width rounded up to a multiple of four and
 and `heocr.crnn.alphabet` to a JSON array of unique single-character strings in visual-order
 CTC class order after the blank class at index zero. HeOCR decodes to a logical Hebrew line.
 
+A model may declare a dynamic batch axis (`[batch, 1, H, width]` in, `[batch, width/4, classes]` out) instead of a fixed
+batch of 1. heocr then reads the lines of a page together: sorted by width, at most 16 per run, the widest at most 1.15
+times the narrowest, the shorter ones padded at the end with blank paper (value 0 after `1 - pixel/255`). The model
+must not depend on the padding beyond that (a line read among padded neighbours should read as it does alone, up to
+small differences). A model with a fixed batch of 1 reads one line per run, as before.
+
 ## Experimental handwriting OCR
 
 Install the optional Kraken 7.2 runtime with `pip install '.[handwriting]'` from the repository. Use local, authorized model weights and their SHA-256 pins. HeOCR reads them offline. The optional runtime and its dependencies have their own licence terms.

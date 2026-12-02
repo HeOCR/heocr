@@ -8,6 +8,7 @@ from unittest.mock import patch
 from PIL import Image
 
 import heocr
+from tests.test_crnn_cells import many_from_one
 from heocr.ocr.crnn import CrnnReader, ctc_characters, input_width, line_box
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
@@ -42,6 +43,7 @@ class CrnnTest(unittest.TestCase):
             baseline = heocr.extract(pdf, **options)
             with patch("heocr.ocr.crnn.CrnnReader") as constructor:
                 reader = constructor.return_value
+                many_from_one(reader)
                 reader.recognize.return_value = raw
                 reader.version = "onnxruntime test"
                 reader.sha256 = "0" * 64
