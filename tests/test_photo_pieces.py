@@ -155,6 +155,18 @@ class PhotoTest(unittest.TestCase):
         self.assertFalse(is_photo(page))
         self.assertTrue(is_photo(shadow(page)))
 
+    def test_a_tinted_scan_is_not_a_photo_and_a_shadowed_one_is(self):
+        page = Image.new("L", (1654, 2339), 252)
+        page.paste(215, (1100, 100, 1560, 2200))  # a tinted column
+        a4, odd = (595.4, 842.0), (1028.0, 1371.0)
+        for image, signals, flags, size, photo in (
+                (page, {"image_format": "png", "dpi": 200.0}, [], a4, False), (page, {"image_format": "jpeg", "dpi": 200.0}, [], a4, False),
+                (shadow(page), {"image_format": "png", "dpi": 200.0}, [], a4, True),  # a phone's scanning app
+                (page, {"image_format": "jpeg", "dpi": 300.0}, ["dpi_assumed"], a4, True), (page, {"image_format": "mpo", "dpi": 300.0}, [], odd, True)):
+            with self.subTest(signals=signals, size=size):
+                self.assertTrue(is_photo(image))
+                self.assertEqual(reader._taken_by_camera(image, signals, flags, *size), photo)
+
 
 WORDS = ["שורה", "ראשונה", "כאן"]
 

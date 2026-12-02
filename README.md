@@ -59,6 +59,7 @@ heocr 0.4.0 from PyPI, with no options, reads page images with these parts. A re
 | **Finding the text** | PP-OCRv5 mobile detector, by PaddlePaddle (`ppocrv5_mobile_det.onnx`, in the wheel) | Tesseract's page segmentation |
 | **Which way up** | heocr's own classifier (`orient-v1.onnx`, in the package); the four quarter turns if the page still reads badly | The four quarter turns, when a page reads badly |
 | **Reading the letters** | `heocr_modern_measured` (Modern MEASURED v1.0, in the wheel), run by your Tesseract | The same |
+| **Numbers** | Read once | Read a second time with Tesseract's `eng` model |
 | **Order of the text** | heocr's rules: columns from the right, an open book's right page first | Tesseract's order; heocr reads the two pages of a PDF spread one after the other |
 | **Tables** | heocr's rules: rows and columns from the places of the pieces | heocr finds ruled tables and reads them cell by cell |
 
@@ -220,7 +221,7 @@ Read once:
 
 The core runs without them. Without them, the parts that need them are reported in `unread`, never guessed.
 
-- **Tesseract** (Apache-2.0), for OCR, with the `heb` model (and `eng`, for checking reversed digits in PDF text layers and for `--check-numbers`). heocr finds it on the `PATH`, in `$HEOCR_TESSERACT`, or through `tesseract=` / `--tesseract`. Other options:
+- **Tesseract** (Apache-2.0), for OCR, with the `heb` model (and `eng`, for the second reading of numbers on scans). heocr finds it on the `PATH`, in `$HEOCR_TESSERACT`, or through `tesseract=` / `--tesseract`. Other options:
   - `ocr_lang` / `--ocr-lang` for the languages (default `heb`);
   - `ocr_model` / `--ocr-model` for the OCR model. Use `--ocr-model heb` (or `stock`) to choose stock Tesseract explicitly, or pass a local `.traineddata` file to use your own model.
 - **LibreOffice** (MPL-2.0), for DOC, RTF, ODT, ODS, XLS, ODP and PPT. heocr finds it on the `PATH`, in `$HEOCR_SOFFICE`, or through `soffice=` / `--soffice`; on macOS also in `/Applications`. It runs with a throwaway profile and a time limit. `convert=False` / `--no-convert` turns conversion off.
