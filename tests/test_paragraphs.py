@@ -200,6 +200,12 @@ class ParagraphsTest(unittest.TestCase):
         for lines in (flat, point, flat[::-1], point + flat):
             self.assertEqual(words_of(make(each(lines)).text), [word for text, _ in lines for word in text.split()])
 
+    def test_the_line_over_the_signatures_stands_alone(self) -> None:
+        a = paragraph(GARDEN[:2] + ["את הרעפים אחד אחד עד שמצא לבסוף את הסדק הדק בגג."], 100, ending=False)
+        for line in ("ולראיה באו הצדדים על החתום:", "חתימות הצדדים"):
+            text = make(each(a + short_lines([line], below(a)))).text
+            self.assertTrue(text.endswith(f"\n\n{line}\n"), text)
+
     def test_a_form_keeps_its_lines(self) -> None:
         form = ["שם הלקוח: ______", "כתובת: ______", "מספר הטלפון: ______", "תאריך: ______"]
         a = paragraph(GARDEN, 100)

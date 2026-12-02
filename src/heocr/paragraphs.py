@@ -302,8 +302,8 @@ def _runs_on(lines: list[_Line], i: int) -> bool:
         return False
     if _FIELD.match(a.text) and _FIELD.match(b.text) or _NUMBER_END.search(a.text) and _NUMBER_END.search(b.text):
         return False  # two rows of a form; two entries of a table of contents or a price list
-    if _finished(a.text) and not b.prose and not _finished(b.text):
-        return False  # a heading under a paragraph whose last line happens to be full
+    if _finished(a.text) and not b.prose and (not _finished(b.text) or b.text.rstrip(_MARKS + " ").endswith(":")):
+        return False  # a heading, or the line over the signatures, under a paragraph whose last line happens to be full
     if _finished(a.text) and _finished(b.text) and b.prose or _NUMBERED.match(a.text) and _NUMBERED.match(b.text):
         return False  # lines that each end a sentence or start with a number: entries
     step = b.middle - a.middle
