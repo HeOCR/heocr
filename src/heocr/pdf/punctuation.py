@@ -24,6 +24,11 @@ def _signature(ink):
     return ink.crop(bounds).resize((24, 36), Image.Resampling.LANCZOS)
 
 
+def _stood_up(ink, lean):
+    """Slanted letters (``frame.Slant``) stood up again, to compare them with the font's upright glyph."""
+    return ink.transform(ink.size, Image.Transform.AFFINE, (1, -lean, lean * ink.height / 2, 0, 1, 0), Image.Resampling.BILINEAR)
+
+
 def _opening_side(image):
     def band(start, end):
         hits = [x for y in range(start, end) for x in range(image.width)
@@ -116,11 +121,11 @@ def _visible_glyph(raw, textpage, index):
     matrix = raw.FS_MATRIX()
     if not raw.FPDFText_GetMatrix(textpage, index, ctypes.byref(matrix)):
         return None
-    if not (matrix.a > 0 and matrix.d > 0 and matrix.b == matrix.c == 0):
+    if not (matrix.a > 0 and matrix.d > 0 and matrix.b == 0):
         return None
     declared = _inline_actual_text(raw, obj)
     font = raw.FPDFTextObj_GetFont(obj)
-    return (font, declared) if declared is not None and font and raw.FPDFFont_GetIsEmbedded(font) == 1 else None
+    return (font, declared, matrix.c / matrix.d) if declared is not None and font and raw.FPDFFont_GetIsEmbedded(font) == 1 else None
 
 
 def observe(page, candidates):
@@ -141,7 +146,7 @@ def observe(page, candidates):
             glyph = _visible_glyph(raw, textpage, atom.index)
             if glyph is None:
                 continue
-            font, declared = glyph
+            font, declared, lean = glyph
             pair = PDF_PUNCTUATION_PAIRS[atom.text]
             if any(char not in pair for char in declared):
                 continue
@@ -165,7 +170,10 @@ def observe(page, candidates):
                     rendered.close()
             bounds = (max(0, floor(x0 * SCAN_SCALE) - 1), max(0, floor(y0 * SCAN_SCALE) - 1),
                       min(ink.width, ceil(x1 * SCAN_SCALE) + 1), min(ink.height, ceil(y1 * SCAN_SCALE) + 1))
-            sample = _signature(ink.crop(bounds))
+            crop = ink.crop(bounds)
+            if lean:
+                crop = _stood_up(crop, lean)
+            sample = _signature(crop)
             if sample is not None:
                 expected = _match(sample, pair, templates)
                 if all(char == expected for char in declared):

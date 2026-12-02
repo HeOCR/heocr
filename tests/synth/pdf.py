@@ -16,6 +16,7 @@ It is written for fixtures only and is independent of the reader's inverse pass.
 
 from __future__ import annotations
 
+import math
 import unicodedata
 from dataclasses import dataclass, field
 
@@ -109,6 +110,8 @@ class TextLine:
     size: float = 12.0
     rtl: bool = True
     vertical: bool = False  # turned 90 degrees clockwise (text space x runs down the page), glyphs in visual order
+    slant: float = 0.0  # shear of the letters over their baseline (0.25: a browser's italics in a font without them)
+    angle: float = 0.0  # degrees the baseline turns counter-clockwise about (x, y)
     reflected: bool = False  # one logical-order run drawn right to left with a negative x scale
 
 
@@ -209,11 +212,14 @@ def make_pdf(pages: list[PdfPage]) -> bytes:
                     # Text space x runs down the page (matrix 0 -1 1 0): each glyph goes where its visual
                     # position along the upright line puts it, as a real producer draws rotated text.
                     y = line.y - (px - min(q for _, q in sequence))
-                    content.append(f"BT {mode} Tr /F1 {line.size:g} Tf 0 -1 1 0 {line.x:.3f} {y:.3f} Tm <{codes[ch]:02X}> Tj ET")
+                    content.append(f"BT {mode} Tr /F1 {line.size:g} Tf 0 -1 1 {-line.slant:g} {line.x:.3f} {y:.3f} Tm <{codes[ch]:02X}> Tj ET")
                 elif page.unit_font_size:
                     content.append(f"BT {mode} Tr /F1 1 Tf {line.size:g} 0 0 {line.size:g} {px:.3f} {line.y:.3f} Tm <{codes[ch]:02X}> Tj ET")
                 else:
-                    content.append(f"BT {mode} Tr /F1 {line.size:g} Tf 1 0 0 1 {px:.3f} {line.y:.3f} Tm <{codes[ch]:02X}> Tj ET")
+                    cos, sin = math.cos(math.radians(line.angle)), math.sin(math.radians(line.angle))
+                    along = px - line.x
+                    content.append(f"BT {mode} Tr /F1 {line.size:g} Tf {cos:g} {sin:g} {line.slant * cos - sin:g} {line.slant * sin + cos:g} "
+                                   f"{line.x + along * cos:.3f} {line.y + along * sin:.3f} Tm <{codes[ch]:02X}> Tj ET")
         unturned = [f"BT /F1 12 Tf 1 0 0 1 {gx:.3f} {gy:.3f} Tm <{codes[ch]:02X}> Tj ET" for ch, gx, gy in page.glyphs]
         for x, y, w, h in page.fills:
             content.append(f"0.9 g {x:.2f} {y:.2f} {w:.2f} {h:.2f} re f 0 g")

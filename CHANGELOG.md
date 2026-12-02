@@ -4,6 +4,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+- **Slanted text in PDFs is read.** Browsers, Word and LibreOffice lean the letters of a font that has no italics of its own, as most Hebrew fonts haven't. heocr took such letters for rotated text: the line or word was left out and reported as `rotated_text_not_read`. It now goes by the line the letters stand on, and reads them in their place in the sentence, heading or table cell with their spaces. Text whose line is really turned is reported as before.
+
 ## 0.4.0
 
 ### What you will notice
