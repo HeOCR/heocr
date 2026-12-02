@@ -90,6 +90,7 @@ class Line:
     _pdf_punctuation: dict[int, str] = field(default_factory=dict, repr=False, compare=False)
     _form_mark_reading: tuple[str, str] | None = field(default=None, repr=False, compare=False)
     _form_grid_words: tuple[tuple[str, list[float]], ...] = field(default=(), repr=False, compare=False)
+    _words: tuple[tuple[str, float], ...] = field(default=(), repr=False, compare=False)  # Tesseract's, with confidences, for a line model
     number_boxes: list[dict[str, Any]] | None = None
 
     def to_dict(self) -> dict[str, Any]:

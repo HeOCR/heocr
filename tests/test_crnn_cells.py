@@ -54,9 +54,18 @@ class FakeSession:
         return [frames]
 
 
+def texts(doc, image, lines):
+    readings = crnn.reread_lines(doc, image, lines)
+    return readings if readings is None else [reading.text for reading in readings]
+
+
 def many_from_one(reader):
-    """A mock reader whose ``recognize_many`` answers with ``recognize`` for each crop, in order."""
-    reader.recognize_many.side_effect = lambda crops: [reader.recognize(crop) for crop in crops]
+    """A mock reader whose ``read_many`` answers with ``recognize`` for each crop, in order."""
+    def read(crops):
+        texts = [reader.recognize(crop) for crop in crops]
+        return [None if text is None else crnn.LineReading(text, tuple((figure, 0.9) for figure in crnn.figures(text))) for text in texts]
+
+    reader.read_many.side_effect = read
     reader.alphabet = tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789 .,:;/-()%₪\"'") + tuple(chr(c) for c in range(0x21, 0x7f))
     return reader
 
@@ -188,7 +197,7 @@ class RereadLinesTest(unittest.TestCase):
         lines = [OcrLine("a", [-5.0, 2.2, 50.0, 20.1]), OcrLine("b", [10.0, 30.0, 140.0, 58.0])]
         doc = self.doc()
         with mock.patch("heocr.contract.time_up", return_value=False):
-            self.assertEqual(crnn.reread_lines(doc, image, lines), ["קרא", "קרא"])
+            self.assertEqual(texts(doc, image, lines), ["קרא", "קרא"])
         sizes = [call.args[0].size for call in doc._crnn.recognize.call_args_list]
         self.assertEqual(sizes, [(53, 20), (95, 32)])
 
@@ -196,7 +205,7 @@ class RereadLinesTest(unittest.TestCase):
         image = Image.new("L", (100, 60), 255)
         doc = self.doc()
         with mock.patch("heocr.contract.time_up", return_value=False):
-            self.assertEqual(crnn.reread_lines(doc, image, [OcrLine("  ", [10.0, 10.0, 50.0, 20.0]), OcrLine("a", [10.0, 30.0, 50.0, 40.0])]),
+            self.assertEqual(texts(doc, image, [OcrLine("  ", [10.0, 10.0, 50.0, 20.0]), OcrLine("a", [10.0, 30.0, 50.0, 40.0])]),
                              ["", "קרא"])
         self.assertEqual(doc._crnn.recognize.call_count, 1)
 
@@ -206,11 +215,11 @@ class RereadLinesTest(unittest.TestCase):
         doc = self.doc()
         doc._crnn.recognize.side_effect = [None, "קרא"]
         with mock.patch("heocr.contract.time_up", return_value=False):
-            self.assertEqual(crnn.reread_lines(doc, image, lines), ["אבג", "קרא"])
+            self.assertEqual(texts(doc, image, lines), ["אבג", "קרא"])
             doc._crnn.recognize.side_effect = [None, None]
             self.assertIsNone(crnn.reread_lines(doc, image, lines))
             doc._crnn.recognize.side_effect = None
-            self.assertEqual(crnn.reread_lines(doc, image, [OcrLine("", [10.0, 10.0, 50.0, 20.0])]), [""])
+            self.assertEqual(texts(doc, image, [OcrLine("", [10.0, 10.0, 50.0, 20.0])]), [""])
 
     def test_an_unreadable_box_or_expired_time_leaves_the_group_to_tesseract(self) -> None:
         image = Image.new("L", (100, 60), 255)

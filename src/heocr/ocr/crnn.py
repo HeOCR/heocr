@@ -9,6 +9,7 @@ import re
 import unicodedata
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
 from heocr.models import pin_sha256
 
@@ -65,12 +66,36 @@ def figures_differ(first: str, second: str) -> bool:
     return Counter(_FIGURE.findall(first)) != Counter(_FIGURE.findall(second))
 
 
-def number_readers_differ(doc, page: int, bbox, first: str, second: str) -> None:
-    """Report a line whose two readings hold different figures. The text keeps the model's; the entry gives both."""
-    from heocr.contract import Unread
+class LineReading(NamedTuple):
+    """One line as the model reads it: its text, and each figure in it with the confidence of its least sure character."""
 
-    doc.unread.append(Unread(scope="part_line", reason=NUMBER_FLAG, page=page, bbox=list(bbox),
-                             readings=[{"model": "tesseract", "text": first}, {"model": "crnn", "text": second}]))
+    text: str
+    figures: tuple[tuple[str, float], ...] = ()
+
+
+def figures(text: str) -> list[str]:
+    return _FIGURE.findall(text)
+
+
+def tesseract_figures(words) -> list[tuple[str, float]]:
+    """The figures of Tesseract's words, ``(text, confidence)`` each, with the confidence of the word that holds each."""
+    return [(figure, confidence) for text, confidence in words for figure in figures(text)]
+
+
+def _share(values) -> float | None:
+    return round(100 * min(values), 1) if values else None
+
+
+def number_reading(words, text: str, reading: LineReading, bbox) -> dict:
+    """The entry of ``checks.number_readings`` for a line whose two readings hold different figures. Only the figures that
+    differ are in it; a side with none has the empty string and no confidence. Confidences are 0-100, as Tesseract's are."""
+    first, second = Counter(figures(text)), Counter(figures(reading.text))
+    only_first, only_second = first - second, second - first
+    sure_first = [confidence for figure, confidence in tesseract_figures(words) if figure in only_first]
+    return {"first": " ".join(only_first.elements()), "second": " ".join(only_second.elements()),
+            "first_confidence": round(min(sure_first), 1) if sure_first else None,
+            "second_confidence": _share([confidence for figure, confidence in reading.figures if figure in only_second]),
+            "second_model": "crnn", "bbox": [round(v, 2) for v in bbox], "used": True}
 
 
 def ctc_characters(tokens, alphabet: tuple[str, ...]) -> str:
@@ -164,24 +189,36 @@ class CrnnReader:
         image = crop.convert("L").resize((width, self.height), Image.Resampling.BILINEAR)
         return width, (1.0 - self._np.asarray(image, dtype=self._np.float32) / 255.0)
 
-    def _text(self, frames) -> str | None:
+    def _read(self, frames) -> LineReading | None:
         tokens = frames.argmax(axis=-1)
-        if self.min_confidence is not None:
-            # Mean best-class probability over the frames that emit a character; a line that emits none is empty.
-            best = self._np.exp(frames - frames.max(axis=-1, keepdims=True))
-            best = (best.max(axis=-1) / best.sum(axis=-1))[tokens != 0]
-            if best.size and float(best.mean()) < self.min_confidence:
-                return None
-        return samekh_in_words(self._get_display(ctc_characters(tokens, self.alphabet), base_dir="R"))
+        best = self._np.exp(frames - frames.max(axis=-1, keepdims=True))
+        best = best.max(axis=-1) / best.sum(axis=-1)  # the best class's probability, frame by frame
+        # The mean over the frames that emit a character; a line that emits none is empty.
+        if self.min_confidence is not None and (tokens != 0).any() and float(best[tokens != 0].mean()) < self.min_confidence:
+            return None
+        characters, sure, previous = ctc_characters(tokens, self.alphabet), [], 0
+        for token, probability in zip(tokens, best, strict=True):  # each character's most certain frame
+            if token and token != previous:
+                sure.append(float(probability))
+            elif token:
+                sure[-1] = max(sure[-1], float(probability))
+            previous = token
+        # The model writes the line as it looks, left to right, and a figure stands the same way there as in the text.
+        found = tuple((m.group(), min(sure[m.start():m.end()])) for m in _FIGURE.finditer(characters))
+        return LineReading(samekh_in_words(self._get_display(characters, base_dir="R")), found)
 
     def recognize_many(self, crops) -> list[str | None]:
-        """Read many line crops; one result per crop, as ``recognize`` gives for one.
+        """Read many line crops; one text per crop, as ``recognize`` gives for one."""
+        return [None if reading is None else reading.text for reading in self.read_many(crops)]
+
+    def read_many(self, crops) -> list[LineReading | None]:
+        """Read many line crops: each line's text and figures, or None below the model's minimum confidence.
 
         A model with a dynamic batch axis reads lines of nearly the same width together (sorted by width, at most
         ``BATCH_LINES`` per run, the widest at most ``BATCH_SPREAD`` times the narrowest, the shorter ones padded
         with blank paper at the end); any other model reads one line per run."""
         tensors = [self._tensor(crop) for crop in crops]
-        results: list[str | None] = [None] * len(tensors)
+        results: list[LineReading | None] = [None] * len(tensors)
         order = sorted(range(len(tensors)), key=lambda i: tensors[i][0])
         groups, current = [], []
         for i in order:
@@ -204,7 +241,7 @@ class CrnnReader:
             if logits.shape != (len(group), widest // STRIDE, len(self.alphabet) + 1):
                 raise ValueError("CRNN ONNX model returned incompatible line logits")
             for row, i in enumerate(group):
-                results[i] = self._text(logits[row, :tensors[i][0] // STRIDE])
+                results[i] = self._read(logits[row, :tensors[i][0] // STRIDE])
         return results
 
 
@@ -224,7 +261,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             block.flags.append("crnn_line_read_skipped")
             continue
         work.append((block, boxes))
-    everything = reader.recognize_many([image.crop(box) for _, boxes in work for box in boxes])   # one pass over the page's lines
+    everything = reader.read_many([image.crop(box) for _, boxes in work for box in boxes])   # one pass over the page's lines
     position = 0
     for block, boxes in work:
         readings = everything[position:position + len(boxes)]
@@ -240,20 +277,19 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             if doubtful:
                 block.flags.append("crnn_low_confidence")
             continue
+        differ = []
         for line, reading in zip(block.lines, readings, strict=True):
             if reading is not None:
-                if figures_differ(line.text, reading):
-                    number_readers_differ(doc, block.page, line.bbox, line.text, reading)
-                    if NUMBER_FLAG not in block.flags:
-                        block.flags.append(NUMBER_FLAG)
-                line.text = reading
+                if figures_differ(line.text, reading.text):
+                    differ.append(number_reading(line._words, line.text, reading, line.bbox))
+                line.text = reading.text
         block.text = "\n".join(line.text for line in block.lines)
         difference += sum(not c.isspace() for c in block.text) - sum(not c.isspace() for c in original)
         stale = set(text_flags(original)) | {"numbers_from_second_reading", "latin_from_second_reading"}
         block.flags[:] = [flag for flag in block.flags if flag not in stale] + text_flags(block.text)
         if doubtful:
             block.flags.append("crnn_low_confidence_lines")
-        if any(reading is not None and not reading.strip() for reading in readings):
+        if any(reading is not None and not reading.text.strip() for reading in readings):
             block.flags.append("crnn_empty_line")
         found = block.ocr or {}
         block.ocr = {"engine": "crnn", "layout_engine": "tesseract", "dpi": round(scale * 72, 1),
@@ -261,11 +297,13 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         if found.get("mean_confidence") is not None:  # of the reading whose lines these are; whether the page stands is judged by it
             block.ocr |= {"layout_words": found.get("words", 0), "layout_confidence": found["mean_confidence"]}
         block.tool = reader.version
-        block.checks = None
+        block.checks = {"number_readings": differ} if differ else None
+        if differ:
+            block.flags.append(NUMBER_FLAG)
     return difference
 
 
-def reread_lines(doc, image, lines) -> list[str] | None:
+def reread_lines(doc, image, lines) -> list[LineReading] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
     Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
@@ -284,13 +322,14 @@ def reread_lines(doc, image, lines) -> list[str] | None:
             return None
         boxes.append(box)
     to_read = [k for k, line in enumerate(lines) if line.text.strip()]
-    found = dict(zip(to_read, reader.recognize_many([image.crop(boxes[k]) for k in to_read])))
+    found = dict(zip(to_read, reader.read_many([image.crop(boxes[k]) for k in to_read])))
     readings = []
     read_any = False
     for k, line in enumerate(lines):
-        reading = found[k] if k in found else ""
+        reading = found[k] if k in found else LineReading("")
         if reading is not None and unwritable(line.text, reader.alphabet):
             reading = None
-        readings.append(line.text if reading is None else reading)
+        readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))
+                        if reading is None else reading)
         read_any = read_any or (reading is not None and bool(line.text.strip()))
     return readings if read_any or not any(line.text.strip() for line in lines) else None

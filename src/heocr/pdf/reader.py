@@ -2301,7 +2301,8 @@ def _ocr_blocks(
     locate_numbers = _number_flags_enabled(doc)
     for group in groups:
         lines = [Line(line.text, placed(line.bbox),
-                      number_boxes=numberflags.number_locations(line.text, line.words, placed) if locate_numbers else None)
+                      number_boxes=numberflags.number_locations(line.text, line.words, placed) if locate_numbers else None,
+                      _words=tuple((word.text, word.confidence) for word in line.words) if doc._crnn is not None else ())
                  for line in group]
         block = _ocr_block(index, engine, lines, group, dpi, flags, attached)
         read += sum(not ch.isspace() for ch in block.text)
@@ -2575,6 +2576,12 @@ def _ordinary_reading(doc: Document) -> bool:
             and not any((doc._hybrid, doc._handwriting, doc._table_proposer)))
 
 
+def _line_model_reads(doc: Document) -> bool:
+    """Whether a line model the caller gave (``crnn_model``) reads the page's lines. A step that takes its text from
+    Tesseract alone has to read its lines with that model too, or leave the page to the ordinary way."""
+    return doc._crnn is not None
+
+
 def _mostly_unread(record: Page, unread) -> bool:
     reasons = {entry.reason for entry in unread}
     return (record.ink_unread or "ocr_found_no_text" in reasons or "table_row_ink_unread" in reasons
@@ -2653,7 +2660,7 @@ PIECES_PARAGRAPH = 0.8  # line heights of space between two lines start a new bl
 
 
 def _reads_photos(doc: Document) -> bool:
-    return bool((doc._ocr_settings or {}).get("photo_pieces")) and doc._rtl and doc._crnn is None and _ordinary_reading(doc)
+    return bool((doc._ocr_settings or {}).get("photo_pieces")) and doc._rtl and not _line_model_reads(doc) and _ordinary_reading(doc)
 
 
 PAPERS = ((595.3, 841.9), (612.0, 792.0), (612.0, 1008.0), (841.9, 1190.6), (419.5, 595.3))  # points: A4, Letter, Legal, A3, A5
@@ -2895,7 +2902,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
             block.flags.append("ocr_plain_reread")
         _place_tables(doc, first_block, blocks)
         read += in_rows
-    if doc._crnn is not None:
+    if _line_model_reads(doc):
         from heocr.ocr.crnn import read_page_lines
 
         read += read_page_lines(doc, doc.blocks[first_block:], image, scale)
@@ -3352,7 +3359,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         from heocr.ocr.line_models import read_page_lines as route_page_lines
 
         read += route_page_lines(doc, doc.blocks[first:], page_image, scale, engine)
-    if doc._crnn is not None:
+    if _line_model_reads(doc):
         from heocr.ocr.crnn import read_page_lines
 
         read += read_page_lines(doc, doc.blocks[first:], page_image, scale)
@@ -3581,6 +3588,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
         psms: Counter = Counter()
         preserved = 0
         checks = {"numbers": 0, "agreed": 0, "disagreed": 0, "read_by_number_model": 0}
+        cell_numbers: list[dict] = []  # cells whose figures Tesseract and the line model read differently
         for row in grid.rows:
             ordered = sorted(row, key=lambda cell: -cell["col"] if doc._rtl else cell["col"])
             out_row: list[Cell] = []
@@ -3647,14 +3655,18 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     text = "\n".join(line.text for line in result.lines if line.text.strip())
                 cell_crnn = False
                 if doc._crnn is not None and result is not None and result.lines:
-                    from heocr.ocr.crnn import NUMBER_FLAG, figures_differ, number_readers_differ, reread_lines
+                    from heocr.ocr.crnn import NUMBER_FLAG, LineReading, figures_differ, number_reading, reread_lines
 
                     reading = reread_lines(doc, crop, result.lines)
-                    if reading is not None and any(line.strip() for line in reading):
-                        if figures_differ(text, "\n".join(reading)):
+                    if reading is not None and any(line.text.strip() for line in reading):
+                        whole = LineReading("\n".join(line.text for line in reading if line.text.strip()),
+                                            tuple(figure for line in reading for figure in line.figures))
+                        if figures_differ(text, whole.text):
                             cell_flags.append(NUMBER_FLAG)
-                            number_readers_differ(doc, index, cell_bbox, text, "\n".join(reading))
-                        text, cell_crnn = "\n".join(line for line in reading if line.strip()), True
+                            entry = number_reading([(w.text, w.confidence) for line in result.lines for w in line.words],
+                                                   text, whole, cell_bbox)
+                            cell_numbers.append({**entry, "row": len(rows), "column": len(out_row)})
+                        text, cell_crnn = whole.text, True
                         cell_flags.append("crnn_cell_read")
                 if result is not None and not cell_crnn and any(line.word_order_restored for line in result.lines):
                     cell_flags.append("ocr_word_order")
@@ -3759,7 +3771,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 direction="rtl" if doc._rtl else "ltr",
                 ocr={**block_ocr(engine, lines_all), "psm": "per_cell", "cells_psm7": psms[7], "cells_psm6": psms[6], "dpi": round(scale * 72, 1),
                      **({"native_lines_preserved": preserved} if preserved else {})},
-                checks=checks if checks["numbers"] or checks["read_by_number_model"] else None,
+                checks={**(checks if checks["numbers"] or checks["read_by_number_model"] else {}),
+                        **({"number_readings": cell_numbers} if cell_numbers else {})} or None,
                 flags=flags + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else []),
             )
         )

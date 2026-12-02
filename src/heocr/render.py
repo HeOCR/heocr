@@ -157,7 +157,7 @@ def to_markdown(doc: "Document") -> str:
                 md = f"[^{key}]: {md}"
             parts.append(md)
     for item in doc.unread:
-        if item.reason in ("number_possibly_missed", "number_readers_differ"):  # an opt-in flag on a reading, in the record only: the views do not change
+        if item.reason == "number_possibly_missed":  # an opt-in flag on a reading, in the record only: the views do not change
             continue
         where = f" page {item.page + 1}" if item.page is not None else ""
         detail = f": {item.detail}" if item.detail else ""

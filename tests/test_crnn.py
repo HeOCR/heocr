@@ -12,7 +12,7 @@ import heocr
 from heocr.contract import Block, Line
 from heocr.ocr.orientation import page_stands
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import CrnnReader, ctc_characters, figures_differ, input_width, line_box, read_page_lines, samekh_in_words, unwritable
+from heocr.ocr.crnn import CrnnReader, LineReading, ctc_characters, figures, figures_differ, input_width, line_box, read_page_lines, samekh_in_words, unwritable
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -39,22 +39,26 @@ class CrnnTest(unittest.TestCase):
 
     def read_lines(self, pairs):
         """A block of OCR lines, each Tesseract's reading with the line model's, after ``read_page_lines``."""
-        lines = [Line(text, [10, 20 * i, 90, 20 * i + 12]) for i, (text, _) in enumerate(pairs)]
+        lines = [Line(text, [10, 20 * i, 90, 20 * i + 12], _words=tuple((word, 80.0 + i) for word in text.split()))
+                 for i, (text, _) in enumerate(pairs)]
         block = Block("text", "\n".join(line.text for line in lines), page=3, bbox=[10, 0, 90, 200], lines=lines, source="ocr",
                       ocr={"engine": "tesseract", "words": 7, "mean_confidence": 91.0})
         reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789.,:/-% "))
-        reader.recognize_many.return_value = [reading for _, reading in pairs]
+        reader.read_many.return_value = [LineReading(reading, tuple((f, 0.97) for f in figures(reading))) for _, reading in pairs]
         doc = SimpleNamespace(_crnn=reader, _deadline=None, unread=[])
         read_page_lines(doc, [block], Image.new("L", (100, 220), 255), 1.0)
         return block, doc
 
-    def test_lines_whose_figures_differ_are_reported_with_both_readings(self):
-        block, doc = self.read_lines([("סעיף 9197", "סעיף 919"), ("שורה 5", "שורה 5"), ("בלי מספר", "בלי מספר")])
-        self.assertEqual([line.text for line in block.lines], ["סעיף 919", "שורה 5", "בלי מספר"])
+    def test_lines_whose_figures_differ_keep_both_readings(self):
+        block, doc = self.read_lines([("סעיף 9197 ועוד 12", "סעיף 919 ועוד 12"), ("שורה 5", "שורה 5"), ("רק מילים", "רק 3 מילים")])
+        self.assertEqual([line.text for line in block.lines], ["סעיף 919 ועוד 12", "שורה 5", "רק 3 מילים"])
         self.assertIn("number_readers_differ", block.flags)
-        (entry,) = doc.unread
-        self.assertEqual((entry.scope, entry.reason, entry.page, entry.bbox), ("part_line", "number_readers_differ", 3, [10, 0, 90, 12]))
-        self.assertEqual([r["text"] for r in entry.readings], ["סעיף 9197", "סעיף 919"])
+        self.assertEqual(doc.unread, [])
+        self.assertEqual(block.checks["number_readings"], [
+            {"first": "9197", "second": "919", "first_confidence": 80.0, "second_confidence": 97.0, "second_model": "crnn",
+             "bbox": [10, 0, 90, 12], "used": True},
+            {"first": "", "second": "3", "first_confidence": None, "second_confidence": 97.0, "second_model": "crnn",
+             "bbox": [10, 40, 90, 52], "used": True}])
 
     def test_a_line_the_model_cannot_write_keeps_tesseracts_text(self):
         block, doc = self.read_lines([("שָׁלוֹם 12", "שלום 18"), ("שורה", "שורת")])

@@ -103,11 +103,18 @@ class PlainRereadTest(unittest.TestCase):
 
     def test_a_reader_the_caller_chose_is_not_replaced(self) -> None:
         for settings, member in (({"phone_geometry": True}, None), ({"specialist": object()}, None), ({"layout": "v1"}, None),
-                                 ({"line_v6": object()}, None), ({}, "_crnn"), ({}, "_hybrid"), ({}, "_table_proposer")):
+                                 ({"line_v6": object()}, None), ({}, "_hybrid"), ({}, "_table_proposer")):
             with self.subTest(settings=list(settings), member=member):
                 record = self.read("מעט", reading(6), settings=settings, member=member)
                 self.engine.recognize.assert_not_called()
                 self.assertNotIn("ocr_plain_reread", record.signals)
+
+    def test_a_line_model_reads_the_lines_of_the_plain_reading(self) -> None:
+        with mock.patch("heocr.ocr.crnn.read_page_lines", return_value=0) as lines:
+            record = self.read("מעט", reading(6), member="_crnn")
+        self.assertEqual(record.signals["ocr_plain_reread"], "kept")
+        lines.assert_called_once()
+        self.assertEqual(lines.call_args.args[1], self.doc.blocks)
 
     def test_the_clock_is_read_only_for_a_page_it_would_read_again(self) -> None:
         with mock.patch.object(reader, "time_up", return_value=False) as clock:

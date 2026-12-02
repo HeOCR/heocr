@@ -166,6 +166,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `number_read_by_number_model`, `numbers_from_second_reading`;
   - `number_disagreement`, `numbers_unconfirmed`, `numbers_not_checked`, `numbers_read_with_main_model`;
   - `number_possibly_missed` (experimental `ocr_flag_numbers`: on a scanned table cell where a second reading finds more numbers than the text holds; the cell's `readings` keep both, and its text is unchanged), `number_flags_capped` (a page had more regions of unread ink than are asked about), `number_flags_unavailable` (the document: no usable second model or a document time limit prevents the extra OCR);
+  - `number_readers_differ` (with `crnn_model`: Tesseract and the line model read different figures in a line or a table cell; the text has the model's, and the block's `checks.number_readings` has both);
   - `digit_groups_suspect`, `digit_groups_confirmed`.
 - **Repairs:**
   - `brackets_mirrored`, `brackets_kept_valid_as_read`, `rtl_brackets_unverified`;
