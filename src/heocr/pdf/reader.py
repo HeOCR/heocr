@@ -2760,10 +2760,42 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                 block.flags.append("ocr_photo_pieces")
             doc.blocks.extend(blocks)
         else:
-            joined = [_one_line(row, number) for row, number in part]
-            count = _ocr_blocks(doc, index, engine, OcrResult(joined), scale, flags=["ocr_photo_pieces"])
+            count = 0
+            for in_rows, group in _row_runs(part):
+                joined = [_one_line(row, group[0][1] if in_rows else number) for row, number in group]
+                count += _ocr_blocks(doc, index, engine, OcrResult(joined), scale,
+                                     flags=["ocr_photo_pieces", *(["ocr_rows"] if in_rows else [])])
         characters += count
     return characters, bool(tables)
+
+
+PIECES_CELL_GAP = 1.5  # line heights: pieces of a row this far apart are cells, not words (a word space is about a third)
+
+
+def _cells(row: list[OcrLine]) -> bool:
+    """Whether a row has two or more pieces with a gap between them much wider than a word space."""
+    ordered = sorted(row, key=lambda line: line.bbox[0])
+    height = statistics.median(line.bbox[3] - line.bbox[1] for line in row)
+    return any(b.bbox[0] - a.bbox[2] > PIECES_CELL_GAP * height for a, b in zip(ordered, ordered[1:]))
+
+
+def _row_runs(part: list) -> list[tuple[bool, list]]:
+    """``part``'s ``(row, number)`` pairs in order, split into runs: two or more rows in a row that hold separate cells
+    (the rows of a table the detector did not take for one), and the rows between them. Order is kept."""
+    runs: list[tuple[bool, list]] = []
+    flags = [_cells(row) for row, _ in part]
+    i = 0
+    while i < len(part):
+        j = i
+        while j < len(part) and flags[j] == flags[i]:
+            j += 1
+        in_rows = flags[i] and j - i >= 2
+        if runs and runs[-1][0] == in_rows:
+            runs[-1][1].extend(part[i:j])
+        else:
+            runs.append((in_rows, list(part[i:j])))
+        i = j
+    return runs
 
 
 def _one_line(row: list[OcrLine], number: int) -> OcrLine:

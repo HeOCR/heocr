@@ -224,6 +224,23 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual([[cell.text for cell in row] for row in table.cells], [[f"שם{k}", f"עיר{k}", f"סכום{k}"] for k in range(5)])
         self.assertIn("ocr_photo_pieces", table.flags)
 
+    def test_rows_of_cells_that_are_not_a_table_are_a_block_of_their_own(self):
+        far = [Piece((x, 300 + 60 * row), 300, 30, 0.0) for row in range(2) for x in (900, 300)]
+        near = [Piece((x, 600 + 60 * row), 300, 30, 0.0) for row in range(2) for x in (900, 590)]
+        engine = Reader(["שם ראשון", "עיר ראשונה", "שם שני", "עיר שנייה", "שורה אחת", "שוב אחת", "שורה שתיים", "שוב שתיים"])
+        doc = self.extract(far + near, engine)
+        rows, *prose = doc.blocks
+        self.assertIn("ocr_rows", rows.flags)
+        self.assertTrue(all("ocr_rows" not in block.flags for block in prose))
+        self.assertEqual(rows.text, "שם ראשון עיר ראשונה\nשם שני עיר שנייה")
+        self.assertEqual("\n".join(block.text for block in prose), "שורה אחת שוב אחת\nשורה שתיים שוב שתיים")
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_one_row_of_cells_is_not_a_run_of_rows(self):
+        cells = [Piece((x, 300), 300, 30, 0.0) for x in (900, 300)] + [Piece((600, 360), 900, 30, 0.0)]
+        doc = self.extract(cells, Reader(["שם", "עיר", "שורה של טקסט"]))
+        self.assertTrue(all("ocr_rows" not in block.flags for block in doc.blocks))
+
     def test_a_scan_a_switched_off_option_and_a_missing_detector_leave_the_page_as_it_was(self):
         clean = Image.new("L", (1200, 1600), 255)
         ImageDraw.Draw(clean).rectangle((200, 200, 900, 230), fill=0)

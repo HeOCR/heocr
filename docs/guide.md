@@ -747,12 +747,22 @@ print(doc.text)
 הסכום המרבי הוא 250,000 ש"ח
 ```
 
-- `doc.text`: the plain text in reading order. Pages are separated by a form feed (`\f`). Headers, footers, notes and navigation follow the body, in their own sections.
-- `doc.markdown`: headings, numbered sections and tables kept, with a comment marking each page.
+- `doc.text`: the plain text in reading order. Pages are separated by a form feed (`\f`). Headers, footers, notes and navigation follow the body, in their own sections. Text read by OCR comes in paragraphs, with an empty line between them (below).
+- `doc.markdown`: headings, numbered sections and tables kept, with a comment marking each page. OCR text comes in paragraphs, as in `doc.text`.
 - `doc.to_json()` / `doc.to_dict()`: the `heocr_document.v1` record.
 - `doc.to_xlsx()` (bytes) / `heocr.write_xlsx(doc, path)`, and `doc.tables_csv()` (one CSV text per table): the tables as data, 1 to 1 (`heocr.table_export`). Every position is written in logical order, column 0 first (the rightmost one in a right-to-left table). A spanning cell's text sits at its first position: in XLSX the span is a merge, and in CSV the positions it covers are empty. Text is written as read, always as a string, so "007" or "12.3.1980" stays as printed. A right-to-left table gets a right-to-left sheet. There is one sheet per table, named "Table N pP".
 - `doc.to_docx()` (bytes) / `heocr.write_docx(doc, path)`: a Word file. Paragraphs are right to left, with Hebrew runs marked right to left, in Arial (which has Hebrew letters in Word, LibreOffice and Google Docs). Headings use Word's Heading 1–6 styles. List items keep their labels as read, written as text. Tables are Word tables, right to left when the table is. Each new page starts on a new page. Notes, comments, headers and footers follow the body in their own sections, as in `doc.text`, under Hebrew titles when most of the body is Hebrew. Footnote references are not marked in the body (as in `doc.text`). Figures that were not read leave no trace, as in `doc.text`.
 - `doc.blocks`, `doc.pages`, `doc.unread`, `doc.flags`: the same record as Python objects.
+
+**Paragraphs from OCR.** Tesseract often reads each printed line as a paragraph of its own, or a whole column as one, so the record's blocks and lines follow the printed lines. The text, Markdown and Word views regroup the lines of OCR text into paragraphs, from the boxes the record keeps (`heocr.paragraphs`), and the record itself is the same either way. Plain text separates paragraphs by an empty line; Word writes one paragraph each.
+
+- A paragraph ends at a line that stops well short of the column's width, at a larger gap, at an indented next line (the right edge, in Hebrew), at a line in a larger type (a heading), and at the end of a column or page when its last line ends a sentence. A sentence that is not finished goes on in the next column or page, and stays with the page it began on.
+- Verse, lists, forms and rows of figures are not prose. Two or more short lines in a row, and lines starting with a list marker, keep their lines, one to a line, without an empty line between them. A table (a `table` block) separates the paragraphs on each side of it.
+- A hyphen at the end of a line is kept, and the next line follows it with no space: `מחש-` and `בון` give `מחש-בון`. It is dropped only when the word without it is written elsewhere in the document and the word with it is not. The maqaf (־) is never dropped.
+- The geometry is relative: gaps, indents and short lines are measured against the lines next to them, so turned pages and different type sizes need no settings. A page on its side is left as it is.
+- Only OCR text is regrouped. Text layers, DOCX, HTML and the other formats already have their paragraphs, and are not changed.
+
+`join_paragraphs=False` (`--no-join-paragraphs`) keeps every line as Tesseract read it, one to a line, in all three views.
 
 `heocr.validate(record)` checks a record (a dict) against the contract and returns a list of errors, which is empty when it is valid.
 
@@ -779,6 +789,7 @@ The options, all keyword-only:
 | `force_ocr` | `False` | Read every PDF page by OCR, its text layer ignored (`--force-ocr`); flags each page `ocr_forced`. Needs `ocr` |
 | `check_numbers` | `None` | The second reading of numbers (below) |
 | `repairs` | `True` | `False` turns every repair rule off: the text exactly as extracted |
+| `join_paragraphs` | `True` | Join the lines of an OCR paragraph in the text, Markdown and Word views (above). `False` keeps every line as read. The record is the same either way. |
 | `convert`, `soffice`, `convert_timeout` | `True`, found, 180 s | LibreOffice for the older office formats |
 | `max_pages` | 2,000 | Pages or image frames read at most (below) |
 | `time_limit` | none | Seconds for the whole document (below) |
@@ -795,6 +806,7 @@ heocr notice.pdf -f json             # the record
 heocr scan.pdf --ocr-lang heb+eng    # Tesseract's languages
 heocr notice.pdf --no-ocr            # never run OCR; pages that need it are reported unread
 heocr book.pdf --force-ocr           # read every page by OCR, ignoring its text layer
+heocr scan.pdf --no-join-paragraphs  # OCR text one printed line to a line, not in paragraphs
 heocr --help                         # every option
 ```
 
