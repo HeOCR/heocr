@@ -105,6 +105,7 @@ def extract(
     ocr_drop_leaders: bool = False,
     ocr_recover_lines: bool = True,
     ocr_try_turns: bool | None = None,
+    ocr_photo_pieces: bool | None = None,
     document_roles: bool = False,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
@@ -206,6 +207,9 @@ def extract(
     An OCR page that does not read well as it stands is also read at its three other quarter turns, and one is taken
     only when it reads far better. ``ocr_try_turns=False`` leaves every page as it stands; ``True`` tries the turns with
     the other opt-in readers and layouts too.
+    A photographed page is read piece by piece: a text detector finds the text, the page's model reads each piece cut out
+    straight, and their positions give the order and the tables. It needs the detector
+    (``heocr --download-model ppocrv5_mobile_det``). ``ocr_photo_pieces=False`` reads photos as any other page.
     ``ocr_footer_order=True`` moves an isolated footer after the body on fast-mix
     scanner and issuer OCR pages.
     ``photo_preprocess="gray-otsu"`` explicitly selects internal Otsu thresholding for the
@@ -288,7 +292,7 @@ def extract(
     if fast_mix and (
         not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != DEFAULT_PSM or ocr_model != DEFAULT_MODEL
         or check_numbers != "suspect" or ocr_number_batch or ocr_line_batch or ocr_phone_geometry
-        or ocr_retry_empty or ocr_straighten_photos or ocr_drop_leaders or ocr_try_turns
+        or ocr_retry_empty or ocr_straighten_photos or ocr_drop_leaders or ocr_try_turns or ocr_photo_pieces
         or any(value is not None for value in (crnn_model, handwriting, ocr_hybrid, ocr_old_print_model,
               ocr_line_v6, photo_preprocess, phone_model, phone_model_sha256, ocr_phone_max_edge))
     ):
@@ -301,6 +305,8 @@ def extract(
         raise ValueError("ocr_drop_leaders needs OCR")
     if ocr_try_turns and not ocr:
         raise ValueError("ocr_try_turns needs OCR")
+    if ocr_photo_pieces and not ocr:
+        raise ValueError("ocr_photo_pieces needs OCR")
     if ocr_router not in (None, "v2", "specialist"):
         raise ValueError("ocr_router must be 'v2' or 'specialist'")
     specialist_config = None
@@ -546,6 +552,11 @@ def extract(
         doc._ocr_settings["try_turns"] = "default"
     elif ocr_try_turns is False and doc._ocr_settings is not None and not fast_mix:
         doc.options["ocr"]["try_turns"] = False
+    if doc._ocr_settings is not None and not fast_mix:
+        if ocr_photo_pieces is not False:
+            doc._ocr_settings["photo_pieces"] = True
+        if ocr_photo_pieces is not None:
+            doc.options["ocr"]["photo_pieces"] = ocr_photo_pieces
     if ocr_old_print_model is not None:
         from heocr.ocr.old_print import PHIST_V2_SHA256
 

@@ -6,6 +6,10 @@ This product includes code ported from internal tools of the Adanim Research Ins
 The word-order rule in src/heocr/ocr/wordorder.py is derived from ocrmypdf-hebrew (src/ocrmypdf_hebrew/tessorder.py, commit 955ebbe1),
 https://github.com/RivoksLab/ocrmypdf-hebrew, licensed under the Apache License 2.0. It has been changed: it applies to fewer lines.
 
+To read photographed pages, heocr uses the text detector PP-OCRv5_mobile_det by the PaddleOCR team (PaddlePaddle), licensed under the
+Apache License 2.0. heocr does not bundle it: the user downloads PaddlePaddle's own ONNX release
+(https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx) at a pinned revision, checked by sha256 (see heocr.models).
+
 heocr runs, when they are installed, these separate programs, which it does not bundle:
 - Tesseract OCR (Apache License 2.0);
 - LibreOffice (Mozilla Public License 2.0).

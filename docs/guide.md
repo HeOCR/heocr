@@ -955,6 +955,22 @@ thresholds are provisional, and it is not measured on a held-out set yet.
 
 A row of dots beside a label can keep Tesseract from reading the label, value or caption next to it, and the dots come out as junk. `--ocr-drop-leaders` (`ocr_drop_leaders=True`), off by default, paints over long rows (12 or more) of small, evenly spaced dots in the image Tesseract reads. Ellipses, decimal points and shorter rows stay, and table rules are still found on the page as it was. The thresholds were set on made-up pages and are not measured on a held-out set yet, so compare the result with the page.
 
+### Photographed pages
+
+For photos, run `heocr --download-model auto` once.
+
+Tesseract's page layout is made for flat scans. On a photo the sheet is tilted and bent and the light is uneven, so it can drop lines, join table cells or read a table column by column. heocr reads a photo differently:
+
+1. A text detector (PP-OCRv5 mobile by PaddlePaddle) finds the pieces of text: lines, and the cells of a table.
+2. Each piece is cut out along its own bend and read by the page's Tesseract model, in batches.
+3. The pieces are put in order by their positions, after the tilt of the sheet is taken off: columns of running text one after the other, tables in rows, anything else row by row.
+
+It applies to image files that look like photos: the paper is lighter here and darker there, or the file is a JPEG that names no resolution, as chat apps save them. Scans and PDF pages are read as before. A sideways or upside-down photo is turned first (see below). When the words average under 85 confidence, the page is read the ordinary way too, and the reading with more sure letters stays.
+
+The page has the flag `ocr_photo_pieces` and the signal `ocr_pieces`. Without the detector's file a photo is read the ordinary way, and the document has the flag `photo_detector_unavailable`. `--no-ocr-photo-pieces` (`ocr_photo_pieces=False`) turns the photo reader off. Opt-in readers and layouts, and the fixed profiles, are not replaced by it.
+
+Known limits: a cell with several lines of text can come out as several rows, and a page with two tables side by side can be read across both.
+
 ### Pages on their side or on their head
 
 A half-turned scan or photo reads as noise, and one on its side reads as noise or as lines standing on end that cannot be laid out. `heocr` reads each page as it stands; when that reading is poor, it reads the page at its four quarter turns too and takes a turn only when its lines lie flat and it reads far better. The page is then read again that way, with its tables. A page that reads well costs nothing extra; one that reads badly at every turn costs four more readings and stays as it was. The page has the flag `ocr_page_turned` and the signal `ocr_page_turn_degrees`, and every box is in the page's own coordinates.
