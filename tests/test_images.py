@@ -32,25 +32,6 @@ def encoded(image, fmt: str, **kwargs) -> bytes:
     return out.getvalue()
 
 
-
-def text_lines_page(size, height, count=14):
-    """An invented page of `count` text-like lines (outlined glyph boxes) `height` px tall."""
-    from PIL import Image, ImageDraw
-
-    image = Image.new("L", size, 235)
-    draw = ImageDraw.Draw(image)
-    draw.rectangle((0, 0, 3, 3), fill=128)  # a third gray: a bilevel image is not measured
-    width, page_height = size
-    y = int(page_height * 0.1)
-    for _ in range(count):
-        x = int(width * 0.1)
-        while x < width * 0.9:
-            glyph = max(2, int(height * 0.6))
-            draw.rectangle((x, y, x + glyph, y + height), outline=20, width=max(1, height // 6))
-            x += glyph + max(2, height // 3)
-        y += 2 * height
-    return image
-
 class ImageInputTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -103,61 +84,36 @@ class ImageInputTest(unittest.TestCase):
                     self.assertEqual(checked[0].lines[0].bbox, checked[0].bbox)
                 self.assertEqual(heocr.validate(doc.to_dict()), [])
 
-    def test_an_enlarged_scan_keeps_its_point_geometry(self) -> None:
+    def test_small_low_dpi_scans_keep_their_point_geometry(self) -> None:
+        from PIL import ImageDraw
+
         from heocr.ocr.tesseract import OcrLine, OcrResult, Tesseract
 
-        image = text_lines_page((1200, 1600), 10)  # 12-px text bands: read 2.5 times enlarged
+        image = page_image(size=(600, 800), ink=False)
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((80, 120, 530, 134), fill=50)
+        draw.rectangle((90, 122, 520, 132), fill=12)
         calls = []
 
         def recognize(_engine, raster, dpi, psm=None):
             calls.append((raster.size, dpi))
             factor = raster.width / image.width
-            return OcrResult([OcrLine("העץ הצעיר", [v * factor for v in (120, 160, 1080, 172)], [95])])
+            return OcrResult([OcrLine("העץ הצעיר", [v * factor for v in (80, 120, 530, 134)], [95])])
 
         for kind in ("PNG", "TIFF"):
             with self.subTest(kind=kind), mock.patch.object(Tesseract, "recognize", recognize):
+                body = encoded(image, kind, dpi=(80, 80))
                 calls.clear()
-                doc = heocr.extract(encoded(image, kind, dpi=(200, 200)), tesseract=FAKE, ocr_model="heb", check_numbers=False)
-                self.assertEqual(calls[0], ((3000, 4000), 500))
-                (page,) = doc.pages
-                self.assertEqual((page.width, page.height), (432, 576))  # points come from the declared 200 dpi
-                self.assertIn("image_ocr_upsampled", page.flags)
-                self.assertEqual(page.signals["ocr_pixels"], [3000, 4000])
-                self.assertEqual(page.signals["ocr_upscale"], 2.5)
-                self.assertEqual([round(v, 1) for v in doc.blocks[0].lines[0].bbox], [43.2, 57.6, 388.8, 61.9])
-                self.assertEqual(heocr.validate(doc.to_dict()), [])
-
-    def test_small_text_is_read_enlarged_to_the_target_line_height(self) -> None:
-        from heocr.images import MAX_UPSCALE, TEXT_BAND_TARGET_PX
-
-        for drawn, declared in ((10, (300, 300)), (15, (300, 300)), (15, None), (40, (300, 300))):
-            with self.subTest(height=drawn, dpi=declared):
-                image = text_lines_page((1600, 2000), drawn)
-                body = encoded(image, "PNG", dpi=declared) if declared else encoded(image, "PNG")
                 doc = heocr.extract(body, tesseract=FAKE, ocr_model="heb", check_numbers=False)
-                page, = doc.pages
-                band = page.signals["text_band_px"]
-                self.assertAlmostEqual(band, drawn + 2, delta=1.5)  # the outline adds a pixel above and below
-                if band >= TEXT_BAND_TARGET_PX:
-                    self.assertNotIn("image_ocr_upsampled", page.flags)
-                    continue
-                up = min(TEXT_BAND_TARGET_PX / band, MAX_UPSCALE)
+                self.assertEqual(calls, [((1200, 1600), 160)])
+                (page,) = doc.pages
+                self.assertEqual((page.width, page.height), (540, 720))
                 self.assertIn("image_ocr_upsampled", page.flags)
-                self.assertEqual(page.signals["ocr_upscale"], round(up, 4))
-                self.assertEqual(page.signals["ocr_pixels"], [round(1600 * up), round(2000 * up)])
+                self.assertEqual(page.signals["pixels"], [600, 800])
+                self.assertEqual(page.signals["ocr_pixels"], [1200, 1600])
+                self.assertEqual((page.signals["dpi"], page.signals["render_dpi"]), (80, 160))
+                self.assertEqual([round(v, 1) for v in doc.blocks[0].lines[0].bbox], [72, 108, 477, 120.6])
                 self.assertEqual(heocr.validate(doc.to_dict()), [])
-
-    def test_an_image_file_turns_running_text_from_the_smaller_skew(self) -> None:
-        from heocr.ocr.regions import SKEW_MIN_DEG
-        from heocr.pdf.reader import DESKEW_TEXT_MIN_DEG
-
-        self.assertLess(SKEW_MIN_DEG, DESKEW_TEXT_MIN_DEG)
-        angle = (SKEW_MIN_DEG + DESKEW_TEXT_MIN_DEG) / 2  # turned for an image file, left for a PDF page
-        with mock.patch("heocr.pdf.reader.skew_angle", return_value=angle):
-            doc = heocr.extract(encoded(page_image(), "PNG", dpi=(300, 300)), tesseract=FAKE, ocr_model="heb", check_numbers=False)
-        page, = doc.pages
-        self.assertIn("deskewed", page.flags)
-        self.assertEqual(page.signals["deskew_degrees"], angle)
 
     def test_upsampling_skips_unsupported_images_and_respects_the_pixel_cap(self) -> None:
         from PIL import ImageDraw
@@ -168,7 +124,7 @@ class ImageInputTest(unittest.TestCase):
         pen.rectangle((90, 123, 520, 131), fill=80)
         cases = [
             (encoded(scan, "PNG"), 40_000_000),  # no declared DPI
-            (encoded(scan, "PNG", dpi=(300, 300)), 40_000_000),  # already at the normal resolution
+            (encoded(scan, "PNG", dpi=(150, 150)), 40_000_000),
             (encoded(scan, "JPEG", dpi=(80, 80)), 40_000_000),
             (encoded(scan.convert("1"), "PNG", dpi=(80, 80)), 40_000_000),
             (encoded(scan, "PNG", dpi=(80, 80)), 700_000),

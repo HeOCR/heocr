@@ -40,6 +40,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     dense_ink_outside,
     has_ink,
     ink_outside,
+    in_flat_tones,
     is_photo,
     mask_layer_text,
     paper_level,
@@ -2601,7 +2602,8 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
     """Read a page by OCR: a photo piece by piece, when that reads well (``heocr.ocr.pieces``); else the ordinary way."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     pieces = None
-    if page is None and _reads_photos(doc) and _taken_by_camera(rendered[0], signals, flags):
+    doc._photo = page is None and _taken_by_camera(rendered[0], signals, flags, width, height)
+    if doc._photo and _reads_photos(doc):
         sure, turn = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn)
         if sure is not None and (sure >= PIECES_SURE or time_up(doc)):
             return
@@ -2639,10 +2641,28 @@ def _reads_photos(doc: Document) -> bool:
     return bool((doc._ocr_settings or {}).get("photo_pieces")) and doc._rtl and _ordinary_reading(doc)
 
 
-def _taken_by_camera(image, signals, flags) -> bool:
+PAPERS = ((595.3, 841.9), (612.0, 792.0), (612.0, 1008.0), (841.9, 1190.6), (419.5, 595.3))  # points: A4, Letter, Legal, A3, A5
+PAPER_NEAR = 0.03  # of each side: an image this near a paper's size, at the resolution it names, is that paper
+SCANNER_DPI = 100.0  # a scanner names its resolution, at least this
+
+
+def _scanned(signals, flags, width, height) -> bool:
+    """Whether an image file says that it comes from a scanner: at the resolution it names it is a sheet of paper, or it is a
+    PNG or TIFF, which no camera saves."""
+    if "dpi_assumed" in flags or (signals.get("dpi") or 0.0) < SCANNER_DPI:
+        return False
+    short, long = sorted((width, height))
+    return (signals.get("image_format") in ("png", "tiff")
+            or any(abs(short / a - 1) <= PAPER_NEAR and abs(long / b - 1) <= PAPER_NEAR for a, b in PAPERS))
+
+
+def _taken_by_camera(image, signals, flags, width, height) -> bool:
     """Whether an image file is a photo: by its light, or a JPEG that names no resolution. A scanner writes one; a chat or
-    scanning app on a phone, which may also clean the paper to white, does not."""
-    return signals.get("image_format") == "jpeg" and "dpi_assumed" in flags or is_photo(image)
+    scanning app on a phone, which may also clean the paper to white, does not. A scan whose paper has tinted parts is uneven
+    too, but in even tones."""
+    if signals.get("image_format") == "jpeg" and "dpi_assumed" in flags:
+        return True
+    return is_photo(image) and not (_scanned(signals, flags, width, height) and in_flat_tones(image))
 
 
 def _sure_letters(blocks) -> int:
@@ -2879,7 +2899,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
 
 def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                    rendered=None, *, camera_jpeg: bool = False, form_image=None, hybrid_image=None,
-                   text_deskew_min: float = DESKEW_TEXT_MIN_DEG, turn=None) -> None:
+                   turn=None) -> None:
     """Read a page by OCR. ``rendered`` is (image, pixels per point) when the page is already an
     image (an image file, D4b); otherwise the PDF page is rendered. ``turn`` is the quarter turn the page is to be read
     in, as ``orientation.best_turn`` gives it; its reading may be missing (None)."""
@@ -2957,8 +2977,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     # skewed table scans had no table found at all). Every box this page records is turned back.
     # A page with ruled tables is turned from SKEW_MIN_DEG: its cells are read one by one and need
     # straight rows. Ordinary OCR turns running text and unruled tables only from
-    # DESKEW_TEXT_MIN_DEG (``text_deskew_min``; an image file turns them from SKEW_MIN_DEG). The
-    # dropout repair below can corroborate a smaller turn.
+    # DESKEW_TEXT_MIN_DEG. The dropout repair below can corroborate a smaller turn.
     deskew = skew_angle(image)
     shallow_turn = None
     first_block, first_unread = len(doc.blocks), len(doc.unread)
@@ -2968,7 +2987,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         level = paper_level(source)
         turned = source.rotate(deskew, resample=_BICUBIC, fillcolor=level if source.mode == "L" else (level, level, level))
         turned_grids = tables_in(turned, scale)
-        if turned_grids or (not grids and abs(deskew) >= text_deskew_min):
+        if turned_grids or (not grids and abs(deskew) >= DESKEW_TEXT_MIN_DEG):
             image, grids = turned, turned_grids
             if form_image is not None:
                 form_image = form_image.rotate(deskew, resample=_BICUBIC, fillcolor=(level,) * 3)
@@ -3884,8 +3903,11 @@ def _second_number_reading(numbers, crop, dpi: int, psm: int, first: dict, cell_
 
 
 def _ocr_number_engine(doc: Document):
-    """The reader of an OCR page's numbers, or None when they are read once."""
-    return number_engine_for(doc) if doc._ocr_numbers and doc.options.get("check_numbers", "suspect") else None
+    """The reader of an OCR page's numbers, or None when they are read once: by default those of a photo, where a second
+    reading breaks more than it mends."""
+    if not doc._ocr_numbers or doc._ocr_numbers == "scans" and doc._photo:
+        return None
+    return number_engine_for(doc) if doc.options.get("check_numbers", "suspect") else None
 
 
 def _number_flags_enabled(doc: Document) -> bool:

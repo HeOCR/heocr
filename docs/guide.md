@@ -923,7 +923,7 @@ if "time_limit_reached" in doc.flags:
 
 ## The number checks
 
-heocr can read numbers a second time. Every second reading is logged next to the first, and a reviewer or a program can revert it. By default it does so only for text-layer lines whose digit groups look reversed.
+heocr can read numbers a second time. Every second reading is logged next to the first, and a reviewer or a program can revert it. By default it does so for the numbers of scans, and for text-layer lines whose digit groups look reversed.
 
 **On text-layer PDFs,** `check_numbers` chooses which lines are read again by OCR of their own image:
 
@@ -936,7 +936,7 @@ heocr can read numbers a second time. Every second reading is logged next to the
 
 A digit group is repaired only when the second reading confirms one of its two readings (`digit_groups_confirmed`). Otherwise it stays as read, flagged `digit_groups_suspect`. A block whose numbers disagree with the second reading is flagged `number_disagreement`, and one whose numbers could not all be confirmed is flagged `numbers_unconfirmed`.
 
-**On OCR pages,** numbers are read once by default. With `--check-numbers suspect` (or `tables`, `all`) they are read again. It was the default until it was measured: on our own pages the second reading broke more numbers than it fixed and took much longer. What it does when asked for: words with digits are read again by Tesseract's `eng` model, the number model, which reads digits better than `heb`. So are number segments, cut section labels, and the whole page once more. A reading replaces heb's only on fixed rules:
+**On OCR pages,** the numbers of scans and scanned PDF pages are read again by default, and those of photos once: on a photo the second reading breaks more numbers than it mends, and it takes much longer. `--check-numbers suspect` (or `tables`, `all`) reads a photo's numbers again too, and `--check-numbers off` reads all of them once. Words with digits are read again by Tesseract's `eng` model, the number model, which reads digits better than `heb`. So are number segments, cut section labels, and the whole page once more. A reading replaces heb's only on fixed rules:
 - the number model must be confident, or the label sequence must vouch for it;
 - it never adds text that heb did not read.
 
@@ -1004,7 +1004,7 @@ continues to use installed stock Hebrew and English. The HeOCR-based mixed
 reviewer produced the same fixture outputs in a paired check, so the product
 keeps the stock reviewer. If either reviewer model is unavailable or the
 review cannot confirm the proposal, the primary reading is retained. This English page pass and its mixed review belong to the number checks of
-OCR pages, so they run only with `--check-numbers suspect`, `tables` or `all`.
+OCR pages, so `--check-numbers off` turns them off, and a photo has them only with `--check-numbers suspect`, `tables` or `all`.
 
 For a reproducible product run, check the primary route in
 `ocr.model_route` and pin the Tesseract binary plus every model recorded in

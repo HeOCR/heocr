@@ -25,13 +25,12 @@ from __future__ import annotations
 import io
 
 from heocr.contract import Document, Page, Unread, page_limit, pages_left_unread, time_up
-from heocr.ocr.regions import MAX_RENDER_PIXELS, RENDER_DPI, SKEW_MIN_DEG, has_ink, text_band_height
+from heocr.ocr.regions import MAX_RENDER_PIXELS, RENDER_DPI, has_ink
 
 MIN_DPI = 50  # a smaller declared resolution is a placeholder (JFIF's 1:1 aspect, 72 by default in some tools)
 MAX_DPI = 2400
 ASSUMED_DPI = RENDER_DPI
-TEXT_BAND_TARGET_PX = 30  # an image whose text lines are smaller is read enlarged to this text-line height ...
-MAX_UPSCALE = 2.5  # ... at most this many times
+LOW_SCAN_DPI = RENDER_DPI / 3
 MIN_SCAN_EDGE_PT = 360  # smallest side of a page, to exclude labels and other cropped regions
 
 
@@ -118,24 +117,16 @@ def read_image(body: bytes, doc: Document) -> None:
             continue
         exif = image.getexif() if image.format == "JPEG" and doc._rtl else {}
         camera_jpeg = bool(exif.get(271) or exif.get(272))  # Camera Make or Model.
-        band = None
-        if (doc._ocr_settings is not None and doc._handwriting is None and image_format in ("png", "tiff")
+        if (doc._ocr_settings is not None and doc._handwriting is None
+                and image_format in ("png", "tiff") and not assumed and dpi <= LOW_SCAN_DPI
+                and min(width, height) >= MIN_SCAN_EDGE_PT
+                and 4 * frame.width * frame.height <= MAX_RENDER_PIXELS
                 and frame.getcolors(maxcolors=2) is None):
-            band = text_band_height(frame)  # a JPEG (a camera photo) keeps the photo route's own scaling
-        upscale = min(TEXT_BAND_TARGET_PX / band, MAX_UPSCALE) if band else 1.0
-        if (upscale > 1.05 and min(width, height) >= MIN_SCAN_EDGE_PT
-                and upscale * upscale * frame.width * frame.height <= MAX_RENDER_PIXELS):
-            # Text is read at about the size Tesseract's models expect: an image whose text lines are
-            # smaller than TEXT_BAND_TARGET_PX is enlarged to it (at most MAX_UPSCALE times), whatever
-            # resolution the file declares, or none. Gray edges are interpolated.
-            old_width = frame.width
-            frame = frame.resize((round(frame.width * upscale), round(frame.height * upscale)), Image.Resampling.BICUBIC)
-            scale *= frame.width / old_width
+            # Interpolate gray edges for layout and recognition at the working scale.
+            frame = frame.resize((2 * frame.width, 2 * frame.height), Image.Resampling.BICUBIC)
+            scale *= 2
             signals["ocr_pixels"] = list(frame.size)
-            signals["ocr_upscale"] = round(upscale, 4)
             flags.append("image_ocr_upsampled")
-        if band:
-            signals["text_band_px"] = round(band, 1)
         options = {}
         if (image_format in ("png", "tiff") and copied.mode == "RGB"
                 and frame.size == copied.size and min(width, height) >= MIN_SCAN_EDGE_PT):
@@ -153,8 +144,7 @@ def read_image(body: bytes, doc: Document) -> None:
             flags.append("ocr_phone_raster_downscaled")
             signals["ocr_pixels"] = list(size)
         _ocr_page(doc, index, None, round(width, 2), round(height, 2), "T5", signals, PageText(), flags,
-                  rendered=(frame, scale), camera_jpeg=camera_jpeg, hybrid_image=hybrid_image,
-                  text_deskew_min=SKEW_MIN_DEG, **options)
+                  rendered=(frame, scale), camera_jpeg=camera_jpeg, hybrid_image=hybrid_image, **options)
         if doc._handwriting is None and "form_image" in options and signals.get("ocr_hybrid") != "hosted":
             from heocr.pdf.checkboxes import append_checkmarks
 

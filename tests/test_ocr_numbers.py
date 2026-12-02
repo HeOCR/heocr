@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 import heocr
+from heocr.pdf import reader
 from heocr.ocr import OcrUnavailable
 from heocr.ocr.tesseract import Tesseract
 from tests.synth.fake_tesseract import NOTHING
@@ -533,13 +534,19 @@ class NumberWordsTest(unittest.TestCase):
         doc = self.read(["סכום", "20000", "₪"], "256,000")
         self.assertEqual(doc.blocks[0].text, "סכום 256,000 ₪")
 
-    def test_no_second_reading_unless_asked_for(self) -> None:
+    def test_by_default_the_numbers_of_scans_are_read_again(self) -> None:
         doc = self.read(["1.", "תאגיד"], "1.1.", check_numbers=None)
-        self.assertEqual(doc.blocks[0].text, "1. תאגיד")
-        self.assertEqual(self.second_readings(), [])
-        self.assertIs(doc.options["ocr"]["reread_numbers"], False)
-        self.assertEqual(doc.options["check_numbers"], "suspect")  # the repair of a text layer's reversed digit groups
+        self.assertEqual(doc.blocks[0].text, "1.1. תאגיד")
+        self.assertEqual(doc.options["ocr"]["reread_numbers"], "scans")
+        self.assertEqual(doc.options["check_numbers"], "suspect")
         self.assertNotIn("reread_numbers", self.read(["1.", "תאגיד"], "1.1.").options["ocr"])
+
+    def test_by_default_the_numbers_of_photos_are_read_once(self) -> None:
+        for photo, asked, again in ((True, None, False), (True, "suspect", True), (False, None, True)):
+            doc = heocr.Document(sha256="0" * 64, size=1, format="png", format_evidence="test")
+            doc._ocr_numbers, doc._photo, doc.options["check_numbers"] = asked is not None or "scans", photo, "suspect"
+            with self.subTest(photo=photo, asked=asked), mock.patch("heocr.pdf.reader.number_engine_for", return_value="eng"):
+                self.assertEqual(reader._ocr_number_engine(doc), "eng" if again else None)
 
     def test_no_second_reading_when_number_checks_are_off(self) -> None:
         doc = self.read(["1.", "תאגיד"], "1.1.", check_numbers=False)
