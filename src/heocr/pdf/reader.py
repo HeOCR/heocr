@@ -67,7 +67,8 @@ from heocr.pdf.ocrtables import (
 )
 from heocr.pdf.perspective import rectify_grid
 from heocr.pdf.proposed import PROPOSED, image_spans, merge_proposals
-from heocr.pdf.tables import find_tables, rulings, table_blocks
+from heocr.pdf import photo_tables
+from heocr.pdf.tables import Table, find_tables, rulings, table_blocks
 from heocr.pdf.desnake import desnake
 from heocr.pdf.tabletidy import tidy
 from heocr.textflags import is_private_use, text_flags
@@ -1404,10 +1405,11 @@ def _ocr_table_proposals(doc: Document, index: int, image, scale: float, grids, 
 
     Docling sees the page image exactly as heocr reads it (after any straightening), wrapped in a one-page PDF of
     the same size in points, so the proposals' boxes meet the image. A camera photo is skipped: its warped rows do
-    not fit an upright grid, and the phone geometry path reads it.
+    not fit an upright grid, and the phone geometry path reads it. ``ocr_phone_table_proposals`` runs them on
+    phone photos too.
     """
     settings = doc._ocr_settings or {}
-    if camera_jpeg or settings.get("phone_geometry"):
+    if (camera_jpeg or settings.get("phone_geometry")) and not settings.get("phone_table_proposals"):
         return [], ["table_proposals_skipped_camera"]
     if time_up(doc):
         return [], []
@@ -2630,14 +2632,30 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
                 shallow_turn = (turned, deskew)
             deskew = 0.0
     # Ruled tables in the image are read cell by cell; the rest of the page once, without them (D3e).
-    legacy_grid = rectify_grid(image, scale, tolerate_gaps=camera_jpeg) if not grids else None
+    opts = doc._ocr_settings or {}
+    learned_finder = opts.get("phone_table_proposals") and doc._table_proposer is not None
+    photo = page is None and signals.get("image_format") == "jpeg"
+    finder = "bent" if photo and opts.get("bent_tables") else "learned" if learned_finder else None
+    if finder and photo:
+        # Straight runs of ``MIN_RULE_PT`` at a camera's placeholder resolution are a few dozen pixels: a QR
+        # code has them, and a photographed table's rules do not stay straight for longer.
+        grids = []
+    legacy_grid = rectify_grid(image, scale, tolerate_gaps=camera_jpeg) if not (grids or finder) else None
     rectified = [legacy_grid] if legacy_grid is not None else []
-    if not (grids or rectified) and (doc._ocr_settings or {}).get("phone_tables") and not time_up(doc):
+    if not (grids or rectified or finder) and (doc._ocr_settings or {}).get("phone_tables") and not time_up(doc):
         from heocr.pdf.phone_tables import grids_from_phone
 
         rectified = grids_from_phone(image)
     learned_grids = []
-    if doc._table_proposer is not None and not rectified:
+    in_place = []  # tables that replace the page text they cover: (outline in pixels, how to read the cells)
+    if finder and not time_up(doc):
+        if finder == "bent":
+            in_place = photo_tables.bent(image)
+        else:
+            proposed, proposal_flags = _ocr_table_proposals(doc, index, image, scale, grids, camera_jpeg)
+            flags = flags + proposal_flags
+            in_place = photo_tables.learned(image, scale, proposed)
+    elif doc._table_proposer is not None and not rectified:
         # Keep learned proposals out of the page mask and the text-layout guards.
         learned_grids, proposal_flags = _ocr_table_proposals(doc, index, image, scale, grids, camera_jpeg)
         flags = flags + proposal_flags
@@ -2909,6 +2927,28 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
                 if columns is not None:
                     result = OcrResult(columns)
                     flags = flags + ["ocr_layout_issuer_staggered_lanes"]
+    placed: list[Block] = []
+    if in_place and not page_failed:
+        cell_text = opts.get("photo_table_text_height")
+
+        def read_with(reader, candidate):
+            cells = None if numbers is engine else numbers
+            if isinstance(candidate, Table):
+                return _ocr_tables(doc, index, reader, image, scale, [candidate], cells, text_height=cell_text)
+            return _validated_rectified_tables(doc, index, reader, candidate, scale, cells, image.size, cell_text)
+
+        def read_cells(candidate):
+            return photo_tables.read_ahead(doc, engine, lambda reader: read_with(reader, candidate))
+
+        placed, in_placed, lines, unruled, weighed = photo_tables.replace(doc, in_place, result.lines, unruled, read_cells)
+        signals["ocr_tables_weighed"] = weighed
+        if placed:
+            result = OcrResult(lines)
+            taken = {id(line) for table in unruled for line in table.lines}
+            read_placed = in_placed
+            flags = flags + ["ocr_tables", "ocr_tables_in_place"]
+            if any("table_cells_ink_unread" in t.flags for t in placed):
+                flags = flags + ["table_cells_ink_unread"]
     form_tables = [t.bbox for t in grids if "table_open_sides_inferred" in t.flags]
     margin_page = image.size if doc._rtl and not unruled and not (grids or rectified) else None
     record_lines = page is not None and page_class == "T5" and margin_page is not None
@@ -2929,6 +2969,12 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         _place_tables(doc, first, row_blocks)
         read += in_rows
         flags = flags + ["unruled_tables"]
+    if placed:
+        for block in placed:
+            tidy(block)
+            desnake(block)
+        _place_tables(doc, first, placed)
+        read += read_placed
     if grids or rectified:
         if rectified_read is not None:
             t_blocks, in_cells = rectified_read
@@ -3118,12 +3164,12 @@ def _without(image, scale: float, boxes, *, polygons=()) -> object:
     return out
 
 
-def _validated_rectified_tables(doc: Document, index: int, engine, rectified, scale: float, numbers, page_size) -> tuple[list[Block], int] | None:
+def _validated_rectified_tables(doc: Document, index: int, engine, rectified, scale: float, numbers, page_size, text_height=None) -> tuple[list[Block], int] | None:
     """Stage isolated reads before committing a projective mask to the page."""
     before = len(doc.unread)
-    factor = min(1, CELL_TEXT_PAGE_EDGE / max(page_size))
+    factor = 1 if text_height is not None else min(1, CELL_TEXT_PAGE_EDGE / max(page_size))
     blocks, chars = _ocr_tables(doc, index, engine, rectified.image, rectified.cell_scale or scale, [rectified.grid],
-                                None if numbers is engine else numbers, text_scale=factor)
+                                None if numbers is engine else numbers, text_scale=factor, text_height=text_height)
     unread = doc.unread[before:]
     rows = [row for block in blocks for row in block.cells]
     read_rows = [row for row in rows if any(cell.text.strip() for cell in row)]
@@ -3173,12 +3219,14 @@ def _cell_number_boxes(text, result, geometry, window, scale, offset):
     return found
 
 
-def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, numbers=None, offset=(0.0, 0.0), *, text_scale=None, form_probe=()) -> tuple[list[Block], int]:
+def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, numbers=None, offset=(0.0, 0.0), *, text_scale=None, form_probe=(),
+                text_height=None) -> tuple[list[Block], int]:
     """Table blocks for ruled tables found in a page image, each inked cell OCR'd as its own region.
 
     With ``numbers`` (the number model), a cell whose reading holds digits is read a second time.
     ``offset`` (points) places an image that is a crop of the page (an image region, T6).
     ``text_scale`` enables tight, padded text crops inside rectified cells.
+    ``text_height`` enlarges a cell whose text is smaller than that many pixels, for recognition only.
     """
     ox, oy = offset
     layout = (doc._ocr_settings or {}).get("layout") == "v1"
@@ -3221,6 +3269,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                         geometry = origin, pixel_scale
                     else:
                         crop = isolated_cell_text(crop, text_scale)
+                if text_height is not None:
+                    crop = photo_tables.enlarged(crop, text_height)
                 psm = cell_psm(crop)
                 result = None
                 try:
@@ -3373,6 +3423,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 flags=flags + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else []),
             )
         )
+        blocks[-1]._sure_chars = photo_tables.sure_chars(lines_all)
     return blocks, read
 
 

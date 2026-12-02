@@ -93,6 +93,7 @@ def extract(
     photo_preprocess: str | None = None,
     ocr_phone_geometry: bool = False,
     ocr_phone_tables: bool = False,
+    ocr_phone_table_proposals: bool = False,
     ocr_phone_max_edge: int | None = None,
     profile: str | None = None,
     ocr_phone_latin_edges: bool = False,
@@ -101,6 +102,7 @@ def extract(
     ocr_footer_order: bool = False,
     ocr_retry_empty: bool = False,
     ocr_straighten_photos: bool = False,
+    ocr_bent_tables: bool = False,
     ocr_flag_numbers: bool = False,
     ocr_drop_leaders: bool = False,
     ocr_recover_lines: bool = True,
@@ -125,6 +127,7 @@ def extract(
     tables_models: str | os.PathLike[str] | TableFormerSession | None = None,
     join_tables: bool = False,
     _ocr_fallback_to_stock: bool = False,
+    _photo_table_text_height: float | None = None,
 ) -> Document:
     """Read a document and return its ``heocr_document.v1`` record.
 
@@ -174,6 +177,8 @@ def extract(
     The configured local OCR route handles pages where hosted reading is unavailable.
     ``ocr_phone_tables=True`` uses the photographed paper plane to recover closed ruled grids
     in standalone phone images before cell OCR. It is independent of the line reread.
+    ``ocr_phone_table_proposals=True`` lets learned table proposals (``tables="tableformer"``) run on
+    standalone phone images too; by default they are skipped there.
     ``ocr_phone_geometry=True`` enables perspective-corrected line OCR on phone images with
     supported page edges. Use a capture declaration or camera JPEG metadata.
     ``ocr_phone_max_edge`` optionally bounds the working raster's long edge in pixels for
@@ -192,6 +197,8 @@ def extract(
     ``ocr_issuer_staggered_lanes`` with fast-mix-v1 to exercise each refinement alone.
     ``ocr_retry_empty=True`` (experimental, off by default) reads a page again with Tesseract's local
     (Sauvola) threshold when the page-wide reading returns no word.
+    ``ocr_bent_tables=True`` (experimental, off by default) looks for ruled tables on JPEG photos along rules that
+    tilt, bend and fade, and reads their cells from a straightened copy. Other inputs are read as without it.
     ``ocr_straighten_photos=True`` (experimental, off by default) looks on image inputs for a turn larger
     than the 3 degrees heocr already straightens, up to 44 degrees, and reads the image straightened.
     Either option's reading is kept only if its words' confidence averages at least 50; otherwise the page is
@@ -287,7 +294,7 @@ def extract(
     if fast_mix and (
         not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != DEFAULT_PSM or ocr_model != DEFAULT_MODEL
         or check_numbers != "suspect" or ocr_number_batch or ocr_line_batch or ocr_phone_geometry
-        or ocr_retry_empty or ocr_straighten_photos or ocr_drop_leaders or ocr_try_turns
+        or ocr_retry_empty or ocr_straighten_photos or ocr_bent_tables or ocr_drop_leaders or ocr_try_turns
         or any(value is not None for value in (crnn_model, handwriting, ocr_hybrid, ocr_old_print_model,
               ocr_line_v6, photo_preprocess, phone_model, phone_model_sha256, ocr_phone_max_edge))
     ):
@@ -332,7 +339,8 @@ def extract(
         hybrid = HybridReader(cap=parse_cap(ocr_hybrid_max_usd), old_print=ocr_hybrid_old_print, confidence=confidence)
     elif ocr_hybrid_old_print or ocr_hybrid_max_usd is not None or ocr_hybrid_confidence is not None:
         raise ValueError("hybrid options require ocr_hybrid='haiku'")
-    for name, enabled in (("ocr_phone_geometry", ocr_phone_geometry), ("ocr_phone_tables", ocr_phone_tables)):
+    for name, enabled in (("ocr_phone_geometry", ocr_phone_geometry), ("ocr_phone_tables", ocr_phone_tables),
+                          ("ocr_phone_table_proposals", ocr_phone_table_proposals)):
         if enabled and (not ocr or ocr_psm != 3 or ocr_lang != DEFAULT_LANG or crnn_model is not None):
             raise ValueError(f"{name} needs Hebrew Tesseract OCR with page mode 3")
     if ocr_phone_max_edge is not None and (
@@ -534,7 +542,10 @@ def extract(
         doc._ocr_settings["recover_lines"] = ocr_recover_lines and not fast_mix
         if not ocr_recover_lines and not fast_mix:
             doc.options["ocr"]["recover_lines"] = False
+    if _photo_table_text_height is not None and doc._ocr_settings is not None:
+        doc._ocr_settings["photo_table_text_height"] = _photo_table_text_height
     for name, enabled in (("retry_empty", ocr_retry_empty), ("straighten_photos", ocr_straighten_photos),
+                          ("bent_tables", ocr_bent_tables),
                           ("flag_numbers", ocr_flag_numbers),
                           ("drop_leaders", ocr_drop_leaders),
                           ("try_turns", ocr_try_turns)):
@@ -558,7 +569,8 @@ def extract(
         doc._ocr_settings["form_scan_marks"] = True
     doc._form_grid_recovery = ocr and form_grid_recovery
     doc._join_form_pages = whole_document
-    photo_options = photo_preprocess is not None or ocr_phone_geometry or ocr_phone_tables or ocr_phone_max_edge is not None
+    photo_options = (photo_preprocess is not None or ocr_phone_geometry or ocr_phone_tables or ocr_phone_table_proposals
+                     or ocr_phone_max_edge is not None)
     if photo_options and kind.format in IMAGE_FORMATS:
         from heocr.ocr.routes import PHOTO_CAPTURES, classify_capture
 
@@ -575,6 +587,9 @@ def extract(
             if ocr_phone_tables:
                 doc._ocr_settings["phone_tables"] = True
                 doc.options["ocr"]["phone_tables"] = True
+            if ocr_phone_table_proposals:
+                doc._ocr_settings["phone_table_proposals"] = True
+                doc.options["ocr"]["phone_table_proposals"] = True
             if ocr_phone_max_edge is not None:
                 doc._ocr_settings["phone_max_edge"] = ocr_phone_max_edge
                 doc.options["ocr"]["phone_max_edge"] = ocr_phone_max_edge

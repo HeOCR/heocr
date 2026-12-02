@@ -131,6 +131,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="split overlapping OCR lines at a supported issuer lane boundary with fast-mix")
     parser.add_argument("--ocr-retry-empty", action="store_true",
                         help="experimental: read a page again with a local threshold when it comes out with no word")
+    parser.add_argument("--ocr-bent-tables", action="store_true",
+                        help="experimental: find ruled tables on JPEG photos along rules that tilt, bend and fade")
     parser.add_argument("--ocr-straighten-photos", action="store_true",
                         help="experimental: straighten image inputs turned by more than 3 degrees before OCR")
     parser.add_argument("--ocr-flag-numbers", action="store_true",
@@ -147,6 +149,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="reread isolated lines on angled phone images with supported paper edges")
     parser.add_argument("--ocr-phone-tables", action="store_true",
                         help="recover ruled table and form grids on angled phone images")
+    parser.add_argument("--ocr-phone-table-proposals", action="store_true",
+                        help="run learned table proposals (--tables tableformer) on phone images too")
     parser.add_argument("--ocr-phone-max-edge", type=int, metavar="PX",
                         help="limit the OCR raster's long edge for standalone phone images")
     parser.add_argument("--photo-preprocess", choices=PHOTO_PREPROCESS_MODES,
@@ -257,6 +261,7 @@ def main(argv: list[str] | None = None) -> int:
             photo_preprocess=args.photo_preprocess,
             ocr_phone_geometry=args.ocr_phone_geometry,
             ocr_phone_tables=args.ocr_phone_tables,
+            ocr_phone_table_proposals=args.ocr_phone_table_proposals,
             ocr_phone_max_edge=args.ocr_phone_max_edge,
             profile=args.profile,
             ocr_phone_latin_edges=args.ocr_phone_latin_edges,
@@ -264,6 +269,7 @@ def main(argv: list[str] | None = None) -> int:
             ocr_issuer_staggered_lanes=args.ocr_issuer_staggered_lanes,
             ocr_footer_order=args.ocr_footer_order,
             ocr_retry_empty=args.ocr_retry_empty,
+            ocr_bent_tables=args.ocr_bent_tables,
             ocr_straighten_photos=args.ocr_straighten_photos,
             ocr_flag_numbers=args.ocr_flag_numbers,
             ocr_drop_leaders=args.ocr_drop_leaders,
