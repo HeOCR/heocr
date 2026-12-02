@@ -2,29 +2,29 @@
 
 Tesseract often makes every printed line its own paragraph, or a whole column one paragraph, so the
 record's blocks follow the lines of the page, not its paragraphs. The record keeps them as they are.
-The views call :func:`paragraphs`, which regroups the lines of OCR text blocks from their boxes and
+The views call :func:`paragraphs`, which joins the lines of running text from their boxes and
 returns new blocks to render; nothing in the record changes. ``extract(join_paragraphs=False)``
 (``--no-join-paragraphs``) leaves the lines as they are.
 
-Two lines belong to one paragraph unless one of these holds. Everything is measured against the
-neighbouring lines of the same column, so a page that is turned a little, or set in a small or a
-large type, needs no setting.
+A line stays on its own line unless everything says that it runs on. A wrong join glues the cells of a
+table or a heading to a sentence, which cannot be seen in the text any more; a missed one only leaves a
+line break where the page has one. So two lines are joined only when all of these hold:
 
-- a larger gap: the lines are further apart than ``GAP`` line pitches;
-- an indent: the second line starts ``INDENT`` pitches inside the first line and inside its other
-  neighbours (the starting edge is the right one in Hebrew, the left one in Latin text);
-- a short last line: the first line stops ``SHORT`` of the column's width before its far edge,
-  unless the next line's first word would not have fitted;
-- a size: a line ``LARGE`` times taller than the page's tall lines is a heading;
-- a list marker starts the second line (kept on its own line, under the item before it);
-- a line set in from both edges alike (centred) is a heading and stands alone;
-- a line of figures (the row of a table that OCR read as text) is kept as it is, with the rows beside it.
+- they follow each other down one column, no further apart than the column's lines usually are (``GAP``);
+- the first is a line of running text: long (``LONG`` letters, or ``SHORTEST`` in a narrow column of
+  running text), without the gaps between words that cells have, and not a row of figures, a row of a
+  form or an entry of a table of contents;
+- the first is full: it runs to the column's far edge, or the next word would not have fitted, and other
+  lines of the column (``_far_edge``) run to that edge too;
+- both start at the same edge (the right one in Hebrew, the left one in Latin text). The first line of a
+  paragraph may start further in, and the lines of a list item further in than its marker;
+- they are of one size, and the second does not start a list item;
+- together the joined lines read as running text: they have a mark inside a line, and a sentence that ends (``_reads_on``).
 
-Two or more short lines in a row are not prose (verse, an address, a form): their lines are kept,
-one to a line, as printed, and so are the lines of a block flagged ``ocr_rows`` (a photo's rows of separate cells,
-which the reader found). A table, a figure or any block that is not OCR text ends the paragraph.
-At the end of a column or a page, a paragraph goes on in the next one only when its last line reaches
-the far edge and does not end a sentence, and the next line is not a page's running head.
+At the end of a column or a page, a paragraph goes on in the next one only when, besides this, its last line
+does not end a sentence and the next line is running text too, not a page's running head.
+
+Every other line is shown as it was read. An empty line sets a paragraph apart from what is around it.
 
 When a line ends with a hyphen, the next line follows it with no space. The hyphen is dropped
 only in the clear cases: a soft hyphen, and a hyphen-minus when the word without it is written
@@ -36,22 +36,33 @@ from __future__ import annotations
 import copy
 import re
 from dataclasses import dataclass
-from statistics import median
 from typing import TYPE_CHECKING
+
+from heocr.ocr.orientation import box_before_turn
 
 if TYPE_CHECKING:  # pragma: no cover
     from heocr.contract import Block
 
-GAP = 1.7  # times the usual pitch near the line (the distance between line centres)
-INDENT = 0.5  # pitches: a paragraph's first line starts this far inside the column's starting edge
-SHORT = 0.15  # of the column's width: a line ending this far before the far edge is a paragraph's last line
-LARGE = 1.3  # times the height of the page's tall lines (its 90th percentile): a heading
-WINDOW = 3  # lines on each side: the neighbourhood that sets a line's starting edge and its pitch
-FAR = 0.9  # the column's far edge is this share of the way up its line ends: a few long lines do not set it
-CENTRED = 0.35  # a line set in from both edges by amounts this near (as a share of the larger) is centred
-NUMBERS = 3  # a line with this many words that hold digits, and half of its words so, is a row of a table
+# Lengths are in line sizes (``_Line.size``, about the height of a line of text) unless said otherwise.
+GAP = 1.27  # times the column's usual pitch (the distance between line centres): further apart is not one paragraph
+TIGHT, WIDE, LOOSE = 2.1, 2.7, 3.4  # line sizes: the most that lines of one paragraph are apart; a line of twice ``LONG``
+# letters may be ``WIDE`` apart from the next, and lines in a column where most are full ``LOOSE``
+NEAR = 8  # lines on each side: the part of the column a line is measured against
+LONG = 34  # letters: two full lines this long near each other are running text, and so are full lines a little shorter
+SHORTEST = 24  # letters: a shorter line is running text only in a column where most lines are full ...
+FULL_LINES = 4  # ... this many at least ...
+FULL_SHARE = 0.6  # ... and this share of them
+EDGE = 1.2  # a line this near the far edge reaches it
+ALIKE = 0.7  # starting edges this near are the same
+INDENT = 6.0  # a paragraph's first line starts at most this far in, the lines of a list item this far from its marker
+SAME_SIZE = 1.22  # times as tall: a line of another size (a heading)
+WIDER = 1.1  # ... and its letters this much wider: the height of a box alone is not enough
+SPREAD = 1.45  # times the usual width of a letter: a line with wide gaps in it (cells side by side)
 OVERLAP = 0.5  # of the narrower line: two lines this much above one another are in one column
-MIN_LINES = 8  # lines of a page needed to say how tall its lines usually are
+MIN_SLOPE, MAX_SLOPE = 0.004, 0.15  # of a page turned a little: less does not matter, more is not a small turn
+SIZED = 12  # letters a line needs for its height to say its size: a short one may have no tall letter
+
+NUMBERS = 3  # a line with this many words that hold digits, and a third of its words so, is a row of a table
 
 _HEBREW = re.compile("[\u0590-\u05ff]")  # Hebrew letters, points and the maqaf
 _LATIN = re.compile("[A-Za-z]")
@@ -61,6 +72,15 @@ _HYPHEN = re.compile(rf"(\w)([-\u2010\u2011\u05be\u00ad])[{_MARKS}]*\Z")  # hyph
 _MARKER = re.compile(r"\A\s*(?:[\u2022\u00b7\u25cf\u25aa\u25a0\u25e6\u2023*]|[-\u2013\u2014]\s|\(?\d{1,3}(?:\.\d{1,3})*[.)]\s|\d{1,2}(?:\.\d{1,2})+\s|[\u05d0-\u05d9][.)]\s|\([\u05d0-\u05d9]\))")  # a bullet, a number, a letter
 _TOKEN_EDGE = re.compile(rf"\A[\W_]+|[\W_]+\Z|[{_MARKS}]")
 _INLINE_ROLES = ("body", "textbox")
+
+
+_LEADER = re.compile(r"[_\u2026]{2,}|(?:[._\u2026]\s?){4,}")  # the empty places of a form, the dots of a table of contents
+_FIELD = re.compile(r"\A\s*[^\s:][^:]{0,24}:(?:\s|\Z)")  # "name: value"
+_OPENING = re.compile(r"\A\s*\S+(?:\s\S+){0,2}[,:]\s")  # "name, " or "label: " at the start of a line
+_INSIDE = re.compile(r"(?<![\d.,])[.,;:!?\u2026](?=[\"'\u201d\u2019)]*\s\S)")  # a mark with more words after it: running text
+_STOP_INSIDE = re.compile(r"(?<![\d.])\w{2,}[\"'\u201d\u2019)]*[.!?:\u2026](?=[\"'\u201d\u2019)]*\s\S)")  # a sentence ends inside the line
+_NUMBERED = re.compile(r"\s*\(?\d{1,2}[:./]\d|\s*\d{1,3}[-\u2013. ]")  # a time, a date or a number at the start of a line
+_NUMBER_END = re.compile(rf"\d[\d.,%]*[{_MARKS}]*\Z")
 
 
 @dataclass
@@ -74,17 +94,25 @@ class _Line:
     page: int | None
     rows: bool = False  # in a block flagged ``ocr_rows``: rows of cells, kept one to a line
     run: int = -1  # the column run it belongs to (``_runs``)
-    # Set by ``_measure``: the reference edges of its neighbours, and whether it reaches the far one.
-    first: float | None = None
-    last: float | None = None
+    # Set by ``_measure``:
+    size: float = 1.0  # about the height of its text; its box is taller when the page is a little turned
     pitch: float | None = None  # the usual distance from a line to the next, near this one
-    full: bool = True
-    centred: bool = False  # set in from both edges alike: a heading, which stands alone
-    verse: bool = False  # in a stretch of lines that stop short, one after another: not prose
+    prose: bool = False  # a full line of running text: the next line may belong to it
+    solid: bool = False  # ... in a column where most lines are full
+    plain: bool = False  # nothing in its text says that it is not running text
 
     @property
     def middle(self) -> float:
         return (self.top + self.bottom) / 2
+
+    @property
+    def width(self) -> float:
+        return self.end - self.start
+
+    @property
+    def letter(self) -> float:
+        """The width of its average letter, in line sizes."""
+        return self.width / max(len(self.text), 1) / self.size
 
 
 def _eligible(block: "Block") -> bool:
@@ -98,22 +126,57 @@ def _is_rtl(blocks: list["Block"]) -> bool:
     return len(_HEBREW.findall(text)) >= len(_LATIN.findall(text))
 
 
-def _page_lines(blocks: list["Block"], index: dict[int, int]) -> list[_Line]:
-    """The page's lines, in a frame that reads left to right: a right-to-left page is mirrored."""
+def _page_lines(blocks: list["Block"], index: dict[int, int], turn) -> list[_Line]:
+    """The page's lines, as they lie when the page is read (``turn``: the turn it was read in and its size), in a
+    frame that reads left to right: a right-to-left page is mirrored."""
     rtl = _is_rtl(blocks)
     out: list[_Line] = []
     for block in blocks:
         for line, text in zip(block.lines, block.text.split("\n")):
-            x0, y0, x1, y1 = line.bbox
+            x0, y0, x1, y1 = line.bbox if turn is None else _turned(line.bbox, *turn)
             start, end = (-x1, -x0) if rtl else (x0, x1)
             out.append(_Line(text, start, end, y0, y1, index[id(block)], block.page, rows="ocr_rows" in block.flags))
+    _straighten(out)
     return out
+
+
+def _straighten(lines: list[_Line]) -> None:
+    """Take a small turn of the page out of the boxes. On a turned page the box of a long line is taller than its text,
+    and its middle lies higher or lower than that of a short line right below it."""
+    some = [line for line in lines if len(line.text) >= SIZED]  # a shorter one may have no tall letter
+    thin = max(min((line.bottom - line.top for line in some), default=0.0), 0.01)
+    slopes = sorted(((b.bottom - b.top) - (a.bottom - a.top)) / (b.width - a.width) for i, one in enumerate(some)
+                    for other in some[i + 1:i + 5] for a, b in [sorted((one, other), key=lambda line: line.width)]
+                    if b.width - a.width > 8 * thin)
+    if not slopes or not MIN_SLOPE < slopes[len(slopes) // 2] < MAX_SLOPE:
+        return
+    slope = slopes[len(slopes) // 2]
+    text = max(sorted(line.bottom - line.top - slope * line.width for line in lines)[len(lines) // 2], thin / 2)
+
+    def steps(turn: float) -> float:
+        """How well the lines lie one under another, each at least a line's height below the one before."""
+        middles = [line.middle - turn * (line.start + line.end) / 2 for line in lines]
+        return sum(min(max(b - a, 0.0), 1.5 * text) for a, b in zip(middles, middles[1:]))
+
+    best = max((0.0, slope, -slope), key=steps)
+    if not best:
+        return
+    for line in lines:
+        middle, height = line.middle - best * (line.start + line.end) / 2, max(line.bottom - line.top - slope * line.width, text / 2)
+        line.start, line.end = line.start + best * line.middle, line.end + best * line.middle
+        line.top, line.bottom = middle - height / 2, middle + height / 2
+
+
+def _turned(box, degrees: int, size: tuple[float, float]) -> list[float]:
+    """A box of the page as the record keeps it, on the page as it was read (the opposite of ``box_before_turn``)."""
+    width, height = size
+    return box_before_turn(box, (360 - degrees) % 360, (height, width) if degrees % 180 else (width, height))
 
 
 def _below(a: _Line, b: _Line) -> bool:
     """Whether ``b`` lies below ``a`` in the same column."""
     overlap = min(a.end, b.end) - max(a.start, b.start)
-    return b.middle > a.middle and overlap >= OVERLAP * min(a.end - a.start, b.end - b.start)
+    return b.middle > a.middle and overlap >= OVERLAP * min(a.width, b.width)
 
 
 def _runs(lines: list[_Line]) -> None:
@@ -126,135 +189,172 @@ def _runs(lines: list[_Line]) -> None:
 
 
 def _measure(lines: list[_Line]) -> None:
-    """For each line, the starting edge of its neighbours and the far edge of its column, whether it reaches the
-    far edge, and whether it lies in verse."""
-    ends: dict[int, list[float]] = {}
+    """For each line its size, the usual pitch around it, and whether it is a full line of running text."""
+    runs: dict[int, list[_Line]] = {}
     for line in lines:
-        ends.setdefault(line.run, []).append(line.end)
-    for i, line in enumerate(lines):
-        near = [other for other in lines[max(0, i - WINDOW):i + WINDOW + 1] if other.run == line.run and other is not line]
-        if len(near) < 2 or len(ends[line.run]) < 3:
-            line.full = False  # no neighbours to measure against: not prose
-            continue
-        line.first = median(o.start for o in near)
-        column = sorted(ends[line.run])
-        line.last = column[int(FAR * (len(column) - 1))]  # most full lines reach it: a few long ones do not set it
-    for i, line in enumerate(lines):
-        near = lines[max(0, i - WINDOW):i + WINDOW + 2]
-        steps = [b.middle - a.middle for a, b in zip(near, near[1:]) if a.run == b.run == line.run]
-        line.pitch = median(steps) if steps else None
-    for i, line in enumerate(lines):
-        if line.first is None:
-            continue
-        nxt = lines[i + 1] if i + 1 < len(lines) and lines[i + 1].run == line.run else None
-        line.full = _reaches(line, nxt)
+        runs.setdefault(line.run, []).append(line)
+    for run in runs.values():
+        steps = [b.middle - a.middle for a, b in zip(run, run[1:])]
+        for i, line in enumerate(run):
+            line.size = max(min([line.bottom - line.top, *steps[max(0, i - 1):i + 1]]), 0.01)
+            near = sorted(steps[max(0, i - NEAR):i + NEAR])
+            line.pitch = near[(len(near) - 1) // 3] if near else None  # the smaller steps: the lines inside a paragraph
+    pages: dict[int | None, list[float]] = {}
     for line in lines:
-        if line.first is not None and line.pitch is not None:
-            inset, short = line.start - line.first, line.last - line.end
-            line.centred = (min(inset, short) >= INDENT * line.pitch
-                            and abs(inset - short) <= CENTRED * max(inset, short))
-    # Two short lines in a row are not a paragraph's end followed by its next paragraph: they are verse, a list,
-    # a form. A long line between short ones belongs to them.
-    for i in range(len(lines) - 1):
-        a, b = lines[i], lines[i + 1]
-        if a.run == b.run and not a.full and not b.full:
-            a.verse = b.verse = True
-    for i in range(1, len(lines) - 1):
-        a, line, b = lines[i - 1], lines[i], lines[i + 1]
-        if line.full and a.run == line.run == b.run and a.verse and b.verse:
-            line.verse = True
+        if len(line.text) >= SHORTEST:
+            pages.setdefault(line.page, []).append(line.letter)
+    usual = {page: sorted(letters)[(len(letters) - 1) // 3] for page, letters in pages.items()}
+    for line in lines:
+        line.plain = not (line.rows or _row(line.text) or _LEADER.search(line.text)
+                          or (len(line.text) >= SHORTEST and line.letter > SPREAD * usual[line.page]))
+    for run in runs.values():
+        for a, b in zip(run, run[1:]):
+            if _first_word(a.text) == _first_word(b.text) and _first_word(a.text):
+                a.plain = b.plain = False  # rows that start alike: a form, a table, a list, a refrain
+    for run in runs.values():
+        for i, line in enumerate(run):
+            if line.plain and len(line.text) >= SHORTEST:
+                line.prose, line.solid = _full(run, i)
 
 
-def _reaches(line: _Line, following: _Line | None) -> bool:
-    """Whether the line runs to its column's far edge, or stops short only because the next word did not fit."""
-    short = line.last - line.end
-    width = line.last - line.first
-    if short <= SHORT * width:
+def _first_word(text: str) -> str:
+    words = text.split()
+    word = _TOKEN_EDGE.sub("", words[0]) if words else ""
+    return word if len(word) > 1 else ""
+
+
+def _full(run: list[_Line], i: int) -> tuple[bool, bool]:
+    """Whether line ``i`` runs to the far edge of a column of running text (other lines near it do too), and whether
+    most lines of the column do."""
+    line = run[i]
+    here = range(max(0, i - NEAR), min(len(run), i + NEAR + 1))
+    column = [j for j in here if run[j].plain and len(run[j].text) >= SHORTEST and abs(run[j].start - line.start) <= INDENT * line.size]
+    far = _far_edge([run[j] for j in column])
+    if far is None:
+        return False, False
+    full = [j for j in column if _reaches(run, j, far)]
+    if i not in full:
+        return False, False
+    solid = len(full) >= FULL_LINES and len(full) >= FULL_SHARE * len(column)
+    return solid or len(line.text) >= 0.75 * LONG and sum(len(run[j].text) >= LONG for j in full) >= 2, solid
+
+
+def _far_edge(column: list[_Line]) -> float | None:
+    """Where the column's lines end at most. One line alone that runs on past the others does not say."""
+    ends = sorted((line.end for line in column), reverse=True)
+    if len(ends) < 2:
+        return None
+    return ends[0] if len(ends) == 2 or ends[0] - ends[1] <= INDENT * column[0].size else ends[1]
+
+
+def _reaches(run: list[_Line], i: int, far: float) -> bool:
+    """Whether the line runs to the far edge, or stops short only because the next word did not fit."""
+    line = run[i]
+    short = far - line.end
+    if short <= EDGE * line.size:
         return True
-    if following is None:
-        return False
-    word = following.text.split()[0] if following.text.split() else ""
-    room = (line.end - line.start) / max(len(line.text), 1) * (len(word) + 1)  # an average letter's width for each
-    return short <= room
+    words = run[i + 1].text.split() if i + 1 < len(run) else []
+    return bool(words) and short <= (len(words[0]) + 1) * line.width / max(len(line.text), 1)
 
 
 def _row(text: str) -> bool:
     """A line of figures: the row of a table that OCR read as text, whose columns are not told apart."""
     words = text.split()
     counted = sum(1 for word in words if any(ch.isdigit() for ch in word))
-    return counted >= NUMBERS and 2 * counted >= len(words)
+    return counted >= NUMBERS and 3 * counted >= len(words)
 
 
 def _finished(text: str) -> bool:
     return bool(_END_OF_SENTENCE.search(text))
 
 
-def _indented(a: _Line, b: _Line) -> bool:
-    """Whether ``b`` starts further in than both ``a`` before it and its neighbours: a paragraph's first line.
-    A block set in from the edge (a quotation) is not: its lines start alike."""
-    if b.first is None or a.pitch is None:
+def _same_size(a: _Line, b: _Line) -> bool:
+    """Whether two lines are set in one size, as far as their boxes say: a short line may have no tall letter."""
+    if min(a.width, b.width, a.bottom - a.top, b.bottom - b.top) <= 0:
         return False
-    return min(b.start - a.start, b.start - b.first) >= INDENT * a.pitch
+    if min(len(a.text), len(b.text)) < SIZED:
+        return b.bottom - b.top <= 1.5 * SAME_SIZE * (a.bottom - a.top)
+    taller = (b.bottom - b.top) / (a.bottom - a.top)
+    wider = (b.width / len(b.text)) / (a.width / len(a.text))  # letters as wide are of one size, whatever the boxes' heights
+    return max(wider, 1 / wider) <= SPREAD and not (taller > SAME_SIZE and wider > WIDER or 1 / taller > SAME_SIZE and 1 / wider > WIDER)
 
 
-def _large(line: _Line, heights: dict) -> bool:
-    usual = heights.get(line.page)  # what the page's tall lines measure
-    return usual is not None and line.bottom - line.top >= LARGE * usual
+def _start_alike(lines: list[_Line], i: int) -> bool:
+    """Whether the line after ``i`` starts where a paragraph that line ``i`` belongs to goes on."""
+    a, b = lines[i], lines[i + 1]
+    inset = a.start - b.start  # how much further in the first one starts
+    if abs(inset) <= ALIKE * a.size:
+        return True
+    if inset > 0:  # the first line of a paragraph, when the line after the next starts as the next does
+        after = lines[i + 2] if i + 2 < len(lines) and lines[i + 2].run == b.run else None
+        before = lines[i - 1] if i and lines[i - 1].run == a.run else None
+        others = [o for o in (before, after) if o is not None and abs(o.start - b.start) <= ALIKE * a.size]
+        return inset <= INDENT * a.size and bool(others)
+    return -inset <= INDENT * a.size and bool(_MARKER.match(a.text))  # a list item's lines start after its marker
 
 
-def _same_row(a: _Line, b: _Line) -> bool:
-    """Whether two lines of different columns lie side by side, less than a line apart."""
-    return a.page == b.page and abs(b.middle - a.middle) < (a.pitch or a.bottom - a.top)
+def _runs_on(lines: list[_Line], i: int) -> bool:
+    """Whether line ``i`` and the next one are lines of one paragraph, in one column."""
+    a, b = lines[i], lines[i + 1]
+    if not a.prose or b.rows or _MARKER.match(b.text) or _row(b.text) or _LEADER.search(b.text):
+        return False
+    if not b.plain:
+        return False
+    if _FIELD.match(a.text) and _FIELD.match(b.text) or _NUMBER_END.search(a.text) and _NUMBER_END.search(b.text):
+        return False  # two rows of a form; two entries of a table of contents or a price list
+    if _finished(a.text) and not b.prose and not _finished(b.text):
+        return False  # a heading under a paragraph whose last line happens to be full
+    if _finished(a.text) and _finished(b.text) and b.prose or _NUMBERED.match(a.text) and _NUMBERED.match(b.text):
+        return False  # lines that each end a sentence or start with a number: entries
+    step = b.middle - a.middle
+    apart = LOOSE if a.solid else WIDE if len(a.text) >= 2 * LONG else TIGHT
+    return step <= min(GAP * a.pitch, apart * a.size) and _same_size(a, b) and _start_alike(lines, i)
 
 
 def _carries_on(a: _Line, b: _Line) -> bool:
     """Whether the sentence of ``a``, the last line of a column or a page, goes on in ``b``, the first line of the
-    next: ``a`` runs to the far edge and ends no sentence, and ``b`` is not the running head of a page (a short
-    line with no full stop)."""
-    if a.rows or b.rows or b.centred or not a.full or a.verse or _finished(a.text) or _row(a.text) or _row(b.text) or _MARKER.match(b.text):
+    next: both are full lines of running text, ``a`` ends no sentence, and the columns are about as wide."""
+    if not a.prose or not b.prose or _finished(a.text) or _MARKER.match(b.text):
         return False
     if a.page == b.page and b.middle > a.middle:
         return False  # not the top of another column
-    return b.full or _finished(b.text)
+    letters = (b.width / len(b.text)) / (a.width / len(a.text))
+    return _same_size(a, b) and max(letters, 1 / letters) <= SAME_SIZE and abs(a.width - b.width) <= INDENT * a.size
 
 
-def _relations(lines: list[_Line], heights: dict) -> list[str]:
+def _relations(lines: list[_Line]) -> list[str]:
     """For each pair of neighbouring lines: "join" (one paragraph), "keep" (the next line follows on its
-    own line), or "break" (a new paragraph)."""
-    out: list[str] = []
-    listed = bool(lines) and bool(_MARKER.match(lines[0].text))  # the line before is an item of a list
-    for a, b in zip(lines, lines[1:]):
-        big_a = _large(a, heights)
-        big_b = _large(b, heights)
+    own line), or "break" (an empty line between them)."""
+    out = []
+    for i, (a, b) in enumerate(zip(lines, lines[1:])):
+        out.append("join" if (_runs_on(lines, i) if a.run == b.run else _carries_on(a, b)) else "keep")
+    i = 0
+    while i < len(out):
+        j = i
+        while j < len(out) and out[j] == "join":
+            j += 1
+        if j > i and not _reads_on(lines[i:j + 1]):
+            out[i:j] = ["keep"] * (j - i)
+        i = j + 1
+    listed = bool(lines) and bool(_MARKER.match(lines[0].text))  # the line before is in a list
+    for i, (a, b) in enumerate(zip(lines, lines[1:])):
         marker = bool(_MARKER.match(b.text))
-        if a.rows or b.rows:
-            kind = "keep" if a.rows and b.rows and a.block == b.block else "break"
-        elif (a.centred or b.centred) and a.run == b.run:
-            kind = "keep" if a.centred and b.centred else "break"
-        elif a.run != b.run:
-            if not (big_a or big_b or _indented(a, b)) and _carries_on(a, b):
-                kind = "join"
-            elif ((not a.full and not b.full) or (_row(a.text) and _row(b.text))) and _same_row(a, b):
-                kind = "keep"  # short pieces side by side: the cells of a table, the parts of a formula
-            else:
-                kind = "break"
-        elif a.pitch is not None and b.middle - a.middle > GAP * a.pitch:
-            kind = "break"
-        elif big_a or big_b:
-            kind = "keep" if big_a and big_b else "break"
-        elif _row(a.text) or _row(b.text):
-            kind = "keep" if _row(a.text) and _row(b.text) else "break"
-        elif marker:
-            kind = "keep" if listed else "break"
-        elif a.verse and b.verse:
-            kind = "keep"
-        elif not a.full or (_indented(a, b) and not listed):
-            kind = "break"
-        else:
-            kind = "join"
-        listed = marker or (listed and kind != "break")
-        out.append(kind)
+        if out[i] == "join":
+            continue
+        joined = "join" in out[max(0, i - 1):i + 2]  # a paragraph ends or starts here
+        far = a.run == b.run and a.pitch is not None and b.middle - a.middle > 1.25 * GAP * a.pitch
+        if far or joined and not (listed and marker):
+            out[i] = "break"
+        listed = marker
     return out
+
+
+def _reads_on(lines: list[_Line]) -> bool:
+    """Whether joined lines read as running text: a mark inside one of them with more words after it, and a sentence that
+    ends inside a line or with the last one. Entries of one length (a list, an agenda, verse, the rows of a table) lie like
+    a paragraph, but don't read like one."""
+    texts = [_OPENING.sub("", _MARKER.sub("", line.text)) for line in lines]
+    return any(_INSIDE.search(text) for text in texts) and (_finished(texts[-1]) or any(_STOP_INSIDE.search(text) for text in texts))
 
 
 def _vocabulary(lines: list[_Line]) -> set[str]:
@@ -267,37 +367,38 @@ def _vocabulary(lines: list[_Line]) -> set[str]:
     return words
 
 
-def _hyphenated(first: str, second: str, words: set[str]) -> str:
-    """``first`` and ``second`` as one line: with no space after a hyphen, which is dropped only when
-    the word without it is written elsewhere and the word with it is not."""
+def _hyphenated(first: str, second: str, words: set[str]) -> tuple[str, str]:
+    """``first`` as it stands before ``second`` on one line, and what comes between them: nothing after a hyphen, which is
+    dropped only when the word without it is written elsewhere and the word with it is not."""
     found = _HYPHEN.search(first)
     if found is None:
-        return first + " " + second
+        return first, " "
     word = second.split()[0] if second.split() else ""
     word = _TOKEN_EDGE.sub("", word)
     head = _TOKEN_EDGE.sub("", first[:found.start(2)].split()[-1]) if first[:found.start(2)].split() else ""
     hyphen = found.group(2)
     if hyphen == "\u00ad":
-        return first[:found.start(2)] + second  # a soft hyphen only marks where a word may be split
+        return first[:found.start(2)], ""  # a soft hyphen only marks where a word may be split
     # The hyphen is the line's last character: a mark after it, or any other doubt, keeps it.
     if (hyphen in "-\u2010\u2011" and found.end() == found.end(2) and head and word
             and head + word in words and head + hyphen + word not in words and head + "-" + word not in words):
-        return first[:found.start(2)] + second
-    return first + second
+        return first[:found.start(2)], ""
+    return first, ""
 
 
 def _paragraph_text(lines: list[_Line], kinds: list[str], words: set[str]) -> str:
-    text = lines[0].text
-    for line, kind in zip(lines[1:], kinds):
-        text = text + "\n" + line.text if kind == "keep" else _hyphenated(text, line.text, words)
-    return text
+    out: list[str] = []
+    for line, after, kind in zip(lines, lines[1:], kinds):
+        out += (line.text, "\n") if kind == "keep" else _hyphenated(line.text, after.text, words)
+    return "".join(out) + lines[-1].text
 
 
-def paragraphs(blocks: list["Block"]) -> list[tuple["Block", bool]]:
-    """The blocks to show, with the lines of OCR text regrouped into paragraphs.
+def paragraphs(blocks: list["Block"], turns: dict | None = None) -> list[tuple["Block", bool]]:
+    """The blocks to show, with the lines of running text that OCR read joined into paragraphs.
 
-    Each entry is a block and whether it is a regrouped paragraph. Other blocks come back as they are,
-    and no block of ``blocks`` is changed."""
+    Each entry is a block and whether it is a new one made of joined lines. Other blocks come back as they are,
+    and no block of ``blocks`` is changed. ``turns``: for a page that was read after a turn, the degrees and the
+    page's size."""
     order = {id(block): i for i, block in enumerate(blocks)}
     out: list[tuple[Block, bool]] = []
     i = 0
@@ -309,44 +410,38 @@ def paragraphs(blocks: list["Block"]) -> list[tuple["Block", bool]]:
         j = i
         while j < len(blocks) and _eligible(blocks[j]):
             j += 1
-        out.extend(_segment(blocks[i:j], order))
+        out.extend(_segment(blocks[i:j], order, turns or {}))
         i = j
     return out
 
 
-def _segment(blocks: list["Block"], order: dict[int, int]) -> list[tuple["Block", bool]]:
+def _segment(blocks: list["Block"], order: dict[int, int], turns: dict) -> list[tuple["Block", bool]]:
     """One stretch of neighbouring OCR text blocks, which may run over several pages."""
     pages: dict[int | None, list] = {}
     for block in blocks:
         pages.setdefault(block.page, []).append(block)
     lines: list[_Line] = []
-    pitches: list[float] = []
-    heights: dict[int | None, float | None] = {}
     for page, group in pages.items():
-        found = _page_lines(group, order)
-        _runs(found)
-        pitch = [b.middle - a.middle for a, b in zip(found, found[1:]) if a.run == b.run]
-        height = [line.bottom - line.top for line in found]
-        pitches.extend(pitch)
-        heights[page] = sorted(height)[int(0.9 * len(height))] if len(height) >= MIN_LINES else None
-        if sum(1 for line in found if line.end - line.start < line.bottom - line.top) * 2 > len(found):
-            # Most lines stand on end: the page is turned, and the boxes say nothing about paragraphs.
+        found = _page_lines(group, order, turns.get(page))
+        if sum(1 for line in found if line.width < line.bottom - line.top) * 2 > len(found):
+            # Most lines stand on end: the boxes say nothing about paragraphs.
             return [(block, False) for block in blocks]
+        _runs(found)
         lines.extend(found)
-    if len(pitches) < 2:
-        return [(block, False) for block in blocks]
     lines.sort(key=lambda line: line.block)  # stable: the blocks' own order, each block's lines in order
     ids: dict[tuple[int | None, int], int] = {}
     for line in lines:
         line.run = ids.setdefault((line.page, line.run), len(ids))
     _measure(lines)
-    relations = _relations(lines, heights)
+    relations = _relations(lines)
+    if "join" not in relations:
+        return [(block, False) for block in blocks]
     words = _vocabulary(lines)
     by_index = {order[id(block)]: block for block in blocks}
     out: list[tuple[Block, bool]] = []
     start = 0
     for k in range(1, len(lines) + 1):
-        if k == len(lines) or relations[k - 1] == "break":
+        if k == len(lines) or relations[k - 1] == "break" or lines[k].page != lines[k - 1].page and relations[k - 1] != "join":
             first = by_index[lines[start].block]
             block = copy.copy(first)
             block.text = _paragraph_text(lines[start:k], relations[start:k - 1], words)
@@ -361,6 +456,8 @@ def _segment(blocks: list["Block"], order: dict[int, int]) -> list[tuple["Block"
 def view_blocks(doc, blocks: list["Block"]) -> list[tuple["Block", bool]]:
     """What the text, Markdown and Word views walk: ``paragraphs(blocks)``, or the blocks as they are when the
     document was read with ``join_paragraphs=False`` (or was not made by ``extract``)."""
-    if doc._join_paragraphs:
-        return paragraphs(list(blocks))
-    return [(block, False) for block in blocks]
+    if not doc._join_paragraphs:
+        return [(block, False) for block in blocks]
+    turns = {page.index: (page.signals["ocr_page_turn_degrees"], (page.width, page.height)) for page in doc.pages
+             if page.signals.get("ocr_page_turn_degrees") and page.width and page.height}
+    return paragraphs(list(blocks), turns)

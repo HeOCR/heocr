@@ -10,21 +10,22 @@ import unittest
 
 import heocr
 from heocr.cli import _parser
-from heocr.contract import Block, Cell, Document, Line
+from heocr.contract import Block, Cell, Document, Line, Page
 from heocr.docx.writer import parts
+from heocr.ocr.orientation import box_before_turn
 from heocr.paragraphs import paragraphs
 
 CHAR = 6.0  # the width of a letter, in points
 HEIGHT = 10.0
 PITCH = 14.0  # from one line to the next
-RIGHT = 500.0  # a column's starting edge
-WIDTH = 240.0  # a column's width
+RIGHT = 700.0  # a column's starting edge
+WIDTH = 300.0  # a column's width
 SECOND = RIGHT - WIDTH - 40.0  # the starting edge of a column to the left of the first
 
-GARDEN = ["הגנן הזקן עלה אל הגג עם סולם קצר", "ושקית ירוקה מלאה במסמרים קטנים ובדק", "את הרעפים אחד אחד עד שמצא את הסדק", "שדרכו נכנסו הגשמים אל המרתף."]
-EVENING = ["בערב ירד אל החצר וישב על הספסל ליד", "העץ והסתכל על הענן שעבר לאט מעל", "הגבעה הרחוקה ושוב לא אמר דבר עד", "שהחשיך לגמרי."]
-BAKERY = ["האופה פתח את התנור מוקדם בבוקר והניח", "על השולחן שלוש כיכרות חמות ושקית", "קטנה של עוגיות שקדים לילדים שעוברים", "בדרך לבית הספר."]
-RIVER = ["הנהר ירד מן ההר בין סלעים לבנים", "ואחר כך התרחב בעמק ונעלם בין שדות", "החיטה הרחבים לפני שהגיע אל הים."]
+GARDEN = ["הגנן הזקן עלה אל הגג עם סולם קצר, ושקית ירוקה", "מלאה במסמרים קטנים, ובדק את הרעפים אחד אחד עד הערב", "בלי לדבר עם איש. לבסוף מצא את הסדק הדק שדרכו נכנסו", "הגשמים אל המרתף."]
+EVENING = ["בערב ירד אל החצר. הוא ישב ליד העץ הזקן והסתכל על", "הענן שעבר לאט מעל הגבעה הרחוקה, ושוב לא אמר דבר עד", "שהחשיך לגמרי ואיש לא ראה עוד את הדרך המתפתלת אל", "הכפר הקטן."]
+BAKERY = ["האופה פתח את התנור מוקדם בבוקר והניח על השולחן הרחב", "שלוש כיכרות חמות ושקית קטנה של עוגיות שקדים לילדים", "שעוברים שם בכל יום בדרך אל בית הספר, ולכל אחד מהם", "נתן עוגייה."]
+RIVER = ["הנהר ירד מן ההר בין סלעים לבנים ואחר כך התרחב בעמק", "ונעלם בין שדות החיטה, הכרמים והמטעים של בני הכפרים", "לפני שהגיע אל הים."]
 
 
 def text_of(lines: list[str]) -> str:
@@ -100,14 +101,14 @@ class ParagraphsTest(unittest.TestCase):
         self.assertEqual(make(each(a + b + c)).text, f"{text_of(GARDEN)}\n\n{text_of(EVENING)}\n\n{text_of(BAKERY)}\n")
 
     def test_an_indent_ends_a_paragraph_that_stops_on_a_full_line(self) -> None:
-        a = paragraph(GARDEN, 100, ending=False)
+        a = paragraph(GARDEN[:3], 100, ending=False)
         b = paragraph(EVENING, below(a), indent=3 * CHAR)
-        self.assertEqual(make(each(a + b)).text, f"{text_of(GARDEN)}\n\n{text_of(EVENING)}\n")
+        self.assertEqual(make(each(a + b)).text, f"{text_of(GARDEN[:3])}\n\n{text_of(EVENING)}\n")
 
     def test_a_larger_gap_ends_a_paragraph_that_stops_on_a_full_line(self) -> None:
-        a = paragraph(GARDEN, 100, ending=False)
+        a = paragraph(GARDEN[:3], 100, ending=False)
         b = paragraph(EVENING, below(a, 1.5 * PITCH))
-        self.assertEqual(make(each(a + b)).text, f"{text_of(GARDEN)}\n\n{text_of(EVENING)}\n")
+        self.assertEqual(make(each(a + b)).text, f"{text_of(GARDEN[:3])}\n\n{text_of(EVENING)}\n")
 
     def test_a_block_set_in_from_the_edge_is_one_paragraph(self) -> None:
         a = paragraph(GARDEN, 100)
@@ -117,23 +118,23 @@ class ParagraphsTest(unittest.TestCase):
                          f"{text_of(GARDEN)}\n\n{text_of(EVENING)}\n\n{text_of(BAKERY)}\n")
 
     def test_a_heading_is_taller_than_the_lines_around_it(self) -> None:
-        a = paragraph(GARDEN + EVENING, 100, ending=False)
+        a = paragraph(GARDEN[:3] + EVENING[:3], 100, ending=False)
         top = below(a)
         title = [("הגג והגשם", [RIGHT - 54, top, RIGHT, top + 1.8 * HEIGHT])]
         b = paragraph(BAKERY, top + 1.8 * HEIGHT + 6)
         text = make(each(a + title + b)).text
-        self.assertEqual(text, f"{text_of(GARDEN + EVENING)}\n\nהגג והגשם\n\n{text_of(BAKERY)}\n")
+        self.assertEqual(text, f"{text_of(GARDEN[:3] + EVENING[:3])}\n\nהגג והגשם\n\n{text_of(BAKERY)}\n")
 
     def test_a_centred_heading_of_the_same_size_stands_alone(self):
         title = [("הגג והגשם", [RIGHT - 120 - 54, 100, RIGHT - 120, 110])]
-        a = paragraph(GARDEN + EVENING, below(title), ending=False)
+        a = paragraph(GARDEN[:3] + EVENING[:3], below(title), ending=False)
         b = paragraph(BAKERY, below(a), indent=3 * CHAR)
         text = make(each(title + a + b)).text
-        self.assertEqual(text, f"הגג והגשם\n\n{text_of(GARDEN + EVENING)}\n\n{text_of(BAKERY)}\n")
+        self.assertEqual(text, f"הגג והגשם\n\n{text_of(GARDEN[:3] + EVENING[:3])}\n\n{text_of(BAKERY)}\n")
 
     def test_an_indented_first_line_that_runs_to_the_edge_is_not_a_heading(self):
-        a = paragraph(GARDEN + EVENING, 100, ending=False, indent=4 * CHAR)
-        self.assertEqual(make(each(a)).text, f"{text_of(GARDEN + EVENING)}\n")
+        a = paragraph(GARDEN[:3] + EVENING[:3], 100, ending=False, indent=4 * CHAR)
+        self.assertEqual(make(each(a)).text, f"{text_of(GARDEN[:3] + EVENING[:3])}\n")
 
     def test_rows_of_cells_keep_their_lines(self):
         rows = paragraph(["שם ראשון עיר ראשונה סכום", "שם שני עיר שנייה סכום", "שם שלישי עיר שלישית סכום"], 100, ending=False)
@@ -142,7 +143,7 @@ class ParagraphsTest(unittest.TestCase):
         a = paragraph(GARDEN, below(rows, 2 * PITCH))
         text = make([flagged, block(a)]).text
         self.assertEqual(text, "\n".join(t for t, _ in rows) + f"\n\n{text_of(GARDEN)}\n")
-        self.assertEqual(make([block(rows)]).text, text_of([t for t, _ in rows]) + "\n")
+        self.assertEqual(make([block(rows)]).text, "\n".join(t for t, _ in rows) + "\n")  # and without the flag
 
     def test_two_columns_in_reading_order(self) -> None:
         right = paragraph(GARDEN, 100) + paragraph(EVENING, 100 + 4 * PITCH, indent=3 * CHAR)
@@ -153,15 +154,14 @@ class ParagraphsTest(unittest.TestCase):
 
     def test_a_sentence_goes_on_in_the_next_column(self) -> None:
         # The first column ends in the middle of a sentence: its last line runs to the edge and ends no sentence.
-        first = paragraph(GARDEN[:3], 100, ending=False)
-        second = paragraph(GARDEN[3:], 100, right=SECOND) + paragraph(BAKERY, 100 + 2 * PITCH, right=SECOND, indent=3 * CHAR)
+        first = paragraph(GARDEN[:2], 100, ending=False)
+        second = paragraph(GARDEN[2:], 100, right=SECOND) + paragraph(BAKERY, 100 + 3 * PITCH, right=SECOND, indent=3 * CHAR)
         text = make([block(first), block(second)]).text
         self.assertEqual(text, f"{text_of(GARDEN)}\n\n{text_of(BAKERY)}\n")
 
     def test_a_finished_sentence_ends_the_paragraph_at_the_end_of_a_column(self) -> None:
-        last = ["ושקית ירוקה מלאה במסמרים קטנים ובדק", "את הרעפים אחד אחד עד שמצא את הסדק."]
-        column = paragraph([GARDEN[0]] + last, 100, ending=False)
-        other = paragraph(BAKERY, 100, right=SECOND, ending=False)
+        column = paragraph(GARDEN[:2] + ["את הרעפים אחד אחד עד שמצא לבסוף את הסדק הדק בגג."], 100, ending=False)
+        other = paragraph(BAKERY[:3], 100, right=SECOND, ending=False)
         self.assertEqual(make([block(column), block(other)]).text.count("\n\n"), 1)
 
     def test_poetry_keeps_its_lines(self) -> None:
@@ -179,10 +179,26 @@ class ParagraphsTest(unittest.TestCase):
         self.assertEqual(text, f"{text_of(GARDEN)}\n\n" + "\n".join(items) + "\n")
 
     def test_the_lines_of_a_wrapped_list_item_are_joined(self) -> None:
-        item = paragraph(["• ללכת אל השוק הגדול בעיר ולקנות", "שם לחם טרי וחלב וגם דבש מהכפר."], 100, ending=True)
-        more = short_lines(["• לחזור הביתה"], below(item))
-        text = make(each(item + more)).text
-        self.assertEqual(text, "• ללכת אל השוק הגדול בעיר ולקנות שם לחם טרי וחלב וגם דבש מהכפר.\n• לחזור הביתה\n")
+        one = paragraph(["• " + GARDEN[0], GARDEN[1], "בלי לדבר."], 100)
+        two = paragraph(["• " + EVENING[0], EVENING[1], "שהחשיך."], below(one))
+        more = short_lines(["• לחזור הביתה"], below(two))
+        text = make(each(one + two + more)).text
+        self.assertEqual(text, f"• {GARDEN[0]} {GARDEN[1]} בלי לדבר.\n• {EVENING[0]} {EVENING[1]} שהחשיך.\n• לחזור הביתה\n")
+
+    def test_entries_as_long_as_a_column_keep_their_lines(self) -> None:
+        # A list, an agenda or verse whose lines all reach one edge lies like a paragraph, but doesn't read like one.
+        entries = ["סיור בשוק הישן עם המדריכה של העירייה בבוקר", "ארוחה משותפת במסעדה הקטנה שליד תחנת הרכבת", "ביקור במוזיאון לתולדות העיר ובגן הפסלים שלו",
+                   "הליכה לאורך הנחל עד הגשר הישן ובחזרה לאוטובוס", "שיחה עם תושבי השכונה הוותיקים על ימי הבנייה"]
+        hours = [f"{8 + i}:30 {text}, כולל הפסקה קצרה." for i, text in enumerate(entries)]
+        for lines in (entries, hours, [line + "." for line in entries]):
+            page = paragraph(lines, 100, ending=False)
+            self.assertEqual(make(each(page)).text, "\n".join(lines) + "\n")
+
+    def test_boxes_that_say_nothing_do_no_harm(self) -> None:
+        flat = [(text, [400, 100 + i * PITCH, 400 - 300 * (i % 2), 100 + i * PITCH + HEIGHT * (i % 3)]) for i, text in enumerate(GARDEN + EVENING)]
+        point = [(text, [0, 0, 0, 0]) for text in GARDEN]
+        for lines in (flat, point, flat[::-1], point + flat):
+            self.assertEqual(words_of(make(each(lines)).text), [word for text, _ in lines for word in text.split()])
 
     def test_a_form_keeps_its_lines(self) -> None:
         form = ["שם הלקוח: ______", "כתובת: ______", "מספר הטלפון: ______", "תאריך: ______"]
@@ -204,8 +220,8 @@ class ParagraphsTest(unittest.TestCase):
         self.assertEqual(text, f"{text_of(GARDEN)}\n\nשם | כמות\nתפוח | 3\n\n{text_of(EVENING)}\n")
 
     def test_a_sentence_cut_by_a_page_break_is_whole(self) -> None:
-        one = paragraph(GARDEN[:3], 100, ending=False)
-        two = paragraph(GARDEN[3:], 100)
+        one = paragraph(GARDEN[:2], 100, ending=False)
+        two = paragraph(GARDEN[2:], 100)
         three = paragraph(BAKERY, below(two), indent=3 * CHAR)
         doc = make([block(one, 0), block(two + three, 1)], pages=2)
         # The sentence stays with its first page; the page break comes before the next paragraph.
@@ -232,9 +248,84 @@ class ParagraphsTest(unittest.TestCase):
         self.assertEqual(words_of(make(blocks).text), words_of(make(blocks, join=False).text))
 
 
+# A made-up page as it was read: a title, a heading, two paragraphs of two lines, a small ruled table, a heading. Scanned
+# (the table column by column) and photographed on a dark table, a little turned. Boxes in points, by block.
+GARDEN_SCAN = [
+    [("גינה קהילתית ברחוב הדקלים", [55, 48, 347, 71])],
+    [("סיכום הפגישה", [56, 97, 162, 109])],
+    [("ביום שלישי נפגשו שנים עשר תושבים כדי לתכנן את עונת השתילה. הוחלט לפתוח שלוש ערוגות", [86, 115, 565, 132])],
+    [("חדשות ליד הספרייה, ולהתקין ברז מים נוסף בפינה הצפונית.", [254, 128, 565, 143])],
+    [("התקציב לשנה הקרובה הוא 4,250 שקלים. רוב הסכום ילך לזרעים, לאדמה ולכלי עבודה, והשאר", [78, 155, 565, 172])],
+    [("יישמר לתיקונים.", [478, 167, 566, 180]),
+     ("פריט", [136, 205, 160, 213]),
+     ("זרעי עגבניות", [136, 239, 199, 248]),
+     ("שקי אדמה", [136, 274, 190, 284])],
+    [("מגרפות", [137, 309, 174, 316])],
+    [("כמות", [100, 206, 126, 213])],
+    [("12", [100, 239, 112, 247])],
+    [("20", [101, 273, 113, 282])],
+    [("מחיר", [61, 206, 87, 214])],
+    [("180", [61, 239, 79, 248])],
+    [("1,400", [62, 274, 91, 284])],
+    [("320", [62, 309, 80, 317])],
+    [("הצעדים הבאים", [58, 355, 171, 367])],
+    [("בשבוע הבא נסמן את הערוגות בחבלים, ונבקש מהעירייה אישור לשעות ההשקיה.", [157, 373, 568, 390])],
+    [("An English summary will go to the volunteers by Friday", [59, 402, 356, 418])],
+]
+GARDEN_PHOTO = [
+    [("גינה קהילתית ברחוב הדקלים", [79, 78, 275, 102])],
+    [("סיכום הפגישה", [80, 115, 153, 130]),
+     ("ביום שלישי נפגשו שנים עשר תושבים כדי לתכנן את עונת השתילה. הוחלט לפתוח שלוש ערוגות", [102, 116, 422, 143]),
+     ("חדשות ליד הספרייה, ולהתקין ברז מים נוסף בפינה הצפונית.", [213, 124, 422, 146])],
+    [("התקציב לשנה הקרובה הוא 4,250 שקלים. רוב הסכום ילך לזרעים, לאדמה ולכלי עבודה, והשאר", [98, 143, 423, 169]),
+     ("יישמר לתיקונים.", [363, 150, 424, 164])],
+    [("פריט כמות מחיר", [86, 186, 156, 199])],
+    [("זרעי עגבניות 12 180", [87, 207, 183, 223])],
+    [("שקי אדמה 20 1,400", [88, 231, 178, 246])],
+    [("מגרפות 4 320", [89, 255, 168, 268])],
+    [("הצעדים הבאים", [90, 287, 167, 301]),
+     ("בשבוע הבא נסמן את הערוגות בחבלים, ונבקש מהעירייה אישור לשעות ההשקיה.", [155, 288, 431, 313]),
+     ("An English summary will go to the volunteers by Friday", [92, 313, 291, 335])],
+]
+GARDEN_PARAGRAPHS = [
+    "ביום שלישי נפגשו שנים עשר תושבים כדי לתכנן את עונת השתילה. הוחלט לפתוח שלוש ערוגות חדשות ליד הספרייה, ולהתקין ברז מים נוסף בפינה הצפונית.",
+    "התקציב לשנה הקרובה הוא 4,250 שקלים. רוב הסכום ילך לזרעים, לאדמה ולכלי עבודה, והשאר יישמר לתיקונים."]
+
+
+class GardenPageTest(unittest.TestCase):
+    """A page on which headings and the cells of a table must not be joined to anything."""
+
+    def _check(self, page, size, degrees: int) -> None:
+        width, height = size
+        if degrees:  # the record keeps the boxes of the page as it lay before it was turned for reading
+            before = (height, width) if degrees % 180 else size
+            page = [[(text, box_before_turn(box, degrees, before)) for text, box in lines] for lines in page]
+            width, height = before
+        doc = make([block(lines) for lines in page])
+        signals = {"ocr_page_turn_degrees": degrees} if degrees else {}
+        doc.pages.append(Page(0, width, height, "image", "ocr", signals))
+        lines = [text for group in page for text, _ in group]
+        expected = [line for line in lines if not any(line in paragraph for paragraph in GARDEN_PARAGRAPHS)]
+        self.assertEqual([line for line in doc.text.split("\n") if line and line not in GARDEN_PARAGRAPHS], expected)
+        for paragraph_text in GARDEN_PARAGRAPHS:
+            self.assertIn(f"\n\n{paragraph_text}\n\n", doc.text)
+
+    def test_the_scan_at_every_quarter_turn(self) -> None:
+        for degrees in (0, 90, 180, 270):
+            with self.subTest(degrees=degrees):
+                self._check(GARDEN_SCAN, (595.44, 469.44), degrees)
+
+    def test_the_photo_at_every_quarter_turn(self) -> None:
+        for degrees in (0, 90, 180, 270):
+            with self.subTest(degrees=degrees):
+                self._check(GARDEN_PHOTO, (492.96, 408.96), degrees)
+
+
 class HyphenTest(unittest.TestCase):
     def _two_lines(self, first: str, second: str, extra: list[str] = ()) -> str:
-        lines = paragraph([first, second, "והנה סוף השורה."], 100)
+        first = "בסוף היום, כשכולם כבר הלכו, " + first
+        second = second + " ליד החלון הגדול של האולם"
+        lines = paragraph([GARDEN[0], first, second, GARDEN[2], "והנה סוף השורה."], 100)
         rest = [(t, [RIGHT - len(t) * CHAR, 300 + i * PITCH, RIGHT, 310 + i * PITCH]) for i, t in enumerate(extra)]
         return make(each(lines) + [block(rest)] * bool(rest)).text
 
