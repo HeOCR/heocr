@@ -9,15 +9,15 @@
 
 Every decision is recorded in the output. Text that could not be read is reported in `unread`, never dropped silently.
 
-The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face and Zenodo. Install the package from source using the command below.
+The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face and Zenodo.
 
 ## Quickstart
 
 ```sh
-pip install git+https://github.com/HeOCR/heocr
+pip install heocr
 ```
 
-The CLI defaults to [Modern MEASURED](#automatic-ocr-routing) for Hebrew OCR. Install the pinned weights with `heocr --download-model heocr_modern_measured`. An empty model cache triggers a warning and a fallback to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
+With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)) and the text detector that reads photographs, so nothing more is downloaded. For the other models, run `heocr --download-model auto` once. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include the two files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
 
 ```python
 import heocr
@@ -48,7 +48,7 @@ The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with
 
 ## Photos of pages
 
-For photos, run `heocr --download-model auto` once. heocr then reads a photographed page piece by piece, with a small text detector that finds the lines and table cells, and turns sideways pages upright. See [the guide](docs/guide.md#photographed-pages).
+heocr reads a photographed page piece by piece, with a small text detector that finds the lines and table cells, and turns sideways pages upright. The detector's file is in the wheel; an install from GitHub lacks it, reads photos the ordinary way and says `photo_detector_unavailable` (`heocr --download-model ppocrv5_mobile_det` adds it). See [the guide](docs/guide.md#photographed-pages).
 
 ## Automatic OCR routing
 

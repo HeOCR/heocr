@@ -76,14 +76,15 @@ class Piece:
 
 def detector_for(doc) -> Detector | None:
     """The document's detector, loaded once; None, with a document flag, when it cannot run here."""
-    from heocr.models import PHOTO_DETECTOR, cache_dir
+    from heocr.models import PHOTO_DETECTOR, ModelError, locate
 
     key = ("photo_detector",)
     if key not in doc._ocr_engines:
-        path = cache_dir() / f"{PHOTO_DETECTOR.name}{PHOTO_DETECTOR.suffix}"
         try:
-            if not path.is_file():
-                raise Unavailable(f"run: heocr --download-model {PHOTO_DETECTOR.name}")
+            try:
+                path = locate(PHOTO_DETECTOR)  # the cache or $HEOCR_MODELS, then the copy in the package: the pinned one
+            except ModelError as exc:
+                raise Unavailable(str(exc)) from None
             doc._ocr_engines[key] = Detector(path, PHOTO_DETECTOR.sha256)
             doc.components[f"photo_detector:{PHOTO_DETECTOR.name}"] = f"sha256:{PHOTO_DETECTOR.sha256}"
         except Unavailable:

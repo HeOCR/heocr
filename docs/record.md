@@ -143,7 +143,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `ocr_found_no_text` (a page that OCR read and got no text from; `unread` has an entry with the same name);
   - `ocr_empty_page_retried` (experimental `ocr_retry_empty`: the first reading had no word, and the text comes from a second one with Tesseract's local threshold);
   - `ocr_leader_dots_removed` (experimental `ocr_drop_leaders`: dotted leaders were painted over in the image OCR read; `signals.ocr_leader_rows` counts the rows);
-  - `ocr_photo_pieces` (page and block flag; page signal `ocr_pieces` counts the pieces): a photo read piece by piece, each piece found by a text detector and cut out straight; document flag `photo_detector_unavailable`: a page looked like a photo, but the detector's file is not installed (`heocr --download-model auto`), so it was read the ordinary way;
+  - `ocr_photo_pieces` (page and block flag; page signal `ocr_pieces` counts the pieces): a photo read piece by piece, each piece found by a text detector and cut out straight; document flag `photo_detector_unavailable`: a page looked like a photo, but the detector's file is not installed (the release wheel includes it; otherwise `heocr --download-model ppocrv5_mobile_det`), so it was read the ordinary way;
   - `ocr_rows` (block flag, with `ocr_photo_pieces`): two or more rows of a photo in a row whose pieces stand a clear gap apart, wider than a word space, as the cells of a table the detector did not take for one. Each row is still one line, joined with spaces and in the same order; only the block they fall in is new, and the text views keep its lines one to a line (`heocr.paragraphs`);
   - `ocr_page_turned` (`ocr_try_turns`, on by default: the page read badly as it stood and was read turned by `signals.ocr_page_turn_degrees`, counter-clockwise, 90, 180 or 270; boxes are given back in the page's own coordinates, and `width` and `height` are the page's as received);
   - cell flag `ocr_word_order`, and page signal `ocr_word_order_lines` (how many lines of the page's reading): Tesseract had read a Hebrew line with English in it left to right, and its words were put back in reading order from their boxes (`heocr.ocr.wordorder`);
@@ -171,7 +171,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `brackets_mirrored`, `brackets_kept_valid_as_read`, `rtl_brackets_unverified`;
   - `bullet_symbol_mapped`, `font_cp1255_shifted`, `unmapped_characters`.
 - **Limits:** `page_limit_reached`, `time_limit_reached` (the rest is in `unread`).
-- **OCR model:** `bundled_model_unavailable` (the requested bundled model is absent, as in the GitHub install, so OCR falls back to stock Tesseract when available); `routed_model_unavailable` (the same for an auto-selected model, named by `ocr.model_route.unavailable`).
+- **OCR model:** `bundled_model_unavailable` (a model asked for by name that the release wheel bundles is absent, as in the GitHub install, so OCR falls back to stock Tesseract when available); `routed_model_unavailable` (the same for the default model and for an auto-selected one, named by `ocr.model_route.unavailable`).
 - **Office and web:**
   - `hidden_text_dropped`, `white_text_dropped`, `hidden_rows_read`, `hidden_columns_read`, `hidden_sheets_read`, `hidden_slides_read`;
   - `converted_by_libreoffice`;

@@ -409,10 +409,49 @@ class WayUpTest(unittest.TestCase):
 class DetectorFileTest(unittest.TestCase):
     def test_without_the_file_the_document_says_so_once(self):
         doc = mock.Mock(_ocr_engines={}, components={}, flags=[])
-        with tempfile.TemporaryDirectory() as folder, mock.patch.dict("os.environ", {"HEOCR_MODELS": folder}):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict("os.environ", {"HEOCR_MODELS": folder}), \
+                mock.patch.object(models, "bundled_dir", return_value=Path(folder) / "none"):
             self.assertIsNone(pieces.detector_for(doc))
             self.assertIsNone(pieces.detector_for(doc))
         self.assertEqual(doc.flags, ["photo_detector_unavailable"])
+
+    def detector_in(self, cache, packaged, cache_bytes, packaged_bytes):
+        """detector_for with made-up files; the detector is a stand-in that records which file it was given."""
+        import hashlib
+        from dataclasses import replace
+
+        data = b"made up detector"
+        model = replace(models.PHOTO_DETECTOR, sha256=hashlib.sha256(data).hexdigest(), size=len(data))
+        for folder, body in ((cache, cache_bytes), (packaged, packaged_bytes)):
+            Path(folder).mkdir(exist_ok=True)
+            if body is not None:
+                (Path(folder) / "ppocrv5_mobile_det.onnx").write_bytes(body)
+        doc = mock.Mock(_ocr_engines={}, components={}, flags=[])
+        with mock.patch.dict("os.environ", {"HEOCR_MODELS": str(cache)}), \
+                mock.patch.object(models, "bundled_dir", return_value=Path(packaged)), \
+                mock.patch.object(models, "PHOTO_DETECTOR", model), \
+                mock.patch.object(pieces, "Detector", side_effect=lambda path, sha: (path, sha)):
+            found = pieces.detector_for(doc)
+        return doc, found, data
+
+    def test_the_packaged_detector_is_used_without_a_download(self):
+        with tempfile.TemporaryDirectory() as folder:
+            doc, found, data = self.detector_in(Path(folder) / "cache", Path(folder) / "packaged", None, b"made up detector")
+            self.assertEqual(found[0], Path(folder) / "packaged" / "ppocrv5_mobile_det.onnx")
+            self.assertEqual(doc.flags, [])
+
+    def test_the_cache_comes_first_and_a_wrong_file_in_it_does_not_hide_the_packaged_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            _, found, _ = self.detector_in(Path(folder) / "cache", Path(folder) / "packaged", b"made up detector", b"made up detector")
+            self.assertEqual(found[0].parent.name, "cache")
+        with tempfile.TemporaryDirectory() as folder:
+            doc, found, _ = self.detector_in(Path(folder) / "cache", Path(folder) / "packaged", b"a partial download", b"made up detector")
+            self.assertEqual(found[0].parent.name, "packaged")
+            self.assertEqual(doc.flags, [])
+        with tempfile.TemporaryDirectory() as folder:
+            doc, found, _ = self.detector_in(Path(folder) / "cache", Path(folder) / "packaged", b"a partial download", b"another")
+            self.assertIsNone(found)
+            self.assertEqual(doc.flags, ["photo_detector_unavailable"])
 
     def test_another_file_is_refused(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -1,0 +1,51 @@
+heocr_modern_measured.traineddata (HeOCR modern MEASURED v1.0), bundled in the heocr wheel.
+sha256 17b957f3998d334efda3208bdd49e334e7c4d4da760291e73fec7b013d5ca680, 5,678,607 bytes.
+The notice below is the model release's own NOTICE file, unchanged, from
+https://huggingface.co/HeOCR/heocr-modern-measured at revision 4641f621ca4a212c5acf1d007f72b716bc2ca10f.
+The model is licensed under the Apache License, Version 2.0 (LICENSE.heocr_modern_measured).
+
+----
+
+heb_rivok and heb_rivok_lite, Hebrew models for Tesseract OCR
+Copyright 2026 Rivok Labs
+
+heb_rivok is a fine-tuned derivative of the tessdata_best "script/Hebrew" model, and
+heb_rivok_lite of the tessdata_best "heb" model (https://github.com/tesseract-ocr/tessdata_best),
+Copyright Google, licensed under the Apache License, Version 2.0.
+
+Their training text includes the Hebrew and English training text and word lists of
+tesseract-ocr/langdata_lstm (https://github.com/tesseract-ocr/langdata_lstm), licensed under
+the Apache License, Version 2.0.
+
+Training images were rendered with fonts under the SIL Open Font License 1.1 (Google Fonts
+Hebrew families, SIL Ezra, Liberation), the GNU FreeFont licence, the DejaVu fonts licence and
+GPL-2.0 with font exception (Culmus). No font is distributed with these models.
+
+Version 2.0 was also trained on:
+- printed lines from public-domain books scanned on Wikimedia Commons, labelled with their
+  validated Hebrew Wikisource transcriptions (CC BY-SA 4.0, Hebrew Wikisource contributors);
+- Miqra according to the Masorah (Hebrew Wikisource, CC BY-SA 4.0,
+  https://en.wikisource.org/wiki/User:Dovi/Miqra_according_to_the_Masorah);
+- the Mishnah (Torat Emet, public domain) and Project Ben-Yehuda texts (public domain);
+- modern Hebrew text from Hebrew Wikipedia (CC BY-SA 4.0, Hebrew Wikipedia contributors), vowelled
+  with dicta-il/dictabert-large-char-menaked (CC BY 4.0, Dicta).
+
+The exact documents and source files are listed in training/v2/. The training lines themselves
+are published as the dataset Rivok/tesseract-heb-rivok-v2-lines on Hugging Face (CC BY-SA 4.0,
+with the credits above).
+
+The example pages in examples/ use public-domain scans from Wikimedia Commons (National Library
+of Israel) with reference text from Hebrew Wikisource (CC BY-SA 4.0). Examples are generated
+locally by the scripts and not distributed in this repository.
+
+HeOCR modern MEASURED, a modified fine-tune of Rivok Full by HeOCR.
+Rivok Labs model and source: https://github.com/RivoksLab/tesseract-heb-rivok
+Rivok model and weights: https://huggingface.co/Rivok/tesseract-heb-rivok
+HeOCR distributes these weights under Apache-2.0.
+
+Training includes corrected Rivok v2 lines as replay (labels under CC BY-SA 4.0;
+credit to Rivok Labs and Hebrew Wikisource contributors) and HeOCR's own phone
+captures of its TRAIN print pack, released under CC0 1.0.
+https://huggingface.co/datasets/Rivok/tesseract-heb-rivok-v2-lines
+https://huggingface.co/datasets/HeOCR/trn-phpack1-phone-captures
+https://creativecommons.org/licenses/by-sa/4.0/

@@ -1,6 +1,6 @@
 # Third-party licences of the heocr installation
 
-heocr is Apache-2.0. **Its wheel is pure Python and bundles no third-party code or binary.** It depends on five packages, which bring their own compiled libraries. Decision 0020 keeps the default install free of copyleft. This file records how that was checked, so the claim is checked rather than assumed.
+heocr is Apache-2.0. **Its wheel's Python code is pure Python and bundles no third-party code. It holds HeOCR's own small model (below) and, in the release wheel, two third-party-licensed model files, listed in "Model files inside the wheel".** It depends on five packages, which bring their own compiled libraries. Decision 0020 keeps the default install free of copyleft. This file records how that was checked, so the claim is checked rather than assumed.
 
 - **Audited:** 2026-11-17, with heocr 0.0.1.
 - **Versions:** the versions pip resolved then, Pillow 13.0.0 and pypdfium2 5.15.2. heocr accepts `Pillow>=10` and `pypdfium2>=5.14`.
@@ -93,6 +93,15 @@ heocr runs these when they are installed. It never bundles them. See NOTICE.
 |---|---|---|
 | Tesseract OCR | Apache-2.0 | OCR (optional) |
 | LibreOffice | MPL-2.0 | DOC, RTF, ODT, ODS, XLS, ODP and PPT conversion (optional) |
+
+## Model files inside the wheel
+
+The release wheel holds two more model files besides HeOCR's own `orient-v1.onnx` above, which every install has. They are fetched at pinned revisions and checked by size and sha256 when the wheel is built; the repository does not hold them, so an install from GitHub has neither. Each has its licence and notice next to it in `heocr/models_data/`. These facts are from the models' own Hugging Face pages; where a page gives no copyright line, none is written here.
+
+| File | By | Licence | Source |
+|---|---|---|---|
+| `heocr_modern_measured.traineddata` (default recognizer) | HeOCR, a fine-tune of Rivok Labs' `heb_rivok`, itself derived from the Tesseract `tessdata_best` Hebrew model | Apache-2.0; its notice credits the training data licences | [HeOCR/heocr-modern-measured](https://huggingface.co/HeOCR/heocr-modern-measured) at revision `4641f621ca4a212c5acf1d007f72b716bc2ca10f`; [LICENSE](src/heocr/models_data/LICENSE.heocr_modern_measured), [NOTICE](src/heocr/models_data/NOTICE.heocr_modern_measured) |
+| `ppocrv5_mobile_det.onnx` (photo text detector) | PP-OCRv5_mobile_det, by the PaddleOCR team (PaddlePaddle), in PaddlePaddle's own ONNX release, unchanged | Apache-2.0 | [PaddlePaddle/PP-OCRv5_mobile_det_onnx](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx) at revision `e6f4fa85f00e168c862bc462aebca69eef9b3d3d`; [LICENSE](src/heocr/models_data/LICENSE.ppocrv5_mobile_det), [NOTICE](src/heocr/models_data/NOTICE.ppocrv5_mobile_det) |
 
 ## Optional OCR models
 

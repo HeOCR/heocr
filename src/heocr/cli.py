@@ -89,7 +89,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--download-model",
         metavar="NAME",
-        help="install a SHA-256-verified model in the local cache. Use auto to install all four measured models and the photo detector once.",
+        help="install a SHA-256-verified model in the local cache (the default recognizer and the photo detector are already in the release wheel). "
+        "Use auto to install all four measured models and the photo detector.",
     )
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
                         help="opt into experimental OCR routing for a declared capture")
@@ -351,7 +352,9 @@ def _main(argv: list[str] | None = None) -> int:
     for line in _model_warnings(doc):
         print(line, file=sys.stderr)
     if "photo_detector_unavailable" in doc.flags:
-        print("heocr: this page looks like a photo. For photos, run heocr --download-model auto once.", file=sys.stderr)
+        print("heocr: this page looks like a photo, but the photo reader's file (ppocrv5_mobile_det.onnx) is not installed, "
+              "so it was read the ordinary way. Release wheels of heocr include it; otherwise run "
+              "heocr --download-model ppocrv5_mobile_det once.", file=sys.stderr)
     if "ocr_old_print_model_unavailable" in doc.flags:
         print("heocr: warning: the local P-hist v2 model is missing or failed its pin. Using router v2.", file=sys.stderr)
     if "ocr_hybrid_local_fallback" in doc.flags:

@@ -4,28 +4,28 @@ How to install heocr, read documents with it from Python or the command line, an
 
 ## Install
 
-heocr needs Python 3.11 or later and Git. Install the development version from GitHub:
+heocr needs Python 3.11 or later and, for OCR, [Tesseract](#tesseract) with its Hebrew language data:
 
 ```sh
-pip install git+https://github.com/HeOCR/heocr
+pip install heocr
 ```
 
-The CLI defaults to Modern MEASURED for Hebrew OCR. Install its pinned weights
-with `heocr --download-model heocr_modern_measured`. When the weights are
-unavailable, the CLI warns, uses installed stock Tesseract when available, and
-records `routed_model_unavailable`.
+The wheel includes two model files, so a first read needs no further download: the default Hebrew recognizer (Modern MEASURED, `heocr_modern_measured`) and the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`). Both are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. For the other models, run `heocr --download-model auto` once (`--download-model NAME` fetches one, also a packaged one).
 
-The Python API has the same defaults as the command line. `heocr.extract()` reads with Modern MEASURED (`ocr_model="modern-documents"`, the file `heocr_modern_measured`) from `HEOCR_MODELS` or the user model cache. If that file is unavailable, it falls back to installed stock `heb` and records `routed_model_unavailable`. Use `--ocr-model heb` or `ocr_model="heb"` for explicit stock OCR. Before 0.4.0 the Python default was `heocr_modern_v1`; pass `ocr_model="heocr_modern_v1"` for it, after `heocr --download-model heocr_modern_v1`.
+An install from GitHub (`pip install git+https://github.com/HeOCR/heocr`) has neither file, because the repository does not hold them. The CLI then warns, uses installed stock Tesseract and records `routed_model_unavailable`; photos are read the ordinary way and flagged `photo_detector_unavailable`. `heocr --download-model heocr_modern_measured` and `heocr --download-model ppocrv5_mobile_det` add the two files.
 
-To build a candidate wheel from a clean checkout and local pinned model files:
+The Python API has the same defaults as the command line. `heocr.extract()` reads with Modern MEASURED (`ocr_model="modern-documents"`, the file `heocr_modern_measured`) from `HEOCR_MODELS` or the user model cache, then the copy in the wheel. If that file is unavailable, it falls back to installed stock `heb` and records `routed_model_unavailable`. Use `--ocr-model heb` or `ocr_model="heb"` for explicit stock OCR. Before 0.4.0 the Python default was `heocr_modern_v1`; pass `ocr_model="heocr_modern_v1"` for it, after `heocr --download-model heocr_modern_v1`.
+
+To build a release wheel and source distribution from a clean checkout, fetch the two bundled files first. The script downloads them at their pinned revisions and stops if a size or SHA-256 differs; the files are git-ignored, never committed:
 
 ```sh
-python scripts/fetch_models.py --from /path/to/models --model heocr_modern_v1
-python -m pip wheel --no-deps --wheel-dir dist .
-python scripts/fetch_models.py --check-wheel dist/heocr-*.whl --model heocr_modern_v1
+python scripts/fetch_models.py             # or: --from /path/to/files, for local copies
+python -m build
+python scripts/fetch_models.py --check-wheel dist/heocr-*.whl
+python scripts/fetch_models.py --check-sdist dist/heocr-*.tar.gz
 ```
 
-Install the verified wheel in a fresh environment. On an inked OCR page, check `ocr.model_route.model` and `producer.components["tesseract:heocr_modern_v1.traineddata"]` in the JSON record. The model SHA-256 is pinned in [the registry](../src/heocr/models.py).
+Install the verified wheel in a fresh environment. On an inked OCR page, check `ocr.model_route.model` and `producer.components["tesseract:heocr_modern_measured.traineddata"]` in the JSON record. The SHA-256 pins are in [the registry](../src/heocr/models.py).
 
 The core needs only pypdfium2, Pillow and defusedxml. It reads text-layer PDFs, DOCX, XLSX, PPTX and HTML on its own. Two optional programs add the rest:
 - **Tesseract,** for scans, images and image regions;
@@ -284,7 +284,8 @@ photo wrapped in a PDF,
 [declare the capture with router v2](#capture-router-v2) to select modern_v1
 for OCR. The profile applies its geometry only to standalone images.
 
-The profile needs the pinned modern_v1 model locally. Put
+The profile needs the pinned modern_v1 model locally; it is not in the wheel.
+Run `heocr --download-model heocr_modern_v1`, or put
 `heocr_modern_v1.traineddata` in the model cache or point `HEOCR_MODELS` at
 its directory. The native page pass uses modern v1 (PSM 3). Supported rectified
 crops use modern v1 by default (PSM 7 at 300 DPI). Supply both the local
@@ -352,8 +353,9 @@ PDFs use their text layer where the regular reader accepts it. Declare a
 capture for scans and renders. Phone metadata or perspective evidence can
 also select the phone route for a standalone image.
 
-Place the checksum-verified `heocr_modern_v1.traineddata` and
-`heb_rivok.traineddata` in `HEOCR_MODELS`. Phone number crops also use the
+Neither is in the wheel: run `heocr --download-model heocr_modern_v1` and
+`heocr --download-model heb_rivok`, or place the checksum-verified
+`heocr_modern_v1.traineddata` and `heb_rivok.traineddata` in `HEOCR_MODELS`. Phone number crops also use the
 installed Tesseract English data. A missing primary model produces an unread
 diagnostic. In Python pass `profile="fast-mix-v1"` and `ocr_capture_type=...`.
 
@@ -965,7 +967,7 @@ A row of dots beside a label can keep Tesseract from reading the label, value or
 
 ### Photographed pages
 
-For photos, run `heocr --download-model auto` once.
+The photo reader needs no download: its text detector is in the release wheel.
 
 Tesseract's page layout is made for flat scans. On a photo the sheet is tilted and bent and the light is uneven, so it can drop lines, join table cells or read a table column by column. heocr reads a photo differently:
 
@@ -975,7 +977,7 @@ Tesseract's page layout is made for flat scans. On a photo the sheet is tilted a
 
 It applies to image files that look like photos: the paper is lighter here and darker there, or the file is a JPEG that names no resolution, as chat apps save them. Scans and PDF pages are read as before. A sideways or upside-down photo is turned first: the pieces show which way its lines run, and a small classifier that comes with heocr looks at a few long lines to see where its head is. Only when it can't tell are those lines read both ways up. When the words average under 85 confidence, the page is read the ordinary way too, and the reading with more sure letters stays.
 
-The page has the flag `ocr_photo_pieces` and the signal `ocr_pieces`. Without the detector's file a photo is read the ordinary way, and the document has the flag `photo_detector_unavailable`. `--no-ocr-photo-pieces` (`ocr_photo_pieces=False`) turns the photo reader off. Opt-in readers and layouts, and the fixed profiles, are not replaced by it.
+The page has the flag `ocr_photo_pieces` and the signal `ocr_pieces`. An install without the detector's file (one from the GitHub repository) reads a photo the ordinary way, and the document has the flag `photo_detector_unavailable`; `heocr --download-model ppocrv5_mobile_det` adds the file. `--no-ocr-photo-pieces` (`ocr_photo_pieces=False`) turns the photo reader off. Opt-in readers and layouts, and the fixed profiles, are not replaced by it.
 
 Known limits: a cell with several lines of text can come out as several rows, and a page with two tables side by side can be read across both.
 

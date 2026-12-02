@@ -123,6 +123,20 @@ class CliTest(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
         self.assertEqual(err.getvalue(), "")
 
+    def test_a_missing_photo_detector_is_reported_with_the_way_to_get_it(self) -> None:
+        from unittest import mock
+
+        import heocr.cli
+
+        doc = heocr.extract(self.input, ocr=False)
+        doc.flags.append("photo_detector_unavailable")
+        err = io.StringIO()
+        with mock.patch.object(heocr.cli, "extract", return_value=doc), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(main([str(self.input), "-q"]), 0)
+        self.assertIn("ppocrv5_mobile_det.onnx", err.getvalue())
+        self.assertIn("heocr --download-model ppocrv5_mobile_det", err.getvalue())
+        self.assertNotIn("download-model auto", err.getvalue())
+
     def test_a_missing_ocr_model_is_reported_even_when_quiet(self) -> None:
         # An install from the repository has no bundled models: stock Tesseract reads instead, and says so.
         from unittest import mock
