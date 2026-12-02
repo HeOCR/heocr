@@ -17,6 +17,7 @@ from tests.synth.docx import Docx, image_run, para
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 from tests.test_docx_images import png
 from tests.test_images import encoded, page_image
+from tests.test_plain_reread import without_plain_reread
 
 FAKE = [sys.executable, str(Path(__file__).parent / "synth" / "fake_tesseract.py")]
 
@@ -105,6 +106,7 @@ class TimeLimitOcrTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         os.environ.pop("TESSDATA_PREFIX", None)
 
+    @without_plain_reread
     def test_image_frames_left_are_unread(self) -> None:
         frames = [page_image(size=(300, 400)) for _ in range(3)]
         body = encoded(frames[0], "TIFF", save_all=True, append_images=frames[1:], dpi=(150, 150))

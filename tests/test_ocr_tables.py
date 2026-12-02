@@ -17,6 +17,7 @@ from unittest import mock
 
 import heocr
 from tests.synth.pdf import PdfPage, make_pdf
+from tests.test_plain_reread import without_plain_reread
 
 FAKE = [sys.executable, str(Path(__file__).parent / "synth" / "fake_tesseract.py")]
 DPI = 150
@@ -224,6 +225,7 @@ class OcrTableTest(unittest.TestCase):
         self.assertEqual(page.coverage["ink_outside_ocr_share"], 0.0)
         self.assertEqual(doc.unread, [])
 
+    @without_plain_reread
     def test_a_closed_fragment_of_an_unfinished_grid_does_not_mask_the_page(self) -> None:
         from PIL import ImageDraw
 
@@ -237,6 +239,7 @@ class OcrTableTest(unittest.TestCase):
         self.assertEqual(self.calls("3"), 1)
         self.assertEqual(self.calls("6|7"), 0)
 
+    @without_plain_reread
     def test_a_short_outer_rule_does_not_add_a_column_or_mask_the_page(self) -> None:
         from PIL import ImageDraw
 
@@ -492,6 +495,7 @@ class OcrTableTest(unittest.TestCase):
         draw.rectangle((113, 61, 203, 69), fill=255)
         self.assertEqual(_swept_rulings(image, 1), ([], []))
 
+    @without_plain_reread
     def test_an_unread_rectified_row_leaves_the_page_unmasked(self) -> None:
         image = capture_obliquely(scan([LEVELS[0], [137, 137, 137], LEVELS[2]], line_width=8))
         with mock.patch("heocr.pdf.reader._without", side_effect=AssertionError("unvalidated grid masked the page")):
@@ -505,6 +509,7 @@ class OcrTableTest(unittest.TestCase):
         self.assertEqual(self.calls("3"), 1)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    @without_plain_reread
     def test_a_rejected_rectified_grid_reuses_the_unmasked_model_probe(self) -> None:
         image = capture_obliquely(scan([LEVELS[0], [137, 137, 137], LEVELS[2]], line_width=8))
         with mock.patch("heocr.pdf.reader.routes.pending", return_value=True), \
@@ -562,6 +567,7 @@ class OcrTableTest(unittest.TestCase):
                     self.assertEqual(table.ocr["cells_psm7"] + table.ocr["cells_psm6"], 9)
                 self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    @without_plain_reread
     def test_a_failed_auto_model_probe_keeps_readable_rectified_cells(self) -> None:
         from heocr.ocr.tesseract import OcrUnavailable, Tesseract
 
@@ -592,6 +598,7 @@ class OcrTableTest(unittest.TestCase):
         self.assertEqual(self.calls("6|7"), 9)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    @without_plain_reread
     def test_a_ruling_only_rectified_row_leaves_the_page_unmasked(self) -> None:
         image = capture_obliquely(scan(LEVELS, line_width=8))
         cells = Path(os.environ["FAKE_CELLS"])
@@ -629,6 +636,7 @@ class OcrTableTest(unittest.TestCase):
         self.assertIn("ocr_failed", [entry.reason for entry in doc.unread])
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    @without_plain_reread
     def test_a_perspective_frame_keeps_the_unmasked_page_route(self) -> None:
         from PIL import Image, ImageDraw
 
