@@ -2629,6 +2629,41 @@ def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_clas
         _unquarter_records(doc, first_block, first_unread, index, turn[0], (size[0] / scale, size[1] / scale))
 
 
+ENLARGED_INK = 0.005  # of an enlarged page's ink outside every line: from this share, it is read in its own size too
+ENLARGED_LETTERS = 0.97  # the enlarged reading stays when it has this share of the other's sure letters, and all its sure digits
+
+
+def _ocr_page_enlarged(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
+                       rendered, own_size=None, **options) -> None:
+    """``_ocr_page`` of an image that was enlarged for OCR (``own_size``: the image and its scale before that). Tesseract's
+    page layout can drop a column of short lines (the prices of a list) at one size and find it at another. So when ink is
+    left outside the lines, the page is read in its own size too, and the enlarged reading stays only when it holds as much."""
+    first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
+    route = copy.deepcopy(doc._route)
+    own_signals = {key: value for key, value in signals.items() if key not in ("ocr_pixels", "ocr_upscale")}
+    own_flags = [flag for flag in flags if flag != "image_ocr_upsampled"]
+    _ocr_page(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+
+    def taken() -> tuple:
+        reading = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:], doc._route
+        del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+        return reading
+
+    def put(reading) -> None:
+        doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:], doc._route = reading
+
+    if (own_size is None or not _ordinary_reading(doc) or len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr"
+            or doc.pages[-1].coverage.get("ink_outside_ocr_share", 0) < ENLARGED_INK or time_up(doc)):
+        return
+    enlarged = taken()
+    doc._route = route
+    _ocr_page(doc, index, page, width, height, page_class, own_signals, text, own_flags, own_size, **options)
+    own = taken()
+    stays = (_sure_letters(enlarged[0]) >= ENLARGED_LETTERS * _sure_letters(own[0])
+             and _sure_letters(enlarged[0], digits=True) >= _sure_letters(own[0], digits=True))
+    put(enlarged if stays else own)
+
+
 PIECES_MIN_CONFIDENCE = 60.0  # a photo read piece by piece is kept when its words average this much; else it is read as any page
 PIECES_SURE = 85.0  # words averaging less: the page is read the ordinary way too ...
 PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters
@@ -2645,9 +2680,10 @@ def _taken_by_camera(image, signals, flags) -> bool:
     return signals.get("image_format") == "jpeg" and "dpi_assumed" in flags or is_photo(image)
 
 
-def _sure_letters(blocks) -> int:
-    """The letters and digits of the blocks whose words average ``PLAIN_REREAD_SURE`` or more."""
-    return sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
+def _sure_letters(blocks, digits: bool = False) -> int:
+    """The letters and digits (``digits``: the digits alone) of the blocks whose words average ``PLAIN_REREAD_SURE`` or more."""
+    count = (lambda text: sum(ch.isdigit() for ch in text)) if digits else _letters_digits
+    return sum(count(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
                for block in blocks if ((block.ocr or {}).get("mean_confidence") or 0) >= PLAIN_REREAD_SURE)
 
 

@@ -147,6 +147,38 @@ class ImageInputTest(unittest.TestCase):
                 self.assertEqual(page.signals["ocr_pixels"], [round(1600 * up), round(2000 * up)])
                 self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    def test_an_enlarged_reading_that_lost_text_gives_way_to_the_page_in_its_own_size(self) -> None:
+        from heocr.contract import Block, Page
+        from heocr.images import TEXT_BAND_TARGET_PX
+
+        items = ["תה עם נענע", "עוגת גבינה", "לחם קלוי"]
+        body = encoded(text_lines_page((1600, 2000), 15), "PNG", dpi=(200, 200))
+        # (text of the enlarged reading, its ink outside the lines, text in its own size) -> sizes read, the text that stays
+        cases = [("lost prices", "\n".join(items), 0.03, "\n".join(f"{item} {n}" for item, n in zip(items, (9, 13, 28))), 2, "own"),
+                 ("nothing outside", "\n".join(items), 0.0, "never read", 1, "enlarged"),
+                 ("a spot of dirt", "\n".join(f"{item} 17" for item in items), 0.03, "\n".join(items), 2, "enlarged")]
+        for name, enlarged, outside, own, readings, stays in cases:
+            sizes = []
+
+            def read(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options):
+                sizes.append(rendered[0].size)
+                found = enlarged if len(sizes) == 1 else own
+                doc.blocks.append(Block(kind="text", text=found, page=index, source="ocr", ocr={"status": "unverified", "mean_confidence": 95.0}))
+                doc.pages.append(Page(index, width, height, page_class, "ocr", signals,
+                                      {"ink_outside_ocr_share": outside if len(sizes) == 1 else 0.0, "status": "ocr"}, flags))
+
+            with self.subTest(name), mock.patch("heocr.pdf.reader._ocr_page", side_effect=read):
+                doc = heocr.extract(body, tesseract=FAKE, ocr_model="heb", check_numbers=False)
+                page, = doc.pages
+                block, = doc.blocks
+                self.assertEqual(len(sizes), readings)
+                self.assertGreater(sizes[0][0], 1600)
+                self.assertEqual(sizes[1:], [(1600, 2000)] * (readings - 1))
+                self.assertEqual(block.text, enlarged if stays == "enlarged" else own)
+                self.assertEqual("image_ocr_upsampled" in page.flags, stays == "enlarged")
+                self.assertEqual("ocr_upscale" in page.signals, stays == "enlarged")
+                self.assertLess(page.signals["text_band_px"], TEXT_BAND_TARGET_PX)
+
     def test_an_image_file_turns_running_text_from_the_smaller_skew(self) -> None:
         from heocr.ocr.regions import SKEW_MIN_DEG
         from heocr.pdf.reader import DESKEW_TEXT_MIN_DEG

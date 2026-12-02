@@ -68,7 +68,7 @@ def read_image(body: bytes, doc: Document) -> None:
     """Fill ``doc`` with the pages of an image file, each read by OCR."""
     from PIL import Image, UnidentifiedImageError
 
-    from heocr.pdf.reader import PageText, _ocr_page
+    from heocr.pdf.reader import PageText, _ocr_page_enlarged
 
     try:
         import PIL
@@ -118,7 +118,7 @@ def read_image(body: bytes, doc: Document) -> None:
             continue
         exif = image.getexif() if image.format == "JPEG" and doc._rtl else {}
         camera_jpeg = bool(exif.get(271) or exif.get(272))  # Camera Make or Model.
-        band = None
+        band = own_size = None
         if (doc._ocr_settings is not None and doc._handwriting is None and image_format in ("png", "tiff")
                 and frame.getcolors(maxcolors=2) is None):
             band = text_band_height(frame)  # a JPEG (a camera photo) keeps the photo route's own scaling
@@ -128,7 +128,7 @@ def read_image(body: bytes, doc: Document) -> None:
             # Text is read at about the size Tesseract's models expect: an image whose text lines are
             # smaller than TEXT_BAND_TARGET_PX is enlarged to it (at most MAX_UPSCALE times), whatever
             # resolution the file declares, or none. Gray edges are interpolated.
-            old_width = frame.width
+            old_width, own_size = frame.width, (frame, scale)
             frame = frame.resize((round(frame.width * upscale), round(frame.height * upscale)), Image.Resampling.BICUBIC)
             scale *= frame.width / old_width
             signals["ocr_pixels"] = list(frame.size)
@@ -152,9 +152,9 @@ def read_image(body: bytes, doc: Document) -> None:
             scale *= factor
             flags.append("ocr_phone_raster_downscaled")
             signals["ocr_pixels"] = list(size)
-        _ocr_page(doc, index, None, round(width, 2), round(height, 2), "T5", signals, PageText(), flags,
-                  rendered=(frame, scale), camera_jpeg=camera_jpeg, hybrid_image=hybrid_image,
-                  text_deskew_min=SKEW_MIN_DEG, **options)
+        _ocr_page_enlarged(doc, index, None, round(width, 2), round(height, 2), "T5", signals, PageText(), flags,
+                           rendered=(frame, scale), own_size=own_size if max_edge is None else None, camera_jpeg=camera_jpeg,
+                           hybrid_image=hybrid_image, text_deskew_min=SKEW_MIN_DEG, **options)
         if doc._handwriting is None and "form_image" in options and signals.get("ocr_hybrid") != "hosted":
             from heocr.pdf.checkboxes import append_checkmarks
 
