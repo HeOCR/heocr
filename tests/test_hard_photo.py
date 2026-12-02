@@ -127,9 +127,9 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(engine.calls, [5, 2])
 
     def test_a_photo_that_reads_badly_takes_the_preparation_that_suits_it(self):
-        engine = Scripted(lambda call, number: {0: 50.0, 1: 60.0, 2: 88.0}[call])
+        engine = Scripted(lambda call, number: {0: 50.0, 1: 60.0, 2: 88.0, 3: 55.0}[call])
         self.assertEqual([text for text, _ in self.read(engine)], ["קריאה2"] * 5)
-        self.assertEqual(engine.calls, [5, 5, 5])
+        self.assertEqual(engine.calls, [5, 5, 5, 5])
 
     def test_the_first_reading_stands_without_time_or_when_another_fails(self):
         engine = Scripted(lambda call, number: 50.0)
