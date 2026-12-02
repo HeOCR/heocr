@@ -138,7 +138,7 @@ class LayoutTest(unittest.TestCase):
         model.recognize.return_value = OcrResult(interleaved)
         opts = dict(ocr_router="v2", ocr_capture_type="scanner", check_numbers=False)
         with mock.patch.object(Tesseract, "find", return_value=model):
-            doc = heocr.extract(page(), ocr_layout="v1", **opts)
+            doc = heocr.extract(page(), ocr_layout="v1", join_paragraphs=False, **opts)  # the order of lines, one to a line
             model.recognize.return_value = OcrResult(simple)
             baseline = heocr.extract(page(), **opts)
             clean = heocr.extract(page(), ocr_layout="v1", **opts)

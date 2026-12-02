@@ -10,6 +10,7 @@ import re
 from typing import TYPE_CHECKING
 
 from heocr.contract import MAX_SPAN
+from heocr.paragraphs import view_blocks
 
 if TYPE_CHECKING:  # pragma: no cover
     from heocr.contract import Block, Document
@@ -56,19 +57,25 @@ def _note_line(block: "Block", body: str) -> str:
 
 def to_text(doc: "Document") -> str:
     parts: list[str] = []
+    gaps: list[str] = []  # what comes before each part: a joined paragraph is set apart by an empty line
     previous_page: int | None = None
+    previous_joined = False
     blocks = doc._plain_blocks if doc._plain_blocks is not None else doc.blocks
-    for block in blocks:
+    for block, joined in view_blocks(doc, blocks):
         if block.role not in _INLINE_ROLES:
             continue
         where = block.page if block.page is not None else block.slide
         if previous_page is not None and where is not None and where != previous_page:
             parts.append("\f")
+            gaps.append("\n")
+            previous_joined = False
         previous_page = where if where is not None else previous_page
         text = _block_text(block)
         if text:
+            gaps.append("\n\n" if (joined or previous_joined) and parts[-1:] != ["\f"] else "\n")
             parts.append(text)
-    body = "\n".join(parts).replace("\n\f\n", "\f")
+            previous_joined = joined
+    body = "".join(gap + part if i else part for i, (gap, part) in enumerate(zip(gaps, parts))).replace("\n\f\n", "\f")
     sections = []
     for role, title in _SECTIONS:
         items = [_note_line(b, _block_text(b)) for b in blocks if b.role == role and _block_text(b)]
@@ -126,7 +133,7 @@ def _md_block(block: "Block") -> str:
 def to_markdown(doc: "Document") -> str:
     parts: list[str] = []
     previous_page: int | None = None
-    for block in doc.blocks:
+    for block, _ in view_blocks(doc, doc.blocks):
         if block.role not in _INLINE_ROLES:
             continue
         if block.page is not None and block.page != previous_page:

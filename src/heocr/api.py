@@ -125,6 +125,7 @@ def extract(
     tables: str | None = None,
     tables_models: str | os.PathLike[str] | TableFormerSession | None = None,
     join_tables: bool = False,
+    join_paragraphs: bool = True,
     _ocr_fallback_to_stock: bool = False,
 ) -> Document:
     """Read a document and return its ``heocr_document.v1`` record.
@@ -210,6 +211,9 @@ def extract(
     A photographed page is read piece by piece: a text detector finds the text, the page's model reads each piece cut out
     straight, and their positions give the order and the tables. It needs the detector
     (``heocr --download-model ppocrv5_mobile_det``). ``ocr_photo_pieces=False`` reads photos as any other page.
+    ``join_paragraphs`` (on by default) makes the text, Markdown and Word views join the printed lines of an OCR
+    paragraph into one paragraph (``heocr.paragraphs``); ``False`` keeps every line as Tesseract read it. The record
+    is the same either way.
     ``ocr_footer_order=True`` moves an isolated footer after the body on fast-mix
     scanner and issuer OCR pages.
     ``photo_preprocess="gray-otsu"`` explicitly selects internal Otsu thresholding for the
@@ -580,6 +584,7 @@ def extract(
         doc._ocr_settings["form_scan_marks"] = True
     doc._form_grid_recovery = ocr and form_grid_recovery
     doc._join_form_pages = whole_document
+    doc._join_paragraphs = join_paragraphs
     photo_options = photo_preprocess is not None or ocr_phone_geometry or ocr_phone_tables or ocr_phone_max_edge is not None
     if photo_options and kind.format in IMAGE_FORMATS:
         from heocr.ocr.routes import PHOTO_CAPTURES, classify_capture

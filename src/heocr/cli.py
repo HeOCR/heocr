@@ -144,6 +144,9 @@ def _parser() -> argparse.ArgumentParser:
                         help="read a page on its side or head, when it does not read well as it stands (default: on)")
     parser.add_argument("--ocr-photo-pieces", action=argparse.BooleanOptionalAction, default=None,
                         help="read a photographed page piece by piece, with the text detector (default: on)")
+    parser.add_argument("--join-paragraphs", action=argparse.BooleanOptionalAction, default=True,
+                        help="in text, Markdown and Word, join the printed lines of an OCR paragraph into one; --no-join-paragraphs "
+                             "keeps every line as read (default: on)")
     parser.add_argument("--ocr-footer-order", action="store_true",
                         help="finish the body before an isolated footer on fast-mix scan and issuer OCR pages")
     parser.add_argument("--ocr-phone-geometry", action="store_true",
@@ -312,6 +315,7 @@ def _main(argv: list[str] | None = None) -> int:
             tables=args.tables,
             tables_models=args.tables_models,
             join_tables=args.join_tables,
+            join_paragraphs=args.join_paragraphs,
             _ocr_fallback_to_stock=implicit_measured_model,
         )
     except ImportError as exc:

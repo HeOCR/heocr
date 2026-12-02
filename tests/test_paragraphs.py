@@ -1,0 +1,337 @@
+"""Paragraphs from OCR lines: the text, Markdown and Word views join the lines of a paragraph.
+
+Pages are laid out here from invented Hebrew sentences. Each line has a box, right to left, so the start
+of a line is its right edge. Nothing is read from a document.
+"""
+
+import json
+import re
+import unittest
+
+import heocr
+from heocr.cli import _parser
+from heocr.contract import Block, Cell, Document, Line
+from heocr.docx.writer import parts
+from heocr.paragraphs import paragraphs
+
+CHAR = 6.0  # the width of a letter, in points
+HEIGHT = 10.0
+PITCH = 14.0  # from one line to the next
+RIGHT = 500.0  # a column's starting edge
+WIDTH = 240.0  # a column's width
+SECOND = RIGHT - WIDTH - 40.0  # the starting edge of a column to the left of the first
+
+GARDEN = ["הגנן הזקן עלה אל הגג עם סולם קצר", "ושקית ירוקה מלאה במסמרים קטנים ובדק", "את הרעפים אחד אחד עד שמצא את הסדק", "שדרכו נכנסו הגשמים אל המרתף."]
+EVENING = ["בערב ירד אל החצר וישב על הספסל ליד", "העץ והסתכל על הענן שעבר לאט מעל", "הגבעה הרחוקה ושוב לא אמר דבר עד", "שהחשיך לגמרי."]
+BAKERY = ["האופה פתח את התנור מוקדם בבוקר והניח", "על השולחן שלוש כיכרות חמות ושקית", "קטנה של עוגיות שקדים לילדים שעוברים", "בדרך לבית הספר."]
+RIVER = ["הנהר ירד מן ההר בין סלעים לבנים", "ואחר כך התרחב בעמק ונעלם בין שדות", "החיטה הרחבים לפני שהגיע אל הים."]
+
+
+def text_of(lines: list[str]) -> str:
+    return " ".join(lines)
+
+
+def paragraph(lines: list[str], top: float, *, right: float = RIGHT, indent: float = 0.0, ending: bool = True):
+    """The lines of one paragraph: ``(text, box)`` pairs. Every line but the last runs to the column's far
+    edge; the last stops where its text does (``ending=False``: it runs to the edge too)."""
+    out = []
+    for i, line in enumerate(lines):
+        start = right - (indent if i == 0 else 0.0)
+        last = i == len(lines) - 1 and ending
+        end = start - len(line) * CHAR if last else right - WIDTH
+        y = top + i * PITCH
+        out.append((line, [end, y, start, y + HEIGHT]))
+    return out
+
+
+def below(lines, extra: float = 0.0) -> float:
+    """Where the next line goes."""
+    return lines[-1][1][1] + PITCH + extra
+
+
+def short_lines(texts: list[str], top: float, *, right: float = RIGHT, extra: dict[int, float] | None = None):
+    """Lines that stop where their text does, as verse, a list or a form is set."""
+    out, y = [], top
+    for i, text in enumerate(texts):
+        out.append((text, [right - len(text) * CHAR, y, right, y + HEIGHT]))
+        y += PITCH + (extra or {}).get(i, 0.0)
+    return out
+
+
+def block(lines, page: int = 0, source: str = "ocr") -> Block:
+    return Block(kind="text", text="\n".join(t for t, _ in lines), page=page, source=source, direction="rtl",
+                 lines=[Line(t, box) for t, box in lines], flags=["ocr_unverified"],
+                 ocr={"status": "unverified"} if source == "ocr" else None)
+
+
+def each(lines, page: int = 0) -> list[Block]:
+    """The way Tesseract reads some pages: every line is its own paragraph, so its own block."""
+    return [block([line], page) for line in lines]
+
+
+def make(blocks: list[Block], *, join: bool = True, pages: int = 1) -> Document:
+    doc = Document(sha256="0" * 64, size=1, format="png", format_evidence="test", page_count=pages)
+    doc.blocks = list(blocks)
+    doc._join_paragraphs = join
+    return doc
+
+
+def words_of(text: str) -> list[str]:
+    return text.split()
+
+
+class ParagraphsTest(unittest.TestCase):
+    def test_a_block_for_every_line_becomes_paragraphs(self) -> None:
+        a = paragraph(GARDEN, 100)
+        b = paragraph(EVENING, below(a), indent=3 * CHAR)
+        c = paragraph(BAKERY, below(b), indent=3 * CHAR)
+        doc = make(each(a + b + c))
+        self.assertEqual(doc.text, f"{text_of(GARDEN)}\n\n{text_of(EVENING)}\n\n{text_of(BAKERY)}\n")
+
+    def test_a_whole_column_in_one_block_too(self) -> None:
+        a = paragraph(GARDEN, 100)
+        b = paragraph(EVENING, below(a), indent=3 * CHAR)
+        self.assertEqual(make([block(a + b)]).text, f"{text_of(GARDEN)}\n\n{text_of(EVENING)}\n")
+
+    def test_a_short_last_line_ends_a_paragraph_with_no_indent(self) -> None:
+        a = paragraph(GARDEN, 100)
+        b = paragraph(EVENING, below(a))
+        c = paragraph(BAKERY, below(b))
+        self.assertEqual(make(each(a + b + c)).text, f"{text_of(GARDEN)}\n\n{text_of(EVENING)}\n\n{text_of(BAKERY)}\n")
+
+    def test_an_indent_ends_a_paragraph_that_stops_on_a_full_line(self) -> None:
+        a = paragraph(GARDEN, 100, ending=False)
+        b = paragraph(EVENING, below(a), indent=3 * CHAR)
+        self.assertEqual(make(each(a + b)).text, f"{text_of(GARDEN)}\n\n{text_of(EVENING)}\n")
+
+    def test_a_larger_gap_ends_a_paragraph_that_stops_on_a_full_line(self) -> None:
+        a = paragraph(GARDEN, 100, ending=False)
+        b = paragraph(EVENING, below(a, 1.5 * PITCH))
+        self.assertEqual(make(each(a + b)).text, f"{text_of(GARDEN)}\n\n{text_of(EVENING)}\n")
+
+    def test_a_block_set_in_from_the_edge_is_one_paragraph(self) -> None:
+        a = paragraph(GARDEN, 100)
+        quote = paragraph(EVENING, below(a, 1.5 * PITCH), right=RIGHT - 3 * CHAR)
+        after = paragraph(BAKERY, below(quote, 1.5 * PITCH))
+        self.assertEqual(make(each(a + quote + after)).text,
+                         f"{text_of(GARDEN)}\n\n{text_of(EVENING)}\n\n{text_of(BAKERY)}\n")
+
+    def test_a_heading_is_taller_than_the_lines_around_it(self) -> None:
+        a = paragraph(GARDEN + EVENING, 100, ending=False)
+        top = below(a)
+        title = [("הגג והגשם", [RIGHT - 54, top, RIGHT, top + 1.8 * HEIGHT])]
+        b = paragraph(BAKERY, top + 1.8 * HEIGHT + 6)
+        text = make(each(a + title + b)).text
+        self.assertEqual(text, f"{text_of(GARDEN + EVENING)}\n\nהגג והגשם\n\n{text_of(BAKERY)}\n")
+
+    def test_a_centred_heading_of_the_same_size_stands_alone(self):
+        title = [("הגג והגשם", [RIGHT - 120 - 54, 100, RIGHT - 120, 110])]
+        a = paragraph(GARDEN + EVENING, below(title), ending=False)
+        b = paragraph(BAKERY, below(a), indent=3 * CHAR)
+        text = make(each(title + a + b)).text
+        self.assertEqual(text, f"הגג והגשם\n\n{text_of(GARDEN + EVENING)}\n\n{text_of(BAKERY)}\n")
+
+    def test_an_indented_first_line_that_runs_to_the_edge_is_not_a_heading(self):
+        a = paragraph(GARDEN + EVENING, 100, ending=False, indent=4 * CHAR)
+        self.assertEqual(make(each(a)).text, f"{text_of(GARDEN + EVENING)}\n")
+
+    def test_rows_of_cells_keep_their_lines(self):
+        rows = paragraph(["שם ראשון עיר ראשונה סכום", "שם שני עיר שנייה סכום", "שם שלישי עיר שלישית סכום"], 100, ending=False)
+        flagged = block(rows)
+        flagged.flags.append("ocr_rows")
+        a = paragraph(GARDEN, below(rows, 2 * PITCH))
+        text = make([flagged, block(a)]).text
+        self.assertEqual(text, "\n".join(t for t, _ in rows) + f"\n\n{text_of(GARDEN)}\n")
+        self.assertEqual(make([block(rows)]).text, text_of([t for t, _ in rows]) + "\n")
+
+    def test_two_columns_in_reading_order(self) -> None:
+        right = paragraph(GARDEN, 100) + paragraph(EVENING, 100 + 4 * PITCH, indent=3 * CHAR)
+        left = paragraph(BAKERY, 100, right=SECOND) + paragraph(RIVER, 100 + 4 * PITCH, right=SECOND, indent=3 * CHAR)
+        doc = make([block(right), block(left)])
+        self.assertEqual(doc.text, "\n\n".join(text_of(p) for p in (GARDEN, EVENING, BAKERY, RIVER)) + "\n")
+        self.assertEqual(make(each(right + left)).text, doc.text)
+
+    def test_a_sentence_goes_on_in_the_next_column(self) -> None:
+        # The first column ends in the middle of a sentence: its last line runs to the edge and ends no sentence.
+        first = paragraph(GARDEN[:3], 100, ending=False)
+        second = paragraph(GARDEN[3:], 100, right=SECOND) + paragraph(BAKERY, 100 + 2 * PITCH, right=SECOND, indent=3 * CHAR)
+        text = make([block(first), block(second)]).text
+        self.assertEqual(text, f"{text_of(GARDEN)}\n\n{text_of(BAKERY)}\n")
+
+    def test_a_finished_sentence_ends_the_paragraph_at_the_end_of_a_column(self) -> None:
+        last = ["ושקית ירוקה מלאה במסמרים קטנים ובדק", "את הרעפים אחד אחד עד שמצא את הסדק."]
+        column = paragraph([GARDEN[0]] + last, 100, ending=False)
+        other = paragraph(BAKERY, 100, right=SECOND, ending=False)
+        self.assertEqual(make([block(column), block(other)]).text.count("\n\n"), 1)
+
+    def test_poetry_keeps_its_lines(self) -> None:
+        verse = ["הלילה יורד על הגג", "הירח שותק בחלון", "ציפור אחת עוד ערה", "והרוח מזמזמת לה"]
+        second = ["בבוקר יבוא האור", "והשמש תפתח את הדלת", "אל הגינה הרטובה"]
+        a = paragraph(GARDEN, 100)
+        poem = short_lines(verse, below(a, PITCH)) + short_lines(second, below(short_lines(verse, below(a, PITCH)), 1.5 * PITCH))
+        text = make(each(a + poem)).text
+        self.assertEqual(text, f"{text_of(GARDEN)}\n\n" + "\n".join(verse) + "\n\n" + "\n".join(second) + "\n")
+
+    def test_a_list_keeps_its_items_on_their_own_lines(self) -> None:
+        items = ["1. ללכת אל השוק", "2. לקנות לחם וחלב", "3. לחזור הביתה לפני הגשם"]
+        a = paragraph(GARDEN, 100)
+        text = make(each(a + short_lines(items, below(a, 0.6 * PITCH)))).text
+        self.assertEqual(text, f"{text_of(GARDEN)}\n\n" + "\n".join(items) + "\n")
+
+    def test_the_lines_of_a_wrapped_list_item_are_joined(self) -> None:
+        item = paragraph(["• ללכת אל השוק הגדול בעיר ולקנות", "שם לחם טרי וחלב וגם דבש מהכפר."], 100, ending=True)
+        more = short_lines(["• לחזור הביתה"], below(item))
+        text = make(each(item + more)).text
+        self.assertEqual(text, "• ללכת אל השוק הגדול בעיר ולקנות שם לחם טרי וחלב וגם דבש מהכפר.\n• לחזור הביתה\n")
+
+    def test_a_form_keeps_its_lines(self) -> None:
+        form = ["שם הלקוח: ______", "כתובת: ______", "מספר הטלפון: ______", "תאריך: ______"]
+        a = paragraph(GARDEN, 100)
+        text = make(each(a + short_lines(form, below(a, PITCH)))).text
+        self.assertEqual(text, f"{text_of(GARDEN)}\n\n" + "\n".join(form) + "\n")
+
+    def test_rows_of_figures_keep_their_lines_between_paragraphs(self) -> None:
+        a = paragraph(GARDEN, 100)
+        rows = ["שנה מכירות 12 48 305 17", "אביב 14.5 21.0 3.5 9", "קיץ 22.1 25.7 7.0 2"]
+        table = [(t, [RIGHT - WIDTH, below(a, 6) + i * PITCH, RIGHT, below(a, 6) + i * PITCH + HEIGHT]) for i, t in enumerate(rows)]
+        b = paragraph(EVENING, below(table, 6))
+        self.assertEqual(make(each(a + table + b)).text, f"{text_of(GARDEN)}\n\n" + "\n".join(rows) + f"\n\n{text_of(EVENING)}\n")
+
+    def test_a_table_between_paragraphs(self) -> None:
+        a, b = paragraph(GARDEN, 100), paragraph(EVENING, 300)
+        table = Block(kind="table", cells=[[Cell("שם"), Cell("כמות")], [Cell("תפוח"), Cell("3")]], page=0, source="ocr")
+        text = make([block(a), table, block(b)]).text
+        self.assertEqual(text, f"{text_of(GARDEN)}\n\nשם | כמות\nתפוח | 3\n\n{text_of(EVENING)}\n")
+
+    def test_a_sentence_cut_by_a_page_break_is_whole(self) -> None:
+        one = paragraph(GARDEN[:3], 100, ending=False)
+        two = paragraph(GARDEN[3:], 100)
+        three = paragraph(BAKERY, below(two), indent=3 * CHAR)
+        doc = make([block(one, 0), block(two + three, 1)], pages=2)
+        # The sentence stays with its first page; the page break comes before the next paragraph.
+        self.assertEqual(doc.text, f"{text_of(GARDEN)}\f{text_of(BAKERY)}\n")
+
+    def test_a_running_head_is_not_part_of_the_sentence(self) -> None:
+        one = paragraph(GARDEN[:3], 100, ending=False)
+        head = [("תיאור הגן והגג", [RIGHT - 84, 60, RIGHT, 70])]
+        two = paragraph(GARDEN[3:], 100)
+        three = paragraph(BAKERY, below(two), indent=3 * CHAR)
+        doc = make([block(one, 0), block(head + two + three, 1)], pages=2)
+        self.assertEqual(doc.text, f"{text_of(GARDEN[:3])}\fתיאור הגן והגג\n\n{GARDEN[3]}\n\n{text_of(BAKERY)}\n")
+
+    def test_a_finished_page_does_not_go_on(self) -> None:
+        one = paragraph(GARDEN, 100)
+        two = paragraph(EVENING, 100)
+        self.assertEqual(make([block(one, 0), block(two, 1)], pages=2).text, f"{text_of(GARDEN)}\f{text_of(EVENING)}\n")
+
+    def test_nothing_is_lost_added_or_moved(self) -> None:
+        a = paragraph(GARDEN, 100)
+        b = paragraph(EVENING, below(a), indent=3 * CHAR)
+        poem = short_lines(["שורה אחת קצרה", "שורה שנייה", "שלישית"], below(b, 2 * PITCH))
+        blocks = each(a + b + poem)
+        self.assertEqual(words_of(make(blocks).text), words_of(make(blocks, join=False).text))
+
+
+class HyphenTest(unittest.TestCase):
+    def _two_lines(self, first: str, second: str, extra: list[str] = ()) -> str:
+        lines = paragraph([first, second, "והנה סוף השורה."], 100)
+        rest = [(t, [RIGHT - len(t) * CHAR, 300 + i * PITCH, RIGHT, 310 + i * PITCH]) for i, t in enumerate(extra)]
+        return make(each(lines) + [block(rest)] * bool(rest)).text
+
+    def test_a_hyphen_is_kept_when_in_doubt(self) -> None:
+        text = self._two_lines("הם דיברו על המחש-", "בון הישן שעמד בפינה")
+        self.assertIn("המחש-בון", text)
+
+    def test_a_maqaf_is_never_dropped(self) -> None:
+        text = self._two_lines("המנהל הראשי ראש־", "העיר הגיע אל הכפר")
+        self.assertIn("ראש־העיר", text)
+
+    def test_a_hyphen_is_dropped_when_the_word_is_written_whole_elsewhere(self) -> None:
+        text = self._two_lines("הם דיברו על המחש-", "בון הישן שעמד בפינה", ["כל המחשבון הזה קטן מאוד"])
+        self.assertIn("המחשבון הישן", text)
+
+    def test_a_compound_with_a_hyphen_elsewhere_keeps_it(self) -> None:
+        text = self._two_lines("הם דיברו על בית-", "ספר חדש שנפתח בעיר", ["בית-ספר", "ביתספר"])
+        self.assertIn("בית-ספר חדש", text)
+
+    def test_a_dash_between_spaces_is_not_a_hyphen(self) -> None:
+        text = self._two_lines("הם דיברו על הבית ואחר כך -", "הלכו אל הנהר הרחב והארוך", ["כךהלכו"])
+        self.assertIn("כך - הלכו", text)
+
+    def test_a_mark_after_the_hyphen_keeps_it(self) -> None:
+        text = self._two_lines("הם דיברו על המחש-\u200f", "בון הישן שעמד בפינה", ["כל המחשבון הזה קטן מאוד"])
+        self.assertIn("-\u200fבון", text)
+
+    def test_a_soft_hyphen_is_dropped(self) -> None:
+        text = self._two_lines("הם דיברו על המחש\u00ad", "בון הישן שעמד בפינה")
+        self.assertIn("המחשבון הישן", text)
+
+
+class RecordTest(unittest.TestCase):
+    def _doc(self, join: bool = True) -> Document:
+        a = paragraph(GARDEN, 100)
+        b = paragraph(EVENING, below(a), indent=3 * CHAR)
+        return make(each(a + b), join=join)
+
+    def test_the_record_is_the_same_before_and_after_the_views(self) -> None:
+        doc = self._doc()
+        before = doc.to_json()
+        doc.text, doc.markdown, doc.to_docx()
+        self.assertEqual(doc.to_json(), before)
+        self.assertEqual(self._doc(join=False).to_json(), before)
+        self.assertEqual(len(json.loads(before)["blocks"]), 8)
+
+    def test_the_option_keeps_the_lines(self) -> None:
+        # One block for the whole column: with the option every printed line stays a line.
+        a = paragraph(GARDEN, 100)
+        b = paragraph(EVENING, below(a), indent=3 * CHAR)
+        doc = make([block(a + b)], join=False)
+        self.assertEqual(doc.text, "\n".join(GARDEN + EVENING) + "\n")
+        self.assertEqual(doc.markdown, "<!-- page 1 -->\n\n" + "  \n".join(GARDEN + EVENING) + "\n")
+        self.assertEqual(len(re.findall(r"<w:br/>", parts(doc)["word/document.xml"])), 7)
+
+    def test_markdown_has_the_paragraphs(self) -> None:
+        self.assertEqual(self._doc().markdown, f"<!-- page 1 -->\n\n{text_of(GARDEN)}\n\n{text_of(EVENING)}\n")
+        self.assertEqual(self._doc(join=False).markdown.count("  \n"), 0)
+
+    def test_word_has_the_paragraphs(self) -> None:
+        document = parts(self._doc())["word/document.xml"]
+        self.assertEqual(len(re.findall(r"<w:p>", document)), 2)
+        self.assertNotIn("<w:br/>", document)
+        lines = parts(self._doc(join=False))["word/document.xml"]
+        self.assertEqual(len(re.findall(r"<w:p>", lines)), 8)
+
+    def test_other_sources_are_left_as_they_are(self) -> None:
+        a = paragraph(GARDEN, 100)
+        doc = make([block(a, source="pdf_text")])
+        self.assertEqual(doc.text, "\n".join(GARDEN) + "\n")
+        self.assertEqual(paragraphs(doc.blocks)[0][1], False)
+
+    def test_a_page_on_its_side_is_left_alone(self) -> None:
+        # Lines that stand on end: taller than wide.
+        lines = [(f"שורה {i}", [100 + i * PITCH, 100, 100 + i * PITCH + HEIGHT, 300]) for i in range(6)]
+        doc = make(each(lines))
+        self.assertEqual(doc.text, "\n".join(t for t, _ in lines) + "\n")
+
+    def test_blocks_the_views_get_are_new(self) -> None:
+        a = paragraph(GARDEN, 100)
+        blocks = each(a)
+        shown = paragraphs(blocks)
+        self.assertEqual(len(shown), 1)
+        self.assertTrue(shown[0][1])
+        self.assertEqual(len(blocks), 4)
+        self.assertEqual(blocks[0].text, GARDEN[0])
+
+    def test_extract_takes_the_option(self) -> None:
+        html = "<html><body><p>שלום עולם</p></body></html>".encode()
+        self.assertTrue(heocr.extract(html)._join_paragraphs)
+        self.assertFalse(heocr.extract(html, join_paragraphs=False)._join_paragraphs)
+        self.assertEqual(heocr.extract(html).to_json(), heocr.extract(html, join_paragraphs=False).to_json())
+
+    def test_the_command_line_names_the_option(self) -> None:
+        self.assertTrue(_parser().parse_args(["x.png"]).join_paragraphs)
+        self.assertFalse(_parser().parse_args(["x.png", "--no-join-paragraphs"]).join_paragraphs)
+
+
+if __name__ == "__main__":
+    unittest.main()

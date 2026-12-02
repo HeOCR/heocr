@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 from heocr.contract import MAX_SPAN
+from heocr.paragraphs import view_blocks
 # The roles in the body flow, and the sections after it with their titles, as ``Document.text`` has them.
 from heocr.render import _INLINE_ROLES, _SECTIONS
 
@@ -300,7 +301,7 @@ def _body(doc: "Document") -> str:
     parts: list[str] = []
     previous: int | None = None
     page_break = False
-    for block in doc.blocks:
+    for block, _ in view_blocks(doc, doc.blocks):
         if block.role not in _INLINE_ROLES:
             continue
         where = block.page if block.page is not None else block.slide
