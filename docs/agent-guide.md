@@ -65,7 +65,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `text_layer_visual_order`, `reversed_after_line_building` | Layer is in visual order or remained reversed after line building; check route and reading order. |
 | `ocr_forced`, `text_layer_ignored`, `text_layer_ignored_broken_mapping` | OCR was forced or a layer was ignored, including for broken mapping; review OCR output. |
 | `route_unavailable`, `ocr_failed`, `ocr_call_failed` | A required route or OCR call failed; inspect `unread` and retry. |
-| `ocr_short_for_ink`, `table_cells_ink_unread`, `coverage_mismatch` | Detected ink or layer characters may be missing from output; review the page and `unread`. |
+| `ocr_short_for_ink`, `table_cells_ink_unread`, `coverage_mismatch` | Detected ink, text found on a photo, or layer characters may be missing from output; review the page and `unread`. |
 | `render_dpi_reduced`, `deskewed`, `ocr_rest_blank` | OCR render resolution was reduced, image deskewed, or the non-table remainder found blank; check image and resulting text. |
 | `dpi_assumed`, `image_downscaled` | Image DPI was assumed or the image downscaled; check OCR and coordinates. |
 | `page_rotated`, `text_sideways_on_screen`, `rotated_text_read`, `rotated_text_not_read`, `text_outside_page` | Rotation or text outside the displayed page affected reading; inspect the original and `unread`. |

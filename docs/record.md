@@ -26,7 +26,7 @@ Each page has:
 - `class`: `T1`–`T6`, or `empty` (see the README's class table);
 - `route`: how it was read, e.g. `text_layer`, `ocr`, `text_layer+ocr_regions`, `none`;
 - `signals`: what the classifier saw;
-- `coverage`: what was read (`chars_total`, `chars_read`, `chars_ocr`, `status`, image region counts, number checks);
+- `coverage`: what was read (`chars_total`, `chars_read`, `chars_ocr`, `status`, image region counts, number checks). An OCR page also has `ink_outside_ocr_share`, the share of its ink outside every line read, or, for a photo read piece by piece, `pieces_unread_share`, the share of the text found, by its length, that gave no words or only doubtful ones;
 - `flags`.
 
 ### PDF coordinates
@@ -196,7 +196,7 @@ Reasons are an open list. Those in use:
 | `format_not_supported` | A format with no route (EPUB, email, archives) |
 | `pdf_encrypted`, `pdf_unreadable`, `docx_unreadable`, `xlsx_unreadable`, `pptx_unreadable`, `html_unreadable`, `image_unreadable` | A file that does not open or parse |
 | `converter_unavailable`, `conversion_failed`, `conversion_timeout` | LibreOffice missing, refusing the file, or stopped at its time limit |
-| `ocr_route_unavailable`, `ocr_failed`, `ocr_found_no_text`, `ocr_short_for_ink` | Tesseract missing or failing, or a page whose ink OCR did not read |
+| `ocr_route_unavailable`, `ocr_failed`, `ocr_found_no_text`, `ocr_short_for_ink` | Tesseract missing or failing, or a page whose ink OCR did not read. On a photo read piece by piece (`ocr_photo_pieces`), `ocr_short_for_ink` is about the text that was found, not the ink: at least a tenth of it, by length, gave no words or only doubtful ones |
 | `ocr_skipped_no_ink` | OCR is enabled and a standalone image or frame fell below the ink threshold before recognition |
 | `ocr_call_failed` | Tesseract calls that failed or timed out (a second reading, a check, a cell), counted for the document: what they would have read is missing |
 | `image_region_not_read`, `image_region_too_small`, `image_region_no_text_found`, `image_region_ocr_low_confidence` | Image regions on text-layer pages |
