@@ -12,7 +12,7 @@ import heocr
 from heocr.contract import Block, Line
 from heocr.ocr.orientation import page_stands
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import CrnnReader, LineReading, ctc_characters, figures, figures_differ, input_width, line_box, read_page_lines, samekh_in_words, unwritable
+from heocr.ocr.crnn import CrnnReader, LineReading, ctc_characters, figures, figures_differ, input_width, line_box, ordered_as, read_page_lines, samekh_in_words, unwritable
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -38,6 +38,13 @@ class CrnnTest(unittest.TestCase):
         self.assertTrue(unwritable("שָׁלוֹם", alphabet))
         self.assertTrue(unwritable("café", alphabet))
         self.assertFalse(unwritable("שלוֹם 12\u200f \u200e3 © ■", alphabet))  # a speck, controls and marks are no reason
+
+    def test_an_english_line_keeps_its_order(self):
+        reading = LineReading("גינת הנחל Our partner group", (), "Our partner group גינת הנחל")
+        self.assertEqual(ordered_as(reading, "Our partner qroup גינת הנחל").text, "Our partner group גינת הנחל")
+        self.assertEqual(ordered_as(reading, "גינת הנחל Our partner qroup").text, "גינת הנחל Our partner group")
+        self.assertEqual(ordered_as(reading, "").text, reading.text)
+        self.assertEqual(ordered_as(LineReading("א 1"), "1 א").text, "א 1")  # one order only
 
     def test_figures_are_compared_as_a_set(self):
         self.assertTrue(figures_differ("סעיף 9197", "סעיף 919"))

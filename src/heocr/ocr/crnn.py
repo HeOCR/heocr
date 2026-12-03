@@ -8,6 +8,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import NamedTuple
 
@@ -68,10 +69,26 @@ def figures_differ(first: str, second: str) -> bool:
 
 
 class LineReading(NamedTuple):
-    """One line as the model reads it: its text, and each figure in it with the confidence of its least sure character."""
+    """One line as the model reads it: its text, and each figure in it with the confidence of its least sure character.
+
+    The model sees glyphs from left to right. ``text`` puts them in order as a line of a Hebrew page, ``left`` as a line of a
+    left-to-right one; the two differ only where a line holds both directions or figures beside Latin letters."""
 
     text: str
     figures: tuple[tuple[str, float], ...] = ()
+    left: str | None = None
+
+
+def ordered_as(reading: LineReading, first: str) -> LineReading:
+    """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction."""
+    if reading.left is None or reading.left == reading.text or not first.strip():
+        return reading
+    words = first.split()
+
+    def far(text):
+        return 1 - SequenceMatcher(None, words, text.split(), autojunk=False).ratio()
+
+    return reading._replace(text=reading.left) if far(reading.left) < far(reading.text) else reading
 
 
 def figures(text: str) -> list[str]:
@@ -212,7 +229,8 @@ class CrnnReader:
         characters, sure = ctc_characters(tokens, self.alphabet, best, WIDE_GAP * self.height / STRIDE)
         # The model writes the line as it looks, left to right, and a figure stands the same way there as in the text.
         found = tuple((m.group(), min(sure[m.start():m.end()])) for m in _FIGURE.finditer(characters))
-        return LineReading(samekh_in_words(self._get_display(characters, base_dir="R")), found)
+        return LineReading(samekh_in_words(self._get_display(characters, base_dir="R")), found,
+                           samekh_in_words(self._get_display(characters, base_dir="L")))
 
     def recognize_many(self, crops) -> list[str | None]:
         """Read many line crops; one text per crop, as ``recognize`` gives for one."""
@@ -274,6 +292,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         readings = everything[position:position + len(boxes)]
         position += len(boxes)
         original = block.text
+        readings = [reading and ordered_as(reading, line.text) for line, reading in zip(block.lines, readings, strict=True)]
         kept = [reading is not None and (line._inserted or unwritable(line.text, reader.alphabet))
                 for line, reading in zip(block.lines, readings, strict=True)]
         doubtful = any(reading is None for reading in readings)
@@ -334,6 +353,7 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
     read_any = False
     for k, line in enumerate(lines):
         reading = found[k] if k in found else LineReading("")
+        reading = reading and ordered_as(reading, line.text)
         if reading is not None and (any(word.inserted for word in line.words) or unwritable(line.text, reader.alphabet)):
             reading = None
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))
