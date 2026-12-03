@@ -8,6 +8,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **The CRNN line reader no longer needs python-bidi:** heocr restores the reading order of its training labels and keeps niqqud on the printed letters.
 
+- **CRNN words can carry confidence in JSON.** Opt in with `--crnn-word-confidence` to get the least sure letter, its underlying scores and a possible alternate word on CRNN prose lines.
+
 ## 0.4.1 (2026-12-03)
 
 ### What was wrong in 0.4.0 and is fixed

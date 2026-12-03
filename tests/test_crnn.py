@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -9,7 +10,7 @@ from PIL import Image
 
 import heocr
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import CrnnReader, ctc_characters, input_width, line_box
+from heocr.ocr.crnn import CrnnReader, LineReading, ctc_characters, input_width, line_box
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -27,6 +28,8 @@ class CrnnTest(unittest.TestCase):
                 CrnnReader(model, "0" * 64)
             with self.assertRaisesRegex(ValueError, "supply both"):
                 heocr.extract(b"x", crnn_model=model)
+            with self.assertRaisesRegex(ValueError, "needs a CRNN model"):
+                heocr.extract(b"x", crnn_word_confidence=True)
             with self.assertRaisesRegex(ValueError, "needs Hebrew OCR"):
                 heocr.extract(b"x", ocr=False, crnn_model=model, crnn_sha256="0" * 64)
 
@@ -50,6 +53,17 @@ class CrnnTest(unittest.TestCase):
                 backend = {"crnn_model": "local.onnx", "crnn_sha256": reader.sha256}
                 direct = heocr.extract(pdf, **options, **backend, repairs=False)
                 repaired = heocr.extract(pdf, **options, **backend)
+                words = [
+                    {"text": m[0], "start": m.start(), "end": m.end(), "confidence": 80.0,
+                     "letter_confidences": [80.0] * len(m[0]), "letter_margins": [65.0] * len(m[0]),
+                     "letter_blank_confidences": [5.0] * len(m[0])}
+                    for m in re.finditer(r"\S+", raw)
+                ]
+                reader.recognize_many.side_effect = lambda crops, *, word_confidence: [
+                    LineReading(raw, words) for _ in crops
+                ]
+                scored = heocr.extract(pdf, **options, **backend, crnn_word_confidence=True)
+
 
         for old, new in zip(baseline.blocks, direct.blocks, strict=True):
             self.assertEqual(old.bbox, new.bbox)
@@ -64,3 +78,13 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(repaired.blocks[0].lines[0].text, "המחברת נפתחה, וירד גשם")
         self.assertNotIn("local.onnx", repaired.to_json())
         self.assertEqual(heocr.validate(repaired.to_dict()), [])
+        unscored = repaired.to_dict()["blocks"][0]["lines"][0]
+        serialized = scored.to_dict()
+        self.assertEqual(heocr.validate(serialized), [])
+        line = serialized["blocks"][0]["lines"][0]
+        self.assertNotIn("words", unscored)
+        self.assertEqual(line["text"], unscored["text"])
+        self.assertEqual([w["text"] for w in line["words"]], ["המחברת", "גשם"])
+        self.assertTrue(all(line["text"][w["start"]:w["end"]] == w["text"] for w in line["words"]))
+        line["words"][0]["letter_margins"] = []
+        self.assertTrue(heocr.validate(serialized))
