@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 
 from heocr.models import pin_sha256
-from heocr.ocr.bidi import display
+from heocr.ocr.bidi import logical_with_order
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
@@ -136,7 +136,12 @@ class CrnnReader:
             best = (best.max(axis=-1) / best.sum(axis=-1))[tokens != 0]
             if best.size and float(best.mean()) < self.min_confidence:
                 return None
-        return display(ctc_characters(tokens, self.alphabet))
+        return self._logical(ctc_characters(tokens, self.alphabet))[0]
+
+    @staticmethod
+    def _logical(visual: str) -> tuple[str, list[int]]:
+        """Reading order and the visual CTC index of each character."""
+        return logical_with_order(visual)
 
     def recognize_many(self, crops) -> list[str | None]:
         """Read many line crops; one result per crop, as ``recognize`` gives for one.

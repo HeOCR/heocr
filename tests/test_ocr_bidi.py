@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from heocr.ocr.bidi import display
+from heocr.ocr.bidi import display, logical_with_order
 
 
 class BidiReferenceTest(unittest.TestCase):
@@ -17,7 +17,7 @@ class BidiReferenceTest(unittest.TestCase):
         self.assertEqual(len(rows), 240)
         for visual, reference in rows:
             with self.subTest(visual=visual):
-                self.assertEqual(display(visual), reference)
+                self.assertEqual(logical_with_order(visual)[0], reference)
 
     def test_brackets_round_trip_through_fribidi_visual_order(self):
         rows = self.rows["bracket_round_trips"]
@@ -26,6 +26,13 @@ class BidiReferenceTest(unittest.TestCase):
             with self.subTest(logical=logical):
                 self.assertEqual(display(logical), visual)
                 self.assertEqual(display(visual), logical)
+
+    def test_ctc_targets_round_trip_without_reattaching_marks(self):
+        for text, target in self.rows["ctc_round_trips"]:
+            with self.subTest(text=text):
+                logical, order = logical_with_order(target)
+                self.assertEqual(logical, text)
+                self.assertEqual(sorted(order), list(range(len(target))))
 
     def test_niqqud_stays_with_its_letter(self):
         # L3: for base-first glyph strings, the old Python backend puts the

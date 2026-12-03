@@ -28,6 +28,20 @@ WITH_BRACKETS = (
 )
 
 
+# Code-point labels from the training transform. Keep both orders of the
+# shva and dagesh on ב (the runtime must not normalize their order).
+CTC_LABELS = (
+    "דוגמה בְּלִי־רֹעַ חדש",
+    "דוגמה בְּלִי־רֹעַ חדש",
+    "א֖ב צִיוּן בְּ [12] שדה",
+    "א֖ב צִיוּן בְּ [12] שדה",
+    "הערה pH (19) לַחֲזֹר",
+    "בספר (12) עֵץ ירוק",
+    "בְּקִיר Lab [A (12)] תָּא",
+    "נתון UTC 14/03/2032 כחול",
+)
+
+
 def visual_order(lines):
     """Use FriBidi for N0, mirroring and combining marks after their bases."""
     return subprocess.run(
@@ -45,9 +59,12 @@ def main():
 
     plain = visual_order(invented_lines(BRACKET_FREE))
     logical = invented_lines(WITH_BRACKETS)
+    targets = [(text, get_display(text, base_dir="R")) for text in CTC_LABELS]
+    assert all(get_display(target, base_dir="R") == text for text, target in targets)
     rows = {
         "python_bidi": [(line, get_display(line, base_dir="R")) for line in plain],
         "bracket_round_trips": list(zip(logical, visual_order(logical), strict=True)),
+        "ctc_round_trips": targets,
     }
     output = Path(__file__).resolve().parents[1] / "fixtures" / "bidi_reference.json"
     output.write_text(
