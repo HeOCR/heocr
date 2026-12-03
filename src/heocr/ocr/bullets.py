@@ -7,6 +7,7 @@ import re
 _HEBREW = re.compile(r"[א-ת]")
 _DIRECTION = "\u200e\u200f"
 _MARKERS = "■●•₪@"
+_MISREAD = re.compile(r"[&@₪]{1,3}\Z")
 
 
 def _filled_mark(gray, box) -> bool:
@@ -14,8 +15,7 @@ def _filled_mark(gray, box) -> bool:
     from PIL import Image
 
     x0, y0, x1, y1 = map(round, box)
-    w, h = x1 - x0, y1 - y0
-    if not 4 <= min(w, h) or max(w, h) > 1.32 * min(w, h):
+    if min(x1 - x0, y1 - y0) < 4:
         return False
     if not 0 <= x0 < x1 <= gray.width or not 0 <= y0 < y1 <= gray.height:
         return False
@@ -27,6 +27,12 @@ def _filled_mark(gray, box) -> bool:
         return False
     cut = ink + (paper - ink) * .5
     mask = crop.point(lambda value: 255 if value < cut else 0)
+    if not (bounds := mask.getbbox()):
+        return False
+    mask = mask.crop(bounds)
+    w, h = mask.size
+    if min(w, h) < 4 or max(w, h) > 1.38 * min(w, h):
+        return False
     if sum(mask.histogram()[1:]) < .62 * w * h:
         return False
     # A solid mark has ink through its centre and contiguous strokes from
@@ -44,7 +50,18 @@ def _filled_mark(gray, box) -> bool:
             and all(contiguous(pixels[x::12]) for x in range(2, 10)))
 
 
-def restore(image, lines) -> None:
+def _wider_box(box, following, gray):
+    """The original page can show ink clipped by a single-line OCR crop."""
+    x0, y0, x1, y1 = box
+    height = min(y1 - y0, following[3] - following[1])
+    # OCR word boxes can overlap when the crop has been padded or bent.
+    # Keep the expansion on the marker side of the two word centres.
+    middle = (x0 + x1 + following[0] + following[2]) / 4
+    return (max(middle, x0 - .42 * height, 0), max(y0 - .2 * height, 0),
+            min(x1 + .75 * height, gray.width), min(y1 + .2 * height, gray.height))
+
+
+def restore(image, lines, *, original_page=False) -> None:
     """Normalize printed square and disc list markers to a single bullet."""
     candidates = [line for line in lines if len(line.words) >= 2 and any(c in line.text for c in _MARKERS)
                   and line.text == " ".join(w.text for w in line.words)]
@@ -52,18 +69,20 @@ def restore(image, lines) -> None:
         return
     gray = image if image.mode == "L" else image.convert("L")
     for line in candidates:
-        words = sorted(line.words, key=lambda word: word.bbox[2], reverse=True)
-        first, following = words[:2]
-        mark = first.text.strip(_DIRECTION)
-        if (len(mark) != 1 or mark not in _MARKERS or mark == "•"
-                or first.bbox[0] <= following.bbox[2] or not _HEBREW.search(following.text)
-                or any(c.isdigit() for c in following.text)):
-            continue
-        if mark in "₪@" and not _filled_mark(gray, first.bbox):
-            continue
-        first.text = first.text.replace(mark, "•")
-        if line.words[0] is not first:
-            line.words[:] = [first, *(word for word in line.words if word is not first)]
-            line.confidences[:] = [w.confidence for w in line.words]
+        words = sorted(line.words, key=lambda word: word.bbox[0] + word.bbox[2], reverse=True)
+        for i, (word, following) in enumerate(zip(words, words[1:])):
+            mark = word.text.strip(_DIRECTION)
+            neighbors = words[max(0, i - 1):i] + [following]
+            if not _HEBREW.search(following.text) or any(c.isdigit() for neighbor in neighbors for c in neighbor.text):
+                continue
+            separated = word.bbox[0] > following.bbox[2]
+            if mark in ("■", "●"):
+                if not separated:
+                    continue
+            elif (not _MISREAD.fullmatch(mark) or not any(c in mark for c in "₪@")
+                  or not ((separated and _filled_mark(gray, word.bbox))
+                          or (original_page and _filled_mark(gray, _wider_box(word.bbox, following.bbox, gray))))):
+                continue
+            word.text = word.text.replace(mark, "•")
+            line.marks_turned[mark, "•"] += 1
         line.text = " ".join(w.text for w in line.words)
-        line.marks_turned[mark, "•"] += 1

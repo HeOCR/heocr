@@ -2908,7 +2908,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so, and the turn the
     page is to be read in from here on (``turn``, or the one found here). ``confirm``: look at every figure in its short lines
     again, and flag those in tables that are not borne out. ``drop``: a table cell of one or two digits that is not stays empty."""
-    from heocr.ocr import hardphoto, pieces as found, wayup
+    from heocr.ocr import bullets, hardphoto, pieces as found, wayup
 
     engine = engine_for(doc)
     if engine is None or engine.psm != 3 or not hasattr(engine, "recognize_batch"):
@@ -2940,6 +2940,8 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if not result.words or (result.mean_confidence or 0) < PIECES_MIN_CONFIDENCE:
         return None, turn
     gray = image.convert("L")
+    if doc.options.get("repairs", True):
+        bullets.restore(gray, result.lines, original_page=True)
     boxes = _bracket_boxes(gray, read, pieces)
     numbers = _ocr_number_engine(doc)
     number_words = None

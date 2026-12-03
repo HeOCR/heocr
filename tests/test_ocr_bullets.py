@@ -38,3 +38,13 @@ class OcrBulletTest(unittest.TestCase):
                 line = self.line(mark)
                 bullets.restore(gray, [line])
                 self.assertEqual(line.text, "• רשימה")
+
+    def test_original_page_bears_out_a_clipped_or_split_sign(self):
+        gray = Image.new("L", (160, 40), 255)
+        ImageDraw.Draw(gray).rectangle((131, 9, 150, 28), fill=0)
+        line = self.line("&@")
+        line.words[0].bbox[2] = 138
+        bullets.restore(gray, [line])
+        self.assertEqual(line.text, "&@ רשימה")
+        bullets.restore(gray, [line], original_page=True)
+        self.assertEqual(line.text, "• רשימה")
