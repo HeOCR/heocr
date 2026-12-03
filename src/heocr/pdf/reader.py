@@ -2667,11 +2667,12 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
                    rendered=None, *, turn=None, **options) -> None:
     """Read a page by OCR: a photo piece by piece, when that reads well (``heocr.ocr.pieces``); else the ordinary way."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
-    pieces = None
+    pieces, sure = None, False
     doc._photo = page is None and _taken_by_camera(rendered[0], signals, flags, width, height)
     if doc._photo and _reads_photos(doc):
         sure, turn = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn)
         if sure is not None and (sure >= PIECES_SURE or time_up(doc)):
+            _photo_unsure(doc, index, first_block, first_page)
             return
         if sure is not None:  # doubtful: the page is read the ordinary way too, and the fuller reading stays
             pieces = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
@@ -2679,6 +2680,24 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
     _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
     if pieces is not None and _sure_letters(pieces[0]) * PIECES_AGAINST >= _sure_letters(doc.blocks[first_block:]):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
+    if sure is not False:  # it was read as a photo first
+        _photo_unsure(doc, index, first_block, first_page)
+
+
+def _photo_unsure(doc: Document, index: int, first_block: int, first_page: int) -> None:
+    """Warn about a photo that stays hard to read, whichever way it was read in the end: the words that were read average too low a
+    confidence, so text, and figures above all, may be wrong though they look right. A page already warned about is left."""
+    if len(doc.pages) != first_page + 1 or "ocr_short_for_ink" in doc.pages[-1].flags:
+        return
+    read = [(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row)), sure)
+            for block in doc.blocks[first_block:] if (sure := (block.ocr or {}).get("mean_confidence")) is not None]
+    total = sum(count for count, _ in read)
+    average = sum(count * sure for count, sure in read) / total if total else 100.0
+    if average < PHOTO_UNSURE:
+        doc.pages[-1].flags.append("ocr_short_for_ink")
+        doc.pages[-1].coverage["status"] = "partial"
+        doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index,
+                                 detail=f"a photo that is hard to read: its words average a confidence of {average:.0f}"))
 
 
 def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
@@ -2700,6 +2719,7 @@ def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_clas
 PIECES_MIN_CONFIDENCE = 60.0  # a photo read piece by piece is kept when its words average this much; else it is read as any page
 PIECES_SURE = 85.0  # words averaging less: the page is read the ordinary way too ...
 PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters
+PHOTO_UNSURE = 70.0  # a photo whose words average less carries a warning
 PIECES_PARAGRAPH = 0.8  # line heights of space between two lines start a new block
 
 
@@ -2740,7 +2760,7 @@ def _sure_letters(blocks) -> int:
 def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn) -> tuple:
     """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so, and the turn the
     page is to be read in from here on (``turn``, or the one found here)."""
-    from heocr.ocr import pieces as found, wayup
+    from heocr.ocr import hardphoto, pieces as found, wayup
 
     engine = engine_for(doc)
     if engine is None or engine.psm != 3 or not hasattr(engine, "recognize_batch"):
@@ -2765,7 +2785,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 flags = flags + ["ocr_page_turned"]
         if not pieces or not found.upright(pieces):
             return None, turn
-        read = found.read(engine, image, pieces, RENDER_DPI)
+        read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc))
     except OcrUnavailable:
         return None, turn
     result = OcrResult([line for line, _ in read])

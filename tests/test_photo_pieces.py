@@ -16,7 +16,7 @@ from heocr import models
 from heocr.ocr import pieces, wayup
 from heocr.ocr.pieces import Piece
 from heocr.ocr.regions import is_photo
-from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
+from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
 from heocr.pdf import reader
 
 
@@ -203,6 +203,8 @@ class Reader:
 
     def recognize_batch(self, images, dpi, *, psm):
         self.batches += 1
+        if images and not self.texts:
+            raise OcrUnavailable("no more readings")  # a second reading fails: the first one stands
         return [self.result(self.texts.pop(0), image.size) for image in images]
 
     def result(self, text, size):
@@ -353,6 +355,14 @@ class ReaderTest(unittest.TestCase):
         thin = self.extract(self.LINES, Reader([words] * 3, confidence=78.0, page=page(2)))
         self.assertIn("ocr_photo_pieces", thin.pages[0].flags)
         self.assertEqual(sum(len(block.lines) for block in thin.blocks), 3)
+
+    def test_a_photo_that_stays_hard_to_read_says_so(self):
+        for confidence, warned in ((65.0, True), (75.0, False)):
+            with self.subTest(confidence=confidence):
+                doc = self.extract(self.LINES, Reader(["שורה ראשונה כאן"] * 3, confidence=confidence))
+                self.assertIn("ocr_photo_pieces", doc.pages[0].flags)
+                self.assertEqual(doc.pages[0].flags.count("ocr_short_for_ink"), int(warned))  # once, whatever the reasons
+                self.assertEqual(sum(entry.reason == "ocr_short_for_ink" for entry in doc.unread), int(warned))
 
     def test_noise_is_not_kept(self):
         engine = Reader(["א ב", "ג ד", "ה ו"], confidence=30.0)
