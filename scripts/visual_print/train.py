@@ -53,7 +53,12 @@ def augment(raw, rng):
     if rng.random() < .45:
         paper = paper - rng.uniform(8, 56) * np.exp(-((x - rng.uniform(-.9, .9)) / rng.uniform(.1, .5)) ** 2)[None, :]
     noise = np.random.default_rng(rng.randrange(1 << 32)).normal(0, rng.uniform(0, 5.5), pixels.shape)
-    return (1.0 - np.clip(paper - foreground + noise, 0, 255).astype(np.float32) / 255)[None]
+    view = 1.0 - np.clip(paper - foreground + noise, 0, 255).astype(np.float32) / 255
+    # Scanning orientation is independent of the print class. The visual
+    # preflight runs before the OCR reader's existing orientation fix.
+    if rng.random() < .30:
+        view = view[::-1, ::-1].copy()
+    return view[None]
 
 
 class Views(Dataset):

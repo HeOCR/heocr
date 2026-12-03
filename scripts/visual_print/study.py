@@ -44,7 +44,7 @@ def visualize_decisions(rows, predict):
             try:
                 images = (open_page(available[i], pages[i]["source"]) for i in print_kind.page_indexes(len(pages)))
                 choice, reason, strips, votes = print_kind.decide(images, predict)
-            except (OSError, ValueError):
+            except (ImportError, OSError, ValueError):
                 reason = "decode_or_inference_failed"
         decisions.append({"doc": doc, "expected": expected, "choice": choice, "reason": reason,
                           "pages": [row["id"] for row in pages], "strips": strips, "votes": votes,

@@ -128,14 +128,16 @@ def predictor(path: Path, expected_sha256: str):
 
     with path.open("rb") as stream:
         data = stream.read(MAX_MODEL_BYTES + 1)
-    if len(data) > MAX_MODEL_BYTES or hashlib.sha256(data).hexdigest() != expected_sha256:
+    if len(data) >= MAX_MODEL_BYTES or hashlib.sha256(data).hexdigest() != expected_sha256:
         raise ValueError("print classifier size or SHA-256 differs")
     # The optional file is a locally trusted artifact. A digest checks identity, not author trust.
     try:
         session = _session(data)
-    except (onnxruntime.capi.onnxruntime_pybind11_state.InvalidGraph,
+    except (onnxruntime.capi.onnxruntime_pybind11_state.InvalidArgument,
+            onnxruntime.capi.onnxruntime_pybind11_state.InvalidGraph,
             onnxruntime.capi.onnxruntime_pybind11_state.InvalidProtobuf,
-            onnxruntime.capi.onnxruntime_pybind11_state.Fail) as exc:
+            onnxruntime.capi.onnxruntime_pybind11_state.Fail,
+            onnxruntime.capi.onnxruntime_pybind11_state.RuntimeException) as exc:
         raise ValueError("invalid print classifier") from exc
     inputs, outputs = session.get_inputs(), session.get_outputs()
     if len(inputs) != 1 or len(outputs) != 1 or list(inputs[0].shape[1:]) != [1, HEIGHT, WIDTH]:
