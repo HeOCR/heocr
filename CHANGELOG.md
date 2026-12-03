@@ -6,6 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Formulas inside Hebrew sentences are read in order in PDFs with a text layer.** "x + 2 = 5" came out as "5 = x + 2", and "f(K) = K² − 2" as "2 − f(K) = K2", because heocr takes two numbers with a space between them for two parts of a right-to-left line. A formula is now read from left to right as one unit, and its brackets are paired. Only sure formulas count: with variables or functions ("sin"), a relation such as "=" or "<" (or operators inside brackets), and brackets that match. A remark after a number, "44% (p < 0.05)", keeps its place and its brackets too. Dates, ranges, prices, phone numbers and calculations with numbers alone are read as before. Known limits: a formula that starts with a number and was typed straight into a Hebrew paragraph ("3 + x = 8") is laid out on the page as "x = 8 + 3" and is read that way; raised and lowered figures stay plain ("K2").
 - **Fonts with tall letter boxes no longer mix columns or run words together in PDFs.** Some fonts (Heebo, Alef, Noto Sans Hebrew, Segoe UI) leave much room above and below their letters. heocr took that room for the size of the letters. Two columns 10 points apart were read straight across, and the narrow spaces of a tight line were dropped ("אישלאידע"). For spaces between words, and for telling columns from tables, it now goes by the type size where the box is more than 1.2 times that. Pages in other fonts are read as before.
 
 ## 0.4.0

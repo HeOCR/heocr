@@ -57,6 +57,7 @@ _BRACKETS = frozenset("()[]{}<>")
 FRACTIONS = frozenset("¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞↉")
 _PUNCT_HUG = _OPENING | _CLOSING
 
+from heocr.pdf.formulas import resolve_formulas
 from heocr.repairs import PDF_SIGN_PAIRS, other_of_pair
 
 
@@ -714,7 +715,9 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
             resolved[k] = side
         i = j
     if rtl:
+        resolve_formulas(texts, types, resolved)
         _latin_brackets(texts, types, resolved, latin_lead)
+        resolve_formulas(texts, types, resolved)  # they are settled, whatever stands beside them
     elif "R" in types and "L" in types:
         _hebrew_in_ltr(texts, types, resolved)
     flags: list[str] = []
