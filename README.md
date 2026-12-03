@@ -92,7 +92,8 @@ The model cards describe the held-out measurements for the individual weights.
 Automatic uses modern documents for born-digital inputs. For scans, it checks
 for sustained niqqud, then compares the documents, literature and old-print
 probe scores. A clear winner routes directly. A close three-way probe matches
-the nearest calibrated domain profile. The final decision is in
+the nearest calibrated domain profile. Unpointed specialists must beat the
+modern-documents score by at least 0.02. The final decision is in
 `options.ocr.model_route` and each OCR block records its effective route in
 `ocr.model_route`.
 See the [Automatic routing guide](docs/guide.md#automatic-routing-for-the-app).

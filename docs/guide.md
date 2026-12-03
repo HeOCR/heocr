@@ -126,7 +126,8 @@ lines from at most three OCR pages. Sustained niqqud selects the pointed model.
 Otherwise the highest confidence and spelling score wins if it leads clearly
 or some models have no comparable reading. For a close three-way probe, the
 router matches the score gaps and highest score to the nearest domain's
-calibrated profile. The deciding page is reread if the choice changes.
+calibrated profile. An unpointed specialist must also beat the modern-documents
+score by at least 0.02. The deciding page is reread if the choice changes.
 Any earlier reads keep their own model and reason in the block record.
 
 The final decision appears in `options.ocr.model_route`, with the effective model on

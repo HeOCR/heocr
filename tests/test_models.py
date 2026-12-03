@@ -981,7 +981,7 @@ class AutoRouteTest(unittest.TestCase):
         self.assertEqual(route["model"], "heb")
         self.assertEqual(route["unavailable"], "heocr_modern_measured")
 
-    def test_close_scan_can_select_any_of_the_three_score_profiles(self) -> None:
+    def test_close_scan_requires_a_margin_over_the_document_model(self) -> None:
         pins = self.measured_models()
         cases = (
             ("93.51", "92.54", "92.97", "modern-documents"),
@@ -995,8 +995,10 @@ class AutoRouteTest(unittest.TestCase):
                     self.log.unlink(missing_ok=True)
                     doc = heocr.extract(SCAN, tesseract=FAKE, ocr_model="auto", check_numbers=False)
                 route = self.route(doc)
-                self.assertEqual((route["domain"], route["reason"]), (domain, "probe_nearest"))
-                self.assertIn((routes.model_for(domain), "3"), self.recognition_langs())
+                reason = "probe_nearest" if domain == routes.DEFAULT_DOMAIN else "probe_switch_margin"
+                self.assertEqual((route["domain"], route["reason"]), (routes.DEFAULT_DOMAIN, reason))
+                page_reads = [lang for lang, psm in self.recognition_langs() if psm == "3"]
+                self.assertEqual(page_reads, [routes.model_for(routes.DEFAULT_DOMAIN)])
 
     def test_partial_probe_uses_the_best_available_score(self) -> None:
         self.assertEqual(routes._choose_scan_domain({routes.DEFAULT_DOMAIN: 0.8, "old-print": 0.81}),

@@ -89,6 +89,8 @@ PROBE_MIN_WORDS = 3
 # the DEV median of (documents - literature, old print - literature, max score).
 _PROBE_SCORE_SCALE = 100_000
 _PROBE_MARGIN = 4_000
+# A profile can pick a specialist whose score is actually below the default.
+_SWITCH_MARGIN = 2_000
 _PROBE_CENTERS = {
     DEFAULT_DOMAIN: (540, -430, 93_510),
     "modern-literature": (-110, -600, 92_570),
@@ -275,4 +277,8 @@ def _decide(doc) -> None:
     if unavailable:
         evidence["probe_unavailable"] = unavailable
     domain, reason = _choose_scan_domain(scores)
+    if domain != DEFAULT_DOMAIN:
+        advantage = round((scores[domain] - scores[DEFAULT_DOMAIN]) * _PROBE_SCORE_SCALE)
+        if advantage < _SWITCH_MARGIN:
+            domain, reason = DEFAULT_DOMAIN, "probe_switch_margin"
     doc._route = _decision(domain, reason, scores=scores, **evidence)
