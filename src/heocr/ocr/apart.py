@@ -55,9 +55,20 @@ def _apart_run(pieces) -> int:
     return best
 
 
+def _rows_inside(table, pieces) -> int:
+    """How many rows the pieces make that stand inside a table's box: cells of columns that were left out of it."""
+    x0, y0, x1, y1 = table
+    within = [box for box in pieces if x0 < (box[0] + box[2]) / 2 < x1 and y0 < (box[1] + box[3]) / 2 < y1]
+    return len(_rows(within, median(box[3] - box[1] for box in within))) if within else 0
+
+
 def rows_apart(blocks) -> int:
-    """The most consecutive rows whose cells were read as separate lines outside tables."""
-    return _apart_run(_short_boxes(blocks))
+    """The most rows whose cells were read as separate lines: consecutive ones outside tables, or those inside the box of a table
+    without ruling lines that does not hold them. Such a table was put together from some of its columns only."""
+    blocks = list(blocks)
+    pieces = _short_boxes(blocks)
+    inside = [_rows_inside(block.bbox, pieces) for block in blocks if block.kind == "table" and block.bbox and "unruled_table" in block.flags]
+    return max([_apart_run(pieces), *inside])
 
 
 def _between_table_fragments(blocks, pieces) -> bool:
@@ -89,4 +100,4 @@ def _between_table_fragments(blocks, pieces) -> bool:
 def columns_apart(blocks) -> bool:
     blocks = list(blocks)
     pieces = _short_boxes(blocks)
-    return _apart_run(pieces) >= ROWS or _between_table_fragments(blocks, pieces)
+    return rows_apart(blocks) >= ROWS or _between_table_fragments(blocks, pieces)

@@ -109,6 +109,31 @@ class PiecesOnScansTest(unittest.TestCase):
         (table,) = [block for block in result.blocks if block.kind == "table"]
         self.assertEqual([tuple(cell.text for cell in row) for row in table.cells], rows)
 
+    def test_a_table_made_of_some_of_its_columns_is_read_again(self):
+        rows = [(name, str(12 + k), str(340 + k), str(900 + k)) for k, name in enumerate(("כוסות", "ספרים", "מדפים", "ערכות", "מנורות"))]
+        centres = (1050, 750, 450, 150)
+        self.found = [Piece((x, 300 + 70 * k), 130, 34, 0.0) for k in range(5) for x in centres]
+        points = 72 / 200
+
+        def box(x, k):
+            return [v * points for v in (x - 60, 283 + 70 * k, x + 60, 317 + 70 * k)]
+
+        def read(doc, index, page, width, height, page_class, signals, page_text, flags, *rest, **options):
+            ocr = {"status": "unverified", "mean_confidence": 71.0}
+            bounds = [*box(centres[-1], 0)[:2], *box(centres[0], 4)[2:]]
+            doc.blocks.append(Block(kind="table", page=index, bbox=bounds, source="ocr", flags=["unruled_table"],
+                                    cells=[[Cell(row[0]), Cell(row[3])] for row in rows], ocr=ocr))  # the names and the sums only
+            for column in (1, 2):
+                lines = [Line(row[column], box(centres[column], k)) for k, row in enumerate(rows)]
+                doc.blocks.append(Block(kind="text", page=index, bbox=[*lines[0].bbox[:2], *lines[-1].bbox[2:]], source="ocr",
+                                        text="\n".join(line.text for line in lines), lines=lines, ocr=ocr))
+            doc.pages.append(Page(index, width, height, page_class, "ocr", dict(signals), {"chars_total": 0, "chars_read": 60}, list(flags)))
+
+        doc = self.extract(read, Reader([value for row in rows for value in row]))
+        self.assertIn("ocr_pieces_for_misread_tables", doc.pages[0].flags)
+        (table,) = [block for block in doc.blocks if block.kind == "table"]
+        self.assertEqual([tuple(cell.text for cell in row) for row in table.cells], rows)
+
     def test_a_page_that_reads_well_is_not_touched(self):
         engine = Reader([])
         doc = self.extract(ordinary("טקסט", ["ocr_short_for_ink"]), engine)
