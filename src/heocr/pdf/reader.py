@@ -22,7 +22,7 @@ from heocr import repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
-from heocr.ocr import lone, magazine, orientation, rowsums
+from heocr.ocr import lone, magazine, orientation, prose, rowsums
 from heocr.ocr import signs as mark_shapes
 from heocr.ocr.tesseract import Asking, OcrLine, OcrResult, OcrWord, ReadLater, Tesseract, forget_ahead, read_wanted
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
@@ -3677,12 +3677,19 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             elif profile := doc.options["ocr"].get("profile"):
                 signals["ocr_phone_geometry_line_sha256"] = profile["line_model_sha256"]
     columns = None
-    editorial_changed = False
+    prose_ordered = False
     if (page_class == "T5" and doc._rtl and not layout and not (grids or rectified or learned_grids or page_failed)
             and magazine.has_editorial_line_count(result.lines)
             and not (ticks or digit_rows or doc._form_grid_recovery or time_up(doc))):
         editorial = magazine.editorial_order(gray, result.lines)
         if editorial is not None and editorial.accepts_tables(unruled):
+            if doc.options.get("repairs", True):
+                recovered_words = prose.reread_split_columns(
+                    gray, result.lines, editorial.body, engine, round(scale * 72), lambda: time_up(doc),
+                    exclude=[panel.box for panel, _, _ in editorial.panel_groups],
+                )
+                if recovered_words:
+                    signals["ocr_split_column_words"] = recovered_words
             reverse_type = (editorial.recover_reverse_type(gray, engine, round(scale * 72))
                             if doc.options.get("repairs", True) else 0)
             if reverse_type:
@@ -3690,8 +3697,30 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             if unruled or editorial.captions or [id(line) for line in editorial.lines] != [id(line) for line in result.lines]:
                 columns = editorial.paragraphs()
                 result, unruled, taken = OcrResult(columns), [], set()
-                editorial_changed = True
+                prose_ordered = True
                 flags = flags + ["reading_order_editorial_unverified"]
+    if (columns is None and page_class == "T5" and doc._rtl and not layout
+            and not (unruled or grids or rectified or learned_grids or page_failed
+                     or ticks or digit_rows or doc._form_grid_recovery)
+            and len(result.lines) >= 12 and not time_up(doc)):
+        def reread(groups):
+            if doc.options.get("repairs", True):
+                count = prose.reread_split_columns(
+                    gray, result.lines, groups, engine, round(scale * 72), lambda: time_up(doc),
+                )
+                if count:
+                    signals["ocr_split_column_words"] = count
+
+        columns = prose.column_order(gray, result.lines, reread=reread)
+        if columns is not None:
+            flags = flags + ["reading_order_ocr_prose_columns_unverified"]
+        else:
+            columns = prose.margin_headings(result.lines, *page_image.size)
+            if columns is not None:
+                flags = flags + ["reading_order_ocr_margin_headings_unverified"]
+        if columns is not None:
+            result = OcrResult(columns)
+            prose_ordered = True
     if layout and doc._rtl:
         ltr_changes += ocr_layout.normalize_ltr(line for line in result.lines if id(line) not in taken)
         if ltr_changes:
@@ -3707,7 +3736,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                     result = OcrResult(columns)
                     flags = flags + ["ocr_layout_issuer_staggered_lanes"]
     form_tables = [t.bbox for t in grids]
-    margin_page = image.size if doc._rtl and not editorial_changed and not unruled and not (grids or rectified) else None
+    margin_page = image.size if doc._rtl and not prose_ordered and not unruled and not (grids or rectified) else None
     record_lines = page is not None and page_class == "T5" and margin_page is not None
     scan_marks = settings.get("form_scan_marks") and page_class == "T5" and not camera_jpeg
     form_grid = doc._form_grid_recovery and page_class == "T5"

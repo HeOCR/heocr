@@ -36,6 +36,7 @@ class _Panel:
 @dataclass
 class EditorialOrder:
     groups: list[list]
+    body: list[list]
     inset: _Panel | None
     panel_groups: list[tuple[_Panel, list, list]]
     captions: frozenset[int]
@@ -350,4 +351,4 @@ def editorial_order(image, lines) -> EditorialOrder | None:
             after_columns.append(group)
     flow = [group for i, col in enumerate(main) for group in [col, *in_column.get(i, [])]]
     return EditorialOrder([headers, *flow, *after_columns, ancillary, footer, pages],
-                          inset, panel_groups, frozenset(caption_ids))
+                          main, inset, panel_groups, frozenset(caption_ids))
