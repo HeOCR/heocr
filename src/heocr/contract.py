@@ -95,6 +95,28 @@ class Line:
     _inserted: bool = field(default=False, repr=False, compare=False)  # one of them was put in by another step (``OcrWord.inserted``)
     number_boxes: list[dict[str, Any]] | None = None
     flags: list[str] = field(default_factory=list)
+    words: list[dict[str, Any]] | None = field(default=None, kw_only=True)
+    _word_source: str | None = field(default=None, repr=False, compare=False, kw_only=True)
+
+    def _align_words(self) -> None:
+        """Carry scores for untouched whole words through later text repairs."""
+        if not self.words or self._word_source is None or self._word_source == self.text:
+            return
+        from difflib import SequenceMatcher
+
+        words = iter(self.words)
+        word = next(words, None)
+        kept = []
+        spans = {m.span() for m in re.finditer(r"\S+", self.text)}
+        for old, new, size in SequenceMatcher(None, self._word_source, self.text, autojunk=False).get_matching_blocks():
+            while word is not None and word["start"] < old + size:
+                start, end = word["start"], word["end"]
+                moved = start + new - old, end + new - old
+                if old <= start < end <= old + size and moved in spans:
+                    kept.append({**word, "start": moved[0], "end": moved[1]})
+                word = next(words, None)
+        self.words = kept or None
+        self._word_source = self.text
 
     def to_dict(self) -> dict[str, Any]:
         out = {"text": self.text, "bbox": _round_box(self.bbox), "direction": self.direction}
@@ -103,6 +125,8 @@ class Line:
         boxes = _number_boxes_for_text(self.text, self.number_boxes)
         if boxes:
             out["number_boxes"] = boxes
+        if self.words and _word_spans_match(self.words, self.text):
+            out["words"] = self.words
         return out
 
 
@@ -447,6 +471,42 @@ def _is_number_boxes(value: Any, text: str) -> bool:
     return True
 
 
+_LETTER_SCORE_KEYS = ("letter_confidences", "letter_margins", "letter_blank_confidences")
+
+
+def _word_spans_match(words: list, text: str) -> bool:
+    """Check sorted, disjoint confidence spans against the current line."""
+    spans = {match.span() for match in re.finditer(r"\S+", text)}
+    stop = 0
+    for word in words:
+        if not isinstance(word, dict):
+            return False
+        start, end = word.get("start"), word.get("end")
+        if (type(start) is not int or type(end) is not int or start < stop
+                or (start, end) not in spans or word.get("text") != text[start:end]):
+            return False
+        stop = end
+    return True
+
+
+def _is_word_confidence(words: Any, text: str) -> bool:
+    if not isinstance(words, list) or not _word_spans_match(words, text):
+        return False
+    for word in words:
+        for key in _LETTER_SCORE_KEYS:
+            values = word.get(key)
+            if (not isinstance(values, list) or len(values) != len(word["text"])
+                    or not all(type(v) in (int, float) and 0 <= v <= 100 for v in values)):
+                return False
+        if (type(word.get("confidence")) not in (int, float)
+                or word["confidence"] != min(word["letter_confidences"])):
+            return False
+        if "alternative" in word and (not isinstance(word["alternative"], str)
+                or not re.fullmatch(r"\S+", word["alternative"]) or word["alternative"] == word["text"]):
+            return False
+    return True
+
+
 def _strings(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
@@ -572,6 +632,8 @@ def validate(payload: Any) -> list[str]:
                 break
             if "number_boxes" in line and not _is_number_boxes(line["number_boxes"], line["text"]):
                 errors.append(f"{where}.lines number_boxes must match sorted text spans and have nonempty boxes")
+            if "words" in line and not _is_word_confidence(line["words"], line["text"]):
+                errors.append(f"{where}.lines words must match the line and carry 0–100 confidence scores")
         if block.get("source") == "ocr" and not (isinstance(block.get("ocr"), dict) and block["ocr"].get("status") == "unverified"):
             errors.append(f"{where}.ocr must be an object with status 'unverified' for OCR text")
         for ref in block.get("note_refs", []) or []:

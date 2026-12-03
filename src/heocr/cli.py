@@ -50,6 +50,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--ocr-number-batch", action="store_true", help="batch full-page OCR number-word rereads")
     parser.add_argument("--crnn-model", metavar="MODEL", help="read OCR page prose with a local CPU ONNX line model")
     parser.add_argument("--crnn-sha256", metavar="HEX", help="expected SHA-256 of the ONNX model")
+    parser.add_argument("--crnn-word-confidence", action="store_true", help="include CRNN word and letter confidence in JSON")
     parser.add_argument("--handwriting", metavar="MODEL", help="opt into Kraken on scan pages with a local .safetensors recognizer")
     parser.add_argument("--handwriting-sha256", metavar="HEX", help="expected SHA-256 of the handwriting recognizer")
     parser.add_argument("--handwriting-mode", choices=("auto", "force"), help="auto gates scan pages, force declares them handwritten")
@@ -306,6 +307,7 @@ def _main(argv: list[str] | None = None) -> int:
             force_ocr=args.force_ocr,
             crnn_model=args.crnn_model,
             crnn_sha256=args.crnn_sha256,
+            crnn_word_confidence=args.crnn_word_confidence,
             handwriting=handwriting,
             check_numbers=False if args.check_numbers == "off" else args.check_numbers,
             form_fields=args.form_fields or fmt == "forms",

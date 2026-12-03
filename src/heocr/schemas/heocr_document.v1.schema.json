@@ -89,6 +89,22 @@
         "bbox": {"$ref": "#/$defs/box"}
       }
     },
+    "confidence": {"type": "number", "minimum": 0, "maximum": 100},
+    "letter_scores": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/confidence"}},
+    "word_confidence": {
+      "type": "object",
+      "required": ["text", "start", "end", "confidence", "letter_confidences", "letter_margins", "letter_blank_confidences"],
+      "properties": {
+        "text": {"type": "string", "pattern": "^\\S+$"},
+        "start": {"type": "integer", "minimum": 0},
+        "end": {"type": "integer", "minimum": 1},
+        "confidence": {"$ref": "#/$defs/confidence"},
+        "letter_confidences": {"$ref": "#/$defs/letter_scores"},
+        "letter_margins": {"$ref": "#/$defs/letter_scores"},
+        "letter_blank_confidences": {"$ref": "#/$defs/letter_scores"},
+        "alternative": {"type": "string", "pattern": "^\\S+$"}
+      }
+    },
     "line": {
       "type": "object",
       "required": ["text", "bbox"],
@@ -97,7 +113,8 @@
         "bbox": {"$ref": "#/$defs/box"},
         "direction": {"enum": ["rtl", "ltr"]},
         "flags": {"$ref": "#/$defs/flags"},
-        "number_boxes": {"type": "array", "items": {"$ref": "#/$defs/number_box"}}
+        "number_boxes": {"type": "array", "items": {"$ref": "#/$defs/number_box"}},
+        "words": {"type": "array", "items": {"$ref": "#/$defs/word_confidence"}}
       }
     },
     "reading": {

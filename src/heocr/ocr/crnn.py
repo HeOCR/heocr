@@ -23,6 +23,7 @@ MAX_WIDTH = 2048
 CROP_MARGIN_X = 0.15  # of the line's height, added at both ends of Tesseract's tight box (it can clip end glyphs)
 CROP_MARGIN_Y = 0.05  # and above and below it (less: neighbouring lines' ascenders and descenders)
 BATCH_LINES = 16      # lines read in one run by a model with a dynamic batch axis
+ALTERNATIVE_MARGIN = 94  # try a second word when its weakest frame margin is below this many points
 BATCH_SPREAD = 1.15   # the widest line of a run is at most this many times the narrowest (padding stays small)
 
 
@@ -109,6 +110,8 @@ class LineReading(NamedTuple):
     figures: tuple[tuple[str, float], ...] = ()
     left: str | None = None
     confidence: float | None = None  # 0-1, the mean over the frames that hold a character
+    words: list[dict] | None = None  # with scores, when asked for: of ``scored``, the model's own text before any repair
+    scored: str | None = None
 
 
 def ordered_as(reading: LineReading, first: str) -> LineReading:
@@ -172,6 +175,33 @@ def ctc_characters(tokens, alphabet: tuple[str, ...], sure=None, wide: float = m
             last = frame
         previous = token
     return "".join(letters), certain
+
+
+def _second_word(probabilities, choices, alphabet, visual, left, right, text, start, end):
+    """Find a distinct word with a small top-two Viterbi beam in its frame span."""
+    paths = {((), 0): 0.0}
+    for frame, candidates in zip(probabilities, choices, strict=True):
+        following = {}
+        for (prefix, previous), score in paths.items():
+            for token in candidates:
+                token = int(token)
+                if not frame[token]:
+                    continue
+                emitted = prefix + (token,) if token and token != previous else prefix
+                key = emitted, token
+                candidate = score + math.log(frame[token])
+                following[key] = max(following.get(key, -math.inf), candidate)
+        paths = dict(sorted(following.items(), key=lambda item: -item[1])[:4])
+    for prefix, _ in paths:
+        candidate = "".join(alphabet[token - 1] for token in prefix)
+        alternate, _ = logical_with_order(visual[:left] + candidate + visual[right:])
+        suffix = len(text) - end
+        word = alternate[start:len(alternate) - suffix]
+        if (alternate.startswith(text[:start]) and alternate.endswith(text[end:])
+                and len(alternate) >= start + suffix and word and not any(ch.isspace() for ch in word)
+                and word != text[start:end]):
+            return word
+    return None
 
 
 class CrnnReader:
@@ -252,10 +282,13 @@ class CrnnReader:
         image = crop.convert("L").resize((width, self.height), Image.Resampling.BILINEAR)
         return width, (1.0 - self._np.asarray(image, dtype=self._np.float32) / 255.0)
 
-    def _read(self, frames) -> LineReading | None:
+    def _read(self, frames, *, word_confidence=False, alternatives=True) -> LineReading | None:
+        """One line's reading from its frames; None below the model's minimum confidence."""
+        np = self._np
         tokens = frames.argmax(axis=-1)
-        best = self._np.exp(frames - frames.max(axis=-1, keepdims=True))
-        best = best.max(axis=-1) / best.sum(axis=-1)  # the best class's probability, frame by frame
+        probabilities = np.exp(frames - frames.max(axis=-1, keepdims=True))
+        probabilities /= probabilities.sum(axis=-1, keepdims=True)
+        best = probabilities.max(axis=-1)
         # The mean over the frames that emit a character; a line that emits none is empty.
         confidence = float(best[tokens != 0].mean()) if (tokens != 0).any() else None
         if self.min_confidence is not None and confidence is not None and confidence < self.min_confidence:
@@ -263,24 +296,63 @@ class CrnnReader:
         characters, sure = ctc_characters(tokens, self.alphabet, best, WIDE_GAP * self.height / STRIDE)
         # The model writes the line as it looks, left to right, and a figure stands the same way there as in the text.
         found = tuple((m.group(), min(sure[m.start():m.end()])) for m in _FIGURE.finditer(characters))
+        visual, _ = ctc_characters(tokens, self.alphabet)
+        scored, words = self._words(tokens, probabilities, visual, alternatives) if word_confidence else (None, None)
         return LineReading(samekh_in_words(self._logical(characters)[0]), found,
-                           samekh_in_words(logical_left_to_right(characters)), confidence)
+                           samekh_in_words(logical_left_to_right(characters)), confidence, words, scored)
+
+    def _words(self, tokens, probabilities, visual: str, alternatives: bool) -> tuple[str, list[dict]]:
+        """The model's own text, before any repair, and its words with their scores."""
+        np = self._np
+        text, order = self._logical(visual)
+        if not order:
+            return text, []
+        # There is one emitted code point per nonblank run. Score its strongest
+        # frame, and compare against the runner-up in that same frame.
+        changes = np.flatnonzero(np.r_[True, tokens[1:] != tokens[:-1], True])
+        spans = [(a, b) for a, b in zip(changes[:-1], changes[1:]) if tokens[a]]
+        peaks = np.array([a + probabilities[a:b, tokens[a]].argmax() for a, b in spans])
+        winners = probabilities[peaks, tokens[peaks]]
+        runner_up = np.partition(probabilities[peaks], -2, axis=-1)[:, -2]
+        scores = (winners, winners - runner_up, probabilities[peaks, 0])
+        words = []
+        for match in re.finditer(r"\S+", text):
+            start, end = match.span()
+            indices = order[start:end]
+            sure, margin, blank = ([round(100 * float(values[i]), 4) for i in indices] for values in scores)
+            word = {"text": match[0], "start": start, "end": end, "confidence": min(sure),
+                    "letter_confidences": sure, "letter_margins": margin, "letter_blank_confidences": blank}
+            left, right = min(indices), max(indices) + 1
+            if alternatives and min(margin) < ALTERNATIVE_MARGIN and right - left == len(indices):
+                first, last = spans[left][0], spans[right - 1][1]
+                if last - first <= 96:
+                    window = probabilities[first:last]
+                    chosen = tokens[first:last]
+                    competitors = window.copy()
+                    competitors[np.arange(len(chosen)), chosen] = -1
+                    choices = zip(chosen, competitors.argmax(axis=-1), strict=True)
+                    alternative = _second_word(window, choices, self.alphabet, visual, left, right, text, start, end)
+                    if alternative:
+                        word["alternative"] = alternative
+            words.append(word)
+        return text, words
 
     @staticmethod
     def _logical(visual: str) -> tuple[str, list[int]]:
         """Reading order and the visual CTC index of each character."""
         return logical_with_order(visual)
 
-    def recognize_many(self, crops) -> list[str | None]:
-        """Read many line crops; one text per crop, as ``recognize`` gives for one."""
-        return [None if reading is None else reading.text for reading in self.read_many(crops)]
+    def recognize_many(self, crops, *, word_confidence=False, alternatives=True):
+        """Read lines as text, or return LineReading objects when scores are requested."""
+        readings = self.read_many(crops, word_confidence=word_confidence, alternatives=alternatives)
+        return readings if word_confidence else [None if reading is None else reading.text for reading in readings]
 
-    def read_many(self, crops) -> list[LineReading | None]:
+    def read_many(self, crops, *, word_confidence=False, alternatives=True) -> list[LineReading | None]:
         """Read many line crops: each line's text and figures, or None below the model's minimum confidence.
 
-        A model with a dynamic batch axis reads lines of nearly the same width together (sorted by width, at most
-        ``BATCH_LINES`` per run, the widest at most ``BATCH_SPREAD`` times the narrowest, the shorter ones padded
-        with blank paper at the end); any other model reads one line per run."""
+        Dynamic batches group at most BATCH_LINES crops of similar widths and
+        keep scores inside each crop's unpadded frames.
+        """
         tensors = [self._tensor(crop) for crop in crops]
         results: list[LineReading | None] = [None] * len(tensors)
         order = sorted(range(len(tensors)), key=lambda i: tensors[i][0])
@@ -305,7 +377,8 @@ class CrnnReader:
             if logits.shape != (len(group), widest // STRIDE, len(self.alphabet) + 1):
                 raise ValueError("CRNN ONNX model returned incompatible line logits")
             for row, i in enumerate(group):
-                results[i] = self._read(logits[row, :tensors[i][0] // STRIDE])
+                results[i] = self._read(logits[row, :tensors[i][0] // STRIDE],
+                                        word_confidence=word_confidence, alternatives=alternatives)
         return results
 
 
@@ -325,7 +398,8 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             block.flags.append("crnn_line_read_skipped")
             continue
         work.append((block, boxes))
-    everything = reader.read_many([image.crop(box) for _, boxes in work for box in boxes])   # one pass over the page's lines
+    options = {"word_confidence": True} if doc.options.get("crnn", {}).get("word_confidence") else {}
+    everything = reader.read_many([image.crop(box) for _, boxes in work for box in boxes], **options)  # one pass over the page's lines
     position = 0
     for block, boxes in work:
         readings = everything[position:position + len(boxes)]
@@ -339,6 +413,11 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         if any(kept):  # Tesseract's line stays: the model has no character for what is printed there, or cannot see it
             block.flags.append("crnn_characters_missing")
             readings = [None if keep else reading for keep, reading in zip(kept, readings, strict=True)]
+        empty = [reading is not None and not reading.text.strip() and bool(line.text.strip())
+                 for line, reading in zip(block.lines, readings, strict=True)]
+        if any(empty):  # so it does where the model saw nothing: an empty reading erases no text
+            block.flags.append("crnn_empty_line")
+            readings = [None if nothing else reading for nothing, reading in zip(empty, readings, strict=True)]
         if all(reading is None for reading in readings):
             if doubtful:
                 block.flags.append("crnn_low_confidence")
@@ -349,14 +428,15 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
                 if figures_differ(line.text, reading.text):
                     differ.append(number_reading(line._words, line.text, reading, line.bbox))
                 line.text = reading.text
+                if reading.words is not None:  # the scores belong to the model's own text; words a repair changed lose theirs
+                    line.words, line._word_source = reading.words, reading.scored
+                    line._align_words()
         block.text = "\n".join(line.text for line in block.lines)
         difference += sum(not c.isspace() for c in block.text) - sum(not c.isspace() for c in original)
         stale = set(text_flags(original)) | {"numbers_from_second_reading", "latin_from_second_reading"}
         block.flags[:] = [flag for flag in block.flags if flag not in stale] + text_flags(block.text)
         if doubtful:
             block.flags.append("crnn_low_confidence_lines")
-        if any(reading is not None and not reading.text.strip() for reading in readings):
-            block.flags.append("crnn_empty_line")
         found = block.ocr or {}
         block.ocr = {"engine": "crnn", "layout_engine": "tesseract", "dpi": round(scale * 72, 1),
                      "model_sha256": reader.sha256, "status": "unverified"}
@@ -437,8 +517,8 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
     Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
-    invents text for rules and specks), a line below the model's minimum confidence or with print the model has no
-    character for keeps Tesseract's text,
+    invents text for rules and specks). A line below the model's minimum confidence, with print the model has no
+    character for, or where the model saw nothing keeps Tesseract's text,
     and a group where the CRNN read no line, a line whose box is empty, or an expired time limit leaves the
     whole group to Tesseract.
     """
@@ -458,10 +538,31 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
     for k, line in enumerate(lines):
         reading = found[k] if k in found else LineReading("")
         reading = reading and ordered_as(reading, line.text)
-        if reading is not None and (any(word.inserted for word in line.words) or unwritable(line.text, reader.alphabet)
-                                    or comparison_lost(line.text, reading.text)):
+        if reading is not None and line.text.strip() and (
+                any(word.inserted for word in line.words) or unwritable(line.text, reader.alphabet)
+                or comparison_lost(line.text, reading.text) or not reading.text.strip()):
             reading = None
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))
                         if reading is None else reading)
         read_any = read_any or (reading is not None and bool(line.text.strip()))
     return readings if read_any or not any(line.text.strip() for line in lines) else None
+
+
+def read_row_tables(doc, image, tables) -> dict[int, tuple[str, dict | None]]:
+    """Read the cells of unruled tables (``heocr.pdf.ocrrows``) with the model: the text of each piece of a cell by the piece's
+    id, with the entry for ``checks.number_readings`` where its figures differ from Tesseract's. A piece that keeps Tesseract's
+    text, for the same reasons as a line, is not in it."""
+    from heocr.ocr.tesseract import OcrLine
+
+    pieces = [piece for table in tables for row in table.rows for cell in row for piece in cell if piece.text.strip()]
+    lines = [OcrLine(piece.text, piece.bbox, [word.confidence for word in piece.words], words=list(piece.words)) for piece in pieces]
+    seen = [k for k, line in enumerate(lines) if (box := line_box(image, line.bbox, 1.0, CROP_MARGIN_X, CROP_MARGIN_Y))[0] < box[2] and box[1] < box[3]]
+    readings = reread_lines(doc, image, [lines[k] for k in seen]) if seen else None
+    out = {}
+    for k, reading in zip(seen, readings or ()):
+        if reading.confidence is None:  # Tesseract's own text came back
+            continue
+        line = lines[k]
+        entry = number_reading([(word.text, word.confidence) for word in line.words], line.text, reading, line.bbox) if figures_differ(line.text, reading.text) else None
+        out[id(pieces[k])] = reading.text, entry
+    return out

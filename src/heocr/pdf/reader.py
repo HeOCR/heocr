@@ -3249,7 +3249,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     del doc.unread[first_unread:]
     read = _ocr_blocks(doc, index, engine, OcrResult(running), scale, flags=["ocr_plain_reread"])
     if tables:
-        blocks, in_rows = _ocr_row_tables(doc, index, engine, tables, scale)
+        blocks, in_rows = _ocr_row_tables(doc, index, engine, tables, scale, image)
         for block in blocks:
             block.flags.append("ocr_plain_reread")
         _place_tables(doc, first_block, blocks)
@@ -3733,7 +3733,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         elif record_lines and _order_ocr_gaps(doc.blocks, first, index, engine, scale, line_records):
             flags = flags + ["reading_order_ocr_disjoint_gaps_unverified"]
     if unruled:
-        row_blocks, in_rows = _ocr_row_tables(doc, index, engine, unruled, scale)
+        row_blocks, in_rows = _ocr_row_tables(doc, index, engine, unruled, scale, page_image)
         _place_tables(doc, first, row_blocks)
         read += in_rows
         flags = flags + ["unruled_tables"]
@@ -3910,15 +3910,30 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 OCR_TABLE_ROWS = True
 
 
-def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], scale: float) -> tuple[list[Block], int]:
+def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], scale: float, image=None) -> tuple[list[Block], int]:
     """Table blocks for unruled tables found in an OCR result, their cells in rows. Returns the
-    blocks and their characters."""
+    blocks and their characters. With ``image``, the page they were found on, a line model reads the cells."""
+    from heocr.ocr import crnn
+
     to_pt = 1 / scale
     blocks: list[Block] = []
     read = 0
+    by_model = {}
+    if image is not None and _line_model_reads(doc):
+        by_model = crnn.read_row_tables(doc, image, tables)
     for table in tables:
-        cells = [[Cell("\n".join(piece.text for piece in cell), flags=[UNCONFIRMED] * any(word.unconfirmed for piece in cell for word in piece.words))
+        cells = [[Cell("\n".join(by_model.get(id(piece), (piece.text,))[0] for piece in cell),
+                       flags=[UNCONFIRMED] * any(word.unconfirmed for piece in cell for word in piece.words))
                   for cell in row] for row in table.rows]
+        differ = []
+        for r, row in enumerate(table.rows):
+            for c, cell in enumerate(row):
+                if any(id(piece) in by_model for piece in cell):
+                    cells[r][c].flags.append("crnn_cell_read")
+                entries = [entry for piece in cell if (entry := by_model.get(id(piece), (None, None))[1])]
+                if entries:
+                    cells[r][c].flags.append(crnn.NUMBER_FLAG)
+                    differ += [{**entry, "bbox": [round(v * to_pt, 2) for v in entry["bbox"]], "row": r, "column": c} for entry in entries]
         for row, pieces in zip(cells, table.rows):
             for cell, held in zip(row, pieces):
                 if cell.flags and doc._photo:  # its place is named when it is emptied (``_drop_short_figures``)
@@ -3926,7 +3941,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                                                      *(max(piece.bbox[k] for piece in held) for k in (2, 3)))]
         read += sum(1 for row in cells for cell in row for ch in cell.text if not ch.isspace())
         replaced = sum(line.numbers_replaced for line in table.lines)
-        readings = [r for line in table.lines for r in line.number_readings]
+        readings = [r for line in table.lines for r in line.number_readings] + differ
         blocks.append(
             Block(
                 kind="table",
@@ -3941,7 +3956,8 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                 checks={"number_readings": readings} if readings else None,
                 flags=["unruled_table", "ocr_unverified"] + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
                 + (["numbers_from_second_reading"] if replaced else [])
-                + [UNCONFIRMED] * any(UNCONFIRMED in cell.flags for row in cells for cell in row) + _readers_differ(table.lines)
+                + [UNCONFIRMED] * any(UNCONFIRMED in cell.flags for row in cells for cell in row) 
+                + (_readers_differ(table.lines) or ([crnn.NUMBER_FLAG] if differ else []))
                 + _unsure_marks(table.lines),
                 repairs=_turned_marks(table.lines),
             )

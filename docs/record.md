@@ -49,6 +49,20 @@ Each block has an `id` (`b0`, `b1`, …), a `kind`, a `role`, a `source`, a `too
 - **position:** `page`, `bbox` (points, top-left origin), `lines` (each with `text`, `bbox`, `direction`), `direction`;
 - **structure:** `level`, `label` (a list or section number), `note_id`, `note_refs`, `half` (a split spread), `slide`;
 - **provenance:** `ocr` (engine, settings, confidence, always `status: "unverified"`) and `checks` (second readings).
+- **CRNN confidence:** opt in with `extract(..., crnn_word_confidence=True)` or
+  `--crnn-word-confidence` alongside a pinned CRNN model. On prose lines read by
+  the CRNN, `lines[].words` lists scored words in logical order. Each word has
+  `text`, half-open Unicode code point offsets `start` and `end` into the line,
+  and `confidence`, its lowest letter score on the same 0–100 scale as
+  Tesseract. The aligned `letter_confidences`, `letter_margins` and
+  `letter_blank_confidences` arrays give the chosen class probability, its lead
+  over the next class, and the blank probability at the strongest frame of
+  each CTC run. The runner-up may be blank. Niqqud before its base in a CTC
+  target moves to the base's logical position with its own score. These are model scores, not calibrated odds.
+  A short doubtful word may have an `alternative` suggested by a small CTC
+  beam. Repairs retain scores only for words they leave intact. Tesseract
+  fallbacks, table cells, and lines with no scored words omit the array.
+
 
 | `kind` | |
 |---|---|

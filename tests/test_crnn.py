@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -14,7 +15,7 @@ from heocr.ocr.orientation import page_stands
 from heocr.ocr.pieces import Piece
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, samekh_in_words, settle_look_alikes, unwritable
+from heocr.ocr.crnn import CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, read_row_tables, samekh_in_words, settle_look_alikes, unwritable
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -82,7 +83,7 @@ class CrnnTest(unittest.TestCase):
                       ocr={"engine": "tesseract", "words": 7, "mean_confidence": 91.0})
         reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789.,:/-% "))
         reader.read_many.return_value = [LineReading(reading, tuple((f, 0.97) for f in figures(reading))) for _, reading in pairs]
-        doc = SimpleNamespace(_crnn=reader, _deadline=None, unread=[])
+        doc = SimpleNamespace(_crnn=reader, _deadline=None, unread=[], options={})
         read_page_lines(doc, [block], Image.new("L", (100, 220), 255), 1.0)
         return block, doc
 
@@ -112,6 +113,41 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(block.text, "טווח T<49.1\nשורת")
         self.assertIn("crnn_characters_missing", block.flags)
         self.assertIsNone(block.checks)
+
+    def test_an_empty_reading_erases_no_line(self):
+        block, _ = self.read_lines([("שורה 12", ""), ("שורה", "שורת")])
+        self.assertEqual(block.text, "שורה 12\nשורת")
+        self.assertIn("crnn_empty_line", block.flags)
+        self.assertIsNone(block.checks)
+        block, _ = self.read_lines([("שורה 12", " ")])
+        self.assertEqual((block.text, block.ocr["engine"], block.flags), ("שורה 12", "tesseract", ["crnn_empty_line"]))
+
+    def test_the_cells_of_an_unruled_table_are_read(self):
+        from heocr.pdf.ocrrows import Piece as CellPiece, TableRows
+        from heocr.pdf.reader import _ocr_row_tables
+
+        def piece(text, x, y, sure=80.0):
+            words = [OcrWord(word, [x + 30 * k, y, x + 30 * k + 25, y + 14], sure) for k, word in enumerate(text.split())]
+            return CellPiece(OcrLine(text, [x, y, x + 100, y + 14], [sure] * len(words), words=words), words)
+
+        rows = [[[piece("תפוח", 200, 10)], [piece("9197", 20, 10)]], [[piece("אגס ירוק", 200, 40)], [piece("12", 20, 40)]], [[piece("תות", 200, 70)], []]]
+        table = TableRows(rows, [cell[0].line for row in rows for cell in row if cell])
+        reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789.,:/-% "))
+        texts = ["תפוח", "919", "אגס ירוק", "", None]
+        reader.read_many.return_value = [None if text is None else LineReading(text, tuple((f, 0.97) for f in figures(text)), None, 0.9) for text in texts]
+        doc = SimpleNamespace(_crnn=reader, _deadline=None, _rtl=True, _photo=False, options={})
+        engine = Mock(lang="heb", psm=3, version="t", route=None)
+        blocks, count = _ocr_row_tables(doc, 0, engine, [table], 2.0, Image.new("L", (320, 100), 255))
+        block, = blocks
+        self.assertEqual([[cell.text for cell in row] for row in block.cells], [["תפוח", "919"], ["אגס ירוק", "12"], ["תות", ""]])
+        self.assertEqual([["crnn_cell_read" in cell.flags for cell in row] for row in block.cells], [[True, True], [True, False], [False, False]])
+        self.assertIn("number_readers_differ", block.flags)
+        entry, = block.checks["number_readings"]
+        self.assertEqual((entry["first"], entry["second"], entry["row"], entry["column"], entry["bbox"]), ("9197", "919", 0, 1, [10.0, 5.0, 22.5, 12.0]))
+        self.assertEqual(count, sum(len(cell.text.replace(" ", "")) for row in block.cells for cell in row))
+        doc._crnn = None
+        plain, _ = _ocr_row_tables(doc, 0, engine, [table], 2.0, Image.new("L", (320, 100), 255))
+        self.assertEqual([[cell.text for cell in row] for row in plain[0].cells], [["תפוח", "9197"], ["אגס ירוק", "12"], ["תות", ""]])
 
     def test_a_photo_is_read_piece_by_piece(self):
         def line(i, words, sure=80.0, **more):
@@ -156,6 +192,8 @@ class CrnnTest(unittest.TestCase):
                 CrnnReader(model, "0" * 64)
             with self.assertRaisesRegex(ValueError, "supply both"):
                 heocr.extract(b"x", crnn_model=model)
+            with self.assertRaisesRegex(ValueError, "needs a CRNN model"):
+                heocr.extract(b"x", crnn_word_confidence=True)
             with self.assertRaisesRegex(ValueError, "needs Hebrew OCR"):
                 heocr.extract(b"x", ocr=False, crnn_model=model, crnn_sha256="0" * 64)
 
@@ -179,6 +217,17 @@ class CrnnTest(unittest.TestCase):
                 backend = {"crnn_model": "local.onnx", "crnn_sha256": reader.sha256}
                 direct = heocr.extract(pdf, **options, **backend, repairs=False)
                 repaired = heocr.extract(pdf, **options, **backend)
+                words = [
+                    {"text": m[0], "start": m.start(), "end": m.end(), "confidence": 80.0,
+                     "letter_confidences": [80.0] * len(m[0]), "letter_margins": [65.0] * len(m[0]),
+                     "letter_blank_confidences": [5.0] * len(m[0])}
+                    for m in re.finditer(r"\S+", raw)
+                ]
+                reader.read_many.side_effect = lambda crops, *, word_confidence: [
+                    LineReading(raw, words=words, scored=raw) for _ in crops
+                ]
+                scored = heocr.extract(pdf, **options, **backend, crnn_word_confidence=True)
+
 
         for old, new in zip(baseline.blocks, direct.blocks, strict=True):
             self.assertEqual(old.bbox, new.bbox)
@@ -193,3 +242,13 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(repaired.blocks[0].lines[0].text, "המחברת נפתחה, וירד גשם")
         self.assertNotIn("local.onnx", repaired.to_json())
         self.assertEqual(heocr.validate(repaired.to_dict()), [])
+        unscored = repaired.to_dict()["blocks"][0]["lines"][0]
+        serialized = scored.to_dict()
+        self.assertEqual(heocr.validate(serialized), [])
+        line = serialized["blocks"][0]["lines"][0]
+        self.assertNotIn("words", unscored)
+        self.assertEqual(line["text"], unscored["text"])
+        self.assertEqual([w["text"] for w in line["words"]], ["המחברת", "גשם"])
+        self.assertTrue(all(line["text"][w["start"]:w["end"]] == w["text"] for w in line["words"]))
+        line["words"][0]["letter_margins"] = []
+        self.assertTrue(heocr.validate(serialized))
