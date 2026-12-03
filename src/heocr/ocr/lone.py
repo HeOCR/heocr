@@ -264,7 +264,27 @@ def reread_lines(engine, gray, lines, other=None) -> None:
             line.numbers_replaced += 1
 
 
-def reread_cells(engine, cells, other=None) -> list[str]:
+def _round_digits(reader, cells, dpi: int) -> dict[int, tuple[str, float]]:
+    """Cells that hold a 0 alone and say 6 or 9 to a reader of another kind, by their index. The page's reader takes a lone 6
+    or 9 for a 0 in some types, in every size and often surely. The other reader tells them apart on the cell's own image, or on
+    one half its size, not on an enlarged crop."""
+    from PIL import Image
+
+    zeros = [(i, crop.convert("L")) for i, (cell, crop, _) in enumerate(cells) if cell.text == "0"]
+    found: dict[int, tuple[str, float]] = {}
+    for part in (1, 2):
+        left = [(i, crop) for i, crop in zeros if i not in found]
+        for start in range(0, len(left), BATCH):
+            group = left[start:start + BATCH]
+            images = [crop.resize((max(1, crop.width // part), max(1, crop.height // part)), Image.Resampling.LANCZOS) for _, crop in group]
+            for (i, _), result in zip(group, reader.recognize_batch(images, max(1, dpi // part), psm=LINE_PSM), strict=True):
+                words = [word for line in result.lines for word in line.words if word.text.strip("|")]
+                if len(words) == 1 and words[0].text in ("6", "9") and words[0].confidence >= SURER:
+                    found[i] = words[0].text, words[0].confidence
+    return found
+
+
+def reread_cells(engine, cells, other=None, dpi: int = RENDER_DPI) -> list[str]:
     """Look again at the table cells holding one number, with its unit or currency or without: ``(cell, its image, its
     reading)``. Cells are changed in place. Returns the flags their table gets."""
     figures = []
@@ -277,6 +297,16 @@ def reread_cells(engine, cells, other=None) -> list[str]:
             if image is not None:
                 figures.append(Figure(word.text, word.confidence, image, (cell, line, word)))
     look_again(engine, figures, other)
+    if any(cell.text == "0" for cell, _, _ in cells) and (reader := other() if other is not None else None) is not None:
+        try:
+            round_digits = _round_digits(reader, cells, dpi)
+        except (OcrUnavailable, OSError, ValueError):
+            round_digits = {}
+        for i, (text, confidence) in round_digits.items():
+            cell, _, result = cells[i]
+            line = next(line for line in result.lines if line.words)
+            figures = [figure for figure in figures if figure.place[0] is not cell]
+            figures.append(Figure("0", line.words[0].confidence, None, (cell, line, line.words[0]), text, round(confidence, 2), True))
     flags = []
     for figure in figures:
         if figure.second is None:

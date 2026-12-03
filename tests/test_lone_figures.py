@@ -196,6 +196,16 @@ class LookAgainTest(unittest.TestCase):
         lone.reread_cells(Again([("58", 96.0)], [("58", 91.0)]), [(cell, image, OcrResult([row]))])
         self.assertEqual((cell.text, [r["text"] for r in cell.readings]), ('58 ק"מ', ['98 ק"מ', '58 ק"מ']))
 
+    def test_a_lone_zero_in_a_cell_can_be_a_six_or_a_nine(self) -> None:
+        for answers, kept in (((("9", 96.0),), "9"), (((("e", 70.0)), ("6", 95.0)), "6"), (((("0", 96.0)), ("0", 96.0)), "0"),
+                              (((("9", 80.0)), ("9", 80.0)), "0"), (((("4", 96.0)), ("4", 96.0)), "0")):
+            with self.subTest(answers=answers):
+                image, [box] = drawn(("0", 100))
+                cell = Cell("0")
+                reader = Again(*[[answer] for answer in answers])  # the first reading was sure: no closer look at the crop
+                flags = lone.reread_cells(Again(), [(cell, image, OcrResult([line_of(("0", box[0], box[2], 96.0))]))], lambda: reader, 200)
+                self.assertEqual((cell.text, flags), (kept, ["numbers_from_second_reading"] if kept != "0" else []))
+
     def test_a_cell_with_more_than_the_figure_is_left_alone(self) -> None:
         cell = Cell("98 יח'")
         self.assertEqual(lone.reread_cells(Again(), [(cell, drawn(("58", 100))[0], OcrResult([line_of(("98", 10, 40, 60.0), ("יח'", 50, 80, 60.0))]))]), [])
