@@ -312,11 +312,13 @@ def _check_digit_holds(number: str) -> bool:
 
 
 def read_rows(engines, image, dpi: float, stop=lambda: False) -> list[DigitBoxes]:
-    """The rows of digit boxes with the number in each, where it is certain. ``engines``: readers for one line of print."""
+    """The rows of digit boxes with the number in each, where it is certain. ``engines``: gives the readers for one line of
+    print; asked only when there is a row."""
     from PIL import Image
 
-    out = []
-    for row in find_rows(image, dpi):
+    out, rows = [], find_rows(image, dpi)
+    engines = engines() if rows else ()
+    for row in rows:
         if stop():
             break
         line, filled = _side_by_side(image, row, dpi)

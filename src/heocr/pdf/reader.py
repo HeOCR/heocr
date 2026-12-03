@@ -2629,7 +2629,9 @@ PLAIN_REREAD_MIN = 40  # ... and to at least this many
 PLAIN_REREAD_PIECE = 4  # words: a line this short may be a table cell
 PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by side, and the reading is a scrambled table
 PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
-                         "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces"}
+                         "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
+                         "tick_boxes", "digit_boxes", "under_stamps"}
+BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
 
@@ -2741,6 +2743,7 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
     well is never touched. Figures in its tables that no second reading bears out are flagged: they look as sure as the rest."""
     first_block, first_unread, first_page = first
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc)
+            or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)  # the other reading would lose them
             or not (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:]))
             or time_up(doc)):
         return
@@ -3149,7 +3152,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
             block.flags.append("ocr_plain_reread")
         _place_tables(doc, first_block, blocks)
         read += in_rows
-    record.signals = {key: value for key, value in record.signals.items() if key not in ("deskew_degrees", "ocr_word_order_lines")}
+    record.signals = {key: value for key, value in record.signals.items() if key not in ("deskew_degrees", "ocr_word_order_lines", *BOX_SIGNALS)}
     record.signals["ocr_plain_reread"] = "kept"
     restored = sum(line.word_order_restored for line in result.lines)
     if restored:
@@ -3293,13 +3296,14 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     rectified_read = None
     ticks, ticks_on, digit_rows = [], image, []
     stamps, reading_image = [], image
-    if (doc._ocr_settings or {}).get("under_stamps") and not (rectified or time_up(doc)):
+    steps = {} if doc._photo else doc._ocr_settings or {}  # on scans: a photo's light and bends look like ink and frames
+    if steps.get("under_stamps") and not rectified:
         inked = colour_image if colour_image is not None and colour_image.size == image.size else image
-        reading_image, stamps = overprint.take_out(inked, scale * 72, grey=doc._ocr_settings["under_stamps"] is True)
+        reading_image, stamps = overprint.take_out(inked, scale * 72, grey=steps["under_stamps"] is True)
         if not stamps:
             reading_image = image  # not its colour version: a reading of this very image is used again
-    if (doc._ocr_settings or {}).get("digit_boxes") and not (rectified or time_up(doc)):
-        digit_rows = digitboxes.read_rows([number_engine_for(doc) or engine, engine], reading_image, scale * 72, lambda: time_up(doc))
+    if steps.get("digit_boxes") and not rectified:
+        digit_rows = digitboxes.read_rows(lambda: (number_engine_for(doc) or engine, engine), reading_image, scale * 72, lambda: time_up(doc))
         grids = [g for g in grids if not digitboxes.is_row(g.bbox, digit_rows, scale)]
     page_failed = False
     last_page = index + 1 >= min(doc.page_count or index + 1, doc._max_pages)
@@ -3349,7 +3353,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 flags = flags + ["ocr_leader_dots_removed"]
                 signals["ocr_leader_rows"] = leader_rows
         page_image = digitboxes.without_rows(page_image, digit_rows, scale * 72)
-        if (doc._ocr_settings or {}).get("tick_boxes") and not time_up(doc):
+        if steps.get("tick_boxes"):
             ticks = tickboxes.find_boxes(image, scale * 72)
             if ticks:
                 page_image = tickboxes.without_boxes(page_image, ticks, scale * 72)

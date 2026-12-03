@@ -138,12 +138,12 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
     parser.add_argument("--ocr-drop-leaders", action="store_true",
                         help="experimental: paint over the dotted leaders of fill-in forms before OCR")
-    parser.add_argument("--ocr-tick-boxes", action="store_true",
-                        help="experimental: find printed tick boxes on scans and say which are marked")
-    parser.add_argument("--ocr-digit-boxes", action="store_true",
-                        help="experimental: read numbers written one digit to a box on scans")
-    parser.add_argument("--ocr-under-stamps", choices=["colour", "all"], default=None,
-                        help="experimental: take stamps, pens and shading in another ink out before reading: coloured ink only, or all, with paler ink and grey shading")
+    parser.add_argument("--ocr-tick-boxes", action=argparse.BooleanOptionalAction, default=None,
+                        help="find printed tick boxes on scans and say which are marked (default: on)")
+    parser.add_argument("--ocr-digit-boxes", action=argparse.BooleanOptionalAction, default=None,
+                        help="read numbers written one digit to a box on scans (default: on)")
+    parser.add_argument("--ocr-under-stamps", choices=["off", "colour", "all"], default=None,
+                        help="take stamps, pens and shading in another ink out before reading: coloured ink only (default), or all, with paler ink and grey shading")
     parser.add_argument("--ocr-recover-lines", action=argparse.BooleanOptionalAction, default=True,
                         help="recover missed OCR lines in all image formats, and short text left out of scans (default: on)")
     parser.add_argument("--ocr-try-turns", action=argparse.BooleanOptionalAction, default=None,
@@ -296,7 +296,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_drop_leaders=args.ocr_drop_leaders,
             ocr_tick_boxes=args.ocr_tick_boxes,
             ocr_digit_boxes=args.ocr_digit_boxes,
-            ocr_under_stamps={None: False, "all": True}.get(args.ocr_under_stamps, args.ocr_under_stamps),
+            ocr_under_stamps={"off": False, "all": True}.get(args.ocr_under_stamps, args.ocr_under_stamps),
             ocr_recover_lines=args.ocr_recover_lines,
             ocr_try_turns=args.ocr_try_turns,
             ocr_photo_pieces=args.ocr_photo_pieces,

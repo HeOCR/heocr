@@ -174,15 +174,20 @@ class ReaderTest(unittest.TestCase):
         sheet(row).save(body, "PNG", dpi=(300, 300))
         with mock.patch("heocr.pdf.reader.engine_for", return_value=engine), \
              mock.patch("heocr.pdf.reader.number_engine_for", return_value=None):
-            doc = heocr.extract(body.getvalue(), check_numbers=False, **options)
+            doc = heocr.extract(body.getvalue(), check_numbers=False, ocr_recover_lines=False, **options)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         return doc
 
-    def test_off_by_default(self):
+    def test_on_by_default(self):
         doc = self.extract()
+        self.assertIn("☐ חדש ☒ ישן ☑ אחר", " ".join(b.text for b in doc.blocks))
+        self.assertNotIn("tick_boxes", doc.options["ocr"])
+
+    def test_turned_off(self):
+        doc = self.extract(ocr_tick_boxes=False)
         self.assertNotIn("☐", doc.blocks[0].text)
         self.assertNotIn("ocr_checkboxes", doc.pages[0].signals)
-        self.assertNotIn("tick_boxes", doc.options["ocr"])
+        self.assertIs(doc.options["ocr"]["tick_boxes"], False)
 
     def test_the_signs_the_flag_and_the_counts(self):
         doc = self.extract(ocr_tick_boxes=True)

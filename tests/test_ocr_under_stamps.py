@@ -138,12 +138,12 @@ class ReaderTest(unittest.TestCase):
         (image or page()).save(body, kind, dpi=(300, 300))
         with mock.patch("heocr.pdf.reader.engine_for", return_value=engine), \
              mock.patch("heocr.pdf.reader.number_engine_for", return_value=None):
-            doc = heocr.extract(body.getvalue(), check_numbers=False, **options)
+            doc = heocr.extract(body.getvalue(), check_numbers=False, ocr_recover_lines=False, **options)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         return doc, seen[0]
 
-    def test_off_by_default_the_reader_sees_the_stamp(self):
-        doc, seen = self.extract()
+    def test_turned_off_the_reader_sees_the_stamp(self):
+        doc, seen = self.extract(ocr_under_stamps=False)
         self.assertLess(np.asarray(seen.convert("L"))[262, 800], 160)
         self.assertNotIn("ocr_under_stamps_read", doc.pages[0].flags)
 

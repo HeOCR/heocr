@@ -143,13 +143,13 @@ class MarksTest(unittest.TestCase):
             row(pen)
             pen.rectangle((LEFT + 24, TOP + 50, LEFT + 46, TOP + TALL), fill=20)
         self.assertEqual(self.line(tied), (None, None))
-        (found,) = read_rows([engine(), engine()], sheet(tied), 300)
+        (found,) = read_rows(lambda: [engine(), engine()], sheet(tied), 300)
         self.assertIsNone(found.text)
 
 
 class ReadTest(unittest.TestCase):
     def read(self, first, second, small, draw=row):
-        return read_rows([engine(first, small), engine(second)], sheet(draw), 300)[0]
+        return read_rows(lambda: [engine(first, small), engine(second)], sheet(draw), 300)[0]
 
     def test_two_of_three_readings_decide(self):
         self.assertEqual(self.read(ID, "923456782", ID).text, ID)
@@ -174,7 +174,7 @@ class ReadTest(unittest.TestCase):
     def test_an_empty_box_between_digits_is_a_space_and_empty_rows_are_left(self):
         part = lambda pen: row(pen, filled={0, 1, 3, 4, 5})
         self.assertEqual(self.read("12345", "12345", "12345", part).text, "12 345")
-        self.assertEqual(read_rows([engine(), engine()], sheet(lambda pen: row(pen, filled=set())), 300), [])
+        self.assertEqual(read_rows(lambda: [engine(), engine()], sheet(lambda pen: row(pen, filled=set())), 300), [])
 
     def test_only_a_certain_row_is_painted_out(self):
         image = sheet(row)
@@ -202,14 +202,20 @@ class ReaderTest(unittest.TestCase):
         sheet(row).save(body, "PNG", dpi=(300, 300))
         with mock.patch("heocr.pdf.reader.engine_for", return_value=made), \
              mock.patch("heocr.pdf.reader.number_engine_for", return_value=made):
-            doc = heocr.extract(body.getvalue(), check_numbers=False, **options)
+            doc = heocr.extract(body.getvalue(), check_numbers=False, ocr_recover_lines=False, **options)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         return doc, " ".join(b.text for b in doc.blocks if b.kind != "table")
 
-    def test_off_by_default(self):
-        doc, text = self.extract(ID)
+    def test_on_by_default_and_turned_off(self):
+        self.assertIn(f"מספר: {ID}", self.extract(ID)[1])
+        doc, text = self.extract(ID, ocr_digit_boxes=False)
         self.assertNotIn(ID, text)
         self.assertNotIn("ocr_digit_boxes", doc.pages[0].signals)
+
+    def test_a_photo_is_left_alone(self):
+        with mock.patch("heocr.pdf.reader._taken_by_camera", return_value=True):
+            doc, text = self.extract(ID, ocr_photo_pieces=False)
+        self.assertNotIn(ID, text)
 
     def test_a_certain_number_is_text_and_an_uncertain_one_is_reported(self):
         doc, text = self.extract(ID, ocr_digit_boxes=True)
