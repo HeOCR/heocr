@@ -46,6 +46,11 @@ CLOSE_ROWS = 6  # ... when each has this many lines ...
 CLOSE_EDGE = 0.7  # ... and where they meet, their lines end within this many line heights of one place ...
 CLOSE_STRAIGHT = 0.5  # ... this share of them
 CLOSE_MORE = 2  # ... and they have this many times as many lines as columns further apart that were found
+CLOSE_ROUNDS = 3  # of cutting joined lines, at most
+STRIP = 0.3  # line heights: a strip of bare paper between two columns is at least this wide: more than between two letters ...
+STRIP_LINES = 10  # ... and runs through this many lines
+STRIP_MISS = 3  # a line it does not run through counts as this many that it does
+STRIP_ALONE = 0.6  # no other place in those lines is bare in this share as many: letters of one width stand in a grid, with many strips
 COLUMN_SINGLE = 0.7  # of a column's rows are one piece ...
 COLUMN_FILL = 0.6  # ... and its middle row is this long against its longest
 COLUMN_FULL, COLUMN_FULL_WIDTH = 0.33, 14.0  # or this share of its rows is nearly as long as the longest, and that is this many line heights long
@@ -302,6 +307,15 @@ def _spread(sizes) -> float:
 def cut_apart(image, pieces) -> list[Piece]:
     """The pieces with those cut in two that join a line of one column to the line beside it in the other. Where columns stand
     close, the detector can take both lines for one. The lines above and below tell where the two columns meet."""
+    pieces = _cut_at_strip(image, pieces)
+    for _ in range(CLOSE_ROUNDS):  # what was cut tells more about the lines beside it
+        before, pieces = len(pieces), _cut_beside(image, pieces)
+        if len(pieces) == before:
+            break
+    return pieces
+
+
+def _cut_beside(image, pieces) -> list[Piece]:
     if len(pieces) < 4 * CLOSE_ROWS:
         return pieces
     boxes, height = Level(pieces).boxes, median(piece.height for piece in pieces)
@@ -323,6 +337,84 @@ def cut_apart(image, pieces) -> list[Piece]:
                 x = _gap_in(gray, piece, median(b[2] for b in left), median(b[0] for b in right))
                 parts = [piece] if x is None else [_part(piece, -piece.width / 2, x), _part(piece, x, piece.width / 2)]
         out += parts
+    return out
+
+
+def _cut_at_strip(image, pieces) -> list[Piece]:
+    """The pieces with those cut in two that a strip of bare paper runs through, when it runs through the lines of two columns the
+    detector joined all the way down: no line then tells where they meet. Spaces between words are as wide, but do not stand one
+    under another through ``STRIP_LINES`` lines. The strip stands square to the lines, also on a tilted page."""
+    import numpy as np
+
+    if len(pieces) < STRIP_LINES:
+        return pieces
+    height = median(piece.height for piece in pieces)
+    wide = sorted((i for i, p in enumerate(pieces) if p.width >= 2.2 * COLUMN_WIDTH * height and p.height <= 1.6 * height),
+                  key=lambda i: pieces[i].centre[1])
+    if len(wide) < STRIP_LINES:
+        return pieces
+    gray = image.convert("L")
+    slope = -math.tan(median(pieces[i].angle for i in wide))
+    gaps = {i: _gaps(gray, pieces[i]) for i in wide}
+    step = max(1.0, STRIP * height / 4)
+    best = None
+    for lean in (slope + k * 0.003 for k in range(-3, 4)):
+        # Where each line has bare paper, moved as if the strip stood upright.
+        left = min(pieces[i].centre[0] - lean * pieces[i].centre[1] - pieces[i].width / 2 for i in wide)
+        right = max(pieces[i].centre[0] - lean * pieces[i].centre[1] + pieces[i].width / 2 for i in wide)
+        places = np.arange(left, right, step)
+        bare = np.zeros((len(wide), len(places)), bool)
+        within = np.zeros_like(bare)
+        for row, i in enumerate(wide):
+            piece = pieces[i]
+            moved = lean * piece.centre[1]
+            edge = COLUMN_WIDTH * height
+            within[row] = (places > piece.centre[0] - moved - piece.width / 2 + edge) & (places < piece.centre[0] - moved + piece.width / 2 - edge)
+            for a, b in gaps[i]:
+                bare[row] |= (places >= a - moved + STRIP * height / 2) & (places <= b - moved - STRIP * height / 2)
+        for k in np.flatnonzero((bare & within).sum(0) >= STRIP_LINES):
+            total = first = 0
+            for row in range(len(wide)):  # the stretch of lines with the most of it; a line without it weighs as several with it
+                if not within[row, k]:
+                    continue  # a line of one column: it says nothing
+                total += 1 if bare[row, k] else -STRIP_MISS
+                if total <= 0:
+                    total, first = 0, row + 1
+                elif total >= STRIP_LINES and (best is None or total > best[0]):
+                    lines = bare[first:row + 1] & within[first:row + 1]
+                    others = lines.sum(0)[np.abs(places - places[k]) > height]
+                    if not len(others) or others.max() < STRIP_ALONE * lines[:, k].sum():
+                        best = total, lean, float(places[k]), first, row
+    if best is None:
+        return pieces
+    _, lean, place, first, last = best
+    inside = set(wide[first:last + 1])
+    out = []
+    for i, piece in enumerate(pieces):
+        x = place + lean * piece.centre[1]
+        gap = next(((a, b) for a, b in gaps[i] if a <= x <= b), None) if i in inside else None
+        if gap is None:
+            out.append(piece)
+        else:
+            along = ((gap[0] + gap[1]) / 2 - piece.centre[0]) / math.cos(piece.angle)
+            out += [_part(piece, -piece.width / 2, along), _part(piece, along, piece.width / 2)]
+    return out
+
+
+def _gaps(gray, piece: Piece) -> list[tuple[float, float]]:
+    """From where to where, in the page's x, there is no ink in the piece's line: its spaces between words, or between columns."""
+    image, back = cut(gray, piece)
+    inner = image.crop((0, image.height // 5, image.width, image.height - image.height // 5))
+    low, high = inner.getextrema()
+    ink = [value > 255 * 0.04 for value in inner.point(lambda v: 255 if v < low + 0.55 * (high - low) else 0).resize((image.width, 1), 4).tobytes()]
+    out, start = [], None
+    for k, dark in enumerate([*ink, True]):
+        if not dark and start is None:
+            start = k
+        elif dark and start is not None:
+            if k - start >= STRIP * piece.height:
+                out.append((back(start, image.height / 2)[0], back(k, image.height / 2)[0]))
+            start = None
     return out
 
 
@@ -727,10 +819,13 @@ def _beside(right, left, height) -> bool:
     return max(sum(any(abs(a + shift - b) <= BESIDE_NEAR * height for b in many) for a in few) for shift in shifts) < BESIDE_MATCH * len(few)
 
 
-def _straight(right, left, height) -> bool:
+def _straight(right, left, height, x=None) -> bool:
     """Whether two sides that nearly touch are columns all the same: the lines of both begin and end in straight edges where they
-    meet. The words of one line that the detector took apart stand at other places from line to line."""
+    meet. The words of one line that the detector took apart stand at other places from line to line. ``x``, where the page is cut,
+    has to be there too: further to one side it would pass beside a heading that stands over both columns."""
     edges = [b[0] for b in right], [b[2] for b in left]
+    if x is not None and abs(x - (median(edges[0]) + median(edges[1])) / 2) > CLOSE_EDGE * height:
+        return False
     return all(sum(abs(x - median(side)) <= CLOSE_EDGE * height for x in side) >= CLOSE_STRAIGHT * len(side) for side in edges)
 
 
@@ -769,7 +864,7 @@ def _blocks(boxes, height, depth):
                     right, left = [b for b in between if b[0] + b[2] >= 2 * x], [b for b in between if b[0] + b[2] < 2 * x]
                     size = min(len(right), len(left)), len(between)
                     if (size[0] >= least and (best is None or size > best[0]) and _running(right, height) and _running(left, height)
-                            and (half > 0 or size[0] >= CLOSE_MORE * (found[0][0] if found else 0) and _straight(right, left, height))):
+                            and (half > 0 or size[0] >= CLOSE_MORE * (found[0][0] if found else 0) and _straight(right, left, height, x))):
                         best = size, low, high, right, left
             best = best or found
         for x in _gutters(boxes, height) if best is None else ():
