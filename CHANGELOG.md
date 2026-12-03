@@ -6,6 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Scans: a list that runs down two or three columns is read down the columns.** An alphabetical or numbered list used to be taken for a table and read row by row.
 - **Scans with a table in each of two page columns,** as in official gazettes, no longer come out as one wide table over both. Where the rows of the two columns are not level with each other, or running text in both columns ends at the space between them, each column keeps its own table, and the table stands among the text of its column.
 - **Pages in two columns that stand close together are read column by column when they are read as photos.** In many periodicals hardly more than a thin rule stands between the columns. The photo reader looked for a space as wide as a line is high and read straight across both columns. Photos of such pages came out so, and scans on yellowed or unevenly dark paper, which heocr takes for photos. It now finds close columns by the straight edges where they meet, and cuts a line in two that the text detector had joined across both. It does so too where only a word's space stands between the columns, also on a page that is tilted a little, and where two articles stand one above the other, each with its own heading over both columns. The fault was there since 0.4.0.
 - **The CRNN line reader no longer needs python-bidi:** heocr restores the reading order of its training labels and keeps niqqud on the printed letters.
