@@ -83,12 +83,11 @@ def ordered_as(reading: LineReading, first: str) -> LineReading:
     """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction."""
     if reading.left is None or reading.left == reading.text or not first.strip():
         return reading
-    words = first.split()
 
-    def far(text):
-        return 1 - SequenceMatcher(None, words, text.split(), autojunk=False).ratio()
+    def near(text):
+        return SequenceMatcher(None, first, text, autojunk=False).ratio()
 
-    return reading._replace(text=reading.left) if far(reading.left) < far(reading.text) else reading
+    return reading._replace(text=reading.left) if near(reading.left) > near(reading.text) else reading
 
 
 def figures(text: str) -> list[str]:

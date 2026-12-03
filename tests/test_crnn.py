@@ -44,6 +44,7 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(ordered_as(reading, "Our partner qroup גינת הנחל").text, "Our partner group גינת הנחל")
         self.assertEqual(ordered_as(reading, "גינת הנחל Our partner qroup").text, "גינת הנחל Our partner group")
         self.assertEqual(ordered_as(reading, "").text, reading.text)
+        self.assertEqual(ordered_as(LineReading(".inJune", (), "inJune."), "in June.").text, "inJune.")
         self.assertEqual(ordered_as(LineReading("א 1"), "1 א").text, "א 1")  # one order only
 
     def test_figures_are_compared_as_a_set(self):
