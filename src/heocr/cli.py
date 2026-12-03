@@ -138,6 +138,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
     parser.add_argument("--ocr-drop-leaders", action="store_true",
                         help="experimental: paint over the dotted leaders of fill-in forms before OCR")
+    parser.add_argument("--ocr-tick-boxes", action="store_true",
+                        help="experimental: find printed tick boxes on scans and say which are marked")
     parser.add_argument("--ocr-recover-lines", action=argparse.BooleanOptionalAction, default=True,
                         help="recover missed OCR lines in all image formats (default: on)")
     parser.add_argument("--ocr-try-turns", action=argparse.BooleanOptionalAction, default=None,
@@ -288,6 +290,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_straighten_photos=args.ocr_straighten_photos,
             ocr_flag_numbers=args.ocr_flag_numbers,
             ocr_drop_leaders=args.ocr_drop_leaders,
+            ocr_tick_boxes=args.ocr_tick_boxes,
             ocr_recover_lines=args.ocr_recover_lines,
             ocr_try_turns=args.ocr_try_turns,
             ocr_photo_pieces=args.ocr_photo_pieces,

@@ -4,6 +4,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+- **Experimental, off by default: printed tick boxes on scans.** `--ocr-tick-boxes` (`ocr_tick_boxes=True`) finds square and round boxes and writes ☐, ☑ or ☒ before their option. A box whose state is not clear gets no sign and is reported in `unread`.
+
 ## 0.4.0
 
 ### What you will notice

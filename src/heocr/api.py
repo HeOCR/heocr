@@ -116,6 +116,7 @@ def extract(
     ocr_straighten_photos: bool = False,
     ocr_flag_numbers: bool = False,
     ocr_drop_leaders: bool = False,
+    ocr_tick_boxes: bool = False,
     ocr_recover_lines: bool = True,
     ocr_try_turns: bool | None = None,
     ocr_photo_pieces: bool | None = None,
@@ -222,6 +223,9 @@ def extract(
     not have. It only adds flags and readings: no text changes. It costs one more Tesseract call per cell or region.
     ``ocr_drop_leaders=True`` (experimental, off by default) paints over long rows of evenly spaced dots (the
     leaders of fill-in forms) in the image Tesseract reads on OCR pages.
+    ``ocr_tick_boxes=True`` (experimental, off by default) finds the printed tick boxes of OCR pages by their shape
+    and writes them in their line as ☐ (empty), ☑ (ticked) or ☒ (crossed). A box whose state is not clear gets no sign
+    and is reported in ``unread``.
     Missed-line recovery runs on standalone OCR images of any format by default.
     ``ocr_recover_lines=False`` restores the earlier PDF and JPEG coverage.
     An OCR page that does not read well as it stands is also read at its three other quarter turns, and one is taken
@@ -328,7 +332,7 @@ def extract(
     if fast_mix and (
         not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != DEFAULT_PSM or ocr_model != FIXED_PROFILE_MODEL
         or check_numbers != "suspect" or ocr_number_batch or ocr_line_batch or ocr_phone_geometry
-        or ocr_retry_empty or ocr_straighten_photos or ocr_drop_leaders or ocr_try_turns or ocr_photo_pieces
+        or ocr_retry_empty or ocr_straighten_photos or ocr_drop_leaders or ocr_tick_boxes or ocr_try_turns or ocr_photo_pieces
         or any(value is not None for value in (crnn_model, handwriting, ocr_hybrid, ocr_old_print_model,
               ocr_line_v6, photo_preprocess, phone_model, phone_model_sha256, ocr_phone_max_edge))
     ):
@@ -339,6 +343,8 @@ def extract(
         raise ValueError("ocr_flag_numbers needs OCR")
     if ocr_drop_leaders and not ocr:
         raise ValueError("ocr_drop_leaders needs OCR")
+    if ocr_tick_boxes and not ocr:
+        raise ValueError("ocr_tick_boxes needs OCR")
     if ocr_try_turns and not ocr:
         raise ValueError("ocr_try_turns needs OCR")
     if ocr_photo_pieces and not ocr:
@@ -584,6 +590,7 @@ def extract(
     for name, enabled in (("retry_empty", ocr_retry_empty), ("straighten_photos", ocr_straighten_photos),
                           ("flag_numbers", ocr_flag_numbers),
                           ("drop_leaders", ocr_drop_leaders),
+                          ("tick_boxes", ocr_tick_boxes),
                           ("try_turns", ocr_try_turns)):
         if enabled and doc._ocr_settings is not None:
             doc._ocr_settings[name] = True

@@ -966,6 +966,17 @@ thresholds are provisional, and it is not measured on a held-out set yet.
 
 A row of dots beside a label can keep Tesseract from reading the label, value or caption next to it, and the dots come out as junk. `--ocr-drop-leaders` (`ocr_drop_leaders=True`), off by default, paints over long rows (12 or more) of small, evenly spaced dots in the image Tesseract reads. Ellipses, decimal points and shorter rows stay, and table rules are still found on the page as it was. The thresholds were set on made-up pages and are not measured on a held-out set yet, so compare the result with the page.
 
+### Printed tick boxes on scans (experimental)
+
+OCR has no sign for a tick box, so a scanned form does not say which option was chosen. `--ocr-tick-boxes` (`ocr_tick_boxes=True`), off by default, finds square and round boxes by their shape and writes them in their line, before the option as printed: ☐ empty, ☑ ticked, ☒ crossed. `-f forms` reads these signs.
+
+- A box whose state is not clear gets no sign. `unread` then has a `checkbox_state_unsure` entry with its place.
+- A box needs print beside it. One as small as the letters counts only when it is drawn thinner than they are, stands alone, and is not the only one on the page, so that a ם or ס is never taken for a box.
+- Boxes in very heavy black-and-white scans, or with broken frames, can be missed. No sign does not mean that there is no box.
+- Photographs read piece by piece are not covered yet.
+
+The thresholds are provisional, and not measured on a held-out set yet.
+
 ### Photographed pages
 
 The photo reader needs no download: its text detector is in the release wheel.
