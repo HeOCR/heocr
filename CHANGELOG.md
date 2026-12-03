@@ -6,6 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Faint scans: a table put together from only some of its columns** is noticed and read again with the photo reader. 0.4.1 kept it, with the other columns as loose figures beside it.
 - **Scans of forms: a phone number or date stands beside its label** when Tesseract read it correctly but left it at the end of the page. And a list of amounts keeps its column names when one of them is a year or a period, such as "2025" or "רבעון 1".
 - **Scans: a list that runs down two or three columns is read down the columns.** An alphabetical or numbered list used to be taken for a table and read row by row.
 - **Scans: tables with only horizontal lines are tables with all their rows.** They came out in pieces, part table and part columns. Cells that go on over several lines stay whole. The table has the flag `table_horizontal_rules`, its page `ocr_horizontal_rule_tables`.

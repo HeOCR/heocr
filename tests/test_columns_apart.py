@@ -4,6 +4,7 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
+from heocr.contract import Block, Cell
 from heocr.ocr.apart import columns_apart, rows_apart
 
 
@@ -23,7 +24,20 @@ class ApartTest(unittest.TestCase):
 
     def test_what_was_read_in_rows_or_as_a_table_is_none(self):
         self.assertFalse(columns_apart([column(150, 460, 6, "כוס 12 340")]))
-        self.assertFalse(columns_apart([column(430, 460, 6), column(300, 330, 6), SimpleNamespace(kind="table", lines=None)]))
+        self.assertFalse(columns_apart([column(430, 460, 6), column(300, 330, 6), Block(kind="table")]))
+
+    def test_columns_left_out_of_the_table_that_stands_around_them(self):
+        def table(box, flags=("unruled_table",)):
+            return Block(kind="table", bbox=box, flags=list(flags), cells=[[Cell("כוס"), Cell("340")] for _ in range(5)])
+
+        around = table([150, 98, 460, 166])
+        middle = column(290, 320, 5, "12")
+        self.assertEqual(rows_apart([around, middle]), 5)
+        self.assertTrue(columns_apart([around, middle]))
+        self.assertFalse(columns_apart([around, column(290, 320, 1, "12")]))  # one stray piece
+        self.assertFalse(columns_apart([around, column(60, 90, 5, "12")]))  # beside it
+        self.assertFalse(columns_apart([around, block(*[("12", 290, 320, 180 + 14 * k) for k in range(5)])]))  # below it
+        self.assertFalse(columns_apart([table([150, 98, 460, 166], flags=()), middle]))  # ruling lines say what is in it
 
     def test_a_form_in_two_columns_and_text_in_three(self):
         self.assertFalse(columns_apart([column(350, 460, 7, "שם: דנה"), column(100, 220, 7, "עיר: נחל")]))
