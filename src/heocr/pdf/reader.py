@@ -23,6 +23,7 @@ from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
 from heocr.ocr import lone, orientation, rowsums
+from heocr.ocr import signs as mark_shapes
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
 from heocr.ocr.apart import columns_apart, rows_apart
@@ -1722,7 +1723,7 @@ def _reread_number_segments(numbers, image, line, dpi: int) -> tuple[int, int, s
     Returns (segments read, segments replaced, ids of the words replaced)."""
     segments, current = [], []
     for word in line.words:
-        if _segment_piece(word.text):
+        if _segment_piece(word.text) and not mark_shapes.is_sign(word):
             current.append(word)
         else:
             if current:
@@ -1766,7 +1767,9 @@ def _reread_number_segments(numbers, image, line, dpi: int) -> tuple[int, int, s
             if [w.text for w in covered] == [t.text]:
                 done.update(id(w) for w in covered)
                 continue
-            changes.append((t, covered))
+            t.text = mark_shapes.keep(covered, t.text)
+            if [w.text for w in covered] != [t.text]:
+                changes.append((t, covered))
         if not changes:
             continue
         first = " ".join(w.text for w in segment)
@@ -1774,7 +1777,7 @@ def _reread_number_segments(numbers, image, line, dpi: int) -> tuple[int, int, s
             at = next((i for i, w in enumerate(line.words) if w is covered[0]), None)
             if at is None:
                 continue
-            new_word = type(covered[0])(t.text, t.bbox, t.confidence)
+            new_word = type(covered[0])(t.text, t.bbox, t.confidence, marks_shown=any(w.marks_shown for w in covered))
             line.words[:] = [w for w in line.words if not any(w is c for c in covered)]
             line.words.insert(at, new_word)
             done.add(id(new_word))
@@ -1820,7 +1823,7 @@ def _reread_number_runs(numbers, image, line, dpi: int, skip: set = frozenset())
     median_gap = gaps[len(gaps) // 2] if gaps else 0.0
     runs, current = [], []
     for word in words:
-        fits = bool(_RUN_PIECE.match(word.text)) and id(word) not in skip
+        fits = bool(_RUN_PIECE.match(word.text)) and id(word) not in skip and not mark_shapes.is_sign(word)
         if fits and current:
             prev = current[-1]
             height = max(word.bbox[3] - word.bbox[1], prev.bbox[3] - prev.bbox[1], 1.0)
@@ -1974,6 +1977,7 @@ def _reread_number_words(numbers, image, result, dpi: int, *, batch: bool = Fals
                 continue
             if word.text[-1] in ".:" and reading[-1].isdigit():
                 reading += word.text[-1]  # eng drops a label's closing stop more often than heb invents one
+            reading = mark_shapes.keep([word], reading)
             if reading != word.text:
                 # Every replacement is logged with both readings (decision 0002), as a cell's are: a
                 # reviewer can audit it, a consumer can revert it.
@@ -2274,7 +2278,9 @@ def _page_number_pass(numbers, image, result, dpi: int) -> tuple[tuple[int, int]
                 continue  # at 150 dpi eng confuses 3 and 5: a digit heb read surer than eng stays
             if any("₪" in w.text for w in covered) and not _SEGMENT_DATE.match(text):
                 continue  # only a date may take a ₪'s place: an amount keeps its currency
-            changes.append((t, text, covered))
+            text = mark_shapes.keep(covered, text)
+            if [w.text for w in covered] != [text]:
+                changes.append((t, text, covered))
         for t, text, covered in changes:
             at = next((i for i, w in enumerate(line.words) if w is covered[0]), None)
             if at is None:
@@ -2283,7 +2289,7 @@ def _page_number_pass(numbers, image, result, dpi: int) -> tuple[tuple[int, int]
                                          "first_confidence": min(w.confidence for w in covered), "second_confidence": t.confidence,
                                          "model": numbers.lang, "wider": False, "page_pass": True})
             line.words[:] = [w for w in line.words if not any(w is c for c in covered)]
-            line.words.insert(at, type(covered[0])(text, list(t.bbox), t.confidence))
+            line.words.insert(at, type(covered[0])(text, list(t.bbox), t.confidence, marks_shown=any(w.marks_shown for w in covered)))
             line.numbers_replaced += 1
             replaced += 1
         if changes:
@@ -2333,8 +2339,17 @@ def _ocr_block(index, engine, lines, group, dpi, flags, attached) -> Block:
         + (["number_disagreement"] if any(r.get("lone") and r.get("used") is False for line in group for r in line.number_readings) else [])
         + (["latin_from_second_reading"] if latin else [])
         + (["reading_order_ocr_margin_numbers_unverified"] if any(id(line) in attached for line in group) else [])
-        + text_flags(text),
+        + _unsure_marks(group) + text_flags(text),
+        repairs=_turned_marks(group),
     )
+
+
+def _turned_marks(lines) -> list[dict]:
+    return repairs.record(repairs.OCR_MARK_SHAPE, sum((line.marks_turned for line in lines), Counter()))
+
+
+def _unsure_marks(lines) -> list[str]:
+    return ["ocr_sign_unsure"] if any(line.marks_unsure for line in lines) else []
 
 
 def _ocr_blocks(
@@ -2898,7 +2913,8 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     gray = image.convert("L")
     boxes = _bracket_boxes(gray, read, pieces)
     if _lone_figures(doc):
-        lone.reread_lines(engine, gray, result.lines, lambda: number_model_for(doc))
+        with mark_shapes.kept(result.lines):
+            lone.reread_lines(engine, gray, result.lines, lambda: number_model_for(doc))
     if confirm:
         lone.confirm_lines(engine, gray, result.lines, lambda: number_model_for(doc))
     numbers = _ocr_number_engine(doc)
@@ -3101,7 +3117,8 @@ def _one_line(row: list[OcrLine], number: int) -> OcrLine:
                    [c for line in row for c in line.confidences], ("photo", str(number)), [w for line in row for w in line.words],
                    numbers_replaced=sum(line.numbers_replaced for line in row),
                    number_readings=[r for line in row for r in line.number_readings],
-                   word_order_restored=any(line.word_order_restored for line in row))
+                   word_order_restored=any(line.word_order_restored for line in row),
+                   marks_turned=sum((line.marks_turned for line in row), Counter()), marks_unsure=sum(line.marks_unsure for line in row))
 
 
 def _scrambled(lines) -> bool:
@@ -3142,7 +3159,8 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
         return False
     short, outside = short_for_ink(image.convert("L"), result)
     if _lone_figures(doc):
-        lone.reread_lines(engine, image.convert("L"), result.lines, lambda: number_model_for(doc))
+        with mark_shapes.kept(result.lines):
+            lone.reread_lines(engine, image.convert("L"), result.lines, lambda: number_model_for(doc))
     del doc.blocks[first_block:]
     del doc.unread[first_unread:]
     read = _ocr_blocks(doc, index, engine, OcrResult(running), scale, flags=["ocr_plain_reread"])
@@ -3588,7 +3606,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             elif profile := doc.options["ocr"].get("profile"):
                 signals["ocr_phone_geometry_line_sha256"] = profile["line_model_sha256"]
     if _lone_figures(doc):
-        lone.reread_lines(engine, gray, result.lines, lambda: number_model_for(doc))
+        with mark_shapes.kept(result.lines):
+            lone.reread_lines(engine, gray, result.lines, lambda: number_model_for(doc))
     columns = None
     if layout and doc._rtl:
         ltr_changes += ocr_layout.normalize_ltr(line for line in result.lines if id(line) not in taken)
@@ -3829,7 +3848,8 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                 flags=["unruled_table", "ocr_unverified"] + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
                 + (["numbers_from_second_reading"] if replaced else [])
                 + (["number_disagreement"] if any(r.get("lone") and r.get("used") is False for r in readings) else [])
-                + [UNCONFIRMED] * any(cell.flags for row in cells for cell in row),
+                + [UNCONFIRMED] * any(cell.flags for row in cells for cell in row) + _unsure_marks(table.lines),
+                repairs=_turned_marks(table.lines),
             )
         )
     return blocks, read
@@ -4030,6 +4050,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 checked = bool(text.strip()) and numbers is not None and any(ch.isdigit() for ch in text)
                 if checked:
                     text, readings, second = _second_number_reading(numbers, crop, dpi, psm, first, cell_flags, checks)
+                    if readings and not cell_crnn:
+                        text = _with_marks(result, text)
                 if half is not None:
                     taken = _take_half_reading(half, text, second, numbers, crop, dpi)
                     if taken:
@@ -4038,7 +4060,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                         readings = [r for r in (readings or [first, second]) if r is not None] + [half]
                         if not text.strip():
                             empty -= 1
-                        text = half["text"]
+                        text = half["text"] if cell_crnn else _with_marks(result, half["text"])
                         second = None  # settled: the half-resolution reading is confirmed by its own evidence
                 # A third reading that agrees with the cell's text confirms it.
                 confirmed = half is not None and half["text"] == text.strip()
@@ -4095,7 +4117,11 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 bbox = [min(b[0] for b in boxes) + ox, min(b[1] for b in boxes) + oy, max(b[2] for b in boxes) + ox, max(b[3] for b in boxes) + oy]
                 doc.unread.append(Unread(scope="page", reason="table_row_ink_unread", page=index, bbox=bbox, detail=f"{inked} inked cells, OCR read none"))
             rows.append(out_row)
-        again = lone.reread_cells(engine, alone, lambda: number_model_for(doc)) if _lone_figures(doc) else []
+        with mark_shapes.kept([line for _, _, result in alone for line in result.lines]):
+            again = lone.reread_cells(engine, alone, lambda: number_model_for(doc)) if _lone_figures(doc) else []
+        for cell, _, result in alone:
+            if "number_read_again" in cell.flags:  # a cell of one line
+                cell.text = next(line.text for line in result.lines if line.words)
         settled = [cell for cell, _, _ in alone if {"number_read_again", "table_cell_garbled"} <= set(cell.flags)]
         for cell in settled:  # the marks no cell holds were a number
             cell.flags.remove("table_cell_garbled")
@@ -4124,7 +4150,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 ocr={**block_ocr(engine, lines_all), "psm": "per_cell", "cells_psm7": psms[7], "cells_psm6": psms[6], "dpi": round(scale * 72, 1),
                      **({"native_lines_preserved": preserved} if preserved else {})},
                 checks=checks if checks["numbers"] or checks["read_by_number_model"] else None,
-                flags=flags + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else []),
+                flags=flags + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else []) + _unsure_marks(lines_all),
+                repairs=_turned_marks(lines_all),
             )
         )
     return blocks, read
@@ -4173,6 +4200,11 @@ def _flag_cells_out_of_column(doc: Document, index: int, grid, rows: list[list[C
             doc.unread.append(Unread(scope="block", reason="table_cell_not_a_number", page=index,
                                      bbox=[box[0] + ox, box[1] + oy, box[2] + ox, box[3] + oy],
                                      detail=f"row {r}, column {c}: no digit in a column of numbers"))
+
+
+def _with_marks(result, text: str) -> str:
+    """A cell's number from the number model, with the brackets and comparison signs the page shows around it."""
+    return mark_shapes.keep(result.lines[0].words, text) if result is not None and len(result.lines) == 1 else text
 
 
 def _number_like_cell(text: str) -> bool:
@@ -4568,7 +4600,8 @@ def _ocr_regions(
             flags += ("ocr_short_for_ink",)
         first = len(doc.blocks)
         if _lone_figures(doc):
-            lone.reread_lines(engine, region.convert("L"), result.lines, lambda: number_model_for(doc))
+            with mark_shapes.kept(result.lines):
+                lone.reread_lines(engine, region.convert("L"), result.lines, lambda: number_model_for(doc))
         numbers = _ocr_number_engine(doc)
         if numbers is not None and numbers is not engine:
             reread, replaced = _reread_number_words(numbers, region, result, round(scale * 72))

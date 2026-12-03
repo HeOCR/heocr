@@ -83,6 +83,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | Flag | Meaning and consumer action |
 |---|---|
 | `ocr_unverified`, `ocr_short_for_ink` | OCR text may omit ink and has not been verified; compare important content with the original. |
+| `ocr_sign_unsure` | A "<" or ">" read by OCR could not be confirmed by its shape on the page; check its direction against the original. |
 | `from_image_region`, `from_embedded_image`, `layer_text_masked`, `repeated_image_text` | Text came from an image region or embedded image, overlapping layer text was masked, or a previous image reading was reused; inspect provenance and `checks.repeated_image`. |
 | `reading_order_region_appended`, `reading_order_region_placed`, `reading_order_rotated_appended` | Image or rotated text was appended or placed in flow; verify its position. |
 | `bidi_ambiguous_ltr_run`, `rtl_brackets_unverified` | Bidirectional ordering or brackets are uncertain; check against the source. |

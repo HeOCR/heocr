@@ -77,6 +77,7 @@ def engine_for(doc: "Document") -> Tesseract | None:
                 if model is None:
                     engine.route.update(model=engine.lang, unavailable=requested_model)
             engine.photo_gray_otsu = settings.get("photo_gray_otsu", False)
+            engine.read_marks = doc.options.get("repairs", True)
             doc._ocr_engine = engine
             doc.components.update(engine.provenance())
         except OcrUnavailable as exc:
@@ -107,6 +108,7 @@ def engine_for_model(doc: "Document", model: str | None) -> Tesseract | None:
         engine = Tesseract.find(settings["cmd"], lang=settings["lang"], psm=settings["psm"], model=model)
         doc.components.update(engine.provenance())
         engine.photo_gray_otsu = settings.get("photo_gray_otsu", False)
+        engine.read_marks = doc.options.get("repairs", True)
     except OcrUnavailable as exc:
         doc._ocr_error = doc._ocr_error or str(exc)
         engine = None

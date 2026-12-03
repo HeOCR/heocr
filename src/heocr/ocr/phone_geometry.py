@@ -370,8 +370,9 @@ def read_lines(engine, image, result, *, line_engine=None, skip_confident=False,
             return _native_box(inverse, (bounds[0] + dx, bounds[1] + dy,
                                          bounds[2] + dx, bounds[3] + dy), image.size)
 
-        words = [OcrWord(word.text, mapped_box(word.bbox), word.confidence) for word in line.words]
-        restored.append((y, OcrLine(line.text, mapped_box(line.bbox), line.confidences, paragraph, words)))
+        words = [OcrWord(word.text, mapped_box(word.bbox), word.confidence, marks_shown=word.marks_shown) for word in line.words]
+        restored.append((y, OcrLine(line.text, mapped_box(line.bbox), line.confidences, paragraph, words,
+                                     marks_turned=line.marks_turned, marks_unsure=line.marks_unsure)))
         changes += 1
     if not changes:
         return None
