@@ -75,7 +75,7 @@ class ImageInputTest(unittest.TestCase):
                 draw.line([(480, 216), (490, 226), (505, 209)], fill="black", width=3)
                 draw.rectangle((600, 300, 700, 320), fill="black")
                 body = encoded(image, "PNG", dpi=(300, 300))
-                doc = heocr.extract(body, tesseract=FAKE, ocr_model="heb", check_numbers=False)
+                doc = heocr.extract(body, tesseract=FAKE, ocr_model="heb", check_numbers=False, ocr_tick_boxes=False)
                 checked = [block for block in doc.blocks if "ocr_checkbox" in block.flags]
                 self.assertEqual(len(checked), int(companions))
                 if checked:

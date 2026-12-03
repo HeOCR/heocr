@@ -116,6 +116,9 @@ def extract(
     ocr_straighten_photos: bool = False,
     ocr_flag_numbers: bool = False,
     ocr_drop_leaders: bool = False,
+    ocr_tick_boxes: bool | None = None,
+    ocr_digit_boxes: bool | None = None,
+    ocr_under_stamps: bool | str | None = None,
     ocr_recover_lines: bool = True,
     ocr_try_turns: bool | None = None,
     ocr_photo_pieces: bool | None = None,
@@ -222,6 +225,14 @@ def extract(
     not have. It only adds flags and readings: no text changes. It costs one more Tesseract call per cell or region.
     ``ocr_drop_leaders=True`` (experimental, off by default) paints over long rows of evenly spaced dots (the
     leaders of fill-in forms) in the image Tesseract reads on OCR pages.
+    ``ocr_tick_boxes`` (on by default) finds the printed tick boxes of scans by their shape and writes them in their line
+    as ☐ (empty), ☑ (ticked) or ☒ (crossed). A box whose state is not clear gets no sign and is reported in ``unread``.
+    ``ocr_digit_boxes`` (on by default) reads a number written one digit to a box (an ID number, a date). It is written
+    only when its readings agree on every digit; otherwise ``unread`` says where it is.
+    ``ocr_under_stamps`` (``"colour"`` by default) takes coloured ink that crosses the print of a scan, as of a stamp or a
+    pen, out of the image before it is read; ``True`` also takes out ink that is paler than the print and grey shading.
+    What the stamp says is read apart, and words under it that were not read surely are flagged. ``False`` turns any of
+    these three off.
     Missed-line recovery runs on standalone OCR images of any format by default.
     Short pieces of text that the page layout left out of a scan, such as a figure alone in its column, are read by
     themselves (``heocr.pdf.ocrspots``).
@@ -330,7 +341,8 @@ def extract(
     if fast_mix and (
         not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != DEFAULT_PSM or ocr_model != FIXED_PROFILE_MODEL
         or check_numbers != "suspect" or ocr_number_batch or ocr_line_batch or ocr_phone_geometry
-        or ocr_retry_empty or ocr_straighten_photos or ocr_drop_leaders or ocr_try_turns or ocr_photo_pieces
+        or ocr_retry_empty or ocr_straighten_photos or ocr_drop_leaders or ocr_tick_boxes
+        or ocr_digit_boxes or ocr_under_stamps or ocr_try_turns or ocr_photo_pieces
         or any(value is not None for value in (crnn_model, handwriting, ocr_hybrid, ocr_old_print_model,
               ocr_line_v6, photo_preprocess, phone_model, phone_model_sha256, ocr_phone_max_edge))
     ):
@@ -341,6 +353,14 @@ def extract(
         raise ValueError("ocr_flag_numbers needs OCR")
     if ocr_drop_leaders and not ocr:
         raise ValueError("ocr_drop_leaders needs OCR")
+    if ocr_tick_boxes and not ocr:
+        raise ValueError("ocr_tick_boxes needs OCR")
+    if ocr_digit_boxes and not ocr:
+        raise ValueError("ocr_digit_boxes needs OCR")
+    if ocr_under_stamps not in (None, False, True, "colour"):
+        raise ValueError("ocr_under_stamps must be True, False or 'colour'")
+    if ocr_under_stamps and not ocr:
+        raise ValueError("ocr_under_stamps needs OCR")
     if ocr_try_turns and not ocr:
         raise ValueError("ocr_try_turns needs OCR")
     if ocr_photo_pieces and not ocr:
@@ -590,6 +610,13 @@ def extract(
         if enabled and doc._ocr_settings is not None:
             doc._ocr_settings[name] = True
             doc.options["ocr"][name] = True
+    for name, asked, default in (("tick_boxes", ocr_tick_boxes, True), ("digit_boxes", ocr_digit_boxes, True),
+                                 ("under_stamps", ocr_under_stamps, "colour")):
+        if doc._ocr_settings is not None and not fast_mix:
+            if asked is not False:
+                doc._ocr_settings[name] = default if asked is None else asked
+            if asked is not None:
+                doc.options["ocr"][name] = asked
     if doc._ocr_settings is not None and ocr_try_turns is None and not fast_mix:
         doc._ocr_settings["try_turns"] = "default"
     elif ocr_try_turns is False and doc._ocr_settings is not None and not fast_mix:
