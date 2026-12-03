@@ -15,6 +15,7 @@ rows:
 - **Runs.** At least ``MIN_ROWS`` consecutive rows, each with two pieces or more, each piece short
   (``MAX_CELL_WORDS`` words: prose in columns has longer lines), each row close to the one before
   (``NEAR`` line heights; ``NEAR_AMOUNTS`` where both rows are a label and its amounts).
+  A row of column names (``_names``) can stand that far above such rows.
 - **Read apart.** A run is a table only when Tesseract read it apart: at least ``SPLIT_ROWS`` of its rows
   are made of two Tesseract lines or more. A table Tesseract read row by row keeps its order.
 - **Columns.** The run's gutters, strips free of ink in every row, at least ``GUTTER_HEIGHTS`` line
@@ -404,6 +405,13 @@ def _label_and_amounts(row: list[Piece], rtl: bool) -> bool:
             and all(_AMOUNT.fullmatch(piece.text.strip()) for piece in ordered[1:]))
 
 
+def _names(row: list[Piece], below: list[Piece]) -> bool:
+    """Whether a row can be the column names of the row below it: words without a digit, one for each column, or for all but
+    one of three or more."""
+    return (len(row) >= 2 and 0 <= len(below) - len(row) <= (1 if len(below) > 2 else 0)
+            and all(any(ch.isalpha() for ch in piece.text) and not any(ch.isdigit() for ch in piece.text) for piece in row))
+
+
 def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False) -> list[TableRows]:
     """Unruled tables in an OCR result whose ``scale`` is pixels per point. A line any of whose words
     falls in a table belongs to it whole: a table is returned only when every word of its lines is
@@ -433,12 +441,13 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
         found_tables: list[TableRows] = []
         run: list[list[Piece]] = []
         wide: list[int] = []  # where the run goes on over a space that only rows of amounts may have
+        named = False  # its first row is there as their column names: it does not count as one of the rows a table needs
 
         def close():
             if not cell_lines:
-                # When the whole run is no table, its parts between the wide spaces may be.
-                for ends in ([0, len(run)], [0, *wide, len(run)]):
-                    parts = [run[a:b] for a, b in zip(ends, ends[1:]) if b - a >= MIN_ROWS]
+                # When the whole run is no table, it may be one without its column names, or its parts between the wide spaces.
+                for ends in ([0, len(run)], [0, *wide[:1], len(run)], [0, *wide, len(run)]):
+                    parts = [run[a:b] for a, b in zip(ends, ends[1:]) if b - a >= MIN_ROWS + (named and a == 0)]
                     made = [table for part in parts if (table := _table([[row] for row in part], GUTTER_HEIGHTS * height, rtl, layout)) is not None]
                     if made:
                         found_tables.extend(made)
@@ -468,7 +477,9 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
             cellish = len(row) >= 2 and short
             space = (_top(row) - _bottom(run[-1])) / height if run else 0.0
             near = run and space <= NEAR
-            if cellish and run and not near and not cell_lines and space <= NEAR_AMOUNTS and _label_and_amounts(row, rtl) and _label_and_amounts(run[-1], rtl):
+            if cellish and run and not near and not cell_lines and space <= NEAR_AMOUNTS and _label_and_amounts(row, rtl) and (
+                    _label_and_amounts(run[-1], rtl) or len(run) == 1 and _names(run[0], row)):
+                named = named or not _label_and_amounts(run[-1], rtl)
                 wide.append(len(run))
                 run.append(row)
                 continue
@@ -479,7 +490,7 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
                 run.append(row)  # perhaps the next line of a cell: ``_logical`` decides
                 continue
             close()
-            run, wide = [row] if cellish else [], []
+            run, wide, named = [row] if cellish else [], [], False
         close()
         return found_tables
 
