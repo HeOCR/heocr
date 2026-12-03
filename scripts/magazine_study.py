@@ -121,8 +121,12 @@ def run_one(case):
         group = bucket[block["kind"]]
         group["total"] += 1
         group["present"] += bool(ranks)
+        candidates = [final[i][1] for i in ranks]
+        if block["kind"] == "box":
+            edits, _, size = character_errors(block["text"], " ".join(candidates))
+            group["character_errors"] += edits
+            group["reference_characters"] += size
         if block["kind"] == "bullet":
-            candidates = [final[i][1] for i in ranks]
             group["spurious"] += any("₪" in s or "@" in s for s in candidates)
             group["marked"] += any(any(mark in s for mark in "■●•") for s in candidates)
             group["no_marker"] += bool(candidates) and not any(
@@ -130,10 +134,13 @@ def run_one(case):
             marker = block["text"][0]
             bucket[marker]["total"] += 1
             bucket[marker]["spurious"] += any("₪" in s or "@" in s for s in candidates)
+            bucket[marker]["normalized"] += any(chars(s).startswith("•") for s in candidates)
     return {
         "id": [index, dpi, scan], "family": gold["family"],
         "engine": doc.components, "flags": doc.pages[0].flags,
         "whole_page_trace": bool(recognition and table_input),
+        "reverse_type_lines": doc.pages[0].signals.get("ocr_reverse_type_lines", 0),
+        "caption_blocks": sum("ocr_picture_caption" in block.flags for block in doc.blocks),
         "errors": {name: character_errors(reference, output) for name, output in (
             ("tesseract", "\n".join(t for _, t in raw)), ("table_input", "\n".join(t for _, t in row_lines)),
             ("unjoined", unjoined), ("plain", joined))},
@@ -169,6 +176,8 @@ def summarize(rows):
         print(json.dumps({"family": family, "cases": len(group), "errors": errors, "order": order,
                           "unruled": sum(bool(row["unruled"]) for row in group),
                           "ruled": sum(row["ruled"] for row in group), "kinds": kinds,
+                          "reverse_type_lines": sum(row.get("reverse_type_lines", 0) for row in group),
+                          "caption_blocks": sum(row.get("caption_blocks", 0) for row in group),
                           "paragraph_char_changes": sum(row["paragraph_char_changes"] for row in group),
                           "paragraph_spacing_changes": sum(row["paragraph_spacing_changes"] for row in group)},
                          ensure_ascii=False))
