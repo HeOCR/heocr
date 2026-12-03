@@ -41,3 +41,9 @@ class WrappedTableHeaderTest(unittest.TestCase):
             lines += [line(44 + 16 * i, *((10 + 21 * n, "מלל") for n in range(6))),
                       line(44 + 16 * i, *((162 + 21 * n, "המשך") for n in range(6)))]
         self.assertFalse(table_rows(lines, 1, True))
+
+    def test_a_blank_body_cell_cannot_merge_two_separate_names(self):
+        lines = [line(12, (180, "אישור")),
+                 line(28, (40, "משך"), (85, "יתרה"), (180, "מנהל"), (310, "הוצאות")),
+                 line(48, (40, "310"), (180, "9"), (310, "2980"))]
+        self.assertFalse(table_rows(lines, 1, True, rulings=lambda: ([Rule(43, 24, 330), Rule(65, 24, 330)], [])))

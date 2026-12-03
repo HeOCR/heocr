@@ -163,8 +163,11 @@ def _headings(rows, start, centres, extent, height, boxes, rtl):
             continue
         if parents:
             break
-        if any(len(cell) > 2 for cell in cells):
-            break
+        # A blank body cell can hide a column. Widely separated names on the
+        # same baseline then land in one band, which is evidence against the cut.
+        if any(len(cell) > 1 and max(p.bbox[0] for p in cell) - min(p.bbox[2] for p in cell) > height
+               for cell in cells):
+            return [], {}
         for cell, incoming in zip(leaves, cells, strict=True):
             cell[:0] = incoming[::-1] if rtl else incoming
         above = row
