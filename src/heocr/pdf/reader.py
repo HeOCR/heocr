@@ -51,7 +51,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     text_rows,
     unrotate_box,
 )
-from heocr.pdf import numberflags
+from heocr.pdf import numberflags, ocrspots
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
@@ -3095,7 +3095,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     image, scale = rendered
     record = doc.pages[-1]
     had = sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
-              for block in doc.blocks[first_block:])
+              for block in doc.blocks[first_block:]) - record.letters_added
     record.signals["ocr_plain_reread"] = "rejected"
     try:
         result = engine.recognize(image, dpi=PLAIN_REREAD_DPI)
@@ -3480,6 +3480,31 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 joined_camera_lines = len(result.lines) - len(joined.lines)
                 result = joined
                 flags = flags + ["ocr_camera_line_fragments_joined"]
+    spots_read, letters_added, spots_unread = 0, 0, []
+    # Whether the page is read once more, plainly, and which reading stays, goes by its own reading, not by what is found beside it.
+    mostly_unread = not result.lines or short and round(outside_share, 2) >= PLAIN_REREAD_INK
+    if (extend_recovery and doc._rtl and engine.psm == 3 and _ordinary_reading(doc) and not page_failed
+            and not (_taken_by_camera(gray, signals, flags, width, height) if page is None
+                     else is_photo(gray) and not in_flat_tones(gray))):
+        spot_tables = [[v * scale for v in t.bbox] for t in grids]
+        spot_tables += [[f(p[k] for p in c.mask) for f in (min, max) for k in (0, 1)] for c in rectified]
+        recovered = ocrspots.recover(engine, lambda: _second_model(doc), gray, result, spot_tables, stop=lambda: time_up(doc), whole=taken)
+        spots_read, spots_unread = len(recovered.added), recovered.unread
+        letters_added = sum(_letters_digits(text) for text in recovered.added)
+        if spots_read:
+            result = recovered.result
+            flags = flags + ["ocr_short_text_recovered"]
+            tables = table_rows(result.lines, scale, doc._rtl, layout=layout) if OCR_TABLE_ROWS else []
+            if sum(len(table.lines) for table in tables) >= sum(len(table.lines) for table in unruled):
+                unruled = tables
+                taken = {id(line) for table in unruled for line in table.lines}
+            result = OcrResult(ocrspots.into_rows(result.lines, recovered.rows, taken), result.line_model_sha256)
+            short, outside_share = short_for_ink(gray, result)
+        for box in spots_unread:
+            doc.unread.append(Unread(scope="part_line", reason="ocr_short_text_unread", page=index, bbox=[v / scale for v in box],
+                                     detail="ink that looks like a short piece of text, outside every line; its readings do not agree"))
+        if spots_unread:
+            flags = flags + ["ocr_short_text_unread"]
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
@@ -3665,12 +3690,15 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
               **({"ocr_form_entries_recovered": len(entries)} if entries else {}),
               **({"ocr_same_column_lines_recovered": recovered_lines} if recovered_lines else {}),
               **({"ocr_photo_gap_lines_recovered": photo_gap_lines} if photo_gap_lines else {}),
+              **({"ocr_short_text_recovered": spots_read} if spots_read else {}),
+              **({"ocr_short_text_unread": len(spots_unread)} if spots_unread else {}),
               **({"ocr_pixel_lines_recovered": pixel_gap_lines} if pixel_gap_lines else {}),
               **({"ocr_contained_fragments_removed": fragments_removed} if fragments_removed else {}),
               **({"ocr_camera_line_fragments_joined": joined_camera_lines} if joined_camera_lines else {}),
               **({"number_words_reread": number_words[0], "number_words_replaced": number_words[1]} if number_words else {}),
               **({"page_number_tokens": page_numbers[0], "page_number_words_replaced": page_numbers[1]} if page_numbers else {}),
-              "status": "ocr" if found and not (short or page_failed) else "partial" if found else "unread"}, flags)
+              "status": "ocr" if found and not (short or page_failed or spots_unread) else "partial" if found else "unread"}, flags,
+             ink_unread=bool(spots_read and mostly_unread), letters_added=letters_added)
     )
 
 
@@ -4142,6 +4170,12 @@ def _second_number_reading(numbers, crop, dpi: int, psm: int, first: dict, cell_
     if disagreed:
         cell_flags.append("number_disagreement")
     return text, None, reading
+
+
+def _second_model(doc: Document):
+    """The number model where figures are read once, or None when it is not installed."""
+    engine = number_engine_for(doc)
+    return None if engine is engine_for(doc) else engine
 
 
 def _ocr_number_engine(doc: Document):
