@@ -2955,6 +2955,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 flags = flags + ["ocr_page_turned"]
         if not pieces or not found.upright(pieces):
             return None, turn
+        pieces = found.cut_apart(image, pieces)
         read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc))
     except OcrUnavailable:
         return None, turn

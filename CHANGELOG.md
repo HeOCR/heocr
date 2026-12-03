@@ -7,6 +7,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 ## Unreleased
 
 - **A line model (`crnn_model`) now works with heocr's own layout on scans and photos.** Turned pages, the second plain reading, photos read piece by piece, misread tables and tables without rules no longer switch it off or pass it by. Tesseract finds the lines, the model reads them. Tesseract's text stays where the model is unsure or can't write what is printed, and where it sees nothing but Tesseract was sure of the line. Where the two read different figures, the record has both and a flag (`number_readers_differ`). Without a line model nothing changes.
+
+- **Pages in two columns that stand close together are read column by column when they are read as photos.** In many periodicals hardly more than a thin rule stands between the columns. The photo reader looked for a space as wide as a line is high and read straight across both columns. Photos of such pages came out so, and scans on yellowed or unevenly dark paper, which heocr takes for photos. It now finds close columns by the straight edges where they meet, and cuts a line in two that the text detector had joined across both. This was so since 0.4.0.
 - **The CRNN line reader no longer needs python-bidi:** heocr restores the reading order of its training labels and keeps niqqud on the printed letters.
 
 - **CRNN words can carry confidence in JSON.** Opt in with `--crnn-word-confidence` to get the least sure letter, its underlying scores and a possible alternate word on CRNN prose lines.
@@ -58,6 +60,7 @@ The models are those of 0.4.0. New in the parts around them: the photo reader al
 - **In a PDF table cell with only a sign and a number,** the sign can still come out after its number.
 - **Formulas in PDFs that Chrome printed in some variable fonts** can keep a wrong order.
 - **A QR code** can be reported as text that was not read, so that the page counts as read in part.
+- **Old scans in two columns that stand close together,** as in many periodicals, can be read straight across both columns when their paper is yellowed or darker on one side: heocr takes such a scan for a photo. Every word is there, but in the wrong order. `--no-ocr-photo-pieces` reads them as scans. 0.4.0 has this fault too.
 
 ### Details
 
