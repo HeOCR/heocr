@@ -46,6 +46,8 @@ _CLOSING = frozenset(".,;:!?)]}")
 _BRACKETS = frozenset("()[]{}<>")
 _PUNCT_HUG = _OPENING | _CLOSING
 
+from heocr.repairs import PDF_SIGN_PAIRS, other_of_pair
+
 
 @dataclass
 class Atom:
@@ -594,9 +596,12 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
         pure_rtl = not latin_lead and not set(types) & {"L", "EN", "S"}
         for x in out:
             atom = units[x][1]
-            if (atom is not None and atom.pdf_punctuation is not None and len(texts[x]) == 1
-                    and (pure_rtl or atom.text in "“”") and 0 <= position < len(text)):
-                punctuation[position] = atom.pdf_punctuation
+            if atom is not None and atom.pdf_punctuation is not None and len(texts[x]) == 1 and 0 <= position < len(text):
+                if atom.text in PDF_SIGN_PAIRS:
+                    # The witness is the sign of a right-to-left run; in a left-to-right one it is as shown.
+                    punctuation[position] = atom.pdf_punctuation if resolved[x] != "L" else other_of_pair(atom.pdf_punctuation)
+                elif pure_rtl or atom.text in "“”":
+                    punctuation[position] = atom.pdf_punctuation
             position += len(texts[x])
     if rtl and any(ch in _BRACKETS for ch in text):
         # Whether the layer maps mirrored bracket glyphs to the logical character is producer-specific.

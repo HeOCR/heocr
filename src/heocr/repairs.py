@@ -82,9 +82,21 @@ PDF_BIDI_PUNCTUATION = Rule(
     example=('שלישי ”הערה“', 'שלישי “הערה”'),
     formats=("pdf",),
     evidence="Visible RTL line punctuation uniquely matches one of two glyphs in the same embedded font. "
-             "Round and square brackets require a line without Latin or numeric direction runs.",
+             "Round and square brackets require a line without Latin or numeric direction runs. Comparison signs, "
+             "angle quotes and set signs are read by the side their glyph points to: turned round in a right-to-left "
+             "run, as shown in a left-to-right one.",
 )
 PDF_PUNCTUATION_PAIRS = {char: pair for pair in ("()", "[]", "“”") for char in pair}
+# Signs that a right-to-left line shows turned round. They change a statement's meaning ("משקל < 50"), and are settled wherever
+# their line's direction is, beside numbers and Latin letters too. Arrows are not turned, and are no part of this.
+PDF_SIGN_PAIRS = {char: pair for pair in ("<>", "≤≥", "⩽⩾", "≪≫", "«»", "‹›", "∈∋", "⊂⊃", "⊆⊇") for char in pair}
+PDF_PUNCTUATION_PAIRS.update(PDF_SIGN_PAIRS)
+
+
+def other_of_pair(char: str) -> str:
+    pair = PDF_PUNCTUATION_PAIRS[char]
+    return pair[pair.index(char) ^ 1]
+
 
 LATIN_WRAP_BRACKETS = Rule(
     rule_id="latin_wrap_brackets",
