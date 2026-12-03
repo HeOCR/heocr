@@ -405,17 +405,21 @@ def _label_and_amounts(row: list[Piece], rtl: bool) -> bool:
             and all(_AMOUNT.fullmatch(piece.text.strip()) for piece in ordered[1:]))
 
 
-def _names(row: list[Piece], below: list[Piece]) -> bool:
+def _names(row: list[Piece], below: list[Piece], boxes=()) -> bool:
     """Whether a row can be the column names of the row below it: words without a digit, one for each column, or for all but
-    one of three or more."""
+    one of three or more. A line with a tick box or digit box in it (``boxes``), or with a colon, is a form's line."""
+    top, bottom = _top(row), _bottom(row)
     return (len(row) >= 2 and 0 <= len(below) - len(row) <= (1 if len(below) > 2 else 0)
-            and all(any(ch.isalpha() for ch in piece.text) and not any(ch.isdigit() for ch in piece.text) for piece in row))
+            and not any(top <= (box[1] + box[3]) / 2 <= bottom for box in boxes)
+            and all(any(ch.isalpha() for ch in piece.text) and not any(ch.isdigit() or ch in ":☐☑☒" for ch in piece.text) for piece in row))
 
 
-def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False) -> list[TableRows]:
+def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False,
+               boxes=()) -> list[TableRows]:
     """Unruled tables in an OCR result whose ``scale`` is pixels per point. A line any of whose words
     falls in a table belongs to it whole: a table is returned only when every word of its lines is
-    one of its cells' words. With ``cell_lines``, the next line of a cell is part of that cell, not a row of its own."""
+    one of its cells' words. With ``cell_lines``, the next line of a cell is part of that cell, not a row of its own.
+    ``boxes`` are the tick and digit boxes painted out of the page before it was read, in its pixels."""
     if not lines:
         return []
     heights = [line.bbox[3] - line.bbox[1] for line in lines if line.bbox[3] > line.bbox[1]]
@@ -478,7 +482,7 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
             space = (_top(row) - _bottom(run[-1])) / height if run else 0.0
             near = run and space <= NEAR
             if cellish and run and not near and not cell_lines and space <= NEAR_AMOUNTS and _label_and_amounts(row, rtl) and (
-                    _label_and_amounts(run[-1], rtl) or len(run) == 1 and _names(run[0], row)):
+                    _label_and_amounts(run[-1], rtl) or len(run) == 1 and _names(run[0], row, boxes)):
                 named = named or not _label_and_amounts(run[-1], rtl)
                 wide.append(len(run))
                 run.append(row)
