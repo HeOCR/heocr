@@ -38,6 +38,7 @@ class EditorialOrder:
     groups: list[list]
     inset: _Panel | None
     panel_groups: list[tuple[_Panel, list, list]]
+    captions: frozenset[int]
 
     @property
     def lines(self):
@@ -45,7 +46,7 @@ class EditorialOrder:
 
     def paragraphs(self):
         """Give column boundaries their own paragraph identifiers."""
-        return [replace(line, paragraph=(f"editorial:{i}", str(j)))
+        return [replace(line, paragraph=(f"editorial:{i}", str(j)), picture_caption=id(line) in self.captions)
                 for i, group in enumerate(self.groups) for j, line in enumerate(group)]
 
     def recover_reverse_type(self, image, engine, dpi) -> int:
@@ -309,4 +310,7 @@ def editorial_order(image, lines) -> EditorialOrder | None:
     # A sidebar or panel is read as one group with its caption, after the
     # overlapping columns. Detached matter and footer follow.
     panel_groups = [(p, groups[p], groups[p] + captions[p]) for p in panels]
-    return EditorialOrder([headers, *main, *(group for _, _, group in panel_groups), ancillary, footer, pages], inset, panel_groups)
+    caption_ids = frozenset(id(line) for p in panels if not any(len(_HEBREW.findall(ln.text)) >= 8 for ln in groups[p])
+                            for line in captions[p])
+    return EditorialOrder([headers, *main, *(group for _, _, group in panel_groups), ancillary, footer, pages],
+                          inset, panel_groups, caption_ids)

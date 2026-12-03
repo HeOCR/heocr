@@ -4,6 +4,8 @@ import unittest
 from PIL import Image, ImageDraw
 
 from heocr.ocr.magazine import editorial_order
+from heocr.paragraphs import _eligible
+from heocr.contract import Block, Line
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from heocr.pdf.ocrrows import TableRows
 
@@ -58,6 +60,11 @@ class EditorialOrderTest(unittest.TestCase):
         order = editorial_order(image, [*left, caption, *right, foot])
         self.assertIsNotNone(order)
         self.assertEqual(order.lines, [*right, *left, caption, foot])
+        self.assertEqual([line.text for line in order.paragraphs() if line.picture_caption], [caption.text])
+        block = Block("text", source="ocr", text=caption.text, lines=[Line(caption.text, caption.bbox)])
+        self.assertTrue(_eligible(block))
+        block.flags.append("ocr_picture_caption")
+        self.assertFalse(_eligible(block))
         self.assertTrue(order.accepts_tables([TableRows([], [left[4], right[4]])]))
         amount = line(739, 261, "123")
         self.assertFalse(order.accepts_tables([TableRows([], [left[4], amount])]))
