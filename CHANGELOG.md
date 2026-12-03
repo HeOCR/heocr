@@ -7,6 +7,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 ## Unreleased
 
 - **Experimental, off by default: printed tick boxes on scans.** `--ocr-tick-boxes` (`ocr_tick_boxes=True`) finds square and round boxes and writes ☐, ☑ or ☒ before their option. A box whose state is not clear gets no sign and is reported in `unread`.
+- **Experimental, off by default: numbers written one digit to a box.** `--ocr-digit-boxes` (`ocr_digit_boxes=True`) reads such a row as one number when its readings agree on every digit, and reports it otherwise.
 
 ## 0.4.0
 

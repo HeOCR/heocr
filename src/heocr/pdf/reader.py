@@ -25,7 +25,7 @@ from heocr.ocr import layout as ocr_layout
 from heocr.ocr import orientation
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
-from heocr.ocr import tickboxes
+from heocr.ocr import digitboxes, tickboxes
 from heocr.ocr.leaders import drop_leaders
 from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the PDF route)
     INK_LEVEL,
@@ -2912,6 +2912,14 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     return True
 
 
+def _flag_blocks_at(doc: Document, first: int, box, flag: str) -> None:
+    """Give the flag to the OCR text blocks of this reading that hold the place (points)."""
+    x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    for block in doc.blocks[first:]:
+        if block.bbox and block.bbox[0] <= x <= block.bbox[2] and block.bbox[1] <= y <= block.bbox[3] and flag not in block.flags:
+            block.flags.append(flag)
+
+
 def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                    rendered=None, *, camera_jpeg: bool = False, form_image=None, hybrid_image=None,
                    turn=None) -> None:
@@ -3025,7 +3033,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         learned_grids, proposal_flags = _ocr_table_proposals(doc, index, image, scale, grids, camera_jpeg)
         flags = flags + proposal_flags
     rectified_read = None
-    ticks, ticks_on = [], image
+    ticks, ticks_on, digit_rows = [], image, []
+    if (doc._ocr_settings or {}).get("digit_boxes") and not (rectified or time_up(doc)):
+        digit_rows = digitboxes.read_rows([number_engine_for(doc) or engine, engine], image, scale * 72, lambda: time_up(doc))
+        grids = [g for g in grids if not digitboxes.is_row(g.bbox, digit_rows, scale)]
     page_failed = False
     last_page = index + 1 >= min(doc.page_count or index + 1, doc._max_pages)
     dpi = round(scale * 72)
@@ -3073,6 +3084,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 page_image = cleaned
                 flags = flags + ["ocr_leader_dots_removed"]
                 signals["ocr_leader_rows"] = leader_rows
+        page_image = digitboxes.without_rows(page_image, digit_rows, scale * 72)
         if (doc._ocr_settings or {}).get("tick_boxes") and not time_up(doc):
             ticks = tickboxes.find_boxes(image, scale * 72)
             if ticks:
@@ -3306,6 +3318,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     untabled = OcrResult([line for line in result.lines if id(line) not in taken])
     if ticks and image is ticks_on:
         untabled = tickboxes.put_back(untabled, tickboxes.outside(ticks, [t.bbox for t in grids], scale), scale * 72)
+    if image is ticks_on:
+        untabled = digitboxes.put_back(untabled, digit_rows, scale * 72)
     read = _ocr_blocks(doc, index, engine, untabled, scale,
                        form_tables=form_tables, margin_page=margin_page, line_records=line_records)
     if columns is None and _order_ocr_paragraphs(doc.blocks, first):
@@ -3361,6 +3375,15 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         from heocr.ocr.crnn import read_page_lines
 
         read += read_page_lines(doc, doc.blocks[first:], page_image, scale)
+    if digit_rows:
+        signals["ocr_digit_boxes"] = {"read": sum(r.text is not None for r in digit_rows), "unsure": sum(r.text is None for r in digit_rows),
+                                      "check_digit": [[round(v / scale, 1) for v in r.bbox] for r in digit_rows if not r.check]}
+        for row in digit_rows:
+            if row.text is None:
+                doc.unread.append(Unread(scope="part_line", reason="digit_boxes_unsure", page=index,
+                                         bbox=[v / scale for v in row.bbox], detail="a number in boxes: the readings do not agree"))
+            elif not row.check:  # read, and the same three times: a place to check, not missing text
+                _flag_blocks_at(doc, first, [v / scale for v in row.bbox], "digit_boxes_check_digit")
     if ticks and image is ticks_on:
         for block in doc.blocks[first:]:
             if block.kind != "table" and any(sign in block.text for sign in tickboxes.SIGNS):
