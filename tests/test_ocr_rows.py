@@ -103,6 +103,45 @@ class OcrRowsTest(unittest.TestCase):
         # The same line below the list stays out of it, as before.
         self.assertEqual(read(("בוקר", "ערב"), [(2200, 658, 2240, 698)], at=660), rows)
 
+    @staticmethod
+    def two_page_columns(shift):
+        """Labels and amounts in each of two page columns; those on the left stand ``shift`` pixels lower. Read column by column."""
+        goods = ("לחם", "חלב", "ביצים", "תפוחים", "קמח", "סוכר", "שמן", "מלח")
+        return [line([(f"{100 + 10 * r + side}" if amounts else goods[r], *x)], 300 + 60 * r + shift * side, f"{side}{amounts}")
+                for side, xs in enumerate((((2000, 2200), (1500, 1640)), ((1200, 1400), (700, 840))))
+                for amounts, x in enumerate(xs) for r in range(len(goods))]
+
+    def test_the_tables_of_two_page_columns_are_two_tables(self) -> None:
+        """The rows have the same distance from each other in both, but they are not level: no row goes over both columns."""
+        tables = table_rows(self.two_page_columns(26), SCALE, rtl=True)
+        self.assertEqual([(len(t.rows), len(t.rows[0])) for t in tables], [(8, 2)] * 2)
+        self.assertEqual(sorted(t.column for t in tables), [(700, 1400), (1500, 2200)])
+
+    def test_rows_that_are_level_over_the_whole_page_are_one_table(self) -> None:
+        tables = table_rows(self.two_page_columns(0), SCALE, rtl=True)
+        self.assertEqual([(len(t.rows), len(t.rows[0]), t.column) for t in tables], [(8, 4, None)])
+
+    def test_a_table_is_placed_in_its_page_column(self) -> None:
+        from types import SimpleNamespace
+        from heocr.pdf.reader import _joins_tables, _place_tables
+
+        def block(name, *bbox, kind="text"):
+            return SimpleNamespace(name=name, bbox=list(bbox), kind=kind, flags=[])
+
+        def placed(columns):
+            doc = SimpleNamespace(blocks=[block("right, top", 300, 10, 500, 50), block("right, bottom", 300, 200, 500, 250),
+                                          block("left, top", 50, 10, 250, 90), block("left, bottom", 50, 220, 250, 260)])
+            _place_tables(doc, 0, tables, columns)
+            return [b.name for b in doc.blocks]
+
+        tables = [block("right table", 300, 60, 500, 190, kind="table"), block("left table", 50, 100, 250, 210, kind="table")]
+        self.assertEqual(placed([(300, 500), (50, 250)]),
+                         ["right, top", "right table", "right, bottom", "left, top", "left table", "left, bottom"])
+        self.assertEqual(placed(()), ["right, top", "right table", "left table", "right, bottom", "left, top", "left, bottom"])
+        self.assertTrue(_joins_tables([block("both", 50, 60, 500, 210, kind="table")], tables))
+        self.assertFalse(_joins_tables(tables, tables))
+        self.assertFalse(_joins_tables([block("below both", 50, 300, 500, 400, kind="table")], tables))
+
     def test_a_number_given_twice_is_dropped_once(self) -> None:
         # A number split over two blocks is read again whole, and both pieces then carry it and its box.
         lines = column_major()
