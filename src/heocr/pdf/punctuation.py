@@ -82,10 +82,13 @@ def _difference(ink, sample):
 
 def _sign(ink, pair, templates):
     """The sign a right-to-left run means by this ink, from the side the matching glyph points to. The font may hold
-    only one sign of the pair, and may call it by either name: its shape alone decides."""
+    only one sign of the pair, and may call it by either name: its shape alone decides. Ink that is that sign's mirror image,
+    and points the other way by itself too, is the other sign."""
     shapes = [(sample, side) for sample in templates if sample is not None and (side := _points_left(sample, pair)) is not None]
     if not shapes:
         return None
+    if len({side for _, side in shapes}) == 1 and _points_left(ink, pair) is (other := not shapes[0][1]):
+        shapes += [(ImageOps.mirror(sample), other) for sample, _ in shapes]
     sample, side = min(shapes, key=lambda shape: _difference(ink, shape[0]))
     if _difference(ink, sample) > 0.20 or _difference(ink, ImageOps.mirror(sample)) - _difference(ink, sample) < 0.08:
         return None
