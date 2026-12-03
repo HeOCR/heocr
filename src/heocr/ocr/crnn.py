@@ -48,6 +48,10 @@ _FIGURE = re.compile(r"\d(?:[\d.,:/]*\d)?")
 _CONTROLS = "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 NUMBER_FLAG = "number_readers_differ"
 WIDE_GAP = 4 / 3  # line heights from one character to the next: two fields stand there, with a space between them
+_COMPARISON = re.compile(r"[<>≤≥]\s*[-−+]?[.\d]|\d%?\s*[<>≤≥]")
+# What the model sees, left to right: a number in brackets after a Latin word. The brackets belong to the Latin text, as in
+# Unicode's rule for pairs (N0), which python-bidi does not have: it gives "(pH (19" for "pH (19)".
+_LATIN_PAIR = re.compile(r"([A-Za-z][\w.]*\s?\([^()A-Za-zא-ת]*\d[^()A-Za-zא-ת]*\))")
 NIQQUD_LINE = 3  # marks in Tesseract's line: fewer are specks, and the line counts as printed without niqqud
 
 
@@ -61,6 +65,12 @@ def unwritable(text: str, alphabet) -> bool:
     missing = [c for c in text if c not in alphabet and not c.isspace() and c not in _CONTROLS]
     marks = sum(unicodedata.category(c) == "Mn" for c in missing)
     return marks >= NIQQUD_LINE or any(c.isalpha() for c in missing)
+
+
+def comparison_lost(first: str, second: str) -> bool:
+    """Whether Tesseract read a comparison sign beside a number and the model's line has other signs than its. A model that saw few
+    such signs in training drops them or writes a letter or a digit instead: "T<49.1" became "T449.1"."""
+    return bool(_COMPARISON.search(first)) and sorted(c for c in first if c in "<>≤≥") != sorted(c for c in second if c in "<>≤≥")
 
 
 def figures_differ(first: str, second: str) -> bool:
@@ -228,8 +238,12 @@ class CrnnReader:
         characters, sure = ctc_characters(tokens, self.alphabet, best, WIDE_GAP * self.height / STRIDE)
         # The model writes the line as it looks, left to right, and a figure stands the same way there as in the text.
         found = tuple((m.group(), min(sure[m.start():m.end()])) for m in _FIGURE.finditer(characters))
-        return LineReading(samekh_in_words(self._get_display(characters, base_dir="R")), found,
+        return LineReading(samekh_in_words(self._logical(characters)), found,
                            samekh_in_words(self._get_display(characters, base_dir="L")))
+
+    def _logical(self, characters: str) -> str:
+        """The text of a right-to-left line from its characters as they stand, left to right."""
+        return self._get_display(_LATIN_PAIR.sub("\\1\u200e", characters), base_dir="R").replace("\u200e", "")
 
     def recognize_many(self, crops) -> list[str | None]:
         """Read many line crops; one text per crop, as ``recognize`` gives for one."""
@@ -292,7 +306,8 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         position += len(boxes)
         original = block.text
         readings = [reading and ordered_as(reading, line.text) for line, reading in zip(block.lines, readings, strict=True)]
-        kept = [reading is not None and (line._inserted or unwritable(line.text, reader.alphabet))
+        kept = [reading is not None and (line._inserted or unwritable(line.text, reader.alphabet)
+                                           or comparison_lost(line.text, reading.text))
                 for line, reading in zip(block.lines, readings, strict=True)]
         doubtful = any(reading is None for reading in readings)
         if any(kept):  # Tesseract's line stays: the model has no character for what is printed there, or cannot see it
@@ -353,7 +368,8 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
     for k, line in enumerate(lines):
         reading = found[k] if k in found else LineReading("")
         reading = reading and ordered_as(reading, line.text)
-        if reading is not None and (any(word.inserted for word in line.words) or unwritable(line.text, reader.alphabet)):
+        if reading is not None and (any(word.inserted for word in line.words) or unwritable(line.text, reader.alphabet)
+                                    or comparison_lost(line.text, reading.text)):
             reading = None
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))
                         if reading is None else reading)

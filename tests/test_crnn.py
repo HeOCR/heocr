@@ -12,7 +12,7 @@ import heocr
 from heocr.contract import Block, Line
 from heocr.ocr.orientation import page_stands
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import CrnnReader, LineReading, ctc_characters, figures, figures_differ, input_width, line_box, ordered_as, read_page_lines, samekh_in_words, unwritable
+from heocr.ocr.crnn import CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, ordered_as, read_page_lines, samekh_in_words, unwritable
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -38,6 +38,25 @@ class CrnnTest(unittest.TestCase):
         self.assertTrue(unwritable("שָׁלוֹם", alphabet))
         self.assertTrue(unwritable("café", alphabet))
         self.assertFalse(unwritable("שלוֹם 12\u200f \u200e3 © ■", alphabet))  # a speck, controls and marks are no reason
+
+    def test_a_lost_comparison_sign(self):
+        self.assertTrue(comparison_lost("with T<49.1 in both", "with T449.1 in both"))
+        self.assertTrue(comparison_lost("גיל ≥ 18", "גיל > 18"))
+        self.assertFalse(comparison_lost("with p < 0.05", "wiih p < 0.05"))
+        self.assertFalse(comparison_lost("תפריט > קובץ", "תפריט קובץ"))  # beside no number: often a speck
+        self.assertFalse(comparison_lost("12 שקל", "12 שקל"))
+
+    def test_a_number_in_brackets_after_a_latin_word(self):
+        reader = CrnnReader.__new__(CrnnReader)
+        try:
+            from bidi.algorithm import get_display
+        except ImportError:
+            self.skipTest("python-bidi is not installed")
+        reader._get_display = get_display
+        for seen, text in (("תולעמ pH (19) רדחב", "בחדר pH (19) מעלות"), ("לודג (12) תיב", "בית (12) גדול"),
+                           ("קהבומ (p<0.05) לדבהה", "ההבדל (p<0.05) מובהק"), ("שדח (OECD) קוח", "חוק (OECD) חדש"),
+                           ("וליק 50 > לקשמ", "משקל < 50 קילו")):
+            self.assertEqual(reader._logical(seen), text)
 
     def test_an_english_line_keeps_its_order(self):
         reading = LineReading("גינת הנחל Our partner group", (), "Our partner group גינת הנחל")
@@ -84,6 +103,12 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(block.ocr["engine"], "crnn")
         block, _ = self.read_lines([("שָׁלוֹם", "שלום")])
         self.assertEqual((block.ocr["engine"], block.flags), ("tesseract", ["crnn_characters_missing"]))
+
+    def test_a_line_whose_comparison_sign_the_model_lost_keeps_tesseracts_text(self):
+        block, _ = self.read_lines([("טווח T<49.1", "טווח T449.1"), ("שורה", "שורת")])
+        self.assertEqual(block.text, "טווח T<49.1\nשורת")
+        self.assertIn("crnn_characters_missing", block.flags)
+        self.assertIsNone(block.checks)
 
     def test_a_line_with_a_word_another_step_put_in_keeps_its_text(self):
         block, doc = self.read_lines([("☐ כן ☑ לא", "כן לא"), ("שורה", "שורת")], inserted=(0,))
