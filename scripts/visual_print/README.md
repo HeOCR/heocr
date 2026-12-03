@@ -110,13 +110,11 @@ were frozen before opening B.
 | B · confirmation | 191 | 0/79 | 2/7 | 0/6 | 0.280 s |
 
 All 19 unpointed literature documents and all 30 invented mixed cases stayed
-with the default. Every development document was scored. Other than the six
-correct specialist choices in the table, all choices were modern documents.
+with the default. The default read 202 of the 208 development documents.
 Book labels describe physical editions. Some pages have mixed typography,
 especially historical prayer books. Page and line annotation offsets can differ
-between archive images and their source PDFs. The line check uses only crop
-and text pairs verified visually against Project Ben-Yehuda. It excludes the
-misaligned crops and measures neither page layout nor all text on a page.
+between archive images and their source PDFs. The character-error figures
+cover crops verified visually against Project Ben-Yehuda on six pages.
 
 | Half and kind | Known lines | Reference characters | Visual auto edits | Fixed documents edits | Named specialist edits |
 | --- | ---: | ---: | ---: | ---: | ---: |
