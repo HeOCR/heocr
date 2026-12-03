@@ -84,7 +84,7 @@ def _strips(image):
     import numpy as np
     from PIL import Image, ImageFilter
 
-    original = image.convert("L")
+    original = image if image.mode == "L" else image.convert("L")
     gray = original.copy()
     gray.thumbnail((MAX_SAMPLE_EDGE, MAX_SAMPLE_EDGE), Image.Resampling.BILINEAR)
     width, height = gray.size
@@ -228,21 +228,29 @@ def _marked_line(pixels):
 
 
 def evidence(pages):
-    """Count sampled strips and lines. At least half the lines must show sustained marks."""
+    """Test line marks until the final majority is determined."""
     import numpy as np
 
-    strips = lines = marked = 0
+    strips = 0
+    lines = []
     for image in pages:
         for crop in _strips(image):
             strips += 1
             pixels = np.asarray(crop, dtype=np.uint8)
-            for top in crop.info['line_slots']:
-                lines += 1
-                marked += _marked_line(pixels[top:top + LINE_STEP])
-    return strips, lines, marked
+            lines.extend(pixels[top:top + LINE_STEP] for top in crop.info['line_slots'])
+    total = len(lines)
+    if strips < MIN_CROPS:
+        return strips, total, 0, 0
+    needed = (total + 1) // 2
+    marked = 0
+    for checked, pixels in enumerate(lines, 1):
+        marked += _marked_line(pixels)
+        if marked >= needed or marked + total - checked < needed:
+            return strips, total, marked, checked
+    return strips, total, marked, total
 
 
-def decision(strips, lines, marked):
+def decision(strips, lines, marked, _checked):
     if strips < MIN_CROPS:
         return False, 'too_few_strips'
     if marked * 2 >= lines:

@@ -59,8 +59,9 @@ class PointedTest(TestCase):
         page = invented_page(range(17)).convert('RGB')
         page.save(source, 'PDF', resolution=300)
 
-        def read_page(doc, i, *_):
+        def read_page(doc, i, *_, rendered=None):
             self.assertEqual(doc._ocr_settings['model'], 'heocr_pointed')
+            self.assertIsNotNone(rendered)
             doc.pages.append(Page(i, 175, 205, 'T5', 'ocr', {}, {}, []))
 
         with (patch('heocr.models.resolve'), patch('heocr.pdf.reader._read_page', side_effect=read_page)):

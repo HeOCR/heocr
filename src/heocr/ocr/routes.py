@@ -184,30 +184,28 @@ def detect_pointed(doc, page_count, read_page) -> None:
             except (OSError, ValueError, EOFError, Image.DecompressionBombError):
                 continue  # the regular reader accounts for unreadable pages
             if image is not None:
-                with image:
-                    sampled.append(index)
-                    yield image
+                sampled.append(index)
+                yield image
 
-    strips, lines, marked = pointed.evidence(pages())
-    selected, reason = pointed.decision(strips, lines, marked)
+    strips, lines, marked, checked = pointed.evidence(pages())
+    selected, reason = pointed.decision(strips, lines, marked, checked)
     if time_up(doc) or strips < pointed.MIN_CROPS:
         return
+    record = {"mode": "marks", "domain": DEFAULT_DOMAIN, "model": settings["model"], "reason": reason,
+              "sampled_pages": sampled, "marked_lines": marked, "checked_lines": checked, "lines": lines}
+    settings["pointed_route"] = record
     if not selected:
-        settings["pointed_route"] = {"mode": "marks", "domain": DEFAULT_DOMAIN, "model": settings["model"],
-                                     "reason": reason, "sampled_pages": sampled, "marked_lines": marked, "lines": lines}
         return
     model = model_for("pointed")
-    record = {"mode": "marks", "domain": "pointed", "model": model, "reason": reason,
-              "sampled_pages": sampled, "marked_lines": marked, "lines": lines}
     try:
         resolve(model)
     except ModelError:
         record.update(domain=DEFAULT_DOMAIN, model=settings["model"],
                       reason="pointed_model_unavailable", unavailable=model)
     else:
+        record.update(domain="pointed", model=model)
         settings["model"] = model
         doc.options["ocr"]["model"] = model
-    settings["pointed_route"] = record
 
 
 def finish(doc) -> None:

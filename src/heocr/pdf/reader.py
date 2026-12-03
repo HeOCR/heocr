@@ -857,6 +857,7 @@ def read_pdf(body: bytes, doc: Document) -> None:
         doc.unread.append(Unread(scope="document", reason=reason, detail=str(exc)[:200]))
         doc.flags.append("not_read")
         return
+    pointed_renders = {}
     try:
         doc.page_count = len(pdf)
         if doc._table_proposer is not None:
@@ -864,7 +865,10 @@ def read_pdf(body: bytes, doc: Document) -> None:
         pages = min(len(pdf), doc._max_pages)
         page_limit(doc, len(pdf))
         if (doc._ocr_settings or {}).get("detect_pointed"):
+            remaining_pixels = MAX_RENDER_PIXELS
+
             def preview(index):
+                nonlocal remaining_pixels
                 page = pdf[index]
                 try:
                     if not doc.options.get("force_ocr"):
@@ -874,7 +878,13 @@ def read_pdf(body: bytes, doc: Document) -> None:
                                 return None
                         finally:
                             text.close()
-                    return _render(page)[0]
+                    rendered = _render(page)
+                    image, _ = rendered
+                    pixels = image.width * image.height
+                    if pixels <= remaining_pixels:
+                        pointed_renders[index] = rendered
+                        remaining_pixels -= pixels
+                    return image
                 finally:
                     page.close()
 
@@ -894,10 +904,16 @@ def read_pdf(body: bytes, doc: Document) -> None:
             page = pdf[index]
             failed = call_failures(doc)
             first_unread = len(doc.unread)
+            rendered = pointed_renders.pop(index, None)
             try:
-                _read_page(doc, index, page, eth_fonts, font_maps, doc._shifted_fonts)
+                if rendered is None:
+                    _read_page(doc, index, page, eth_fonts, font_maps, doc._shifted_fonts)
+                else:
+                    _read_page(doc, index, page, eth_fonts, font_maps, doc._shifted_fonts, rendered=rendered)
             finally:
                 page.close()
+                if rendered is not None:
+                    rendered[0].close()
             failed = call_failures(doc) - failed
             record = doc.pages[-1]
             if failed:
@@ -909,6 +925,8 @@ def read_pdf(body: bytes, doc: Document) -> None:
         if doc.options.get("check_numbers"):
             _check_numbers(doc, pdf, doc.options["check_numbers"])
     finally:
+        for image, _ in pointed_renders.values():
+            image.close()
         pdf.close()
     if doc.options.get("repairs", True):
         _repair_rtl_brackets(doc)
@@ -1262,7 +1280,8 @@ def _report_side_losses(doc: Document, index: int, text: PageText, flags: list[s
         )
 
 
-def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | None = None, shifted: dict | None = None) -> None:
+def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | None = None,
+               shifted: dict | None = None, *, rendered=None) -> None:
     text = page_text(page, eth_fonts, font_maps, shifted=shifted)
     width, height = page.get_size()  # after the frame: a page whose CropBox shows nothing has its MediaBox by now
     stats = object_stats(page)
@@ -1352,7 +1371,13 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     # T3 reaches here only with codes no rule recovered: whole-page OCR, as the plan says.
     needs_ocr = forced or page_class in OCR_CLASSES or page_class == "T3" or (page_class == "T2" and "reversed_after_line_building" in flags)
     if needs_ocr:
-        _ocr_page(doc, index, page, width, height, page_class, signals, text, flags)
+        if rendered is not None:
+            image, scale = rendered
+            if abs(width * scale - image.width) > 1 or abs(height * scale - image.height) > 1:
+                rendered = None  # the native inspection changed the page's crop box
+            elif scale * 72 < RENDER_DPI:
+                flags = flags + ["render_dpi_reduced"]
+        _ocr_page(doc, index, page, width, height, page_class, signals, text, flags, rendered=rendered)
         return
     # From here the page is read from its text layer, in the frame its positions are in (the page
     # as displayed, or the user frame when the layer is sideways on screen): the page's size is
