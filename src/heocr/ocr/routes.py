@@ -163,6 +163,47 @@ def manual_record(model: str) -> dict:
     return {"mode": "fixed", "model": model}
 
 
+def fixed_record(doc, model: str) -> dict:
+    record = manual_record(model)
+    suggestion = doc.options.get("ocr", {}).get("model_route", {}).get("suggestion")
+    if suggestion:
+        record.update(reason="default_model", suggestion=suggestion)
+    return record
+
+
+def detect_pointed(doc, page_count, read_page) -> None:
+    """Leave a suggestion when a bounded raster sample has sustained niqqud."""
+    from PIL import Image
+
+    from heocr.ocr import pointed_hint as hint
+
+    settings = doc._ocr_settings
+    if not settings or not settings.pop("detect_pointed", False):
+        return
+    totals = []
+    for index in hint.page_indexes(page_count):
+        if time_up(doc):
+            return
+        try:
+            image = read_page(index)
+            if image is not None:
+                with image:
+                    totals.append((index, *hint.sample(image)))
+        except (OSError, ValueError, EOFError, Image.DecompressionBombError):
+            continue  # the regular reader accounts for unreadable pages
+    checked = sum(count for _, count, _ in totals)
+    marked = sum(count for _, _, count in totals)
+    if time_up(doc) or checked < hint.MIN_LINES or marked / checked < hint.MIN_MARKED_SHARE:
+        return
+    record = manual_record(settings["model"])
+    record.update(reason="default_model", suggestion={
+        "model": "pointed", "reason": "sustained_vowel_marks",
+        "message": "This looks like pointed print. Use --ocr-model pointed to read it.",
+        "sampled_pages": [index for index, _, _ in totals], "marked_lines": marked, "checked_lines": checked,
+    })
+    doc.options["ocr"]["model_route"] = record
+
+
 def finish(doc) -> None:
     """Write the document-level decision, including documents read without OCR."""
     model = (doc._ocr_settings or {}).get("model")
@@ -176,7 +217,7 @@ def finish(doc) -> None:
             route.update({key: previous[key] for key in ("model", "unavailable") if key in previous})
         doc.options["ocr"]["model_route"] = route
     elif model in ROUTES.values() and model is not None:
-        route = manual_record(model)
+        route = fixed_record(doc, model)
         if "routed_model_unavailable" in doc.flags:
             engine = doc._ocr_engine
             route.update(model=engine.lang if engine is not None else None, unavailable=model)

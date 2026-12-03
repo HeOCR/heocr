@@ -90,6 +90,7 @@ def extract(
     ocr_psm: int = DEFAULT_PSM,
     tesseract: str | Sequence[str] | None = None,
     ocr_model: str | None = DEFAULT_MODEL,
+    ocr_pointed: bool = True,
     ocr_router: str | None = None,
     ocr_category: str | None = None,
     ocr_specialist_config: str | os.PathLike[str] | None = None,
@@ -156,6 +157,7 @@ def extract(
     ``ocr`` runs the OCR route on pages and regions that need it, through stock Tesseract
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
+    Set ``ocr_pointed=False`` to skip suggestions for raster pages with sustained vowel marks.
     ``ocr_model`` requests HeOCR's modern-documents model, ``heocr_modern_measured``, by default: the command
     line's default. ``"modern"`` requests ``heocr_modern_v1`` (the earlier default), ``"oldprint"`` requests
     ``heocr_oldprint_v1``; both are downloads (``heocr --download-model NAME``), as is
@@ -572,6 +574,10 @@ def extract(
         doc.options["time_limit"] = time_limit
         doc._time_limit, doc._deadline = float(time_limit), started + time_limit
     doc._ocr_settings = {"cmd": tesseract, "lang": ocr_lang, "psm": ocr_psm, "model": ocr_model} if ocr else None
+    if (ocr and ocr_pointed and default_model and ocr_model == routes.model_for(routes.DEFAULT_DOMAIN)
+            and profile is None and ocr_router is None and ocr_capture_type is None
+            and all(option is None for option in (ocr_old_print_model, ocr_line_v6, crnn_model, handwriting, hybrid))):
+        doc._ocr_settings["detect_pointed"] = True
     if ocr and _ocr_fallback_to_stock:
         doc._ocr_settings["fallback_to_stock"] = True
     if ocr_layout is not None:

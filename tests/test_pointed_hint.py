@@ -1,0 +1,73 @@
+"""Pointed suggestions on invented input."""
+from io import BytesIO
+from unittest import TestCase
+from unittest.mock import patch
+
+from PIL import Image, ImageDraw
+
+from heocr import extract
+from heocr.contract import Page
+from heocr.ocr import pointed_hint
+
+
+def invented_page(vocalized_lines):
+    image = Image.new('L', (740, 860), 248)
+    draw = ImageDraw.Draw(image)
+    for line in range(17):
+        y = 24 + 47 * line
+        for column in range(22):
+            x = 32 + 29 * column
+            draw.rectangle((x, y, x + 17, y + 20), outline=20, width=3)
+            if line in vocalized_lines:
+                draw.rectangle((x + 6, y + 23, x + 10, y + 26), fill=20)
+    return image
+
+
+def raster(*images):
+    out = BytesIO()
+    images[0].save(out, 'TIFF', save_all=True, append_images=images[1:])
+    return out.getvalue()
+
+
+class PointedHintTest(TestCase):
+    def test_pointed_pages_suggest_an_explicit_kind(self):
+        shown = invented_page(range(17))
+        with patch('heocr.pdf.reader._ocr_page'):
+            doc = extract(raster(shown, shown))
+        route = doc.options['ocr']['model_route']
+        self.assertEqual(doc.options['ocr']['model'], 'heocr_modern_measured')
+        self.assertEqual(route['domain'], 'modern-documents')
+        self.assertEqual(route['suggestion']['model'], 'pointed')
+        self.assertIn('--ocr-model pointed', route['suggestion']['message'])
+        self.assertEqual(route['suggestion']['sampled_pages'], [0, 1])
+
+    def test_one_pointed_line_in_a_document_stays_quiet(self):
+        page = invented_page([5])
+        with patch('heocr.pdf.reader._ocr_page'):
+            doc = extract(raster(page, page))
+        self.assertNotIn('suggestion', doc.options['ocr']['model_route'])
+
+    def test_named_model_and_opt_out_suppress_the_suggestion(self):
+        source = raster(invented_page(range(17)))
+        for kwargs in ({'ocr_pointed': False}, {'ocr_model': 'old-print'}, {'ocr_model': 'modern-documents'}):
+            with (self.subTest(kwargs=kwargs), patch('heocr.pdf.reader._ocr_page'),
+                  patch.object(pointed_hint, 'sample') as sample):
+                doc = extract(source, **kwargs)
+            sample.assert_not_called()
+            self.assertNotIn('suggestion', doc.options['ocr']['model_route'])
+
+    def test_image_only_pdf_has_the_same_suggestion(self):
+        source = BytesIO()
+        invented_page(range(17)).save(source, 'PDF', resolution=300)
+
+        def read_page(doc, index, _, width, height, page_class, signals, text, flags):
+            doc.pages.append(Page(index, width, height, page_class, 'ocr', signals, {}, flags))
+
+        with patch('heocr.pdf.reader._ocr_page', side_effect=read_page):
+            doc = extract(source.getvalue(), check_numbers=False)
+        route = doc.options['ocr']['model_route']
+        self.assertEqual(route['model'], 'heocr_modern_measured')
+        self.assertEqual(route['suggestion']['model'], 'pointed')
+
+    def test_many_pages_sample_the_beginning_middle_and_end(self):
+        self.assertEqual(pointed_hint.page_indexes(10), (0, 5, 9))
