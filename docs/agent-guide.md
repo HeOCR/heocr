@@ -90,6 +90,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `unmapped_characters`, `suspicious_glyph_mapping`, `implausible_date`, `implausible_time`, `digit_groups_suspect` | Text contains unmapped/suspicious glyphs, an implausible date/time, or suspect digit groups; verify against the source. |
 | `digit_groups_confirmed`, `numbers_from_second_reading`, `numbers_read_by_number_model` | A number was checked or supplied by a second reading; inspect `checks`, and verify important values. |
 | `number_disagreement`, `numbers_unconfirmed` | Number readings disagree or are not confirmed; inspect `checks` and verify. |
+| `table_figures_unconfirmed` | Figures of a table that was hard to read were not borne out by a second reading; verify the cells or lines with the same flag against the page. |
 | `ruled_table`, `unruled_table`, `table_rows_unruled`, `table_grid_unresolved`, `table_cells_ink_unread` | Table structure was inferred, rows unruled, grid unresolved, or ink left unread; check cells and original. |
 | `table_ltr_layout` | A Hebrew table has left-to-right layout; preserve or check its layout. |
 | `page_furniture`, `site_menu`, `site_footer_menu` | Block classified as recurring furniture or site navigation; use `role` when selecting content. |

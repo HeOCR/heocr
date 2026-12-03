@@ -96,6 +96,7 @@
         "text": {"type": "string"},
         "bbox": {"$ref": "#/$defs/box"},
         "direction": {"enum": ["rtl", "ltr"]},
+        "flags": {"$ref": "#/$defs/flags"},
         "number_boxes": {"type": "array", "items": {"$ref": "#/$defs/number_box"}}
       }
     },

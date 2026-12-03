@@ -1,0 +1,149 @@
+"""A scan whose tables the ordinary reading reports as misread is read piece by piece too (heocr.pdf.reader): a scripted
+ordinary reading, made-up detector and reader, invented text only."""
+
+import unittest
+from io import BytesIO
+from unittest import mock
+
+from PIL import Image, ImageDraw
+
+import heocr
+from heocr.contract import Block, Cell, Page, Unread
+from heocr.ocr import pieces
+from heocr.ocr.pieces import Piece
+from heocr.pdf import reader
+from tests.test_photo_pieces import Reader
+
+LINES = [Piece((600, 250 + 60 * k), 900, 30, 0.0) for k in range(3)]
+READ = ["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"]
+
+
+def scan() -> Image.Image:
+    """A flat scan: one level of paper everywhere."""
+    page = Image.new("L", (1200, 1600), 255)
+    ImageDraw.Draw(page).rectangle((150, 235, 1050, 265), fill=0)
+    return page
+
+
+def ordinary(text: str, reasons=(), confidence=90.0):
+    def read(doc, index, page, width, height, page_class, signals, page_text, flags, rendered=None, **options):
+        doc.blocks.append(Block(kind="text", text=text, page=index, bbox=[10.0, 10.0, 90.0, 40.0], source="ocr",
+                                ocr={"status": "unverified", "mean_confidence": confidence}))
+        doc.unread.extend(Unread(scope="block", reason=reason, page=index) for reason in reasons)
+        doc.pages.append(Page(index, width, height, page_class, "ocr", dict(signals), {"chars_total": 0, "chars_read": len(text)}, list(flags)))
+
+    return read
+
+
+class PiecesOnScansTest(unittest.TestCase):
+    found = LINES
+
+    def extract(self, once, engine, image=None, **options):
+        body = BytesIO()
+        (image or scan()).save(body, "PNG", dpi=(200, 200))
+        detector = mock.Mock()
+        detector.find.side_effect = lambda image: self.found
+        options.setdefault("ocr_try_turns", False)
+        with mock.patch.object(reader, "engine_for", return_value=engine), mock.patch.object(reader, "number_engine_for", return_value=None), \
+                mock.patch.object(reader, "_ocr_page_once", once), mock.patch.object(pieces, "detector_for", return_value=detector):
+            doc = heocr.extract(body.getvalue(), check_numbers=False, **options)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+        return doc
+
+    def test_misread_table_cells_send_the_page_to_the_piece_reader(self):
+        for reason in ("table_cell_garbled", "table_cell_not_a_number"):
+            with self.subTest(reason=reason):
+                engine = Reader(list(READ))
+                doc = self.extract(ordinary("טקסט", [reason]), engine)
+                self.assertEqual([line.text for block in doc.blocks for line in block.lines], READ)
+                self.assertIn("ocr_pieces_for_misread_tables", doc.pages[0].flags)
+                self.assertEqual(len(doc.pages), 1)
+                self.assertEqual([u.reason for u in doc.unread], [])  # what the replaced reading reported goes with it
+
+    def test_a_page_that_reads_well_is_not_touched(self):
+        engine = Reader([])
+        doc = self.extract(ordinary("טקסט", ["ocr_short_for_ink"]), engine)
+        self.assertEqual(engine.batches, 0)
+        self.assertEqual([block.text for block in doc.blocks], ["טקסט"])
+        self.assertNotIn("ocr_photo_pieces", doc.pages[0].flags)
+
+    def test_the_ordinary_reading_stays_when_it_has_far_more_sure_letters(self):
+        engine = Reader(list(READ))
+        doc = self.extract(ordinary("מילה " * 40, ["table_cell_garbled"]), engine)
+        self.assertEqual(engine.batches, 1)  # the pieces were read ...
+        self.assertEqual([block.text for block in doc.blocks], ["מילה " * 40])  # ... and not kept
+        self.assertEqual([u.reason for u in doc.unread], ["table_cell_garbled"])
+        self.assertNotIn("ocr_pieces_for_misread_tables", doc.pages[0].flags)
+
+    def test_unreadable_pieces_leave_the_ordinary_reading(self):
+        engine = Reader(["א", "ב", "ג"], confidence=20.0)
+        doc = self.extract(ordinary("טקסט", ["table_cell_garbled"]), engine)
+        self.assertEqual([block.text for block in doc.blocks], ["טקסט"])
+        self.assertEqual(len(doc.pages), 1)
+        self.assertEqual([u.reason for u in doc.unread], ["table_cell_garbled"])
+
+    def unconfirmed(self, numbers):
+        """``lone.confirm_lines`` as if nothing had borne out the given numbers."""
+        def mark(engine, gray, lines, other=None):
+            for line in lines:
+                for word in line.words:
+                    word.unconfirmed = word.text in numbers
+        return mock.patch.object(reader.lone, "confirm_lines", side_effect=mark)
+
+    def test_figures_of_a_recovered_table_that_nothing_bears_out_are_flagged(self):
+        self.found = [Piece((x, 300 + 60 * row), 200, 30, 0.0) for row in range(5) for x in (1000, 600, 200)]
+        texts = [f"{name}{row}" for row in range(5) for name in ("שם", "1", "2")]
+        with self.unconfirmed({"13"}):
+            doc = self.extract(ordinary("טקסט", ["table_cell_garbled"]), Reader(texts))
+        (table,) = [block for block in doc.blocks if block.kind == "table"]
+        self.assertEqual([cell.text for row in table.cells for cell in row if "table_figures_unconfirmed" in cell.flags], ["13"])
+        self.assertIn("table_figures_unconfirmed", table.flags)
+        self.assertIn("table_figures_unconfirmed", doc.pages[0].flags)
+        self.assertEqual(doc.pages[0].signals["ocr_table_figures_unconfirmed"], 1)
+        with self.unconfirmed(set()):
+            doc = self.extract(ordinary("טקסט", ["table_cell_garbled"]), Reader(texts))
+        self.assertNotIn("table_figures_unconfirmed", str(doc.to_dict()))
+
+    def test_rows_that_are_no_table_are_flagged_line_by_line(self):
+        self.found = [Piece((x, 300 + 60 * row), 300, 30, 0.0) for row in range(2) for x in (900, 300)]
+        with self.unconfirmed({"17"}):
+            doc = self.extract(ordinary("טקסט", ["table_cell_garbled"]), Reader(["תפוז", "12", "אגס", "17"]))
+        (block,) = doc.blocks
+        self.assertEqual([line.get("flags") for line in block.to_dict(0)["lines"]], [None, ["table_figures_unconfirmed"]])
+        self.assertIn("table_figures_unconfirmed", block.flags)
+        self.assertEqual(block.checks["figures_unconfirmed"], [{"line": 1, "text": "17"}])
+
+    GOODS = [("שולחן", "3", "380", "1,140"), ("כיסא", "16", "95", "1,520"), ("מדף", "2", "610", "1,220"), ("ארון", "9", "350", "350")]
+
+    def goods(self):
+        self.found = [Piece((x, 300 + 60 * row), 160, 30, 0.0) for row in range(4) for x in (1050, 750, 450, 150)]
+        return [text for row in self.GOODS for text in row]
+
+    def test_a_row_of_a_price_list_that_does_not_multiply_up_is_flagged(self):
+        with self.unconfirmed({"380", "350"}):  # a right figure nothing bore out, and the row that is wrong
+            doc = self.extract(ordinary("טקסט", ["table_cell_garbled"]), Reader(self.goods()))
+        (table,) = [block for block in doc.blocks if block.kind == "table"]
+        self.assertEqual([[cell.text for cell in row if "table_figures_unconfirmed" in cell.flags] for row in table.cells],
+                         [[], [], [], ["9", "350", "350"]])
+        self.assertEqual(doc.pages[0].signals["ocr_table_figures_unconfirmed"], 3)
+        with self.unconfirmed({"380"}), mock.patch.object(reader, "ARITHMETIC_CLEARS", False):
+            doc = self.extract(ordinary("טקסט", ["table_cell_garbled"]), Reader(self.goods()))
+        self.assertEqual(doc.pages[0].signals["ocr_table_figures_unconfirmed"], 4)
+
+    def test_one_misread_cell_in_a_good_table_leaves_the_page_alone(self):
+        def table(cells):
+            return [Block(kind="table", cells=[[Cell("מילה")] * cells], page=0)]
+        bad = [Unread(scope="block", reason="table_cell_garbled", page=0)]
+        for cells, misread, fires in ((30, 1, False), (30, 2, False), (30, 3, True), (120, 3, False), (120, 4, True), (5, 1, True), (0, 1, True), (30, 0, False)):
+            with self.subTest(cells=cells, misread=misread):
+                self.assertEqual(reader._misread_tables(table(cells), bad * misread), fires)
+
+    def test_the_switch_that_turns_the_photo_reader_off_covers_scans_too(self):
+        engine = Reader([])
+        doc = self.extract(ordinary("טקסט", ["table_cell_garbled"]), engine, ocr_photo_pieces=False)
+        self.assertEqual(engine.batches, 0)
+        self.assertEqual([block.text for block in doc.blocks], ["טקסט"])
+
+
+if __name__ == "__main__":
+    unittest.main()
