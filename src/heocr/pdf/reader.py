@@ -714,12 +714,15 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
                     bullets.update(changes)
                     line.flags.append("bullet_symbol_mapped")
             punctuation: dict[int, str] = {}
-            if text == line.text and line.direction == "rtl" and any(a.pdf_punctuation for a in line.atoms):
-                lead = bool(lines) and repairs.continues_latin(lines[-1].text)
-                rebuilt, _, _ = logical_text(line.atoms, True, lead, punctuation=punctuation)
+            brackets: dict[int, str] = {}
+            if text == line.text and any(a.pdf_punctuation for a in line.atoms):
+                rtl = line.direction == "rtl"
+                lead = rtl and bool(lines) and repairs.continues_latin(lines[-1].text)
+                rebuilt, _, _ = logical_text(line.atoms, rtl, lead, punctuation=punctuation, brackets=brackets)
                 if rebuilt != text:
                     punctuation.clear()
-            lines.append(Line(text, line.bbox, line.direction, punctuation))
+                    brackets.clear()
+            lines.append(Line(text, line.bbox, line.direction, punctuation, brackets))
         flags = sorted({flag for line in group for flag in line.flags})
         block_repairs = _logged(bullets, eths, by_ocr, shifted)
         bbox = [
@@ -1084,10 +1087,15 @@ def _repair_witnessed_punctuation(doc: Document) -> None:
     for block in doc.blocks:
         changes: Counter = Counter()
         for line in block.lines or ():
-            if not line._pdf_punctuation:
-                continue
-            line.text, changed = repairs.pdf_bidi_punctuation(line.text, line._pdf_punctuation)
-            changes.update(changed)
+            if line._pdf_punctuation:
+                line.text, changed = repairs.pdf_bidi_punctuation(line.text, line._pdf_punctuation)
+                changes.update(changed)
+            if line._pdf_brackets:
+                # Beside numbers and Latin letters the witnesses are taken when they leave fewer brackets without a partner.
+                text, changed = repairs.pdf_bidi_punctuation(line.text, line._pdf_brackets)
+                if changed and repairs.unpaired_brackets(text) < repairs.unpaired_brackets(line.text):
+                    line.text = text
+                    changes.update(changed)
         if changes:
             block.text = "\n".join(line.text for line in block.lines)
             block.repairs += repairs.record(repairs.PDF_BIDI_PUNCTUATION, changes)
@@ -1305,7 +1313,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     if repairs_on and text.invisible == 0:
         # A comparison sign may stand in a right-to-left cell of a row that reads left to right as a whole.
         candidates = [atom for line in built.lines for atom in line.atoms if atom.text in repairs.PDF_PUNCTUATION_PAIRS
-                      and (line.direction == "rtl" or (doc._rtl and atom.text in repairs.PDF_SIGN_PAIRS))]
+                      and (line.direction == "rtl" or (doc._rtl and atom.text not in "“”"))]
         if candidates and not time_up(doc):
             from heocr.pdf.punctuation import observe
 

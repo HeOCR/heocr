@@ -7,6 +7,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 ## Unreleased
 
 - **"<" and ">" keep their meaning in Hebrew PDFs.** In a right-to-left line "<" is drawn as ">", and programs store either the one or the other. "משקל < 50" came out as "משקל > 50" from PDFs made by browsers and LibreOffice, and in some lines from Word. heocr now looks at the sign itself, at the side its point is on, and at the direction of the text around it. This covers < >, ≤ ≥, ≪ ≫, « », ‹ ›, ∈ ∋, ⊂ ⊃ and ⊆ ⊇, in lines and in table cells, for fonts that are part of the file. Arrows and left-to-right lines are not touched. Each change is in the record (`pdf_bidi_punctuation`).
+- **Brackets beside numbers in Hebrew PDFs.** "(כולל 18 אחוז)" could come out as ")כולל 18 אחוז)", and "(1)" as ")1(". The check that looks at a bracket's own shape passed over every line with a number or a Latin letter. It now covers them, and is followed where it leaves fewer brackets without a partner.
 
 ## 0.4.0
 

@@ -506,7 +506,7 @@ def _unreflect_numbers(units: list[tuple[str, Atom | None]], texts: list[str]) -
 
 
 def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool = False,
-                 *, punctuation: dict[int, str] | None = None) -> tuple[str, str, list[str]]:
+                 *, punctuation: dict[int, str] | None = None, brackets: dict[int, str] | None = None) -> tuple[str, str, list[str]]:
     """Inverse bidi for one visual line segment: (text, direction, flags). ``latin_lead``: the line
     continues a Latin reference from the line before it in its paragraph or cell."""
     units = _units(component)
@@ -591,17 +591,19 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
         k = m
     joined = "".join(texts[x] for x in out).replace("\t", " ")
     text = joined.strip()
-    if punctuation is not None and rtl:
+    if punctuation is not None and (rtl or "R" not in types):
         position = len(joined.lstrip()) - len(joined)
-        pure_rtl = not latin_lead and not set(types) & {"L", "EN", "S"}
+        pure_rtl = rtl and not latin_lead and not set(types) & {"L", "EN", "S"}
         for x in out:
             atom = units[x][1]
             if atom is not None and atom.pdf_punctuation is not None and len(texts[x]) == 1 and 0 <= position < len(text):
-                if atom.text in PDF_SIGN_PAIRS:
-                    # The witness is the sign of a right-to-left run; in a left-to-right one it is as shown.
-                    punctuation[position] = atom.pdf_punctuation if resolved[x] != "L" else other_of_pair(atom.pdf_punctuation)
-                elif pure_rtl or atom.text in "“”":
-                    punctuation[position] = atom.pdf_punctuation
+                # The witness is the mark of a right-to-left run; in a left-to-right one it is as shown.
+                mark = atom.pdf_punctuation if rtl and resolved[x] != "L" else other_of_pair(atom.pdf_punctuation)
+                if rtl and (atom.text in PDF_SIGN_PAIRS or pure_rtl or atom.text in "“”"):
+                    punctuation[position] = atom.pdf_punctuation if atom.text in "“”" else mark
+                elif brackets is not None and atom.text in "()[]":
+                    # Its run's direction is less sure beside numbers and Latin letters: for the line as a whole to confirm.
+                    brackets[position] = mark
             position += len(texts[x])
     if rtl and any(ch in _BRACKETS for ch in text):
         # Whether the layer maps mirrored bracket glyphs to the logical character is producer-specific.
