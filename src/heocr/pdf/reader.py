@@ -16,7 +16,7 @@ import math
 import re
 import statistics
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from heocr import repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_up
@@ -3701,7 +3701,17 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     scan_marks = settings.get("form_scan_marks") and page_class == "T5" and not camera_jpeg
     form_grid = doc._form_grid_recovery and page_class == "T5"
     line_records = _OcrLineRecords() if record_lines or gated or scan_marks or form_grid else None
-    untabled = OcrResult([line for line in result.lines if id(line) not in taken])
+    running = [line for line in result.lines if id(line) not in taken]
+    if doc._rtl and not (doc._photo or camera_jpeg or grids or rectified):
+        from heocr.pdf.ocrfieldrows import detached
+
+        fields = detached(running, scale, unruled)
+        if fields:
+            values = set(fields.values())
+            running = [replace(_one_line([line, running[fields[i]]], i), paragraph=line.paragraph,
+                               latin_runs_reread=line.latin_runs_reread + running[fields[i]].latin_runs_reread)
+                       if i in fields else line for i, line in enumerate(running) if i not in values]
+    untabled = OcrResult(running)
     if ticks and image is ticks_on:
         untabled = tickboxes.put_back(untabled, tickboxes.outside(ticks, [t.bbox for t in grids], scale), scale * 72)
     if image is ticks_on:
