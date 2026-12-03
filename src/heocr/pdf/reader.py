@@ -22,7 +22,7 @@ from heocr import repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
-from heocr.ocr import lone, orientation, rowsums
+from heocr.ocr import lone, magazine, orientation, rowsums
 from heocr.ocr import signs as mark_shapes
 from heocr.ocr.tesseract import Asking, OcrLine, OcrResult, OcrWord, ReadLater, Tesseract, forget_ahead, read_wanted
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
@@ -2950,7 +2950,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if confirm:
         (lone.settle_lines if drop else lone.confirm_lines)(engine, gray, result.lines, lambda: number_model_for(doc))
     first_block, first_unread = len(doc.blocks), len(doc.unread)
-    characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale, gray)
+    characters, has_tables, editorial = _pieces_to_blocks(doc, index, engine, read, pieces, scale, gray)
     if confirm:
         _table_arithmetic(doc.blocks[first_block:])
     if drop:
@@ -2970,6 +2970,8 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         signals["ocr_page_turn_degrees"] = turn[0]
         _unquarter_records(doc, first_block, first_unread, index, turn[0], size)
     flags = flags + ["ocr_photo_pieces"] + (["unruled_tables"] if has_tables else []) + (["ocr_short_for_ink"] if short else [])
+    if editorial:
+        flags.append("reading_order_editorial_unverified")
     unconfirmed = sum(UNCONFIRMED in item.flags for block in doc.blocks[first_block:] if UNCONFIRMED in block.flags
                       for item in (block.lines or [cell for row in block.cells or () for cell in row]))
     if unconfirmed:
@@ -3055,8 +3057,8 @@ def _bracket_boxes(gray, read, pieces) -> int:
     return bracketcells.settle(read, pieces, crop, bracket_boxes)
 
 
-def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, gray) -> tuple[int, bool]:
-    """The pieces' lines as blocks in reading order, tables in rows. Returns the characters and whether there are tables."""
+def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, gray) -> tuple[int, bool, bool]:
+    """The pieces' lines as blocks. Return character count, tables, and editorial ordering."""
     from heocr.ocr import pieces as found
 
     level = found.Level(pieces)
@@ -3070,6 +3072,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
             line.bbox = [x0, y0, x1, y1]
 
     lines = [line for line, _ in read]
+    editorial = magazine.editorial_order(gray, lines) if doc._rtl and not time_up(doc) else None
     place(level.rows())
     tables = table_rows(lines, scale, doc._rtl, cell_lines=True, page_image=gray) if OCR_TABLE_ROWS else []
     place(level.boxes)
@@ -3101,6 +3104,11 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     for line, _ in read:
         for item in (line, *line.words):
             item.bbox = on_page[id(item)]
+    if editorial is not None and editorial.accepts_tables(tables, page_boxes=on_page):
+        previous = [line for part in ordered if not isinstance(part, TableRows) for row, _ in part for line in row]
+        if tables or [id(line) for line in editorial.lines] != [id(line) for line in previous]:
+            count = _ocr_blocks(doc, index, engine, OcrResult(editorial.paragraphs()), scale, flags=["ocr_photo_pieces"])
+            return count, False, True
     characters = 0
     for part in ordered:
         if isinstance(part, TableRows):
@@ -3127,7 +3135,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                             block.flags.append(UNCONFIRMED)
                             block.checks = {**(block.checks or {}), "figures_unconfirmed": doubtful}
         characters += count
-    return characters, bool(tables)
+    return characters, bool(tables), False
 
 
 UNCONFIRMED = "table_figures_unconfirmed"  # a table, cell or row holds a figure that no second reading bore out
@@ -3660,6 +3668,16 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             elif profile := doc.options["ocr"].get("profile"):
                 signals["ocr_phone_geometry_line_sha256"] = profile["line_model_sha256"]
     columns = None
+    editorial_changed = False
+    if (page_class == "T5" and doc._rtl and not layout and not (grids or rectified or learned_grids or page_failed)
+            and not (ticks or digit_rows or doc._form_grid_recovery or time_up(doc))):
+        editorial = magazine.editorial_order(gray, result.lines)
+        if (editorial is not None and editorial.accepts_tables(unruled)
+                and (unruled or [id(line) for line in editorial.lines] != [id(line) for line in result.lines])):
+            columns = editorial.paragraphs()
+            result, unruled, taken = OcrResult(columns), [], set()
+            editorial_changed = True
+            flags = flags + ["reading_order_editorial_unverified"]
     if layout and doc._rtl:
         ltr_changes += ocr_layout.normalize_ltr(line for line in result.lines if id(line) not in taken)
         if ltr_changes:
@@ -3675,7 +3693,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                     result = OcrResult(columns)
                     flags = flags + ["ocr_layout_issuer_staggered_lanes"]
     form_tables = [t.bbox for t in grids]
-    margin_page = image.size if doc._rtl and not unruled and not (grids or rectified) else None
+    margin_page = image.size if doc._rtl and not editorial_changed and not unruled and not (grids or rectified) else None
     record_lines = page is not None and page_class == "T5" and margin_page is not None
     scan_marks = settings.get("form_scan_marks") and page_class == "T5" and not camera_jpeg
     form_grid = doc._form_grid_recovery and page_class == "T5"
