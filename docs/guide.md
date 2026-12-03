@@ -966,6 +966,44 @@ thresholds are provisional, and it is not measured on a held-out set yet.
 
 A row of dots beside a label can keep Tesseract from reading the label, value or caption next to it, and the dots come out as junk. `--ocr-drop-leaders` (`ocr_drop_leaders=True`), off by default, paints over long rows (12 or more) of small, evenly spaced dots in the image Tesseract reads. Ellipses, decimal points and shorter rows stay, and table rules are still found on the page as it was. The thresholds were set on made-up pages and are not measured on a held-out set yet, so compare the result with the page.
 
+### Printed tick boxes on scans
+
+OCR has no sign for a tick box, so a scanned form does not say which option was chosen. On scans heocr finds square and round boxes by their shape and writes them in their line, before the option as printed: ☐ empty, ☑ ticked, ☒ crossed. `-f forms` reads these signs.
+
+- A box whose state is not clear gets no sign. `unread` then has a `checkbox_state_unsure` entry with its place.
+- A box needs print beside it. One as small as the letters counts only when it is drawn thinner than they are, stands alone, and is not the only one on the page, so that a ם or ס is never taken for a box.
+- Boxes in very heavy black-and-white scans, or with broken frames, can be missed. No sign does not mean that there is no box.
+- Photographs are not covered.
+- `--no-ocr-tick-boxes` (`ocr_tick_boxes=False`) turns it off.
+
+The thresholds are provisional, and not measured on a held-out set yet.
+
+### Numbers written one digit to a box
+
+An ID number, a date or an account number on a form often has a box for each digit, and the lines between them keep OCR from reading it. On scans heocr finds a single row of five or more equal boxes, joined, apart or open at the top. It sets the digits side by side without the lines, and reads them three times.
+
+- The number is written only when there is a digit for every filled box and all three readings agree. Two are enough for nine digits that pass the check digit of an Israeli ID or company number. Nine digits that do not pass it are written too, and their block has the flag `digit_boxes_check_digit`.
+- Otherwise nothing is guessed: `unread` has a `digit_boxes_unsure` entry with the place.
+- Only digits are read, not letters in boxes. Rows that are part of a larger table are read as a table.
+- `--no-ocr-digit-boxes` (`ocr_digit_boxes=False`) turns it off.
+
+The thresholds are provisional, and not measured on a held-out set yet.
+
+### Print under stamps, coloured pens and shading
+
+A stamp over a name joins its letters, and OCR misreads the line or drops it. On scans heocr finds other ink that crosses the print. It takes that ink out of the image Tesseract reads, and leaves the print as it is. There are two choices:
+
+- `colour` (`ocr_under_stamps="colour"`), the default: coloured ink only, on a colour scan.
+- `all` (`ocr_under_stamps=True`): also ink that is paler than the print, and grey shading behind a value. On a page copied several times, a thin line can be paler than the rest too, and some of it can be lost.
+
+- What the stamp itself says is read on its own, and given after the page's text when it reads surely (block flag `ocr_stamp_text`).
+- A word under such ink that was not read surely is listed in the page's signal `ocr_under_stamps`, and its block has the flag `covered_by_stamp`. Check such words and figures against the page.
+- Ink as dark as the print, such as a black pen or anything on a black-and-white scan or fax, cannot be told from it and stays.
+- `--ocr-under-stamps off` (`ocr_under_stamps=False`) turns it off. Photographs are not covered.
+- A page in thin, light print, or whose own print is pale in places (worn toner, a faint copy), is left alone, except for coloured ink.
+
+The thresholds are provisional, and not measured on a held-out set yet.
+
 ### Photographed pages
 
 The photo reader needs no download: its text detector is in the release wheel.

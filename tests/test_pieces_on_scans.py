@@ -67,6 +67,13 @@ class PiecesOnScansTest(unittest.TestCase):
         self.assertEqual([block.text for block in doc.blocks], ["טקסט"])
         self.assertNotIn("ocr_photo_pieces", doc.pages[0].flags)
 
+    def test_a_page_with_boxes_found_by_their_ink_keeps_the_reading_that_has_them(self):
+        def read(doc, index, page, width, height, page_class, signals, *rest, **options):
+            ordinary("☒ כן", ["table_cell_garbled"])(doc, index, page, width, height, page_class, {**signals, "ocr_checkboxes": {}}, *rest, **options)
+        doc = self.extract(read, Reader(list(READ)))
+        self.assertEqual(doc.text.strip(), "☒ כן")
+        self.assertNotIn("ocr_pieces_for_misread_tables", doc.pages[0].flags)
+
     def test_the_ordinary_reading_stays_when_it_has_far_more_sure_letters(self):
         engine = Reader(list(READ))
         doc = self.extract(ordinary("מילה " * 40, ["table_cell_garbled"]), engine)
