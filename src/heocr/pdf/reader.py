@@ -3649,7 +3649,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 if columns is not None:
                     result = OcrResult(columns)
                     flags = flags + ["ocr_layout_issuer_staggered_lanes"]
-    form_tables = [t.bbox for t in grids if "table_open_sides_inferred" in t.flags]
+    form_tables = [t.bbox for t in grids]
     margin_page = image.size if doc._rtl and not unruled and not (grids or rectified) else None
     record_lines = page is not None and page_class == "T5" and margin_page is not None
     scan_marks = settings.get("form_scan_marks") and page_class == "T5" and not camera_jpeg

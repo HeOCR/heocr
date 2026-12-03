@@ -25,11 +25,17 @@ THIN_STROKE = 0.7  # ... has four sides drawn this much thinner than the letters
 ALIKE = 0.14  # heights that differ by at most this share are one letter height
 SMALL_PAIR = 0.12  # ... and another such box of its size on the page: a lone one stays unread
 BESIDE_PT = 70.0  # how far those letters may be
+MARK_OUT = 0.5  # of the frame's height: a tick drawn over a corner goes on at most this far past it, in the edge's own row
+ROW_GAP = 0.6  # of the side: boxes this near each other, with nothing written between them, are one row ...
+ROW_BOXES = 2  # ... and this many of a size hold a number, a digit to a box
+LIKE_OTHERS = 0.06  # sides that differ by at most this share: a frame that is in doubt by itself is a box when a sure one is like it
+OVER_LETTERS_LIKE = 1.1  # ... and it is still this much taller than the letters beside it
 CLEAR_SIDE = 0.16  # of the side: paper between the frame and whatever stands beside it
 EMPTY_INK = 0.02  # share of ink inside, up to which a frame is empty
 MARKED_INK = 0.07  # from here it is marked ...
 DENSE_INK = 0.4  # ... from here it counts only with another box of its size on the page: a printer's mark is dense too ...
-FILLED_INK = 0.58  # ... and above this it is a printed block, not a box
+FILLED_INK = 0.58  # ... and above this it is a printed block, not a box, unless ...
+SCRIBBLED_INK = 0.9  # ... it has less than this, and the page has an empty box of its size: someone filled it in
 JOIN_PT = 36.0  # two lines this near a box, on either side of it, are one
 NEAR_PT = 60.0  # a sign joins a line at most this far from it
 LOOK_DPI = 300
@@ -122,25 +128,39 @@ def _squares(mask, shortest: int, longest: int, dpi: float):
             tall = low_end + 1 - top
             if tall > longest * 1.1:
                 break
-            if abs(low_first - first) > 2 * slack or abs(low_last - end) > 2 * slack or tall < shortest * 0.9:
+            if tall < shortest * 0.9 or max(abs(low_first - first), abs(low_last - end)) > max(2 * slack, MARK_OUT * tall):
                 continue
-            x0, x1 = min(first, low_first), max(end, low_last)
-            wide = x1 - x0
-            side = min(wide, tall)
-            if max(wide, tall) > MAX_RATIO * side:
-                continue
+            # A tick that leaves the frame at a corner makes that edge look longer: then the other one ends where the frame does.
+            outer, inner = (min(first, low_first), max(end, low_last)), (max(first, low_first), min(end, low_last))
             stroke = max(top_end - top, low_end - low) + 1
-            if stroke > max(3, MAX_STROKE * side):
-                continue
-            band = max(stroke, slack) + 1
-            left = mask[top:low_end + 1, x0:x0 + band]
-            right = mask[top:low_end + 1, max(0, x1 - band):x1]
-            if min(_drawn(left, 1), _drawn(right, 1)) < EDGE_INK:
-                continue
-            # Sides as thin as the edges: a closed letter has full ones.
-            if min(left.mean(), right.mean()) * band > max(3.5, 1.35 * MAX_STROKE * side):
-                continue
-            yield (x0, top, x1, low_end + 1), stroke
+            for x0, x1 in dict.fromkeys((outer, inner) if max(inner[0] - outer[0], outer[1] - inner[1]) > 2 else (outer,)):
+                if x1 - x0 - (inner[1] - inner[0]) > 4 * slack or not _framed(mask, (x0, top, x1, low_end + 1), stroke, slack):
+                    continue
+                if (x0, x1) != outer and any(_goes_on(mask, *edge[:2], x0, x1, slack) for edge in (
+                        (top, top_end, first, end), (low, low_end, low_first, low_last)) if edge[2] >= x0 - 2 and edge[3] <= x1 + 2):
+                    continue  # the shorter edge goes on too: one of several boxes that share their sides
+                yield (x0, top, x1, low_end + 1), stroke
+                break
+
+
+def _goes_on(mask, top: int, bottom: int, x0: int, x1: int, slack: int) -> bool:
+    """Whether an edge that ends at the frame's corners is drawn on beyond one of them, a little higher or lower."""
+    rows, reach = slice(max(0, top - slack), bottom + slack + 1), 4 * slack
+    left, right = mask[rows, max(0, x0 - 2 - reach):max(0, x0 - 2)], mask[rows, x1 + 2:x1 + 2 + reach]
+    return any(part.size and part.any(axis=0).mean() > 0.5 for part in (left, right))
+
+
+def _framed(mask, box, stroke: int, slack: int) -> bool:
+    """Whether two edges and the sides between them are a square frame."""
+    x0, y0, x1, y1 = box
+    side = min(x1 - x0, y1 - y0)
+    if side <= 0 or max(x1 - x0, y1 - y0) > MAX_RATIO * side or stroke > max(3, MAX_STROKE * side):
+        return False
+    band = max(stroke, slack) + 1
+    left, right = mask[y0:y1, x0:x0 + band], mask[y0:y1, max(0, x1 - band):x1]
+    # Sides as thin as the edges: a closed letter has full ones.
+    return (min(_drawn(left, 1), _drawn(right, 1)) >= EDGE_INK
+            and min(left.mean(), right.mean()) * band <= max(3.5, 1.35 * MAX_STROKE * side))
 
 
 def _blobs(mask, factor: int):
@@ -234,8 +254,8 @@ def _thickest_side(mask, box) -> float:
 
 
 def _is_box(mask, blobs, box, stroke: float, shape: str, dpi: float) -> str | None:
-    """Which kind of box a frame is, or None for a letter: "large", clearly taller than the letters beside it, or
-    "small", about their height but drawn thinner and standing alone."""
+    """Which kind of box a frame is, or None for a letter: "large", clearly taller than the letters beside it, "small", about
+    their height but drawn thinner and standing alone, or "like", a square between the two: one when a sure box is like it."""
     side = min(box[2] - box[0], box[3] - box[1])
     letters = _letters_beside(mask, blobs, box, dpi)
     if letters is None or not _beside_is_clear(mask, box, side) or _among_letters(blobs, box):
@@ -246,7 +266,7 @@ def _is_box(mask, blobs, box, stroke: float, shape: str, dpi: float) -> str | No
     if (shape == "square" and side >= SMALL_FRAME * height and _stands_alone(mask, box, side)
             and max(stroke, _thickest_side(mask, box)) <= THIN_STROKE * width):
         return "small"
-    return None
+    return "like" if shape == "square" and side >= max(OVER_LETTERS_LIKE * height, 7.0 * dpi / 72) else None
 
 
 def _circles(mask, blobs, shortest: int, longest: int, dpi: float):
@@ -297,6 +317,23 @@ def _state(mask, box, stroke: int, shape: str) -> tuple[str | None, float]:
     return (CROSSED if weights.min() >= 0.45 * weights.max() else TICKED), share
 
 
+def _number_boxes(frames) -> set:
+    """The frames that stand in a row of ``ROW_BOXES`` or more of one size, close together: the digits of a number, each in its
+    box. The options of a form have words between them."""
+    frames = sorted(set(frames))
+    row_of = {}
+    for i, a in enumerate(frames):
+        wide, tall = a[2] - a[0], a[3] - a[1]
+        for b in frames[i + 1:]:
+            if b[0] - a[2] > ROW_GAP * wide:
+                break
+            if b[0] >= a[2] - 0.2 * wide and abs(b[1] - a[1]) <= 0.25 * tall and max(abs(b[2] - b[0] - wide), abs(b[3] - b[1] - tall)) <= 0.2 * tall:
+                row = row_of.get(a, {a}) | row_of.get(b, {b})
+                for frame in row:
+                    row_of[frame] = row
+    return {frame for frame, row in row_of.items() if len({round(f[0] / max(1, 0.5 * (f[2] - f[0]))) for f in row}) >= ROW_BOXES}
+
+
 def find_boxes(image, dpi: float) -> list[TickBox]:
     """The tick boxes of a page image that stands straight, top to bottom."""
     if 50 <= dpi < LOOK_DPI:  # a frame's line is a pixel or two there: too few to tell it from a letter's stroke
@@ -312,26 +349,45 @@ def find_boxes(image, dpi: float) -> list[TickBox]:
     blobs = _blobs(mask, max(1, round(dpi / 150)))
     found: list[TickBox] = []
     small: list[bool] = []
+    like: list[TickBox] = []
     frames_of = (("square", list(_squares(mask, shortest, longest, dpi))), ("round", list(_circles(mask, blobs, shortest, longest, dpi))))
     alone = [box for _, frames in frames_of for box, _ in frames if _stands_alone(mask, box, min(box[2] - box[0], box[3] - box[1]))]
     blobs = [b for b in blobs if not any(b[0] < x1 and x0 < b[2] and b[1] < y1 and y0 < b[3] for x0, y0, x1, y1 in alone)]
+    written = _number_boxes([box for box, _ in frames_of[0][1]])
     for shape, frames in frames_of:
         for box, stroke in frames:
             x0, y0, x1, y1 = box
+            if box in written:
+                continue
             if any(x0 < b.bbox[2] and b.bbox[0] < x1 and y0 < b.bbox[3] and b.bbox[1] < y1 for b in found):
                 continue
             kind = _is_box(mask, blobs, box, stroke, shape, dpi)
             if kind is None:
                 continue
+            slack = max(2, round(0.012 * dpi))
+            if shape == "square" and all(_goes_on(mask, y, y + stroke, x0, x1, slack) for y in (y0, y1 - stroke)):
+                continue  # one of several boxes that share their sides
             state, ink = _state(mask, box, stroke, shape)
             if _thickest_side(mask, box) > (MAX_EMPTY_STROKE if state == EMPTY else MAX_MARKED_STROKE) * min(x1 - x0, y1 - y0):
-                continue
-            if ink <= FILLED_INK:
+                if kind != "large" or state not in (TICKED, CROSSED):
+                    continue
+                kind = "like"  # what is drawn over a side says nothing of how thick it is
+            if kind == "like" or ink > FILLED_INK:
+                if kind != "small" and ink <= SCRIBBLED_INK:
+                    like.append(TickBox(box, state, ink, shape))
+            else:
                 found.append(TickBox(box, state, ink, shape))
                 small.append(kind == "small" or ink > DENSE_INK)
     sides = [min(b.bbox[2] - b.bbox[0], b.bbox[3] - b.bbox[1]) for b in found]
     found = [b for i, b in enumerate(found) if not small[i] or any(
         j != i and abs(sides[j] - sides[i]) <= max(2, SMALL_PAIR * sides[i]) for j in range(len(found)))]
+    sure = [(min(b.bbox[2] - b.bbox[0], b.bbox[3] - b.bbox[1]), b.state) for b in found if b.ink <= DENSE_INK]
+    for b in like:
+        side = min(b.bbox[2] - b.bbox[0], b.bbox[3] - b.bbox[1])
+        if any(abs(side - other) <= max(2, (LIKE_OTHERS if b.ink <= FILLED_INK else SMALL_PAIR) * side) and (b.ink <= FILLED_INK or state == EMPTY)
+               for other, state in sure) and not any(
+                b.bbox[0] < f.bbox[2] and f.bbox[0] < b.bbox[2] and b.bbox[1] < f.bbox[3] and f.bbox[1] < b.bbox[3] for f in found):
+            found.append(b)
     return sorted(found, key=lambda b: (b.bbox[1], b.bbox[0]))
 
 
