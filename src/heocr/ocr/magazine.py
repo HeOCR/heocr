@@ -37,6 +37,7 @@ class _Panel:
 class EditorialOrder:
     groups: list[list]
     inset: _Panel | None
+    panel_groups: list[tuple[_Panel, list, list]]
 
     @property
     def lines(self):
@@ -46,6 +47,17 @@ class EditorialOrder:
         """Give column boundaries their own paragraph identifiers."""
         return [replace(line, paragraph=(f"editorial:{i}", str(j)))
                 for i, group in enumerate(self.groups) for j, line in enumerate(group)]
+
+    def recover_reverse_type(self, image, engine, dpi) -> int:
+        from heocr.ocr.reverse_type import recover
+
+        added = 0
+        for panel, lines, group in self.panel_groups:
+            original_count = len(lines)
+            if panel.dark and (count := recover(image, panel.box, lines, engine, dpi)):
+                group[:original_count] = lines
+                added += count
+        return added
 
     def accepts_tables(self, tables, *, page_boxes=None) -> bool:
         """Only discard table proposals made from the prose around a visible inset."""
@@ -295,5 +307,5 @@ def editorial_order(image, lines) -> EditorialOrder | None:
                   and any(_x(line.bbox) > p.box[2] and p.box[1] <= _y(line.bbox) <= p.box[3] for line in body)), None)
     # A sidebar or panel is read as one group with its caption, after the
     # overlapping columns. Detached matter and footer follow.
-    panel_groups = [groups[p] + captions[p] for p in panels]
-    return EditorialOrder([grp for grp in ([headers] + main + panel_groups + [ancillary, footer, pages]) if grp], inset)
+    panel_groups = [(p, groups[p], groups[p] + captions[p]) for p in panels]
+    return EditorialOrder([headers, *main, *(group for _, _, group in panel_groups), ancillary, footer, pages], inset, panel_groups)

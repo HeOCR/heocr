@@ -2950,7 +2950,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if confirm:
         (lone.settle_lines if drop else lone.confirm_lines)(engine, gray, result.lines, lambda: number_model_for(doc))
     first_block, first_unread = len(doc.blocks), len(doc.unread)
-    characters, has_tables, editorial = _pieces_to_blocks(doc, index, engine, read, pieces, scale, gray)
+    characters, has_tables, editorial, reverse_type = _pieces_to_blocks(doc, index, engine, read, pieces, scale, gray)
     if confirm:
         _table_arithmetic(doc.blocks[first_block:])
     if drop:
@@ -2972,6 +2972,8 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     flags = flags + ["ocr_photo_pieces"] + (["unruled_tables"] if has_tables else []) + (["ocr_short_for_ink"] if short else [])
     if editorial:
         flags.append("reading_order_editorial_unverified")
+    if reverse_type:
+        signals["ocr_reverse_type_lines"] = reverse_type
     unconfirmed = sum(UNCONFIRMED in item.flags for block in doc.blocks[first_block:] if UNCONFIRMED in block.flags
                       for item in (block.lines or [cell for row in block.cells or () for cell in row]))
     if unconfirmed:
@@ -3057,8 +3059,8 @@ def _bracket_boxes(gray, read, pieces) -> int:
     return bracketcells.settle(read, pieces, crop, bracket_boxes)
 
 
-def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, gray) -> tuple[int, bool, bool]:
-    """The pieces' lines as blocks. Return character count, tables, and editorial ordering."""
+def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, gray) -> tuple[int, bool, bool, int]:
+    """The pieces' lines as blocks. Return character count, tables, editorial ordering and recovered reverse type."""
     from heocr.ocr import pieces as found
 
     level = found.Level(pieces)
@@ -3105,10 +3107,12 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
         for item in (line, *line.words):
             item.bbox = on_page[id(item)]
     if editorial is not None and editorial.accepts_tables(tables, page_boxes=on_page):
+        reverse_type = (editorial.recover_reverse_type(gray, engine, round(scale * 72))
+                        if doc.options.get("repairs", True) and not time_up(doc) else 0)
         previous = [line for part in ordered if not isinstance(part, TableRows) for row, _ in part for line in row]
         if tables or [id(line) for line in editorial.lines] != [id(line) for line in previous]:
             count = _ocr_blocks(doc, index, engine, OcrResult(editorial.paragraphs()), scale, flags=["ocr_photo_pieces"])
-            return count, False, True
+            return count, False, True, reverse_type
     characters = 0
     for part in ordered:
         if isinstance(part, TableRows):
@@ -3135,7 +3139,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                             block.flags.append(UNCONFIRMED)
                             block.checks = {**(block.checks or {}), "figures_unconfirmed": doubtful}
         characters += count
-    return characters, bool(tables), False
+    return characters, bool(tables), False, 0
 
 
 UNCONFIRMED = "table_figures_unconfirmed"  # a table, cell or row holds a figure that no second reading bore out
@@ -3671,12 +3675,16 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if (page_class == "T5" and doc._rtl and not layout and not (grids or rectified or learned_grids or page_failed)
             and not (ticks or digit_rows or doc._form_grid_recovery or time_up(doc))):
         editorial = magazine.editorial_order(gray, result.lines)
-        if (editorial is not None and editorial.accepts_tables(unruled)
-                and (unruled or [id(line) for line in editorial.lines] != [id(line) for line in result.lines])):
-            columns = editorial.paragraphs()
-            result, unruled, taken = OcrResult(columns), [], set()
-            editorial_changed = True
-            flags = flags + ["reading_order_editorial_unverified"]
+        if editorial is not None and editorial.accepts_tables(unruled):
+            reverse_type = (editorial.recover_reverse_type(gray, engine, round(scale * 72))
+                            if doc.options.get("repairs", True) else 0)
+            if reverse_type:
+                signals["ocr_reverse_type_lines"] = reverse_type
+            if unruled or [id(line) for line in editorial.lines] != [id(line) for line in result.lines]:
+                columns = editorial.paragraphs()
+                result, unruled, taken = OcrResult(columns), [], set()
+                editorial_changed = True
+                flags = flags + ["reading_order_editorial_unverified"]
     if layout and doc._rtl:
         ltr_changes += ocr_layout.normalize_ltr(line for line in result.lines if id(line) not in taken)
         if ltr_changes:
