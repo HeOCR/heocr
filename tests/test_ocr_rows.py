@@ -69,6 +69,23 @@ class OcrRowsTest(unittest.TestCase):
         words = [("חניה", "בחצר"), ("ביקור", "בבוקר"), ("חלק", "חדש"), ("סוף", "היום")]
         self.assertEqual(table_rows(read(120, words), SCALE, rtl=True), [])  # two columns of words
 
+    def test_column_names_above_a_widely_spaced_list_belong_to_it(self) -> None:
+        names, rows = ("סעיף", "תכנון", "בפועל"), [("גינון", "2,150", "1,980"), ("ניקיון", "640", "705"), ("תאורה", "75", "90")]
+        columns = ((2000, 2120), (1500, 1620), (1000, 1120))
+
+        def read(names, pitch=120, above=120):
+            out = []
+            for c, x in enumerate(columns):  # column by column, as Tesseract can give them
+                out += [line([(names[c], *x)], 300 - above, str(c + 1))] if c < len(names) else []
+                out += [line([(row[c], *x)], 300 + pitch * r, str(c + 1)) for r, row in enumerate(rows)]
+            return [[" ".join(p.text for p in cell) for cell in row] for table in table_rows(out, SCALE, rtl=True) for row in table.rows]
+        self.assertEqual(read(names), [list(names), *map(list, rows)])
+        self.assertEqual(read(names[:2]), [["סעיף", "תכנון", ""], *map(list, rows)])  # one column without a name
+        self.assertEqual(read(names, above=300), [list(row) for row in rows])  # too far above
+        self.assertEqual(read(("טלפון", "2031", "בפועל")), [list(row) for row in rows])  # no names
+        rows.pop()
+        self.assertEqual(read(names), [])  # names and two rows are no table: another reading may find all of it
+
     def test_a_number_given_twice_is_dropped_once(self) -> None:
         # A number split over two blocks is read again whole, and both pieces then carry it and its box.
         lines = column_major()
