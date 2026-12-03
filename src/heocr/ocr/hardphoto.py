@@ -77,7 +77,10 @@ def read(engine, image, found, dpi: int, more=lambda: True):
             straight[id(piece)] = straightened(gray, piece, near, paper, lean=lean[id(piece)])
         return straight[id(piece)]
 
-    def again(chosen, prepare):
+    def leaning(gray, piece, near=False, paper=255):  # the letters as they lean: slashes in a column of dates look like a lean
+        return straightened(gray, piece, near, paper) if lean[id(piece)] else cut(gray, piece, near, paper)
+
+    def again(chosen, prepare, cut=cut):
         lines = pieces.read(engine, image, [found[i] for i in chosen], dpi, prepare, pieces.cut if prepare is None else cut, around=found)
         return {chosen[i]: line for line, i in lines}
 
@@ -89,7 +92,7 @@ def read(engine, image, found, dpi: int, more=lambda: True):
             lines, other = _page_again(found, lines, again)
         doubtful = [i for i in every if i not in lines or _surely(lines[i]) < PIECE_SURE]
         if doubtful and more():
-            for i, line in again(doubtful, other).items():
+            for i, line in again(doubtful, other, leaning).items():
                 first = lines.get(i)
                 if first is None or _surely(line) > _surely(first) and _letters(line) >= KEEPS * _letters(first):
                     lines[i] = line

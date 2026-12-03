@@ -2,6 +2,7 @@
 
 import math
 import unittest
+from unittest import mock
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -125,6 +126,19 @@ class ReadTest(unittest.TestCase):
         engine = Scripted(lambda call, number: {0: {1: 65.0, 3: 75.0}.get(number, 99.0), 1: {1: 90.0, 3: 50.0}.get(number, 0.0)}[call])
         self.assertEqual([text for text, _ in self.read(engine)], ["קריאה0", "קריאה1", "קריאה0", "קריאה0", "קריאה0"])
         self.assertEqual(engine.calls, [5, 2])
+
+    def test_the_second_reading_leaves_the_letters_leaning_as_they_are(self):
+        cuts = []
+
+        def straightened(gray, piece, near=False, paper=255, rounds=2, lean=0.0):
+            cuts.append(lean)
+            return pieces.cut(gray, piece, near, paper)
+
+        engine = Scripted(lambda call, number: 60.0 if call == 0 and number == 1 else 99.0)
+        with mock.patch.object(hardphoto, "leans", return_value=[0.3] * 5), mock.patch.object(hardphoto, "straightened", straightened):
+            lines = self.read(engine)
+        self.assertEqual(cuts, [0.3] * 5 + [0.0])
+        self.assertEqual([text for text, _ in lines], ["קריאה0", "קריאה1", "קריאה0", "קריאה0", "קריאה0"])
 
     def test_a_photo_that_reads_badly_takes_the_preparation_that_suits_it(self):
         engine = Scripted(lambda call, number: {0: 50.0, 1: 60.0, 2: 88.0, 3: 55.0}[call])
