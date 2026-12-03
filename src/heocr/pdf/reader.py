@@ -2718,7 +2718,7 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
             pieces = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
             del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
     _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
-    if pieces is not None and _sure_letters(pieces[0]) * PIECES_AGAINST >= _sure_letters(doc.blocks[first_block:]):
+    if pieces is not None and _letters_by_sureness(pieces[0]) * PIECES_AGAINST >= _letters_by_sureness(doc.blocks[first_block:]):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
     if sure is not False:  # it was read as a photo first
         _photo_unsure(doc, index, first_block, first_page)
@@ -2798,7 +2798,8 @@ def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_clas
 
 PIECES_MIN_CONFIDENCE = 60.0  # a photo read piece by piece is kept when its words average this much; else it is read as any page
 PIECES_SURE = 85.0  # words averaging less: the page is read the ordinary way too ...
-PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters
+PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters, ...
+PIECES_HALF_SURE = 70.0  # ... a block's letters counting by how surely its words were read
 PIECES_ON_SCANS_AGAINST = 1.25  # a page the ordinary reading misread tables of, read piece by piece: that reading stays unless the ordinary has this many times its sure letters
 MISREAD_CELLS = ("table_cell_garbled", "table_cell_not_a_number")  # the ordinary reading's own entries for table cells it knows it misread
 MISREAD_CELLS_MIN, MISREAD_CELLS_SHARE = 4, 0.08  # a page with this many of them, or this share of its filled cells, is read piece by piece
@@ -2872,6 +2873,13 @@ def _sure_letters(blocks) -> int:
     """The letters and digits of the blocks whose words average ``PLAIN_REREAD_SURE`` or more."""
     return sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
                for block in blocks if ((block.ocr or {}).get("mean_confidence") or 0) >= PLAIN_REREAD_SURE)
+
+
+def _letters_by_sureness(blocks) -> float:
+    """``_sure_letters`` without its step: a block averaging ``PIECES_HALF_SURE`` counts half, and 10 more or less count all or
+    nothing. A photo can be one or two large blocks, and one of them just under a limit would count for nothing."""
+    return sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
+               * min(1.0, max(0.0, (((block.ocr or {}).get("mean_confidence") or 0) - PIECES_HALF_SURE + 10) / 20)) for block in blocks)
 
 
 def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn,
