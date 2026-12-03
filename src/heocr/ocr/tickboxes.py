@@ -60,13 +60,13 @@ def _runs(mask, shortest: int, longest: int, gap: int):
     import numpy as np
 
     height, width = mask.shape
-    padded = np.zeros((height, width + 2), dtype=np.int8)
+    padded = np.zeros((height, width + 2), dtype=bool)
     padded[:, 1:-1] = mask
-    step = np.diff(padded, axis=1)
-    rows, first = np.nonzero(step == 1)
-    _, end = np.nonzero(step == -1)
-    if not len(rows):
+    turns = np.flatnonzero(padded[:, 1:] != padded[:, :-1])  # in and out of the ink by turns, row by row
+    if not len(turns):
         return []
+    rows, first = np.divmod(turns[::2], width + 1)
+    end = turns[1::2] - rows * (width + 1)
     joined = (rows[1:] == rows[:-1]) & (first[1:] - end[:-1] <= gap)
     opens = np.concatenate(([True], ~joined))
     closes = np.concatenate((~joined, [True]))

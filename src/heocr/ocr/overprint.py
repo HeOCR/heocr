@@ -51,11 +51,13 @@ def _levels(gray) -> tuple[float, float] | None:
 
 def _spread(image):
     import numpy as np
+    from PIL import ImageChops
 
     if image.mode in ("L", "1", "I", "I;16"):
         return None
-    rgb = np.asarray(image.convert("RGB")).astype(np.int16)
-    spread = rgb.max(axis=2) - rgb.min(axis=2)
+    red, green, blue = image.convert("RGB").split()
+    most, least = (chop(chop(red, green), blue) for chop in (ImageChops.lighter, ImageChops.darker))
+    spread = np.asarray(ImageChops.subtract(most, least)).astype(np.int16)
     return spread - int(np.percentile(spread[::5, ::5], 60))
 
 
@@ -119,11 +121,12 @@ def take_out(image, dpi: float, grey: bool = True) -> tuple[object, list[Patch]]
     share = (gray - dark) / max(1.0, paper - dark)
     spread = _spread(image)
     coloured = (spread > COLOUR) & (share < 0.9) if spread is not None else np.zeros(gray.shape, dtype=bool)
-    pale = (share >= PRINT) & (share <= PALE) & ~_grown(share < PRINT, max(1, round(dpi / 150)))  # a letter's rim is pale too
     if not grey and not coloured.any():
         return image, []
     if not grey or _unevenly_printed(share, dpi):
         pale = np.zeros(gray.shape, dtype=bool)
+    else:
+        pale = (share >= PRINT) & (share <= PALE) & ~_grown(share < PRINT, max(1, round(dpi / 150)))  # a letter's rim is pale too
     other = pale | coloured
     if not 0 < other.mean() <= MAX_SHARE:
         return image, []
