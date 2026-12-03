@@ -45,6 +45,8 @@ BESIDE_ROWS = 5  # rows a narrow column has at least, to be told from a table's 
 BESIDE_MATCH = 0.6  # of the shorter column's rows stand level with one of the other's, after the best shift: rows of a table
 BESIDE_WIDE = 7.0  # line heights: one of the two sides has lines about this long, at least; two narrow ones are a table's
 BESIDE_NEAR = 0.2  # line heights: rows this near are level
+CUT_SAME = 0.8  # of the narrower one's width: a column and the one below it lie under one another ...
+CUT_GAP = 1.5  # ... at most this many line heights apart: they are one column that was cut across
 COLUMN_CROSSED = 0.05  # of the pieces may cross the empty strip between two columns
 _MEAN, _STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 
@@ -492,7 +494,34 @@ def in_order(boxes, rtl: bool = True, lean: float = 0.0) -> list[list[list]]:
         leaning = _blocks([[b[0] + lean * (b[1] + b[3]) / 2, b[1], b[2] + lean * (b[1] + b[3]) / 2, b[3], b[4]] for b in boxes], height, 0)
         if _across(leaning) <= LEAN_ACROSS * across:
             blocks = leaning
-    return [[[b[4] for b in row] for row in block] for block in blocks]
+    return [[[b[4] for b in row] for row in block] for block in _one_under_another(blocks, height)]
+
+
+def _one_under_another(blocks, height):
+    """Columns that were cut across, put together again. On a folded or curled sheet the strip between two columns bends, so
+    that a line of one seems to cross it, and the page falls into pieces one below the other, each with the two columns. Where
+    nothing stands between two such pieces, the first column goes on in the lower one."""
+    def bounds(block):
+        boxes = [b for row in block for b in row]
+        return [f(b[i] for b in boxes) for i, f in enumerate((min, min, max, max))]
+
+    def column(block):
+        return len(block) >= COLUMN_ROWS and sum(len(row) == 1 for row in block) >= COLUMN_SINGLE * len(block)
+
+    def goes_on(upper, lower):
+        a, b = bounds(upper), bounds(lower)
+        return (min(a[2], b[2]) - max(a[0], b[0]) >= CUT_SAME * min(a[2] - a[0], b[2] - b[0])
+                and -height <= b[1] - a[3] <= CUT_GAP * height)
+
+    blocks, i = list(blocks), 0
+    while i + 3 < len(blocks):
+        right, left, right_below, left_below = blocks[i:i + 4]
+        if (all(map(column, blocks[i:i + 4])) and goes_on(right, right_below) and goes_on(left, left_below)
+                and not goes_on(right, left_below) and not goes_on(left, right_below)):
+            blocks[i:i + 4] = [right + right_below, left + left_below]
+        else:
+            i += 1
+    return blocks
 
 
 def _across(blocks) -> int:

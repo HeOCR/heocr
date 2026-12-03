@@ -118,7 +118,6 @@ class OrderTest(unittest.TestCase):
         pieces_ = [Piece(((b[0] + b[2]) / 2, (b[1] + b[3]) / 2), b[2] - b[0], 20, 0.0) for b in found]
         lean = pieces.Level(pieces_).lean
         self.assertAlmostEqual(lean, -0.12, delta=0.02)
-        self.assertNotEqual(" ".join(self.names(found)), want)
         self.assertEqual(" ".join(item for block in pieces.in_order(found, True, lean) for row in block for item in row), want)
 
     def test_a_wide_table_is_never_taken_for_columns(self):
@@ -140,6 +139,16 @@ class OrderTest(unittest.TestCase):
             moved = [[b[0], b[1] + shift * (b[4][0] == "w"), b[2], b[3] + shift * (b[4][0] == "w"), b[4]] for b in rows]
             self.assertIn(" ".join(f"s{k} w{k}" for k in range(9)) if not shift else "s0", " ".join(self.names(moved)))
             self.assertNotEqual(" ".join(self.names(moved)).split()[:3], ["s0", "s1", "s2"])
+
+    def test_columns_cut_across_by_a_fold_are_put_together(self):
+        # Two columns on a sheet with two folds: the strip between them moves sideways, so that no straight one is free.
+        found, want = self.columns(2, rows=24, gap=40)
+        bent = [[b[0] + 60 * (b[1] // 320 % 2), b[1], b[2] + 60 * (b[1] // 320 % 2), b[3], b[4]] for b in found]
+        self.assertEqual(" ".join(self.names(bent)), want)
+        # A heading between two parts of the page is a reason to read them one after the other.
+        parts = [[b[0], b[1] + 120 * (b[1] >= 320), b[2], b[3] + 120 * (b[1] >= 320), b[4]] for b in self.columns(2, rows=16)[0]]
+        read = " ".join(self.names(boxes((370, [(100, 760, "head")])) + parts)).split()
+        self.assertEqual(read, [*(f"a{k}" for k in range(8)), *(f"b{k}" for k in range(8)), "head", *(f"a{k}" for k in range(8, 16)), *(f"b{k}" for k in range(8, 16))])
 
     def test_a_column_with_many_short_lines_is_still_a_column(self):
         # A newsletter: headings, last lines and a short list take up half of the left column's rows.
