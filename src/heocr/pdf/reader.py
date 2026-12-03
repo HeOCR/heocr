@@ -25,6 +25,7 @@ from heocr.ocr import layout as ocr_layout
 from heocr.ocr import orientation
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
+from heocr.ocr.apart import columns_apart, rows_apart
 from heocr.ocr.leaders import drop_leaders
 from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the PDF route)
     INK_LEVEL,
@@ -2696,11 +2697,11 @@ def _misread_tables(unread) -> bool:
 
 def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                                    rendered, turn, first: tuple[int, int, int]) -> None:
-    """A page whose table cells the ordinary reading flags as misread is read piece by piece too, and that reading replaces
+    """A page whose table cells the ordinary reading flags as misread, or whose unruled table it read column by column, is read piece by piece too, and that reading replaces
     it unless the ordinary one has clearly more sure letters. A page that reads well is never touched."""
     first_block, first_unread, first_page = first
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc) or time_up(doc)
-            or not _misread_tables(doc.unread[first_unread:])):
+            or not (_misread_tables(doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:]))):
         return
     ordinary = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
     del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
@@ -2712,7 +2713,8 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
         if rendered[1] * 72 < RENDER_DPI:
             flags = flags + ["render_dpi_reduced"]
     sure, _ = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn)
-    if sure is not None and _sure_letters(doc.blocks[first_block:]) * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0]):
+    if (sure is not None and _sure_letters(doc.blocks[first_block:]) * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0])
+            and rows_apart(doc.blocks[first_block:]) <= rows_apart(ordinary[0])):
         doc.pages[-1].flags.append("ocr_pieces_for_misread_tables")
         return
     del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
