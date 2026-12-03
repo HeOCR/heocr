@@ -51,6 +51,24 @@ class OcrRowsTest(unittest.TestCase):
         table = table_rows(column_major(), SCALE, rtl=False)[0]
         self.assertEqual([" ".join(p.text for p in cell) for cell in table.rows[0]], list(reversed(ROWS[0])))
 
+    def test_a_list_of_charges_with_wide_spaces_between_its_rows(self) -> None:
+        """Labels on one side, amounts on the other: read as two columns, its rows two line heights apart."""
+        charges = [("חניה", "1,730"), ("ביקור", "65"), ("חלק חילוף", "240"), ("לתשלום", "₪ 2,035")]
+
+        def read(pitch, left):
+            return [line([(text, *x)], 300 + pitch * r, block) for block, x, column in (("1", (2000, 2180), 0), ("2", (900, 1040), 1))
+                    for r, text in enumerate(row[column] for row in left)]
+        (table,) = table_rows(read(120, charges), SCALE, rtl=True)
+        self.assertEqual([[" ".join(p.text for p in cell) for cell in row] for row in table.rows], [list(row) for row in charges])
+        self.assertEqual(table_rows(read(200, charges), SCALE, rtl=True), [])  # too far apart to be one list
+        # One more row that does not fit the columns must not cost the table its close rows.
+        close = read(80, charges)
+        odd = [line([("סך", 1950, 2180)], 620 + 60, "3"), line([("75", 1880, 1930)], 620 + 60, "4"), line([("9", 900, 940)], 620 + 60, "5")]
+        (table,) = table_rows(close + odd, SCALE, rtl=True)
+        self.assertEqual(len(table.rows), len(charges))
+        words = [("חניה", "בחצר"), ("ביקור", "בבוקר"), ("חלק", "חדש"), ("סוף", "היום")]
+        self.assertEqual(table_rows(read(120, words), SCALE, rtl=True), [])  # two columns of words
+
     def test_a_number_given_twice_is_dropped_once(self) -> None:
         # A number split over two blocks is read again whole, and both pieces then carry it and its box.
         lines = column_major()

@@ -14,7 +14,7 @@ rows:
   overlap is at least ``SAME_ROW`` of the smaller height.
 - **Runs.** At least ``MIN_ROWS`` consecutive rows, each with two pieces or more, each piece short
   (``MAX_CELL_WORDS`` words: prose in columns has longer lines), each row close to the one before
-  (``NEAR`` line heights).
+  (``NEAR`` line heights; ``NEAR_AMOUNTS`` where both rows are a label and its amounts).
 - **Read apart.** A run is a table only when Tesseract read it apart: at least ``SPLIT_ROWS`` of its rows
   are made of two Tesseract lines or more. A table Tesseract read row by row keeps its order.
 - **Columns.** The run's gutters, strips free of ink in every row, at least ``GUTTER_HEIGHTS`` line
@@ -47,7 +47,8 @@ MIN_ROWS = 3
 MAX_CELL_WORDS = 4
 TALL = 2.0  # line heights: a taller piece is no cell
 LONG_CELL_WORDS = 9  # with ``cell_lines``, one cell of a row of three or more can be a longer label
-NEAR = 1.5  # line heights between one row's bottom and the next row's top
+NEAR = 1.5  # line heights between one row's bottom and the next row's top ...
+NEAR_AMOUNTS = 3.5  # ... and between two rows of a label and its amounts, as a form's list of charges has them
 SAME_ROW = 0.5  # two pieces are one row when their vertical overlap is at least this share of the smaller
 # A gutter, free of ink in every row of the run, is at least this many line heights wide. It can be
 # narrower than a column gap: two date columns side by side are a line height apart, and Tesseract
@@ -396,6 +397,13 @@ def _sides(pieces: list[Piece], height: float, depth: int = 2) -> list[list[Piec
     return parts
 
 
+def _label_and_amounts(row: list[Piece], rtl: bool) -> bool:
+    """Whether a row is words where reading begins and nothing but amounts after them."""
+    ordered = sorted(row, key=lambda p: p.bbox[0], reverse=rtl)
+    return (len(ordered) >= 2 and any(ch.isalpha() for ch in ordered[0].text)
+            and all(_AMOUNT.fullmatch(piece.text.strip()) for piece in ordered[1:]))
+
+
 def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False) -> list[TableRows]:
     """Unruled tables in an OCR result whose ``scale`` is pixels per point. A line any of whose words
     falls in a table belongs to it whole: a table is returned only when every word of its lines is
@@ -424,13 +432,17 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
         rows = _rows([p for p in group if p.bbox[3] - p.bbox[1] <= TALL * height] if cell_lines else group)
         found_tables: list[TableRows] = []
         run: list[list[Piece]] = []
+        wide: list[int] = []  # where the run goes on over a space that only rows of amounts may have
 
         def close():
             if not cell_lines:
-                if len(run) >= MIN_ROWS:
-                    table = _table([[row] for row in run], GUTTER_HEIGHTS * height, rtl, layout)
-                    if table is not None:
-                        found_tables.append(table)
+                # When the whole run is no table, its parts between the wide spaces may be.
+                for ends in ([0, len(run)], [0, *wide, len(run)]):
+                    parts = [run[a:b] for a, b in zip(ends, ends[1:]) if b - a >= MIN_ROWS]
+                    made = [table for part in parts if (table := _table([[row] for row in part], GUTTER_HEIGHTS * height, rtl, layout)) is not None]
+                    if made:
+                        found_tables.extend(made)
+                        break
                 return
             core = [row for row in run if len(row) >= 2]
             if len(core) < MIN_ROWS:
@@ -454,7 +466,12 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
             over = sum(len(p.words) > MAX_CELL_WORDS for p in row)
             short = not over or cell_lines and over == 1 and len(row) >= 3 and all(len(p.words) <= LONG_CELL_WORDS for p in row)
             cellish = len(row) >= 2 and short
-            near = run and _top(row) - _bottom(run[-1]) <= NEAR * height
+            space = (_top(row) - _bottom(run[-1])) / height if run else 0.0
+            near = run and space <= NEAR
+            if cellish and run and not near and not cell_lines and space <= NEAR_AMOUNTS and _label_and_amounts(row, rtl) and _label_and_amounts(run[-1], rtl):
+                wide.append(len(run))
+                run.append(row)
+                continue
             if cellish and (not run or near):
                 run.append(row)
                 continue
@@ -462,7 +479,7 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
                 run.append(row)  # perhaps the next line of a cell: ``_logical`` decides
                 continue
             close()
-            run = [row] if cellish else []
+            run, wide = [row] if cellish else [], []
         close()
         return found_tables
 
