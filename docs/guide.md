@@ -834,7 +834,12 @@ model's own input shape (the optional metadata `heocr.crnn.height` must agree wi
 proportionally to H pixels high, with width rounded up to a multiple of four and capped at
 2,048. Input pixels use `1 - pixel/255`. Set ONNX metadata `heocr.crnn.schema=heocr.crnn.line.v1`
 and `heocr.crnn.alphabet` to a JSON array of unique single-character strings in visual-order
-CTC class order after the blank class at index zero. HeOCR decodes to a logical Hebrew line.
+CTC class order after the blank class at index zero. Use code-point visual order
+for the training labels, as produced by the Python backend of python-bidi with
+`base_dir="R"`. In an RTL run it places a Hebrew mark before its base in the
+target. HeOCR reverses that convention when it decodes the line. Train on labels
+that recover their original order after the round trip, since visual order can
+lose distinctions between different logical strings.
 
 A model may declare a dynamic batch axis (`[batch, 1, H, width]` in, `[batch, width/4, classes]` out) instead of a fixed
 batch of 1. heocr then reads the lines of a page together: sorted by width, at most 16 per run, the widest at most 1.15

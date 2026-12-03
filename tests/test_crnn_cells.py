@@ -70,15 +70,29 @@ def reader_with(session, directory):
         return crnn.CrnnReader(model, digest)
 
 
-RUNTIME = all(importlib.util.find_spec(name) for name in ("numpy", "onnxruntime", "bidi"))
+RUNTIME = all(importlib.util.find_spec(name) for name in ("numpy", "onnxruntime"))
 
 
-@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime, python-bidi)")
+@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime)")
 class BatchTest(unittest.TestCase):
     """A model with a dynamic batch axis reads lines of nearly the same width in one run; any other model reads one line per run."""
 
     def crops(self, widths):
         return [Image.new("L", (width, 40), 255) for width in widths]
+
+    def test_crnn_orders_visual_text_without_python_bidi(self) -> None:
+        import numpy as np
+
+        visual = "אב pH (19) גד"
+        with tempfile.TemporaryDirectory() as directory:
+            session = FakeSession(32, metadata={"heocr.crnn.alphabet": json.dumps(list(dict.fromkeys(visual)))})
+            session.get_outputs = lambda: [SimpleNamespace(name="logits", type="tensor(float)",
+                                                            shape=[1, "frames", len(set(visual)) + 1])]
+            reader = reader_with(session, directory)
+            frames = np.zeros((len(visual), len(reader.alphabet) + 1))
+            for i, char in enumerate(visual):
+                frames[i, reader.alphabet.index(char) + 1] = 1
+            self.assertEqual(reader._text(frames), "דג pH (19) בא")
 
     def test_a_fixed_batch_model_reads_one_line_per_run(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -108,7 +122,7 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(readings, [""] * (crnn.BATCH_LINES + 1))   # no frame emits a character: empty, not doubtful
 
 
-@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime, python-bidi)")
+@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime)")
 class HeightTest(unittest.TestCase):
     def test_the_models_input_shape_sets_the_height(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -139,7 +153,7 @@ class HeightTest(unittest.TestCase):
         self.assertEqual(crnn.input_width(5000, 10, 48), 2048)
 
 
-@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime, python-bidi)")
+@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime)")
 class ConfidenceGateTest(unittest.TestCase):
     """A model may declare ``heocr.crnn.min_confidence``; a line below it is not read (None)."""
 
