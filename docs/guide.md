@@ -985,6 +985,16 @@ OCR has no sign for a tick box, so a scanned form does not say which option was 
 
 The thresholds are provisional, and not measured on a held-out set yet.
 
+### Numbers written one digit to a box (experimental)
+
+An ID number, a date or an account number on a form often has a box for each digit, and the lines between them keep OCR from reading it. `--ocr-digit-boxes` (`ocr_digit_boxes=True`), off by default, finds a single row of five or more equal boxes, joined, apart or open at the top. It sets the digits side by side without the lines, and reads them three times.
+
+- The number is written only when there is a digit for every filled box and all three readings agree. Two are enough for nine digits that pass the check digit of an Israeli ID or company number. Nine digits that do not pass it are written too, and their block has the flag `digit_boxes_check_digit`.
+- Otherwise nothing is guessed: `unread` has a `digit_boxes_unsure` entry with the place.
+- Only digits are read, not letters in boxes. Rows that are part of a larger table are read as a table.
+
+The thresholds are provisional, and not measured on a held-out set yet.
+
 ### Photographed pages
 
 The photo reader needs no download: its text detector is in the release wheel.
