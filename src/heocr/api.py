@@ -223,6 +223,8 @@ def extract(
     ``ocr_drop_leaders=True`` (experimental, off by default) paints over long rows of evenly spaced dots (the
     leaders of fill-in forms) in the image Tesseract reads on OCR pages.
     Missed-line recovery runs on standalone OCR images of any format by default.
+    Short pieces of text that the page layout left out of a scan, such as a figure alone in its column, are read by
+    themselves (``heocr.pdf.ocrspots``).
     ``ocr_recover_lines=False`` restores the earlier PDF and JPEG coverage.
     An OCR page that does not read well as it stands is also read at its three other quarter turns, and one is taken
     only when it reads far better. ``ocr_try_turns=False`` leaves every page as it stands; ``True`` tries the turns with
