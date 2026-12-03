@@ -92,6 +92,13 @@ class BesideTest(unittest.TestCase):
         heads, body = regulation([("הערה",), ("הערה אחרת",), None, ("הערה שלישית",)], shift=26)
         self.assertIsNone(beside.in_items([*heads, *body]))
 
+    def test_the_numbers_of_sections_stay_with_their_text(self):
+        for numbers in (("4.1",), ("4.2",), ("4.3",), ("4.4",)), (("א.",), ("ב.",), ("ג.",), ("ד.",)):
+            heads, body = regulation(numbers)
+            self.assertIsNone(beside.in_items([*heads, *body]))
+        heads, body = regulation([("הגדרות",), ("תחולה",), ("4.3",), ("ביטול",)])  # one number among headings changes nothing
+        self.assertIsNotNone(beside.in_items([*heads, *body]))
+
     def test_a_page_number_is_no_entry(self):
         heads, body = regulation([("הגדרות",), None, None, None])
         foot = [line("עמוד מתוך קובץ של תקנות", 800, 460, "f"), line("248", 1000, 460, "n")]

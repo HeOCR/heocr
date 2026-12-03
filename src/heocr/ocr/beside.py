@@ -19,6 +19,7 @@ NEXT_ITEM = 1.15  # of the distance between two lines of one item: a larger one 
 ENTRIES = 3  # at least this many entries ...
 ON_ITEMS = 0.8  # ... and this share of them are level with the first line of an item
 WRAPPED = 2  # items of two lines or more with an entry beside them: else it is a table of plain rows, or a form
+WORDED = 0.5  # on the side where reading begins, more than this share of the entries have a word: numbers there belong to the line beside them
 NARROW = 0.6  # of the wide column's line width
 LIGHT = 0.5  # of the wide column's letters
 SPARSE = 0.6  # of the wide column's rows: more, and it is a second column of text
@@ -98,6 +99,11 @@ def _page_number(rows: list[_Row], at: int, main: list[_Row]) -> bool:
     return at in (0, len(main) - 1) and not any(ch.isalpha() for row in rows for _, words in row.parts for w in words for ch in w.text)
 
 
+def _has_word(rows: list[_Row]) -> bool:
+    """Whether an entry has a word of three letters or more: "4.1" and "ב." are the numbers of sections."""
+    return any(sum(ch.isalpha() for ch in w.text) >= 3 for row in rows for _, words in row.parts for w in words)
+
+
 def _entries(side: list[_Row], main: list[_Row], starts: list[bool], height: float) -> list[tuple[list[_Row], int, bool]]:
     """The narrow column as entries: their rows, the row of the wide column they belong to, and whether an item begins there, level
     with them."""
@@ -135,6 +141,8 @@ def _column(lines, x: float, low: float, high: float, height: float, rtl: bool):
         return None
     entries = _entries(side, main, starts, height)
     counted = [entry for entry in entries if not _page_number(entry[0], entry[1], main)]
+    if on_right == rtl and sum(_has_word(rows) for rows, _, _ in counted) <= WORDED * len(counted):
+        return None
     good = [at for _, at, on_item in counted if on_item]
     headings = not any(ch.isdigit() for rows, _, _ in counted for row in rows for _, words in row.parts for w in words for ch in w.text)
     if len(good) < (HEADINGS if headings and len(main) >= HEADING_ROWS else ENTRIES) or len(good) < ON_ITEMS * len(counted):
