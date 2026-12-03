@@ -122,6 +122,18 @@ class EnglishLinesTest(unittest.TestCase):
     def test_a_bracket_inside_a_hebrew_phrase(self) -> None:
         self.same(("ltr", ENGLISH), ("ltr", ["The sign says גן הפרחים (הישן) in large letters, and it is green."]))
 
+    def test_a_bracket_before_a_closing_quote(self) -> None:
+        from heocr.pdf.lines import logical_text
+        from tests.test_pdf_lines import HUG, WORD_SPACE, visual
+
+        # The library gives the mirrored "(" for the closing bracket.
+        for closing, stored in (("”", "("), ('"', "("), ("“", ")")):
+            with self.subTest(closing=closing, stored=stored):
+                atoms = visual("She", WORD_SPACE, "said", WORD_SPACE, "“small", WORD_SPACE, "(", HUG, "ןטק", HUG, stored, HUG, closing, HUG, ";", WORD_SPACE, "then", WORD_SPACE, "left.")
+                self.assertEqual(logical_text(atoms, ltr=True)[0], f"She said “small (קטן){closing}; then left.")
+        opening = visual("See", WORD_SPACE, "(", HUG, '"', HUG, "ןטק", HUG, '"', HUG, ")", WORD_SPACE, "here")
+        self.assertEqual(logical_text(opening, ltr=True)[0], 'See ("קטן") here')
+
     def test_a_bracket_after_a_full_stop(self) -> None:
         self.same(("ltr", ENGLISH), ("ltr", ["Alon, T. (n.d.). שבילי הגן. Read on 8 March 2027, from the library in town."]))
 

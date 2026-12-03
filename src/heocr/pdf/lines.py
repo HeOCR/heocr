@@ -131,6 +131,10 @@ def _unit_type(text: str) -> str:
     return "N"
 
 
+def has_hebrew(atoms: list[Atom]) -> bool:
+    return any(_bidi_type(ch) == "R" for atom in atoms for ch in atom.text)
+
+
 def is_rtl(text: str) -> bool:
     """RTL when some token has RTL script and RTL tokens are not outnumbered by Latin ones."""
     tokens = text.split()
@@ -543,6 +547,9 @@ def _is_mark(text: str) -> bool:
     return text in (".", ",", ";", ":", "!", "?")
 
 
+_QUOTES = frozenset("\"'“”‘’«»‹›")
+
+
 def _hebrew_in_ltr(texts: list[str], types: list[str], resolved: list[str]) -> None:
     """Numbers and brackets beside the Hebrew of a left-to-right line.
 
@@ -580,7 +587,10 @@ def _hebrew_in_ltr(texts: list[str], types: list[str], resolved: list[str]) -> N
     for k in range(n):
         if texts[k] not in "()[]{}":
             continue
-        right_ink = k + 1 < n and texts[k + 1] != " " and not _is_mark(texts[k + 1])
+        after = k + 1
+        while after < n and texts[after] in _QUOTES:
+            after += 1  # a quote that closes after the bracket is no text for it to open
+        right_ink = after < n and texts[after] != " " and not _is_mark(texts[after])
         left_ink = k > 0 and texts[k - 1] != " " and not (right_ink and _is_mark(texts[k - 1]))
         if left_ink == right_ink:
             continue
@@ -722,15 +732,18 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
         k = m
     joined = "".join(texts[x] for x in out).replace("\t", " ")
     text = joined.strip()
-    if punctuation is not None and (rtl or "R" not in types):
+    if punctuation is not None:
         position = len(joined.lstrip()) - len(joined)
         pure_rtl = rtl and not latin_lead and not set(types) & {"L", "EN", "S"}
         for x in out:
             atom = units[x][1]
             if atom is not None and atom.pdf_punctuation is not None and len(texts[x]) == 1 and 0 <= position < len(text):
                 # The witness is the mark of a right-to-left run; in a left-to-right one it is as shown.
-                mark = atom.pdf_punctuation if rtl and resolved[x] != "L" else other_of_pair(atom.pdf_punctuation)
-                if rtl and (atom.text in PDF_SIGN_PAIRS or pure_rtl or atom.text in "“”"):
+                mark = atom.pdf_punctuation if resolved[x] != "L" and (rtl or "R" in types) else other_of_pair(atom.pdf_punctuation)
+                if not rtl and "R" in types:
+                    if atom.text in PDF_SIGN_PAIRS:  # its brackets are settled in _hebrew_in_ltr
+                        punctuation[position] = mark
+                elif rtl and (atom.text in PDF_SIGN_PAIRS or pure_rtl or atom.text in "“”"):
                     punctuation[position] = atom.pdf_punctuation if atom.text in "“”" else mark
                 elif brackets is not None and atom.text in "()[]":
                     # Its run's direction is less sure beside numbers and Latin letters: for the line as a whole to confirm.

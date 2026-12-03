@@ -54,7 +54,7 @@ from heocr.pdf import numberflags
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
-from heocr.pdf.lines import Atom, PageLines, build_lines, line_is_rtl, logical_text, paragraphs
+from heocr.pdf.lines import Atom, PageLines, build_lines, has_hebrew, line_is_rtl, logical_text, paragraphs
 from heocr.pdf.columns import UNRESOLVED, Segment, arrange, compact_table_hint
 from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
@@ -760,7 +760,7 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
             if text == line.text and any(a.pdf_punctuation for a in line.atoms):
                 rtl = line.direction == "rtl"
                 lead = rtl and bool(lines) and repairs.continues_latin(lines[-1].text)
-                rebuilt, _, _ = logical_text(line.atoms, rtl, lead, punctuation=punctuation, brackets=brackets)
+                rebuilt, _, _ = logical_text(line.atoms, rtl, lead, punctuation=punctuation, brackets=brackets, ltr=not rtl)
                 if rebuilt != text:
                     punctuation.clear()
                     brackets.clear()
@@ -1355,7 +1355,8 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     if repairs_on and text.invisible == 0:
         # A comparison sign may stand in a right-to-left cell of a row that reads left to right as a whole.
         candidates = [atom for line in built.lines for atom in line.atoms if atom.text in repairs.PDF_PUNCTUATION_PAIRS
-                      and (line.direction == "rtl" or (doc._rtl and atom.text not in "“”"))]
+                      and (line.direction == "rtl" or (doc._rtl and atom.text not in "“”")
+                           or (atom.text in repairs.PDF_SIGN_PAIRS and has_hebrew(line.atoms)))]
         if candidates and not time_up(doc):
             from heocr.pdf.punctuation import observe
 

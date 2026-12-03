@@ -86,10 +86,11 @@ class CellRepairs:
         carry_latin_context(built)  # a cell is one paragraph: a reference may wrap in a narrow column
         for n, line in enumerate(built):
             text = line.text
-            if self.on and line.direction == "rtl" and any(a.pdf_punctuation and a.text in repairs.PDF_SIGN_PAIRS for a in line.atoms):
+            if self.on and any(a.pdf_punctuation and a.text in repairs.PDF_SIGN_PAIRS for a in line.atoms):
                 seen: dict[int, str] = {}
-                lead = n > 0 and repairs.continues_latin(built[n - 1].text)
-                if logical_text(line.atoms, True, lead, punctuation=seen)[0] == text:
+                ltr = line.direction == "ltr"
+                lead = not ltr and n > 0 and repairs.continues_latin(built[n - 1].text)
+                if logical_text(line.atoms, True, lead, punctuation=seen, ltr=ltr)[0] == text:
                     text, changes = repairs.pdf_bidi_punctuation(text, {i: ch for i, ch in seen.items() if ch in repairs.PDF_SIGN_PAIRS})
                     self.signs.update(changes)
             if self.on:

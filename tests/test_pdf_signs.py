@@ -91,6 +91,42 @@ class SignsOnAPageTest(unittest.TestCase):
                 doc = self.read(lines, stored)
                 self.assertEqual([t for t in doc.text.split("\n") if t], self.TEXTS)
 
+    def test_an_english_line_with_hebrew_says_what_the_page_shows(self):
+        # The page shows "50 > לקשמ" for "משקל < 50" inside an English line.
+        english = "The garden is open all day, and the keeper walks home in the evening."
+        for hebrew in (0, 4):  # an English document, a Hebrew one
+            for stored in "<>":
+                with self.subTest(hebrew=hebrew, stored=stored):
+                    def witness(page, atoms):
+                        for atom in atoms:
+                            if atom.text in "<>":
+                                atom.pdf_punctuation = "<"  # shown as ">"
+
+                    lines = [TextLine(english, 50, 780, rtl=False), TextLine(f"The rule is 50 {stored} משקל at the gate, and סלסלה {stored} שקית on the old sign.", 50, 740, rtl=False)]
+                    lines += [TextLine("הגן פתוח בכל יום, והשומר הולך הביתה בערב לאורך הנחל.", 545, 700 - 24 * n) for n in range(hebrew)]
+                    with patch("heocr.pdf.punctuation.observe", side_effect=witness):
+                        doc = heocr.extract(make_pdf([PdfPage(lines=lines)]), ocr=False)
+                    # Between two Hebrew words the sign is in their right-to-left run.
+                    self.assertIn("The rule is 50 > משקל at the gate, and סלסלה < שקית on the old sign.", doc.text)
+
+    def test_an_english_cell_with_hebrew_in_a_hebrew_table(self):
+        xs, ys = (50, 320, 545), (780, 740, 700)
+        rules = [(xs[0], y, xs[-1], y) for y in ys] + [(x, ys[-1], x, ys[0]) for x in xs]
+
+        def witness(page, atoms):
+            for atom in atoms:
+                if atom.text in "<>":
+                    atom.pdf_punctuation = "<"  # shown as ">"
+
+        for stored in "<>":
+            with self.subTest(stored=stored):
+                lines = [TextLine(f"Here 50 {stored} משקל, says Dana.", 60, 755, rtl=False), TextLine("הכלל הישן של הגן", 535, 755),
+                         TextLine("Nobody may pass.", 60, 715, rtl=False), TextLine("איש לא יעבור ליד השער", 535, 715)]
+                with patch("heocr.pdf.punctuation.observe", side_effect=witness):
+                    doc = heocr.extract(make_pdf([PdfPage(lines=lines, rules=rules)]), ocr=False)
+                (table,) = [b for b in doc.blocks if b.kind == "table"]
+                self.assertIn("Here 50 > משקל, says Dana.", [c.text for row in table.cells for c in row])
+
     def test_table_cells(self):
         xs, ys = (250, 400, 545), (780, 750, 720)
         rules = [(xs[0], y, xs[-1], y) for y in ys] + [(x, ys[-1], x, ys[0]) for x in xs]
