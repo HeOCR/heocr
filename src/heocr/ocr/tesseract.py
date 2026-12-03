@@ -368,7 +368,7 @@ class Tesseract:
         if symbols:
             signs.restore(image, result.lines, symbols, hebrew)
         if image is not None and hebrew and self.read_marks:
-            bullets.restore(image, result.lines)
+            bullets.restore(image, result.lines, original_page=psm == DEFAULT_PSM)
         return result
 
     def _tsv_config_cause(self) -> str:

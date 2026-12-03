@@ -48,3 +48,14 @@ class OcrBulletTest(unittest.TestCase):
         self.assertEqual(line.text, "&@ רשימה")
         bullets.restore(gray, [line], original_page=True)
         self.assertEqual(line.text, "• רשימה")
+
+    def test_marker_read_alone_uses_adjacent_text_as_evidence(self):
+        gray = Image.new("L", (240, 40), 255)
+        ImageDraw.Draw(gray).rectangle((131, 9, 150, 28), fill=0)
+        marker = OcrLine("₪", [132, 9, 147, 29], [78], words=[OcrWord("₪", [132, 9, 147, 29], 78)])
+        body = OcrLine("רשימה", [18, 8, 121, 31], [96], words=[OcrWord("רשימה", [18, 8, 121, 31], 96)])
+        amount = OcrLine("100", [158, 8, 190, 31], [96], words=[OcrWord("100", [158, 8, 190, 31], 96)])
+        bullets.restore(gray, [marker, body, amount], original_page=True)
+        self.assertEqual(marker.text, "₪")
+        bullets.restore(gray, [marker, body], original_page=True)
+        self.assertEqual(marker.text, "•")
