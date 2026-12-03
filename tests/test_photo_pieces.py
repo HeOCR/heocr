@@ -172,6 +172,19 @@ class OrderTest(unittest.TestCase):
         heights = [(box[1] + box[3]) / 2 for box in pieces.Level(long + row).boxes[len(long):]]
         self.assertLess(max(heights) - min(heights), 30)
 
+    def test_a_tables_rows_stand_level_by_themselves(self):
+        # Short cells drawn without an angle of their own, on a sheet whose rows rise to the middle and fall again.
+        def bent(x):
+            return 60 * ((x - 1000) / 1000) ** 2
+        cells = [Piece((x, 300 + 90 * row - bent(x)), 90, 50, 0.0) for row in range(8) for x in (200, 650, 1100, 1550, 1900)]
+        title = [Piece((1000, 100), 700, 50, 0.0)]
+        boxes = pieces.Level(cells + title).rows()
+        spread = [max(b[1] for b in boxes[5 * r:5 * r + 5]) - min(b[1] for b in boxes[5 * r:5 * r + 5]) for r in range(8)]
+        self.assertLess(max(spread), 25)
+        text = [Piece((x, 300 + 60 * row + shift), 800, 40, 0.0) for row in range(10) for x, shift in ((1500, 0), (500, 25))]
+        level = pieces.Level(text)
+        self.assertEqual([round(b[1]) for b in level.boxes], [280 + 60 * row + shift for row in range(10) for shift in (0, 25)])
+
     def test_rows_are_found_on_a_page_seen_from_the_side(self):
         # The rows' tilt grows down the page, by more than a row's height from side to side.
         tilted = [Piece((x, y + (0.03 + 0.0001 * y) * x), 180, 20, math.atan(0.03 + 0.0001 * y)) for y in range(0, 600, 40) for x in (100, 500, 900)]

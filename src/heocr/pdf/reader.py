@@ -2921,15 +2921,20 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     from heocr.ocr import pieces as found
 
     level = found.Level(pieces)
-    on_page = {}
-    for line, i in read:  # rows are found where the page's rows are level; the record keeps boxes on the page
-        x0, y0, x1, y1 = level.boxes[i]
-        for item in (line, *line.words):
-            on_page[id(item)] = item.bbox
-            item.bbox = [item.bbox[0], y0, item.bbox[2], y1]
-        line.bbox = [x0, y0, x1, y1]
+    on_page = {id(item): item.bbox for line, _ in read for item in (line, *line.words)}
+
+    def place(boxes):  # rows are found where the page's rows are level; the record keeps boxes on the page
+        for line, i in read:
+            x0, y0, x1, y1 = boxes[i]
+            for word in line.words:
+                word.bbox = [on_page[id(word)][0], y0, on_page[id(word)][2], y1]
+            line.bbox = [x0, y0, x1, y1]
+
     lines = [line for line, _ in read]
-    tables = sorted(table_rows(lines, scale, doc._rtl, cell_lines=True), key=lambda t: t.bbox[1]) if OCR_TABLE_ROWS else []
+    place(level.rows())
+    tables = table_rows(lines, scale, doc._rtl, cell_lines=True) if OCR_TABLE_ROWS else []
+    place(level.boxes)
+    tables.sort(key=lambda t: t.bbox[1])
     held = {id(line) for table in tables for line in table.lines}
     rest = [[*line.bbox, line] for line in lines if id(line) not in held]
     parts = []  # a table splits the page: what is above it, the table, what is below

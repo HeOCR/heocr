@@ -361,7 +361,8 @@ def stand(engine, image, pieces, find, vote=None):
     return degrees, image, pieces
 
 
-LEVEL_EVEN = 0.3  # long lines that say the tilt is the same all over the page: three of them are no proof that it changes
+LEVEL_EVEN = (0.3, 0.0, 3.0)  # how many long lines' weight says that the tilt is the same all over the page: tried in turn ...
+LEVEL_BETTER = 1.05  # ... and one is taken when it stacks the pieces in rows this many times as well as the first
 
 
 class Level:
@@ -369,37 +370,102 @@ class Level:
     ``boxes`` are the pieces' boxes there, and ``lean`` is how far the columns lean (``_lean``)."""
 
     def __init__(self, pieces):
-        import numpy as np
-
-        slope = np.tan([p.angle for p in pieces])
-        centres = np.array([p.centre for p in pieces], float)
-        long = np.array([p.width > 3 * p.height and abs(math.tan(p.angle)) < 0.6 for p in pieces])
-        if long.sum() < 6:
-            a, b, c = (float(np.median(slope[long])) if long.any() else 0.0), 0.0, 0.0
-        else:
-            origin, spread = centres.mean(0), max(1.0, np.abs(centres - centres.mean(0)).max())
-            design = np.c_[np.ones(len(pieces)), (centres - origin) / spread]
-            length = np.array([p.width for p in pieces]) * long
-            weight = length
-            for _ in range(8):  # the middle plane, not the mean: a title set at a slant does not tilt the page
-                root = np.sqrt(weight)
-                even = math.sqrt(LEVEL_EVEN * float(np.median(length[long])) / 0.01) * np.eye(3)[1:]
-                plane = np.linalg.lstsq(np.r_[design * root[:, None], even], np.r_[slope * root, 0, 0], rcond=None)[0]
-                weight = length / np.maximum(np.abs(design @ plane - slope), 0.003)
-            b, c = (plane[1:] / spread).tolist()
-            a = float(plane[0]) - b * origin[0] - c * origin[1]
-        self._plane = a, b, c
         self.lean = _lean(pieces)
-        self.boxes = []
-        for piece in pieces:
-            xs = [x for x, _ in piece.corners()]
-            bend = [piece.offset(place * piece.width / 2) for place in (-0.8, -0.4, 0.0, 0.4, 0.8)]
-            y = self._to(piece.centre[0], piece.centre[1] + sum(bend) / len(bend))
-            self.boxes.append([min(xs), y - piece.height / 2, max(xs), y + piece.height / 2])
+        tilts = _tilts(pieces)
+        ways = [[self._box(piece, tilt) for piece in pieces] for tilt in tilts]
+        # A few long lines set at a hair must not bend a flat table; a curled sheet is bent. The rows tell.
+        best = max(range(len(ways)), key=lambda k: _in_rows(ways[k]) * (1 if k else LEVEL_BETTER)) if len(ways) > 1 else 0
+        self.boxes = ways[best]
+        self._pieces, self._tilt = pieces, tilts[best]
 
-    def _to(self, x, y):
-        a, b, c = self._plane
-        return y - (a * x + b * x * x / 2 + c * x * y)
+    def rows(self) -> list[list[float]]:
+        """The pieces' boxes with the tilt moved until they stand in rows best: for tables, whose short cells say little about the
+        slope by themselves. Running text has no rows across its columns, and keeps ``boxes``."""
+        tilt = _by_rows(self._pieces, self.boxes, self._tilt)
+        return self.boxes if tilt == self._tilt else [self._box(piece, tilt) for piece in self._pieces]
+
+    @staticmethod
+    def _box(piece, plane):
+        a, b, c = plane
+        xs = [x for x, _ in piece.corners()]
+        bend = [piece.offset(place * piece.width / 2) for place in (-0.8, -0.4, 0.0, 0.4, 0.8)]
+        x, y = piece.centre[0], piece.centre[1] + sum(bend) / len(bend)
+        y -= a * x + b * x * x / 2 + c * x * y
+        return [min(xs), y - piece.height / 2, max(xs), y + piece.height / 2]
+
+
+def _tilts(pieces):
+    """What the long pieces say about the slope of the rows, as ``a + b * x + c * y``: one answer, or one for each ``LEVEL_EVEN``."""
+    import numpy as np
+
+    slope = np.tan([p.angle for p in pieces])
+    centres = np.array([p.centre for p in pieces], float)
+    long = np.array([p.width > 3 * p.height and abs(math.tan(p.angle)) < 0.6 for p in pieces])
+    if long.sum() < 6:
+        return [(float(np.median(slope[long])) if long.any() else 0.0, 0.0, 0.0)]
+    origin, spread = centres.mean(0), max(1.0, np.abs(centres - centres.mean(0)).max())
+    design = np.c_[np.ones(len(pieces)), (centres - origin) / spread]
+    length = np.array([p.width for p in pieces]) * long
+    planes = []
+    for lines in LEVEL_EVEN:
+        even = math.sqrt(lines * float(np.median(length[long])) / 0.01) * np.eye(3)[1:]
+        weight = length
+        for _ in range(8):  # the middle plane, not the mean: a title set at a slant does not tilt the page
+            root = np.sqrt(weight)
+            plane = np.linalg.lstsq(np.r_[design * root[:, None], even], np.r_[slope * root, 0, 0], rcond=None)[0]
+            weight = length / np.maximum(np.abs(design @ plane - slope), 0.003)
+        b, c = (plane[1:] / spread).tolist()
+        planes.append((float(plane[0]) - b * origin[0] - c * origin[1], b, c))
+    return planes
+
+
+def _in_rows(boxes) -> float:
+    """How well boxes stand in rows: the pairs of them at one height, counted in strips half a line high at two offsets."""
+    import numpy as np
+
+    height = median(box[3] - box[1] for box in boxes)
+    place = np.array([(box[1] + box[3]) / 2 for box in boxes]) / (0.5 * height)
+    return float(sum(int((np.unique(np.floor(place + start), return_counts=True)[1] ** 2).sum()) for start in (0.0, 0.5)))
+
+
+ROWS_PIECES = 12  # fewer pieces say nothing about rows
+ROWS_BETTER = 1.1  # times as well in rows as before, or the tilt is left
+ROWS_ROUNDS = 4  # of moving it: in steps of half a line across the page, halved when none helps
+
+
+def _by_rows(pieces, boxes, tilt):
+    import numpy as np
+
+    if len(pieces) < ROWS_PIECES:
+        return tilt
+    height = median(p.height for p in pieces)
+    a, b, c = tilt
+    x = np.array([p.centre[0] for p in pieces], float)
+    levelled = np.array([(box[1] + box[3]) / 2 for box in boxes])
+    y = np.array([p.centre[1] for p in pieces], float)
+    wide, tall = max(1.0, float(np.ptp(x))), max(1.0, float(np.ptp(y)))
+
+    def rows(moved):
+        place = (levelled - (moved[0] * x + moved[1] * x * x / 2 + moved[2] * x * y)) / (0.5 * height)
+        return sum(int((np.unique(np.floor(place + start), return_counts=True)[1] ** 2).sum()) for start in (0.0, 0.25, 0.5, 0.75))
+
+    moved = np.zeros(3)
+    first = best = rows(moved)
+    step = np.array([0.5 * height / wide, 2 * height / wide ** 2, 0.5 * height / (wide * tall)])
+    middle = (0.0, float(x.mean()), float(y.mean()))  # a change of slope across or down the page turns about its middle
+    for _ in range(ROWS_ROUNDS):
+        before = best
+        for k in range(3):
+            for way in (1, -1):
+                tried = moved.copy()
+                tried[k] += way * step[k]
+                tried[0] -= way * step[k] * middle[k]
+                score = rows(tried)
+                if score > 1.01 * best:
+                    moved, best = tried, score
+        if best == before:
+            step = step / 2
+    return tuple((np.array([a, b, c]) + moved).tolist()) if best > ROWS_BETTER * first else tilt
 
 
 LEANS = 25  # sideways moves tried, per pixel down the page ...
