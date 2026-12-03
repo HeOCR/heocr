@@ -14,7 +14,7 @@ from heocr.ocr.orientation import page_stands
 from heocr.ocr.pieces import Piece
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, samekh_in_words, unwritable
+from heocr.ocr.crnn import CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, samekh_in_words, settle_look_alikes, unwritable
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -40,6 +40,13 @@ class CrnnTest(unittest.TestCase):
         self.assertTrue(unwritable("שָׁלוֹם", alphabet))
         self.assertTrue(unwritable("café", alphabet))
         self.assertFalse(unwritable("שלוֹם 12\u200f \u200e3 © ■", alphabet))  # a speck, controls and marks are no reason
+
+    def test_look_alikes_are_settled_by_tesseract(self):
+        self.assertEqual(settle_look_alikes("פריטים ltem-o1 לפי 2oo9/125/EC", "פריטים Item-01 לפי 2009/125/EC"), "פריטים Item-01 לפי 2009/125/EC")
+        self.assertEqual(settle_look_alikes("m.bar3l www.ofek.co.il", "m.bar31 www.ofek.c0.il"), "m.bar3l www.ofek.co.il")
+        self.assertEqual(settle_look_alikes("O2 ל-5O", "O2 ל-50"), "O2 ל-50")
+        self.assertEqual(settle_look_alikes("local l5", "Local 15"), "local l5")
+        self.assertEqual(ordered_as(LineReading("ltem-o1 פריט", (), "פריט ltem-o1"), "פריט Item-01").text, "פריט Item-01")
 
     def test_a_lost_comparison_sign(self):
         self.assertTrue(comparison_lost("with T<49.1 in both", "with T449.1 in both"))

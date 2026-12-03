@@ -50,12 +50,35 @@ _CONTROLS = "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 NUMBER_FLAG = "number_readers_differ"
 WIDE_GAP = 4 / 3  # line heights from one character to the next: two fields stand there, with a space between them
 _COMPARISON = re.compile(r"[<>≤≥]\s*[-−+]?[.\d]|\d%?\s*[<>≤≥]")
+_LOOK_ALIKE = str.maketrans({"I": "1", "l": "1", "|": "1", "O": "0", "o": "0"})
+_LATIN_WORD = re.compile(r"[0-9A-Za-z][0-9A-Za-z.,:/\-]*")
 NIQQUD_LINE = 3  # marks in Tesseract's line: fewer are specks, and the line counts as printed without niqqud
 
 
 def samekh_in_words(text: str) -> str:
     """A zero between two Hebrew letters is a samekh: no Hebrew word holds one, and in small print the two look alike."""
     return _ZERO_IN_WORD.sub("ס", text)
+
+
+def settle_look_alikes(text: str, first: str) -> str:
+    """The model's line with "0" for its "o" and "I" for its "l" where ``first``, Tesseract's line, has the same word but for such
+    look-alikes. In fonts such as Alef the model read "Item-01" as "ltem-o1", and "2009" as "2oo9". Nothing else is taken over:
+    in other pairs the model is as often right."""
+    known = {}
+    for word in _LATIN_WORD.findall(first):
+        known.setdefault(word.translate(_LOOK_ALIKE), word)
+
+    def settle(match):
+        word = match.group()
+        other = known.get(word.translate(_LOOK_ALIKE))
+        if other is None or other == word:
+            return word
+        number = {i for part in re.finditer(r"[0-9oO]+", word) if not re.search("[A-Za-z]", word[:part.start()][-1:] + word[part.end():][:1])
+                  for i in range(part.start(), part.end())}  # parts of digits and o alone: not "co" in an address
+        return "".join("0" if i in number and a in "oO" and b == "0" else "I" if a == "l" and b == "I" and word[i + 1:i + 2].islower() else a
+                       for i, (a, b) in enumerate(zip(word, other)))
+
+    return _LATIN_WORD.sub(settle, text)
 
 
 def unwritable(text: str, alphabet) -> bool:
@@ -89,8 +112,12 @@ class LineReading(NamedTuple):
 
 
 def ordered_as(reading: LineReading, first: str) -> LineReading:
-    """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction."""
-    if reading.left is None or reading.left == reading.text or not first.strip():
+    """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction, and
+    with its look-alikes settled by it."""
+    if not first.strip():
+        return reading
+    reading = reading._replace(text=settle_look_alikes(reading.text, first), left=reading.left and settle_look_alikes(reading.left, first))
+    if reading.left is None or reading.left == reading.text:
         return reading
 
     def near(text):
