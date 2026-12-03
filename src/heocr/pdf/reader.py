@@ -24,7 +24,7 @@ from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, lati
 from heocr.ocr import layout as ocr_layout
 from heocr.ocr import lone, orientation, rowsums
 from heocr.ocr import signs as mark_shapes
-from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
+from heocr.ocr.tesseract import Asking, OcrLine, OcrResult, OcrWord, ReadLater, Tesseract, forget_ahead, read_wanted
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
 from heocr.ocr.apart import columns_apart, rows_apart
 from heocr.ocr import digitboxes, overprint, tickboxes
@@ -1667,6 +1667,10 @@ _LABEL_DEEPER = re.compile(r"^\d{1,2}(\.\d{1,2})+\.?$")
 LABEL_SEQUENCE_GUARD = True
 
 
+def _words_box(words) -> list[float]:
+    return [min(w.bbox[0] for w in words), min(w.bbox[1] for w in words), max(w.bbox[2] for w in words), max(w.bbox[3] for w in words)]
+
+
 def _number_crop(image, bbox) -> tuple[int, int, int, int] | None:
     x0, y0, x1, y1 = bbox
     crop = (max(0, int(x0) - NUMBER_WORD_PAD), max(0, int(y0) - NUMBER_WORD_PAD),
@@ -1732,17 +1736,15 @@ def _reread_number_segments(numbers, image, line, dpi: int) -> tuple[int, int, s
             current = []
     if current:
         segments.append(current)
+    # One word is left to its own second reading (labels, amounts).
+    segments = [(segment, crop) for segment in segments
+                if len(segment) >= 2 and any(ch.isdigit() for w in segment for ch in w.text)
+                and (crop := _number_crop(image, _words_box(segment))) is not None]
+    if isinstance(numbers, Asking):
+        numbers.all_of([image.crop(crop) for _, crop in segments], dpi, 7)
     read = replaced = 0
     done: set = set()
-    for segment in segments:
-        digits = sum(ch.isdigit() for w in segment for ch in w.text)
-        if not digits or len(segment) < 2:
-            continue  # one word is left to its own second reading (labels, amounts)
-        box = [min(w.bbox[0] for w in segment), min(w.bbox[1] for w in segment), max(w.bbox[2] for w in segment), max(w.bbox[3] for w in segment)]
-        crop = (max(0, int(box[0]) - NUMBER_WORD_PAD), max(0, int(box[1]) - NUMBER_WORD_PAD),
-                min(image.size[0], int(box[2]) + NUMBER_WORD_PAD), min(image.size[1], int(box[3]) + NUMBER_WORD_PAD))
-        if crop[2] <= crop[0] or crop[3] <= crop[1]:
-            continue
+    for segment, crop in segments:
         result = numbers.recognize(image.crop(crop), dpi=dpi, psm=7)
         read += 1
         tokens = [w for l in result.lines for w in l.words if w.text.strip("|")]
@@ -1841,17 +1843,21 @@ def _reread_number_runs(numbers, image, line, dpi: int, skip: set = frozenset())
             current = []
     if current:
         runs.append(current)
-    read = replaced = 0
-    done: set = set()
-    for run in runs:
+    for i, run in enumerate(runs):
         # A run starts and ends with a piece that holds a digit: stray marks are taken in only between pieces.
         while run and not any(ch.isdigit() for ch in run[0].text):
             run = run[1:]
         while run and not any(ch.isdigit() for ch in run[-1].text):
             run = run[:-1]
-        if len(run) < 2:
-            continue
-        box = [min(w.bbox[0] for w in run), min(w.bbox[1] for w in run), max(w.bbox[2] for w in run), max(w.bbox[3] for w in run)]
+        runs[i] = run
+    runs = [run for run in runs if len(run) >= 2]
+    if isinstance(numbers, Asking):
+        crops = [_number_crop(image, _words_box(run)) for run in runs]
+        numbers.all_of([image.crop(crop) for crop in crops if crop is not None], dpi, NUMBER_WORD_PSM)
+    read = replaced = 0
+    done: set = set()
+    for run in runs:
+        box = _words_box(run)
         found = _number_reading(numbers, image, box, dpi)
         read += 1
         if found is None:
@@ -1904,6 +1910,12 @@ def _batch_number_words(numbers, image, result, dpi: int) -> dict[tuple[int, int
     return readings
 
 
+def _number_words_ahead(numbers, image, result, dpi: int) -> None:
+    """Read ahead the crops ``_reread_number_words`` will ask for, so that a page's crops share a few processes. It is
+    found by running it on copies of the lines, so its rules are written once, there."""
+    read_wanted(numbers, lambda asking: _reread_number_words(asking, image, copy.deepcopy(result), dpi))
+
+
 def _reread_number_words(numbers, image, result, dpi: int, *, batch: bool = False) -> tuple[int, int]:
     """A second reading of the words of an OCR result that hold digits and no Hebrew letter, each on
     its own crop, by the number model (``eng``): stock ``heb`` misreads digits, drops the levels of a
@@ -1924,6 +1936,8 @@ def _reread_number_words(numbers, image, result, dpi: int, *, batch: bool = Fals
             runs_replaced += segs_replaced
         except OcrUnavailable:
             return reread, replaced
+        except ReadLater:
+            continue
         reread += runs_read
         replaced += runs_replaced
         changed = runs_replaced > 0
@@ -1974,6 +1988,8 @@ def _reread_number_words(numbers, image, result, dpi: int, *, batch: bool = Fals
                         continue
             except OcrUnavailable:
                 return reread, replaced
+            except ReadLater:
+                continue
             if reading is None:
                 continue
             if word.text[-1] in ".:" and reading[-1].isdigit():
@@ -2017,13 +2033,16 @@ def _label_from_crops(numbers, image, word, dpi: int) -> tuple[str, float] | Non
     found = []
     boxes = [((x0 - NUMBER_WORD_PAD, y0 - NUMBER_WORD_PAD, x1 + NUMBER_WORD_PAD, y1 + NUMBER_WORD_PAD), True)]
     boxes += [((x0 - k * h, y0 - 8, x1 + 8, y1 + 8), stretch) for k in (1, 2) for stretch in (False, True)]
+    crops = []
     for (bx0, by0, bx1, by1), stretch in boxes:
         box = (max(0, int(bx0)), max(0, int(by0)), min(image.size[0], int(bx1)), min(image.size[1], int(by1)))
         if box[2] <= box[0] or box[3] <= box[1]:
             continue
         crop = image.crop(box).convert("L")
-        if stretch:
-            crop = ImageOps.autocontrast(crop, cutoff=1)
+        crops.append(ImageOps.autocontrast(crop, cutoff=1) if stretch else crop)
+    if isinstance(numbers, Asking):
+        numbers.all_of(crops, dpi, 7)
+    for crop in crops:
         result = numbers.recognize(crop, dpi=dpi, psm=7)
         text = "".join(w.text for line in result.lines for w in line.words if w.text.strip("|"))
         match = _LABEL_IN_READING.search(text)
@@ -2923,7 +2942,10 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     numbers = _ocr_number_engine(doc)
     number_words = None
     if numbers is not None and numbers is not engine:
-        number_words = _reread_number_words(numbers, gray, result, dpi, batch=doc._deadline is None)
+        if doc._deadline is None:
+            _number_words_ahead(numbers, gray, result, dpi)
+        number_words = _reread_number_words(numbers, gray, result, dpi)
+        forget_ahead(numbers)
     if confirm:
         lone.confirm_lines(engine, gray, result.lines, lambda: number_model_for(doc))
     first_block, first_unread = len(doc.blocks), len(doc.unread)
@@ -3478,8 +3500,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     number_words = None
     if numbers is not None and numbers is not engine:
         batch_numbers = settings.get("number_batch") or (page is None and settings.get("phone_geometry"))
+        if not batch_numbers and doc._deadline is None:
+            _number_words_ahead(numbers, page_image, result, dpi)
         number_words = _reread_number_words(numbers, page_image, result, dpi,
                                            batch=bool(batch_numbers) and doc._deadline is None)
+        forget_ahead(numbers)
     page_numbers = None
     english_page = None
     if number_words is not None and PAGE_NUMBER_PASS and not phone_fast:
@@ -3928,6 +3953,61 @@ def _cell_number_boxes(text, result, geometry, window, scale, offset):
     return found
 
 
+def _cell_to_read(image, box, scale: float, ticks) -> tuple:
+    """(a cell's image for OCR, or None without ink; whether its ink is faint; the tick boxes in it, painted out)."""
+    crop = cell_crop(image, box, scale)
+    in_cell = tickboxes.in_window(ticks, cell_window(image.size, box, scale)) if ticks else []
+    if in_cell:
+        crop = tickboxes.without_boxes(crop, in_cell, round(scale * 72))
+    if cell_has_ink(crop):
+        return crop, False, in_cell
+    if not cell_has_faint_ink(crop):
+        return None, False, in_cell
+    # Ink too light for the ink test: read with its contrast stretched, and flagged so.
+    return faint_cell_image(crop), True, in_cell
+
+
+def _cells_ahead(engine, numbers, image, scale: float, grids, text_scale, ticks) -> None:
+    """Read ahead the cells ``_ocr_tables`` will read, and the second readings of their numbers, so that they share a few
+    processes. It decides nothing: a crop it leaves out is read when its cell is, and one too many is dropped."""
+    if not isinstance(engine, Tesseract):
+        return
+    dpi = round(scale * 72)
+    cells = []
+    for grid in grids:
+        for cell in (cell for row in grid.rows for cell in row if not cell["placeholder"]):
+            crop = _cell_to_read(image, cell["box"], scale, ticks)[0]
+            if crop is not None:
+                if text_scale is not None:
+                    crop = isolated_cell_text(crop, text_scale)
+                cells.append((crop, cell_psm(crop)))
+    engine.read_ahead((crop, dpi, psm) for crop, psm in cells)
+    texts = [(crop, psm, "\n".join(line.text for line in made.lines if line.text.strip()))
+             for crop, psm in cells if (made := engine.made_ahead(crop, dpi, psm)) is not None]
+
+    def trial(asking):
+        for crop, psm, text in texts:
+            half = second = None
+            waiting = False
+            if CELL_HALF_READING and _number_like_cell(text):
+                try:
+                    half = _half_number_reading(asking, crop, dpi)
+                except ReadLater:
+                    waiting = True
+            if any(ch.isdigit() for ch in text):
+                try:
+                    second = _second_number_reading(asking, crop, dpi, psm, {"text": text}, [], Counter())
+                except ReadLater:
+                    waiting = True
+            if half is not None and not waiting:
+                try:
+                    _take_half_reading(half, second[0] if second else text, second[2] if second else None, asking, crop, dpi)
+                except ReadLater:
+                    pass
+
+    read_wanted(numbers, trial)
+
+
 def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, numbers=None, offset=(0.0, 0.0), *, text_scale=None, form_probe=(), ticks=()) -> tuple[list[Block], int]:
     """Table blocks for ruled tables found in a page image, each inked cell OCR'd as its own region.
 
@@ -3942,6 +4022,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     dpi = round(scale * 72)
     blocks: list[Block] = []
     read = 0
+    if doc._deadline is None:
+        _cells_ahead(engine, None if doc._crnn is not None else numbers, image, scale, grids, text_scale, ticks)
     for grid in grids:
         rows: list[list[Cell]] = []
         lines_all = []
@@ -3959,20 +4041,13 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     continue
                 x0, y0, x1, y1 = cell["box"]
                 cell_bbox = [x0 + ox, y0 + oy, x1 + ox, y1 + oy]
-                crop = cell_crop(image, cell["box"], scale)
-                faint = False
-                in_cell = tickboxes.in_window(ticks, cell_window(image.size, cell["box"], scale)) if ticks else []
-                if in_cell:
-                    crop = tickboxes.without_boxes(crop, in_cell, dpi)
-                if not cell_has_ink(crop):
-                    if not cell_has_faint_ink(crop):
-                        signs = tickboxes.in_cell("", None, in_cell, dpi)
-                        out_row.append(Cell(signs, colspan=cell["colspan"], rowspan=cell["rowspan"], bbox=cell_bbox,
-                                            **({"flags": ["ocr_checkbox"]} if in_cell else {})))
-                        read += len(signs.replace(" ", ""))
-                        continue
-                    # Ink too light for the ink test: read with its contrast stretched, and flagged so.
-                    crop, faint = faint_cell_image(crop), True
+                crop, faint, in_cell = _cell_to_read(image, cell["box"], scale, ticks)
+                if crop is None:
+                    signs = tickboxes.in_cell("", None, in_cell, dpi)
+                    out_row.append(Cell(signs, colspan=cell["colspan"], rowspan=cell["rowspan"], bbox=cell_bbox,
+                                        **({"flags": ["ocr_checkbox"]} if in_cell else {})))
+                    read += len(signs.replace(" ", ""))
+                    continue
                 inked += 1
                 native_crop = crop if text_scale is not None and text_scale < 1 else None
                 geometry = ((0, 0), (1, 1))
@@ -4140,6 +4215,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 repairs=_turned_marks(lines_all),
             )
         )
+    forget_ahead(engine, numbers)
     return blocks, read
 
 
@@ -4575,7 +4651,10 @@ def _ocr_regions(
         first = len(doc.blocks)
         numbers = _ocr_number_engine(doc)
         if numbers is not None and numbers is not engine:
+            if doc._deadline is None:
+                _number_words_ahead(numbers, region, result, round(scale * 72))
             reread, replaced = _reread_number_words(numbers, region, result, round(scale * 72))
+            forget_ahead(numbers)
             if reread:
                 counts["number_words_reread"] = counts.get("number_words_reread", 0) + reread
                 counts["number_words_replaced"] = counts.get("number_words_replaced", 0) + replaced

@@ -19,6 +19,7 @@ Defaults (D2 plan, the lead's review):
 
 from __future__ import annotations
 
+import copy
 import hashlib
 from errno import errorcode
 from math import isfinite
@@ -49,10 +50,15 @@ _LANG = re.compile(r"[A-Za-z0-9_]+(\+[A-Za-z0-9_]+)*")
 _VERSION = re.compile(r"tesseract v?[A-Za-z0-9.+_~-]+")
 _LIST_LANGS = re.compile(r'List of available languages in "(.+?)"')
 _MAX_MODEL_BYTES = 500_000_000
+AHEAD_BATCH = 64  # crops read ahead by one process
 
 
 class OcrUnavailable(RuntimeError):
     """The OCR route cannot run here; the reason is recorded, never raised to the caller."""
+
+
+class ReadLater(Exception):
+    """A step asked an ``Asking`` for a reading that is not there yet."""
 
 
 @dataclass
@@ -211,6 +217,7 @@ class Tesseract:
     failures: int = 0  # recognize() calls that failed or timed out (heocr.ocr.call_failures)
     hebrew_page: bool | None = None  # the page being read, by its own letters; None until it has been read
     read_marks: bool = False  # set brackets and comparison signs by their shape on the image (heocr.ocr.signs)
+    _ahead: dict = field(default_factory=dict, repr=False, compare=False)  # readings made ahead (read_ahead); None: a failed batch
 
     @classmethod
     def find(
@@ -303,7 +310,10 @@ class Tesseract:
 
         ``psm`` overrides the engine's page segmentation mode for this call (8 for a single word).
         ``thresholding`` sets Tesseract's ``thresholding_method`` for this call (2: Sauvola).
+        A crop read ahead (``read_ahead``) is not read again.
         """
+        if thresholding is None and (made := self.made_ahead(image, dpi, psm)) is not None:
+            return made
         try:
             with tempfile.TemporaryDirectory(prefix="heocr-ocr-") as temp:
                 source = Path(temp) / "input.png"
@@ -389,6 +399,42 @@ class Tesseract:
             self.timeout,
         )
 
+    def _ahead_key(self, image, dpi: int, psm: int | None) -> tuple:
+        """All that a crop's reading depends on."""
+        return (hashlib.sha256(image.tobytes()).digest(), image.mode, image.size, dpi, self.psm if psm is None else psm, self.hebrew_page)
+
+    def made_ahead(self, image, dpi: int, psm: int | None) -> OcrResult | None:
+        """The reading ``read_ahead`` made of a crop: a copy, as callers change a reading in place."""
+        return copy.deepcopy(self._ahead.get(self._ahead_key(image, dpi, psm))) if self._ahead else None
+
+    def read_ahead(self, crops) -> bool:
+        """Read crops that ``recognize`` will be asked for, as (image, dpi, psm), many to one process: starting Tesseract
+        takes longer than reading a small crop. ``recognize`` then answers from these readings, and a batch gives the same
+        reading of a crop as a process of its own. A batch that fails leaves no reading and is no failed call:
+        ``recognize`` reads its crops one by one, with its own errors. Returns whether anything was read."""
+        groups: dict[tuple, dict] = {}
+        for image, dpi, psm in crops:
+            key = self._ahead_key(image, dpi, psm)
+            if key not in self._ahead:
+                groups.setdefault((dpi, key[4]), {})[key] = image
+        found = False
+        for (dpi, psm), images in groups.items():
+            keys = list(images)
+            for start in range(0, len(keys), AHEAD_BATCH):
+                part = keys[start:start + AHEAD_BATCH]
+                if len(part) < 2:
+                    continue  # nothing to save
+                try:
+                    results = self.recognize_batch([images[key] for key in part], dpi, psm=psm)
+                    if len(results) != len(part):
+                        raise OcrUnavailable("tesseract read another number of crops")
+                except (OcrUnavailable, OSError, ValueError):
+                    self._ahead.update(dict.fromkeys(part))  # not tried again in a batch
+                    continue
+                self._ahead.update(zip(part, results, strict=True))
+                found = True
+        return found
+
     def recognize_line_batch(self, images, dpi: int) -> list[OcrResult]:
         """Read an ordered batch of single-line crops."""
         return self.recognize_batch(images, dpi, psm=7)
@@ -421,6 +467,47 @@ class Tesseract:
             results = _parse_line_batch(tsv.read_text(encoding="utf-8", errors="replace"), sizes)
             return [self._in_reading_order(result, psm, image, markup)
                     for result, image, markup in zip(results, images, self._markup(base, len(images)))]
+
+
+class Asking:
+    """Stands in for ``engine`` in a trial run of a step, to learn which crops the step will have read. It gives the readings
+    made ahead, notes a crop that has none in ``wanted``, and raises ``ReadLater``: what follows depends on that reading."""
+
+    def __init__(self, engine: Tesseract):
+        self.engine, self.lang, self.wanted = engine, engine.lang, []
+
+    def recognize(self, image, dpi: int = RENDER_DPI, psm: int | None = None) -> OcrResult:
+        made = self.engine.made_ahead(image, dpi, psm)
+        if made is None:
+            self.wanted.append((image, dpi, psm))
+            raise ReadLater
+        return made
+
+    def all_of(self, images, dpi: int, psm: int) -> None:
+        """Ask for several crops that do not depend on each other."""
+        missing = [image for image in images if self.engine.made_ahead(image, dpi, psm) is None]
+        if missing:
+            self.wanted.extend((image, dpi, psm) for image in missing)
+            raise ReadLater
+
+
+def read_wanted(engine, trial) -> None:
+    """Read ahead what ``trial(asking)`` asks for, and what it asks for once it has that, until it asks for nothing more.
+    ``trial`` must change nothing but copies, and go on with its next independent part after a ``ReadLater``."""
+    if not isinstance(engine, Tesseract):
+        return
+    while True:
+        asking = Asking(engine)
+        trial(asking)
+        if not asking.wanted or not engine.read_ahead(asking.wanted):
+            return
+
+
+def forget_ahead(*engines) -> None:
+    """Drop the readings made ahead: the step they were made for is done."""
+    for engine in engines:
+        if isinstance(engine, Tesseract):
+            engine._ahead.clear()
 
 
 def _parse_line_batch(tsv: str, sizes: Sequence[tuple[int, int]]) -> list[OcrResult]:
