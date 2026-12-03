@@ -17,3 +17,25 @@ Use the source URLs to fetch the reviewed PDF versions into a temporary director
     python scripts/official_layout_study.py --compare /temporary/before.jsonl /temporary/after.jsonl
 
 Each page runs at 150 and 300 dpi with native and gently blurred lower-contrast renderings. On the Knesset pages, the native rendering retains the archival scan. Use the same versions of Python, PDFium, Pillow and Tesseract for both arms. The full study requires RapidFuzz and runs outside CI.
+
+## Plain Tesseract comparisons
+
+For the two plain arms, pass the pinned `heocr_modern_measured.traineddata`
+or [Rivok Full](https://huggingface.co/Rivok/tesseract-heb-rivok) as
+`--plain-model /path/to/model.traineddata`. The runner uses raw Tesseract
+text and TSV line order at PSM 3 and OEM 1. It runs the same rendering and
+scoring path for all arms. Use the same Tesseract executable and verify the
+traineddata SHA-256 before running.
+
+    python scripts/official_layout_compare.py main.jsonl branch.jsonl plain.jsonl rivok.jsonl
+
+Each cell shows ordered character error and the share of adjacent reference
+blocks in order. The comparison verifies each raster hash. The archived
+Knesset scans retain their original scan medium in both render variants.
+The Gazette split keeps its digital and simulated-scan renders separate.
+The corpus has prose with tables and table pages. The reference labels
+contain no confirmed tables between prose columns or side-by-side notices.
+
+Use `--audit` on the comparison command to list individual regressions
+against plain Tesseract with HeOCR's model. That report includes edit and
+adjacency deltas, agreement with main, and reading-order flags.

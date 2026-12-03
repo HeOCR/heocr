@@ -5,10 +5,13 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
+import csv
 import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
 
 from magazine_study import character_errors, geometry_score, record_lines
 
@@ -16,12 +19,29 @@ from magazine_study import character_errors, geometry_score, record_lines
 CONTROLS = frozenset(("ordinary", "table", "mixed-table"))
 
 
+def plain_tesseract(png, model, dpi):
+    """Read the raw raster using Tesseract's full-page text and line geometry."""
+    with TemporaryDirectory() as directory:
+        output = Path(directory) / "read"
+        subprocess.run(
+            ["tesseract", "stdin", str(output), "--tessdata-dir", str(model.parent),
+             "-l", model.stem, "--oem", "1", "--psm", "3", "--dpi", str(dpi), "-c", "tessedit_create_txt=1", "-c", "tessedit_create_tsv=1"],
+            input=png, capture_output=True, check=True, timeout=120,
+        )
+        with output.with_suffix(".tsv").open(encoding="utf-8") as stream:
+            records = []
+            for row in csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE):
+                if row["level"] == "4":
+                    x, y, width, height = (int(row[k]) for k in ("left", "top", "width", "height"))
+                    records.append(([v * 72 / dpi for v in (x, y, x + width, y + height)], ""))
+        return output.with_suffix(".txt").read_text(encoding="utf-8"), records
+
+
 def run_one(case):
-    import heocr
     from PIL import ImageFilter
     import pypdfium2 as pdfium
 
-    source, reference, dpi, light_scan, retain_text = case
+    source, reference, dpi, light_scan, retain_text, model, media = case
     pdf = pdfium.PdfDocument(source)
     page = pdf[reference["page"] - 1]
     if any(abs(a - b) > .08 for a, b in zip(page.get_size(), reference["size"], strict=True)):
@@ -35,12 +55,21 @@ def run_one(case):
 
     png = BytesIO()
     image.save(png, "PNG", dpi=(dpi, dpi), compress_level=1)
-    document = heocr.extract(png.getvalue())
-    if (not document.pages or "ocr_failed" in document.pages[0].flags
-            or document.components.get("tesseract:lang") != "heocr_modern_measured"):
-        raise RuntimeError("A page did not run with the pinned default modern model")
-    records = list(record_lines(document))
-    text = document.text
+    if model is None:
+        import heocr
+
+        document = heocr.extract(png.getvalue())
+        if (not document.pages or "ocr_failed" in document.pages[0].flags
+                or document.components.get("tesseract:lang") != "heocr_modern_measured"):
+            raise RuntimeError("A page did not run with the pinned default modern model")
+        text = document.text
+        records = list(record_lines(document))
+        flags = document.pages[0].flags
+        record = document.to_dict()
+    else:
+        text, records = plain_tesseract(png.getvalue(), model, dpi)
+        flags = []
+        record = records
     gold = "\n".join(b["text"] for b in reference["blocks"])
     errors = character_errors(gold, text)
     order, _ = geometry_score(reference, records, 1)
@@ -48,8 +77,9 @@ def run_one(case):
         "id": [reference["id"], dpi, light_scan], "kind": reference["kind"],
         "edits": errors[0], "bag_edits": errors[1], "characters": errors[2],
         "adjacent_correct": order[0], "adjacent_seen": order[1], "adjacent_total": order[2],
-        "flags": document.pages[0].flags,
-        "record_sha256": hashlib.sha256(json.dumps(document.to_dict(), sort_keys=True).encode()).hexdigest(),
+        "flags": flags, "media": media,
+        "raster_sha256": hashlib.sha256(png.getvalue()).hexdigest(),
+        "record_sha256": hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest(),
         "plain_sha256": hashlib.sha256(text.encode()).hexdigest(),
     }
     if retain_text:
@@ -91,6 +121,8 @@ def main():
     p.add_argument("--digital-only", action="store_true")
     p.add_argument("--keep-open-text", action="store_true")
     p.add_argument("--limit", type=int)
+    p.add_argument("--page", action="append", help="Restrict to specific reference IDs")
+    p.add_argument("--plain-model", type=Path, help="Run bare Tesseract with this traineddata file")
     a = p.parse_args()
     if a.summary:
         summarize(json.loads(line) for line in a.summary.read_text().splitlines())
@@ -111,7 +143,8 @@ def main():
         p.error("Closed OCR results must not be retained as text")
     sources = {d["id"]: d for d in json.loads(a.manifest.read_text())["documents"] if d["split"] == a.split}
     refs = [r for r in json.loads(a.truth.read_text())["pages"]
-            if r["document"] in sources and (not a.controls_only or r["kind"] in CONTROLS)]
+            if r["document"] in sources and (not a.controls_only or r["kind"] in CONTROLS)
+            and (not a.page or r["id"] in a.page)]
     if any(ref["reading_order"] != [block["id"] for block in ref["blocks"]] for ref in refs):
         p.error("Reference blocks must follow the documented reading order")
     paths = {}
@@ -122,7 +155,10 @@ def main():
             if hashlib.sha256(path.read_bytes()).hexdigest() != doc["sha256"]:
                 p.error(f"{doc['id']} PDF differs from the screened manifest")
             paths[doc["id"]] = path
-    cases = [(paths[ref["document"]], ref, dpi, scan, a.keep_open_text)
+    model = a.plain_model.resolve(strict=True) if a.plain_model else None
+    cases = [(paths[ref["document"]], ref, dpi, scan, a.keep_open_text, model,
+              "archival scan" if sources[ref["document"]]["series"] == "knesset_plenary"
+              else "simulated scan" if scan else "digital")
              for ref in refs[:a.limit]
              for dpi in (a.dpi or (150, 300))
              for scan in ((False,) if a.digital_only else (False, True))]
