@@ -53,6 +53,7 @@ WIDE_GAP = 4 / 3  # line heights from one character to the next: two fields stan
 _COMPARISON = re.compile(r"[<>≤≥]\s*[-−+]?[.\d]|\d%?\s*[<>≤≥]")
 _LOOK_ALIKE = str.maketrans({"I": "1", "l": "1", "|": "1", "O": "0", "o": "0"})
 _LATIN_WORD = re.compile(r"[0-9A-Za-z][0-9A-Za-z.,:/\-]*")
+EMPTY_LINE_SURE = 60.0  # Tesseract's confidence in a line the model saw nothing in: of 777 such words on open scans 20 were printed
 NIQQUD_LINE = 3  # marks in Tesseract's line: fewer are specks, and the line counts as printed without niqqud
 
 
@@ -127,6 +128,11 @@ def ordered_as(reading: LineReading, first: str) -> LineReading:
         return SequenceMatcher(None, first, text, autojunk=False).ratio()
 
     return reading._replace(text=reading.left) if near(reading.left) > near(reading.text) else reading
+
+
+def _sureness(line) -> float:
+    """Tesseract's average confidence in a line's words."""
+    return sum(confidence for _, confidence in line._words) / len(line._words) if line._words else 0.0
 
 
 def figures(text: str) -> list[str]:
@@ -415,9 +421,10 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             readings = [None if keep else reading for keep, reading in zip(kept, readings, strict=True)]
         empty = [reading is not None and not reading.text.strip() and bool(line.text.strip())
                  for line, reading in zip(block.lines, readings, strict=True)]
-        if any(empty):  # so it does where the model saw nothing: an empty reading erases no text
+        if any(empty):  # a line Tesseract is sure of stays where the model saw nothing; what it was unsure of there is dirt
             block.flags.append("crnn_empty_line")
-            readings = [None if nothing else reading for nothing, reading in zip(empty, readings, strict=True)]
+            readings = [None if nothing and _sureness(line) >= EMPTY_LINE_SURE else reading
+                        for line, nothing, reading in zip(block.lines, empty, readings, strict=True)]
         if all(reading is None for reading in readings):
             if doubtful:
                 block.flags.append("crnn_low_confidence")

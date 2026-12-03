@@ -75,9 +75,9 @@ class CrnnTest(unittest.TestCase):
         self.assertTrue(figures_differ("סעיף", "סעיף 5"))
         self.assertFalse(figures_differ("2 מתוך 40, 15%", "15% מתוך 40 2"))
 
-    def read_lines(self, pairs, inserted=()):
+    def read_lines(self, pairs, inserted=(), sure=80.0):
         """A block of OCR lines, each Tesseract's reading with the line model's, after ``read_page_lines``."""
-        lines = [Line(text, [10, 20 * i, 90, 20 * i + 12], _words=tuple((word, 80.0 + i) for word in text.split()),
+        lines = [Line(text, [10, 20 * i, 90, 20 * i + 12], _words=tuple((word, sure + i) for word in text.split()),
                       _inserted=i in inserted) for i, (text, _) in enumerate(pairs)]
         block = Block("text", "\n".join(line.text for line in lines), page=3, bbox=[10, 0, 90, 200], lines=lines, source="ocr",
                       ocr={"engine": "tesseract", "words": 7, "mean_confidence": 91.0})
@@ -121,6 +121,11 @@ class CrnnTest(unittest.TestCase):
         self.assertIsNone(block.checks)
         block, _ = self.read_lines([("שורה 12", " ")])
         self.assertEqual((block.text, block.ocr["engine"], block.flags), ("שורה 12", "tesseract", ["crnn_empty_line"]))
+
+    def test_dirt_goes_where_the_model_sees_nothing(self):
+        block, _ = self.read_lines([("-- יי. 0", ""), ("שורה", "שורת")], sure=41.0)
+        self.assertEqual([line.text for line in block.lines], ["", "שורת"])
+        self.assertIn("crnn_empty_line", block.flags)
 
     def test_the_cells_of_an_unruled_table_are_read(self):
         from heocr.pdf.ocrrows import Piece as CellPiece, TableRows
