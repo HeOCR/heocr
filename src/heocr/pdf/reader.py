@@ -819,7 +819,7 @@ def _log_cell_repairs(doc: Document, table: Block) -> None:
         return
     by_ocr = Counter({(f"U+{ord(doc._font_codes[(font, letter)]):04X}", letter): n for (font, letter), n in ledger.pua.items()})
     shifted = Counter({(_shifted_code_of(doc, font, letter), letter): n for (font, letter), n in ledger.shifted.items()})
-    table.repairs += _logged(ledger.bullets, ledger.eth, by_ocr, shifted)
+    table.repairs += _logged(ledger.bullets, ledger.eth, by_ocr, shifted) + repairs.record(repairs.PDF_BIDI_PUNCTUATION, ledger.signs)
     table._cell_repairs = None
 
 
@@ -1345,8 +1345,9 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         table_flags = table_flags + proposal_flags
     repairs_on = doc.options.get("repairs", True)
     if repairs_on and text.invisible == 0:
-        candidates = [atom for line in built.lines if line.direction == "rtl"
-                      for atom in line.atoms if atom.text in repairs.PDF_PUNCTUATION_PAIRS]
+        # A comparison sign may stand in a right-to-left cell of a row that reads left to right as a whole.
+        candidates = [atom for line in built.lines for atom in line.atoms if atom.text in repairs.PDF_PUNCTUATION_PAIRS
+                      and (line.direction == "rtl" or (doc._rtl and atom.text in repairs.PDF_SIGN_PAIRS))]
         if candidates and not time_up(doc):
             from heocr.pdf.punctuation import observe
 
