@@ -291,11 +291,12 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             place = ctypes.cast(obj, ctypes.c_void_p).value
             if place != scaled:
                 scaled, scale = place, _upright_scale(raw, textpage, index)
+                run = (place, ctypes.cast(raw.FPDFTextObj_GetFont(obj), ctypes.c_void_p).value or 0)
             em = size * scale
             tall = not rotated and TALL_BOX_EM * em < box[3] - box[1] <= WRONG_SIZE_EM * em
             # Keep the ligature letters at the same position, as PDFium does for mapped ligatures.
             for char in characters:
-                atom = Atom(char, *box, size or 1.0, index, repaired, font, after_space=follows_space, type_size=em if tall else 0.0)
+                atom = Atom(char, *box, size or 1.0, index, repaired, font, after_space=follows_space, type_size=em if tall else 0.0, run=run)
                 if rotated:
                     out.rotated += 1
                     out.rotated_atoms.append((atom, round(math.degrees(frame.angle(angle))) % 360))
@@ -1214,7 +1215,7 @@ def _rotated_blocks(doc: Document, index: int, rotated) -> tuple[list[Block], in
         for atom, angle in rotated:
             if min(abs(angle - target), 360 - abs(angle - target)) <= ROTATED_SNAP_DEG:
                 x0, y0, x1, y1 = _turn((atom.x0, atom.y0, atom.x1, atom.y1), target)
-                atoms.append(Atom(atom.text, x0, y0, x1, y1, atom.size, atom.index))
+                atoms.append(Atom(atom.text, x0, y0, x1, y1, atom.size, atom.index, run=atom.run))
         if not atoms:
             continue
         built = build_lines(atoms, rtl=doc._rtl)
@@ -2735,7 +2736,7 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
             pieces = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
             del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
     _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
-    if pieces is not None and _sure_letters(pieces[0]) * PIECES_AGAINST >= _sure_letters(doc.blocks[first_block:]):
+    if pieces is not None and _letters_by_sureness(pieces[0]) * PIECES_AGAINST >= _letters_by_sureness(doc.blocks[first_block:]):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
     if sure is not False:  # it was read as a photo first
         _photo_unsure(doc, index, first_block, first_page)
@@ -2815,7 +2816,8 @@ def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_clas
 
 PIECES_MIN_CONFIDENCE = 60.0  # a photo read piece by piece is kept when its words average this much; else it is read as any page
 PIECES_SURE = 85.0  # words averaging less: the page is read the ordinary way too ...
-PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters
+PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters, ...
+PIECES_HALF_SURE = 70.0  # ... a block's letters counting by how surely its words were read
 PIECES_ON_SCANS_AGAINST = 1.25  # a page the ordinary reading misread tables of, read piece by piece: that reading stays unless the ordinary has this many times its sure letters
 MISREAD_CELLS = ("table_cell_garbled", "table_cell_not_a_number")  # the ordinary reading's own entries for table cells it knows it misread
 MISREAD_CELLS_MIN, MISREAD_CELLS_SHARE = 4, 0.08  # a page with this many of them, or this share of its filled cells, is read piece by piece
@@ -2895,6 +2897,13 @@ def _sure_letters(blocks) -> int:
     """The letters and digits of the blocks whose words average ``PLAIN_REREAD_SURE`` or more."""
     return sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
                for block in blocks if (_judged_by(block) or 0) >= PLAIN_REREAD_SURE)
+
+
+def _letters_by_sureness(blocks) -> float:
+    """``_sure_letters`` without its step: a block averaging ``PIECES_HALF_SURE`` counts half, and 10 more or less count all or
+    nothing. A photo can be one or two large blocks, and one of them just under a limit would count for nothing."""
+    return sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
+               * min(1.0, max(0.0, (((block.ocr or {}).get("mean_confidence") or 0) - PIECES_HALF_SURE + 10) / 20)) for block in blocks)
 
 
 def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn,

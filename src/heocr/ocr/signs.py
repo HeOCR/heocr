@@ -15,6 +15,9 @@ Tesseract also gives the words of a spaced expression in a Hebrew line right to 
 with Latin letters and has a comparison sign, "=" or ":" before a number is written as the page shows it, together with the
 brackets around it. So is a name with its year in brackets, "(Cohen 1998)". A stop or bracket that stands beside Latin text but
 belongs to the Hebrew around it goes to its place: ".(6mA" is "6mA)." from the right.
+
+A line that changed also loses the invisible direction marks Tesseract put in, where its characters are seen in the same order
+without them (``heocr.ocr.bidi``).
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
+from heocr.ocr.bidi import display
 from heocr.repairs import unpaired_brackets
 
 TURNED = {a: b for pair in ("<>", "≤≥", "()", "[]") for a, b in (pair, pair[::-1])}
@@ -38,10 +42,12 @@ _DIRECTION = re.compile("[\u200e\u200f]")
 _HEBREW = re.compile("[א-ת]")
 _LATIN = re.compile("[A-Za-z]")
 # Latin letters, a sign and a number, as the page shows them from left to right. The "=" of a sum between numbers is no part of it.
-_RELATION = re.compile(r"[A-Za-z][\w%.²/-]*\)?\s*[<>≤≥=:]\s*[-−+]?[.\d]")
+_RELATION = re.compile(r"[A-Za-z][\w%.²/-]*\)?\s*[<>≤≥=:]\s*[-−+]?[.\d](?:[\d.,%]*\s*[<>≤≥=]\s*[-−+]?[.\d])*")
 # In brackets of their own also a name and its year, or letters and a number with a dash between them. Letters and a number alone
 # tell nothing: "(50 USD)" in Hebrew text is shown as "(USD 50)".
 _BRACKETED = re.compile(r"[A-Z][a-z]+[.,]? (?:1[5-9]|20)\d\d(?!\d)|[A-Za-z] ?[-–] ?\d")
+# The same at the end of a line, with the bracket closed on the next one: the page shows "Levy and Cohen 1998;)", "(" from the right.
+_OPENED = re.compile(r"[A-Z][^()\[\]]*[A-Z][a-z]+[.,]? (?:1[5-9]|20)\d\d[a-z]?[;,]?[)\]]|[A-Z][a-z]+[.,]? (?:1[5-9]|20)\d\d[a-z]?[;,]?[)\]]")
 _STOPS = ".,;:!?"
 _NUMBER = re.compile(r"^[-−+]?\d[\d.,]*%?[\u200e\u200f]*$")
 _LIMIT = re.compile(r"^([-−+]?\d[\d.,]*(?:%|[A-Za-z]{0,3}))([<>≤≥])([\u200e\u200f]*)$")
@@ -54,6 +60,7 @@ INK = 0.4  # of the way from paper to ink: a pixel of a stroke
 OPEN = {"<>": 0.4, "()": 0.3, "[]": 0.18}  # of the mark's width: how far its ends reach past the middle, at least
 BOTH = 0.15  # ... and half or a third of this much for each end by itself
 FAR = 2.0  # times the mark's height: wider than any word space
+POINT = 0.7  # of a sign's width is as far as the ink reaches in its middle rows, where the point is
 ONE_STROKE = 0.75  # of a bracket's width is as far as the ink reaches in most rows: a letter has strokes on both sides
 ALIKE = 0.25  # of a bracket's width: how much its halves may differ
 SLENDER = 2.6  # times as high as wide: a bracket for sure, when it is shaped like one; a narrow digit can come near it
@@ -109,6 +116,35 @@ def restore(image, lines, known: dict[int, list[Symbol]], hebrew: bool) -> None:
                 word.text, word.marks_shown = text, False
             line.marks_turned, line.marks_unsure = Counter(), 0
             _set(image, line, known, hebrew, brackets=False)
+        if line.text != before[0]:
+            _drop_marks(line)
+
+
+def _drop_marks(line) -> None:
+    """Take out the direction marks that Tesseract put in and the line no longer needs: those without which its characters are
+    seen in the same order, shown from right to left, and from left to right too when a program could take that from its first
+    letter. Spaces don't count: a mark between two words can move the space to the far side of the second."""
+    texts = [word.text for word in line.words]
+    letter = re.search("[A-Za-zא-ת]", line.text)
+    ways = (True,) if letter and _HEBREW.match(letter.group()) else (True, False)
+
+    def look(words):
+        return [display(" ".join(words), rtl).replace(" ", "") for rtl in ways]
+
+    seen = look(texts)
+    bare = [_DIRECTION.sub("", text) for text in texts]
+    if bare != texts and all(bare) and look(bare) == seen:
+        texts = bare
+    else:
+        for i, text in enumerate(texts):
+            for k in range(len(text) - 1, -1, -1):
+                if _DIRECTION.match(texts[i][k]):
+                    less = [*texts[:i], texts[i][:k] + texts[i][k + 1:], *texts[i + 1:]]
+                    if less[i] and look(less) == seen:
+                        texts = less
+    for word, text in zip(line.words, texts):
+        word.text = text
+    line.text = " ".join(texts)
 
 
 def _set(image, line, known: dict[int, list[Symbol]], hebrew: bool, brackets: bool = True) -> None:
@@ -352,13 +388,14 @@ def _as_shown(line, own, shape) -> Counter:
         while stop < len(order) and own[order[stop]] and not _HEBREW.search(line.words[order[stop]].text):
             stop += 1
         if stop > start:
-            changes += _expressions(line, own, shape, order[start:stop])
+            changes += _expressions(line, own, shape, order[start:stop], start == 0 and stop < len(order))
         start = max(stop, start + 1)
     return changes
 
 
-def _expressions(line, own, shape, run: list[int]) -> Counter:
-    """Words side by side without Hebrew letters, left to right: rewrite the expressions among them."""
+def _expressions(line, own, shape, run: list[int], ends: bool) -> Counter:
+    """Words side by side without Hebrew letters, left to right: rewrite the expressions among them. ``ends``: a Hebrew line ends with
+    them, on the left."""
     changes: Counter = Counter()
     if not any(_LATIN.search(line.words[i].text) for i in run):
         return changes
@@ -380,6 +417,9 @@ def _expressions(line, own, shape, run: list[int]) -> Counter:
             groups[-1][1] = max(last, groups[-1][1])
         else:
             groups.append([first, last])
+    opened = ends and not groups and _OPENED.fullmatch(seen) is not None
+    if opened:
+        groups.append([0, len(seen)])
     for first, last in groups:
         words = list(dict.fromkeys(owner[first:last]))
         places = sorted(words)
@@ -390,6 +430,8 @@ def _expressions(line, own, shape, run: list[int]) -> Counter:
         if lead and first <= starts[words[0]] + lead.end():  # what ends the sentence stands left of the expression
             new[0] = new[0][lead.end():]
             new[-1] += lead.group()
+        if opened:
+            new[0], new[-1] = new[-1][-1].translate(_TURN) + new[0], new[-1][:-1]
         if new == [_DIRECTION.sub("", line.words[i].text) for i in places]:
             continue
         old = "".join(line.words[i].text for i in places)
@@ -505,8 +547,11 @@ def _opens_right(ink, part, pair: str, tall: float, strict: bool = False) -> boo
     if not rows.sum(1).all():
         return None
     spans = [row.nonzero()[0] for row in rows]
-    if pair != "<>" and np.median([span[-1] - span[0] + 1 for span in spans]) > ONE_STROKE * width:
+    across = [int(span[-1] - span[0] + 1) for span in spans]
+    if pair != "<>" and np.median(across) > ONE_STROKE * width:
         return None
+    if pair == "<>" and max(across[int(height * 0.4):math.ceil(height * 0.6)]) > POINT * width:
+        return None  # an arrow: its shaft runs through the point
     places = (rows * np.arange(ink.shape[1])).sum(1) / rows.sum(1)
     end = max(1, round(height * {"<>": 0.2, "()": 0.1, "[]": 0.05}[pair]))
 

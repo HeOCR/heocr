@@ -45,6 +45,33 @@ class SignShapeTest(unittest.TestCase):
                     self.assertEqual(_sign(left, pair, templates), pair[1])
             self.assertEqual(_sign(_signature(drawn(strokes, 6)), pair, (left, right)), pair[1])  # a little bolder
 
+    def test_the_mirror_image_of_the_only_sign_a_font_has_is_the_other_sign(self):
+        for pair, strokes in LEFT.items():
+            left = _signature(drawn(strokes))
+            right = _signature(ImageOps.mirror(drawn(strokes)))
+            bold = _signature(ImageOps.mirror(drawn(strokes, 6)))
+            for templates in ((left, None), (None, left), (left, left)):
+                with self.subTest(pair=pair, templates=[t is not None for t in templates]):
+                    self.assertEqual(_sign(right, pair, templates), pair[0])
+                    self.assertEqual(_sign(bold, pair, templates), pair[0])
+            self.assertEqual(_sign(left, pair, (None, right)), pair[1])
+
+    def test_the_mirror_image_must_be_a_sign_itself(self):
+        left = _signature(drawn(LEFT["<>"]))
+        for name, strokes in {
+            "2": [(12, 14), (20, 8), (36, 8), (42, 16), (12, 40), (42, 40)],
+            "7": [(10, 8), (42, 8), (20, 40)],
+            "x, the same both ways": [(10, 8), (42, 40), (26, 24), (42, 8), (10, 40)],
+            "D": [(10, 8), (28, 8), (42, 18), (42, 30), (28, 40), (10, 40), (10, 8)],
+            ")": [(22, 6), (32, 16), (34, 24), (32, 32), (22, 42)],
+            "]": [(14, 8), (38, 8), (38, 40), (14, 40)],
+        }.items():
+            for ink in (drawn([strokes]), ImageOps.mirror(drawn([strokes]))):
+                with self.subTest(name):
+                    self.assertIsNone(_sign(_signature(ink), "<>", (left, None)))
+        bar = _signature(drawn([[(12, 14), (20, 8), (36, 8), (42, 16), (12, 40), (42, 40)]]))
+        self.assertIsNone(_sign(_signature(ImageOps.mirror(drawn(LEFT["<>"]))), "<>", (bar, None)))  # the font's glyph is no sign
+
     def test_no_verdict_without_a_shape_that_tells(self):
         left = _signature(drawn(LEFT["<>"]))
         box = _signature(drawn([[(10, 8), (40, 8), (40, 40), (10, 40), (10, 8)]]))

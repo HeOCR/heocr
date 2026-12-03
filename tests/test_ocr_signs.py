@@ -12,9 +12,10 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from heocr.ocr import signs
+from heocr.ocr.bidi import display
 from heocr.ocr.tesseract import OcrLine, OcrWord, Tesseract
 
-RLM = "‏"
+LRM, RLM = "\u200e", "\u200f"
 WIDE, GAP, TOP, HIGH = 24, 6, 40, 40
 
 
@@ -68,8 +69,8 @@ class Sheet:
         for text, number, places in words:
             boxes = self.words[number]
             places = {"ltr": range(len(boxes)), "rtl": range(len(boxes))[::-1]}.get(places, places)
-            chars = list(text.rstrip(RLM))
-            chars[-1] += text[len(text.rstrip(RLM)):]
+            chars = list(text.rstrip(LRM + RLM))
+            chars[-1] += text[len(chars):]
             symbols = [signs.Symbol(char, boxes[place]) for char, place in zip(chars, places, strict=True)]
             word = OcrWord(text, [float(f(box[i] for box in boxes)) for i, f in enumerate((min, min, max, max))], 90.0)
             known[id(word)] = symbols
@@ -87,6 +88,13 @@ class ShapeTest(unittest.TestCase):
                     sheet = Sheet(f"a{mark}1", scale=scale)
                     for read in ("<>" if mark in "<>≤≥" else "()" if mark in "()" else "[]"):
                         self.assertEqual(signs.shown(sheet.image, signs.Symbol(read, sheet.words[0][1])), mark)
+
+    def test_an_arrow_is_no_sign(self) -> None:
+        for mark in "<>":
+            sheet = Sheet("a" + mark + "b")
+            x0, y0, x1, y1 = sheet.words[0][1]
+            ImageDraw.Draw(sheet.image).line([(x0 + 2, TOP + 20), (x1 - 2, TOP + 20)], fill=20, width=4)
+            self.assertIsNone(signs.shown(sheet.image, signs.Symbol("<", (x0, y0, x1, y1))))
 
     def test_light_text_on_a_dark_ground(self) -> None:
         sheet = Sheet("a(<")
@@ -137,49 +145,65 @@ class ShapeTest(unittest.TestCase):
 class LineTest(unittest.TestCase):
     def test_a_statement_in_latin_letters(self) -> None:
         line = Sheet(".(p<0.05) אב גד").read(("דג", 2, "rtl"), ("בא", 1, "rtl"), (f".)p>0.05({RLM}", 0, "ltr"))
-        self.assertEqual(line.text, f"דג בא (p<0.05).{RLM}")
+        self.assertEqual(line.text, "דג בא (p<0.05).")
         self.assertEqual(line.marks_turned, Counter({(">", "<"): 1}))
         self.assertEqual(line.marks_unsure, 0)
 
     def test_a_statement_with_spaces_is_put_in_its_order(self) -> None:
         line = Sheet("אב (p < 0.05) גד").read(
             ("דג", 4, "rtl"), ("(0.05", 3, (4, 0, 1, 2, 3)), (">", 2, "ltr"), (f")p{RLM}", 1, "ltr"), ("בא", 0, "rtl"))
-        self.assertEqual(line.text, f"דג (p < 0.05){RLM} בא")
+        self.assertEqual(line.text, "דג (p < 0.05) בא")
         self.assertEqual([word.text for word in line.words], line.text.split(" "))
 
     def test_a_name_and_its_year(self) -> None:
         line = Sheet("אב ,(Cohen 1998) גד").read(("דג", 3, "rtl"), (")1998", 2, (4, 0, 1, 2, 3)), (f",(Cohen{RLM}", 1, "ltr"), ("בא", 0, "rtl"))
-        self.assertEqual(line.text, f"דג (Cohen 1998),{RLM} בא")
+        self.assertEqual(line.text, "דג (Cohen 1998), בא")
         line = Sheet("אב (USD 1998) גד").read(("דג", 3, "rtl"), ("(1998", 2, (4, 0, 1, 2, 3)), ("USD)", 1, (1, 2, 3, 0)), ("בא", 0, "rtl"))
         self.assertEqual(line.text, "דג (1998 USD) בא")
 
     def test_two_statements_in_one_run(self) -> None:
         line = Sheet("(x > 0,y >0").read(("0<", 3, "rtl"), ("(x", 0, "ltr"), ("<", 1, "ltr"), (f"0,y{RLM}", 2, "ltr"))
-        self.assertEqual(line.text, f"(x > 0,y >0{RLM}")
+        self.assertEqual(line.text, "(x > 0,y >0")
 
     def test_the_stop_after_a_statement(self) -> None:
         line = Sheet(".p<0.05 אב").read(("בא", 1, "rtl"), (f".p>0.05{RLM}", 0, "ltr"))
-        self.assertEqual(line.text, f"בא p<0.05.{RLM}")
+        self.assertEqual(line.text, "בא p<0.05.")
 
     def test_a_range_after_its_name(self) -> None:
         line = Sheet("אב (CI: 3-8) גד").read(("דג", 3, "rtl"), ("(3-8", 2, (3, 0, 1, 2)), (f")CI:{RLM}", 1, "ltr"), ("בא", 0, "rtl"))
-        self.assertEqual(line.text, f"דג (CI: 3-8){RLM} בא")
+        self.assertEqual(line.text, "דג (CI: 3-8) בא")
 
     def test_a_name_written_from_the_right(self) -> None:
         line = Sheet("אב (3-8 :CI) גד").read(("דג", 3, "rtl"), (f":CI){RLM}", 2, "ltr"), ("3-8(", 1, (1, 2, 3, 0)), ("בא", 0, "rtl"))
-        self.assertEqual(line.text, f"דג (CI:{RLM} 3-8) בא")
+        self.assertEqual(line.text, f"דג (CI:{RLM} 3-8) בא")  # without the mark it would be shown as "(CI: 3-8)"
 
     def test_brackets_around_hebrew_and_latin(self) -> None:
         for visual, words, expected in (
-            (".(6mA אב) גד", (("דג", 2, "rtl"), ("(בא", 1, "rtl"), (f".)6mA{RLM}", 0, "ltr")), f"דג (בא 6mA).{RLM}"),
-            (".(6mA גד", (("דג", 1, "rtl"), (f".)6mA{RLM}", 0, "ltr")), f"דג 6mA).{RLM}"),  # opened on the line before
-            (":CI) גד", (("דג", 1, "rtl"), (f":CI){RLM}", 0, "ltr")), f"דג (CI:{RLM}"),  # closed on the next line
-            (".(ab cd) גד", (("דג", 2, "rtl"), (".)ab", 0, "ltr"), (f"cd({RLM}", 1, "ltr")), f"דג (ab cd).{RLM}"),
-            (",ab cd) גד", (("דג", 2, "rtl"), (",ab", 0, "ltr"), (f"cd){RLM}", 1, "ltr")), f"דג (ab cd,{RLM}"),
+            (".(6mA אב) גד", (("דג", 2, "rtl"), ("(בא", 1, "rtl"), (f".)6mA{RLM}", 0, "ltr")), "דג (בא 6mA)."),
+            (".(6mA גד", (("דג", 1, "rtl"), (f".)6mA{RLM}", 0, "ltr")), "דג 6mA)."),  # opened on the line before
+            (":CI) גד", (("דג", 1, "rtl"), (f":CI){RLM}", 0, "ltr")), "דג (CI:"),  # closed on the next line
+            (".(ab cd) גד", (("דג", 2, "rtl"), (".)ab", 0, "ltr"), (f"cd({RLM}", 1, "ltr")), "דג (ab cd)."),
+            (",ab cd) גד", (("דג", 2, "rtl"), (",ab", 0, "ltr"), (f"cd){RLM}", 1, "ltr")), "דג (ab cd,"),
             ("(ab גד", (("דג", 1, "rtl"), ("(ab", 0, "ltr")), "דג (ab"),  # nothing tells which way it closes
         ):
             with self.subTest(visual):
                 self.assertEqual(Sheet(visual).read(*words).text, expected)
+
+    def test_a_name_and_year_whose_bracket_closes_on_the_next_line(self) -> None:
+        line = Sheet("Levy and Cohen 1998;) אב").read(("בא", 4, "rtl"), (");1998", 3, (5, 4, 0, 1, 2, 3)), ("Levy", 0, "ltr"), ("and", 1, "ltr"),
+                                                      (f"Cohen{RLM}", 2, "ltr"))
+        self.assertEqual(line.text, "בא (Levy and Cohen 1998;")
+
+    def test_direction_marks_go_where_they_hold_nothing(self) -> None:
+        line = Sheet("[X] קדבנ").read((f"נבדק{LRM}", 1, "rtl"), ("]X[", 0, "ltr"))
+        self.assertIn("נבדק [X]", line.text)
+        self.assertEqual([word.text for word in line.words], ["נבדק", "[X]"])
+        line = Sheet("[X] קדבנ").read((f"נבדק{LRM}", 1, "rtl"), ("[X]", 0, "ltr"))  # nothing to set: the line stays as it was read
+        self.assertEqual(line.text, f"נבדק{LRM} [X]")
+
+    def test_a_chain_of_comparisons(self) -> None:
+        line = Sheet(",L=4 < 9 אב").read(("בא", 3, "rtl"), (f",L=4{RLM}", 0, "ltr"), (">", 1, "ltr"), ("9", 2, "ltr"))
+        self.assertEqual(line.text, "בא L=4 < 9,")
 
     def test_a_number_beside_a_latin_word_stays_where_it_was(self) -> None:
         line = Sheet("אב Word (2016) גד").read(("דג", 3, "rtl"), (")2016(", 2, "ltr"), ("Word", 1, "ltr"), ("בא", 0, "rtl"))
@@ -199,7 +223,7 @@ class LineTest(unittest.TestCase):
 
     def test_a_limit_alone_has_its_sign_first(self) -> None:
         for visual, words, expected in (
-            ("10kb< אב", (("בא", 1, "rtl"), (f"10kb>{RLM}", 0, "ltr")), f"בא >10kb{RLM}"),
+            ("10kb< אב", (("בא", 1, "rtl"), (f"10kb>{RLM}", 0, "ltr")), "בא >10kb"),
             ("5< 7", (("5<", 0, "ltr"), ("7", 1, "ltr")), "5< 7"),
             ("50>", ((">50", 0, (2, 0, 1)),), "<50"), ("50>", (("50<", 0, "ltr"),), "<50"), ("< 50", (("50", 1, "ltr"), ("<", 0, "ltr")), "< 50"),
             ("50 ≤", (("50", 0, "ltr"), (">", 1, "ltr")), "≥ 50"),
@@ -248,7 +272,7 @@ class LineTest(unittest.TestCase):
         from heocr.ocr import bracketcells, pieces
 
         line = Sheet("[X] אב").read(("בא", 1, "rtl"), (f"]X[{RLM}", 0, "ltr"))
-        self.assertEqual(line.text, f"בא [X]{RLM}")
+        self.assertEqual(line.text, "בא [X]")
         x0, x1 = line.words[1].bbox[0], line.words[1].bbox[2]
         whole = pieces.Piece((line.bbox[2] / 2, 60.0), line.bbox[2], 60.0, 0.0)
         bracketcells.settle([(line, 0)], [whole], lambda i: (Image.new("L", (400, 60)), lambda x, y: (x, y)), lambda image: [(x0, x1, "[X]")])
@@ -292,6 +316,24 @@ class SecondReadingTest(unittest.TestCase):
         with signs.kept([line]):
             word.text, other.text, line.text = "66", "13", "66 13"
         self.assertEqual((word.text, line.text), ("<66", "<66 13"))
+
+
+class DisplayTest(unittest.TestCase):
+    def test_lines_as_they_are_seen(self) -> None:
+        for text, rtl, seen in (
+            ("אב (p<0.05).", True, ".(p<0.05) בא"),
+            ("משקל < 50", True, "50 > לקשמ"),
+            ("גד (12-30) אב", True, "בא (12-30) דג"),
+            ("אב Word (2016)", True, "Word (2016) בא"),
+            ("see (אב גד) now", False, "see (דג בא) now"),
+            (f"אב{LRM} [X]", True, " [X]בא"),  # the space goes with the Latin text
+            ("אב [X]", True, "[X] בא"),
+            (f"(CI:{RLM} 3-8)", True, "(3-8 :CI)"),
+            ("(CI: 3-8)", True, "(CI: 3-8)"),
+            ("1,899 ₪ אב", True, "בא ₪ 1,899"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(display(text, rtl), seen)
 
 
 class HocrTest(unittest.TestCase):
