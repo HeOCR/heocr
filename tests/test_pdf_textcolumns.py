@@ -238,5 +238,33 @@ class TallFontTablesTest(TallFontTest, TablesAreNotColumnsTest):
             y -= 14.5 * max(map(len, cells))
         self.assertNotIn("reading_order_column_major_unverified", read(lines).pages[0].flags)
 
+class TightBoxColumnsTest(unittest.TestCase):
+    """A browser can report boxes close to the visible outlines of Type 3 glyphs."""
+
+    def test_separately_painted_columns_with_tight_boxes(self):
+        right = [story("ימין", 52), story("ראשון", 48), story("המשך", 36)]
+        left = [story("שמאל", 38), story("שני", 49), story("סוף", 52)]
+        for gutter in (4, 20):
+            with self.subTest(gutter=gutter):
+                title = "עלון השכונה"
+                room = (470 - gutter) / 2
+                lines = [TextLine(title, 400, 790, 17)]
+                lines += column(right, 545, room, 752, size=11, leading=15, gap=2)[0]
+                lines += column(left, 545 - room - gutter, room, 752, size=11, leading=15, gap=4)[0]
+                TextColumnsTest.assert_order(self, read(lines, font_box=(-55, 535)), title, right, left)
+
+    def test_painted_pairs_with_tight_boxes_stay_rows(self):
+        labels = [f"פרטי הבקשה {name}" for name in ("אלף", "בית", "גימל", "דלת", "הא", "ואו", "זין", "חית")]
+        values = [f"ממתינים לאישור {name}" for name in ("קרן", "דנה", "נועה", "רנה", "אלון", "אורן", "משה", "יוסף")]
+        lines = [TextLine(value, x, 730 - i * 15, 11)
+                 for i, pair in enumerate(zip(labels, values))
+                 for x, value in zip((525, 255), pair)]
+        doc = read(lines, font_box=(-55, 535))
+        self.assertNotIn("reading_order_column_major_unverified", doc.pages[0].flags)
+        (table,) = tables_of(doc)
+        self.assertEqual([[cell.text for cell in row] for row in table.cells],
+                         [list(pair) for pair in zip(labels, values)])
+
+
 if __name__ == "__main__":
     unittest.main()

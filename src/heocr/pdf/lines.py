@@ -29,6 +29,7 @@ WORD_GAP_EM = 0.15
 # gaps along the line, and for the white between columns and rows (``textcolumns``), the letters count, not that room: in a
 # box taller than this the type size is taken (``Atom.em``).
 TALL_BOX_EM = 1.2
+TIGHT_BOX_EM = 0.75
 # ... unless the box is so much taller that the type size can't be right, as in many fonts drawn by the page itself.
 WRONG_SIZE_EM = 2.5
 # Rows cluster within 0.42 of the median height; a column gap is max(24 pt, 2.5 heights).
@@ -83,6 +84,7 @@ class Atom:
     before_space: bool = False  # and between this one and the next
     type_size: float = 0.0  # in points on the page, where it tells the letters' size better than a tall box; else 0
     run: tuple[int, int] = (0, 0)  # the text object the PDF draws it in, and that object's font; zeros where not known
+    column_em: float = 0.0  # painted font size when the character box is unusually tight
 
     @property
     def cx(self) -> float:
@@ -783,6 +785,17 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
     return text, ("rtl" if rtl else "ltr"), flags
 
 
+def short_paired_rows(rows: list[list[BuiltLine]]) -> bool:
+    """A producer can draw pairs of short fields one row at a time."""
+    if len(rows) < 4 or any(len(row) != 2 or any(len(line.text.split()) > 4 for line in row) for row in rows):
+        return False
+    extents = []
+    for row in rows:
+        indices = [a.index for line in row for a in line.atoms if not a.is_space]
+        extents.append((min(indices), max(indices)))
+    return all(upper[1] < lower[0] for upper, lower in zip(extents, extents[1:]))
+
+
 def clear_two_column_gutter(rendered_rows: list[list[BuiltLine]], median_height: float) -> bool:
     """A stable full-page two-column grid (still unverified)."""
     if len(rendered_rows) < 2 or any(len(row) != 2 for row in rendered_rows):
@@ -792,7 +805,8 @@ def clear_two_column_gutter(rendered_rows: list[list[BuiltLine]], median_height:
         centers = [(row[slot].bbox[0] + row[slot].bbox[2]) / 2 for row in rendered_rows]
         if max(centers) - min(centers) > tolerance:
             return False
-    return True
+    # A stable gap also occurs in short fields. Let the row reader handle them.
+    return not short_paired_rows(rendered_rows)
 
 
 def _side_marks(component: list[Atom]) -> list[str]:
