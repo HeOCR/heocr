@@ -41,12 +41,13 @@ def run_one(case):
         raise RuntimeError("A page did not run with the pinned default modern model")
     records = list(record_lines(document))
     text = document.text
-    gold = "\n".join(b["text"] for b in reference["blocks"])
-    errors = character_errors(gold, text)
+    character_scored = "ocr_text_layer" not in reference.get("text_quality", ())
+    errors = character_errors("\n".join(b["text"] for b in reference["blocks"]), text) if character_scored else (0, 0, 0)
     order, _ = geometry_score(reference, records, 1)
     result = {
         "id": [reference["id"], dpi, light_scan], "kind": reference["kind"],
         "edits": errors[0], "bag_edits": errors[1], "characters": errors[2],
+        "character_scored": character_scored,
         "adjacent_correct": order[0], "adjacent_seen": order[1], "adjacent_total": order[2],
         "flags": document.pages[0].flags,
         "record_sha256": hashlib.sha256(json.dumps(document.to_dict(), sort_keys=True).encode()).hexdigest(),
@@ -64,17 +65,18 @@ def summarize(rows):
         groups["all"].append(row)
         groups[row["kind"]].append(row)
         groups["controls" if row["kind"] in CONTROLS else "layout"].append(row)
-    print("kind\trasters\tordered CER\tbag CER\tadjacent pairs")
+    print("kind\trasters\tcharacter rasters\tordered CER\tbag CER\tadjacent pairs")
     for kind, group in groups.items():
         def sum_of(key):
             return sum(row[key] for row in group)
 
         def rate(n, d):
-            return n / d if d else float("nan")
+            return f"{n / d:.2%}" if d else "—"
 
-        print(f"{kind}\t{len(group)}\t{rate(sum_of('edits'),sum_of('characters')):.2%}"
-              f"\t{rate(sum_of('bag_edits'),sum_of('characters')):.2%}"
-              f"\t{rate(sum_of('adjacent_correct'),sum_of('adjacent_total')):.2%}")
+        scored = sum(row.get("character_scored", True) for row in group)
+        print(f"{kind}\t{len(group)}\t{scored}\t{rate(sum_of('edits'),sum_of('characters'))}"
+              f"\t{rate(sum_of('bag_edits'),sum_of('characters'))}"
+              f"\t{rate(sum_of('adjacent_correct'),sum_of('adjacent_total'))}")
 
 
 def main():
@@ -86,7 +88,7 @@ def main():
     p.add_argument("--truth", type=Path)
     p.add_argument("--pdfs", type=Path)
     p.add_argument("--split", choices=("open", "closed"))
-    p.add_argument("--workers", choices=range(1, 5), type=int, default=1)
+    p.add_argument("--jobs", "--workers", choices=range(1, 17), type=int, default=1)
     p.add_argument("--dpi", choices=(150, 300), type=int, action="append")
     p.add_argument("--digital-only", action="store_true")
     p.add_argument("--keep-open-text", action="store_true")
@@ -128,9 +130,13 @@ def main():
              for scan in ((False,) if a.digital_only else (False, True))]
     if not cases:
         p.error("No selected references")
-    with ProcessPoolExecutor(max_workers=a.workers) as pool:
-        for outcome in pool.map(run_one, cases):
-            print(json.dumps(outcome, ensure_ascii=False), flush=True)
+    if a.jobs == 1:
+        for case in cases:
+            print(json.dumps(run_one(case), ensure_ascii=False), flush=True)
+    else:
+        with ProcessPoolExecutor(max_workers=a.jobs) as pool:
+            for outcome in pool.map(run_one, cases):
+                print(json.dumps(outcome, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":
