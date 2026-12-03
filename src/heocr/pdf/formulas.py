@@ -11,6 +11,9 @@ sure formulas are taken:
 - operators stand between terms, and its brackets pair up. Two numbers side by side, a comma outside brackets, an arrow and
   any other mark end it. Brackets around the whole belong to the sentence.
 
+One thing can tell them apart: "3 + x = 8" typed into a right-to-left line is laid out as "x = 8 + 3", and a program that draws
+each direction run as an object of its own leaves "x = 8", "+" and "3" in three (``_typed``). Such a line is read as typed.
+
 Numbers alone ("3 + 5 = 8", "5 - 7", dates, amounts) are never one.
 """
 
@@ -46,9 +49,12 @@ def _kind(ch: str) -> str:
     return "X"
 
 
-def resolve_formulas(texts: list[str], types: list[str], resolved: list[str]) -> None:
-    """Settle the formulas of a right-to-left line: their units read left to right, their brackets as shown."""
+def resolve_formulas(texts: list[str], types: list[str], resolved: list[str], runs: list[tuple[int, int]]) -> None:
+    """Settle the formulas of a right-to-left line: their units read left to right, their brackets as shown. ``runs`` gives each
+    unit's text object and font (``Atom.run``)."""
     for a, b, marks, (left, right) in formula_spans(texts, types):
+        if _typed(texts, runs, a, b):
+            continue
         resolved[a:b] = ["L"] * (b - a)
         for k, mark in marks.items():
             texts[k] = mark
@@ -58,6 +64,24 @@ def resolve_formulas(texts: list[str], types: list[str], resolved: list[str]) ->
             while left > 0 and types[left - 1] == "N":  # "DNA — (p < 0.05) 15%": the dash comes after the remark
                 left -= 1
                 resolved[left] = "R"
+
+
+def _typed(texts: list[str], runs: list[tuple[int, int]], a: int, b: int) -> bool:
+    """Whether the PDF draws the formula in the direction runs of a right-to-left line: an operator between two numbers and the
+    number after it are each an object of their own, in one font, while the number before it shares one with what precedes it.
+    A formula drawn as one piece has no such seam, or has one at every sign or where the font changes."""
+    for k in range(a + 2, b - 2):
+        if texts[k] not in OPERATORS or texts[k] in RELATIONS or texts[k - 1] != " " or texts[k + 1] != " ":
+            continue
+        before, sign, after = runs[k - 2], runs[k], runs[k + 2]
+        if _kind(texts[k - 2]) != "D" or _kind(texts[k + 2]) != "D" or not sign[0] or before[1:] != sign[1:] or sign[1:] != after[1:]:
+            continue
+        lead = k - 2
+        while lead > a and (texts[lead] in " .,:" or _kind(texts[lead]) == "D"):
+            lead -= 1
+        if len({before[0], sign[0], after[0]}) == 3 and _kind(texts[lead]) != "D" and runs[lead] == before:
+            return True
+    return False
 
 
 def formula_spans(texts: list[str], types: list[str]) -> list[tuple[int, int, dict[int, str], tuple[int, int]]]:

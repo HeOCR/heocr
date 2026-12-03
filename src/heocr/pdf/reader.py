@@ -291,11 +291,12 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             place = ctypes.cast(obj, ctypes.c_void_p).value
             if place != scaled:
                 scaled, scale = place, _upright_scale(raw, textpage, index)
+                run = (place, ctypes.cast(raw.FPDFTextObj_GetFont(obj), ctypes.c_void_p).value or 0)
             em = size * scale
             tall = not rotated and TALL_BOX_EM * em < box[3] - box[1] <= WRONG_SIZE_EM * em
             # Keep the ligature letters at the same position, as PDFium does for mapped ligatures.
             for char in characters:
-                atom = Atom(char, *box, size or 1.0, index, repaired, font, after_space=follows_space, type_size=em if tall else 0.0)
+                atom = Atom(char, *box, size or 1.0, index, repaired, font, after_space=follows_space, type_size=em if tall else 0.0, run=run)
                 if rotated:
                     out.rotated += 1
                     out.rotated_atoms.append((atom, round(math.degrees(frame.angle(angle))) % 360))
@@ -1214,7 +1215,7 @@ def _rotated_blocks(doc: Document, index: int, rotated) -> tuple[list[Block], in
         for atom, angle in rotated:
             if min(abs(angle - target), 360 - abs(angle - target)) <= ROTATED_SNAP_DEG:
                 x0, y0, x1, y1 = _turn((atom.x0, atom.y0, atom.x1, atom.y1), target)
-                atoms.append(Atom(atom.text, x0, y0, x1, y1, atom.size, atom.index))
+                atoms.append(Atom(atom.text, x0, y0, x1, y1, atom.size, atom.index, run=atom.run))
         if not atoms:
             continue
         built = build_lines(atoms, rtl=doc._rtl)

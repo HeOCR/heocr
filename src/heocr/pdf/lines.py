@@ -82,6 +82,7 @@ class Atom:
     after_space: bool = False  # the PDF library put a word break between the character before it in the stream and this one
     before_space: bool = False  # and between this one and the next
     type_size: float = 0.0  # in points on the page, where it tells the letters' size better than a tall box; else 0
+    run: tuple[int, int] = (0, 0)  # the text object the PDF draws it in, and that object's font; zeros where not known
 
     @property
     def cx(self) -> float:
@@ -715,9 +716,10 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
             resolved[k] = side
         i = j
     if rtl:
-        resolve_formulas(texts, types, resolved)
+        runs = [atom.run if atom is not None else (0, 0) for _, atom in units]
+        resolve_formulas(texts, types, resolved, runs)
         _latin_brackets(texts, types, resolved, latin_lead)
-        resolve_formulas(texts, types, resolved)  # they are settled, whatever stands beside them
+        resolve_formulas(texts, types, resolved, runs)  # they are settled, whatever stands beside them
     elif "R" in types and "L" in types:
         _hebrew_in_ltr(texts, types, resolved)
     flags: list[str] = []
