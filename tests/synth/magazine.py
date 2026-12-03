@@ -15,8 +15,9 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 DPIS = (100, 150, 300)
-SPLITS = {"open": range(30), "closed": range(30, 60), "ordinary": range(100)}
+SPLITS = {"open": range(30), "closed": range(30, 60), "ordinary": range(300)}
 FAMILIES = ("wrapped_picture", "wrapped_box", "three_columns", "sidebar", "caption")
+CONTROLS = ("letter", "form", "table", "invoice", "report", "contents")
 BULLETS = ("■", "●", "•")
 SUBJECTS = (
     "השוק הישן", "הספרייה הקטנה", "חוף הרחצה", "שביל הרכבת", "גינת התבלינים",
@@ -75,6 +76,8 @@ def page(index, fonts, dpi=150, scan=False, *, ordinary=False):
     # color choices are independent per page, shared across that page's rasters.
     rng = random.Random((834821 if ordinary else 734892) + index)
     family = ("ordinary" if ordinary else FAMILIES[index % len(FAMILIES)])
+    if ordinary and index >= 100:
+        family += "_" + CONTROLS[(index - 100) % len(CONTROLS)]
     normal, bold = fonts[rng.randrange(len(fonts))]
     width, height = rng.randrange(1110, 1280), rng.randrange(1460, 1660)
     scale = dpi / 200
@@ -142,7 +145,53 @@ def page(index, fonts, dpi=150, scan=False, *, ordinary=False):
         pitch = max(size + 3, pitch)
     title = "סיפורי השכונה בעקבות ביקור ליד " + place if family == "three_columns" else "ביקור ליד " + place
     text("headline", title, right, rng.randrange(51, 74), rng.randrange(40, 49), strong=True)
-    if ordinary:
+    if ordinary and index >= 100:
+        left = margin + 30
+        full = width - 2 * margin
+        if family.endswith("_letter"):
+            text("greeting", "שלום לחברי השכונה", right, start, size)
+            words = Words()
+            for i in range(3):
+                flow(words, right, start + (i * 6 + 2) * pitch, [full] * (4 + i % 2), pitch, size)
+            text("signature", "בברכה צוות השכונה", right, start + 24 * pitch, size)
+        elif family.endswith("_report"):
+            col = (full - 62) // 2
+            flow(Words(), right, start, [col] * 14, pitch, size)
+            flow(Words(), right - col - 62, start + rng.randrange(12, 27), [col] * 13, pitch, size)
+            text("footnote", rng.choice(NOTES), right, height - 135, size - 4)
+        elif family.endswith("_contents"):
+            for i, subject in enumerate(rng.sample(SUBJECTS, len(SUBJECTS))):
+                y = start + i * (pitch + 12)
+                text("entry", subject, right, y, size)
+                text("page_link", str(5 + i * 4), left, y, size)
+                draw.line(pixels((left + 20, y + size / 2, right - 270, y + size / 2)), fill="#a1a1a1")
+        else:
+            columns = (right - 12, margin + full * .58, margin + full * .29)
+            if family.endswith("_form"):
+                for i, label in enumerate(("שם המקום", "יום הביקור", "שעת המפגש", "שם הקבוצה", "סוג פעילות", "הערות")):
+                    y = start + i * 60
+                    text("label", label, right, y, size)
+                    stroke = pixels((left, y + size, right - 220, y + size))
+                    draw.line(stroke, fill="#707070", width=max(1, round(scale)))
+                    if i % 2:
+                        text("entry", rng.choice(SUBJECTS), right - 239, y, size)
+            else:
+                labels = ("שם המוצר", "מספר פריטים", "מחיר ליחידה") if family.endswith("_invoice") else (
+                    "שם המקום", "מספר קבוצה", "כמות מבקרים")
+                for i, x in enumerate(columns):
+                    text("label", labels[i], x, start + 9, size, strong=True)
+                for j, subject in enumerate(rng.sample(SUBJECTS, 7)):
+                    y = start + 60 * (j + 1) + 9
+                    for k, value in enumerate((subject, str(10 + j), str((j + 3) * 7))):
+                        text("cell", value, columns[k], y, size)
+                if family.endswith("_table") or index % 4 == 0:
+                    xs = (margin, columns[2] + 16, columns[1] + 16, right)
+                    ys = range(start, start + 481, 60)
+                    for x in xs:
+                        draw.line(pixels((x, ys[0], x, ys[-1])), fill="#373737", width=max(1, round(scale * 2)))
+                    for y in ys:
+                        draw.line(pixels((xs[0], y, xs[-1], y)), fill="#373737", width=max(1, round(scale * 2)))
+    elif ordinary:
         if index % 5 == 0:
             # An ordinary right-aligned list of prices protects actual unruled tables.
             for i, label in enumerate(("דמי כניסה", "בקבוק מים", "כרטיס נוסף", "דמי משלוח", "סהכ לתשלום")):

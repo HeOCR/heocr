@@ -9,7 +9,7 @@ class MagazineFixtureTests(unittest.TestCase):
     def test_disjoint_splits_and_render_variants(self):
         self.assertFalse(set(SPLITS["open"]) & set(SPLITS["closed"]))
         self.assertEqual(len(SPLITS["open"]), len(SPLITS["closed"]))
-        self.assertEqual(len(SPLITS["ordinary"]), 100)
+        self.assertEqual(len(SPLITS["ordinary"]), 300)
         self.assertEqual(len({variants(i)[0] for i in SPLITS["open"]}), 6)
         self.assertEqual(len(variants(0, all_variants=True)), 6)
 

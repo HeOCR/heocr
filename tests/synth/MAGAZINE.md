@@ -2,8 +2,8 @@
 
 `magazine.py` generates fictional CC0 Hebrew text and procedural illustrations.
 There are 60 magazine designs with varied page sizes, text, fonts and block
-positions across five families, plus 100 ordinary pages. The ordinary set
-includes single-column prose and unruled price lists. Each reference contains
+positions across five families, plus 300 ordinary pages. The ordinary set
+includes letters, single-column prose, forms, tables, invoices, two-column reports and contents pages. The first 100 seeds retain the original prose and price-list controls. Each reference contains
 the exact text of each line or label in intended reading order and its pixel
 box. Photos are represented by procedural illustrations.
 
