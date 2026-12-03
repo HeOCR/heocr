@@ -4,7 +4,8 @@
 Use the same Hebrew font files and stock Tesseract build for every arm. Install
 rapidfuzz in the study environment. The 100 new seeds are read only after choice
 of repair. Each split covers every angle and DPI; each page has one angle/DPI.
-Set OMP_THREAD_LIMIT=1 and use --jobs 4 for parallelism on a four-core machine.
+Use --jobs 1 for a sequential run. On a dedicated host set OMP_THREAD_LIMIT=1
+and pass its allotted process count with --jobs.
 """
 from __future__ import annotations
 
@@ -192,9 +193,17 @@ def main():
     start = time.perf_counter()
     arms = args.arm or ("main", "raster", "geometry")
     print(json.dumps(headers), flush=True)
-    with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-        for case, outputs in pool.map(task, ((case, fonts, arms, args.model) for case in cases_)):
+    tasks = ((case, fonts, arms, args.model) for case in cases_)
+
+    def emit(results):
+        for case, outputs in results:
             print(json.dumps(dict(case=case, arms=outputs)), flush=True)
+
+    if args.jobs == 1:
+        emit(map(task, tasks))
+    else:
+        with ProcessPoolExecutor(max_workers=args.jobs) as pool:
+            emit(pool.map(task, tasks))
     print(json.dumps(dict(wall_seconds=time.perf_counter() - start)), flush=True)
 
 
