@@ -968,6 +968,8 @@ def build_lines(atoms: list[Atom], rtl: bool | None = None, default_rtl: bool | 
             built_rows.append(rendered)
     for line in _english_lines([line for row in built_rows for line in row], ltr_document or rtl is False or default_rtl is False):
         line.text, line.direction, line.flags = logical_text(line.atoms, page_rtl, ltr=True)
+    if page_rtl:
+        _end_left_to_right_paragraphs(built_rows)
     has_columns = any(len(row) > 1 for row in built_rows)
     clear_two = has_columns and clear_two_column_gutter(built_rows, median_height)
     if clear_two:
@@ -980,6 +982,21 @@ def build_lines(atoms: list[Atom], rtl: bool | None = None, default_rtl: bool | 
     if has_columns:
         flags.append("reading_order_column_major_unverified" if clear_two else "reading_order_unresolved_columns")
     return PageLines(lines, flags, invalid == 0 and not has_columns, has_columns, clear_two)
+
+
+PARAGRAPH_WORDS = 3
+
+
+def _end_left_to_right_paragraphs(built_rows: list[list[BuiltLine]]) -> None:
+    """A line with no letters ("1995.") takes the page's direction. Under a line of left-to-right text, short and at its
+    left edge, it ends that paragraph: a right-to-left one would end at the right."""
+    for (above, *more), (line, *others) in zip(built_rows, built_rows[1:]):
+        height = line.bbox[3] - line.bbox[1]
+        if (more or others or above.direction != "ltr" or line.direction != "rtl" or any(ch.isalpha() for ch in line.text)
+                or len(above.text.split()) < PARAGRAPH_WORDS or line.bbox[1] - above.bbox[3] > 1.5 * height
+                or abs(line.bbox[0] - above.bbox[0]) > 0.5 * height or above.bbox[2] - line.bbox[2] < 3 * height):
+            continue
+        line.text, line.direction, line.flags = logical_text(line.atoms, False)
 
 
 def carry_latin_context(lines: list[BuiltLine]) -> None:
