@@ -80,6 +80,9 @@ the crop is aligned to the known text. The returned error describes those
 lines; it does not measure page layout, unknown text or missing lines outside
 the provided crops. Publish coverage alongside error figures.
 
+See the [follow-up crop audit and evidence comparison](CUT-AUDIT.md) for the
+next experiment on this roster.
+
 ## Expanded development results
 
 The original pilot classified every open-half document as ordinary. In 50

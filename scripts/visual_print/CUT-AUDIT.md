@@ -52,3 +52,58 @@ training set. Parts 5 and 7 together list 18 distinct editions dated before
 1900. Adding every title listed for the other parts, even newer ones and
 duplicates, gives an upper bound of 164 before removing development volumes
 and applying the gate. [Public line-pair release](https://huggingface.co/datasets/HeOCR/hebrew-print-line-pairs/tree/4dd8843d59b3faa8c2629190c148dd3fe612d88a)
+
+## Frozen document comparison
+
+Pooling the existing crop scores on A raised old-print detection from one to
+four volumes. Cleaner body crops raised the pooled classifier's pointed count
+from 3/7 to 6/7 on A. With the independent mark signal it reached 7/7 on A, but
+both body-crop methods assigned the 1848 prayer book to pointed. The orientation
+pass produced the same document counts as the body cropper on A.
+
+The pod chose the route that made the fewest ordinary, mixed and literature
+switches, then the fewest cross-specialist choices, then maximized pointed and
+old-print recall on A. That picked pooled classifier scores on the original
+crops. It froze the original-crop thresholds for all three arms before the
+single B pass. The clipped log-odds means needed 3.263795 for pointed and 0.25
+for old print. The marks arm needed at least half of the lines to show marks
+under or over at least 18% of their letters. The combined arm added the mark
+signal to the pointed odds and needed a score of 2.013795.
+
+| Half | Rule | Ordinary switched | Pointed found | Old print found | Unpointed literature switched |
+| --- | --- | ---: | ---: | ---: | ---: |
+| A | Pooled classifier, selected | 0/84 | 3/7 | 4/6 | 0/7 |
+| B | Pooled classifier, selected | 0/79 | 3/7 | 4/6 | 2/12 |
+| A | Marks alone | 0/84 | 7/7 | 0/6 | 0/7 |
+| B | Marks alone | 0/79 | 6/7 | 0/6 | 0/12 |
+| A | Combined | 0/84 | 6/7 | 4/6 | 0/7 |
+| B | Combined | 0/79 | 6/7 | 4/6 | 2/12 |
+
+All three arms kept the default on the 30 invented mixed documents. On A,
+the marks and combined arms assigned the genuinely vocalized 1848 prayer
+book to pointed, which counts as a miss under its old-print label. Median
+preflight with both signals on the 16-vCPU study pod was 0.54 s for A's 195
+pages and 0.60 s for B's 191 pages, per document. The run's maximum quote was
+$0.74. GPU spend for this round was zero.
+
+The 53 line crops already have fixed-default and named-specialist edit counts
+from the earlier run. Mapping their new document choices to those same readings
+gives the table below. The marks and combined arms recovered all 54 of the
+named pointed model's saved edits on these lines. The pooled-only arm recovered
+zero. All arms selected the modern model on the scored old-print lines.
+
+| Half and kind | Lines | Default edits | Named edits | Pooled edits | Marks edits | Combined edits |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A pointed | 23 | 338 | 308 | 338 | 308 | 308 |
+| B pointed | 12 | 41 | 17 | 41 | 17 | 17 |
+| A old print | 6 | 5 | 5 | 5 | 5 | 5 |
+| B old print | 12 | 10 | 13 | 10 | 10 | 10 |
+
+Keep the current opt-in router. The frozen selection found only 6/14 pointed
+volumes and switched two unpointed literature documents. The separate mark
+signal found 13/14 pointed and zero old-print volumes. The next decision needs
+fresh book-disjoint confirmation, crop labels for genuine niqqud and mixed
+text, a routing label for vocalized historical prayer, and many more dated
+historical editions with Rashi, ordinary square type and press. Use
+same-period unpointed literature and marked passages in ordinary documents as
+controls.
