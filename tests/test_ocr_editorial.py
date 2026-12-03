@@ -68,3 +68,13 @@ class EditorialOrderTest(unittest.TestCase):
         self.assertTrue(order.accepts_tables([TableRows([], [left[4], right[4]])]))
         amount = line(739, 261, "123")
         self.assertFalse(order.accepts_tables([TableRows([], [left[4], amount])]))
+
+    def test_caption_follows_the_single_column_its_picture_interrupts(self):
+        image = Image.new("L", (800, 1100), 255)
+        ImageDraw.Draw(image).rectangle((590, 300, 727, 470), fill=125)
+        left = [line(300, 145 + i * 30) for i in range(14)]
+        right = [line(735, y) for y in (140, 171, 202, 233, 530, 560, 590, 620)]
+        caption = line(715, 480, "תמונה מתוך העיר", 16)
+        order = editorial_order(image, [*left, caption, *right])
+        self.assertIsNotNone(order)
+        self.assertEqual(order.lines, [*right, caption, *left])
