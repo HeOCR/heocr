@@ -292,3 +292,43 @@ def reread_cells(engine, cells, other=None) -> list[str]:
             if flag not in holder:
                 holder.append(flag)
     return flags
+
+
+CELL_WORDS = 4  # a line this short can be a table cell
+_DASHES = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014\u2212"), "-")
+
+
+def _plain(text: str) -> str:
+    """A number without what may stand around it: a currency sign, a bracket, a direction mark, a last full stop."""
+    return re.sub(r"[^\d.,%:/+\-]", "", text.translate(_DASHES)).strip(".,:")
+
+
+def confirm_lines(engine, gray, lines, other=None) -> None:
+    """Read every number in the page's short lines again, however sure its first reading was, and mark those that are
+    not borne out: neither by the page's reader in both sizes, nor by ``other()``. Nothing is changed in the text."""
+    figures = []
+    for line in lines:
+        if not 0 < len(line.words) <= CELL_WORDS:
+            continue
+        settled = {r["second"] for r in line.number_readings if r.get("lone") and r.get("used") is not False}
+        for word in line.words:
+            if any(ch.isdigit() for ch in word.text) and word.text not in settled:
+                image = cut(gray, word.bbox)
+                if image is None:
+                    word.unconfirmed = True
+                else:
+                    figures.append(Figure(word.text, word.confidence, image, word))
+    if not figures:
+        return
+    images = [figure.image for figure in figures]
+    try:
+        reader = other() if other is not None else None
+        words, smaller = read_crops(engine, images), read_crops(engine, images, SMALLER)
+        others = read_crops(reader, images, SMALLER, LINE_PSM) if reader is not None else [None] * len(images)
+    except (OcrUnavailable, OSError, ValueError):
+        words = smaller = others = [None] * len(images)
+    for figure, word, small, reading in zip(figures, words, smaller, others, strict=True):
+        first = _plain(figure.text)
+        own = word is not None and _plain(word[0]) == _plain(small[0]) == first
+        if not (own or reading is not None and _plain(reading[0]) == first):
+            figure.place.unconfirmed = True

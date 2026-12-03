@@ -92,9 +92,12 @@ class Line:
     _form_mark_reading: tuple[str, str] | None = field(default=None, repr=False, compare=False)
     _form_grid_words: tuple[tuple[str, list[float]], ...] = field(default=(), repr=False, compare=False)
     number_boxes: list[dict[str, Any]] | None = None
+    flags: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         out = {"text": self.text, "bbox": _round_box(self.bbox), "direction": self.direction}
+        if self.flags:
+            out["flags"] = list(self.flags)
         boxes = _number_boxes_for_text(self.text, self.number_boxes)
         if boxes:
             out["number_boxes"] = boxes

@@ -57,6 +57,7 @@ class OcrWord:
     text: str
     bbox: list[float]  # pixels of the recognized image, top-left origin
     confidence: float
+    unconfirmed: bool = False  # a number that no second reading bore out (``lone.confirm_lines``)
 
 
 @dataclass

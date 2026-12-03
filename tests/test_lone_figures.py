@@ -234,5 +234,32 @@ class RealTesseractTest(unittest.TestCase):
         self.assertEqual(line.text, "7")
 
 
+class ConfirmTest(unittest.TestCase):
+    def marked(self, *batches, texts=("62", "415"), other=None):
+        image, boxes = drawn((texts[0], 100), (texts[1], 500))
+        lines = [OcrLine(text, box, [99.0], ("1", "1"), [OcrWord(text, box, 99.0)]) for text, box in zip(texts, boxes)]
+        lone.confirm_lines(Again(*batches), image, lines, other)
+        return [line.words[0].unconfirmed for line in lines], [line.text for line in lines]
+
+    def test_a_sure_number_is_read_again_too_and_stays_as_it_was_read(self):
+        same, changed = [("62", 95.0), ("415", 95.0)], [("62", 95.0), ("475", 95.0)]
+        self.assertEqual(self.marked(same), ([False, False], ["62", "415"]))
+        self.assertEqual(self.marked(same, changed), ([False, True], ["62", "415"]))  # the sizes do not agree
+        self.assertEqual(self.marked(changed), ([False, True], ["62", "415"]))
+
+    def test_a_reader_of_another_kind_can_bear_it_out(self):
+        changed = [("62", 95.0), ("475", 95.0)]
+        self.assertEqual(self.marked(changed, other=lambda: Again([("02", 95.0), ("₪415.", 95.0)]))[0], [False, False])
+        self.assertEqual(self.marked(changed, other=lambda: None)[0], [False, True])
+
+    def test_a_failed_reading_confirms_nothing(self):
+        self.assertEqual(self.marked(OcrUnavailable("gone"))[0], [True, True])
+
+    def test_long_lines_are_left_out(self):
+        image, (box, _) = drawn(("62", 100), ("7", 500))
+        line = OcrLine("בשנת 62 היו כאן שלושה", box, [99.0] * 5, ("1", "1"), [OcrWord(t, box, 99.0) for t in "בשנת 62 היו כאן שלושה".split()])
+        lone.confirm_lines(Again([("", -1.0)]), image, [line])
+        self.assertFalse(any(word.unconfirmed for word in line.words))
+
 if __name__ == "__main__":
     unittest.main()

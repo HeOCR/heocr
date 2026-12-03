@@ -2691,18 +2691,22 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
                                        (first_block, first_unread, first_page))
 
 
-def _misread_tables(unread) -> bool:
-    """Whether the ordinary reading of a page reports table cells it knows it misread."""
-    return any(entry.reason in MISREAD_CELLS for entry in unread)
+def _misread_tables(blocks, unread) -> bool:
+    """Whether the ordinary reading of a page reports enough table cells it knows it misread. One or two in a good table are
+    no reason to read it another way: short cells get lost there."""
+    misread = sum(entry.reason in MISREAD_CELLS for entry in unread)
+    filled = sum(bool(cell.text.strip()) for block in blocks if block.kind == "table" for row in block.cells or () for cell in row)
+    return misread >= MISREAD_CELLS_MIN or 0 < misread >= MISREAD_CELLS_SHARE * filled
 
 
 def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                                    rendered, turn, first: tuple[int, int, int]) -> None:
-    """A page whose table cells the ordinary reading flags as misread, or whose unruled table it read column by column, is read piece by piece too, and that reading replaces
-    it unless the ordinary one has clearly more sure letters. A page that reads well is never touched."""
+    """A page whose table cells the ordinary reading flags as misread, or whose unruled table it read column by column, is read
+    piece by piece too, and that reading replaces it unless the ordinary one has clearly more sure letters. A page that reads
+    well is never touched. Figures in its tables that no second reading bears out are flagged: they look as sure as the rest."""
     first_block, first_unread, first_page = first
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc) or time_up(doc)
-            or not (_misread_tables(doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:]))):
+            or not (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:]))):
         return
     ordinary = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
     del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
@@ -2713,7 +2717,7 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
             return
         if rendered[1] * 72 < RENDER_DPI:
             flags = flags + ["render_dpi_reduced"]
-    sure, _ = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn)
+    sure, _ = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn, confirm=True)
     if (sure is not None and _sure_letters(doc.blocks[first_block:]) * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0])
             and rows_apart(doc.blocks[first_block:]) <= rows_apart(ordinary[0])):
         doc.pages[-1].flags.append("ocr_pieces_for_misread_tables")
@@ -2743,6 +2747,7 @@ PIECES_SURE = 85.0  # words averaging less: the page is read the ordinary way to
 PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters
 PIECES_ON_SCANS_AGAINST = 1.25  # a page the ordinary reading misread tables of, read piece by piece: that reading stays unless the ordinary has this many times its sure letters
 MISREAD_CELLS = ("table_cell_garbled", "table_cell_not_a_number")  # the ordinary reading's own entries for table cells it knows it misread
+MISREAD_CELLS_MIN, MISREAD_CELLS_SHARE = 4, 0.08  # a page with this many of them, or this share of its filled cells, is read piece by piece
 PIECES_PARAGRAPH = 0.8  # line heights of space between two lines start a new block
 
 
@@ -2814,9 +2819,11 @@ def _sure_letters(blocks) -> int:
                for block in blocks if ((block.ocr or {}).get("mean_confidence") or 0) >= PLAIN_REREAD_SURE)
 
 
-def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn) -> tuple:
+def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn,
+                      *, confirm: bool = False) -> tuple:
     """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so, and the turn the
-    page is to be read in from here on (``turn``, or the one found here)."""
+    page is to be read in from here on (``turn``, or the one found here). ``confirm``: look at every figure in its short lines
+    again, and flag those in tables that are not borne out."""
     from heocr.ocr import pieces as found, wayup
 
     engine = engine_for(doc)
@@ -2851,6 +2858,8 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     gray = image.convert("L")
     if _lone_figures(doc):
         lone.reread_lines(engine, gray, result.lines, lambda: number_model_for(doc))
+    if confirm:
+        lone.confirm_lines(engine, gray, result.lines, lambda: number_model_for(doc))
     numbers = _ocr_number_engine(doc)
     number_words = None
     if numbers is not None and numbers is not engine:
@@ -2870,6 +2879,11 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         signals["ocr_page_turn_degrees"] = turn[0]
         _unquarter_records(doc, first_block, first_unread, index, turn[0], size)
     flags = flags + ["ocr_photo_pieces"] + (["unruled_tables"] if has_tables else []) + (["ocr_short_for_ink"] if short else [])
+    unconfirmed = sum(UNCONFIRMED in item.flags for block in doc.blocks[first_block:] if UNCONFIRMED in block.flags
+                      for item in (block.lines or [cell for row in block.cells or () for cell in row]))
+    if unconfirmed:
+        signals["ocr_table_figures_unconfirmed"] = unconfirmed
+        flags.append(UNCONFIRMED)
     if short:
         doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index,
                                  detail=f"{unread:.0%} of the text found on the photo, by length, gave no words or only doubtful ones"))
@@ -2933,12 +2947,19 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
             count = 0
             for in_rows, group in _row_runs(part):
                 joined = [_one_line(row, group[0][1] if in_rows else number) for row, number in group]
+                first = len(doc.blocks)
                 count += _ocr_blocks(doc, index, engine, OcrResult(joined), scale,
                                      flags=["ocr_photo_pieces", *(["ocr_rows"] if in_rows else [])])
+                if in_rows:
+                    for record, line in zip([record for block in doc.blocks[first:] for record in block.lines], joined, strict=True):
+                        record.flags += [UNCONFIRMED] * any(word.unconfirmed for word in line.words)
+                    for block in doc.blocks[first:]:
+                        block.flags += [UNCONFIRMED] * any(record.flags for record in block.lines)
         characters += count
     return characters, bool(tables)
 
 
+UNCONFIRMED = "table_figures_unconfirmed"  # a table, cell or row holds a figure that no second reading bore out
 PIECES_CELL_GAP = 1.5  # line heights: pieces of a row this far apart are cells, not words (a word space is about a third)
 
 
@@ -3594,7 +3615,8 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
     blocks: list[Block] = []
     read = 0
     for table in tables:
-        cells = [[Cell("\n".join(piece.text for piece in cell)) for cell in row] for row in table.rows]
+        cells = [[Cell("\n".join(piece.text for piece in cell), flags=[UNCONFIRMED] * any(word.unconfirmed for piece in cell for word in piece.words))
+                  for cell in row] for row in table.rows]
         read += sum(1 for row in cells for cell in row for ch in cell.text if not ch.isspace())
         replaced = sum(line.numbers_replaced for line in table.lines)
         readings = [r for line in table.lines for r in line.number_readings]
@@ -3612,7 +3634,8 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                 checks={"number_readings": readings} if readings else None,
                 flags=["unruled_table", "ocr_unverified"] + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
                 + (["numbers_from_second_reading"] if replaced else [])
-                + (["number_disagreement"] if any(r.get("lone") and r.get("used") is False for r in readings) else []),
+                + (["number_disagreement"] if any(r.get("lone") and r.get("used") is False for r in readings) else [])
+                + [UNCONFIRMED] * any(cell.flags for row in cells for cell in row),
             )
         )
     return blocks, read
