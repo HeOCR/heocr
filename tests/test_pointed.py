@@ -101,6 +101,13 @@ class PointedTest(TestCase):
         route = doc.options['ocr']['model_route']
         self.assertEqual((route['domain'], route['reason']), ('modern-documents', 'sparse_vowel_marks'))
 
+    def test_a_short_sample_records_why_it_kept_the_default(self):
+        image = invented_page(range(17)).crop((0, 0, 740, 105))
+        with patch('heocr.pdf.reader._ocr_page'):
+            doc = extract(raster(image))
+        route = doc.options['ocr']['model_route']
+        self.assertEqual((route['domain'], route['reason']), ('modern-documents', 'too_few_strips'))
+
     def test_missing_specialist_keeps_ordinary_and_records_why(self):
         with (patch('heocr.models.resolve', side_effect=ModelError('missing')),
               patch('heocr.pdf.reader._ocr_page')):

@@ -194,7 +194,7 @@ def detect_pointed(doc, page_count, read_page) -> None:
 
     strips, lines, marked, checked = pointed.evidence(pages())
     selected, reason = pointed.decision(strips, lines, marked, checked)
-    if time_up(doc) or strips < pointed.MIN_CROPS:
+    if time_up(doc) or not sampled:
         return
     record = {"mode": "marks", "domain": DEFAULT_DOMAIN, "model": settings["model"], "reason": reason,
               "sampled_pages": sampled, "marked_lines": marked, "checked_lines": checked, "lines": lines}
