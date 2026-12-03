@@ -22,7 +22,7 @@ from heocr import repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
-from heocr.ocr import lone, orientation, rowsums
+from heocr.ocr import beside, lone, orientation, rowsums
 from heocr.ocr import signs as mark_shapes
 from heocr.ocr.tesseract import Asking, OcrLine, OcrResult, OcrWord, ReadLater, Tesseract, forget_ahead, read_wanted
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
@@ -3706,6 +3706,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         untabled = tickboxes.put_back(untabled, tickboxes.outside(ticks, [t.bbox for t in grids], scale), scale * 72)
     if image is ticks_on:
         untabled = digitboxes.put_back(untabled, digit_rows, scale * 72)
+    if columns is None and doc._rtl and not (doc._photo or camera_jpeg or page_failed):
+        items = beside.in_items(untabled.lines)
+        if items is not None:
+            columns, untabled = items, OcrResult(items, untabled.line_model_sha256)
+            flags = flags + ["reading_order_ocr_items"]
     read = _ocr_blocks(doc, index, engine, untabled, scale,
                        form_tables=form_tables, margin_page=margin_page, line_records=line_records)
     if columns is None and _order_ocr_paragraphs(doc.blocks, first):
