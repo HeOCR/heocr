@@ -55,7 +55,7 @@ from heocr.pdf import numberflags
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
-from heocr.pdf.lines import Atom, PageLines, build_lines, has_hebrew, line_is_rtl, logical_text, paragraphs
+from heocr.pdf.lines import TALL_BOX_EM, WRONG_SIZE_EM, Atom, PageLines, build_lines, has_hebrew, line_is_rtl, logical_text, paragraphs
 from heocr.pdf.columns import UNRESOLVED, Segment, arrange, compact_table_hint
 from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
@@ -110,6 +110,13 @@ def _spelled_out(raw, textpage, index: int, count: int, obj) -> tuple[str, int]:
                for i in range(index + 1, index + size)):
             return sign, size
     return "", 1
+
+
+def _upright_scale(raw, textpage, index: int) -> float:
+    """How much the text matrix enlarges a character's font size, measured across its line; 0 when it isn't known."""
+    m = raw.FS_MATRIX()
+    along = math.hypot(m.a, m.b) if raw.FPDFText_GetMatrix(textpage, index, ctypes.byref(m)) else 0.0
+    return abs(m.a * m.d - m.b * m.c) / along if along else 0.0
 
 
 def _same_object(a, b) -> bool:
@@ -185,6 +192,7 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
         skip_next = False
         skip = 0
         after_space = False
+        scaled, scale = None, 1.0
         for index in range(count):
             if skip_next:
                 skip_next = False
@@ -277,9 +285,14 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 # The lean would close the gaps between words.
                 box = frame.box(*slant.upright_box(left, bottom, right, top))
             rotated = angle >= 0 and abs(math.sin(frame.angle(angle))) > ROTATED_SIN and not ch.isspace()
+            place = ctypes.cast(obj, ctypes.c_void_p).value
+            if place != scaled:
+                scaled, scale = place, _upright_scale(raw, textpage, index)
+            em = size * scale
+            tall = not rotated and TALL_BOX_EM * em < box[3] - box[1] <= WRONG_SIZE_EM * em
             # Keep the ligature letters at the same position, as PDFium does for mapped ligatures.
             for char in characters:
-                atom = Atom(char, *box, size or 1.0, index, repaired, font, after_space=follows_space)
+                atom = Atom(char, *box, size or 1.0, index, repaired, font, after_space=follows_space, type_size=em if tall else 0.0)
                 if rotated:
                     out.rotated += 1
                     out.rotated_atoms.append((atom, round(math.degrees(frame.angle(angle))) % 360))
