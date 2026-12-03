@@ -2950,7 +2950,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if confirm:
         (lone.settle_lines if drop else lone.confirm_lines)(engine, gray, result.lines, lambda: number_model_for(doc))
     first_block, first_unread = len(doc.blocks), len(doc.unread)
-    characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale)
+    characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale, gray)
     if confirm:
         _table_arithmetic(doc.blocks[first_block:])
     if drop:
@@ -3055,7 +3055,7 @@ def _bracket_boxes(gray, read, pieces) -> int:
     return bracketcells.settle(read, pieces, crop, bracket_boxes)
 
 
-def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float) -> tuple[int, bool]:
+def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, gray) -> tuple[int, bool]:
     """The pieces' lines as blocks in reading order, tables in rows. Returns the characters and whether there are tables."""
     from heocr.ocr import pieces as found
 
@@ -3071,7 +3071,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
 
     lines = [line for line, _ in read]
     place(level.rows())
-    tables = table_rows(lines, scale, doc._rtl, cell_lines=True) if OCR_TABLE_ROWS else []
+    tables = table_rows(lines, scale, doc._rtl, cell_lines=True, page_image=gray) if OCR_TABLE_ROWS else []
     place(level.boxes)
     tables.sort(key=lambda t: t.bbox[1])
     held = {id(line) for table in tables for line in table.lines}
@@ -3205,12 +3205,13 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     if sure < max(PLAIN_REREAD_MIN, PLAIN_REREAD_TIMES * had):
         return False
     # Tesseract reads an unruled table, or one whose rules it cannot see, column by column: its cells go back in rows.
-    tables = table_rows(result.lines, scale, doc._rtl) if OCR_TABLE_ROWS else []
+    gray = image.convert("L")
+    tables = table_rows(result.lines, scale, doc._rtl, page_image=gray) if OCR_TABLE_ROWS else []
     in_tables = {id(line) for table in tables for line in table.lines}
     running = [line for line in result.lines if id(line) not in in_tables]
     if _scrambled(running):
         return False
-    short, outside = short_for_ink(image.convert("L"), result)
+    short, outside = short_for_ink(gray, result)
     del doc.blocks[first_block:]
     del doc.unread[first_unread:]
     read = _ocr_blocks(doc, index, engine, OcrResult(running), scale, flags=["ocr_plain_reread"])
@@ -3549,13 +3550,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if restored:
         signals["ocr_word_order_lines"] = restored
     ltr_changes = ocr_layout.normalize_ltr(result.lines) if layout and doc._rtl else 0
-    unruled = table_rows(result.lines, scale, doc._rtl, layout=layout) if OCR_TABLE_ROWS else []
+    gray = page_image.convert("L")
+    unruled = table_rows(result.lines, scale, doc._rtl, layout=layout, page_image=gray) if OCR_TABLE_ROWS else []
     taken = {id(line) for table in unruled for line in table.lines}
     if english_page is not None and numbers.lang == "eng":
         english, english_size = english_page
         body = (line for line in result.lines if id(line) not in taken)
         reread_latin_runs(page_image, round(scale * 72), body, english, english_size, lambda: latin_reviewer_for(doc))
-    gray = page_image.convert("L")
     short, outside_share = short_for_ink(gray, result)
     recovered_lines = 0
     pixel_gap_lines = 0
@@ -3625,7 +3626,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if spots_read:
             result = recovered.result
             flags = flags + ["ocr_short_text_recovered"]
-            tables = table_rows(result.lines, scale, doc._rtl, layout=layout) if OCR_TABLE_ROWS else []
+            tables = table_rows(result.lines, scale, doc._rtl, layout=layout, page_image=gray) if OCR_TABLE_ROWS else []
             if sum(len(table.lines) for table in tables) >= sum(len(table.lines) for table in unruled):
                 unruled = tables
                 taken = {id(line) for table in unruled for line in table.lines}

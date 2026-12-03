@@ -110,6 +110,31 @@ class OcrRowsTest(unittest.TestCase):
         lines = [line(words_right, 300 + 80 * r, "1") for r in range(5)] + [line(words_left, 300 + 80 * r, "2") for r in range(5)]
         self.assertEqual(table_rows(lines, SCALE, rtl=True), [])
 
+    def test_columns_wrapping_a_dark_inset_keep_their_lines(self) -> None:
+        from PIL import Image, ImageDraw
+
+        narrow = [line([("בשביל", x, x + 55), ("ליד", x - 61, x - 16)], y, col)
+                  for col, x in (("1", 1960), ("2", 550))
+                  for y in range(600, 900, 60)]
+        wider = [line([("מילה", x - 78 * i, x - 78 * i + 55) for i in range(5)], y, col)
+                 for col, x in (("1", 1960), ("2", 770))
+                 for y in (480, 540)]
+        lines = wider + narrow
+        white = Image.new("L", (2200, 1000), 255)
+        inset = white.copy()
+        ImageDraw.Draw(inset).rectangle((700, 580, 1800, 918), fill=145)
+
+        for photos in (False, True):
+            with self.subTest(photo_reader=photos):
+                opts = {"cell_lines": photos}
+                self.assertEqual(len(table_rows(lines, SCALE, rtl=True, page_image=white, **opts)), 1)
+                self.assertEqual(len(table_rows(narrow, SCALE, rtl=True, page_image=inset, **opts)), 1)
+                self.assertEqual(table_rows(lines, SCALE, rtl=True, page_image=inset, **opts), [])
+                # Amounts remain table evidence even with the same decoration and surrounding text.
+                amount = [line([("45", 550, 605)], y, "2") for y in range(600, 900, 60)]
+                self.assertEqual(len(table_rows(wider + narrow[:5] + amount, SCALE, rtl=True,
+                                                page_image=inset, **opts)), 1)
+
     def test_two_rows_are_not_a_table(self) -> None:
         lines = [ln for ln in column_major() if ln.bbox[1] < 300 + 80 * 2]
         self.assertEqual(table_rows(lines, SCALE, rtl=True), [])

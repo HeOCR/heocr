@@ -404,7 +404,53 @@ def _label_and_amounts(row: list[Piece], rtl: bool) -> bool:
             and all(_AMOUNT.fullmatch(piece.text.strip()) for piece in ordered[1:]))
 
 
-def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False) -> list[TableRows]:
+def _wraps_inset(table: TableRows, lines: list[OcrLine], gray, height: float) -> bool:
+    """Two short prose lanes flank a solid inset and widen again outside it."""
+    if len(table.rows[0]) != 2:
+        return False
+    sides = [[p for cell in column for p in cell] for column in zip(*table.rows, strict=True)]
+    if min(map(len, sides)) < MIN_ROWS or any(any(ch.isdigit() for ch in p.text) for side in sides for p in side):
+        return False
+    bands = sorted((min(p.bbox[0] for p in side), max(p.bbox[2] for p in side),
+                    statistics.median(p.bbox[2] - p.bbox[0] for p in side)) for side in sides)
+    (left_start, left, left_width), (right, right_end, right_width) = bands
+    gap = right - left
+    if gap < 5 * height:
+        return False
+    _, top, _, bottom = table.bbox
+    if not 0 <= left_start < left < right < right_end <= gray.width or not 0 <= top < bottom <= gray.height:
+        return False
+
+    def crop(x0, y0, x1, y1):
+        return gray.crop(tuple(round(v) for v in (x0, y0, x1, y1)))
+
+    # A rule or a few marks in the gutter are insufficient. The central area
+    # must be much darker than the paper in both prose lanes throughout the run.
+    paper = min(statistics.median(crop(x0, top, x1, bottom).resize((9, 9)).tobytes())
+                for x0, x1 in ((left_start, left), (right, right_end)))
+    for i in range(3):
+        band = crop(left + gap / 4, top + i * (bottom - top) / 3,
+                    right - gap / 4, top + (i + 1) * (bottom - top) / 3)
+        if sum(band.histogram()[:max(0, int(paper) - 28)]) < .75 * band.width * band.height:
+            return False
+
+    def continues(x0, x1, width):
+        """At least two wider prose lines close to one end of this lane."""
+        above = below = 0
+        for line in lines:
+            l, t, r, b = line.bbox
+            if (min(r, x1) - max(l, x0) < .60 * (x1 - x0) or r - l < 1.35 * width
+                    or len(line.words) < 5 or any(c.isdigit() for c in line.text)):
+                continue
+            above += 0 <= top - b <= 8 * height
+            below += 0 <= t - bottom <= 8 * height
+        return max(above, below) >= 2
+
+    return continues(left_start, left, left_width) and continues(right, right_end, right_width)
+
+
+def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False,
+               page_image=None) -> list[TableRows]:
     """Unruled tables in an OCR result whose ``scale`` is pixels per point. A line any of whose words
     falls in a table belongs to it whole: a table is returned only when every word of its lines is
     one of its cells' words. With ``cell_lines``, the next line of a cell is part of that cell, not a row of its own."""
@@ -492,6 +538,8 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
     # A line cut across a table's edge (part in the table, part out) would lose words: such a table is dropped.
     out = []
     for table in tables:
+        if rtl and page_image is not None and _wraps_inset(table, lines, page_image, height):
+            continue
         held = {id(p) for row in table.rows for cell in row for p in cell}
         # A piece given twice goes with the table that holds its twin, and is not read again.
         repeats = [dup for dup, twin in twins if id(twin) in held]
