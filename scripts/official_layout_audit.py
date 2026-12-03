@@ -17,6 +17,7 @@ import pypdfium2 as pdfium
 
 LIKELY_JOIN = re.compile(r"(?<=\d)[א-ת]|יושבראש")
 REPEAT_WIDTH = 20
+LEFT_NOTE_ORDER = "unreliable_left_note_order"
 
 
 def repeated_fraction(text):
@@ -123,6 +124,14 @@ def audit_page(page, reference, metadata):
         text.close()
 
 
+def verified_pdf(pdfs, source, split):
+    path = pdfs / (source["id"] + ".pdf")
+    with path.open("rb") as stream:
+        if file_digest(stream, "sha256").hexdigest() != source["sha256"]:
+            raise ValueError(f"A {split} source did not match its approved digest")
+    return pdfium.PdfDocument(path)
+
+
 def refresh(fixtures, pdfs, split):
     sources = json.loads((fixtures / f"{split}-sources.json").read_text())["documents"]
     truth = json.loads((fixtures / f"{split}-truth.json").read_text())
@@ -131,11 +140,7 @@ def refresh(fixtures, pdfs, split):
     excluded = []
     counts = Counter(input_pages=len(refs))
     for source in sources:
-        path = pdfs / (source["id"] + ".pdf")
-        with path.open("rb") as stream:
-            if file_digest(stream, "sha256").hexdigest() != source["sha256"]:
-                raise ValueError(f"A {split} source did not match its approved digest")
-        with pdfium.PdfDocument(path) as document:
+        with verified_pdf(pdfs, source, split) as document:
             metadata = document.get_metadata_dict(skip_empty=True)
             for ref in refs.values():
                 if ref["document"] != source["id"]:
@@ -157,6 +162,78 @@ def refresh(fixtures, pdfs, split):
     if len(results) + len(excluded) != len(refs):
         raise ValueError(f"The {split} audit did not account for all reference pages")
     return {"pages": [results[key] for key in refs if key in results], "excluded": excluded}, counts
+
+
+def left_note_evidence(page, reference):
+    """Check where left-note letters sit relative to the annotated boxes."""
+    width, height = page.get_size()
+    text = page.get_textpage()
+    try:
+        glyphs = []
+        for i in range(text.count_chars()):
+            if not chr(pdfium.raw.FPDFText_GetUnicode(text, i)).isalnum():
+                continue
+            left, bottom, right, top = text.get_charbox(i)
+            y = height - (bottom + top) / 2
+            if .05 * height < y < .90 * height:
+                glyphs.append((left, right, y))
+    finally:
+        text.close()
+
+    # Find a left gutter in the occupied width. Page numbers and the running
+    # imprint are below the body and can cross it.
+    spans = []
+    for left, right, _ in sorted(glyphs):
+        if spans and left <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], right)
+        else:
+            spans.append([left, right])
+    gaps = [(a, b) for (_, a), (b, _) in zip(spans, spans[1:]) if .12 * width < a < .33 * width and b - a >= 4]
+    if len(gaps) != 1:
+        return "uncertain_left_gutter"
+
+    cut = sum(gaps[0]) / 2
+    blocks = reference["blocks"]
+    for block in blocks:
+        left, top, right, bottom = block["bbox"]
+        if left < cut < right:
+            sides = {x1 < cut for x0, x1, y in glyphs if left <= (x0 + x1) / 2 <= right and top <= y <= bottom}
+            if len(sides) == 2:
+                return "fused_note_and_body"
+    for i, block in enumerate(blocks):
+        left, top, right, bottom = block["bbox"]
+        if right < cut and bottom < .90 * height and any(
+            other["bbox"][0] > cut and abs(other["bbox"][1] - top) <= 4 for other in blocks[i + 1:]
+        ):
+            return "left_note_before_body"
+    return "uncertain_paragraph_attachment"
+
+
+def audit_left_note_order(fixtures, pdfs, split):
+    sources = json.loads((fixtures / f"{split}-sources.json").read_text())["documents"]
+    truth = json.loads((fixtures / f"{split}-truth.json").read_text())
+    pages = truth["pages"]
+    targets = [page for page in pages if page["kind"] == "left-notes"]
+    counts = Counter()
+    for source in sources:
+        source_pages = [page for page in targets if page["document"] == source["id"]]
+        if not source_pages:
+            continue
+        with verified_pdf(pdfs, source, split) as document:
+            for reference in source_pages:
+                page = document[reference["page"] - 1]
+                try:
+                    counts[left_note_evidence(page, reference)] += 1
+                finally:
+                    page.close()
+                flags = reference.setdefault("text_quality", [])
+                if LEFT_NOTE_ORDER not in flags:
+                    flags.append(LEFT_NOTE_ORDER)
+    if sum(counts.values()) != len(targets):
+        raise ValueError(f"The {split} audit did not account for all left-note pages")
+    counts["order_ineligible"] = len(targets)
+    counts["order_eligible"] = len(pages) - len(targets)
+    return truth, counts
 
 
 def write_truth(path, data):
@@ -181,10 +258,12 @@ def main():
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--pdfs", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--left-note-order", action="store_true", help="Audit left notes on the retained pages")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
+    audit = audit_left_note_order if args.left_note_order else refresh
     for split in ("open", "closed"):
-        data, counts = refresh(args.fixtures, args.pdfs, split)
+        data, counts = audit(args.fixtures, args.pdfs, split)
         write_truth(args.out / f"{split}-truth.json", data)
         print(json.dumps({"split": split, **counts}, sort_keys=True), flush=True)
 

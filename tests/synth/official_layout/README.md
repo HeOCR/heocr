@@ -4,7 +4,7 @@ This development set pairs source URLs and PDF SHA-256 digests with annotated pa
 
 The set retains 77 pages from 28 documents. The open and closed manifests contain whole, distinct booklets or proceedings. We fixed the document assignment before acquiring the open PDFs. We screened sources by identity and address before acquisition and by PDF digest before opening them, against the project's list of test pages. The Gazette PDF layers are born digital. The Knesset archive PDFs are scanned pages with archive OCR layers. The repository contains addresses and reference data only.
 
-The block boxes use PDF points with a top-left origin. The block texts come from the embedded text layer. Page inspection establishes the order. A shared title precedes its columns, and columns run right to left. A margin heading precedes the clause it labels. Spanning section headings start fresh flows beneath them. Table rows proceed top to bottom with right-to-left cells where available. Footnotes follow the body, and the page number follows the running imprint. A source layer can omit visible text, combine table cells, or misplace mixed-direction punctuation. These limitations affect absolute character error.
+The block boxes use PDF points with a top-left origin. The block texts come from the embedded text layer. Page inspection establishes the order. A shared title precedes its columns, and columns run right to left. A right-margin note comes before the paragraph it labels, and a left-margin note follows its paragraph. Spanning section headings start fresh flows beneath them. Table rows proceed top to bottom with right-to-left cells where available. Footnotes follow the body, and the page number follows the running imprint. A source layer can omit visible text, combine table cells, or misplace mixed-direction punctuation. These limitations affect absolute character error.
 
 ## Reference audit
 
@@ -23,6 +23,17 @@ To reproduce the audit, start from the original references at `fae73ec1ad15a7659
 
     python scripts/official_layout_audit.py --fixtures /path/to/original/official_layout \
       --pdfs /path/to/reviewed-pdfs --out /temporary/refreshed
+
+### Left-margin notes
+
+The glyph boxes exposed fused note and body text on six open pages. On the seventh, a separate note precedes its paragraph in the reference. The same script found four fused pages in the closed half and emitted aggregate counts only. Some fused boxes also cover a line of the next body block. We flagged these references as `unreliable_left_note_order` and keep them available for output comparisons. They contribute to neither order nor character scores because the original text and box boundaries need review together.
+
+| Half | Left-note pages flagged | Pages eligible for order |
+|---|---:|---:|
+| Open | 7 | 32 |
+| Closed | 4 | 34 |
+
+To reproduce this check, run the audit on the retained references with `--left-note-order` and the same verified source PDFs.
 
 ## Scoring
 

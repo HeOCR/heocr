@@ -16,6 +16,19 @@ from magazine_study import character_errors, geometry_score, record_lines
 CONTROLS = frozenset(("ordinary", "table", "mixed-table"))
 
 
+def score_reference(reference, text, records):
+    quality = reference.get("text_quality", ())
+    order_scored = "unreliable_left_note_order" not in quality
+    character_scored = order_scored and "ocr_text_layer" not in quality
+    errors = character_errors("\n".join(b["text"] for b in reference["blocks"]), text) if character_scored else (0, 0, 0)
+    order = geometry_score(reference, records, 1)[0] if order_scored else (0, 0, 0)
+    return {
+        "edits": errors[0], "bag_edits": errors[1], "characters": errors[2],
+        "character_scored": character_scored, "order_scored": order_scored,
+        "adjacent_correct": order[0], "adjacent_seen": order[1], "adjacent_total": order[2],
+    }
+
+
 def run_one(case):
     import heocr
     from PIL import ImageFilter
@@ -41,14 +54,9 @@ def run_one(case):
         raise RuntimeError("A page did not run with the pinned default modern model")
     records = list(record_lines(document))
     text = document.text
-    character_scored = "ocr_text_layer" not in reference.get("text_quality", ())
-    errors = character_errors("\n".join(b["text"] for b in reference["blocks"]), text) if character_scored else (0, 0, 0)
-    order, _ = geometry_score(reference, records, 1)
     result = {
         "id": [reference["id"], dpi, light_scan], "kind": reference["kind"],
-        "edits": errors[0], "bag_edits": errors[1], "characters": errors[2],
-        "character_scored": character_scored,
-        "adjacent_correct": order[0], "adjacent_seen": order[1], "adjacent_total": order[2],
+        **score_reference(reference, text, records),
         "flags": document.pages[0].flags,
         "record_sha256": hashlib.sha256(json.dumps(document.to_dict(), sort_keys=True).encode()).hexdigest(),
         "plain_sha256": hashlib.sha256(text.encode()).hexdigest(),
@@ -65,7 +73,7 @@ def summarize(rows):
         groups["all"].append(row)
         groups[row["kind"]].append(row)
         groups["controls" if row["kind"] in CONTROLS else "layout"].append(row)
-    print("kind\trasters\tcharacter rasters\tordered CER\tbag CER\tadjacent pairs")
+    print("kind\trasters\torder rasters\tcharacter rasters\tordered CER\tbag CER\tadjacent pairs")
     for kind, group in groups.items():
         def sum_of(key):
             return sum(row[key] for row in group)
@@ -73,8 +81,9 @@ def summarize(rows):
         def rate(n, d):
             return f"{n / d:.2%}" if d else "—"
 
-        scored = sum(row.get("character_scored", True) for row in group)
-        print(f"{kind}\t{len(group)}\t{scored}\t{rate(sum_of('edits'),sum_of('characters'))}"
+        character_scored = sum(row.get("character_scored", True) for row in group)
+        order_scored = sum(row.get("order_scored", True) for row in group)
+        print(f"{kind}\t{len(group)}\t{order_scored}\t{character_scored}\t{rate(sum_of('edits'),sum_of('characters'))}"
               f"\t{rate(sum_of('bag_edits'),sum_of('characters'))}"
               f"\t{rate(sum_of('adjacent_correct'),sum_of('adjacent_total'))}")
 
