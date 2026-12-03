@@ -12,7 +12,10 @@ heocr scan.pdf --ocr-print-classifier /path/to/print-kind-v1.onnx \
 ```
 
 Sample up to five spaced pages before OCR starts. Find disjoint strips of
-three to five lines from ink density and column gutters. Every sampled page
+three or four lines from ink density and column gutters. Locate lines on a
+thumbnail, extract pixels from the original, and scale each detected line to
+48 pixels high while preserving its aspect ratio. Normalize darkness against
+the paper in each strip. Every sampled page
 must have at least three usable strips, every strip must vote for the same
 specialist, and every vote must be at least 0.95. The ordinary reader handles
 weak, sparse, mixed and unavailable evidence. The two specialist choices are
@@ -23,7 +26,7 @@ Native PDF text is still read by the normal PDF pipeline.
 ## Data and training
 
 - Start from the pinned public Hebrew Print Line Pairs index at
-  `4dd8843d59b3faa8c2629190c148dd3fe612d88a`. Only read the identity columns
+  `70ebb7114c3513e162559a674485cc0a0a12b5`. Only read the identity columns
   for preflight. Use the locally approved exclusion gate for candidate books,
   leaf numbers and image hashes. Reject a training page that touches a whole
   study book or known study work. Screen newly acquired bytes before decoding.
@@ -34,15 +37,17 @@ Native PDF text is still read by the normal PDF pipeline.
   label. Statutes use Copyright Act section 6. Invented text is CC0.
   For rendering use the OFL fonts named in `imagined.py` from hocrsyngen
   `0d19defda988c691284fde40d52fac85c3da7404`.
-- `prepare.py` builds a local crop archive from approved assets, pins and
-  invented multi-line strips. `train.py` balances the classes and distorts
-  resolution, blur, lighting, shade, tilt and half turns. At its default it produces
-  58,800 augmented training views. This count is not a count of distinct
-  source pages. The export is checked against PyTorch with ONNX Runtime.
-- Stage only approved crops and build code in an authorized cloud root.
-  `job.sh` prepares the verified private archive for the detached GPU
-  launcher. Keep raw media, reference text, gate outputs, crops and model
-  artifacts outside this repository.
+- `prepare.py` builds the real crop archive from gated assets and pins.
+  `train.py` draws the invented strips with the same line packing. Each
+  class has 10,000 views of real scans and 10,000 views of invented strips by
+  default. Real views sample source groups uniformly within each class.
+  These are 60,000 augmented views of a smaller set of source strips.
+  Paper color and lighting vary across classes, alongside hard downsampling,
+  blur, tilt and half turns. ONNX Runtime checks the export against PyTorch.
+- Stage the real crop archive in the authorized public scan root.
+  On the pod, `job.sh` fetches the pinned synthetic fonts, trains, and
+  writes the model archive for private detached collection. Keep raw media,
+  reference text, gate outputs, crops and model artifacts outside this repository.
 
 ## Study
 
@@ -61,10 +66,11 @@ the provided crops. Publish coverage alongside error figures.
 
 ## Development readback
 
-The detached GPU launch is blocked by the worker's open-root configuration.
-The requested GPU run has not started. The table reports an Apple MPS pilot
-trained under the local time limit, with half-turn augmentation. B remains closed
-for the GPU candidate.
+The initial Apple MPS pilot predates the 48-pixel line pack. A review of 50
+failed pilot strips found that the old resize gave each line just 19–32 pixels
+including its share of whitespace. Weak niqqud could disappear as a result.
+There were 17 upside-down strips among the 20 old-print failures reviewed.
+The table gives the historical pilot on the original cohort.
 
 | Half | Pages | Ordinary docs switched | Pointed docs found | Old-print docs found |
 | --- | ---: | ---: | ---: | ---: |

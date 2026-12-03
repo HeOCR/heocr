@@ -7,7 +7,10 @@ import hashlib
 from pathlib import Path
 
 KINDS = ("modern-documents", "pointed", "old-print")
-HEIGHT, WIDTH = 96, 384
+HEIGHT, WIDTH = 320, 576
+LINE_HEIGHT = 48
+LINE_MARGIN = 6
+LINE_STEP = LINE_HEIGHT + 2 * LINE_MARGIN
 MAX_MODEL_BYTES = 3_000_000
 MAX_SAMPLE_EDGE = 1400
 MAX_PAGES = 5
@@ -49,14 +52,49 @@ def _columns(ink):
     return [(0, width)]
 
 
+def _pack_lines(original, x0, x1, lines, scale_x, scale_y):
+    """Map layout coordinates back to source pixels and preserve line aspect ratio."""
+    import numpy as np
+    from PIL import Image
+
+    left, right = round(x0 * scale_x), round(x1 * scale_x)
+    samples = []
+    paper_samples = []
+    for top, bottom in lines:
+        top, bottom = round(top * scale_y), round(bottom * scale_y)
+        size = bottom - top
+        if size <= 0 or right <= left:
+            return None
+        scale = LINE_HEIGHT / size
+        extra = max(1, round(LINE_MARGIN / scale))
+        y0, y1 = max(0, top - extra), min(original.height, bottom + extra)
+        # Keep the rightmost text on long Hebrew lines. Limit the crop before
+        # resizing rather than squashing an entire wide line into the input.
+        x0 = max(left, right - round(WIDTH / scale))
+        raw = original.crop((x0, y0, right, y1))
+        width = max(1, min(WIDTH, round(raw.width * scale)))
+        height = max(1, min(LINE_STEP, round(raw.height * scale)))
+        resized = raw.resize((width, height), Image.Resampling.LANCZOS)
+        paper_samples.append(float(np.percentile(np.asarray(resized), 80)))
+        samples.append((resized, max(0, LINE_MARGIN - round((top - y0) * scale))))
+    paper = round(float(np.median(paper_samples)))
+    canvas = Image.new("L", (WIDTH, HEIGHT), paper)
+    origin = (HEIGHT - len(samples) * LINE_STEP) // 2
+    for i, (image, offset) in enumerate(samples):
+        canvas.paste(image, (WIDTH - image.width, origin + i * LINE_STEP + offset))
+    return canvas
+
+
 def crops(image):
     """Find disjoint strips of three to five adjacent text lines by ink geometry."""
     import numpy as np
     from PIL import Image, ImageFilter
 
-    gray = image.convert("L")
+    original = image.convert("L")
+    gray = original.copy()
     gray.thumbnail((MAX_SAMPLE_EDGE, MAX_SAMPLE_EDGE), Image.Resampling.BILINEAR)
     width, height = gray.size
+    scale_x, scale_y = original.width / width, original.height / height
     if width < 100 or height < 100:
         return []
     # A local brightness comparison tolerates dull and uneven backgrounds.
@@ -91,7 +129,9 @@ def crops(image):
                     continue
                 xl = max(x0, x0 + int(cols[0]) - 5)
                 xr = min(x1, x0 + int(cols[-1]) + 6)
-                windows.append((top, xl, gray.crop((xl, top, xr, bottom))))
+                packed = _pack_lines(original, xl, xr, lines, scale_x, scale_y)
+                if packed is not None:
+                    windows.append((top, xl, packed))
     # Cap work while covering the first, middle and last text on the page.
     windows.sort(key=lambda window: window[:2])
     if len(windows) > 9:
@@ -101,13 +141,18 @@ def crops(image):
 
 def tensor(cuts):
     import numpy as np
-    from PIL import Image
 
-    return np.stack([
-        1.0 - np.asarray(cut.convert("L").resize((WIDTH, HEIGHT), Image.Resampling.BILINEAR),
-                         dtype=np.float32) / 255.0
-        for cut in cuts
-    ])[:, None]
+    if any(cut.size != (WIDTH, HEIGHT) for cut in cuts):
+        raise ValueError("visual strips need the resolution-preserving line pack")
+    return np.stack([ink_plane(np.asarray(cut, dtype=np.uint8)) for cut in cuts])[:, None]
+
+
+def ink_plane(pixels):
+    """Measure darkness relative to the paper, even on yellow and grey scans."""
+    import numpy as np
+
+    paper = max(32.0, float(np.percentile(pixels[::8, ::8], 85)))
+    return np.clip(1.0 - pixels.astype(np.float32) / paper, 0.0, 1.0)
 
 
 @lru_cache(maxsize=2)

@@ -14,7 +14,8 @@ import torch
 from torch import nn
 from torch.utils.data import Dataset, DataLoader
 
-from heocr.ocr.print_kind import HEIGHT, KINDS, MAX_MODEL_BYTES, WIDTH
+from heocr.ocr.print_kind import HEIGHT, KINDS, MAX_MODEL_BYTES, WIDTH, ink_plane
+from prepare import add_invented
 
 
 class PrintNet(nn.Module):
@@ -27,23 +28,23 @@ class PrintNet(nn.Module):
                            nn.BatchNorm2d(outgoing), nn.ReLU(inplace=True)))
             incoming = outgoing
         self.features = nn.Sequential(*layers)
-        self.classify = nn.Sequential(nn.AvgPool2d((2, 4)), nn.Flatten(),
-                                      nn.Linear(56 * 3 * 6, 64), nn.ReLU(), nn.Dropout(.15), nn.Linear(64, len(KINDS)))
+        self.classify = nn.Sequential(nn.AvgPool2d((5, 6)), nn.Flatten(),
+                                      nn.Linear(56 * 4 * 6, 64), nn.ReLU(), nn.Dropout(.15), nn.Linear(64, len(KINDS)))
 
     def forward(self, strips):
         return self.classify(self.features(strips))
 
 
 def augment(raw, rng):
-    image = Image.fromarray(raw)
+    image = Image.fromarray(np.rint(255.0 * (1.0 - ink_plane(raw))).astype(np.uint8))
     if rng.random() < .8:
-        image = image.rotate(rng.uniform(-3.1, 3.1), resample=Image.Resampling.BILINEAR, fillcolor=245)
+        image = image.rotate(rng.uniform(-5, 5), resample=Image.Resampling.BILINEAR, fillcolor=255)
     if rng.random() < .75:
-        scale = rng.uniform(.42, 1)
+        scale = rng.uniform(.23, .5) if rng.random() < .55 else rng.uniform(.5, 1)
         small = (round(WIDTH * scale), round(HEIGHT * scale))
         image = image.resize(small, Image.Resampling.BILINEAR).resize((WIDTH, HEIGHT), Image.Resampling.BILINEAR)
     if rng.random() < .55:
-        image = image.filter(ImageFilter.GaussianBlur(rng.uniform(.15, 1.05)))
+        image = image.filter(ImageFilter.GaussianBlur(rng.uniform(.45, 2.8)))
     pixels = np.asarray(image, dtype=np.float32)
     ink = 255.0 - pixels
     foreground = rng.uniform(.50, 1.16) * ink
@@ -53,7 +54,7 @@ def augment(raw, rng):
     if rng.random() < .45:
         paper = paper - rng.uniform(8, 56) * np.exp(-((x - rng.uniform(-.9, .9)) / rng.uniform(.1, .5)) ** 2)[None, :]
     noise = np.random.default_rng(rng.randrange(1 << 32)).normal(0, rng.uniform(0, 5.5), pixels.shape)
-    view = 1.0 - np.clip(paper - foreground + noise, 0, 255).astype(np.float32) / 255
+    view = ink_plane(np.clip(paper - foreground + noise, 0, 255).astype(np.uint8))
     # Scanning orientation is independent of the print class. The visual
     # preflight runs before the OCR reader's existing orientation fix.
     if rng.random() < .30:
@@ -62,21 +63,22 @@ def augment(raw, rng):
 
 
 class Views(Dataset):
-    def __init__(self, data, examples, epoch, seed):
-        self.pixels, self.labels, self.real = data
+    def __init__(self, scans, drawn, examples, epoch, seed):
+        self.scans, self.drawn = scans, drawn
         self.examples, self.epoch, self.seed = examples, epoch, seed
-        self.by_class = [[list(np.flatnonzero((self.labels == kind) & (self.real == real)))
-                          for real in (False, True)] for kind in range(len(KINDS))]
 
     def __len__(self):
         return self.examples
 
     def __getitem__(self, index):
         rng = random.Random(self.seed + 10000019 * self.epoch + index)
-        kind = index % len(KINDS)
-        generated, real = self.by_class[kind]
-        group = real if real and (not generated or rng.random() < .60) else generated
-        return augment(self.pixels[rng.choice(group)], rng), kind
+        kind, source = divmod(index % (2 * len(KINDS)), 2)
+        if source and self.scans[kind]:
+            book = rng.choice(self.scans[kind])
+            image = rng.choice(book)
+        else:
+            image = rng.choice(self.drawn[kind])
+        return augment(image, rng), kind
 
 
 def main():
@@ -84,32 +86,43 @@ def main():
     p.add_argument("input", type=Path)
     p.add_argument("out", type=Path)
     p.add_argument("--device", choices=("cuda", "mps", "cpu"), default="cuda")
-    p.add_argument("--epochs", type=int, default=14)
-    p.add_argument("--examples", type=int, default=4200)
+    p.add_argument("--fonts", type=Path, required=True)
+    p.add_argument("--drawn-per-class", type=int, default=520)
+    p.add_argument("--epochs", type=int, default=10)
+    p.add_argument("--examples", type=int, default=6000)
     p.add_argument("--seed", type=int, default=20261203)
     p.add_argument("--workers", type=int, choices=(0, 1, 2, 3), default=3)
     p.add_argument("--smoke", action="store_true", help="allow a synthetic-only plumbing check")
     args = p.parse_args()
+    if args.examples < 6 or args.examples % 6 or args.epochs < 1 or args.drawn_per_class < 1:
+        p.error("each epoch needs a positive multiple of six views and invented bases per class")
+    if not args.smoke and args.examples * args.epochs < 60_000:
+        p.error("training needs at least 60,000 views")
     if args.device == "cuda" and not torch.cuda.is_available():
         raise SystemExit("the GPU pod has no available CUDA device")
     torch.manual_seed(args.seed)
     torch.set_num_threads(1)
     torch.backends.cudnn.benchmark = False
     with np.load(args.input, allow_pickle=False) as archive:
-        arrays = tuple(archive[k] for k in ("pixels", "labels", "real"))
-    pixels, labels, real = arrays
+        pixels, labels, groups = (archive[k] for k in ("pixels", "labels", "groups"))
     if pixels.shape != (len(labels), HEIGHT, WIDTH) or pixels.dtype != np.uint8 or not np.isin(labels, range(3)).all():
         raise ValueError("unexpected gated crop archive")
-    counts = Counter((KINDS[int(label)], bool(is_real)) for label, is_real in zip(labels, real))
-    if not args.smoke and any(counts[kind, True] < 12 for kind in KINDS):
-        raise ValueError("each print class needs at least 12 distinct real crops")
-    if any(not (labels == kind).any() for kind in range(3)):
-        raise ValueError("missing print class")
+    counts = Counter(KINDS[int(label)] for label in labels)
+    scans = [[pixels[(labels == k) & (groups == name)] for name in np.unique(groups[labels == k])]
+             for k in range(len(KINDS))]
+    if not args.smoke and any(counts[kind] < 12 or len(books) < 2 for kind, books in zip(KINDS, scans)):
+        raise ValueError("each print class needs at least 12 real crops from at least two sources")
+    drawn = [[] for _ in KINDS]
+
+    def add(image, kind, _group):
+        drawn[KINDS.index(kind)].append(np.asarray(image, dtype=np.uint8))
+
+    add_invented(args.fonts, args.drawn_per_class, add)
     model = PrintNet().to(args.device)
     optim = torch.optim.AdamW(model.parameters(), lr=.0018, weight_decay=.012)
     for epoch in range(args.epochs):
         model.train()
-        loader = DataLoader(Views(arrays, args.examples, epoch, args.seed), batch_size=72, shuffle=True,
+        loader = DataLoader(Views(scans, drawn, args.examples, epoch, args.seed), batch_size=48, shuffle=True,
                             num_workers=args.workers, pin_memory=args.device == "cuda")
         loss_sum = 0.
         for batch, truth in loader:
@@ -139,7 +152,8 @@ def main():
     (args.out / "model.json").write_text(json.dumps({
         "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw), "seed": args.seed,
         "classes": KINDS, "epochs": args.epochs, "augmentation_views": args.examples * args.epochs,
-        "crops": {f"{kind}:{'real' if flag else 'generated'}": n for (kind, flag), n in counts.items()},
+        "real_crops": counts, "real_source_groups": {kind: len(group) for kind, group in zip(KINDS, scans)},
+        "drawn_crops_per_kind": args.drawn_per_class, "views_per_kind_and_source": args.examples * args.epochs // 6,
         "device": torch.cuda.get_device_name(0) if args.device == "cuda" else args.device,
         "smoke": args.smoke,
     }, indent=2) + "\n")

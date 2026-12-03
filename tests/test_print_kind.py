@@ -36,7 +36,11 @@ class PrintKindTest(unittest.TestCase):
     def test_projection_produces_multiple_disjoint_strips(self):
         strips = print_kind.crops(page())
         self.assertGreaterEqual(len(strips), print_kind.MIN_CROPS)
-        self.assertEqual(print_kind.tensor(strips).shape, (len(strips), 1, 96, 384))
+        import numpy as np
+        rows = np.flatnonzero((np.asarray(strips[0]) < 128).any(axis=1))
+        bands = np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1)
+        self.assertTrue(all(45 <= len(band) <= 51 for band in bands))
+        self.assertEqual(print_kind.tensor(strips).shape, (len(strips), 1, print_kind.HEIGHT, print_kind.WIDTH))
 
     def test_one_disagreeing_strip_or_page_keeps_modern(self):
         for votes in ([[1, 0, 1]], [[1, 1, 1], [2, 2, 2]]):

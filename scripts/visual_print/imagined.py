@@ -36,19 +36,22 @@ def sentence(rng, pointed=False, digits=False):
 
 def strip(root, kind, rng):
     """Three to five lines. Fonts and backgrounds overlap between classes."""
-    size = rng.randint(20,28)
+    size = rng.randint(42,58)
     face = rng.choice(OLD if kind == 2 else MODERN)
     ink = rng.randint(0,50)
-    step = size + rng.randrange(6, 16)
+    step = size + rng.randrange(10, 25)
     lines = rng.randint(3,5)
-    image = Image.new("L",(1024, step * lines + 12),rng.randint(229,255))
+    paper = rng.choice(((246, 246, 246), (238, 215, 161), (223, 220, 210), (255, 255, 255)))
+    image = Image.new("RGB", (1640, step * lines + 16), paper)
     draw = ImageDraw.Draw(image)
     stray = rng.randrange(lines) if kind == 0 and rng.random() < .26 else -1
     for i in range(lines):
         f = font(root,face,size)
         text = sentence(rng,pointed=kind == 1 or i == stray,digits=kind == 0 and rng.random() < .35)
-        draw.text((1010-rng.randrange(30),4 + step*i),text,font=f,anchor="rt",direction="rtl",fill=ink)
+        draw.text((1620-rng.randrange(45), 8 + step*i), text, font=f,
+                  anchor="rt", direction="rtl", fill=(ink, ink, ink))
     # Trim the surrounding blank space only. Preserve the interline spacing.
+    image = image.convert("L")
     content = image.point(lambda v: 255 if v < 160 else 0)
     box = content.getbbox()
     if box:

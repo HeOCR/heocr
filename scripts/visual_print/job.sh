@@ -2,8 +2,15 @@
 set -euo pipefail
 cd /heocr
 export OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1 PYTHONDONTWRITEBYTECODE=1
-python -m pip install -q 'onnx==1.17.0' 'onnxruntime==1.21.0'
+src=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+python -m pip install -q 'onnx==1.17.0' 'onnxruntime==1.21.0' 'Pillow==11.3.0'
+syngen=0d19defda988c691284fde40d52fac85c3da7404
+mkdir -p /heocr/syngen
+curl --fail --location --retry 2 --silent --show-error \
+    "https://codeload.github.com/HeOCR/hocrsyngen/tar.gz/$syngen" | \
+    tar xz --strip-components=1 -C /heocr/syngen
+fonts=/heocr/syngen/src/hocrsyngen/data/synthetic/fonts
 mkdir -p /heocr/keep
-PYTHONPATH=/heocr/in/src python /heocr/in/train.py /heocr/in/crops.npz /heocr/keep --device cuda
-sha256sum /heocr/in/crops.npz | cut -d' ' -f1 > /heocr/keep/input-sha256.txt
+PYTHONPATH="$src/src" python "$src/scripts/visual_print/train.py" /heocr/in/crops.npz /heocr/keep \
+    --fonts "$fonts" --device cuda
 tar cf /heocr/out/output.tar -C /heocr keep
