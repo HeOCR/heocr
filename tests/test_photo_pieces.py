@@ -87,6 +87,45 @@ def boxes(*rows):
     return [[x0, y, x1, y + 20, name] for y, row in rows for x0, x1, name in row]
 
 
+class CutApartTest(unittest.TestCase):
+    """Two columns that stand close, where the detector joined a line of the one to the line beside it in the other."""
+
+    def page(self, joined=(), rule=True, wide=()):
+        image, found = Image.new("L", (1400, 1400), 240), []
+        pen = ImageDraw.Draw(image)
+        for row in range(20):
+            y = 100 + 50 * row
+            for x0, x1 in ((720, 1300), (100, 680)):
+                for x in range(x0, x1 - 20, 60):
+                    pen.rectangle((x, y - 12, x + 44, y + 12), fill=30)
+            if row in wide:  # a line of its own over both columns
+                pen.rectangle((100, y - 12, 1300, y + 12), fill=30)
+            found += ([Piece((700, y), 1220, 34, 0.0)] if row in (*joined, *wide) else
+                      [Piece((1010, y), 600, 34, 0.0), Piece((390, y), 600, 34, 0.0)])
+        if rule:
+            pen.line((700, 80, 700, 1080), fill=30, width=3)
+        return image, found
+
+    def test_a_joined_line_is_cut_where_the_columns_meet(self):
+        for rule in (True, False):
+            with self.subTest(rule=rule):
+                image, found = self.page(joined=(4, 9, 10), rule=rule)
+                cut = pieces.cut_apart(image, found)
+                self.assertEqual(len(cut), 40)
+                for piece in cut:
+                    x0, _, x1, _ = piece.bbox()
+                    self.assertTrue(x1 < 725 or x0 > 675, (x0, x1))
+
+    def test_a_line_over_both_columns_stays_whole(self):
+        image, found = self.page(wide=(6,))
+        self.assertIs(next(p for p in pieces.cut_apart(image, found) if p.width > 1000), found[12])
+
+    def test_a_page_in_one_column_is_left_alone(self):
+        image = Image.new("L", (1400, 1400), 240)
+        found = [Piece((700, 100 + 50 * row), 1200, 34, 0.0) for row in range(24)]
+        self.assertEqual(pieces.cut_apart(image, found), found)
+
+
 class OrderTest(unittest.TestCase):
     def names(self, found, rtl=True):
         return ["".join(str(item) + " " for row in block for item in row).strip() for block in pieces.in_order(found, rtl)]
@@ -126,6 +165,28 @@ class OrderTest(unittest.TestCase):
         lean = pieces.Level(pieces_).lean
         self.assertAlmostEqual(lean, -0.12, delta=0.02)
         self.assertEqual(" ".join(item for block in pieces.in_order(found, True, lean) for row in block for item in row), want)
+
+    def test_columns_that_nearly_touch_are_told_apart(self):
+        """As in a periodical, with a thin rule between them; the detector's boxes are larger than the text."""
+        for gap in (8, 0, -12):
+            with self.subTest(gap=gap):
+                found, want = self.columns(2, rows=20, gap=gap)
+                self.assertEqual(" ".join(self.names(found)), want)
+
+    def test_short_last_lines_do_not_hide_close_columns(self):
+        rows = []
+        for k in range(24):
+            left = 520 if k % 8 else 800  # every eighth line of the right column is a short last one: a wide space beside it
+            rows.append((40 * k, [(left, 980, f"r{k}"), (0, 512, f"l{k}")]))
+        self.assertEqual(" ".join(self.names(boxes(*rows))), " ".join(f"r{k}" for k in range(24)) + " " + " ".join(f"l{k}" for k in range(24)))
+
+    def test_a_line_that_takes_in_a_bit_of_the_other_column_stays_in_its_own(self):
+        rows = [(40 * k, [(520, 980, f"r{k}"), (0, 560 if k in (5, 11) else 512, f"l{k}")]) for k in range(16)]
+        self.assertEqual(" ".join(self.names(boxes(*rows))), " ".join(f"r{k}" for k in range(16)) + " " + " ".join(f"l{k}" for k in range(16)))
+
+    def test_lines_taken_apart_at_changing_places_are_no_columns(self):
+        rows = [(40 * k, [(400 + 37 * (k * 5 % 9), 980, f"a{k}"), (0, 392 + 37 * (k * 5 % 9), f"b{k}")]) for k in range(16)]
+        self.assertEqual(" ".join(self.names(boxes(*rows))), " ".join(f"a{k} b{k}" for k in range(16)))
 
     def test_a_wide_table_is_never_taken_for_columns(self):
         for count, width in ((4, 120), (6, 120), (4, 155)):  # lines are 20 high: no column of text is this narrow
