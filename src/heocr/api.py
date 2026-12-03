@@ -128,6 +128,7 @@ def extract(
     force_ocr: bool = False,
     crnn_model: str | os.PathLike[str] | None = None,
     crnn_sha256: str | None = None,
+    crnn_word_confidence: bool = False,
     handwriting: HandwritingConfig | None = None,
     check_numbers: str | bool | None = None,
     form_fields: bool = False,
@@ -267,7 +268,8 @@ def extract(
 
     ``crnn_model`` and ``crnn_sha256`` opt OCR page prose into a local CPU ONNX line reader.
     Tesseract supplies the ordered boxes and reads tables, form entries and image regions.
-    This option needs Hebrew OCR and the ``crnn`` extra.
+    This option needs Hebrew OCR and the ``crnn`` extra. Set ``crnn_word_confidence=True``
+    to include word and letter confidence on the prose lines the CRNN reads.
     ``handwriting`` opts image-only pages into the experimental Kraken route. Provide a local,
     SHA-256-pinned recognition model. Auto mode requires a segmenter with handwriting line tags.
     Use force mode for input known to be handwritten. Tesseract remains the fallback.
@@ -441,6 +443,8 @@ def extract(
         raise ValueError("handwriting needs OCR and a HandwritingConfig")
     if (crnn_model is None) != (crnn_sha256 is None):
         raise ValueError("supply both crnn_model and crnn_sha256")
+    if crnn_word_confidence and crnn_model is None:
+        raise ValueError("crnn_word_confidence needs a CRNN model")
     if crnn_model is not None and (not ocr or ocr_lang != DEFAULT_LANG):
         raise ValueError("CRNN needs Hebrew OCR (ocr_lang='heb')")
     kind = identify(body)
@@ -545,6 +549,8 @@ def extract(
 
         doc._crnn = CrnnReader(crnn_model, crnn_sha256)
         doc.options["crnn"] = {"engine": "crnn", "model_sha256": doc._crnn.sha256}
+        if crnn_word_confidence:
+            doc.options["crnn"]["word_confidence"] = True
     detector_pages: set[int] = set()
     table_detector = None
     if tables is not None:
@@ -722,6 +728,10 @@ def extract(
 
         doc.options["join_tables"] = True
         mark(doc)
+    if crnn_word_confidence:
+        for block in doc.blocks:
+            for line in block.lines or []:
+                line._align_words()
     return doc
 
 

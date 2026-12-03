@@ -94,6 +94,47 @@ class BatchTest(unittest.TestCase):
                 frames[i, reader.alphabet.index(char) + 1] = 1
             self.assertEqual(reader._text(frames), "דג pH (19) בא")
 
+    def test_character_scores_follow_bidi_marks_and_ctc_repeats(self):
+        import numpy as np
+
+        reader = crnn.CrnnReader.__new__(crnn.CrnnReader)
+        reader._np = np
+        reader.alphabet = tuple("באָּ A")
+        reader.min_confidence = None
+        # The first ב emits once, at the stronger of its two frames. A blank
+        # separates it from a second ב. The marks precede א in the CTC target
+        # and follow it in the result. Each retains its own frame score.
+        classes = [1, 1, 0, 1, 4, 3, 2, 5, 6]
+        scores = [.55, .95, .99, .75, .70, .80, .85, .90, .98]
+        probabilities = np.zeros((len(classes), len(reader.alphabet) + 1))
+        probabilities[:, :] = .00001
+        for i, (token, score) in enumerate(zip(classes, scores, strict=True)):
+            probabilities[i, token] = score
+            probabilities[i, 6 if token == 0 else 0] = 1 - score
+        frames = np.log(probabilities)
+        reading = reader._text(frames, word_confidence=True, alternatives=False)
+        self.assertEqual(reading.text, "A אָּבב")
+        first, second = reading.words
+        self.assertEqual((second["start"], second["end"]), (2, 7))
+        self.assertEqual([round(p) for p in first["letter_confidences"]], [98])
+        self.assertEqual([round(p) for p in second["letter_confidences"]], [85, 80, 70, 75, 95])
+        self.assertEqual([round(p) for p in second["letter_margins"]], [70, 60, 40, 50, 90])
+        self.assertEqual([round(p) for p in second["letter_blank_confidences"]], [15, 20, 30, 25, 5])
+        self.assertAlmostEqual(second["confidence"], 70, places=2)
+        self.assertEqual(reader._text(frames), reading.text)
+
+    def test_doubtful_word_has_a_distinct_alternative(self):
+        import numpy as np
+
+        reader = crnn.CrnnReader.__new__(crnn.CrnnReader)
+        reader._np = np
+        reader.alphabet = ("א", "ב", "ג")
+        reader.min_confidence = None
+        frames = np.log([[.01, .01, .97, .01], [.01, .54, .01, .44]])
+        reading = reader._text(frames, word_confidence=True)
+        self.assertEqual(reading.text, "אב")
+        self.assertEqual(reading.words[0]["alternative"], "גב")
+
     def test_a_fixed_batch_model_reads_one_line_per_run(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             session = FakeSession(48, logit=9.0)
