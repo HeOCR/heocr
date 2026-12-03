@@ -325,5 +325,24 @@ def editorial_order(image, lines) -> EditorialOrder | None:
                   and _overlap(line.bbox, p.box) >= .9 * (line.bbox[2] - line.bbox[0])]
         if nearby:
             caption_ids.add(id(min(nearby, key=lambda line: line.bbox[1])))
-    return EditorialOrder([headers, *main, *(group for _, _, group in panel_groups), ancillary, footer, pages],
+    in_column: dict[int, list[list]] = {}
+    after_columns = []
+    for panel, _, group in panel_groups:
+        l, t, r, b = panel.box
+        owners = []
+        if any(id(line) in caption_ids for line in group):
+            for i, column in enumerate(main):
+                if not column:
+                    continue
+                left = min(line.bbox[0] for line in column)
+                right = max(line.bbox[2] for line in column)
+                if (min(right, r) - max(left, l) >= .82 * (r - l)
+                        and column[0].bbox[1] < t - height and column[-1].bbox[3] > b + height):
+                    owners.append(i)
+        if len(owners) == 1:
+            in_column.setdefault(owners[0], []).append(group)
+        else:
+            after_columns.append(group)
+    flow = [group for i, col in enumerate(main) for group in [col, *in_column.get(i, [])]]
+    return EditorialOrder([headers, *flow, *after_columns, ancillary, footer, pages],
                           inset, panel_groups, frozenset(caption_ids))
