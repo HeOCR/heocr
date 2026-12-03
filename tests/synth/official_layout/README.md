@@ -29,8 +29,8 @@ traineddata SHA-256 before running.
 
     python scripts/official_layout_compare.py main.jsonl branch.jsonl plain.jsonl rivok.jsonl
 
-Each cell shows ordered character error and the share of adjacent reference
-blocks in order. The comparison verifies each raster hash. The archived
+Each cell shows ordered character error, unordered character error and the
+share of adjacent reference blocks in order. The comparison verifies each raster hash. The archived
 Knesset scans retain their original scan medium in both render variants.
 The Gazette split keeps its digital and simulated-scan renders separate.
 The corpus has prose with tables and table pages. The reference labels

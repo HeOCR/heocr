@@ -63,8 +63,9 @@ def table(cases):
             total = sum(r["characters"] for r in arm)
             pairs = sum(r["adjacent_total"] for r in arm)
             cer = sum(r["edits"] for r in arm) / total if total else 0
+            bag = sum(r["bag_edits"] for r in arm) / total if total else 0
             adj = f'{sum(r["adjacent_correct"] for r in arm) / pairs:.1%}' if pairs else "—"
-            scores.append(f"{cer:.2%} / {adj}")
+            scores.append(f"{cer:.2%} / {bag:.2%} / {adj}")
         pages = len({r[0]["id"][0] for r in rows})
         print(f"| {media} | {kind} | {pages} | {len(rows)} | " + " | ".join(scores) + " |")
 
