@@ -24,6 +24,8 @@ class ReverseTypeTest(unittest.TestCase):
         return OcrLine(text, list(box), [94] * len(text.split()), words=[OcrWord(text, list(box), 94)])
 
     def test_restores_an_unread_first_word_and_places_its_box(self):
+        # The detector's line spans all the source ink, but OCR read only the suffix.
+        self.old.bbox = [43, 55, 270, 75]
         lines = [self.old]
         self.assertEqual(recover(self.image, self.box, lines, self.engine, 150), 1)
         self.assertEqual([line.text for line in lines], ["קראנו מילים לבנות במסגרת"])
