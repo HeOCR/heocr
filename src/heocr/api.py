@@ -275,7 +275,8 @@ def extract(
     ``check_numbers`` reads numbers a second time. By default (``None``) that is done for the numbers of
     scans and scanned PDF pages, with Tesseract's ``eng`` model, and for text-layer lines with a
     reversed-looking digit group, by OCR of their own image (``heocr.pdf.numbers``): the evidence the
-    ``reversed_digit_groups`` repair needs. The numbers of photos are read once. ``"suspect"`` does the
+    ``reversed_digit_groups`` repair needs. On photos only doubtful numbers in short lines and table cells are
+    read again (``heocr.ocr.lone``). ``"suspect"`` does the
     same for photos too. ``"tables"`` also reads every text-layer table cell with amounts, percentages
     or dates. ``"all"`` reads every line and cell with them, and flags trustworthy disagreements.
     ``False`` turns every second reading off.
@@ -314,7 +315,7 @@ def extract(
         isinstance(time_limit, bool) or not isinstance(time_limit, (int, float)) or not math.isfinite(time_limit) or time_limit <= 0
     ):
         raise ValueError("time_limit must be a positive number of seconds, or None")
-    ocr_numbers = check_numbers is not None  # by default the numbers of scans are read a second time, those of photos once
+    ocr_numbers = check_numbers is not None  # by default all numbers of scans are read a second time, and the doubtful ones of photos
     if check_numbers is None:
         check_numbers = "suspect"
     if check_numbers not in (False, "suspect", "tables", "all"):

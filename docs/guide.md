@@ -936,7 +936,13 @@ heocr can read numbers a second time. Every second reading is logged next to the
 
 A digit group is repaired only when the second reading confirms one of its two readings (`digit_groups_confirmed`). Otherwise it stays as read, flagged `digit_groups_suspect`. A block whose numbers disagree with the second reading is flagged `number_disagreement`, and one whose numbers could not all be confirmed is flagged `numbers_unconfirmed`.
 
-**On OCR pages,** the numbers of scans and scanned PDF pages are read again by default, and those of photos once: on a photo the second reading breaks more numbers than it mends, and it takes much longer. `--check-numbers suspect` (or `tables`, `all`) reads a photo's numbers again too, and `--check-numbers off` reads all of them once. Words with digits are read again by Tesseract's `eng` model, the number model, which reads digits better than `heb`. So are number segments, cut section labels, and the whole page once more. A reading replaces heb's only on fixed rules:
+**On OCR pages,** the numbers of scans and scanned PDF pages are read again by default, and on photos only doubtful ones in short lines and table cells (see below): reading every number of a photo again breaks more of them than it mends, and takes much longer. `--check-numbers suspect` (or `tables`, `all`) reads a photo's numbers again too, and `--check-numbers off` reads all of them once. Words with digits are read again by Tesseract's `eng` model, the number model, which reads digits better than `heb`. So are number segments, cut section labels, and the whole page once more. A reading replaces heb's only on fixed rules:
+
+**On photos,** a figure alone in its table cell is easily read wrong, because the text detector's box around it can take in the ruling line beside it. heocr looks again at a number that was read with a confidence under 90, or whose box other ink runs through. It is cut out by its own ink, without the line, and read by the page's recognizer in two sizes and by the `eng` model:
+
+- **One to three digits that stand alone** become what two of the four readings agree on (the first one counts), unless another reading is sure of something else. The changed ones are in `checks.number_readings` with `lone: true`, and the block is flagged `numbers_from_second_reading`.
+- **Where they don't agree,** a table cell with one or two digits is left empty. `unread` then has an entry `table_figure_unconfirmed` with the cell's place and what was read.
+- **A longer number** is never changed. One that no second reading bears out is flagged `table_figures_unconfirmed` on its cell or line, its block and the page, and the command line asks to check it.
 - the number model must be confident, or the label sequence must vouch for it;
 - it never adds text that heb did not read.
 

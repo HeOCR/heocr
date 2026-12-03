@@ -66,6 +66,11 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(payload["blocks"][0]["checks"]["number_readings"][0]["first"], "/2.")
         self.assertEqual(validate(payload), [])
 
+    def test_unconfirmed_figures_are_content_not_paths(self) -> None:
+        payload = _doc().to_dict()
+        payload["blocks"][0]["checks"] = {"figures_unconfirmed": [{"line": 3, "text": "/2."}]}
+        self.assertEqual(validate(payload), [])
+
     def test_number_readings_other_keys_are_still_guarded(self) -> None:
         payload = _doc().to_dict()
         payload["blocks"][0]["checks"] = {"number_readings": [{"first": "7", "second": "7", "model": "/tmp/models/x"}],

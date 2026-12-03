@@ -36,6 +36,7 @@ WAY_SURE = 80.0  # a word counts from this confidence
 WAY_PLAIN = 0.7  # of the letters sure as the page stands: it is the right way up
 WAY_TIMES = 1.5  # the other way up needs this many times the sure letters ...
 WAY_LETTERS = 20  # ... and this many
+CLEARLY = 3.0  # times as much length one way as the other says which way the lines run; else the pieces' sizes do
 COLUMNS_ROWS = 8  # rows of several columns side by side: fewer, and they may be the cells of a wide table
 COLUMN_ROWS = 3  # rows a column of running text has at least
 COLUMN_WIDTH = 8.0  # line heights: a narrower column is table cells or list numbers, read row by row
@@ -276,10 +277,20 @@ def _scaled(piece: Piece, scale) -> Piece:
 
 
 def upright(pieces) -> bool:
-    """Whether the text runs level rather than standing on its side: most of the pieces' length lies along the rows."""
+    """Whether the text runs level rather than standing on its side: most of the pieces' length lies along the rows. A figure
+    alone in its cell is taller than wide on a page that stands, so a table of them can be about even. There the text is as
+    high as its sizes are alike: words differ in length, not in height."""
     level = sum(p.width for p in pieces if p.width > 1.5 * p.height)
     standing = sum(p.height for p in pieces if p.height > 1.5 * p.width)
-    return level >= standing
+    if max(level, standing) >= CLEARLY * min(level, standing):
+        return level >= standing
+    return _spread([p.height for p in pieces]) <= _spread([p.width for p in pieces])
+
+
+def _spread(sizes) -> float:
+    """How unlike sizes are: the upper quarter against the lower."""
+    sizes = sorted(sizes)
+    return sizes[3 * len(sizes) // 4] / sizes[len(sizes) // 4]
 
 
 def frame(piece: Piece, near: bool = False):
