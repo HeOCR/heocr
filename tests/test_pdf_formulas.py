@@ -7,16 +7,22 @@ from heocr.pdf.lines import Atom, logical_text
 from tests.synth.pdf import PdfPage, make_pdf, lines_block
 
 
-def read(shown: str) -> str:
-    """The text of a right-to-left line; ``shown`` is the page from left to right."""
+def read(shown: str, objects: str = "", fonts: str = "") -> str:
+    """The text of a right-to-left line; ``shown`` is the page from left to right. ``objects`` names each character's text
+    object, and ``fonts`` its font."""
+    return built(shown, objects, fonts)[0]
+
+
+def built(shown: str, objects: str = "", fonts: str = "") -> tuple[str, str, list[str]]:
     atoms, x = [], 60.0
     for index, ch in enumerate(shown):
         if ch == " ":
             x += 3.0
             continue
-        atoms.append(Atom(ch, x, 100.0, x + 5.0, 112.0, 12.0, index))
+        run = (ord(objects[index]), ord(fonts[index]) if fonts else 1) if objects else (0, 0)
+        atoms.append(Atom(ch, x, 100.0, x + 5.0, 112.0, 12.0, index, run=run))
         x += 5.01
-    return logical_text(atoms, True)[0]
+    return logical_text(atoms, True)
 
 
 def line(before: str, formula: str, after: str) -> str:
@@ -44,6 +50,35 @@ class FormulasTest(unittest.TestCase):
         for stored in ("W)K2 − 2( = U)K(", "W(K2 − 2( = U(K)", "W)K2 − 2) = U(K("):
             with self.subTest(stored=stored):
                 self.assertEqual(read(line("תחת ", stored, " בגן")), "תחת W(K2 − 2) = U(K) בגן")
+
+    def test_a_formula_typed_number_first_is_read_as_typed(self) -> None:
+        # The page shows "x = 8 + 3": the right-to-left line put "3" and "+" in runs of their own, each an object in the PDF.
+        for shown, objects, text in (
+            ("ןגב x = 8 + 3 יכ", "aaaabbbbbcccdeee", "כי 3 + x = 8 בגן"),
+            ("ןגב y = 40 + 12 יכ", "aaaabbbbbbcccddeee", "כי 12 + y = 40 בגן"),
+            ("ןגב p = 1.2 + 0.5 יכ", "aaaabbbbbbbcccdddeee", "כי 0.5 + p = 1.2 בגן"),
+            ("ןגב x = 9 + 3 + 2 יכ", "aaaabbbbbcccdeeefggg", "כי 2 + 3 + x = 9 בגן"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(read(shown, objects), text)
+
+    def test_a_formula_drawn_as_one_run_is_read_left_to_right(self) -> None:
+        for shown, objects, fonts, text in (
+            ("ןגב x = 8 + 3 יכ", "aaaabbbbbbbbbccc", "", "כי x = 8 + 3 בגן"),  # one object
+            ("ןגב f(K) = K2 − 2 יכ", "aaaabbbbbbbbcddddeee", "", "כי f(K) = K2 − 2 בגן"),  # a raised 2: an object of its own
+            ("ןגב x = 8 − 3 יכ", "aaaabbbbbcccdeee", "aaaabbbbbcccbaaa", "כי x = 8 − 3 בגן"),  # LaTeX: the minus has its own font
+            ("ןגב x = 8 + 3 יכ", "aaaabbcdeefghiii", "", "כי x = 8 + 3 בגן"),  # MathML: each sign has an object
+        ):
+            with self.subTest(objects=objects):
+                self.assertEqual(read(shown, objects, fonts), text)
+
+    def test_known_limit_typed_number_first_with_nothing_to_tell(self) -> None:
+        # "3 + x = 8" typed into the line, in a PDF that draws each character by itself or whose objects aren't known. The page
+        # shows "x = 8 + 3", it is read that way, and the flag says that the order isn't sure.
+        for objects in ("", "abcdefghijklmnop"):
+            text, _, flags = built("ןגב x = 8 + 3 יכ", objects)
+            self.assertEqual(text, "כי x = 8 + 3 בגן")
+            self.assertIn("bidi_ambiguous_ltr_run", flags)
 
     def test_two_formulas_with_a_word_between(self) -> None:
         self.assertEqual(read(f"{'ןגב'} x + 2 = 5 {'םגו'} y = 7 − 3k {'יכ'}"), "כי y = 7 − 3k וגם x + 2 = 5 בגן")
@@ -87,6 +122,19 @@ class FormulasTest(unittest.TestCase):
         doc = heocr.extract(make_pdf([PdfPage(lines=lines_block(texts))]), ocr=False)
         self.assertEqual(doc.text.split("\n")[:3], texts)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_typed_and_drawn_on_a_page(self) -> None:
+        # Both lines look the same on the page; the first is drawn in the direction runs of "כי 3 + x = 8 בגן", the second as a whole.
+        words = lines_block(["הגן נפתח בבוקר, ושביל מוביל אל הבריכה.", "הספר מונח על השולחן שליד החלון, ויש בו 8 + 3 = x דפים."])
+        codes = {ch: i + 1 for i, ch in enumerate(sorted({ch for line in words for ch in line.text}))}
+        drawn = []
+        for y, pieces in ((700, ["x = 8", " + ", "3"]), (670, ["x = 8 + 3"])):
+            x = 300.0
+            for piece in ["םגו ", *pieces, " ןכל"]:
+                drawn.append(f"BT /F1 12 Tf 1 0 0 1 {x:g} {y} Tm <{''.join(f'{codes[ch]:02X}' for ch in piece)}> Tj ET")
+                x += sum(3 if ch == " " else 6 for ch in piece)
+        doc = heocr.extract(make_pdf([PdfPage(lines=words, vector_paths=drawn)]), ocr=False)
+        self.assertEqual([line for line in doc.text.split("\n") if "לכן" in line], ["לכן 3 + x = 8 וגם", "לכן x = 8 + 3 וגם"])
 
 
 if __name__ == "__main__":
