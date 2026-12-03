@@ -834,7 +834,12 @@ model's own input shape (the optional metadata `heocr.crnn.height` must agree wi
 proportionally to H pixels high, with width rounded up to a multiple of four and capped at
 2,048. Input pixels use `1 - pixel/255`. Set ONNX metadata `heocr.crnn.schema=heocr.crnn.line.v1`
 and `heocr.crnn.alphabet` to a JSON array of unique single-character strings in visual-order
-CTC class order after the blank class at index zero. HeOCR decodes to a logical Hebrew line.
+CTC class order after the blank class at index zero. Use code-point visual order
+for the training labels, as produced by the Python backend of python-bidi with
+`base_dir="R"`. In an RTL run it places a Hebrew mark before its base in the
+target. HeOCR reverses that convention when it decodes the line. Train on labels
+that recover their original order after the round trip, since visual order can
+lose distinctions between different logical strings.
 
 A model may declare a dynamic batch axis (`[batch, 1, H, width]` in, `[batch, width/4, classes]` out) instead of a fixed
 batch of 1. heocr then reads the lines of a page together: sorted by width, at most 16 per run, the widest at most 1.15
@@ -1028,7 +1033,9 @@ The page has the flag `ocr_photo_pieces` and the signal `ocr_pieces`. An install
 
 Text may be missing when at least a tenth of the text found on the photo, by its length along the lines, gave no words or only doubtful ones (averaging under 60 confidence). The page then has the flag `ocr_short_for_ink`, the status `partial` and an `unread` entry with that share; `coverage.pieces_unread_share` has it on every such page. Other OCR pages measure the ink outside the lines that were read (`coverage.ink_outside_ocr_share`), which on a photo would count the desk and the shadows. Text the detector did not find is not in the share, nor are words that were read wrongly but with confidence.
 
-Known limits: a cell with several lines of text can come out as several rows, and a page with two tables side by side can be read across both.
+Tables on a photo are found from the places of the pieces alone, with no ruling lines. A piece that stands under a cell of the row above, one line gap away (the gaps between the lines of a table fall in two groups: inside a cell, and between rows), is the next line of that cell: the cell keeps both lines, joined with a line break, and the row stays one row. Columns that lean on a tilted sheet are followed, and two tables side by side, whose rows are not at the same heights, are two tables.
+
+Known limits: a table whose rows are as close together as the lines of one cell (no ruling lines to tell them apart) keeps one row to a line, as does a table whose cells all wrap alike; a table on a badly curled sheet, whose cells of one row stand at different heights, or with columns that lean differently across the page, may not be found; two tables side by side whose rows happen to stand at the same heights, or one wide table with a wide gap in it that a curled sheet makes look like two, can be read wrongly; and a heading line of one cell right under the table's first row can be taken for the cell's next line.
 
 ### Short text the page layout leaves out
 

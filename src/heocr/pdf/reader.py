@@ -2932,6 +2932,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 flags = flags + ["ocr_page_turned"]
         if not pieces or not found.upright(pieces):
             return None, turn
+        pieces = found.cut_apart(image, pieces)
         read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc))
     except OcrUnavailable:
         return None, turn
@@ -3498,12 +3499,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     layout = settings.get("layout") == "v1"
     phone_fast = settings.get("phone_fast", False)
     jpeg = page is None and signals.get("image_format") == "jpeg"
+    boxes = [box.bbox for box in (*ticks, *digit_rows)] if image is ticks_on else []
     if (settings.get("photo_dpi_retry") and page is None and doc._rtl and engine.psm == 3
             and jpeg and dpi == signals.get("dpi") == 72
             and not (grids or rectified or learned_grids or page_failed or time_up(doc))
-            and not (OCR_TABLE_ROWS and table_rows(result.lines, scale, doc._rtl, layout=layout))):
+            and not (OCR_TABLE_ROWS and table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes))):
         retry = retry_photo_dpi(engine, page_image, result)
-        if retry is not result and not (OCR_TABLE_ROWS and table_rows(retry.lines, scale, doc._rtl, layout=layout)):
+        if retry is not result and not (OCR_TABLE_ROWS and table_rows(retry.lines, scale, doc._rtl, layout=layout, boxes=boxes)):
             result = retry
             flags = flags + ["ocr_photo_dpi_retry_accepted"]
     if layout and not (grids or rectified or page_failed or phone_fast or time_up(doc)):
@@ -3549,7 +3551,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if restored:
         signals["ocr_word_order_lines"] = restored
     ltr_changes = ocr_layout.normalize_ltr(result.lines) if layout and doc._rtl else 0
-    unruled = table_rows(result.lines, scale, doc._rtl, layout=layout) if OCR_TABLE_ROWS else []
+    unruled = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes) if OCR_TABLE_ROWS else []
     taken = {id(line) for table in unruled for line in table.lines}
     if english_page is not None and numbers.lang == "eng":
         english, english_size = english_page
@@ -3625,7 +3627,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if spots_read:
             result = recovered.result
             flags = flags + ["ocr_short_text_recovered"]
-            tables = table_rows(result.lines, scale, doc._rtl, layout=layout) if OCR_TABLE_ROWS else []
+            tables = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes) if OCR_TABLE_ROWS else []
             if sum(len(table.lines) for table in tables) >= sum(len(table.lines) for table in unruled):
                 unruled = tables
                 taken = {id(line) for table in unruled for line in table.lines}

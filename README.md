@@ -52,16 +52,17 @@ heocr reads a photographed page piece by piece, with a small text detector that 
 
 ## What a default run uses
 
-heocr 0.4.0 from PyPI, with no options, reads page images with these parts. A result of "heocr 0.4.0" is a result of all of them together, not of one model.
+heocr 0.4.1 from PyPI, with no options, reads page images with these parts. A result of "heocr 0.4.1" is a result of all of them together, not of one model.
 
-| Part | Photos of pages | Scans, and images in documents |
+| Part | Photos of pages, also inside PDFs | Scans, and images in documents |
 | --- | --- | --- |
-| **Finding the text** | PP-OCRv5 mobile detector, by PaddlePaddle (`ppocrv5_mobile_det.onnx`, in the wheel) | Tesseract's page segmentation |
+| **Finding the text** | PP-OCRv5 mobile detector, by PaddlePaddle (`ppocrv5_mobile_det.onnx`, in the wheel) | Tesseract's page segmentation; heocr finds the short pieces it leaves out |
 | **Which way up** | heocr's own classifier (`orient-v1.onnx`, in the package); the four quarter turns if the page still reads badly | The four quarter turns, when a page reads badly |
-| **Reading the letters** | `heocr_modern_measured` (Modern MEASURED v1.0, in the wheel), run by your Tesseract | The same |
-| **Numbers** | Read once | Read a second time with Tesseract's `eng` model |
+| **Reading the letters** | `heocr_modern_measured` (Modern MEASURED v1.0, in the wheel), run by your Tesseract; heocr first levels each line and evens out the light | The same |
+| **Numbers** | Doubtful ones are cut out and read again by the same recognizer and by Tesseract's `eng` model | Read a second time with Tesseract's `eng` model |
 | **Order of the text** | heocr's rules: columns from the right, an open book's right page first | Tesseract's order; heocr reads the two pages of a PDF spread one after the other |
-| **Tables** | heocr's rules: rows and columns from the places of the pieces | heocr finds ruled tables and reads them cell by cell |
+| **Tables** | heocr's rules: rows and columns from the places of the pieces | heocr finds ruled tables and reads them cell by cell; a page whose tables come out misread is read again as a photo is |
+| **Signs and boxes** | heocr sets "<", ">" and brackets by their shape on the page, and reads "[X]" and "[ ]" | The same signs; tick boxes, numbers written one digit to a box, and print under coloured stamps |
 
 A PDF page with a good text layer, and an office or web file, is read by heocr's own code with no model. The record's `producer` names the heocr version, the Tesseract version, the recognizer and the photo detector, each model with its SHA-256. The classifier is part of heocr itself.
 

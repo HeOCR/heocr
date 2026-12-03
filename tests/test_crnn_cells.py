@@ -70,15 +70,70 @@ def reader_with(session, directory):
         return crnn.CrnnReader(model, digest)
 
 
-RUNTIME = all(importlib.util.find_spec(name) for name in ("numpy", "onnxruntime", "bidi"))
+RUNTIME = all(importlib.util.find_spec(name) for name in ("numpy", "onnxruntime"))
 
 
-@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime, python-bidi)")
+@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime)")
 class BatchTest(unittest.TestCase):
     """A model with a dynamic batch axis reads lines of nearly the same width in one run; any other model reads one line per run."""
 
     def crops(self, widths):
         return [Image.new("L", (width, 40), 255) for width in widths]
+
+    def test_crnn_orders_visual_text_without_python_bidi(self) -> None:
+        import numpy as np
+
+        visual = "אב pH (19) גד"
+        with tempfile.TemporaryDirectory() as directory:
+            session = FakeSession(32, metadata={"heocr.crnn.alphabet": json.dumps(list(dict.fromkeys(visual)))})
+            session.get_outputs = lambda: [SimpleNamespace(name="logits", type="tensor(float)",
+                                                            shape=[1, "frames", len(set(visual)) + 1])]
+            reader = reader_with(session, directory)
+            frames = np.zeros((len(visual), len(reader.alphabet) + 1))
+            for i, char in enumerate(visual):
+                frames[i, reader.alphabet.index(char) + 1] = 1
+            self.assertEqual(reader._text(frames), "דג pH (19) בא")
+
+    def test_character_scores_follow_bidi_marks_and_ctc_repeats(self):
+        import numpy as np
+
+        reader = crnn.CrnnReader.__new__(crnn.CrnnReader)
+        reader._np = np
+        reader.alphabet = tuple("באָּ A")
+        reader.min_confidence = None
+        # The first ב emits once, at the stronger of its two frames. A blank
+        # separates it from a second ב. The marks precede א in the CTC target
+        # and follow it in the result. Each retains its own frame score.
+        classes = [1, 1, 0, 1, 4, 3, 2, 5, 6]
+        scores = [.55, .95, .99, .75, .70, .80, .85, .90, .98]
+        probabilities = np.zeros((len(classes), len(reader.alphabet) + 1))
+        probabilities[:, :] = .00001
+        for i, (token, score) in enumerate(zip(classes, scores, strict=True)):
+            probabilities[i, token] = score
+            probabilities[i, 6 if token == 0 else 0] = 1 - score
+        frames = np.log(probabilities)
+        reading = reader._text(frames, word_confidence=True, alternatives=False)
+        self.assertEqual(reading.text, "A אָּבב")
+        first, second = reading.words
+        self.assertEqual((second["start"], second["end"]), (2, 7))
+        self.assertEqual([round(p) for p in first["letter_confidences"]], [98])
+        self.assertEqual([round(p) for p in second["letter_confidences"]], [85, 80, 70, 75, 95])
+        self.assertEqual([round(p) for p in second["letter_margins"]], [70, 60, 40, 50, 90])
+        self.assertEqual([round(p) for p in second["letter_blank_confidences"]], [15, 20, 30, 25, 5])
+        self.assertAlmostEqual(second["confidence"], 70, places=2)
+        self.assertEqual(reader._text(frames), reading.text)
+
+    def test_doubtful_word_has_a_distinct_alternative(self):
+        import numpy as np
+
+        reader = crnn.CrnnReader.__new__(crnn.CrnnReader)
+        reader._np = np
+        reader.alphabet = ("א", "ב", "ג")
+        reader.min_confidence = None
+        frames = np.log([[.01, .01, .97, .01], [.01, .54, .01, .44]])
+        reading = reader._text(frames, word_confidence=True)
+        self.assertEqual(reading.text, "אב")
+        self.assertEqual(reading.words[0]["alternative"], "גב")
 
     def test_a_fixed_batch_model_reads_one_line_per_run(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -108,7 +163,7 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(readings, [""] * (crnn.BATCH_LINES + 1))   # no frame emits a character: empty, not doubtful
 
 
-@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime, python-bidi)")
+@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime)")
 class HeightTest(unittest.TestCase):
     def test_the_models_input_shape_sets_the_height(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -139,7 +194,7 @@ class HeightTest(unittest.TestCase):
         self.assertEqual(crnn.input_width(5000, 10, 48), 2048)
 
 
-@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime, python-bidi)")
+@unittest.skipUnless(RUNTIME, "needs the optional heocr[crnn] runtime (numpy, onnxruntime)")
 class ConfidenceGateTest(unittest.TestCase):
     """A model may declare ``heocr.crnn.min_confidence``; a line below it is not read (None)."""
 

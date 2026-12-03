@@ -5,9 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
+from typing import NamedTuple
 
 from heocr.models import pin_sha256
+from heocr.ocr.bidi import logical_with_order
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
@@ -17,6 +20,7 @@ MAX_WIDTH = 2048
 CROP_MARGIN_X = 0.15  # of the line's height, added at both ends of Tesseract's tight box (it can clip end glyphs)
 CROP_MARGIN_Y = 0.05  # and above and below it (less: neighbouring lines' ascenders and descenders)
 BATCH_LINES = 16      # lines read in one run by a model with a dynamic batch axis
+ALTERNATIVE_MARGIN = 94  # try a second word when its weakest frame margin is below this many points
 BATCH_SPREAD = 1.15   # the widest line of a run is at most this many times the narrowest (padding stays small)
 
 
@@ -49,6 +53,38 @@ def ctc_characters(tokens, alphabet: tuple[str, ...]) -> str:
     return "".join(letters)
 
 
+class LineReading(NamedTuple):
+    text: str
+    words: list[dict]
+
+
+def _second_word(probabilities, choices, alphabet, visual, left, right, text, start, end):
+    """Find a distinct word with a small top-two Viterbi beam in its frame span."""
+    paths = {((), 0): 0.0}
+    for frame, candidates in zip(probabilities, choices, strict=True):
+        following = {}
+        for (prefix, previous), score in paths.items():
+            for token in candidates:
+                token = int(token)
+                if not frame[token]:
+                    continue
+                emitted = prefix + (token,) if token and token != previous else prefix
+                key = emitted, token
+                candidate = score + math.log(frame[token])
+                following[key] = max(following.get(key, -math.inf), candidate)
+        paths = dict(sorted(following.items(), key=lambda item: -item[1])[:4])
+    for prefix, _ in paths:
+        candidate = "".join(alphabet[token - 1] for token in prefix)
+        alternate, _ = logical_with_order(visual[:left] + candidate + visual[right:])
+        suffix = len(text) - end
+        word = alternate[start:len(alternate) - suffix]
+        if (alternate.startswith(text[:start]) and alternate.endswith(text[end:])
+                and len(alternate) >= start + suffix and word and not any(ch.isspace() for ch in word)
+                and word != text[start:end]):
+            return word
+    return None
+
+
 class CrnnReader:
     """A local SHA-256-pinned CRNN model with a dynamic-width, batch-one interface."""
 
@@ -63,7 +99,6 @@ class CrnnReader:
         try:
             import numpy as np
             import onnxruntime as ort
-            from bidi.algorithm import get_display
         except ImportError as exc:
             raise ValueError("CRNN needs the optional heocr[crnn] dependencies") from exc
 
@@ -114,7 +149,6 @@ class CrnnReader:
         self.alphabet = tuple(alphabet)
         self._input, self._output = image.name, logits.name
         self._np = np
-        self._get_display = get_display
         self.version = f"onnxruntime {ort.__version__}"
 
     def recognize(self, crop) -> str | None:
@@ -129,24 +163,66 @@ class CrnnReader:
         image = crop.convert("L").resize((width, self.height), Image.Resampling.BILINEAR)
         return width, (1.0 - self._np.asarray(image, dtype=self._np.float32) / 255.0)
 
-    def _text(self, frames) -> str | None:
+    def _text(self, frames, *, word_confidence=False, alternatives=True) -> str | LineReading | None:
+        np = self._np
         tokens = frames.argmax(axis=-1)
+        if self.min_confidence is None and not word_confidence:
+            return self._logical(ctc_characters(tokens, self.alphabet))[0]
+        probabilities = np.exp(frames - frames.max(axis=-1, keepdims=True))
+        probabilities /= probabilities.sum(axis=-1, keepdims=True)
         if self.min_confidence is not None:
-            # Mean best-class probability over the frames that emit a character; a line that emits none is empty.
-            best = self._np.exp(frames - frames.max(axis=-1, keepdims=True))
-            best = (best.max(axis=-1) / best.sum(axis=-1))[tokens != 0]
+            best = probabilities.max(axis=-1)[tokens != 0]
             if best.size and float(best.mean()) < self.min_confidence:
                 return None
-        return self._get_display(ctc_characters(tokens, self.alphabet), base_dir="R")
+        visual = ctc_characters(tokens, self.alphabet)
+        if not word_confidence:
+            return self._logical(visual)[0]
+        text, order = self._logical(visual)
+        if not order:
+            return LineReading(text, [])
+        # There is one emitted code point per nonblank run. Score its strongest
+        # frame, and compare against the runner-up in that same frame.
+        changes = np.flatnonzero(np.r_[True, tokens[1:] != tokens[:-1], True])
+        spans = [(a, b) for a, b in zip(changes[:-1], changes[1:]) if tokens[a]]
+        peaks = np.array([a + probabilities[a:b, tokens[a]].argmax() for a, b in spans])
+        winners = probabilities[peaks, tokens[peaks]]
+        runner_up = np.partition(probabilities[peaks], -2, axis=-1)[:, -2]
+        scores = (winners, winners - runner_up, probabilities[peaks, 0])
+        words = []
+        for match in re.finditer(r"\S+", text):
+            start, end = match.span()
+            indices = order[start:end]
+            sure, margin, blank = ([round(100 * float(values[i]), 4) for i in indices] for values in scores)
+            word = {"text": match[0], "start": start, "end": end, "confidence": min(sure),
+                    "letter_confidences": sure, "letter_margins": margin, "letter_blank_confidences": blank}
+            left, right = min(indices), max(indices) + 1
+            if alternatives and min(margin) < ALTERNATIVE_MARGIN and right - left == len(indices):
+                first, last = spans[left][0], spans[right - 1][1]
+                if last - first <= 96:
+                    window = probabilities[first:last]
+                    chosen = tokens[first:last]
+                    competitors = window.copy()
+                    competitors[np.arange(len(chosen)), chosen] = -1
+                    choices = zip(chosen, competitors.argmax(axis=-1), strict=True)
+                    alternative = _second_word(window, choices, self.alphabet, visual, left, right, text, start, end)
+                    if alternative:
+                        word["alternative"] = alternative
+            words.append(word)
+        return LineReading(text, words)
 
-    def recognize_many(self, crops) -> list[str | None]:
-        """Read many line crops; one result per crop, as ``recognize`` gives for one.
+    @staticmethod
+    def _logical(visual: str) -> tuple[str, list[int]]:
+        """Reading order and the visual CTC index of each character."""
+        return logical_with_order(visual)
 
-        A model with a dynamic batch axis reads lines of nearly the same width together (sorted by width, at most
-        ``BATCH_LINES`` per run, the widest at most ``BATCH_SPREAD`` times the narrowest, the shorter ones padded
-        with blank paper at the end); any other model reads one line per run."""
+    def recognize_many(self, crops, *, word_confidence=False, alternatives=True):
+        """Read lines as text, or return LineReading objects when scores are requested.
+
+        Dynamic batches group at most BATCH_LINES crops of similar widths and
+        keep scores inside each crop's unpadded frames.
+        """
         tensors = [self._tensor(crop) for crop in crops]
-        results: list[str | None] = [None] * len(tensors)
+        results: list[str | LineReading | None] = [None] * len(tensors)
         order = sorted(range(len(tensors)), key=lambda i: tensors[i][0])
         groups, current = [], []
         for i in order:
@@ -169,7 +245,8 @@ class CrnnReader:
             if logits.shape != (len(group), widest // STRIDE, len(self.alphabet) + 1):
                 raise ValueError("CRNN ONNX model returned incompatible line logits")
             for row, i in enumerate(group):
-                results[i] = self._text(logits[row, :tensors[i][0] // STRIDE])
+                results[i] = self._text(logits[row, :tensors[i][0] // STRIDE],
+                                        word_confidence=word_confidence, alternatives=alternatives)
         return results
 
 
@@ -189,7 +266,8 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             block.flags.append("crnn_line_read_skipped")
             continue
         work.append((block, boxes))
-    everything = reader.recognize_many([image.crop(box) for _, boxes in work for box in boxes])   # one pass over the page's lines
+    options = {"word_confidence": True} if doc.options.get("crnn", {}).get("word_confidence") else {}
+    everything = reader.recognize_many([image.crop(box) for _, boxes in work for box in boxes], **options)
     position = 0
     for block, boxes in work:
         readings = everything[position:position + len(boxes)]
@@ -199,7 +277,10 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             block.flags.append("crnn_low_confidence")
             continue
         for line, reading in zip(block.lines, readings, strict=True):
-            if reading is not None:
+            if isinstance(reading, LineReading):
+                line.text, line.words = reading
+                line._word_source = line.text
+            elif reading is not None:
                 line.text = reading
         block.text = "\n".join(line.text for line in block.lines)
         difference += sum(not c.isspace() for c in block.text) - sum(not c.isspace() for c in original)
@@ -207,7 +288,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         block.flags[:] = [flag for flag in block.flags if flag not in stale] + text_flags(block.text)
         if any(reading is None for reading in readings):
             block.flags.append("crnn_low_confidence_lines")
-        if any(reading is not None and not reading.strip() for reading in readings):
+        if any(reading is not None and not line.text.strip() for line, reading in zip(block.lines, readings, strict=True)):
             block.flags.append("crnn_empty_line")
         block.ocr = {"engine": "crnn", "layout_engine": "tesseract", "dpi": round(scale * 72, 1),
                      "model_sha256": reader.sha256, "status": "unverified"}
