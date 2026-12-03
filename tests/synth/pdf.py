@@ -139,6 +139,7 @@ class PdfPage:
     vector_paths: list[str] = field(default_factory=list)  # raw PDF drawing operators
     rotate: int = 0
     unit_font_size: bool = False  # "Tf 1" with the size in the text matrix, as many producers write
+    font_box: tuple[int, int] = (0, 1000)  # the font's lowest and highest point, in 1/1000 em: the letters' boxes
     glyphs: list[tuple[str, float, float]] = field(default_factory=list)  # extra glyphs (char, x, y), drawn as is
     origin: tuple[float, float] = (0.0, 0.0)  # the MediaBox's lower-left corner; all content is moved with it
     # Turn the page's content counter-clockwise by this many degrees in user space and set /Rotate to
@@ -281,7 +282,8 @@ def make_pdf(pages: list[PdfPage]) -> bytes:
                 (
                     "<< /Type /Font /Subtype /Type3 "
                     + (f"/Name /{page.font_name} /BaseFont /{page.font_name} " if page.font_name else "")
-                    + "/FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] "
+                    + f"/FontBBox [0 {page.font_box[0]} 1000 {page.font_box[1]}] "
+                    "/FontMatrix [0.001 0 0 0.001 0 0] "
                     f"/CharProcs << {' '.join(procs)} >> /Encoding << /Type /Encoding /Differences [1 {diffs}] >> "
                     f"/FirstChar 1 /LastChar {len(codes)} /Widths [{widths}] /ToUnicode {tounicode} 0 R /Resources << >> >>"
                 ).encode()
