@@ -2891,6 +2891,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if not result.words or (result.mean_confidence or 0) < PIECES_MIN_CONFIDENCE:
         return None, turn
     gray = image.convert("L")
+    boxes = _bracket_boxes(gray, read, pieces)
     numbers = _ocr_number_engine(doc)
     number_words = None
     if numbers is not None and numbers is not engine:
@@ -2907,6 +2908,8 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     short = unread >= found.UNREAD_SHARE
     ink_short, outside = short_for_ink(gray, result)
     signals = {**signals, "render_dpi": round(scale * 72, 1), "ocr_pieces": len(pieces)}
+    if boxes:
+        signals["ocr_bracket_boxes"] = boxes
     restored = sum(line.word_order_restored for line in result.lines)
     if restored:
         signals["ocr_word_order_lines"] = restored
@@ -2961,6 +2964,21 @@ def _table_arithmetic(blocks) -> None:
         block.flags = [flag for flag in block.flags if flag != UNCONFIRMED]
         if any(UNCONFIRMED in item.flags for row in rows for item in row):
             block.flags.append(UNCONFIRMED)
+
+
+def _bracket_boxes(gray, read, pieces) -> int:
+    """The boxes printed as "[X]" and "[ ]" among the pieces, put into their lines by the ink between the brackets."""
+    from heocr.ocr import bracketcells, hardphoto
+    from heocr.ocr.bracketboxes import bracket_boxes
+
+    lean: list[float] = []
+
+    def crop(i):
+        if not lean:
+            lean.extend(hardphoto.leans(gray, pieces))
+        return hardphoto.straightened(gray, pieces[i], lean=lean[i])
+
+    return bracketcells.settle(read, pieces, crop, bracket_boxes)
 
 
 def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float) -> tuple[int, bool]:
