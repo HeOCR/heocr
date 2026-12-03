@@ -4,6 +4,12 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+### Details
+
+- **Numbers that stand alone are looked at again, on scans and photos, and the others are read once.** Until now every number of a scan was read a second time with Tesseract's `eng` model. Inside a sentence that breaks more numbers than it mends (a quotation mark became a digit, a decimal point was lost), and it takes much longer; on photos it was off for that reason. heocr now looks only at numbers with white on both sides: a price at the end of a line, a figure in a narrow column or in a table cell, each with its currency sign or one unit (12 ק"מ) or without. One that was read with some doubt is cut out by its own ink and read again by the page's recognizer in two sizes. A figure of one to four digits changes when both sizes agree and are sure of it, or when one of these readings and `eng` agree and nothing speaks for the first one. A number with a point, a comma or a percent sign needs the same reading from `eng`. Without `eng` installed only the first of these rules works, and nothing warns. Both readings are in the record (`checks.number_readings` with `lone`, or the cell's `readings`; flags `numbers_from_second_reading` and `number_read_again`), and a doubtful figure whose readings do not agree is flagged `number_disagreement`. Images in documents are read the same way (`heocr.ocr.lone`). `options.ocr.reread_numbers` is now `"lone"` when the default decides. The earlier check of every number is `--check-numbers suspect` (`tables`, `all`), which also reads section labels and English words in Hebrew lines a second time; `--check-numbers off` turns off both. Another model than the default one (stock `heb` as its fallback too), an opt-in reader or a layout keeps the earlier check on scans. The reversed digit groups of text-layer PDFs are checked as before.
+
 ## 0.4.0
 
 ### What you will notice
