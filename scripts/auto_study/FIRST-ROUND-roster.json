@@ -1,0 +1,3698 @@
+{
+  "schema": "heocr.auto_route_dev_sources.v1",
+  "scope": "Public source pointers for development only. Run the exclusion gate again before fetching.",
+  "rows": [
+    {
+      "id": "gazette-0744141f421262329e43",
+      "doc": "gazette-0744141f421262329e43",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563953.PDF",
+      "pdf_page": 1,
+      "source_sha256": "96e776092b8d465f7ab4ed9aaa5f82443005e50c80dcc93ef7c158efdd4a94ac"
+    },
+    {
+      "id": "gazette-1b5a0b988424b87d777b",
+      "doc": "gazette-1b5a0b988424b87d777b",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563992.PDF",
+      "pdf_page": 1,
+      "source_sha256": "92df3ae2755cdf4bed04433b51fc2fb82beb357cc838fb3f41f851caa4f69e91"
+    },
+    {
+      "id": "gazette-206ccfbc497c723b206a",
+      "doc": "gazette-206ccfbc497c723b206a",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_564025.PDF",
+      "pdf_page": 1,
+      "source_sha256": "efead145ff00d73a02dd4bb14ff663cce108608dc7d7555614b7875e14302946"
+    },
+    {
+      "id": "gazette-25243ed97ebf64838bc4",
+      "doc": "gazette-25243ed97ebf64838bc4",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563956.PDF",
+      "pdf_page": 1,
+      "source_sha256": "a2681533709361a19aa7e0765ffe341c8fc2e068aa6caa1d1a3c7401b3419dce"
+    },
+    {
+      "id": "gazette-3be9ae2677c28c7c34be",
+      "doc": "gazette-3be9ae2677c28c7c34be",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563983.PDF",
+      "pdf_page": 1,
+      "source_sha256": "c73719ab01c93c5a25c0e40af8286f367fd5b9776f1d5b114b67433e123bfee9"
+    },
+    {
+      "id": "gazette-3de24545b1d3fd3a1016",
+      "doc": "gazette-3de24545b1d3fd3a1016",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563995.PDF",
+      "pdf_page": 1,
+      "source_sha256": "7c3afc3f0434693ef97840e97f84051ddcb745cdd39c3a3040343a5c5399757b"
+    },
+    {
+      "id": "gazette-51bc69eca122d84de6ee",
+      "doc": "gazette-51bc69eca122d84de6ee",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563965.PDF",
+      "pdf_page": 1,
+      "source_sha256": "2c148ad72c8b470863f60ab5cc5772cbcc913b9d2ba23995b77d032f12bd5746"
+    },
+    {
+      "id": "gazette-62202ef581d06dc583af",
+      "doc": "gazette-62202ef581d06dc583af",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_564427.PDF",
+      "pdf_page": 1,
+      "source_sha256": "e9b07675c9021ca50bdd8059bbbf6db2040ee2e186c0da6a29836ef53cc5fbe4"
+    },
+    {
+      "id": "gazette-7129f3cb9c032099eeaf",
+      "doc": "gazette-7129f3cb9c032099eeaf",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563998.PDF",
+      "pdf_page": 1,
+      "source_sha256": "fc1ce94a024bc6f5c4aeae70e0e3cf7bd3fef054e7bf5cd35e4b9c50009ae5f2"
+    },
+    {
+      "id": "gazette-809cd3f73102670eecc4",
+      "doc": "gazette-809cd3f73102670eecc4",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_564016.PDF",
+      "pdf_page": 1,
+      "source_sha256": "6c9c8660fce64fa3e611fbfc90c65233d619da8e5e245cfe1868c0a599225984"
+    },
+    {
+      "id": "gazette-91b38bf8683e59b3fd9d",
+      "doc": "gazette-91b38bf8683e59b3fd9d",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_564424.PDF",
+      "pdf_page": 1,
+      "source_sha256": "3929fc6cabab10109392a22043561dc586c7cbeb2459a08863228875866029db"
+    },
+    {
+      "id": "gazette-a53f340a2e558514298e",
+      "doc": "gazette-a53f340a2e558514298e",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_564433.PDF",
+      "pdf_page": 1,
+      "source_sha256": "fb87962654ee8af1d4d047dc8792868db458e677856448ed722263540044dc61"
+    },
+    {
+      "id": "gazette-a79d7aaf9eb448014b1a",
+      "doc": "gazette-a79d7aaf9eb448014b1a",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563947.PDF",
+      "pdf_page": 1,
+      "source_sha256": "4ec859355365c46b700e5dcb49ec963ad951b81b11a5bd541a319e28c9ad34b7"
+    },
+    {
+      "id": "gazette-b3ad4e4578442fec8862",
+      "doc": "gazette-b3ad4e4578442fec8862",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563974.PDF",
+      "pdf_page": 1,
+      "source_sha256": "145998ebaf6c63a5187e10a8194b1b1d353a261b10a495a0c202c6a8ade2f523"
+    },
+    {
+      "id": "gazette-c30053cd404e0234cb06",
+      "doc": "gazette-c30053cd404e0234cb06",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563962.PDF",
+      "pdf_page": 1,
+      "source_sha256": "25153e83ba33875605ae4d79d4fdb1580fa049748bc8b2788f137600c68537a9"
+    },
+    {
+      "id": "c248027b5379a8f3",
+      "doc": "phone-06c1e6ce70eaba41",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/c248027b5379a8f3.png",
+      "source_sha256": "a8fb0e8a0fae1d80a6d89db14d7a1e0bf3ab5deac6ccbeb27d90c06f4b3bb090"
+    },
+    {
+      "id": "c69822ef743d4a4d",
+      "doc": "phone-107671e5d792c29c",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/c69822ef743d4a4d.png",
+      "source_sha256": "e292d976c4a46374ac2511d82c6eba51c2072fa61a5b04d34b15be4b696fe1e4"
+    },
+    {
+      "id": "de137dddae37836a",
+      "doc": "phone-115bac831bdeae37",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/de137dddae37836a.png",
+      "source_sha256": "79771c7c7a2f257647440198198fb9b14f25b740a74e0f12a2caae6811c61f2f"
+    },
+    {
+      "id": "a67eedaba6d5c6d6",
+      "doc": "phone-12bd5281507b3de2",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/a67eedaba6d5c6d6.png",
+      "source_sha256": "e159b730f024fb900fdc4c4ffb4a2b003838eb72cbdafbc61c4c2edf05e49acc"
+    },
+    {
+      "id": "e5bc3ee7b30558bd",
+      "doc": "phone-12bd5281507b3de2",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/e5bc3ee7b30558bd.png",
+      "source_sha256": "caffeb69486f991bd301556b40d4ed276f0a2305717c528262e969a3f2b94add"
+    },
+    {
+      "id": "ee5ecc733e016277",
+      "doc": "phone-1ffd6347a6e82827",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY-SA 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/ee5ecc733e016277.png",
+      "source_sha256": "2e3b2c9d8e86cc85d3a69f9893e4b118d7cc8e3602f9f60b334a2f8a847285c0"
+    },
+    {
+      "id": "92894ee8701e5de8",
+      "doc": "phone-3fdd906634b37df3",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/92894ee8701e5de8.png",
+      "source_sha256": "de84604b356e348568f91f6e62c04f1245d488ff54fdf993dd5e79501d1883e5"
+    },
+    {
+      "id": "d0114cd853614198",
+      "doc": "phone-3fdd906634b37df3",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/d0114cd853614198.png",
+      "source_sha256": "63920e2dbd183d46efb258ecd9bde4f881d3b42ce7f5627c5d23d360a8d5ee3a"
+    },
+    {
+      "id": "6cc0e22f8f4c3c64",
+      "doc": "phone-418e6fb22997ef44",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/6cc0e22f8f4c3c64.png",
+      "source_sha256": "268f0021c57b4101e14b52d3126e3b99580ae5e4e402d135fac68f21cca82cb7"
+    },
+    {
+      "id": "afe8bd30115e0578",
+      "doc": "phone-54e82692d8583ad7",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/afe8bd30115e0578.png",
+      "source_sha256": "1633a646f24c782e33018dcf58139eefb269e2ce93158d37decbb31ca9343720"
+    },
+    {
+      "id": "0fe7239652cb1adf",
+      "doc": "phone-6235c86448f04cbb",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY-SA 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/0fe7239652cb1adf.png",
+      "source_sha256": "54a9a2a84db72a957e0d819c24a48cd72f133e960e41f40687943a8eff18defa"
+    },
+    {
+      "id": "2a66289ab85c2ed4",
+      "doc": "phone-6235c86448f04cbb",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY-SA 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/2a66289ab85c2ed4.png",
+      "source_sha256": "55fa880f4b4b2c689dd42ec1775677b8f4e92141403b1c46879c79f1de1b50ec"
+    },
+    {
+      "id": "321511ee2d9fb18d",
+      "doc": "phone-6235c86448f04cbb",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY-SA 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/321511ee2d9fb18d.png",
+      "source_sha256": "8ff7f0a5dbc0f84db4e99f112b15c5de8abbed3cddc24e0f982c0c23052cd592"
+    },
+    {
+      "id": "9d54b3034bd63107",
+      "doc": "phone-6235c86448f04cbb",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY-SA 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/9d54b3034bd63107.png",
+      "source_sha256": "431707885ebb61ba8d90de98e3b8590ccc91cf645af581d0a63f3de6e76ff3b1"
+    },
+    {
+      "id": "a01b99db4ffd5f48",
+      "doc": "phone-6235c86448f04cbb",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY-SA 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/a01b99db4ffd5f48.png",
+      "source_sha256": "5e043ba4cf3f3ef048ccf9b38b8e84261f4fef96a07e2e498280a13b0bfaceaa"
+    },
+    {
+      "id": "48815a9720a1b2c9",
+      "doc": "phone-65acfe88c00cbf76",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/48815a9720a1b2c9.png",
+      "source_sha256": "64862e96b717822f83102a7922a6e4c4a6ac05d1096ea805f205c410bd9d675c"
+    },
+    {
+      "id": "cc3b32b9fff34452",
+      "doc": "phone-69b318a91e72f33a",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/cc3b32b9fff34452.png",
+      "source_sha256": "19a306009916a7e4d4a99e8598cbebeaefa2a862efa1d067b910cdd2f39ef35a"
+    },
+    {
+      "id": "c3e296d53da57771",
+      "doc": "phone-70b0ee5b6cd7633b",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/c3e296d53da57771.png",
+      "source_sha256": "3f99cf4c4e38b467a083976b2551046ac7ea44d9083a384033c8f30c5a42c667"
+    },
+    {
+      "id": "50501ef2258ea776",
+      "doc": "phone-7c7793177a37d83a",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/50501ef2258ea776.png",
+      "source_sha256": "b318606a8e50cabcd4ce2eda964db1cb82570156ce4d145445c339e37ab11968"
+    },
+    {
+      "id": "be52b37cc27990a3",
+      "doc": "phone-7c7793177a37d83a",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/be52b37cc27990a3.png",
+      "source_sha256": "8a26d621af5a566942f1b5e1be7a439d285e9ec1563f49593d1dedde404e89ce"
+    },
+    {
+      "id": "4d6d02803afc4434",
+      "doc": "phone-95da3d48e52c9844",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/4d6d02803afc4434.png",
+      "source_sha256": "98d0a881bf681ccf6545e1af3184e587b58884f50f593d34f0f6d4d3bbb60fb3"
+    },
+    {
+      "id": "0e25e40e6d84451b",
+      "doc": "phone-9818b6815bf0d024",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/0e25e40e6d84451b.png",
+      "source_sha256": "01d1dc6af4e941d5187ffe2628b1e59f4a34cb9ad563175b9a03495f7de11729"
+    },
+    {
+      "id": "38cac63e757f7653",
+      "doc": "phone-9818b6815bf0d024",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/38cac63e757f7653.png",
+      "source_sha256": "8aff643dff9e01e9ee4debbcffb9ee6781b12e53d255efd0d2df39e39fa94896"
+    },
+    {
+      "id": "35bb9104a6c28c0c",
+      "doc": "phone-98c036bb442fb2f2",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/35bb9104a6c28c0c.png",
+      "source_sha256": "8ead8408bd76624e1d0237ef847ec98fe9c454411d9a3926ae0e9f60598d9968"
+    },
+    {
+      "id": "45002f69b6c0c4a6",
+      "doc": "phone-9a260b321b274d57",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/45002f69b6c0c4a6.png",
+      "source_sha256": "2f42fa70959b51168f5aa0451d4c46f9c2615581ffa109e57b27c9e6a71629e8"
+    },
+    {
+      "id": "df41221a9ac0a1a8",
+      "doc": "phone-9d5b9025027aca79",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/df41221a9ac0a1a8.png",
+      "source_sha256": "7346b053f6027f28d718582276f807589a3888075aefc9aca90a6e37a887281b"
+    },
+    {
+      "id": "45357f9d606b94ee",
+      "doc": "phone-9fb1e3a97940f4f0",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/45357f9d606b94ee.png",
+      "source_sha256": "048511636543aca06a3cbc4f959c2681cceedd989b3d78f61f7265e23ecafc05"
+    },
+    {
+      "id": "2a1c35c51ddad262",
+      "doc": "phone-a701600d52667b9f",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/2a1c35c51ddad262.png",
+      "source_sha256": "b243fe142de9735ea32cc601ea48e5e819ff1af83374a6c95e3dd37aa0da4e77"
+    },
+    {
+      "id": "73a9abad38780b44",
+      "doc": "phone-ac844649776b898f",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/73a9abad38780b44.png",
+      "source_sha256": "5299cdf3952c0b72c68af950d6a118a9be3b342b703507716296fc905836b214"
+    },
+    {
+      "id": "7dbbe98203471bc7",
+      "doc": "phone-af0b8206437ef4ed",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/7dbbe98203471bc7.png",
+      "source_sha256": "9a828f38881662e0d9d41c0748d829de1a787b2413a844200a664d4fbe477138"
+    },
+    {
+      "id": "34df3ebe2ff28feb",
+      "doc": "phone-b2dac6279fd91f9e",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/34df3ebe2ff28feb.png",
+      "source_sha256": "eda461a3a3028f3b1b2704695b65138476a7f27f41ba9f4f85e661ab89ee0dae"
+    },
+    {
+      "id": "94dc0532adba8f51",
+      "doc": "phone-b2dac6279fd91f9e",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/94dc0532adba8f51.png",
+      "source_sha256": "370da5e8b7d1449e10151c2575529eb4fd8f34c7eadcc5417004b4bf0be4d304"
+    },
+    {
+      "id": "4cd17c2f47357957",
+      "doc": "phone-b794ad6fe5b8237b",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/4cd17c2f47357957.png",
+      "source_sha256": "0101445a5877751415c62236130962bbc817b34664213dc700210ed5859459e2"
+    },
+    {
+      "id": "1a65aeedfe0415b3",
+      "doc": "phone-bb579d76ad3dcf5b",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/1a65aeedfe0415b3.png",
+      "source_sha256": "7d4cd5b1e3a6ec86c9686acc9187619640ab7bc35d886826bd3c1059c55b59f8"
+    },
+    {
+      "id": "1a90397020993bbb",
+      "doc": "phone-c48f86a3a4039e51",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/1a90397020993bbb.png",
+      "source_sha256": "2b481aa9d6fb11ab68c6164d8be60fe60ad90ff2de9b441a82f990874789db0d"
+    },
+    {
+      "id": "40115d90d931838f",
+      "doc": "phone-c48f86a3a4039e51",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/40115d90d931838f.png",
+      "source_sha256": "914cf55dc504299d66a7a338dcaa2db79352335c8c414b349f658951f57d5dde"
+    },
+    {
+      "id": "c0df83f759a1b178",
+      "doc": "phone-c48f86a3a4039e51",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/c0df83f759a1b178.png",
+      "source_sha256": "4677fe9dd8ab5b6e823e8c60a42ae84d457caa77164048863904228ab977f622"
+    },
+    {
+      "id": "9fbd8f27bce409b0",
+      "doc": "phone-c58f5c169d97bb65",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/9fbd8f27bce409b0.png",
+      "source_sha256": "fb24795b4a93c18aa204cc8fd74600c838f7b25c59cb2559840fcd4bf2fbc349"
+    },
+    {
+      "id": "50a27709e7dc5f5e",
+      "doc": "phone-c76757014235cc4e",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/50a27709e7dc5f5e.png",
+      "source_sha256": "26238a8bbfa1706cd20a9c543d56c0cf1907bd07fa303d8331baf64a2330cd03"
+    },
+    {
+      "id": "e10022f4654fae59",
+      "doc": "phone-ddd109397a50ba72",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/e10022f4654fae59.png",
+      "source_sha256": "06378971b23a0c6e1a199da30fd7c087d5e56740087847c2b47a0a910b90a8f7"
+    },
+    {
+      "id": "8ed407690590ae38",
+      "doc": "phone-e2dd61a84e0467f0",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/8ed407690590ae38.png",
+      "source_sha256": "8a900710c6488c78c5c093a1003a3e98268037613751e8cf468490dac1f74132"
+    },
+    {
+      "id": "04ffc2006d51f214",
+      "doc": "phone-e4bc3f3a040c5514",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/04ffc2006d51f214.png",
+      "source_sha256": "fd28c420f5477dbf9f35fcdb5084ca1cf4c7dc0aaff2c2b07e69c91e8ba11368"
+    },
+    {
+      "id": "52c9262271c7f124",
+      "doc": "phone-e519d4bd5d4ec0cf",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/52c9262271c7f124.png",
+      "source_sha256": "a8791bd70924eb80427c0477d33ce7d2a682abaeefd6eaee34256934d73407a9"
+    },
+    {
+      "id": "43fafda48d5d69d4",
+      "doc": "phone-e6644006136bf2fe",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/43fafda48d5d69d4.png",
+      "source_sha256": "3d935cd5ffd81b62942552595800416261366f89bb538daba7603aa5f793724a"
+    },
+    {
+      "id": "aa0476fc1dc4c867",
+      "doc": "phone-ebb2906e9bbdaec4",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/aa0476fc1dc4c867.png",
+      "source_sha256": "746ed79e26cb85e12ad56fcabfdc59232f97428776d8dc3423f93d2465b4888e"
+    },
+    {
+      "id": "b9d80aff0717026d",
+      "doc": "phone-f53452aedd56ff6a",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/b9d80aff0717026d.png",
+      "source_sha256": "f3517dc2e4379654abd294c08e4c7252035ee511a8c83a2d3e9c0e5c487b3a0b"
+    },
+    {
+      "id": "877bec098a6c780b",
+      "doc": "phone-f724cee718ca1e53",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/877bec098a6c780b.png",
+      "source_sha256": "e08290483ecb4a020c39aefb964c758237f4bf1101091953cab2f73fde383e79"
+    },
+    {
+      "id": "1b6a380196982acb",
+      "doc": "phone-fc9c6368e73ad197",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/1b6a380196982acb.png",
+      "source_sha256": "816a167ed9ded468d5072f43006fc28ca7d6a9bed59ee297d88709e5c73633ba"
+    },
+    {
+      "id": "synthetic-864203-000",
+      "doc": "synthetic-864203-000",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "bc9a4d1b1b31c16a157cf1a4c1087ec69fc1334cfb4bb23d8c1a8bdffda2ed5b"
+    },
+    {
+      "id": "synthetic-864203-001",
+      "doc": "synthetic-864203-001",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "70cdd9332983149e97d3765e119cdae0f2ed838813b6c6a0dea1d4115174c5de"
+    },
+    {
+      "id": "synthetic-864203-002",
+      "doc": "synthetic-864203-002",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "b6810cbf8e0ad98ccf2b1484e56129e45e7d83bba0eab4f1561a10738e37fb41"
+    },
+    {
+      "id": "synthetic-864203-003",
+      "doc": "synthetic-864203-003",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "9af18c20362387f071d23fd3a80c8b4f9b36a264e5dd43f6889dbd2642f8e051"
+    },
+    {
+      "id": "synthetic-864203-008",
+      "doc": "synthetic-864203-008",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "561f95b362b75588256d1f051927ae6b4d05b7393753890ce8d3c45811996204"
+    },
+    {
+      "id": "synthetic-864203-009",
+      "doc": "synthetic-864203-009",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "36455dfd0ee77b28e8c5c4279c1f7de71cb73f1dd0bc0c8f6c6a771c160794b0"
+    },
+    {
+      "id": "synthetic-864203-010",
+      "doc": "synthetic-864203-010",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "19f7487ea45546c921c658088dfc68915f9092788813130f6b1fd3a0960a9f6f"
+    },
+    {
+      "id": "synthetic-864203-011",
+      "doc": "synthetic-864203-011",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "ea23a9888a8c022203cbd7ae2287a110090e8a6e71c0cdeb98fe9915734b60d3"
+    },
+    {
+      "id": "synthetic-864203-016",
+      "doc": "synthetic-864203-016",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "65bf816674d7ec6dde6dbaf774ca08b10677da12150370aa7940dd77418e7db6"
+    },
+    {
+      "id": "synthetic-864203-017",
+      "doc": "synthetic-864203-017",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "55754fb8a322c2ddfdad5bb44925e3098c8b9255ff9e1af10149cd4c6d11968d"
+    },
+    {
+      "id": "synthetic-864203-018",
+      "doc": "synthetic-864203-018",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "81994994d461aa48fd8986c5e0467b1fb150f9145020bfff4baf0cdfee6da2f5"
+    },
+    {
+      "id": "synthetic-864203-019",
+      "doc": "synthetic-864203-019",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "f81c3e1c52b9ba640b126a543c1a20cb3337a0120ac91260eddccd04a4b36950"
+    },
+    {
+      "id": "synthetic-864203-024",
+      "doc": "synthetic-864203-024",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "4ccff025b05ca94c73e5179edf532c725b209db06727c568aebaaf84eb686053"
+    },
+    {
+      "id": "synthetic-864203-025",
+      "doc": "synthetic-864203-025",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "cdc980fb40dba62f092ab5e26d74c960442f0c7a79233bbd7996f753130d0735"
+    },
+    {
+      "id": "synthetic-864203-026",
+      "doc": "synthetic-864203-026",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "a9639448b156ee130c95bfa64b05111a567816fb7c55d34a2dc5718f4d20dcd8"
+    },
+    {
+      "id": "synthetic-864203-027",
+      "doc": "synthetic-864203-027",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "0d2c29572ea23c7a8b5d367b928ed90de62d37700046d73fd3eaffa3e844495e"
+    },
+    {
+      "id": "synthetic-864203-032",
+      "doc": "synthetic-864203-032",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "43e8d07c4975c958a4d74e0100080d04a535a9975034093305fb81d0bf846576"
+    },
+    {
+      "id": "synthetic-864203-033",
+      "doc": "synthetic-864203-033",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "a5fc3b1765890a22f8e4dfee0ec3d84f4202bcae9c4379bc928d2fe2ed28c6f5"
+    },
+    {
+      "id": "synthetic-864203-034",
+      "doc": "synthetic-864203-034",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "c748505ae27aad8a9c2ed3108332e5b5f78382663f4814e5f311d1c32ea20bdf"
+    },
+    {
+      "id": "synthetic-864203-035",
+      "doc": "synthetic-864203-035",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "8fd5978555bcd6b01bda8111e50784c78f81468651117b1b17ec26bb86d688f5"
+    },
+    {
+      "id": "synthetic-864203-040",
+      "doc": "synthetic-864203-040",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "e96df87e92c64ed7905febaab0a51bd998e8bdef90818d28e26bbf059fb11e8f"
+    },
+    {
+      "id": "synthetic-864203-041",
+      "doc": "synthetic-864203-041",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "b4461a1034e71f4804dbeec9dfb0f82dca3217d5790a857d3f1eebce2b77d829"
+    },
+    {
+      "id": "synthetic-864203-042",
+      "doc": "synthetic-864203-042",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "8bfbb131925d0c21c0bf75d36328944426beff9f069da56b55e0d5b0e05041f8"
+    },
+    {
+      "id": "synthetic-864203-043",
+      "doc": "synthetic-864203-043",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "ba83b9633eb4bc657a7b136318b4636836a3c672942c8c914e818f29139de784"
+    },
+    {
+      "id": "synthetic-864203-048",
+      "doc": "synthetic-864203-048",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "2b2ffb701125f86d639d0cd93e29a05280bde5e12d41dbb5ddf092b2c9ad85b6"
+    },
+    {
+      "id": "synthetic-864203-049",
+      "doc": "synthetic-864203-049",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "e633ff1761e0c1443616be1c50aafcc68ed43297a9bf6ce50dd03cc55a00764a"
+    },
+    {
+      "id": "synthetic-864203-050",
+      "doc": "synthetic-864203-050",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "1489c610fc811020bd55ef49a7b3bbeffcfbd82fef676debc5f3ed4457161ddf"
+    },
+    {
+      "id": "synthetic-864203-051",
+      "doc": "synthetic-864203-051",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "47a28da113de7467c998cbb873db43c17e56cb4d9e69153c1bd743cf2487c25d"
+    },
+    {
+      "id": "synthetic-864203-056",
+      "doc": "synthetic-864203-056",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "ba2aadd995c8dbbbae48ba94c50555a566baba5b5d891761bbf07fbb43d993a9"
+    },
+    {
+      "id": "synthetic-864203-057",
+      "doc": "synthetic-864203-057",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "fc0cfd783a3c66b05da349c1bb0a3af1a07a49bdf43478ec24adde60cc983565"
+    },
+    {
+      "id": "synthetic-864203-058",
+      "doc": "synthetic-864203-058",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "1ddbddeb8a0700489d1c45708d7903fff787c0a70d5ac9a66d84c820b01a8f04"
+    },
+    {
+      "id": "synthetic-864203-059",
+      "doc": "synthetic-864203-059",
+      "half": "A",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "a0f59bf5426c7d00a17f4009c0a610f53491c3e20a89467d406ae0d7076cec1e"
+    },
+    {
+      "id": "2b456a98e614e68eb5d4eeda",
+      "doc": "ademataidibruivr00beny_0",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/ademataidibruivr00beny_0/ademataidibruivr00beny_0_jp2.zip/ademataidibruivr00beny_0_jp2%2Fademataidibruivr00beny_0_0048.jp2",
+      "archive_leaf": 48,
+      "source_locator": "https://archive.org/download/ademataidibruivr00beny_0/ademataidibruivr00beny_0.pdf",
+      "pby_work_ids": [
+        "1198"
+      ],
+      "source_sha256": "49700b7be707b553368d0ea6dd15397881745ffb5b973c5c67dedd6de73da8b5"
+    },
+    {
+      "id": "5dd30ef3a20f88c9c0589d0c",
+      "doc": "ademataidibruivr00beny_0",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/ademataidibruivr00beny_0/ademataidibruivr00beny_0_jp2.zip/ademataidibruivr00beny_0_jp2%2Fademataidibruivr00beny_0_0089.jp2",
+      "archive_leaf": 89,
+      "source_locator": "https://archive.org/download/ademataidibruivr00beny_0/ademataidibruivr00beny_0.pdf",
+      "pby_work_ids": [
+        "1198"
+      ],
+      "source_sha256": "febdd72c7d9ac418cb0e83b0d355bdbc3fd3fd1e72f889c36365e07e1f366b39"
+    },
+    {
+      "id": "aee1cfd61f7caf5e9f4ec429",
+      "doc": "ademataidibruivr00beny_0",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/ademataidibruivr00beny_0/ademataidibruivr00beny_0_jp2.zip/ademataidibruivr00beny_0_jp2%2Fademataidibruivr00beny_0_0122.jp2",
+      "archive_leaf": 122,
+      "source_locator": "https://archive.org/download/ademataidibruivr00beny_0/ademataidibruivr00beny_0.pdf",
+      "pby_work_ids": [
+        "1198"
+      ],
+      "source_sha256": "dd42df2de69cc6a5eedbe9a96761b43dd3d68a822c62fee687d1b6c2c089ec38"
+    },
+    {
+      "id": "17c4d55402b732cf53a86655",
+      "doc": "aduthaavodahovet00yafo",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/aduthaavodahovet00yafo/aduthaavodahovet00yafo_jp2.zip/aduthaavodahovet00yafo_jp2%2Faduthaavodahovet00yafo_0015.jp2",
+      "archive_leaf": 15,
+      "source_locator": "https://archive.org/download/aduthaavodahovet00yafo/aduthaavodahovet00yafo.pdf",
+      "pby_work_ids": [
+        "1233"
+      ],
+      "source_sha256": "490bb87432ad639e46663bbef7d1acda986ae3d27a6edaf6eacc42bc804be6c6"
+    },
+    {
+      "id": "2b044d518013cae8c5bfac2d",
+      "doc": "aduthaavodahovet00yafo",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/aduthaavodahovet00yafo/aduthaavodahovet00yafo_jp2.zip/aduthaavodahovet00yafo_jp2%2Faduthaavodahovet00yafo_0097.jp2",
+      "archive_leaf": 97,
+      "source_locator": "https://archive.org/download/aduthaavodahovet00yafo/aduthaavodahovet00yafo.pdf",
+      "pby_work_ids": [
+        "37214"
+      ],
+      "source_sha256": "59db8bdf54e7819399ac4a1c2c6ee3e5fab23a420b1ccdfbcb7e30b38f171547"
+    },
+    {
+      "id": "c0153395546ae8f01d3471d1",
+      "doc": "aduthaavodahovet00yafo",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/aduthaavodahovet00yafo/aduthaavodahovet00yafo_jp2.zip/aduthaavodahovet00yafo_jp2%2Faduthaavodahovet00yafo_0020.jp2",
+      "archive_leaf": 20,
+      "source_locator": "https://archive.org/download/aduthaavodahovet00yafo/aduthaavodahovet00yafo.pdf",
+      "pby_work_ids": [
+        "1233"
+      ],
+      "source_sha256": "78d1f1dacda1dca452124ebde0a89b60767c30203fc36c95fbc83882fa64e423"
+    },
+    {
+      "id": "1aa6a1f8c6889817e512aed8",
+      "doc": "alparashatderakh01ahad",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/alparashatderakh01ahad/alparashatderakh01ahad_jp2.zip/alparashatderakh01ahad_jp2%2Falparashatderakh01ahad_0220.jp2",
+      "archive_leaf": 220,
+      "source_locator": "https://archive.org/download/alparashatderakh01ahad/alparashatderakh01ahad.pdf",
+      "pby_work_ids": [
+        "6959"
+      ],
+      "source_sha256": "87449f70a1dddf1d07e3d41c6b1170628c02912badec48de131b36887e47be82"
+    },
+    {
+      "id": "49695771919a867e5ce946ce",
+      "doc": "alparashatderakh01ahad",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/alparashatderakh01ahad/alparashatderakh01ahad_jp2.zip/alparashatderakh01ahad_jp2%2Falparashatderakh01ahad_0264.jp2",
+      "archive_leaf": 264,
+      "source_locator": "https://archive.org/download/alparashatderakh01ahad/alparashatderakh01ahad.pdf",
+      "pby_work_ids": [
+        "3010"
+      ],
+      "source_sha256": "b8a97adcb25802a999b525e6e7397c91f658aeed0b4ddb174f99171d8c7d0268"
+    },
+    {
+      "id": "7d93eea9a113987930aa8d41",
+      "doc": "alparashatderakh01ahad",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/alparashatderakh01ahad/alparashatderakh01ahad_jp2.zip/alparashatderakh01ahad_jp2%2Falparashatderakh01ahad_0055.jp2",
+      "archive_leaf": 55,
+      "source_locator": "https://archive.org/download/alparashatderakh01ahad/alparashatderakh01ahad.pdf",
+      "pby_work_ids": [
+        "1153"
+      ],
+      "source_sha256": "1a38d044ae4b7f47f5a8371e7a28220ec13cf21b3369ed62407de93ca7a1dc8c"
+    },
+    {
+      "id": "8d5a61acbaf00cedd9354701",
+      "doc": "doresofrareshimo00rawn_0",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/doresofrareshimo00rawn_0/doresofrareshimo00rawn_0_jp2.zip/doresofrareshimo00rawn_0_jp2%2Fdoresofrareshimo00rawn_0_0193.jp2",
+      "archive_leaf": 193,
+      "source_locator": "https://archive.org/download/doresofrareshimo00rawn_0/doresofrareshimo00rawn_0.pdf",
+      "pby_work_ids": [
+        "26269"
+      ],
+      "source_sha256": "699ad658c4518f738833426c3bf5be1f13881840395659baca0835cd39c78b03"
+    },
+    {
+      "id": "c54b6b29b1a7e52a9f3a7535",
+      "doc": "doresofrareshimo00rawn_0",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/doresofrareshimo00rawn_0/doresofrareshimo00rawn_0_jp2.zip/doresofrareshimo00rawn_0_jp2%2Fdoresofrareshimo00rawn_0_0194.jp2",
+      "archive_leaf": 194,
+      "source_locator": "https://archive.org/download/doresofrareshimo00rawn_0/doresofrareshimo00rawn_0.pdf",
+      "pby_work_ids": [
+        "26269"
+      ],
+      "source_sha256": "28dc8ae7399b84b650e50ee3c1e9bd1f29c6b034e07ac15b075c2941cf8d61f3"
+    },
+    {
+      "id": "fe41a1b115e9d12c2070f5a6",
+      "doc": "doresofrareshimo00rawn_0",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/doresofrareshimo00rawn_0/doresofrareshimo00rawn_0_jp2.zip/doresofrareshimo00rawn_0_jp2%2Fdoresofrareshimo00rawn_0_0221.jp2",
+      "archive_leaf": 221,
+      "source_locator": "https://archive.org/download/doresofrareshimo00rawn_0/doresofrareshimo00rawn_0.pdf",
+      "pby_work_ids": [
+        "26169"
+      ],
+      "source_sha256": "ef264ad13fcd7f313dbfe3b2b3dfa3719d28ae627be04765f410e2ed068c2e68"
+    },
+    {
+      "id": "729ae595f759eb70358afcd4",
+      "doc": "igrothaasirmeiha00drey",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/igrothaasirmeiha00drey/igrothaasirmeiha00drey_jp2.zip/igrothaasirmeiha00drey_jp2%2Figrothaasirmeiha00drey_0126.jp2",
+      "archive_leaf": 126,
+      "source_locator": "https://archive.org/download/igrothaasirmeiha00drey/igrothaasirmeiha00drey.pdf",
+      "pby_work_ids": [
+        "32993"
+      ],
+      "source_sha256": "c58b465749133b4897d395ed138defcabf8371fa6e939f3e6b0d98f25f12f15e"
+    },
+    {
+      "id": "dade343e32a490e20f311af1",
+      "doc": "igrothaasirmeiha00drey",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/igrothaasirmeiha00drey/igrothaasirmeiha00drey_jp2.zip/igrothaasirmeiha00drey_jp2%2Figrothaasirmeiha00drey_0127.jp2",
+      "archive_leaf": 127,
+      "source_locator": "https://archive.org/download/igrothaasirmeiha00drey/igrothaasirmeiha00drey.pdf",
+      "pby_work_ids": [
+        "32993"
+      ],
+      "source_sha256": "2366ce41b2c225433430bbb6e30fb0febd67ab36279f34d6c1658425ba6c27a4"
+    },
+    {
+      "id": "ee6b23bf5ef685cf06451a00",
+      "doc": "igrothaasirmeiha00drey",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/igrothaasirmeiha00drey/igrothaasirmeiha00drey_jp2.zip/igrothaasirmeiha00drey_jp2%2Figrothaasirmeiha00drey_0119.jp2",
+      "archive_leaf": 119,
+      "source_locator": "https://archive.org/download/igrothaasirmeiha00drey/igrothaasirmeiha00drey.pdf",
+      "pby_work_ids": [
+        "32993"
+      ],
+      "source_sha256": "37f58d0e223ccf5a687d461fa9265284f7bd6547692c4e2aef1f7a952d91ea82"
+    },
+    {
+      "id": "4862964b7db5c58adff105b6",
+      "doc": "ldpd_15772050_000",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/ldpd_15772050_000/ldpd_15772050_000_jp2.zip/ldpd_15772050_000_jp2%2Fldpd_15772050_000_0110.jp2",
+      "archive_leaf": 110,
+      "source_locator": "https://archive.org/download/ldpd_15772050_000/ldpd_15772050_000.pdf",
+      "pby_work_ids": [
+        "6383"
+      ],
+      "source_sha256": "aa1ac28f345e39b60474a6bbf1010073ebbb11d55fb0ece843101e672b8dcbdb"
+    },
+    {
+      "id": "7892336b4ff8e3546d760b1b",
+      "doc": "ldpd_15772050_000",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/ldpd_15772050_000/ldpd_15772050_000_jp2.zip/ldpd_15772050_000_jp2%2Fldpd_15772050_000_0073.jp2",
+      "archive_leaf": 73,
+      "source_locator": "https://archive.org/download/ldpd_15772050_000/ldpd_15772050_000.pdf",
+      "pby_work_ids": [
+        "6383"
+      ],
+      "source_sha256": "fb7bcbeb0a9d5e1de5b8e706c3876673b98529d872a307a0c8f92651bd3c65b0"
+    },
+    {
+      "id": "79ad7dd07e389d513e4adfef",
+      "doc": "ldpd_15772050_000",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/ldpd_15772050_000/ldpd_15772050_000_jp2.zip/ldpd_15772050_000_jp2%2Fldpd_15772050_000_0062.jp2",
+      "archive_leaf": 62,
+      "source_locator": "https://archive.org/download/ldpd_15772050_000/ldpd_15772050_000.pdf",
+      "pby_work_ids": [
+        "6383"
+      ],
+      "source_sha256": "92896c5bf2fb3e675facd43f8975494e4d29b21b3680bae41061ac843cf82a65"
+    },
+    {
+      "id": "82833db1d09f1293e9b24694",
+      "doc": "mabeothayehudims00raff",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/mabeothayehudims00raff/mabeothayehudims00raff_jp2.zip/mabeothayehudims00raff_jp2%2Fmabeothayehudims00raff_0028.jp2",
+      "archive_leaf": 28,
+      "source_locator": "https://archive.org/download/mabeothayehudims00raff/mabeothayehudims00raff.pdf",
+      "pby_work_ids": [
+        "49273"
+      ],
+      "source_sha256": "fb0b00c6120e4cec57df23421f624b269af43f234610e6f0aa9a7bd2f1241df0"
+    },
+    {
+      "id": "aa49b6ab299d790c70eb0500",
+      "doc": "mabeothayehudims00raff",
+      "half": "A",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/mabeothayehudims00raff/mabeothayehudims00raff_jp2.zip/mabeothayehudims00raff_jp2%2Fmabeothayehudims00raff_0027.jp2",
+      "archive_leaf": 27,
+      "source_locator": "https://archive.org/download/mabeothayehudims00raff/mabeothayehudims00raff.pdf",
+      "pby_work_ids": [
+        "49273"
+      ],
+      "source_sha256": "01bc0eba509505ad64642bac22fdc34ee5c2ad731bc653f62dc40468402d6fc2"
+    },
+    {
+      "id": "01b4f17b11dc4f99123de030",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0036.jp2",
+      "archive_leaf": 36,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "pby_work_ids": [
+        "2961"
+      ],
+      "source_sha256": "e47a0541c83c6a89919011304919371d2dcaec68f563cddaf5eb5fdf7241662f"
+    },
+    {
+      "id": "1b3c2e0a0488d4dc56d03a56",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0038.jp2",
+      "archive_leaf": 38,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "pby_work_ids": [
+        "2961"
+      ],
+      "source_sha256": "20e240a641fdc45110c7e80a9ab71c413a95db9166dd074a3e54783accc81e1f"
+    },
+    {
+      "id": "1d93ef8c84fa3c2b8bdfbccf",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0050.jp2",
+      "archive_leaf": 50,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "pby_work_ids": [
+        "2961"
+      ],
+      "source_sha256": "dcb417c5b6bf07a164691bb67e5abd964aa9b1cf7e585f11cb479d8559bebb17"
+    },
+    {
+      "id": "20d5b6ab0f2a83fde5572527",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0146.jp2",
+      "archive_leaf": 146,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "pby_work_ids": [
+        "6464"
+      ],
+      "source_sha256": "ba85fc31b142befeffad9c806a27f27e564f6002dac6e6feb7e26a62aa362a36"
+    },
+    {
+      "id": "50c192ab6637cd86156cf3ea",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0044.jp2",
+      "archive_leaf": 44,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "pby_work_ids": [
+        "2961"
+      ],
+      "source_sha256": "0b9813bd5f150739cd1c0670744cf9711def32889efb6eab52239aaef91c0cf8"
+    },
+    {
+      "id": "6b2019fb0525544f78f11641",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0030.jp2",
+      "archive_leaf": 30,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "pby_work_ids": [
+        "31971"
+      ],
+      "source_sha256": "150f55de7c43a233272988b1a8d1354b9f7c65f2956aec10b1292b765c655516"
+    },
+    {
+      "id": "7f72daf7e0cd8e61020dbb31",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0040.jp2",
+      "archive_leaf": 40,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "pby_work_ids": [
+        "2961"
+      ],
+      "source_sha256": "65347eab86cddf5d07ae89c2d2b3c7f600b8c27df882e955a8df69652e01970b"
+    },
+    {
+      "id": "83d987396ac9bed649ac3948",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0026.jp2",
+      "archive_leaf": 26,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "pby_work_ids": [
+        "31971"
+      ],
+      "source_sha256": "bb987ecc9b711129aa0ed5783eed17f282191411cd9251ab42facb171ced5f74"
+    },
+    {
+      "id": "8e394d211cca69bf79b02301",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0144.jp2",
+      "archive_leaf": 144,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "pby_work_ids": [
+        "6464"
+      ],
+      "source_sha256": "8a3edee4a4bdd6f0664db8756e115707464d06b1f081f1230a5d22b10987b14b"
+    },
+    {
+      "id": "a1b473ff90aa572316d9a424",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0023.jp2",
+      "archive_leaf": 23,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "pby_work_ids": [
+        "31971"
+      ],
+      "source_sha256": "24b2132cca6332925d3eeb163ab887de2f1999b3111ce4cff35ad401952b8608"
+    },
+    {
+      "id": "af9ad056d761800d01393986",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0016.jp2",
+      "archive_leaf": 16,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "pby_work_ids": [
+        "31971"
+      ],
+      "source_sha256": "d30179252e8c6ff7bf7ff2843a941b9a566a0a466b831e796acb2e89e421b6d7"
+    },
+    {
+      "id": "b5fd3e04385be83326687623",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0118.jp2",
+      "archive_leaf": 118,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "pby_work_ids": [
+        "6464"
+      ],
+      "source_sha256": "4e04fea8f66d17f7a0a956594cd7e74875603204446af1e63021c9eaa5b3f174"
+    },
+    {
+      "id": "ce7877e6fef14d79d6fd9816",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0139.jp2",
+      "archive_leaf": 139,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "pby_work_ids": [
+        "6464"
+      ],
+      "source_sha256": "1f177e04425d582224c0667fdc431891c7966fbd764c2b4249654a43b0c028a3"
+    },
+    {
+      "id": "d09ea06952669cda3a38848b",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0108.jp2",
+      "archive_leaf": 108,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "pby_work_ids": [
+        "31824"
+      ],
+      "source_sha256": "5f257478b92519cb1041449cfb4fbc9224f13d571568327dc5bbbaf14d5bd851"
+    },
+    {
+      "id": "4090a410a799cfb0605961b3",
+      "doc": "talmudbavliimkol101unse",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0044.jp2",
+      "archive_leaf": 44,
+      "source_locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0044.jp2",
+      "source_sha256": "3180aa3ed9ec6cacd837a50fa82fb2379359330f19ff16e7e87f0680bd8e44a4"
+    },
+    {
+      "id": "960c1204e3756e8570f336b8",
+      "doc": "talmudbavliimkol101unse",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0188.jp2",
+      "archive_leaf": 188,
+      "source_locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0188.jp2",
+      "source_sha256": "b8439660e682ef4ce43784eb1f0ce262ec5d9a37a972d4dbee80212475a4f06d"
+    },
+    {
+      "id": "c12bab95f43040976990d734",
+      "doc": "talmudbavliimkol101unse",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0068.jp2",
+      "archive_leaf": 68,
+      "source_locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0068.jp2",
+      "source_sha256": "d6afb391bb083627301c9dbf92e015d150593184edc23b1c51a27b41d3d400c2"
+    },
+    {
+      "id": "187edd0fd34719579716797e",
+      "doc": "talmudbavliimkol131unse",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0033.jp2",
+      "archive_leaf": 33,
+      "source_locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0033.jp2",
+      "source_sha256": "b0d3d4f3d2bafabbacadae53a91d44fffe0fc225a7369f80a3cac09e3f5918f6"
+    },
+    {
+      "id": "24c8f6fd0cbc08be9572180f",
+      "doc": "talmudbavliimkol131unse",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0036.jp2",
+      "archive_leaf": 36,
+      "source_locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0036.jp2",
+      "source_sha256": "095096a1a928224b7853a65b3189d7f419ae67c93f9421ea019d928dffc95db6"
+    },
+    {
+      "id": "ee12b3d1e907ea04e3d5c1fc",
+      "doc": "talmudbavliimkol131unse",
+      "half": "A",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0030.jp2",
+      "archive_leaf": 30,
+      "source_locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0030.jp2",
+      "source_sha256": "6791594d5f93fa0880aa7d7a9e66ad8b9a22ba303a0b27786aa3f78afe7e0002"
+    },
+    {
+      "id": "13837935ebde0d55e96f9c1e",
+      "doc": "hatekufah01fris",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris_jp2.zip/hatekufah01fris_jp2%2Fhatekufah01fris_0336.jp2",
+      "archive_leaf": 336,
+      "source_locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris.pdf",
+      "pby_work_ids": [
+        "4860"
+      ],
+      "source_sha256": "bc32c187362a1a5af841cc3dd5ef97942e2c1265677d22506a3bbbca218fff10"
+    },
+    {
+      "id": "d90cdfc70838cda861e54423",
+      "doc": "hatekufah01fris",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris_jp2.zip/hatekufah01fris_jp2%2Fhatekufah01fris_0320.jp2",
+      "archive_leaf": 320,
+      "source_locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris.pdf",
+      "pby_work_ids": [
+        "4860"
+      ],
+      "source_sha256": "ce31597279968831cdff4dafd34dd584512eca2013b6e2e729fcfa2f1017b0d6"
+    },
+    {
+      "id": "fddbbfca49fd76446e3125a3",
+      "doc": "hatekufah01fris",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris_jp2.zip/hatekufah01fris_jp2%2Fhatekufah01fris_0322.jp2",
+      "archive_leaf": 322,
+      "source_locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris.pdf",
+      "pby_work_ids": [
+        "4860"
+      ],
+      "source_sha256": "3a9cfa8d12ade0d4bb345ff1b616abbd069bebc4628817fe520778b8e5e463a5"
+    },
+    {
+      "id": "199f2924990dcf9bf79324ca",
+      "doc": "hatekufah06fris",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris_jp2.zip/hatekufah06fris_jp2%2Fhatekufah06fris_0378.jp2",
+      "archive_leaf": 378,
+      "source_locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris.pdf",
+      "pby_work_ids": [
+        "27785"
+      ],
+      "source_sha256": "efc78c253a517538743e586a3ce4674c36b6e921ae01f86ab7ecc23981d84c10"
+    },
+    {
+      "id": "8e4ab06f06021dd9fab33c54",
+      "doc": "hatekufah06fris",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris_jp2.zip/hatekufah06fris_jp2%2Fhatekufah06fris_0389.jp2",
+      "archive_leaf": 389,
+      "source_locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris.pdf",
+      "pby_work_ids": [
+        "27785"
+      ],
+      "source_sha256": "881137f6076c1afee68b6f9345f04428cf676cead5622b263c634ec8428bbfaa"
+    },
+    {
+      "id": "4d8e2bbfb5b0e256d647a481",
+      "doc": "hatekufah08telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft_jp2.zip/hatekufah08telauoft_jp2%2Fhatekufah08telauoft_0092.jp2",
+      "archive_leaf": 92,
+      "source_locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft.pdf",
+      "pby_work_ids": [
+        "27786"
+      ],
+      "source_sha256": "3449dff5a1376eb15c409dba39189cc090e8240e696ea39e8a22b9cc895249cf"
+    },
+    {
+      "id": "a06863db0145f1154a88ae43",
+      "doc": "hatekufah08telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft_jp2.zip/hatekufah08telauoft_jp2%2Fhatekufah08telauoft_0106.jp2",
+      "archive_leaf": 106,
+      "source_locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft.pdf",
+      "pby_work_ids": [
+        "27786"
+      ],
+      "source_sha256": "f2ca36e0475e81d58eb7ecb53ef457d0c1f68bec66edc3a140617f9b1c6ddac0"
+    },
+    {
+      "id": "f43ab61e659c267f6cba05a8",
+      "doc": "hatekufah08telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft_jp2.zip/hatekufah08telauoft_jp2%2Fhatekufah08telauoft_0100.jp2",
+      "archive_leaf": 100,
+      "source_locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft.pdf",
+      "pby_work_ids": [
+        "27786"
+      ],
+      "source_sha256": "c5113b5b2f2e48a69a798c175069d0ded0eb9bbfbdb58b4e0299a82091354701"
+    },
+    {
+      "id": "5f70d60271f7743c5618b72c",
+      "doc": "hatekufah14telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft_jp2.zip/hatekufah14telauoft_jp2%2Fhatekufah14telauoft_0333.jp2",
+      "archive_leaf": 333,
+      "source_locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft.pdf",
+      "pby_work_ids": [
+        "884"
+      ],
+      "source_sha256": "863378c053e515f766546ed4e13e370babd18da68a3be1b3be9fae0cf63c930b"
+    },
+    {
+      "id": "e53d4099eb14e4fc11fb1354",
+      "doc": "hatekufah14telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft_jp2.zip/hatekufah14telauoft_jp2%2Fhatekufah14telauoft_0351.jp2",
+      "archive_leaf": 351,
+      "source_locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft.pdf",
+      "pby_work_ids": [
+        "884"
+      ],
+      "source_sha256": "9ec39b64ccf81226a3ff1f682be3872ea843e00c5bc747c8daafef2cd5d56d8a"
+    },
+    {
+      "id": "ff4f0d8572f8d17c262a5bab",
+      "doc": "hatekufah14telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft_jp2.zip/hatekufah14telauoft_jp2%2Fhatekufah14telauoft_0350.jp2",
+      "archive_leaf": 350,
+      "source_locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft.pdf",
+      "pby_work_ids": [
+        "884"
+      ],
+      "source_sha256": "1a69348077254bdff2bdc226bc82ec4a0cccd9bacbcbb331a4e2685df76fdc5f"
+    },
+    {
+      "id": "34b018a83e14afd4c2062638",
+      "doc": "hatekufah20telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft_jp2.zip/hatekufah20telauoft_jp2%2Fhatekufah20telauoft_0511.jp2",
+      "archive_leaf": 511,
+      "source_locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft.pdf",
+      "pby_work_ids": [
+        "2344"
+      ],
+      "source_sha256": "8c03ea2c38cef5ca7b72769958d00c082f4b805e5e19ea2988baf118edd01d32"
+    },
+    {
+      "id": "b318fc164b2f0e6efed789aa",
+      "doc": "hatekufah20telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft_jp2.zip/hatekufah20telauoft_jp2%2Fhatekufah20telauoft_0451.jp2",
+      "archive_leaf": 451,
+      "source_locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft.pdf",
+      "pby_work_ids": [
+        "2344"
+      ],
+      "source_sha256": "e7922bbd74a8aa3ae6826ee235293f1b16a4b14a400e08c4e4420b2b530399b5"
+    },
+    {
+      "id": "fafbf38eded29a11723b8c28",
+      "doc": "hatekufah20telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft_jp2.zip/hatekufah20telauoft_jp2%2Fhatekufah20telauoft_0518.jp2",
+      "archive_leaf": 518,
+      "source_locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft.pdf",
+      "pby_work_ids": [
+        "2344"
+      ],
+      "source_sha256": "579022f5cce27316ebb6dcc3113b191ae05d3ce59fda348b7b6fc596e1b5750d"
+    },
+    {
+      "id": "11d413e1f5f18ecb05abeff8",
+      "doc": "hatekufah26telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft_jp2.zip/hatekufah26telauoft_jp2%2Fhatekufah26telauoft_0354.jp2",
+      "archive_leaf": 354,
+      "source_locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft.pdf",
+      "pby_work_ids": [
+        "3486"
+      ],
+      "source_sha256": "09e517e1532e34c92800e0126e3294ddb4c2dbb2931be99ef2a9aa4dcfba1dfa"
+    },
+    {
+      "id": "2e29137a7a592573ba16cb8b",
+      "doc": "hatekufah26telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft_jp2.zip/hatekufah26telauoft_jp2%2Fhatekufah26telauoft_0361.jp2",
+      "archive_leaf": 361,
+      "source_locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft.pdf",
+      "pby_work_ids": [
+        "3486"
+      ],
+      "source_sha256": "8b8095d60e44a7c3a8ade283244b93f6fdf64fa9b1ac474520bf4c1773688df8"
+    },
+    {
+      "id": "78244f40a05081f8380aef76",
+      "doc": "hatekufah26telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft_jp2.zip/hatekufah26telauoft_jp2%2Fhatekufah26telauoft_0344.jp2",
+      "archive_leaf": 344,
+      "source_locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft.pdf",
+      "pby_work_ids": [
+        "3486"
+      ],
+      "source_sha256": "a9001f0718ad06121b4005d37411b9c9b2f9e10452f596b173f5221b17c6a104"
+    },
+    {
+      "id": "0e1f39c5544e13d45e2acd82",
+      "doc": "hatekufah29telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft_jp2.zip/hatekufah29telauoft_jp2%2Fhatekufah29telauoft_0316.jp2",
+      "archive_leaf": 316,
+      "source_locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft.pdf",
+      "pby_work_ids": [
+        "28466"
+      ],
+      "source_sha256": "3230db126743e6f84bf90895f237fb0ea013ca038dcebdcb53d2df8fbdf46ea0"
+    },
+    {
+      "id": "a2635d48e7c76321b5573554",
+      "doc": "hatekufah29telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft_jp2.zip/hatekufah29telauoft_jp2%2Fhatekufah29telauoft_0313.jp2",
+      "archive_leaf": 313,
+      "source_locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft.pdf",
+      "pby_work_ids": [
+        "28466"
+      ],
+      "source_sha256": "a206cf0ae08c34a9d53b69f3746d23bf97981be338a385192f22f7271b6d2a0b"
+    },
+    {
+      "id": "d53b2e56ac3388ccb9117a0a",
+      "doc": "hatekufah29telauoft",
+      "half": "A",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft_jp2.zip/hatekufah29telauoft_jp2%2Fhatekufah29telauoft_0310.jp2",
+      "archive_leaf": 310,
+      "source_locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft.pdf",
+      "pby_work_ids": [
+        "28466"
+      ],
+      "source_sha256": "d21713e34be12250c459657b1ddf2a318b6831cffaa85ff4f43b563b27349438"
+    },
+    {
+      "id": "gazette-12c281342befdb590718",
+      "doc": "gazette-12c281342befdb590718",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_564436.PDF",
+      "pdf_page": 1,
+      "source_sha256": "a4088d5858ae3a409659b1aef08ea0007a82bdb4ba54fa46050a78ad50faa813"
+    },
+    {
+      "id": "gazette-1e44c2e7188396cdc9f4",
+      "doc": "gazette-1e44c2e7188396cdc9f4",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_564423.PDF",
+      "pdf_page": 1,
+      "source_sha256": "bbc07c8e67ac8afdf5e9fa3b8a5d432a7ac33d78556d015a83419c422022aa5b"
+    },
+    {
+      "id": "gazette-24e11217d34c5c8b75de",
+      "doc": "gazette-24e11217d34c5c8b75de",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563959.PDF",
+      "pdf_page": 1,
+      "source_sha256": "eb4be9dc75a2ee24df2509f1f561481d026cf9852d02c158baeabe08ee008d9d"
+    },
+    {
+      "id": "gazette-3bc6230852a3f3e62e2b",
+      "doc": "gazette-3bc6230852a3f3e62e2b",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_564004.PDF",
+      "pdf_page": 1,
+      "source_sha256": "206483d5de0241aa82d6c35db41b82ed7ad5ad516b8a1336465881d0f0a90d90"
+    },
+    {
+      "id": "gazette-3d25572b1559d017da0a",
+      "doc": "gazette-3d25572b1559d017da0a",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_564430.PDF",
+      "pdf_page": 1,
+      "source_sha256": "f619ef123ecb04a47f38f5cd4789c29368f612c05a35bb357150c1a1ee11a600"
+    },
+    {
+      "id": "gazette-51aff7c2a05655396e46",
+      "doc": "gazette-51aff7c2a05655396e46",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_564001.PDF",
+      "pdf_page": 1,
+      "source_sha256": "6f2bd8c0cd0e0115ff8a4e68a18e3b82b6b90ed070aa0ea4d35e3806fbbde41d"
+    },
+    {
+      "id": "gazette-52399b147fbfbcec2bf4",
+      "doc": "gazette-52399b147fbfbcec2bf4",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563986.PDF",
+      "pdf_page": 1,
+      "source_sha256": "9b5d1fc4cb691ff57d0e53c6605281f851c6c8116b85e14fe828078fceee4199"
+    },
+    {
+      "id": "gazette-6a9f13c2979fd7a1a112",
+      "doc": "gazette-6a9f13c2979fd7a1a112",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563989.PDF",
+      "pdf_page": 1,
+      "source_sha256": "4044ecdacd4ef158c2814adeb335aeedbdcd82fa529d4da1b12c042d7a165ab1"
+    },
+    {
+      "id": "gazette-725d8ca08a18d0fbb41d",
+      "doc": "gazette-725d8ca08a18d0fbb41d",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563968.PDF",
+      "pdf_page": 1,
+      "source_sha256": "acc3272fd104b5ac2590c4d69b1b054c94546bfd082f0246d56a7594f513f7f7"
+    },
+    {
+      "id": "gazette-8312948538724e5f3bd1",
+      "doc": "gazette-8312948538724e5f3bd1",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563950.PDF",
+      "pdf_page": 1,
+      "source_sha256": "07be6bed0a9482de11582d3c6793f70cb33aa20692fa7949c894d6cc3cc6305c"
+    },
+    {
+      "id": "gazette-91b95fc125d8aad9f692",
+      "doc": "gazette-91b95fc125d8aad9f692",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_564439.PDF",
+      "pdf_page": 1,
+      "source_sha256": "a860e88cd0b39abeabd2cf3797372002f23bb9c5337c16b2a61a177d34d43d30"
+    },
+    {
+      "id": "gazette-a6f8e0ebb420180d864d",
+      "doc": "gazette-a6f8e0ebb420180d864d",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_564019.PDF",
+      "pdf_page": 1,
+      "source_sha256": "718bb2b3436f87c48945ce9fc218dbf1e9bc836eb90df8ea85b6fc4a52ae93d6"
+    },
+    {
+      "id": "gazette-b1756eecb1f07ec1c8a4",
+      "doc": "gazette-b1756eecb1f07ec1c8a4",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_564100.PDF",
+      "pdf_page": 1,
+      "source_sha256": "b5639d4638594a2ff9ff4455d09410d518692824b57e21959637f4d911e04f0c"
+    },
+    {
+      "id": "gazette-bd360e6056761f23ced8",
+      "doc": "gazette-bd360e6056761f23ced8",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_564022.PDF",
+      "pdf_page": 1,
+      "source_sha256": "6aeb1c934c2b9f9f5fc02133aad05535518c0cb1717020e1a03090134da9569f"
+    },
+    {
+      "id": "gazette-ce87d6fdfda886882284",
+      "doc": "gazette-ce87d6fdfda886882284",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "gazette",
+      "licence": "official statutes, Israel Copyright Act section 6",
+      "locator": "https://fs.knesset.gov.il/0/law/0_lsr_563977.PDF",
+      "pdf_page": 1,
+      "source_sha256": "bd071d435b788ace1fc31b2ce5c107e9937e7541d2ca0a6d5b2dd3d2889f6461"
+    },
+    {
+      "id": "4a3c8aa1fcb1caab",
+      "doc": "phone-1236279038425dfa",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/4a3c8aa1fcb1caab.png",
+      "source_sha256": "ffe84f4554e0d7c6024d02e3b3e073dedc5883581380d1f422b047371f3bbfdd"
+    },
+    {
+      "id": "adf3a7b9c67c5373",
+      "doc": "phone-1e16dd7e93a9d59a",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/adf3a7b9c67c5373.png",
+      "source_sha256": "6b7a40ace03c513a5e7e2a4d426bb26b6edafa0b927d6a5db6d1da4ef400a151"
+    },
+    {
+      "id": "44bc8c4aba85ae48",
+      "doc": "phone-1ebf937fd8e8cb9f",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/44bc8c4aba85ae48.png",
+      "source_sha256": "9a6ab3f9868277cc7309e8a155ac2c991cc24fe50685df24da34f125f34a9f4a"
+    },
+    {
+      "id": "f01681dad49e1232",
+      "doc": "phone-1ebf937fd8e8cb9f",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/f01681dad49e1232.png",
+      "source_sha256": "cba9792f253436dc24f520388d484c11d262127a60d5c35d44899d589d7e070f"
+    },
+    {
+      "id": "4348926c288993e0",
+      "doc": "phone-2acbca1ce62cefab",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/4348926c288993e0.png",
+      "source_sha256": "5e69e1804632686a711bffdfa92cc6e1b130fce8a120ddb98a065b32aa6f4c51"
+    },
+    {
+      "id": "135659eb7e3d71d6",
+      "doc": "phone-2e9af8eaa8c08ba4",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/135659eb7e3d71d6.png",
+      "source_sha256": "3588d7fd2d10fb450a5c97197da6883faaa231bc171f2311e3de6e6c2c9fc0ef"
+    },
+    {
+      "id": "30f11b6ce50b7d0b",
+      "doc": "phone-2e9af8eaa8c08ba4",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/30f11b6ce50b7d0b.png",
+      "source_sha256": "cf5f628ff29a32e8e2cd9aefe806cbaf70c5874247de08a114ea45e985f83615"
+    },
+    {
+      "id": "4671c6f17bae7f46",
+      "doc": "phone-2e9af8eaa8c08ba4",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/4671c6f17bae7f46.png",
+      "source_sha256": "4d358b1e8051fa523a174b02e9d8765f2c59425f6001b020690cb14bdfd90737"
+    },
+    {
+      "id": "db350ff436ccc509",
+      "doc": "phone-2e9af8eaa8c08ba4",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/db350ff436ccc509.png",
+      "source_sha256": "b0f654e05ca4204c410346625d9bd2619489fb6979b89ae91f8123ffeaa92627"
+    },
+    {
+      "id": "5e0dc9cdcc6edd29",
+      "doc": "phone-2f9a1d8c47c76e69",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/5e0dc9cdcc6edd29.png",
+      "source_sha256": "17faa6bd6eb7e80ea2ff4b2eae8ec0f2a4bd5a7ba787d740cee29bef4d30fe2a"
+    },
+    {
+      "id": "8695ac7db5a4d75f",
+      "doc": "phone-446261cdb0c4e16b",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/8695ac7db5a4d75f.png",
+      "source_sha256": "182f48ca3a8f793dfd995c4fd2d7ec66ee3adc4db9004b314fb5ec71a1565dc0"
+    },
+    {
+      "id": "77c5198cf35973d8",
+      "doc": "phone-4d86cfaeaf6f6d8a",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/77c5198cf35973d8.png",
+      "source_sha256": "ff4227747b972c8aef644f163228f026eb0bcb309d4ce2dd49de3c08d8dc1471"
+    },
+    {
+      "id": "cc56a4ed638e7cec",
+      "doc": "phone-5915bd79b632ef24",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/cc56a4ed638e7cec.png",
+      "source_sha256": "aaf4206ab3507f1e68c0ceb347d5e527ff6b716fdcc1e97ff30bb998b3007761"
+    },
+    {
+      "id": "5926598738b89c2a",
+      "doc": "phone-5ef23b4acc7904fe",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/5926598738b89c2a.png",
+      "source_sha256": "d5cc25692717205a4746a0b4cb4d3b975402ac874aaa6d7e93a2358f29d5a03a"
+    },
+    {
+      "id": "e01c26f27e4a6f1d",
+      "doc": "phone-5ef23b4acc7904fe",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/e01c26f27e4a6f1d.png",
+      "source_sha256": "367378073d3fd4b37a48d2cdba25a6dfb2238ae75a135530bc0409a8a9d99fa9"
+    },
+    {
+      "id": "7d27ba4150ed342f",
+      "doc": "phone-659e7c4595f90bf8",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/7d27ba4150ed342f.png",
+      "source_sha256": "b3da9fad0b785f91a711ababeb211567a3ae8f3985b1e91ccd4eb5db7ed93243"
+    },
+    {
+      "id": "0acd05ea2b8b5fbc",
+      "doc": "phone-733139b585f2a527",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/0acd05ea2b8b5fbc.png",
+      "source_sha256": "c784cc19c93a93db69cd1a9a9bec3c4b4e9833c84c55b2d7d49d57793d6cf44b"
+    },
+    {
+      "id": "58d898eb902ff038",
+      "doc": "phone-74273a102f3f7ae4",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/58d898eb902ff038.png",
+      "source_sha256": "83479e3400e3b48c3097a48fa6265970b44882511471d87f604eef1cc5dbfd9c"
+    },
+    {
+      "id": "883d32ce79c7936f",
+      "doc": "phone-74273a102f3f7ae4",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/883d32ce79c7936f.png",
+      "source_sha256": "e28e023732d01915ca0a95767f5a094d2317cf046a168ad648235c4471fc5fbb"
+    },
+    {
+      "id": "a24d00ece434352b",
+      "doc": "phone-74273a102f3f7ae4",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/a24d00ece434352b.png",
+      "source_sha256": "f8c981dde45cc6e6d251839423675406e0bf5eb0b69357ff097665406caa3f46"
+    },
+    {
+      "id": "c0b2c155de9210db",
+      "doc": "phone-74273a102f3f7ae4",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/c0b2c155de9210db.png",
+      "source_sha256": "e76729e387f05b0671767bc8a69fcd8f8ecaae95bf09c6a7554f26f31a4d2beb"
+    },
+    {
+      "id": "179d156302189ec3",
+      "doc": "phone-7731e1bca94ba879",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/179d156302189ec3.png",
+      "source_sha256": "896e8e35725b8024c6d539f8e081f54fd6a8f81f8c38a30220a6d96f7468fa84"
+    },
+    {
+      "id": "2a5994d5a30f5f5a",
+      "doc": "phone-7731e1bca94ba879",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/2a5994d5a30f5f5a.png",
+      "source_sha256": "5b7a5a834cbbd402fbaca2b042d93635326233f369057fa01a4323caf1fc9722"
+    },
+    {
+      "id": "17a46577b4671d73",
+      "doc": "phone-7ba08318bbfbd46c",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/17a46577b4671d73.png",
+      "source_sha256": "ae269bb70470a356f3ad86018f2e9b4f1339085c75d298e18d01d106b1852731"
+    },
+    {
+      "id": "3ccc7957a2755cf1",
+      "doc": "phone-7de5ac8b20e448b7",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/3ccc7957a2755cf1.png",
+      "source_sha256": "334fb296c656c686c3e5bd418a4f83b0757f11142c8e0ef4cc1155883587327a"
+    },
+    {
+      "id": "130f1318045852d3",
+      "doc": "phone-8dfcd1a42ffa070a",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/130f1318045852d3.png",
+      "source_sha256": "e31918276c4675fc0b03e946c500e1d61dae139d663a66807ca2aa93a48a30d4"
+    },
+    {
+      "id": "cb8c556852d1a55f",
+      "doc": "phone-a39d80ad0e5f8026",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/cb8c556852d1a55f.png",
+      "source_sha256": "bd6c19432d637c519c0ca7370114fcb76f47cc6201205b65f9d75cd8ffaf7314"
+    },
+    {
+      "id": "44d12ab5bdfee2da",
+      "doc": "phone-a42c7defef05c402",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/44d12ab5bdfee2da.png",
+      "source_sha256": "52637a61f4da2db32d19fdcd59a463f796d18af4e7ddd293700be06ad842ab87"
+    },
+    {
+      "id": "537cca3277748b71",
+      "doc": "phone-a42c7defef05c402",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/537cca3277748b71.png",
+      "source_sha256": "fa24d30e999b311f2e7e987f2c695464614c9ba3676c392d799d14bfc90a25d8"
+    },
+    {
+      "id": "c0742d6f5769f605",
+      "doc": "phone-a695052a95379a06",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/c0742d6f5769f605.png",
+      "source_sha256": "a95d8d6cdf7638ed101d683e3d22a0b43a16b4820e663d08ce32aa614001402e"
+    },
+    {
+      "id": "7eb17806cf91926b",
+      "doc": "phone-a7defb8ed8387dbd",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "public domain",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/7eb17806cf91926b.png",
+      "source_sha256": "7b9cbeb3797cb987359b7f6ac9ac218c545eb79ab65a637bf823a5e8d5cbf1b6"
+    },
+    {
+      "id": "d08ad0c39d2d0b8e",
+      "doc": "phone-ad327ca1ab5eb0a7",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/d08ad0c39d2d0b8e.png",
+      "source_sha256": "038e928045dc085466f579f58b2cf534316d32c75805c8e43c4c8f9784fd9d95"
+    },
+    {
+      "id": "a2a2ff613ab80eb2",
+      "doc": "phone-ae1decdd0ed70d3d",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY-SA 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/a2a2ff613ab80eb2.png",
+      "source_sha256": "3231971260d84e5b1f7d0c20d7a88b0ce09117c4ceda66fe72f32d46f3e79da9"
+    },
+    {
+      "id": "0679455acfebed52",
+      "doc": "phone-aed6aaf23e8a0199",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/0679455acfebed52.png",
+      "source_sha256": "c93541c1cf008030f9aa3b15948e5098bb51620089b76979f746fe5b6f8e6b85"
+    },
+    {
+      "id": "739c0c28a8fc7917",
+      "doc": "phone-b61b8278319736fa",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/739c0c28a8fc7917.png",
+      "source_sha256": "c6572579582ed41d5dd32e4de6cec33862f669d72f88ca24c221a1989c9ee1a3"
+    },
+    {
+      "id": "56348de7260fd0fb",
+      "doc": "phone-b9ed163272f27abf",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/56348de7260fd0fb.png",
+      "source_sha256": "8ac94d027ced0c2a0cf4cdff2e587f3517141c10f497eb67544f686b0c74dbed"
+    },
+    {
+      "id": "82cf8ebbd436033c",
+      "doc": "phone-c4d923f755bf3c00",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/82cf8ebbd436033c.png",
+      "source_sha256": "f9d9ebd6f42e3059982fa15dee7a4a13e0f83a79cde465c67a3939e2bc89be1d"
+    },
+    {
+      "id": "141d224d73f970be",
+      "doc": "phone-c7b46c590e11bdb5",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/141d224d73f970be.png",
+      "source_sha256": "a76fdf42b5a69816f16b385d04784841cba30c6046967318ab9b1a8086488066"
+    },
+    {
+      "id": "ac1f66e8e64a6250",
+      "doc": "phone-d4bf0c971d2446a7",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/ac1f66e8e64a6250.png",
+      "source_sha256": "9a0197dfa8151aaf33de82ccf4f9084f7df71df510b3531fca1c17debda8666d"
+    },
+    {
+      "id": "fc398b11601dbedb",
+      "doc": "phone-d7cfc71b27da0668",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/fc398b11601dbedb.png",
+      "source_sha256": "ad7ac33ae3e2a38d738a3ee74bcf01adb5a682aa45fc343401cc169d3e6ac2fd"
+    },
+    {
+      "id": "18aa99eddea1c33e",
+      "doc": "phone-edfa1e78aec92d5b",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/18aa99eddea1c33e.png",
+      "source_sha256": "6b03902c5d57f01fe01979493453c5ec75ea72e1241992fe715614d7c4469ad1"
+    },
+    {
+      "id": "7e8d997931c1abf3",
+      "doc": "phone-edfa1e78aec92d5b",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/7e8d997931c1abf3.png",
+      "source_sha256": "c34ae4938240bf482c31084769eb66c2c9cb8d6bc737283d09fa45ec1c0d06f2"
+    },
+    {
+      "id": "0eb06295824e39ab",
+      "doc": "phone-efd0569efba1d211",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/0eb06295824e39ab.png",
+      "source_sha256": "c88596f32f556dd258eda721b8849fd2df457976f060d044e7003eb4dd078f1b"
+    },
+    {
+      "id": "7e1614cd529cc18a",
+      "doc": "phone-f7560bc3f547821a",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/7e1614cd529cc18a.png",
+      "source_sha256": "08490320f0c21b4bc26986d8916b61ad008f4ea6ddd75a8b1661fdfa165de3c6"
+    },
+    {
+      "id": "52b6ae36095a4821",
+      "doc": "phone-f88f5440e8b43b72",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC BY 4.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/52b6ae36095a4821.png",
+      "source_sha256": "7854df885c32f1ddc1727f2c5fde5c9c2f52cddceb1551d6e5a43dbae5689084"
+    },
+    {
+      "id": "704c43611e610f85",
+      "doc": "phone-fa5ef505f221a0b6",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/704c43611e610f85.png",
+      "source_sha256": "a982135a985b5f38af54c43ad10936693a75468647a81304a83cc6260a002ef4"
+    },
+    {
+      "id": "d339c356bf9d4df8",
+      "doc": "phone-fe662d9e818058f8",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "phone",
+      "licence": "CC0-1.0",
+      "locator": "https://huggingface.co/datasets/HeOCR/phone-photos/resolve/9f5fbdcf1549f455da002ba262cf4ec8ebbacc04/images/d339c356bf9d4df8.png",
+      "source_sha256": "593447ed4f1382e3eac17edaf9030c1aa7ed1725c5f5d2c8fdd953731796ab66"
+    },
+    {
+      "id": "synthetic-864203-004",
+      "doc": "synthetic-864203-004",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "24612b496fedf731c924db95e2be48ce54d2c99704578c77aebb2536a28062b5"
+    },
+    {
+      "id": "synthetic-864203-005",
+      "doc": "synthetic-864203-005",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "f2e2c19ca4de464999104d6c25fc1e4d1a3cfe5584b74f2fad71652a256f40cc"
+    },
+    {
+      "id": "synthetic-864203-006",
+      "doc": "synthetic-864203-006",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "ebb7c1567588a93ee068935b91bf7fa20ce17b15e1a89849d6ad33a19ed8f6dd"
+    },
+    {
+      "id": "synthetic-864203-007",
+      "doc": "synthetic-864203-007",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "0eeaf32ac581baba55f26de5477267d96376e65300ee083197a6515e9490bee8"
+    },
+    {
+      "id": "synthetic-864203-012",
+      "doc": "synthetic-864203-012",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "da46c8f7098abbaddfc72c4b8612eccbca5d3221bfe2d53cd13185d6f3e65019"
+    },
+    {
+      "id": "synthetic-864203-013",
+      "doc": "synthetic-864203-013",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "3a3c71beeb8a3723c29bc7af22511d48a40ab82d9b6fbac92c4c32ffed134246"
+    },
+    {
+      "id": "synthetic-864203-014",
+      "doc": "synthetic-864203-014",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "fc23cb480f7a71a09548b439d74834df8d4ccfe40be547ab9b537ecd0ab3279a"
+    },
+    {
+      "id": "synthetic-864203-015",
+      "doc": "synthetic-864203-015",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "73401bf4d2bfa0d1fc6940c2d6cd2bb7f9d4c0c3631e093a40eb0d98a6e1f794"
+    },
+    {
+      "id": "synthetic-864203-020",
+      "doc": "synthetic-864203-020",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "325a4f289d02e160e5f6406ea53734d2d8a891d3e685e84b68f9b8e92cc448bd"
+    },
+    {
+      "id": "synthetic-864203-021",
+      "doc": "synthetic-864203-021",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "414df1d985f301608f8706d37a19291f11f30a067387ada19f57fb616c076638"
+    },
+    {
+      "id": "synthetic-864203-022",
+      "doc": "synthetic-864203-022",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "35db1b753b167dd226441ee1c4f42d9d0a346358e8a484a80d9e3603297a12d7"
+    },
+    {
+      "id": "synthetic-864203-023",
+      "doc": "synthetic-864203-023",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "570b6bf5f3a06a6c5c5b991cd1e45928db7dcaf47f43cc30dcff426c3c84ef31"
+    },
+    {
+      "id": "synthetic-864203-028",
+      "doc": "synthetic-864203-028",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "60c462349f222ed00744eb4a478d3475827551682c19e42f1b7b676c2dcb007e"
+    },
+    {
+      "id": "synthetic-864203-029",
+      "doc": "synthetic-864203-029",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "3c9a6f6d1b201adebf1e618410cb426e644784c043dc7f2e8b57310628a7203b"
+    },
+    {
+      "id": "synthetic-864203-030",
+      "doc": "synthetic-864203-030",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "adc73a94b47f2e56c34f416ace5db770d3b2dd486d4312788ac8f2034f764861"
+    },
+    {
+      "id": "synthetic-864203-031",
+      "doc": "synthetic-864203-031",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "f1e66dd2bd6d21a1e6bec13cf3b3c809125611feca4d42c48cc6c164c3c363be"
+    },
+    {
+      "id": "synthetic-864203-036",
+      "doc": "synthetic-864203-036",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "0cefeedef7280f570175717f3b74ab1e054fb5d1292b339341967fa536f2f265"
+    },
+    {
+      "id": "synthetic-864203-037",
+      "doc": "synthetic-864203-037",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "2c82736a0067d7ea2d6b7dfdd93b8b6b326f6be31892cebd06865d7e4fd16977"
+    },
+    {
+      "id": "synthetic-864203-038",
+      "doc": "synthetic-864203-038",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "616a7adc4c642cec2a69730270cd0351a7313ee7f0cbbc6b5a2cf531542286f5"
+    },
+    {
+      "id": "synthetic-864203-039",
+      "doc": "synthetic-864203-039",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "b1213918df2965920623d5d8fc54864313b5f415c8292584a5f00b1060707ace"
+    },
+    {
+      "id": "synthetic-864203-044",
+      "doc": "synthetic-864203-044",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "4026bfdd8fe690edb47021f5f85728f49b99b8801e8700c15cad610de5defed0"
+    },
+    {
+      "id": "synthetic-864203-045",
+      "doc": "synthetic-864203-045",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "15f7a18e2d8cdd47db67e9afa236bd8809701893a937152d1e2b5c83e1df67ab"
+    },
+    {
+      "id": "synthetic-864203-046",
+      "doc": "synthetic-864203-046",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "54e1a92083dbd6a1e23f3eb0c28fe14662f997f8b1dde40467582ee8f9708934"
+    },
+    {
+      "id": "synthetic-864203-047",
+      "doc": "synthetic-864203-047",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "d997f1bdbd9e1e8b4f963ec6a91dd37aee98578503137027572c7fb4e9f2d2c8"
+    },
+    {
+      "id": "synthetic-864203-052",
+      "doc": "synthetic-864203-052",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "running_text",
+      "source_sha256": "1715c26fd7efc8ed52e7de57d0a177094be89687e03678e40963523f220e1854"
+    },
+    {
+      "id": "synthetic-864203-053",
+      "doc": "synthetic-864203-053",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "numbered",
+      "source_sha256": "5a56c6578540c720da0799d755b3f1573f230b7516de11afe260b2e0cb85a4a5"
+    },
+    {
+      "id": "synthetic-864203-054",
+      "doc": "synthetic-864203-054",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "tables",
+      "source_sha256": "0c2e666ebfc73c35acb5f61c6d3e60b7673b34dcd42f493ecce9a7506514fe82"
+    },
+    {
+      "id": "synthetic-864203-055",
+      "doc": "synthetic-864203-055",
+      "half": "B",
+      "kind": "modern-documents",
+      "source": "synthetic",
+      "licence": "CC0-1.0",
+      "generator_seed": 864203,
+      "family": "front_matter",
+      "source_sha256": "9c39a11f65094697d958f43235978ac6a9d9137c2e7302656f0d1e968a1525f0"
+    },
+    {
+      "id": "14b8bbd31d3b71355b753540",
+      "doc": "11goog",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/11goog/11goog_jp2.zip/11goog_jp2%2F11goog_0043.jp2",
+      "archive_leaf": 43,
+      "source_locator": "https://archive.org/download/11goog/11goog.pdf",
+      "pby_work_ids": [
+        "13903"
+      ],
+      "source_sha256": "4c1ef16b272552bb2ac4e99f2a7269eb4e8eb66d1ad518a8b3a0bf28e10c5c04"
+    },
+    {
+      "id": "21208ddce435af5041b517b6",
+      "doc": "11goog",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/11goog/11goog_jp2.zip/11goog_jp2%2F11goog_0047.jp2",
+      "archive_leaf": 47,
+      "source_locator": "https://archive.org/download/11goog/11goog.pdf",
+      "pby_work_ids": [
+        "13903"
+      ],
+      "source_sha256": "58502f9ff46ed041667932a0281caf82107c7e814c47843126f8675dcbe9f856"
+    },
+    {
+      "id": "ec00ac1776eefb5ad2c724d0",
+      "doc": "39070306140094",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/39070306140094/39070306140094_jp2.zip/39070306140094_jp2%2F39070306140094_0016.jp2",
+      "archive_leaf": 16,
+      "source_locator": "https://archive.org/download/39070306140094/39070306140094.pdf",
+      "pby_work_ids": [
+        "8523"
+      ],
+      "source_sha256": "e785fa1fddbcbd0973c77bd35400155c83fd151ee3cd475344d7b869f3abc6bd"
+    },
+    {
+      "id": "4d5f3e1dda2448651bf30fe2",
+      "doc": "39102407080133",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/39102407080133/39102407080133_jp2.zip/39102407080133_jp2%2F39102407080133_0290.jp2",
+      "archive_leaf": 290,
+      "source_locator": "https://archive.org/download/39102407080133/39102407080133.pdf",
+      "pby_work_ids": [
+        "43"
+      ],
+      "source_sha256": "bd53704f304d0828949ef7c190f9b231d22229846dbf48b3c6f508e47d8296d1"
+    },
+    {
+      "id": "abd60374bb32c9137eb3673b",
+      "doc": "39102407080133",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/39102407080133/39102407080133_jp2.zip/39102407080133_jp2%2F39102407080133_0228.jp2",
+      "archive_leaf": 228,
+      "source_locator": "https://archive.org/download/39102407080133/39102407080133.pdf",
+      "pby_work_ids": [
+        "43"
+      ],
+      "source_sha256": "97e8b42096b57067d9ae1aeb04b14fd056e7c5f6a0938016e73e26bc3de93172"
+    },
+    {
+      "id": "54fdc88bb689518f60252668",
+      "doc": "agadothatanaimme111bach",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/agadothatanaimme111bach/agadothatanaimme111bach_jp2.zip/agadothatanaimme111bach_jp2%2Fagadothatanaimme111bach_0153.jp2",
+      "archive_leaf": 153,
+      "source_locator": "https://archive.org/download/agadothatanaimme111bach/agadothatanaimme111bach.pdf",
+      "pby_work_ids": [
+        "64894"
+      ],
+      "source_sha256": "30c14d2764a32d79e9c16cd9f7efdaf1a8147f6df690113084f969ce4a9f8797"
+    },
+    {
+      "id": "fd764de77b1f8dcb53c06c9e",
+      "doc": "agadothatanaimme111bach",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/agadothatanaimme111bach/agadothatanaimme111bach_jp2.zip/agadothatanaimme111bach_jp2%2Fagadothatanaimme111bach_0150.jp2",
+      "archive_leaf": 150,
+      "source_locator": "https://archive.org/download/agadothatanaimme111bach/agadothatanaimme111bach.pdf",
+      "pby_work_ids": [
+        "64894"
+      ],
+      "source_sha256": "a645188666184d1bc2707e8ffd54cd1f81ead2cd39c78bf2ffeb2cd2240067ba"
+    },
+    {
+      "id": "c7e6036e4484e4a0cf7bcd64",
+      "doc": "alimovetsdivresi00thonuoft",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/alimovetsdivresi00thonuoft/alimovetsdivresi00thonuoft_jp2.zip/alimovetsdivresi00thonuoft_jp2%2Falimovetsdivresi00thonuoft_0016.jp2",
+      "archive_leaf": 16,
+      "source_locator": "https://archive.org/download/alimovetsdivresi00thonuoft/alimovetsdivresi00thonuoft.pdf",
+      "pby_work_ids": [
+        "28072"
+      ],
+      "source_sha256": "e8a10853ce8b02632652d5e0f126d097eaa3d20ab6fc1f738b2e94d95755e8a4"
+    },
+    {
+      "id": "f3408f2cb54f9c4e7d235c14",
+      "doc": "alimovetsdivresi00thonuoft",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/alimovetsdivresi00thonuoft/alimovetsdivresi00thonuoft_jp2.zip/alimovetsdivresi00thonuoft_jp2%2Falimovetsdivresi00thonuoft_0015.jp2",
+      "archive_leaf": 15,
+      "source_locator": "https://archive.org/download/alimovetsdivresi00thonuoft/alimovetsdivresi00thonuoft.pdf",
+      "pby_work_ids": [
+        "28072"
+      ],
+      "source_sha256": "428ea4dc2b32d3e73ce61a590a5294a8943237d276dedbe5281b83f1171ebacd"
+    },
+    {
+      "id": "82b2321289eed860c0e342c7",
+      "doc": "alparashatderakh01aadhuoft",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/alparashatderakh01aadhuoft/alparashatderakh01aadhuoft_jp2.zip/alparashatderakh01aadhuoft_jp2%2Falparashatderakh01aadhuoft_0173.jp2",
+      "archive_leaf": 173,
+      "source_locator": "https://archive.org/download/alparashatderakh01aadhuoft/alparashatderakh01aadhuoft.pdf",
+      "pby_work_ids": [
+        "8509"
+      ],
+      "source_sha256": "09e86738eb223fefe9a57458351bd2f6a5f0f33d2b964a33ad24962452e67415"
+    },
+    {
+      "id": "b71542d49f47e1b42e0d7dc0",
+      "doc": "alparashatderakh01aadhuoft",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/alparashatderakh01aadhuoft/alparashatderakh01aadhuoft_jp2.zip/alparashatderakh01aadhuoft_jp2%2Falparashatderakh01aadhuoft_0172.jp2",
+      "archive_leaf": 172,
+      "source_locator": "https://archive.org/download/alparashatderakh01aadhuoft/alparashatderakh01aadhuoft.pdf",
+      "pby_work_ids": [
+        "8509"
+      ],
+      "source_sha256": "65e5d5b894b4b7149120bc28bf7dd50bbdf9f5a020c654ded273164cd8e5b2be"
+    },
+    {
+      "id": "4566e73200b2ca82a61dd953",
+      "doc": "bioretletoldotha01gott",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/bioretletoldotha01gott/bioretletoldotha01gott_jp2.zip/bioretletoldotha01gott_jp2%2Fbioretletoldotha01gott_0220.jp2",
+      "archive_leaf": 220,
+      "source_locator": "https://archive.org/download/bioretletoldotha01gott/bioretletoldotha01gott.pdf",
+      "pby_work_ids": [
+        "40683"
+      ],
+      "source_sha256": "eef2e1b14b6d0510a345b92e968d47cbe1d22296d18cb82b738538f291c82629"
+    },
+    {
+      "id": "0d23f1cbad0de85f0dd860e0",
+      "doc": "biyehudahhahadas00poch",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/biyehudahhahadas00poch/biyehudahhahadas00poch_jp2.zip/biyehudahhahadas00poch_jp2%2Fbiyehudahhahadas00poch_0019.jp2",
+      "archive_leaf": 19,
+      "source_locator": "https://archive.org/download/biyehudahhahadas00poch/biyehudahhahadas00poch.pdf",
+      "pby_work_ids": [
+        "2550"
+      ],
+      "source_sha256": "20e8df86173cd1bea9cfba3d2cc1fe67e9c640530099e9c34eba618bbfc68838"
+    },
+    {
+      "id": "9c3a28fe62c3cc81e8f39529",
+      "doc": "biyehudahhahadas00poch",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/biyehudahhahadas00poch/biyehudahhahadas00poch_jp2.zip/biyehudahhahadas00poch_jp2%2Fbiyehudahhahadas00poch_0016.jp2",
+      "archive_leaf": 16,
+      "source_locator": "https://archive.org/download/biyehudahhahadas00poch/biyehudahhahadas00poch.pdf",
+      "pby_work_ids": [
+        "2550"
+      ],
+      "source_sha256": "d6ab70dd0164ca194578d061dfe4b1b974ee057f126df5b2a97294889d2bc976"
+    },
+    {
+      "id": "7eb6c6bbfd6350d92d588f27",
+      "doc": "miyarketetevel008800",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/miyarketetevel008800/miyarketetevel008800_jp2.zip/miyarketetevel008800_jp2%2Fmiyarketetevel008800_0021.jp2",
+      "archive_leaf": 21,
+      "source_locator": "https://archive.org/download/miyarketetevel008800/miyarketetevel008800.pdf",
+      "pby_work_ids": [
+        "56747"
+      ],
+      "source_sha256": "769e4daa0943a9e17a19a97d519f1c396d6b41d2361af15fe1b8276b1a1bd430"
+    },
+    {
+      "id": "89c35563d0d842371a1b51ea",
+      "doc": "miyarketetevel008800",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/miyarketetevel008800/miyarketetevel008800_jp2.zip/miyarketetevel008800_jp2%2Fmiyarketetevel008800_0013.jp2",
+      "archive_leaf": 13,
+      "source_locator": "https://archive.org/download/miyarketetevel008800/miyarketetevel008800.pdf",
+      "pby_work_ids": [
+        "56747"
+      ],
+      "source_sha256": "c9c0448ff84e25076ce9f4d875de86ffa7ed57feccffc8d5c3d0befdb951b36d"
+    },
+    {
+      "id": "533ba4b83cd6929ab8476abd",
+      "doc": "motsaegolahzikhr00rabbuoft",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/motsaegolahzikhr00rabbuoft/motsaegolahzikhr00rabbuoft_jp2.zip/motsaegolahzikhr00rabbuoft_jp2%2Fmotsaegolahzikhr00rabbuoft_0383.jp2",
+      "archive_leaf": 383,
+      "source_locator": "https://archive.org/download/motsaegolahzikhr00rabbuoft/motsaegolahzikhr00rabbuoft.pdf",
+      "pby_work_ids": [
+        "28955"
+      ],
+      "source_sha256": "48d18b780360beddf27752ab7a4bb398d9122d28a93b1b9203bf2869c0a8c588"
+    },
+    {
+      "id": "93ac69fa8ac78feb0e715dc8",
+      "doc": "motsaegolahzikhr00rabbuoft",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/motsaegolahzikhr00rabbuoft/motsaegolahzikhr00rabbuoft_jp2.zip/motsaegolahzikhr00rabbuoft_jp2%2Fmotsaegolahzikhr00rabbuoft_0384.jp2",
+      "archive_leaf": 384,
+      "source_locator": "https://archive.org/download/motsaegolahzikhr00rabbuoft/motsaegolahzikhr00rabbuoft.pdf",
+      "pby_work_ids": [
+        "28955"
+      ],
+      "source_sha256": "868de318c0cfbf739ba1785d74861c24880593924addb4707f231455767d6db3"
+    },
+    {
+      "id": "2f304ad7b03ce11dd893d71a",
+      "doc": "reshimotyaaovsha01stei",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/reshimotyaaovsha01stei/reshimotyaaovsha01stei_jp2.zip/reshimotyaaovsha01stei_jp2%2Freshimotyaaovsha01stei_0041.jp2",
+      "archive_leaf": 41,
+      "source_locator": "https://archive.org/download/reshimotyaaovsha01stei/reshimotyaaovsha01stei.pdf",
+      "pby_work_ids": [
+        "10245"
+      ],
+      "source_sha256": "c5de33e5f984163ac3ac9fa75125e85b736da05b6e624170ee8b1d0becd8a170"
+    },
+    {
+      "id": "cf4833dc8dd7f2d7ee4f0d83",
+      "doc": "yediothateva06bernuoft",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/yediothateva06bernuoft/yediothateva06bernuoft_jp2.zip/yediothateva06bernuoft_jp2%2Fyediothateva06bernuoft_0253.jp2",
+      "archive_leaf": 253,
+      "source_locator": "https://archive.org/download/yediothateva06bernuoft/yediothateva06bernuoft.pdf",
+      "pby_work_ids": [
+        "36941"
+      ],
+      "source_sha256": "0975b885bb44b64a5abd8cfda3990b2f61e7411431917630f9ffdbed54661fc8"
+    },
+    {
+      "id": "f0128b2c267f9147dd54febd",
+      "doc": "yediothateva06bernuoft",
+      "half": "B",
+      "kind": "modern-literature",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/yediothateva06bernuoft/yediothateva06bernuoft_jp2.zip/yediothateva06bernuoft_jp2%2Fyediothateva06bernuoft_0063.jp2",
+      "archive_leaf": 63,
+      "source_locator": "https://archive.org/download/yediothateva06bernuoft/yediothateva06bernuoft.pdf",
+      "pby_work_ids": [
+        "37315"
+      ],
+      "source_sha256": "55ea3841d5812e85f6effaf9793dc802b810b6502a8d7be4eb8e7f128439a5d6"
+    },
+    {
+      "id": "0fea409c9afe653defe9cc1c",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0119.jp2",
+      "archive_leaf": 119,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0119.jp2",
+      "source_sha256": "36a6ffe3a8909f33bdeae29233c230d1ba75afe2596324685cafd5c9d5bf579f"
+    },
+    {
+      "id": "1d4e6a082977e6f6cbe1b0a3",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0144.jp2",
+      "archive_leaf": 144,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0144.jp2",
+      "source_sha256": "019f5d1949cc1e1dec07b2f3f02449567e62e9d6d808981496564feb50d1b493"
+    },
+    {
+      "id": "1d589c5c17b384a4b79a7df0",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0107.jp2",
+      "archive_leaf": 107,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0107.jp2",
+      "source_sha256": "9164f1e7dba21abfa06dac6f72a4aba224792e7684c7d0e9ad7971bf2a4fa818"
+    },
+    {
+      "id": "25dcec45869938b8d9ce1ce5",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0015.jp2",
+      "archive_leaf": 15,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0015.jp2",
+      "source_sha256": "02057d80e5ff8d05c26326fff406385020139ae650e98acf9ae96ea6faeb0f31"
+    },
+    {
+      "id": "3303d9f360b7322edaf284cc",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0218.jp2",
+      "archive_leaf": 218,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0218.jp2",
+      "source_sha256": "5fc5dd1b6436362dedf4a2c5bbd5e75b5b9b70c77deebe47d8c2d2d93250e844"
+    },
+    {
+      "id": "401425098a3fa288c31ebbf7",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0016.jp2",
+      "archive_leaf": 16,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0016.jp2",
+      "source_sha256": "87c15108d4cbb07f9eeff6d76f1ff7c7189cc334613fb9afb338dee074431446"
+    },
+    {
+      "id": "40edc63ad196b0c7b757b991",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0042.jp2",
+      "archive_leaf": 42,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0042.jp2",
+      "source_sha256": "4896d0aeb1f6b8936d27e6c5030310587c1cca0c6be8cac035cc10a8c583fc42"
+    },
+    {
+      "id": "4814108c8942a6b8221ed8a3",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0205.jp2",
+      "archive_leaf": 205,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0205.jp2",
+      "source_sha256": "f13a422ad3fa598716bcf2bb3ee26570b77ca16d415b94aa484b4b2ea44e6088"
+    },
+    {
+      "id": "670813c269c7edb96665ce35",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0098.jp2",
+      "archive_leaf": 98,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0098.jp2",
+      "source_sha256": "e983c220de8c06e5ad6941950fa35d76164857387883e74aab07280d2aa0de20"
+    },
+    {
+      "id": "736c6b8cde25f86f673adcc4",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0013.jp2",
+      "archive_leaf": 13,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0013.jp2",
+      "source_sha256": "343439cca79a97608aeebdae48483230a42011221bc36c3248c6bbb3fb760c95"
+    },
+    {
+      "id": "7869aa560228aca51d41b6e6",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0192.jp2",
+      "archive_leaf": 192,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0192.jp2",
+      "source_sha256": "fea85c515808dd07f4a7c47269bbf41431b593152eb7f22213e893ca9c07fabd"
+    },
+    {
+      "id": "8aead6d47f37fdbb5120a319",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0071.jp2",
+      "archive_leaf": 71,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0071.jp2",
+      "source_sha256": "878f0a9d5116adc1e392cde9105d433ac685b00be524c25735947c707318280b"
+    },
+    {
+      "id": "9cbb77da1628dad965a2998d",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0104.jp2",
+      "archive_leaf": 104,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0104.jp2",
+      "source_sha256": "ff1d858f1cb69a3e6a20752260a8a5fca89d93188b9358ecc8daa71a8ddc5ee6"
+    },
+    {
+      "id": "a8ee6c9487e60eaab4023cc6",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0089.jp2",
+      "archive_leaf": 89,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0089.jp2",
+      "source_sha256": "5f0ef027293ece7064540cdb453cb699827675fb7f9c23b1dce6944ef2822fdf"
+    },
+    {
+      "id": "af96383956dc0772f6f08013",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0163.jp2",
+      "archive_leaf": 163,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0163.jp2",
+      "source_sha256": "7e11360298ee128a636a1eb713d55f1043fe228bc49eee075b4007a4a517d3ca"
+    },
+    {
+      "id": "d9cf3eec77103b54c1e33da9",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0044.jp2",
+      "archive_leaf": 44,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0044.jp2",
+      "source_sha256": "a21407f3b85f4f2202192e089e4047f24a041eb1e6ed025a423a9d99730a4f92"
+    },
+    {
+      "id": "e1555e9cc7e585f3a6818f8a",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0148.jp2",
+      "archive_leaf": 148,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0148.jp2",
+      "source_sha256": "bddd1dc5516f20ae00defa4af2cc3f2ae1920c4fb53a47313239bd648d871012"
+    },
+    {
+      "id": "e8d044d1a44317038755bcc4",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0049.jp2",
+      "archive_leaf": 49,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0049.jp2",
+      "source_sha256": "d127da7e02ec5cad8aa7bd007bb22cb86c560768442c74414970a61868156c63"
+    },
+    {
+      "id": "ec0d92079404ce9f5d2d34c6",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0206.jp2",
+      "archive_leaf": 206,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0206.jp2",
+      "source_sha256": "00455a6917e0e09b027b6e02c9b36a6e25645d9cf410622272dc3bad689a0e2f"
+    },
+    {
+      "id": "f33c24c1250d913a2d492f35",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0053.jp2",
+      "archive_leaf": 53,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0053.jp2",
+      "source_sha256": "fca49bae3d6a5ddba6b490ba8c574194b562b63a5bdbc05e8e50614b6e9c3a5d"
+    },
+    {
+      "id": "28563a4b70a4ef6857e545ef",
+      "doc": "halevdeam00deamuoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft_jp2.zip/halevdeam00deamuoft_jp2%2Fhalevdeam00deamuoft_0308.jp2",
+      "archive_leaf": 308,
+      "source_locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft.pdf",
+      "pby_work_ids": [
+        "4621"
+      ],
+      "source_sha256": "0abb5494b41960529d5d7ac51946ed5c6f2b467850bf97cad25f8306e650c595"
+    },
+    {
+      "id": "33204513f7cf80a52fc2d35a",
+      "doc": "halevdeam00deamuoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft_jp2.zip/halevdeam00deamuoft_jp2%2Fhalevdeam00deamuoft_0243.jp2",
+      "archive_leaf": 243,
+      "source_locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft.pdf",
+      "pby_work_ids": [
+        "4621"
+      ],
+      "source_sha256": "5909bc5125288f718e25cd9d51c18a3efbda1962b06b90c1c1df64702cf7d2ab"
+    },
+    {
+      "id": "63435ec3c07b4722760153b5",
+      "doc": "halevdeam00deamuoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft_jp2.zip/halevdeam00deamuoft_jp2%2Fhalevdeam00deamuoft_0161.jp2",
+      "archive_leaf": 161,
+      "source_locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft.pdf",
+      "pby_work_ids": [
+        "4621"
+      ],
+      "source_sha256": "aceeb1ef1d8cc801ddf90ce7f39c6e8f6cbbb0641bcccab69423434f3d4393cd"
+    },
+    {
+      "id": "a571641fe13c05a007585db0",
+      "doc": "halevdeam00deamuoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft_jp2.zip/halevdeam00deamuoft_jp2%2Fhalevdeam00deamuoft_0050.jp2",
+      "archive_leaf": 50,
+      "source_locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft.pdf",
+      "pby_work_ids": [
+        "4621"
+      ],
+      "source_sha256": "5d664ceb0943fa379c649f056b7fa7ca2ded59bed8d53fffd5a9447c37c9a1da"
+    },
+    {
+      "id": "45fde9d539ae434889228324",
+      "doc": "hatekufah02fris",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris_jp2.zip/hatekufah02fris_jp2%2Fhatekufah02fris_0519.jp2",
+      "archive_leaf": 519,
+      "source_locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris.pdf",
+      "pby_work_ids": [
+        "3832"
+      ],
+      "source_sha256": "9d3a31c8a3e230f6911c257bb948b6d96b62a6328ac4deb915942890dd80050a"
+    },
+    {
+      "id": "c471a973c4b97c584e47bed0",
+      "doc": "hatekufah02fris",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris_jp2.zip/hatekufah02fris_jp2%2Fhatekufah02fris_0528.jp2",
+      "archive_leaf": 528,
+      "source_locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris.pdf",
+      "pby_work_ids": [
+        "3832"
+      ],
+      "source_sha256": "abe9e19338a5c1fbc8b5c71bb8ad1865d9331f01513f22eee93fed31acd3e2f1"
+    },
+    {
+      "id": "c74890129c870f456178fa51",
+      "doc": "hatekufah02fris",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris_jp2.zip/hatekufah02fris_jp2%2Fhatekufah02fris_0525.jp2",
+      "archive_leaf": 525,
+      "source_locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris.pdf",
+      "pby_work_ids": [
+        "3832"
+      ],
+      "source_sha256": "fea804ee208ec5091887c782abda6a7fa0eee01adcc62439d37fad10643eb32a"
+    },
+    {
+      "id": "0c172c1a276fe2a00e56b419",
+      "doc": "hatekufah19telauoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft_jp2.zip/hatekufah19telauoft_jp2%2Fhatekufah19telauoft_0210.jp2",
+      "archive_leaf": 210,
+      "source_locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft.pdf",
+      "pby_work_ids": [
+        "2282"
+      ],
+      "source_sha256": "1c7622eaa6fe49f4a9eee56621bf4975e672b900ef605551e2567fac2ce1f3c8"
+    },
+    {
+      "id": "5401a1b1b768627abb751ff3",
+      "doc": "hatekufah19telauoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft_jp2.zip/hatekufah19telauoft_jp2%2Fhatekufah19telauoft_0217.jp2",
+      "archive_leaf": 217,
+      "source_locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft.pdf",
+      "pby_work_ids": [
+        "2282"
+      ],
+      "source_sha256": "aa92960c12a53bb22dc058755ea0169f9b38f6c7f906e147690bc25908d1e6ac"
+    },
+    {
+      "id": "8a979ca4e7253781ace8073e",
+      "doc": "hatekufah19telauoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft_jp2.zip/hatekufah19telauoft_jp2%2Fhatekufah19telauoft_0213.jp2",
+      "archive_leaf": 213,
+      "source_locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft.pdf",
+      "pby_work_ids": [
+        "2282"
+      ],
+      "source_sha256": "f365c5846474626fb3f18f6c783b7190bf916e21b1c76c806e5da8593c258f4a"
+    },
+    {
+      "id": "e7771f85bc69e8c22755333b",
+      "doc": "hatekufah19telauoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft_jp2.zip/hatekufah19telauoft_jp2%2Fhatekufah19telauoft_0214.jp2",
+      "archive_leaf": 214,
+      "source_locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft.pdf",
+      "pby_work_ids": [
+        "2282"
+      ],
+      "source_sha256": "c5d6231379784a7a57d4405875ac8c2593d015e17705214722b1b5772fca7044"
+    },
+    {
+      "id": "1d089d6880996a215b74a377",
+      "doc": "hatekufah24telauoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft_jp2.zip/hatekufah24telauoft_jp2%2Fhatekufah24telauoft_0317.jp2",
+      "archive_leaf": 317,
+      "source_locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft.pdf",
+      "pby_work_ids": [
+        "8252"
+      ],
+      "source_sha256": "f336013d610c2bc995e07c6de884eeb23d0917ce50e64e496bf13688f3bbdd70"
+    },
+    {
+      "id": "3a9eb0aaf31b44336c94b8b2",
+      "doc": "hatekufah24telauoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft_jp2.zip/hatekufah24telauoft_jp2%2Fhatekufah24telauoft_0326.jp2",
+      "archive_leaf": 326,
+      "source_locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft.pdf",
+      "pby_work_ids": [
+        "8252"
+      ],
+      "source_sha256": "2b7220708b59ead44b9eed80473a0708301062aaded60e22d820d82d6742045d"
+    },
+    {
+      "id": "f7d3b74d6406653aeb18feeb",
+      "doc": "hatekufah24telauoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft_jp2.zip/hatekufah24telauoft_jp2%2Fhatekufah24telauoft_0322.jp2",
+      "archive_leaf": 322,
+      "source_locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft.pdf",
+      "pby_work_ids": [
+        "8252"
+      ],
+      "source_sha256": "3bc8398d8858cf0210316db74035efb8943523f34ef59bb9ca966c5fa6e2272d"
+    },
+    {
+      "id": "23f699a58ff284d0f7ffd383",
+      "doc": "hatekufah28telauoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft_jp2.zip/hatekufah28telauoft_jp2%2Fhatekufah28telauoft_0443.jp2",
+      "archive_leaf": 443,
+      "source_locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft.pdf",
+      "pby_work_ids": [
+        "28462"
+      ],
+      "source_sha256": "9f14e22cdc4a7f630eef18b9f57cfaac552065bd2b0544762fe642b5cdf61e4d"
+    },
+    {
+      "id": "7ed08f34d675fae62b683540",
+      "doc": "hatekufah28telauoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft_jp2.zip/hatekufah28telauoft_jp2%2Fhatekufah28telauoft_0442.jp2",
+      "archive_leaf": 442,
+      "source_locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft.pdf",
+      "pby_work_ids": [
+        "28462"
+      ],
+      "source_sha256": "63ad4e93433f5c5cf525748f65327bc8c54d98c9bdb584fe41775a41e62b4824"
+    },
+    {
+      "id": "f51205e410e1c33c621997d3",
+      "doc": "hatekufah28telauoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft_jp2.zip/hatekufah28telauoft_jp2%2Fhatekufah28telauoft_0434.jp2",
+      "archive_leaf": 434,
+      "source_locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft.pdf",
+      "pby_work_ids": [
+        "28464"
+      ],
+      "source_sha256": "f15cc89fc28e4cd3193a0d38ca3180de50ff197ef8b94356842a63cf146484d3"
+    },
+    {
+      "id": "530f3ac55e4eabd0360b2169",
+      "doc": "maazorimperushib00alfeuoft",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/maazorimperushib00alfeuoft/maazorimperushib00alfeuoft_jp2.zip/maazorimperushib00alfeuoft_jp2%2Fmaazorimperushib00alfeuoft_0438.jp2",
+      "archive_leaf": 438,
+      "source_locator": "https://archive.org/download/maazorimperushib00alfeuoft/maazorimperushib00alfeuoft.pdf",
+      "pby_work_ids": [
+        "33320"
+      ],
+      "source_sha256": "080cc1f031640a1352ced58832d85f0e4dbd5d4b9ec1a78823508ad52243117a"
+    },
+    {
+      "id": "906270c79c62d44c37459bd5",
+      "doc": "micahyoseflevinz0000jaco",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco_jp2.zip/micahyoseflevinz0000jaco_jp2%2Fmicahyoseflevinz0000jaco_0209.jp2",
+      "archive_leaf": 209,
+      "source_locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco.pdf",
+      "pby_work_ids": [
+        "1801"
+      ],
+      "source_sha256": "0fe50fbebbebfa0c238ad6174f1b2655646a7dce0b33c766f483f162541c4ebf"
+    },
+    {
+      "id": "b328162bd561efc2f7eac26a",
+      "doc": "micahyoseflevinz0000jaco",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco_jp2.zip/micahyoseflevinz0000jaco_jp2%2Fmicahyoseflevinz0000jaco_0225.jp2",
+      "archive_leaf": 225,
+      "source_locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco.pdf",
+      "pby_work_ids": [
+        "1801"
+      ],
+      "source_sha256": "ff191e1c07ea23ed9ce9ee0f530bc47313f345f2417b1b71853c0b1bbbbfcb66"
+    },
+    {
+      "id": "f6329cf5e336a942b58c0e6a",
+      "doc": "micahyoseflevinz0000jaco",
+      "half": "B",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco_jp2.zip/micahyoseflevinz0000jaco_jp2%2Fmicahyoseflevinz0000jaco_0206.jp2",
+      "archive_leaf": 206,
+      "source_locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco.pdf",
+      "pby_work_ids": [
+        "1801"
+      ],
+      "source_sha256": "c4a71c2f377bdcbaa1e703fe2550b31b865d0e3f0919a235628b8eb37e5541df"
+    }
+  ]
+}

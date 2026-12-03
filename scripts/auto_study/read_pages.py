@@ -60,7 +60,7 @@ def main():
     p.add_argument('--half', required=True, choices=('A', 'B'))
     p.add_argument('--source')
     p.add_argument('--gate', type=Path, help='CLEAN work directory for matching page IDs')
-    p.add_argument('--workers', type=int, choices=(1,2), default=2)
+    p.add_argument('--workers', type=int, choices=(1, 2, 3), default=2)
     p.add_argument('--limit', type=int)
     args=p.parse_args()
     approved=({r['id'] for r in rows(args.gate/'train/keep.jsonl')} if args.gate else None)

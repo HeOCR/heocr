@@ -1,10 +1,10 @@
-# Automatic routing: development study (not run)
+# Automatic routing development study
 
-Do not make automatic routing the default on the basis of this study alone.
-The scorer reports development signals, not held-out performance. No study pages,
-references, model outputs, private file paths or results are included here.
+See [the first-round figures and recommendation](FIRST-ROUND.md). Run the
+scorer on development data. This directory contains source pointers and
+aggregates. Keep raw pages, references, OCR readings and gate output local.
 
-Collect 150 ordinary-document pages from letters, forms, tables, invoices, reports
+Collect 150 ordinary documents from letters, forms, tables, invoices, reports
 and gazettes (scans and phone photos), plus 60 pages each of unpointed literature,
 pointed text and pre-1900 old print. Preserve sources, licences, physical-document
 IDs, editions, page IDs, capture type and source years in a separate manifest.
@@ -53,9 +53,9 @@ separate prerequisites. Never mix halves in an input.
 
 ## Default and download proposal
 
-**Not ready:** ordinary-document harm, retention of specialist gains and time
-have not been measured on the requested development set or an independent
-registered held-out set. The current router may decide from the first page, and
+**Keep the fixed default.** The first-round margin still produced harmful
+switches on the second half. Full specialist gain retention and registered
+held-out performance remain unmeasured. The current router may decide from the first page, and
 prior pages can keep a different reader. A single pointed passage may dominate
 its short sample. A future candidate should gather evidence across pages before
 reading the document consistently, and default on uncertainty, missing probes
