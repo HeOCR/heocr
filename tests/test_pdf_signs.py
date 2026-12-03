@@ -124,5 +124,34 @@ class SignsOnAPageTest(unittest.TestCase):
         self.assertIn(code, doc.text)
 
 
+class BracketsBesideNumbersTest(unittest.TestCase):
+    """Round and square brackets in lines with numbers or Latin letters follow their glyphs when the line then pairs up."""
+
+    def read(self, text, seen, *, rtl=True, extra=()):
+        """``seen``: the mark the witness gives for each bracket of the line, left to right, as in a right-to-left run."""
+        def witness(page, atoms):
+            marks = sorted((a for a in atoms if a.text in "()[]"), key=lambda a: a.x0)
+            for atom, mark in zip(marks, seen, strict=True):
+                atom.pdf_punctuation = mark
+
+        lines = [TextLine(text, 545 if rtl else 50, 780, rtl=rtl), *(TextLine(t, 545, 740 - 24 * n) for n, t in enumerate(extra))]
+        with patch("heocr.pdf.punctuation.observe", side_effect=witness):
+            doc = heocr.extract(make_pdf([PdfPage(lines=lines)]), ocr=False, check_numbers=False)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+        return doc.text.split("\n")[0]
+
+    def test_a_bracket_turned_on_one_side_only_gets_its_partner(self):
+        self.assertEqual(self.read("המחיר )כולל 18 אחוז), ליחידה", ")("), "המחיר (כולל 18 אחוז), ליחידה")
+
+    def test_witnesses_that_would_break_a_pair_are_not_followed(self):
+        self.assertEqual(self.read("המחיר (כולל 18 אחוז), ליחידה", "()"), "המחיר (כולל 18 אחוז), ליחידה")
+
+    def test_a_left_to_right_line_of_a_hebrew_document(self):
+        hebrew = ["הספרייה פתוחה בכל יום מלבד שבת", "הכניסה חופשית לכל התושבים"]
+        # In a left-to-right run the marks are as shown: the witness gives the other one of each.
+        self.assertEqual(self.read("return list)items(", ")(", rtl=False, extra=hebrew), "return list(items)")
+        self.assertEqual(self.read("return list(items)", ")(", rtl=False, extra=hebrew), "return list(items)")
+
+
 if __name__ == "__main__":
     unittest.main()

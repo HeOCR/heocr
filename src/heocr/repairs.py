@@ -82,7 +82,8 @@ PDF_BIDI_PUNCTUATION = Rule(
     example=('שלישי ”הערה“', 'שלישי “הערה”'),
     formats=("pdf",),
     evidence="Visible RTL line punctuation uniquely matches one of two glyphs in the same embedded font. "
-             "Round and square brackets require a line without Latin or numeric direction runs. Comparison signs, "
+             "Round and square brackets require a line without Latin or numeric direction runs, or one in which the "
+             "witnessed brackets leave fewer without a partner. Comparison signs, "
              "angle quotes and set signs are read by the side their glyph points to: turned round in a right-to-left "
              "run, as shown in a left-to-right one.",
 )
@@ -461,6 +462,21 @@ def latin_sub_levels(text: str, lead: bool = False) -> set[int]:
             elif ch in ")]" and (matches := opened[ch.translate(_MIRROR)]):
                 keep.update((at + matches.pop(), at + i))
     return keep
+
+
+def unpaired_brackets(text: str) -> int:
+    """How many brackets of a text have no partner in the right order."""
+    opened: list[str] = []
+    alone = 0
+    for ch in text:
+        if ch in "([{":
+            opened.append(ch)
+        elif ch in ")]}":
+            if opened and opened[-1] == ch.translate(_MIRROR):
+                opened.pop()
+            else:
+                alone += 1
+    return alone + len(opened)
 
 
 def mirror_brackets(text: str, lead: bool = False) -> str:
