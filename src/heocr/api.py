@@ -118,6 +118,7 @@ def extract(
     ocr_drop_leaders: bool = False,
     ocr_tick_boxes: bool = False,
     ocr_digit_boxes: bool = False,
+    ocr_under_stamps: bool | str = False,
     ocr_recover_lines: bool = True,
     ocr_try_turns: bool | None = None,
     ocr_photo_pieces: bool | None = None,
@@ -229,6 +230,9 @@ def extract(
     and is reported in ``unread``.
     ``ocr_digit_boxes=True`` (experimental, off by default) reads a number written one digit to a box (an ID number, a
     date). It is written only when its readings agree on every digit; otherwise ``unread`` says where it is.
+    ``ocr_under_stamps="colour"`` (experimental, off by default) takes coloured ink that crosses the print of a scan, as of a
+    stamp or a pen, out of the image before it is read; ``True`` also takes out ink that is paler than the print and grey
+    shading. What the stamp says is read apart, and words under it that were not read surely are flagged.
     Missed-line recovery runs on standalone OCR images of any format by default.
     ``ocr_recover_lines=False`` restores the earlier PDF and JPEG coverage.
     An OCR page that does not read well as it stands is also read at its three other quarter turns, and one is taken
@@ -336,7 +340,7 @@ def extract(
         not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != DEFAULT_PSM or ocr_model != FIXED_PROFILE_MODEL
         or check_numbers != "suspect" or ocr_number_batch or ocr_line_batch or ocr_phone_geometry
         or ocr_retry_empty or ocr_straighten_photos or ocr_drop_leaders or ocr_tick_boxes
-        or ocr_digit_boxes or ocr_try_turns or ocr_photo_pieces
+        or ocr_digit_boxes or ocr_under_stamps or ocr_try_turns or ocr_photo_pieces
         or any(value is not None for value in (crnn_model, handwriting, ocr_hybrid, ocr_old_print_model,
               ocr_line_v6, photo_preprocess, phone_model, phone_model_sha256, ocr_phone_max_edge))
     ):
@@ -351,6 +355,10 @@ def extract(
         raise ValueError("ocr_tick_boxes needs OCR")
     if ocr_digit_boxes and not ocr:
         raise ValueError("ocr_digit_boxes needs OCR")
+    if ocr_under_stamps not in (False, True, "colour"):
+        raise ValueError("ocr_under_stamps must be True, False or 'colour'")
+    if ocr_under_stamps and not ocr:
+        raise ValueError("ocr_under_stamps needs OCR")
     if ocr_try_turns and not ocr:
         raise ValueError("ocr_try_turns needs OCR")
     if ocr_photo_pieces and not ocr:
@@ -598,10 +606,11 @@ def extract(
                           ("drop_leaders", ocr_drop_leaders),
                           ("tick_boxes", ocr_tick_boxes),
                           ("digit_boxes", ocr_digit_boxes),
+                          ("under_stamps", ocr_under_stamps),
                           ("try_turns", ocr_try_turns)):
         if enabled and doc._ocr_settings is not None:
-            doc._ocr_settings[name] = True
-            doc.options["ocr"][name] = True
+            doc._ocr_settings[name] = enabled
+            doc.options["ocr"][name] = enabled
     if doc._ocr_settings is not None and ocr_try_turns is None and not fast_mix:
         doc._ocr_settings["try_turns"] = "default"
     elif ocr_try_turns is False and doc._ocr_settings is not None and not fast_mix:

@@ -1,0 +1,219 @@
+"""Print under stamps, signatures and shading in another ink (``ocr_under_stamps``).
+
+A stamp over a name joins its letters, and Tesseract misreads the line or drops it. The stamp's ink is coloured, or paler
+than the print. Where such ink crosses the print, it is taken out of the image Tesseract reads; the print itself is left
+as it is. What the stamp says is read on its own, so that nothing is lost. Words under a stamp that the reading is not
+sure of are reported as covered.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+from heocr.ocr.tesseract import OcrLine, OcrUnavailable
+from heocr.ocr.tickboxes import _blobs
+
+COLOUR = 45  # spread between a pixel's channels, above the paper's own, from which it is coloured ink
+PRINT = 0.2  # share of the way from the print's level (0) to the paper's (1) up to which a pixel is print
+PALE = 0.8  # and up to which it is ink at all
+OUT = 0.42  # ink paler than this is taken out
+MIN_PATCH_PT = (16.0, 9.0)  # a stamp, a signature or a shaded field is at least this wide and high
+SOLID = 0.4  # share of a patch in pale ink from which it is shading
+STAMP_PT = (42.0, 20.0)  # anything else is at least this wide and high
+JOIN_PT = 5.0  # marks this near each other belong together
+MERGE_PT = 9.0  # and patches this near are one
+MAX_PATCH_PT = (330.0, 170.0)  # larger is a picture or a coloured page
+MAX_PATCHES = 12
+MAX_SHARE = 0.10  # of the page in other ink: above this it is the page that is pale or coloured
+CROSSED = 0.012  # share of a patch that is print: a patch with none covers nothing and stays
+MORE = 4.0  # and that share is this many times what it is in the rest of the page
+PALE_LETTERS = 0.07  # share of a page's letters that are pale to the core: above this its print is uneven, and only colour counts
+TOUCH_PT = 1.5  # ... or coloured ink lies against the print over this many square points: a stamp may catch one letter only
+AWAY = 0.4  # share of a patch's other ink that stands clear of the print
+STAMP_SURE = 85.0  # mean confidence from which the stamp's own text is given
+COVERED_BELOW = 70.0  # a word under a patch read with less confidence is reported
+BLOCK_PSM = 6
+
+
+@dataclass
+class Patch:
+    bbox: tuple[int, int, int, int]  # pixels
+    kind: str  # pale: told from the print by its level; colour: by its colour alone
+
+
+def _levels(gray) -> tuple[float, float] | None:
+    import numpy as np
+
+    sample = gray[::5, ::5]
+    paper = float(np.percentile(sample, 80))
+    dark = sample[sample < paper - 70]
+    return (float(np.percentile(dark, 12)), paper) if dark.size > 40 else None
+
+
+def _spread(image):
+    import numpy as np
+
+    if image.mode in ("L", "1", "I", "I;16"):
+        return None
+    rgb = np.asarray(image.convert("RGB")).astype(np.int16)
+    spread = rgb.max(axis=2) - rgb.min(axis=2)
+    return spread - int(np.percentile(spread[::5, ::5], 60))
+
+
+def _grown(mask, by: int):
+    """The mask with ``by`` pixels more on every side (a box blur is many times faster than a maximum filter)."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    by = min(by, 7)  # beyond this a single pixel is lost in the blur's rounding
+    return np.asarray(Image.fromarray(mask.astype(np.uint8) * 255).filter(ImageFilter.BoxBlur(by))) > 0
+
+
+def _merged(boxes: list[list[int]], near: int, largest: tuple[float, float]) -> list[list[int]]:
+    """Boxes near each other as one, unless that would be larger than a stamp can be: two stamps may touch."""
+    boxes = [list(b) for b in boxes]
+    i = 0
+    while i < len(boxes):
+        for j in range(i + 1, len(boxes)):
+            a, b = boxes[i], boxes[j]
+            both = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+            if (a[0] - near <= b[2] and b[0] - near <= a[2] and a[1] - near <= b[3] and b[1] - near <= a[3]
+                    and both[2] - both[0] <= largest[0] and both[3] - both[1] <= largest[1]):
+                boxes[i] = both
+                del boxes[j]
+                i = -1
+                break
+        i += 1
+    return boxes
+
+
+def _unevenly_printed(share, dpi: float) -> bool:
+    """Whether the page's own print is pale in places, as with worn toner or a faint copy: then pale ink is print."""
+    import numpy as np
+
+    pt = dpi / 72
+    factor = max(1, round(dpi / 150))
+    heights = 3.5 * pt, 24 * pt
+    letters = pale = 0
+    marks = [b for b in _blobs(share < PALE, factor) if heights[0] <= b[3] - b[1] <= heights[1] and b[2] - b[0] <= 3 * heights[1]]
+    for x0, y0, x1, y1 in marks[::max(1, len(marks) // 900)]:
+        inside = share[y0:y1, x0:x1]
+        ink = inside[inside < PALE]
+        if ink.size < 12:
+            continue
+        letters += 1
+        pale += float(np.percentile(ink, 12)) > PRINT
+    return letters >= 20 and pale > PALE_LETTERS * letters
+
+
+def take_out(image, dpi: float, grey: bool = True) -> tuple[object, list[Patch]]:
+    """``(the image without other ink over its print, where that was)``; the image itself when there is none.
+    Without ``grey`` only coloured ink counts: a thin line of a faint or copied page is pale too, a colour is not print."""
+    import numpy as np
+    from PIL import Image
+
+    gray = np.asarray(image.convert("L")).astype(np.float32)
+    levels = _levels(gray)
+    if levels is None:
+        return image, []
+    dark, paper = levels
+    share = (gray - dark) / max(1.0, paper - dark)
+    spread = _spread(image)
+    coloured = (spread > COLOUR) & (share < 0.9) if spread is not None else np.zeros(gray.shape, dtype=bool)
+    pale = (share >= PRINT) & (share <= PALE) & ~_grown(share < PRINT, max(1, round(dpi / 150)))  # a letter's rim is pale too
+    if not grey and not coloured.any():
+        return image, []
+    if not grey or _unevenly_printed(share, dpi):
+        pale = np.zeros(gray.shape, dtype=bool)
+    other = pale | coloured
+    if not 0 < other.mean() <= MAX_SHARE:
+        return image, []
+    pt = dpi / 72
+    factor = max(2, round(JOIN_PT * pt / 2))
+    height, width = gray.shape[0] // factor * factor, gray.shape[1] // factor * factor
+    tiles = other[:height, :width].reshape(height // factor, factor, width // factor, factor).mean(axis=(1, 3)) >= 0.1
+    marks = [[v * factor for v in b] for b in _blobs(tiles, 1)]
+    marks = [m for m in marks if (m[2] - m[0]) >= 0.5 * MIN_PATCH_PT[0] * pt or (m[3] - m[1]) >= 0.7 * MIN_PATCH_PT[1] * pt]
+    grow = round(2 * pt)
+    print_ = (share < PRINT) & ~coloured
+    clear_of_print = other & ~_grown(print_, max(2, round(dpi / 50)))
+    merged = _merged(marks, round(MERGE_PT * pt), (MAX_PATCH_PT[0] * pt, MAX_PATCH_PT[1] * pt))
+    elsewhere = np.ones(gray.shape, dtype=bool)
+    for x0, y0, x1, y1 in merged:
+        elsewhere[max(0, y0 - grow):y1 + grow, max(0, x0 - grow):x1 + grow] = False
+    ink = (other | print_) & elsewhere
+    usual = float((clear_of_print & elsewhere).sum() / ink.sum()) if ink.sum() > 2000 else 1.0
+    patches: list[Patch] = []
+    out = None
+    for x0, y0, x1, y1 in sorted(merged, key=lambda b: -(b[2] - b[0]) * (b[3] - b[1])):
+        wide, high = (x1 - x0) / pt, (y1 - y0) / pt
+        if wide < MIN_PATCH_PT[0] or high < MIN_PATCH_PT[1] or wide > MAX_PATCH_PT[0] or high > MAX_PATCH_PT[1] or len(patches) >= MAX_PATCHES:
+            continue
+        x0, y0, x1, y1 = max(0, x0 - grow), max(0, y0 - grow), min(gray.shape[1], x1 + grow), min(gray.shape[0], y1 + grow)
+        part = np.s_[y0:y1, x0:x1]
+        s, c, g = share[part], coloured[part], gray[part]
+        if pale[part].mean() < SOLID and (wide < STAMP_PT[0] or high < STAMP_PT[1]):
+            continue  # neither shading nor as large as a stamp
+        # A stamp's ink lies on the print and leaves it darker; a coloured pen can be as dark as the print.
+        by_colour = bool(c.any()) and c.sum() > 0.6 * other[part].sum() and float(np.median(s[c])) < PRINT + 0.05
+        core = (s < PRINT) & (~c if by_colour else True)
+        touch = int((_grown(core, max(1, round(dpi / 150))) & c).sum())
+        if touch < TOUCH_PT * pt * pt and core.mean() < CROSSED:
+            continue
+        apart = float(clear_of_print[part].sum())
+        if apart < AWAY * other[part].sum() or apart < MORE * usual * (other[part] | core).sum():
+            continue  # thin, light print: its pale pixels and its dark ones are the same strokes, here as elsewhere
+        kept = _grown(core, 1)
+        cleared = np.clip(s / OUT, 0, 1) * (paper - dark) + dark
+        cleared = np.where(c if by_colour else c & (s > PRINT), paper, cleared)
+        cleared = np.where(kept, np.minimum(cleared, g) if not by_colour else np.where(c, cleared, g), cleared)
+        if not grey:
+            cleared = np.where(_grown(c, 1), cleared, g)  # nothing but the colour and its rim
+        if out is None:
+            out = gray.copy()
+        out[part] = np.maximum(cleared, g)
+        patches.append(Patch((x0, y0, x1, y1), "colour" if by_colour else "pale"))
+    if out is None:
+        return image, []
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8)), patches
+
+
+def stamp_lines(engine, image, cleaned, patches: list[Patch], dpi: float, stop=lambda: False) -> list[OcrLine]:
+    """What the stamps themselves say, where it reads surely: the places' ink without the print that was kept."""
+    import numpy as np
+    from PIL import Image
+
+    gray, kept = np.asarray(image.convert("L")).astype(np.float32), np.asarray(cleaned.convert("L")).astype(np.float32)
+    found = []
+    for patch in patches:
+        if stop():
+            break
+        x0, y0, x1, y1 = patch.bbox
+        part = np.s_[y0:y1, x0:x1]
+        paper = float(np.percentile(gray[part], 90))
+        own = np.where(kept[part] < paper - 60, paper, gray[part])
+        if (own < paper - 25).mean() < 0.01:
+            continue
+        try:
+            reading = engine.recognize(Image.fromarray(np.clip(own, 0, 255).astype(np.uint8)), dpi=round(dpi), psm=BLOCK_PSM)
+        except OcrUnavailable:
+            continue
+        for line in reading.lines:
+            letters = sum(ch.isalnum() for ch in line.text)
+            if (letters >= 4 and letters >= 0.75 * len(line.text.replace(" ", "")) and line.confidences
+                    and sum(line.confidences) / len(line.confidences) >= STAMP_SURE):
+                move = lambda b: [b[0] + x0, b[1] + y0, b[2] + x0, b[3] + y0]
+                found.append(replace(line, bbox=move(line.bbox), words=[replace(w, bbox=move(w.bbox)) for w in line.words]))
+    return found
+
+
+def covered(lines, patches: list[Patch]) -> list[list[float]]:
+    """The boxes of the words under a patch that were not read surely."""
+    out = []
+    for line in lines:
+        for word in line.words:
+            a0, b0, a1, b1 = word.bbox
+            if word.confidence < COVERED_BELOW and any(
+                    min(a1, p.bbox[2]) - max(a0, p.bbox[0]) > 0.3 * (a1 - a0) and min(b1, p.bbox[3]) - max(b0, p.bbox[1]) > 0.3 * (b1 - b0)
+                    for p in patches):
+                out.append(list(word.bbox))
+    return out

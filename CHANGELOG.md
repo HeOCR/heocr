@@ -8,6 +8,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **Experimental, off by default: printed tick boxes on scans.** `--ocr-tick-boxes` (`ocr_tick_boxes=True`) finds square and round boxes and writes ☐, ☑ or ☒ before their option. A box whose state is not clear gets no sign and is reported in `unread`.
 - **Experimental, off by default: numbers written one digit to a box.** `--ocr-digit-boxes` (`ocr_digit_boxes=True`) reads such a row as one number when its readings agree on every digit, and reports it otherwise.
+- **Experimental, off by default: print under stamps, coloured pens and shading.** `--ocr-under-stamps colour` (`ocr_under_stamps="colour"`) takes coloured ink, and `all` (`True`) also paler ink, out of the image before a scan is read, gives the stamp's own text apart, and reports words it is not sure of.
 
 ## 0.4.0
 

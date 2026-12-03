@@ -133,6 +133,8 @@ def read_image(body: bytes, doc: Document) -> None:
             from PIL import ImageOps
 
             options["form_image"] = ImageOps.exif_transpose(copied)
+        if (doc._ocr_settings or {}).get("under_stamps") and copied.mode not in ("L", "1", "LA", "I", "I;16", "F"):
+            options["colour_image"] = _oriented(copied).convert("RGB")  # the page itself is read in grey levels
         max_edge = (doc._ocr_settings or {}).get("phone_max_edge")
         if max_edge is not None and max(frame.size) > max_edge:
             factor = max_edge / max(frame.size)
@@ -143,6 +145,8 @@ def read_image(body: bytes, doc: Document) -> None:
             scale *= factor
             flags.append("ocr_phone_raster_downscaled")
             signals["ocr_pixels"] = list(size)
+        if "colour_image" in options and options["colour_image"].size != frame.size:
+            options["colour_image"] = options["colour_image"].resize(frame.size, Image.Resampling.BICUBIC)
         _ocr_page(doc, index, None, round(width, 2), round(height, 2), "T5", signals, PageText(), flags,
                   rendered=(frame, scale), camera_jpeg=camera_jpeg, hybrid_image=hybrid_image, **options)
         if doc._handwriting is None and "form_image" in options and signals.get("ocr_hybrid") != "hosted":
