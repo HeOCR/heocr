@@ -4,6 +4,12 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+### Fixed
+
+- **Columns on a folded or curled photo are read to their end.** The strip between two columns bends with the sheet, so that a line seemed to cross it. The page then fell into parts one below the other, and each was read column by column: the top of both columns, then the next part of both. Parts with the same two columns and nothing between them are now put together.
+
 ## 0.4.0
 
 ### What you will notice
