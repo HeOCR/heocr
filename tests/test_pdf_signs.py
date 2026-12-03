@@ -127,6 +127,23 @@ class SignsOnAPageTest(unittest.TestCase):
                 (table,) = [b for b in doc.blocks if b.kind == "table"]
                 self.assertIn("Here 50 > משקל, says Dana.", [c.text for row in table.cells for c in row])
 
+    def test_a_latin_line_or_cell_of_a_hebrew_document_says_what_the_page_shows(self):
+        # A font that a right-to-left line used first can call the glyph "<" by the name of ">", for every later line.
+        xs, ys = (50, 320, 545), (780, 740, 700)
+        rules = [(xs[0], y, xs[-1], y) for y in ys] + [(x, ys[-1], x, ys[0]) for x in xs]
+
+        def witness(page, atoms):
+            for atom in sorted((a for a in atoms if a.text in "<>"), key=lambda a: (round(a.y0), a.x0)):
+                atom.pdf_punctuation = other_of_pair("><"[atom.x0 > 90])  # the page shows "x > 0, y < 0"
+
+        lines = [TextLine("x > 0, y > 0", 60, 755, rtl=False), TextLine("הכלל הישן של הגן", 535, 755), TextLine("x > 0, y > 0", 60, 640, rtl=False),
+                 TextLine("Nobody may pass.", 60, 715, rtl=False), TextLine("איש לא יעבור ליד השער", 535, 715), TextLine("הגן פתוח בכל יום.", 535, 600)]
+        with patch("heocr.pdf.punctuation.observe", side_effect=witness):
+            doc = heocr.extract(make_pdf([PdfPage(lines=lines, rules=rules)]), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertIn("x > 0, y < 0", [c.text for row in table.cells for c in row])
+        self.assertIn("x > 0, y < 0", [line.text for b in doc.blocks for line in b.lines or ()])
+
     def test_table_cells(self):
         xs, ys = (250, 400, 545), (780, 750, 720)
         rules = [(xs[0], y, xs[-1], y) for y in ys] + [(x, ys[-1], x, ys[0]) for x in xs]

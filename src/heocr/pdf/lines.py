@@ -765,8 +765,9 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
             if atom is not None and atom.pdf_punctuation is not None and len(texts[x]) == 1 and 0 <= position < len(text):
                 # The witness is the mark of a right-to-left run; in a left-to-right one it is as shown.
                 mark = atom.pdf_punctuation if resolved[x] != "L" and (rtl or "R" in types) else other_of_pair(atom.pdf_punctuation)
-                if not rtl and "R" in types:
-                    if atom.text in PDF_SIGN_PAIRS:  # its brackets are settled in _hebrew_in_ltr
+                if not rtl and (atom.text in PDF_SIGN_PAIRS or "R" in types):
+                    # Also with no Hebrew beside it: a font that a right-to-left line used first can call "<" by the name of ">".
+                    if atom.text in PDF_SIGN_PAIRS:  # a mixed line's brackets are settled in _hebrew_in_ltr
                         punctuation[position] = mark
                 elif rtl and (atom.text in PDF_SIGN_PAIRS or pure_rtl or atom.text in "“”"):
                     punctuation[position] = atom.pdf_punctuation if atom.text in "“”" else mark
