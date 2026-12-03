@@ -255,6 +255,13 @@ class ConfirmTest(unittest.TestCase):
     def test_a_failed_reading_confirms_nothing(self):
         self.assertEqual(self.marked(OcrUnavailable("gone"))[0], [True, True])
 
+    def test_a_value_torn_in_pieces_is_not_borne_out(self):
+        image, boxes = drawn(("15", 100), ("2000", 180))
+        line = OcrLine("15 2000", [100, 95, 300, 130], [99.0] * 2, ("1", "1"), [OcrWord(t, b, 99.0) for t, b in zip(("15", "2000"), boxes)])
+        ratio = OcrLine("15 / 2000", [100, 95, 300, 130], [99.0] * 3, ("1", "1"), [OcrWord(t, boxes[0], 99.0) for t in ("15", "/", "15")])
+        lone.confirm_lines(Again([("15", 95.0)] * 2), image, [line, ratio])
+        self.assertEqual([word.unconfirmed for word in (*line.words, *ratio.words)], [True, True, False, False, False])
+
     def test_long_lines_are_left_out(self):
         image, (box, _) = drawn(("62", 100), ("7", 500))
         line = OcrLine("בשנת 62 היו כאן שלושה", box, [99.0] * 5, ("1", "1"), [OcrWord(t, box, 99.0) for t in "בשנת 62 היו כאן שלושה".split()])

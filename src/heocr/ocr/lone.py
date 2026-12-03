@@ -311,8 +311,11 @@ def confirm_lines(engine, gray, lines, other=None) -> None:
         if not 0 < len(line.words) <= CELL_WORDS:
             continue
         settled = {r["second"] for r in line.number_readings if r.get("lone") and r.get("used") is not False}
+        for word, beside in zip(line.words, line.words[1:]):  # "15 1 2000": one value torn in pieces, each read right perhaps
+            if _digits(word.text) and _digits(beside.text):
+                word.unconfirmed = beside.unconfirmed = True
         for word in line.words:
-            if any(ch.isdigit() for ch in word.text) and word.text not in settled:
+            if any(ch.isdigit() for ch in word.text) and word.text not in settled and not word.unconfirmed:
                 image = cut(gray, word.bbox)
                 if image is None:
                     word.unconfirmed = True

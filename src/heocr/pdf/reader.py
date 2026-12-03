@@ -22,7 +22,7 @@ from heocr import repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
-from heocr.ocr import lone, orientation
+from heocr.ocr import lone, orientation, rowsums
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
 from heocr.ocr.apart import columns_apart, rows_apart
@@ -2892,6 +2892,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if not result.words or (result.mean_confidence or 0) < PIECES_MIN_CONFIDENCE:
         return None, turn
     gray = image.convert("L")
+    boxes = _bracket_boxes(gray, read, pieces)
     if _lone_figures(doc):
         lone.reread_lines(engine, gray, result.lines, lambda: number_model_for(doc))
     if confirm:
@@ -2902,12 +2903,16 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         number_words = _reread_number_words(numbers, gray, result, dpi, batch=doc._deadline is None)
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale)
+    if confirm:
+        _table_arithmetic(doc.blocks[first_block:])
     # Ink says little about a photo: the desk, shadows and the paper's shading are dark too. What counts here is the text the
     # detector found and the reader could not read. The ink still decides, as before, whether other turns are looked at.
     unread = found.unread_share(pieces, read)
     short = unread >= found.UNREAD_SHARE
     ink_short, outside = short_for_ink(gray, result)
     signals = {**signals, "render_dpi": round(scale * 72, 1), "ocr_pieces": len(pieces)}
+    if boxes:
+        signals["ocr_bracket_boxes"] = boxes
     restored = sum(line.word_order_restored for line in result.lines)
     if restored:
         signals["ocr_word_order_lines"] = restored
@@ -2929,6 +2934,54 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                            "status": "partial" if short else "ocr"}, flags,
                           ink_unread=ink_short and round(outside, 2) >= PLAIN_REREAD_INK))
     return result.mean_confidence, turn
+
+
+ARITHMETIC_CLEARS = True  # a row of a price list that multiplies up loses the flag of its figures
+
+
+def _table_arithmetic(blocks) -> None:
+    """Flag the figures of a price list's row that does not multiply up, though its other rows do (``heocr.ocr.rowsums``), and
+    clear those of a row that does."""
+    for block in blocks:
+        if block.kind != "table" and "ocr_rows" not in block.flags:
+            continue
+        rows = block.cells if block.kind == "table" else [[line] for line in block.lines]
+        verdict = rowsums.judge([" ".join(item.text for item in row) for row in rows])
+        if not verdict:
+            continue
+        doubtful = [entry for entry in (block.checks or {}).get("figures_unconfirmed", ()) if verdict.get(entry["line"]) is None]
+        for n, right in sorted(verdict.items()):
+            for item in rows[n]:
+                words = [word for word in item.text.split() if any(ch.isdigit() for ch in word)]
+                if words and not right and UNCONFIRMED not in item.flags:
+                    item.flags.append(UNCONFIRMED)
+                elif right and ARITHMETIC_CLEARS and UNCONFIRMED in item.flags:
+                    item.flags.remove(UNCONFIRMED)
+                if block.kind != "table" and UNCONFIRMED in item.flags:
+                    doubtful += [{"line": n, "text": word} for word in words]
+        if block.kind != "table":
+            block.checks = {**(block.checks or {}), "figures_unconfirmed": sorted(doubtful, key=lambda entry: entry["line"])}
+            if not doubtful:
+                del block.checks["figures_unconfirmed"]
+                block.checks = block.checks or None
+        block.flags = [flag for flag in block.flags if flag != UNCONFIRMED]
+        if any(UNCONFIRMED in item.flags for row in rows for item in row):
+            block.flags.append(UNCONFIRMED)
+
+
+def _bracket_boxes(gray, read, pieces) -> int:
+    """The boxes printed as "[X]" and "[ ]" among the pieces, put into their lines by the ink between the brackets."""
+    from heocr.ocr import bracketcells, hardphoto
+    from heocr.ocr.bracketboxes import bracket_boxes
+
+    lean: list[float] = []
+
+    def crop(i):
+        if not lean:
+            lean.extend(hardphoto.leans(gray, pieces))
+        return hardphoto.straightened(gray, pieces[i], lean=lean[i])
+
+    return bracketcells.settle(read, pieces, crop, bracket_boxes)
 
 
 def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float) -> tuple[int, bool]:

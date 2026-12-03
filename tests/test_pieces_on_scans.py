@@ -113,6 +113,23 @@ class PiecesOnScansTest(unittest.TestCase):
         self.assertIn("table_figures_unconfirmed", block.flags)
         self.assertEqual(block.checks["figures_unconfirmed"], [{"line": 1, "text": "17"}])
 
+    GOODS = [("שולחן", "3", "380", "1,140"), ("כיסא", "16", "95", "1,520"), ("מדף", "2", "610", "1,220"), ("ארון", "9", "350", "350")]
+
+    def goods(self):
+        self.found = [Piece((x, 300 + 60 * row), 160, 30, 0.0) for row in range(4) for x in (1050, 750, 450, 150)]
+        return [text for row in self.GOODS for text in row]
+
+    def test_a_row_of_a_price_list_that_does_not_multiply_up_is_flagged(self):
+        with self.unconfirmed({"380", "350"}):  # a right figure nothing bore out, and the row that is wrong
+            doc = self.extract(ordinary("טקסט", ["table_cell_garbled"]), Reader(self.goods()))
+        (table,) = [block for block in doc.blocks if block.kind == "table"]
+        self.assertEqual([[cell.text for cell in row if "table_figures_unconfirmed" in cell.flags] for row in table.cells],
+                         [[], [], [], ["9", "350", "350"]])
+        self.assertEqual(doc.pages[0].signals["ocr_table_figures_unconfirmed"], 3)
+        with self.unconfirmed({"380"}), mock.patch.object(reader, "ARITHMETIC_CLEARS", False):
+            doc = self.extract(ordinary("טקסט", ["table_cell_garbled"]), Reader(self.goods()))
+        self.assertEqual(doc.pages[0].signals["ocr_table_figures_unconfirmed"], 4)
+
     def test_one_misread_cell_in_a_good_table_leaves_the_page_alone(self):
         def table(cells):
             return [Block(kind="table", cells=[[Cell("מילה")] * cells], page=0)]
