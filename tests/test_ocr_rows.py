@@ -234,14 +234,16 @@ class OcrRowsReaderTest(unittest.TestCase):
                         tops.append(top)
                         tsv.append(f"5\t1\t{col + 1}\t1\t{r}\t1\t{x}\t{top}\t160\t{H}\t95.0\t{row[col]}")
                 self.tsv.write_text("\n".join(tsv) + "\n", encoding="utf-8")
-                with mock.patch.object(reader, "skew_angle", return_value=0.0), \
-                        mock.patch.object(reader.shallow_skew, "estimate", return_value=angle):
-                    doc = self.extract()
-                (table,) = [b for b in doc.blocks if b.kind == "table"]
-                self.assertEqual([[cell.text for cell in row] for row in table.cells], [list(row) for row in fields])
-                for actual, original in zip(table.bbox, (400, min(tops), 2160, max(tops) + H)):
-                    self.assertAlmostEqual(actual, original / SCALE)
-                self.assertNotIn("deskew_degrees", doc.pages[0].signals)
+                for coarse, estimates in ((0.0, [angle]), (angle, [0.0, angle])):
+                    with self.subTest(coarse=coarse):
+                        with mock.patch.object(reader, "skew_angle", return_value=coarse), \
+                                mock.patch.object(reader.shallow_skew, "estimate", side_effect=estimates):
+                            doc = self.extract()
+                        (table,) = [b for b in doc.blocks if b.kind == "table"]
+                        self.assertEqual([[cell.text for cell in row] for row in table.cells], [list(row) for row in fields])
+                        for actual, original in zip(table.bbox, (400, min(tops), 2160, max(tops) + H)):
+                            self.assertAlmostEqual(actual, original / SCALE)
+                        self.assertNotIn("deskew_degrees", doc.pages[0].signals)
 
     def test_the_table_comes_back_in_rows_after_the_title(self) -> None:
         doc = self.extract()

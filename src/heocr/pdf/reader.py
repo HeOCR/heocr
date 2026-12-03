@@ -3548,6 +3548,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if (_SHALLOW_DESKEW_MODE == "geometry" and len(result.lines) >= shallow_skew.MIN_LINES
             and not (deskew or grids or rectified or learned_grids or doc._photo or camera_jpeg or page_failed or time_up(doc))):
         layout_angle = shallow_skew.estimate(page_image, result.lines)
+        if not layout_angle and shallow_turn and abs(shallow_turn[1]) >= 0.45:
+            # OCR boxes can clip the descenders of a short amount. In that
+            # case use the page estimate only when both raster votes agree.
+            ink_angle = shallow_skew.estimate(page_image, minimum=0.45)
+            if abs(ink_angle - shallow_turn[1]) <= 0.20:
+                layout_angle = ink_angle
     places = shallow_skew.Layout(layout_angle, image.width / 2)
     points = shallow_skew.Layout(layout_angle, image.width / (2 * scale))
 
