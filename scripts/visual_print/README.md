@@ -23,6 +23,13 @@ pointed and old print. Unpointed modern literature remains with the ordinary
 reader. The route and evidence counts are recorded without paths or text.
 Native PDF text is still read by the normal PDF pipeline.
 
+If a later release enables automatic routing, one option is to keep specialist
+downloads explicit and let extraction run offline. If a selected specialist is
+missing, read with the installed default and give the user one message naming
+the missing model and its download command. The draft already records
+`specialist_unavailable` in the document. The pinned pointed model is 24.62 MB
+and the old-print model is 24.58 MB, about 49.2 MB together.
+
 ## Data and training
 
 - Start from the pinned public Hebrew Print Line Pairs index at
@@ -50,6 +57,13 @@ Native PDF text is still read by the normal PDF pipeline.
   reference text, gate outputs, crops and model artifacts outside this repository.
 
 ## Study
+
+The [expanded specialist roster](EXPANDED-roster.json) replaces the 81 original
+specialist pages with 80 pointed and 80 old-print pages. Each half has seven
+pointed volumes and six old-print volumes. Old print includes rabbinic
+commentary, historical press and prayer books. The original ordinary and
+unpointed-literature controls stay in their original halves. The [training
+sources](TRAINING-sources.json) identify the separately gated real input leaves.
 
 `study.py` takes one half at a time with an explicit model digest. It groups
 the approved pages by physical document and reports document choices and
