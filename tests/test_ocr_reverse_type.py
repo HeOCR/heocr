@@ -36,6 +36,11 @@ class ReverseTypeTest(unittest.TestCase):
         self.assertEqual(recover(self.image, self.box, [cover], self.engine, 150), 0)
         self.engine.recognize.assert_not_called()
 
+    def test_text_in_a_line_straddling_the_panel_is_already_covered(self):
+        spanning = self.make_line(self.full.text, [43, 55, 310, 75])
+        self.assertEqual(recover(self.image, self.box, [], self.engine, 150, surrounding=[spanning]), 0)
+        self.engine.recognize.assert_not_called()
+
     def test_disagreeing_read_does_not_overwrite_the_original(self):
         unmatched = self.make_line("נכתב סיפור אחר", self.full.bbox)
         self.engine.recognize.return_value = OcrResult([unmatched])
