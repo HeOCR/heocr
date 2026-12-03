@@ -217,6 +217,7 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--start", type=int, default=0)
     p.add_argument("--stop", type=int, default=60)
+    p.add_argument("--jobs", type=int, default=1)
     p.add_argument("--chrome", type=Path, required=True)
     p.add_argument("--soffice", type=Path, required=True)
     a = p.parse_args()
@@ -243,8 +244,13 @@ def main():
     for case in cases:
         if case.producer != "chrome":
             docx_doc(case, inputs / (case.id + ".docx"))
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        list(pool.map(chrome, [case for case in cases if case.producer == "chrome"]))
+    chrome_cases = [case for case in cases if case.producer == "chrome"]
+    if a.jobs == 1:
+        for case in chrome_cases:
+            chrome(case)
+    else:
+        with ThreadPoolExecutor(max_workers=a.jobs) as pool:
+            list(pool.map(chrome, chrome_cases))
     lo = [str(inputs / (case.id + ".docx")) for case in cases if case.producer == "libreoffice"]
     if lo:
         run([str(a.soffice), f"-env:UserInstallation={(inputs / 'lo-profile').as_uri()}", "--headless",
