@@ -130,7 +130,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `reading_order_ocr_bands_unverified` (a long printed rule separates OCR regions, so the upper columns come before the lower region);
   - `reading_order_ocr_margin_numbers_unverified` (isolated RTL margin numbers were placed before the OCR lines they align with);
   - `reading_order_region_appended`, `reading_order_region_placed` (an image region's text, placed among the layer's blocks by its top edge), `reading_order_rotated_appended`;
-  - `bidi_ambiguous_ltr_run`.
+  - `bidi_ambiguous_ltr_run` (a right-to-left line with letters and numbers that were put in left-to-right order, such as a formula: "x = 8 + 3" may have been typed as "3 + x = 8").
 - **The page's text layer:**
   - `text_layer_is_ocr`, `foreign_ocr_layer`, `ocr_layer_disagrees`, `ocr_layer_disagrees_kept`, `ocr_layer_unchecked`;
   - `ocr_layer_numbers_and_codes` (an OCR layer with neither Hebrew nor Latin text, such as a table of amounts, dates and codes), `ocr_layer_kept_by_digits` (such a layer kept because its digits agree with a second reading; otherwise the page is `foreign_ocr_layer`);
