@@ -3224,7 +3224,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     if sure < max(PLAIN_REREAD_MIN, PLAIN_REREAD_TIMES * had):
         return False
     # Tesseract reads an unruled table, or one whose rules it cannot see, column by column: its cells go back in rows.
-    tables = table_rows(result.lines, scale, doc._rtl) if OCR_TABLE_ROWS else []
+    tables = table_rows(result.lines, scale, doc._rtl, flat=not doc._photo) if OCR_TABLE_ROWS else []
     in_tables = {id(line) for table in tables for line in table.lines}
     running = [line for line in result.lines if id(line) not in in_tables]
     if _scrambled(running):
@@ -3521,9 +3521,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if (settings.get("photo_dpi_retry") and page is None and doc._rtl and engine.psm == 3
             and jpeg and dpi == signals.get("dpi") == 72
             and not (grids or rectified or learned_grids or page_failed or time_up(doc))
-            and not (OCR_TABLE_ROWS and table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes))):
+            and not (OCR_TABLE_ROWS and table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes, flat=not doc._photo))):
         retry = retry_photo_dpi(engine, page_image, result)
-        if retry is not result and not (OCR_TABLE_ROWS and table_rows(retry.lines, scale, doc._rtl, layout=layout, boxes=boxes)):
+        if retry is not result and not (OCR_TABLE_ROWS and table_rows(retry.lines, scale, doc._rtl, layout=layout, boxes=boxes, flat=not doc._photo)):
             result = retry
             flags = flags + ["ocr_photo_dpi_retry_accepted"]
     if layout and not (grids or rectified or page_failed or phone_fast or time_up(doc)):
@@ -3569,7 +3569,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if restored:
         signals["ocr_word_order_lines"] = restored
     ltr_changes = ocr_layout.normalize_ltr(result.lines) if layout and doc._rtl else 0
-    unruled = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes) if OCR_TABLE_ROWS else []
+    unruled = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes, flat=not doc._photo) if OCR_TABLE_ROWS else []
     taken = {id(line) for table in unruled for line in table.lines}
     if english_page is not None and numbers.lang == "eng":
         english, english_size = english_page
@@ -3645,7 +3645,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if spots_read:
             result = recovered.result
             flags = flags + ["ocr_short_text_recovered"]
-            tables = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes) if OCR_TABLE_ROWS else []
+            tables = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes, flat=not doc._photo) if OCR_TABLE_ROWS else []
             if sum(len(table.lines) for table in tables) >= sum(len(table.lines) for table in unruled):
                 unruled = tables
                 taken = {id(line) for table in unruled for line in table.lines}

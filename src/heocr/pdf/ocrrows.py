@@ -64,6 +64,7 @@ SIDE_DRIFT = 0.1  # the two halves of one table have the same row pitch, give or
 SIDE_ANCHORS = 3  # rows at the start and the end of the larger part tried as the smaller part's first and last row
 SIDE_ROWS = 4  # rows each part of the page has, at least
 SIDE_MATCHING = 0.6  # parts are tables of their own when at most this share of the smaller part's rows has a counterpart in the other
+SIDE_LABELLED = 1 / 3  # scans: ... and at least this share of each part's rows is a label with its amounts
 LEAN_MOST = 0.3  # columns lean at most this much (sideways per unit down) on a tilted photo
 LEAN_STEPS = 30
 LINE_GAP_SPREAD = 1.35  # the larger gaps of a run are this many times the smaller ones (medians), or no line is joined
@@ -363,10 +364,11 @@ def _matching(small: list[float], big: list[float], height: float, flat: bool = 
     return best
 
 
-def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = False) -> list[list[Piece]] | None:
+def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = False, rtl: bool = True) -> list[list[Piece]] | None:
     """The page's pieces as parts that are tables side by side, or None. A strip free of pieces (a few wide ones, such as a
     heading over both, may cross it) cuts the page in two; the parts are separate tables when their rows are not at the same
-    heights. Rows at the same heights are one wide table with a wide gap in it."""
+    heights. Rows at the same heights are one wide table with a wide gap in it. On a ``flat`` page each part must also have its own
+    labels with amounts: the figures of one table stand a little higher or lower than its labels, and look like rows of their own."""
     spans = sorted(((p.bbox[0], p.bbox[2], p) for p in pieces), key=lambda s: s[:2])
     if len(spans) < 4 * MIN_ROWS:
         return None
@@ -390,6 +392,9 @@ def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = Fals
         one, two = _heights(left), _heights(right)
         if min(len(one), len(two)) < SIDE_ROWS:
             continue
+        if flat and any(sum(_label_and_amounts(row, rtl) for row in _rows(part)) < max(SIDE_ROWS, SIDE_LABELLED * len(rows))
+                        for part, rows in ((left, one), (right, two))):
+            continue
         share = _matching(*sorted((one, two), key=len), height, flat)
         if best is None or share < best[0]:
             best = share, left, right
@@ -397,7 +402,7 @@ def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = Fals
         return None
     parts = []
     for part in best[1:]:
-        more = _sides(part, height, depth - 1, flat) if depth > 1 else None
+        more = _sides(part, height, depth - 1, flat, rtl) if depth > 1 else None
         parts += more or [part]
     return parts
 
@@ -419,11 +424,12 @@ def _names(row: list[Piece], below: list[Piece], boxes=()) -> bool:
 
 
 def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False,
-               boxes=()) -> list[TableRows]:
+               boxes=(), flat: bool = True) -> list[TableRows]:
     """Unruled tables in an OCR result whose ``scale`` is pixels per point. A line any of whose words
     falls in a table belongs to it whole: a table is returned only when every word of its lines is
     one of its cells' words. With ``cell_lines``, the next line of a cell is part of that cell, not a row of its own.
-    ``boxes`` are the tick and digit boxes painted out of the page before it was read, in its pixels."""
+    ``boxes`` are the tick and digit boxes painted out of the page before it was read, in its pixels.
+    ``flat`` says that the page is no photo: its rows are level, and page columns whose rows are not hold no table across both."""
     if not lines:
         return []
     heights = [line.bbox[3] - line.bbox[1] for line in lines if line.bbox[3] > line.bbox[1]]
@@ -503,12 +509,12 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
         return found_tables
 
     tables = find(pieces)
-    sides = _sides(pieces, height, flat=not cell_lines) if tables else None
+    flat = flat and not cell_lines
+    sides = _sides(pieces, height, flat=flat, rtl=rtl) if tables and (cell_lines or flat) else None
     parts = [find(side) for side in sides] if sides else []
-    # Columns of a scanned page whose rows are not level hold no table across both, also when neither has a table of its own.
-    if sum(bool(part) for part in parts) >= 2 or sides and not cell_lines:
+    if sum(bool(part) for part in parts) >= 2 or sides and flat:
         tables = [table for part in parts for table in part]
-        if not cell_lines:
+        if flat:
             for side, part in zip(sides, parts):
                 for table in part:
                     table.column = min(p.bbox[0] for p in side), max(p.bbox[2] for p in side)
