@@ -162,6 +162,7 @@ class Page:
     coverage: dict[str, Any] = field(default_factory=dict)
     flags: list[str] = field(default_factory=list)
     ink_unread: bool = field(default=False, repr=False, compare=False)  # for the reader's own decisions; not in the record
+    letters_added: int = field(default=0, repr=False, compare=False)  # the same: letters and digits of ``ocr_short_text_recovered``
 
     def to_dict(self) -> dict[str, Any]:
         return {

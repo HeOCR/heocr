@@ -67,6 +67,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `route_unavailable`, `ocr_failed`, `ocr_call_failed` | A required route or OCR call failed; inspect `unread` and retry. |
 | `ocr_short_for_ink`, `table_cells_ink_unread`, `coverage_mismatch` | Detected ink, text found on a photo, or layer characters may be missing from output; review the page and `unread`. |
 | `render_dpi_reduced`, `deskewed`, `ocr_rest_blank` | OCR render resolution was reduced, image deskewed, or the non-table remainder found blank; check image and resulting text. |
+| `ocr_short_text_recovered`, `ocr_short_text_unread` | Short pieces of a scan's text that the page layout had left out were read by themselves, or look like text and could not be read; look at the boxes in `unread`. |
 | `dpi_assumed`, `image_downscaled` | Image DPI was assumed or the image downscaled; check OCR and coordinates. |
 | `page_rotated`, `text_sideways_on_screen`, `rotated_text_read`, `rotated_text_not_read`, `text_outside_page` | Rotation or text outside the displayed page affected reading; inspect the original and `unread`. |
 | `lone_surrogates_replaced` | Invalid Unicode surrogates were replaced; inspect the source text. |

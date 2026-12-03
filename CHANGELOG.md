@@ -4,6 +4,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+- **Short pieces of text that Tesseract leaves out of a scan are read by themselves.** Tesseract's page layout can drop a figure alone in its column, a page number or one word at one size or angle of the page and find it at another, and nothing said so. On image files and PDF pages read by OCR, heocr now looks at the ink outside every line and table for marks as high as the page's own words, reads each spot by itself at two sizes, a figure also with the number model (`eng`), and puts what is read surely in its place: in its column when Tesseract read the column by itself, else in the line of its row. Frames and rules are taken out before the search, worn ones too, so a figure in a drawn box is found; faint print is judged by the page's own ink; and a doubtful letter that stands for a whole box is dropped for what is read in it. Page flag `ocr_short_text_recovered`. What looks like text and is not read surely has an `unread` entry `ocr_short_text_unread` with its box, and the page is `partial`. Photos read piece by piece and pages with nothing left out are read as before. `ocr_recover_lines=False` (`--no-ocr-recover-lines`) turns it off.
+
 ## 0.4.0
 
 ### What you will notice
