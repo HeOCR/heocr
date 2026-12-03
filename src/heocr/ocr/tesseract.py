@@ -34,6 +34,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from heocr.ocr.dates import join as join_dates
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew, restore
 
 DEFAULT_LANG = "heb"
@@ -327,7 +328,8 @@ class Tesseract:
             raise _io_failure("tesseract image or output I/O failed", exc) from exc
 
     def _in_reading_order(self, result: OcrResult, psm: int) -> OcrResult:
-        """The words of Hebrew lines Tesseract read left to right, put back in reading order (heocr.ocr.wordorder).
+        """The words of Hebrew lines Tesseract read left to right, put back in reading order (heocr.ocr.wordorder), and
+        dates it cut in two put together (heocr.ocr.dates).
 
         A page read says whether the page is Hebrew, for itself and for the crops read after it; ``hebrew_page`` is
         cleared when a page starts. A crop read before it goes by its own letters."""
@@ -336,6 +338,7 @@ class Tesseract:
             self.hebrew_page = own
         if own if self.hebrew_page is None else self.hebrew_page:
             restore(result.lines)
+            join_dates(result.lines)
         return result
 
     def _tsv_config_cause(self) -> str:
