@@ -2337,11 +2337,19 @@ def _ocr_block(index, engine, lines, group, dpi, flags, attached) -> Block:
         flags=["ocr_unverified", *flags] + (["render_dpi_reduced"] if dpi < RENDER_DPI else [])
         + (["numbers_from_second_reading"] if replaced else [])
         + (["number_disagreement"] if any(r.get("lone") and r.get("used") is False for line in group for r in line.number_readings) else [])
+        + _readers_differ(group)
         + (["latin_from_second_reading"] if latin else [])
         + (["reading_order_ocr_margin_numbers_unverified"] if any(id(line) in attached for line in group) else [])
         + _unsure_marks(group) + text_flags(text),
         repairs=_turned_marks(group),
     )
+
+
+def _readers_differ(lines) -> list[str]:
+    """The flag of lines whose figures Tesseract and the line model read differently."""
+    from heocr.ocr.crnn import NUMBER_FLAG
+
+    return [NUMBER_FLAG] if any(entry.get("second_model") == "crnn" for line in lines for entry in line.number_readings) else []
 
 
 def _turned_marks(lines) -> list[dict]:
@@ -2742,7 +2750,7 @@ def _photo_unsure(doc: Document, index: int, first_block: int, first_page: int) 
     if len(doc.pages) != first_page + 1 or "ocr_short_for_ink" in doc.pages[-1].flags:
         return
     read = [(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row)), sure)
-            for block in doc.blocks[first_block:] if (sure := (block.ocr or {}).get("mean_confidence")) is not None]
+            for block in doc.blocks[first_block:] if (sure := _judged_by(block)) is not None]
     total = sum(count for count, _ in read)
     average = sum(count * sure for count, sure in read) / total if total else 100.0
     if average < PHOTO_UNSURE:
@@ -2816,7 +2824,7 @@ PIECES_PARAGRAPH = 0.8  # line heights of space between two lines start a new bl
 
 
 def _reads_photos(doc: Document) -> bool:
-    return bool((doc._ocr_settings or {}).get("photo_pieces")) and doc._rtl and not _line_model_reads(doc) and _ordinary_reading(doc)
+    return bool((doc._ocr_settings or {}).get("photo_pieces")) and doc._rtl and _ordinary_reading(doc)
 
 
 PAPERS = ((595.3, 841.9), (612.0, 792.0), (612.0, 1008.0), (841.9, 1190.6), (419.5, 595.3))  # points: A4, Letter, Legal, A3, A5
@@ -2877,10 +2885,16 @@ def _photo_in_pdf(page, signals) -> tuple | None:
     return image, scale
 
 
+def _judged_by(block) -> float | None:
+    """Tesseract's average confidence in a block's words, also where a line model wrote their text."""
+    found = block.ocr or {}
+    return found.get("mean_confidence", found.get("layout_confidence"))
+
+
 def _sure_letters(blocks) -> int:
     """The letters and digits of the blocks whose words average ``PLAIN_REREAD_SURE`` or more."""
     return sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
-               for block in blocks if ((block.ocr or {}).get("mean_confidence") or 0) >= PLAIN_REREAD_SURE)
+               for block in blocks if (_judged_by(block) or 0) >= PLAIN_REREAD_SURE)
 
 
 def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn,
@@ -2930,8 +2944,16 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         number_words = _reread_number_words(numbers, gray, result, dpi, batch=doc._deadline is None)
     if confirm:
         lone.confirm_lines(engine, gray, result.lines, lambda: number_model_for(doc))
+    sure = result.mean_confidence
+    if _line_model_reads(doc):
+        from heocr.ocr import crnn
+
+        read = crnn.read_pieces(doc, image, pieces, read, scale)
+        result = OcrResult([line for line, _ in read])
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale)
+    if _line_model_reads(doc):
+        crnn.mark_blocks(doc, doc.blocks[first_block:])
     if confirm:
         _table_arithmetic(doc.blocks[first_block:])
     # Ink says little about a photo: the desk, shadows and the paper's shading are dark too. What counts here is the text the
@@ -2948,6 +2970,9 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if turn is not None:
         signals["ocr_page_turn_degrees"] = turn[0]
         _unquarter_records(doc, first_block, first_unread, index, turn[0], size)
+        for entry in (entry for block in doc.blocks[first_block:] for entry in (block.checks or {}).get("number_readings") or ()):
+            if entry.get("second_model") == "crnn":
+                entry["bbox"] = [round(v, 2) for v in orientation.box_before_turn(entry["bbox"], turn[0], size)]
     flags = flags + ["ocr_photo_pieces"] + (["unruled_tables"] if has_tables else []) + (["ocr_short_for_ink"] if short else [])
     unconfirmed = sum(UNCONFIRMED in item.flags for block in doc.blocks[first_block:] if UNCONFIRMED in block.flags
                       for item in (block.lines or [cell for row in block.cells or () for cell in row]))
@@ -2962,7 +2987,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                            **({"number_words_reread": number_words[0], "number_words_replaced": number_words[1]} if number_words else {}),
                            "status": "partial" if short else "ocr"}, flags,
                           ink_unread=ink_short and round(outside, 2) >= PLAIN_REREAD_INK))
-    return result.mean_confidence, turn
+    return sure, turn
 
 
 ARITHMETIC_CLEARS = True  # a row of a price list that multiplies up loses the flag of its figures
@@ -3861,7 +3886,8 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                 flags=["unruled_table", "ocr_unverified"] + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
                 + (["numbers_from_second_reading"] if replaced else [])
                 + (["number_disagreement"] if any(r.get("lone") and r.get("used") is False for r in readings) else [])
-                + [UNCONFIRMED] * any(cell.flags for row in cells for cell in row) + _unsure_marks(table.lines),
+                + [UNCONFIRMED] * any(UNCONFIRMED in cell.flags for row in cells for cell in row) + _readers_differ(table.lines)
+                + _unsure_marks(table.lines),
                 repairs=_turned_marks(table.lines),
             )
         )

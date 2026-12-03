@@ -87,6 +87,7 @@ class LineReading(NamedTuple):
     text: str
     figures: tuple[tuple[str, float], ...] = ()
     left: str | None = None
+    confidence: float | None = None  # 0-1, the mean over the frames that hold a character
 
 
 def ordered_as(reading: LineReading, first: str) -> LineReading:
@@ -233,13 +234,14 @@ class CrnnReader:
         best = self._np.exp(frames - frames.max(axis=-1, keepdims=True))
         best = best.max(axis=-1) / best.sum(axis=-1)  # the best class's probability, frame by frame
         # The mean over the frames that emit a character; a line that emits none is empty.
-        if self.min_confidence is not None and (tokens != 0).any() and float(best[tokens != 0].mean()) < self.min_confidence:
+        confidence = float(best[tokens != 0].mean()) if (tokens != 0).any() else None
+        if self.min_confidence is not None and confidence is not None and confidence < self.min_confidence:
             return None
         characters, sure = ctc_characters(tokens, self.alphabet, best, WIDE_GAP * self.height / STRIDE)
         # The model writes the line as it looks, left to right, and a figure stands the same way there as in the text.
         found = tuple((m.group(), min(sure[m.start():m.end()])) for m in _FIGURE.finditer(characters))
         return LineReading(samekh_in_words(self._logical(characters)), found,
-                           samekh_in_words(self._get_display(characters, base_dir="L")))
+                           samekh_in_words(self._get_display(characters, base_dir="L")), confidence)
 
     def _logical(self, characters: str) -> str:
         """The text of a right-to-left line from its characters as they stand, left to right."""
@@ -341,6 +343,70 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         if differ:
             block.flags.append(NUMBER_FLAG)
     return difference
+
+
+def read_pieces(doc, image, pieces, read, scale: float) -> list:
+    """The lines of a photo read piece by piece (``heocr.ocr.pieces``), with the model's text where it has one. Returns the pairs
+    of line and piece as ``read`` has them; a piece Tesseract found no words in can come in. A line keeps Tesseract's text for
+    the same reasons as on a page read whole. Each cut is the piece as photographed: the model saw bad photos in training, and
+    reads those made ready for Tesseract worse.
+
+    The model gives no boxes. Its words share the piece's box by their length; in a line whose words are as many as before
+    each keeps its own. Words keep the confidence of Tesseract's line, by which a page read piece by piece is judged against
+    the same page read whole; only where Tesseract found nothing is it the model's."""
+    from statistics import median
+
+    from heocr.contract import time_up
+    from heocr.ocr import pieces as found
+    from heocr.ocr.tesseract import OcrLine, OcrWord
+
+    reader = doc._crnn
+    if not pieces or time_up(doc):
+        return read
+    gray = image.convert("L")
+    paper = int(median(gray.resize((32, 32)).tobytes()))
+    first = {i: line for line, i in read}
+    readings = reader.read_many([found.cut(gray, piece, found._near(pieces, i), paper)[0] for i, piece in enumerate(pieces)])
+    out = []
+    for i, (piece, reading) in enumerate(zip(pieces, readings)):
+        line = first.get(i)
+        before = line.text if line is not None else ""
+        if reading is not None:
+            reading = ordered_as(reading, before)
+        if (reading is None or not reading.text.strip() or line is not None and any(word.inserted for word in line.words)
+                or unwritable(before, reader.alphabet) or comparison_lost(before, reading.text)):
+            if line is not None:
+                out.append((line, i))
+            continue
+        texts = reading.text.split()
+        sure = (sum(line.confidences) / len(line.confidences) if line is not None and line.confidences
+                else 100 * (reading.confidence or 0.0))
+        if line is not None and len(line.words) == len(texts):
+            words = [OcrWord(text, list(word.bbox), sure, unconfirmed=word.unconfirmed and text == word.text) for text, word in zip(texts, line.words)]
+        else:
+            x0, y0, x1, y1 = piece.bbox()
+            unit, right, words = (x1 - x0) / sum(len(text) + 1 for text in texts), x1, []
+            for text in texts:  # the first word of a Hebrew line is the rightmost
+                words.append(OcrWord(text, [right - len(text) * unit, y0, right, y1], sure))
+                right -= (len(text) + 1) * unit
+        new = OcrLine(" ".join(texts), piece.bbox(), [sure] * len(words), (str(i), "0"), words,
+                      word_order_restored=line is not None and line.word_order_restored)
+        if figures_differ(before, new.text):
+            entry = number_reading([(word.text, word.confidence) for word in line.words] if line is not None else [],
+                                   before, reading, [v / scale for v in new.bbox])
+            new.number_readings = [entry]
+        out.append((new, i))
+    return out
+
+
+def mark_blocks(doc, blocks) -> None:
+    """Say in the blocks of a page read piece by piece whose reading their text is, as ``read_page_lines`` does."""
+    for block in blocks:
+        found = block.ocr or {}
+        kept = {key: value for key, value in found.items() if key in ("dpi", "status")}
+        block.ocr = {**kept, "engine": "crnn", "layout_engine": "tesseract", "model_sha256": doc._crnn.sha256,
+                     "layout_words": found.get("words", 0), "layout_confidence": found.get("mean_confidence")}
+        block.tool = doc._crnn.version
 
 
 def reread_lines(doc, image, lines) -> list[LineReading] | None:

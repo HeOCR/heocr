@@ -11,8 +11,10 @@ from PIL import Image
 import heocr
 from heocr.contract import Block, Line
 from heocr.ocr.orientation import page_stands
+from heocr.ocr.pieces import Piece
+from heocr.ocr.tesseract import OcrLine, OcrWord
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, ordered_as, read_page_lines, samekh_in_words, unwritable
+from heocr.ocr.crnn import CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, samekh_in_words, unwritable
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -109,6 +111,30 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(block.text, "טווח T<49.1\nשורת")
         self.assertIn("crnn_characters_missing", block.flags)
         self.assertIsNone(block.checks)
+
+    def test_a_photo_is_read_piece_by_piece(self):
+        def line(i, words, sure=80.0, **more):
+            made = [OcrWord(word, [10 * k, 40 * i, 10 * k + 8, 40 * i + 20], sure, **more) for k, word in enumerate(words)]
+            return OcrLine(" ".join(words), [0, 40 * i, 100, 40 * i + 20], [sure] * len(made), (str(i), "0"), made), i
+
+        pieces = [Piece((50.0, 40.0 * i + 10), 100.0, 20.0, 0.0) for i in range(6)]
+        read = [line(0, ["סעיף", "9197"]), line(1, ["שלום", "עולם"]), line(2, ["☐", "כן"], inserted=True), line(3, ["T<49.1"]), line(4, ["נשאר"])]
+        texts = ["סעיף 919", "שלום לך עולם", "כן", "T449.1", None, "חדש"]
+        reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789.,:/-%<T "))
+        reader.read_many.return_value = [text and LineReading(text, tuple((f, 0.97) for f in figures(text)), None, 0.9) for text in texts]
+        doc = SimpleNamespace(_crnn=reader, _deadline=None)
+        out = read_pieces(doc, Image.new("RGB", (120, 260), "white"), pieces, read, 2.0)
+        self.assertEqual([(line.text, i) for line, i in out],
+                         [("סעיף 919", 0), ("שלום לך עולם", 1), ("☐ כן", 2), ("T<49.1", 3), ("נשאר", 4), ("חדש", 5)])
+        self.assertEqual([word.bbox for word in out[0][0].words], [word.bbox for word in read[0][0].words])  # as many words as before
+        self.assertEqual([word.text for word in sorted(out[1][0].words, key=lambda word: -word.bbox[0])], ["שלום", "לך", "עולם"])
+        self.assertEqual([line.confidences[0] for line, _ in out], [80.0, 80.0, 80.0, 80.0, 80.0, 90.0])
+        entry, = out[0][0].number_readings
+        self.assertEqual((entry["first"], entry["second"], entry["second_model"], entry["bbox"]), ("9197", "919", "crnn", [0.0, 0.0, 50.0, 10.0]))
+        block = Block("text", "א", ocr={"engine": "tesseract", "words": 7, "mean_confidence": 91.0, "dpi": 300.0, "status": "unverified"})
+        mark_blocks(doc, [block])
+        self.assertEqual(block.ocr, {"engine": "crnn", "layout_engine": "tesseract", "model_sha256": "0" * 64, "layout_words": 7,
+                                     "layout_confidence": 91.0, "dpi": 300.0, "status": "unverified"})
 
     def test_a_line_with_a_word_another_step_put_in_keeps_its_text(self):
         block, doc = self.read_lines([("☐ כן ☑ לא", "כן לא"), ("שורה", "שורת")], inserted=(0,))
