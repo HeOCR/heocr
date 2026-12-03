@@ -13,6 +13,7 @@ import heocr
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord, Tesseract
 from tests.synth.pdf import PdfPage, make_pdf
 from tests.test_ocr import FAKE
+from tests.test_ocr_spots import without_spots
 
 
 def ocr_line(text, top, left=205, right=475):
@@ -21,6 +22,7 @@ def ocr_line(text, top, left=205, right=475):
     return OcrLine(text, [left, top, right, top + 16], [84] * len(words), ("1", "1"), words)
 
 
+@without_spots
 class SparseScanTest(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()

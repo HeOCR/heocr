@@ -6,10 +6,10 @@ import ctypes
 from math import ceil, floor
 from statistics import mean
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageOps, ImageStat
 
 from heocr.pdf.frame import frame_of
-from heocr.repairs import PDF_PUNCTUATION_PAIRS
+from heocr.repairs import PDF_PUNCTUATION_PAIRS, PDF_SIGN_PAIRS
 
 SCAN_SCALE = 3
 MAX_SCAN_PIXELS = 12_000_000
@@ -22,6 +22,11 @@ def _signature(ink):
     if bounds is None:
         return None
     return ink.crop(bounds).resize((24, 36), Image.Resampling.LANCZOS)
+
+
+def _stood_up(ink, lean):
+    """Slanted letters (``frame.Slant``) stood up again, to compare them with the font's upright glyph."""
+    return ink.transform(ink.size, Image.Transform.AFFINE, (1, -lean, lean * ink.height / 2, 0, 1, 0), Image.Resampling.BILINEAR)
 
 
 def _opening_side(image):
@@ -71,8 +76,45 @@ def _template(raw, document, font, char):
         raw.FPDFPageObj_Destroy(obj)
 
 
+def _difference(ink, sample):
+    return ImageStat.Stat(ImageChops.difference(ink, sample)).mean[0] / 255
+
+
+def _sign(ink, pair, templates):
+    """The sign a right-to-left run means by this ink, from the side the matching glyph points to. The font may hold
+    only one sign of the pair, and may call it by either name: its shape alone decides."""
+    shapes = [(sample, side) for sample in templates if sample is not None and (side := _points_left(sample, pair)) is not None]
+    if not shapes:
+        return None
+    sample, side = min(shapes, key=lambda shape: _difference(ink, shape[0]))
+    if _difference(ink, sample) > 0.20 or _difference(ink, ImageOps.mirror(sample)) - _difference(ink, sample) < 0.08:
+        return None
+    return pair[int(side)]
+
+
+def _points_left(image, pair):
+    """Whether a sign's point, or its closed side, is on the left ("<", "«", "∈", "⊂"); None when its shape doesn't tell."""
+    if pair in ("≤≥", "⩽⩾", "⊆⊇"):
+        # The line under the sign is no part of its shape: what is above the white between them is.
+        white = [y for y in range(16, 34) if image.crop((0, y, image.width, y + 1)).getextrema()[1] < INK_THRESHOLD]
+        image = image.crop((0, 0, image.width, white[0] if white else 24)).resize(image.size, Image.Resampling.LANCZOS)
+    if pair in ("∈∋",):
+        # The middle stroke is as long as the outer ones: the back is seen between them.
+        image = _without_middle(image)
+    if pair not in ("«»", "‹›") and _difference(image, ImageOps.flip(image)) > 0.16:
+        return None  # the same upside down, all but some fonts' quotes: this is another glyph, under a sign's code
+    return _opening_side(image)
+
+
+def _without_middle(image):
+    out = image.copy()
+    for y in range(14, 22):
+        out.paste(image.crop((0, 9, image.width, 10)), (0, y))
+    return out
+
+
 def _match(ink, pair, templates):
-    distances = [ImageStat.Stat(ImageChops.difference(ink, sample)).mean[0] / 255 for sample in templates]
+    distances = [_difference(ink, sample) for sample in templates]
     first, second = sorted(range(2), key=distances.__getitem__)
     if distances[first] > 0.20 or distances[second] - distances[first] < 0.12:
         return None
@@ -107,7 +149,7 @@ def _inline_actual_text(raw, obj):
     return declared
 
 
-def _visible_glyph(raw, textpage, index):
+def _visible_glyph(raw, textpage, index, *, sign=False):
     obj = raw.FPDFText_GetTextObject(textpage, index)
     if not obj or raw.FPDFTextObj_GetTextRenderMode(obj) != raw.FPDF_TEXTRENDERMODE_FILL:
         return None
@@ -116,11 +158,12 @@ def _visible_glyph(raw, textpage, index):
     matrix = raw.FS_MATRIX()
     if not raw.FPDFText_GetMatrix(textpage, index, ctypes.byref(matrix)):
         return None
-    if not (matrix.a > 0 and matrix.d > 0 and matrix.b == matrix.c == 0):
+    if not (matrix.a > 0 and matrix.d > 0 and matrix.b == 0):
         return None
-    declared = _inline_actual_text(raw, obj)
+    # A sign's shape is read whatever the page declares: Chrome declares the turned ones in a form PDFium garbles.
+    declared = [] if sign else _inline_actual_text(raw, obj)
     font = raw.FPDFTextObj_GetFont(obj)
-    return (font, declared) if declared is not None and font and raw.FPDFFont_GetIsEmbedded(font) == 1 else None
+    return (font, declared, matrix.c / matrix.d) if declared is not None and font and raw.FPDFFont_GetIsEmbedded(font) == 1 else None
 
 
 def observe(page, candidates):
@@ -138,10 +181,11 @@ def observe(page, candidates):
     textpage = page.get_textpage()
     try:
         for atom in candidates:
-            glyph = _visible_glyph(raw, textpage, atom.index)
+            signs = atom.text in PDF_SIGN_PAIRS
+            glyph = _visible_glyph(raw, textpage, atom.index, sign=signs)
             if glyph is None:
                 continue
-            font, declared = glyph
+            font, declared, lean = glyph
             pair = PDF_PUNCTUATION_PAIRS[atom.text]
             if any(char not in pair for char in declared):
                 continue
@@ -149,7 +193,7 @@ def observe(page, candidates):
             if key not in templates_by_pair:
                 templates_by_pair[key] = tuple(_template(raw, page.parent, font, ch) for ch in pair)
             templates = templates_by_pair[key]
-            if any(template is None for template in templates):
+            if all(t is None for t in templates) if signs else any(t is None for t in templates):
                 continue
             x0, y0, x1, y1 = frame.box(*textpage.get_charbox(atom.index))
             if not (0 <= x0 < x1 <= frame.width and 0 <= y0 < y1 <= frame.height):
@@ -165,9 +209,12 @@ def observe(page, candidates):
                     rendered.close()
             bounds = (max(0, floor(x0 * SCAN_SCALE) - 1), max(0, floor(y0 * SCAN_SCALE) - 1),
                       min(ink.width, ceil(x1 * SCAN_SCALE) + 1), min(ink.height, ceil(y1 * SCAN_SCALE) + 1))
-            sample = _signature(ink.crop(bounds))
+            crop = ink.crop(bounds)
+            if lean:
+                crop = _stood_up(crop, lean)
+            sample = _signature(crop)
             if sample is not None:
-                expected = _match(sample, pair, templates)
+                expected = (_sign if signs else _match)(sample, pair, templates)
                 if all(char == expected for char in declared):
                     atom.pdf_punctuation = expected
     finally:

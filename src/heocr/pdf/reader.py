@@ -20,11 +20,14 @@ from dataclasses import dataclass, field
 
 from heocr import repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_up
-from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, routes, unavailable_reason
+from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
-from heocr.ocr import orientation
+from heocr.ocr import lone, orientation, rowsums
+from heocr.ocr import signs as mark_shapes
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
+from heocr.ocr.apart import columns_apart, rows_apart
+from heocr.ocr import digitboxes, overprint, tickboxes
 from heocr.ocr.leaders import drop_leaders
 from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the PDF route)
     INK_LEVEL,
@@ -47,14 +50,15 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     photo_skew_angle,
     short_for_ink,
     skew_angle,
+    text_marks,
     text_rows,
     unrotate_box,
 )
-from heocr.pdf import numberflags
+from heocr.pdf import numberflags, ocrspots
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
-from heocr.pdf.frame import frame_of
+from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
-from heocr.pdf.lines import Atom, PageLines, build_lines, line_is_rtl, logical_text, paragraphs
+from heocr.pdf.lines import TALL_BOX_EM, WRONG_SIZE_EM, Atom, PageLines, build_lines, has_hebrew, line_is_rtl, logical_text, paragraphs
 from heocr.pdf.columns import UNRESOLVED, Segment, arrange, compact_table_hint
 from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
@@ -87,7 +91,39 @@ SYMBOL_FONT = re.compile(r"wingdings|webdings|symbol|dingbats", re.I)
 ROTATED_SIN = 0.1
 # PDFium generally expands these into separate characters before handing them to us.
 LATIN_LIGATURES = {chr(code): unicodedata.normalize("NFKD", chr(code)) for code in range(0xFB00, 0xFB07)}
+# In a line it reads right to left, PDFium also spells out signs such as ½, № and ™. Each piece has the sign's own place, and
+# in inverse bidi the figures of "1/2" would join the number beside them. The sign is put back. Not "...", nor a circled number.
+SPELLED_OUT = {unicodedata.normalize("NFKD", ch).replace("\u2044", "/"): ch for ch in "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞↉№™℠℡℃℉"}
+_SPELLED_STARTS = {text[0] for text in SPELLED_OUT}
+_SPELLED_SIZES = sorted({len(text) for text in SPELLED_OUT}, reverse=True)
 OCR_LAYER_NUMBER = re.compile(r"\d+(?:[.,:/]\d+)*%?")
+
+
+def _spelled_out(raw, textpage, index: int, count: int, obj) -> tuple[str, int]:
+    """The sign PDFium spelled out from this character on, and how many characters it made of it ("", 1 for none)."""
+    codes = [raw.FPDFText_GetUnicode(textpage, i) for i in range(index, min(index + _SPELLED_SIZES[0], count))]
+    text = "".join(chr(c) if 0 < c < 0xD800 else "\0" for c in codes).replace("\u2044", "/")
+    place = None
+    for size in _SPELLED_SIZES:
+        sign = SPELLED_OUT.get(text[:size]) if len(text) >= size else None
+        if sign is None:
+            continue
+        place = place or textpage.get_charbox(index, loose=True)
+        if all(_same_object(raw.FPDFText_GetTextObject(textpage, i), obj) and textpage.get_charbox(i, loose=True) == place
+               for i in range(index + 1, index + size)):
+            return sign, size
+    return "", 1
+
+
+def _upright_scale(raw, textpage, index: int) -> float:
+    """How much the text matrix enlarges a character's font size, measured across its line; 0 when it isn't known."""
+    m = raw.FS_MATRIX()
+    along = math.hypot(m.a, m.b) if raw.FPDFText_GetMatrix(textpage, index, ctypes.byref(m)) else 0.0
+    return abs(m.a * m.d - m.b * m.c) / along if along else 0.0
+
+
+def _same_object(a, b) -> bool:
+    return bool(a) and ctypes.cast(a, ctypes.c_void_p).value == ctypes.cast(b, ctypes.c_void_p).value
 
 
 @dataclass
@@ -157,13 +193,24 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
     try:
         count = raw.FPDFText_CountChars(textpage)
         skip_next = False
+        skip = 0
+        after_space = False
+        scaled, scale = None, 1.0
         for index in range(count):
             if skip_next:
                 skip_next = False
                 continue
+            if skip:
+                skip -= 1
+                continue
             obj = raw.FPDFText_GetTextObject(textpage, index)
             if not obj:
-                continue  # inserted by pdfium (spaces, line ends), not drawn by the page
+                # Inserted by pdfium (spaces, line ends), not drawn by the page.
+                after_space = raw.FPDFText_GetUnicode(textpage, index) == 0x20
+                if after_space and out.atoms and out.atoms[-1].index == index - 1:
+                    out.atoms[-1].before_space = True
+                continue
+            follows_space, after_space = after_space, False
             code = raw.FPDFText_GetUnicode(textpage, index)
             unmapped = code in (0, 0xFFFE) or raw.FPDFText_HasUnicodeMapError(textpage, index) == 1
             if not unmapped and 0xD800 <= code <= 0xDFFF and index + 1 < count:
@@ -179,6 +226,10 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 out.lone_surrogates += 1
                 code = 0xFFFD
             ch = chr(code) if 0 <= code <= 0x10FFFF else "\ufffd"
+            if ch in _SPELLED_STARTS and not unmapped:
+                sign, size = _spelled_out(raw, textpage, index, count, obj)
+                if sign:
+                    ch, skip = sign, size - 1
             if not unmapped and unicodedata.category(ch) == "Cc" and ch != "\t":
                 out.controls += 1
                 continue
@@ -232,11 +283,19 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             if not ch.isspace():
                 # Invisible text is masked too: it sits over the image that holds the same words.
                 out.drawn_boxes.append(box)
-            angle = raw.FPDFText_GetCharAngle(textpage, index)
+            angle, slant = char_angle(raw, textpage, index)
+            if slant is not None:
+                # The lean would close the gaps between words.
+                box = frame.box(*slant.upright_box(left, bottom, right, top))
             rotated = angle >= 0 and abs(math.sin(frame.angle(angle))) > ROTATED_SIN and not ch.isspace()
+            place = ctypes.cast(obj, ctypes.c_void_p).value
+            if place != scaled:
+                scaled, scale = place, _upright_scale(raw, textpage, index)
+            em = size * scale
+            tall = not rotated and TALL_BOX_EM * em < box[3] - box[1] <= WRONG_SIZE_EM * em
             # Keep the ligature letters at the same position, as PDFium does for mapped ligatures.
             for char in characters:
-                atom = Atom(char, *box, size or 1.0, index, repaired, font)
+                atom = Atom(char, *box, size or 1.0, index, repaired, font, after_space=follows_space, type_size=em if tall else 0.0)
                 if rotated:
                     out.rotated += 1
                     out.rotated_atoms.append((atom, round(math.degrees(frame.angle(angle))) % 360))
@@ -714,12 +773,15 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
                     bullets.update(changes)
                     line.flags.append("bullet_symbol_mapped")
             punctuation: dict[int, str] = {}
-            if text == line.text and line.direction == "rtl" and any(a.pdf_punctuation for a in line.atoms):
-                lead = bool(lines) and repairs.continues_latin(lines[-1].text)
-                rebuilt, _, _ = logical_text(line.atoms, True, lead, punctuation=punctuation)
+            brackets: dict[int, str] = {}
+            if text == line.text and any(a.pdf_punctuation for a in line.atoms):
+                rtl = line.direction == "rtl"
+                lead = rtl and bool(lines) and repairs.continues_latin(lines[-1].text)
+                rebuilt, _, _ = logical_text(line.atoms, rtl, lead, punctuation=punctuation, brackets=brackets, ltr=not rtl)
                 if rebuilt != text:
                     punctuation.clear()
-            lines.append(Line(text, line.bbox, line.direction, punctuation))
+                    brackets.clear()
+            lines.append(Line(text, line.bbox, line.direction, punctuation, brackets))
         flags = sorted({flag for line in group for flag in line.flags})
         block_repairs = _logged(bullets, eths, by_ocr, shifted)
         bbox = [
@@ -777,7 +839,7 @@ def _log_cell_repairs(doc: Document, table: Block) -> None:
         return
     by_ocr = Counter({(f"U+{ord(doc._font_codes[(font, letter)]):04X}", letter): n for (font, letter), n in ledger.pua.items()})
     shifted = Counter({(_shifted_code_of(doc, font, letter), letter): n for (font, letter), n in ledger.shifted.items()})
-    table.repairs += _logged(ledger.bullets, ledger.eth, by_ocr, shifted)
+    table.repairs += _logged(ledger.bullets, ledger.eth, by_ocr, shifted) + repairs.record(repairs.PDF_BIDI_PUNCTUATION, ledger.signs)
     table._cell_repairs = None
 
 
@@ -1084,10 +1146,15 @@ def _repair_witnessed_punctuation(doc: Document) -> None:
     for block in doc.blocks:
         changes: Counter = Counter()
         for line in block.lines or ():
-            if not line._pdf_punctuation:
-                continue
-            line.text, changed = repairs.pdf_bidi_punctuation(line.text, line._pdf_punctuation)
-            changes.update(changed)
+            if line._pdf_punctuation:
+                line.text, changed = repairs.pdf_bidi_punctuation(line.text, line._pdf_punctuation)
+                changes.update(changed)
+            if line._pdf_brackets:
+                # Beside numbers and Latin letters the witnesses are taken when they leave fewer brackets without a partner.
+                text, changed = repairs.pdf_bidi_punctuation(line.text, line._pdf_brackets)
+                if changed and repairs.unpaired_brackets(text) < repairs.unpaired_brackets(line.text):
+                    line.text = text
+                    changes.update(changed)
         if changes:
             block.text = "\n".join(line.text for line in block.lines)
             block.repairs += repairs.record(repairs.PDF_BIDI_PUNCTUATION, changes)
@@ -1182,7 +1249,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     text = page_text(page, eth_fonts, font_maps, shifted=shifted)
     width, height = page.get_size()  # after the frame: a page whose CropBox shows nothing has its MediaBox by now
     stats = object_stats(page)
-    built = build_lines(text.atoms)
+    built = build_lines(text.atoms, ltr_document=not doc._rtl)
     chars = "".join(a.text for a in text.atoms)
     signals = text_signals(chars, built.lines, text.invisible, text.chars_total, text.symbol_pua - text.other_pua)
     signals.update(stream_signals(stats.stream_text))
@@ -1303,8 +1370,10 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         table_flags = table_flags + proposal_flags
     repairs_on = doc.options.get("repairs", True)
     if repairs_on and text.invisible == 0:
-        candidates = [atom for line in built.lines if line.direction == "rtl"
-                      for atom in line.atoms if atom.text in repairs.PDF_PUNCTUATION_PAIRS]
+        # A comparison sign may stand in a right-to-left cell of a row that reads left to right as a whole.
+        candidates = [atom for line in built.lines for atom in line.atoms if atom.text in repairs.PDF_PUNCTUATION_PAIRS
+                      and (line.direction == "rtl" or (doc._rtl and atom.text not in "“”")
+                           or (atom.text in repairs.PDF_SIGN_PAIRS and has_hebrew(line.atoms)))]
         if candidates and not time_up(doc):
             from heocr.pdf.punctuation import observe
 
@@ -1654,7 +1723,7 @@ def _reread_number_segments(numbers, image, line, dpi: int) -> tuple[int, int, s
     Returns (segments read, segments replaced, ids of the words replaced)."""
     segments, current = [], []
     for word in line.words:
-        if _segment_piece(word.text):
+        if _segment_piece(word.text) and not mark_shapes.is_sign(word):
             current.append(word)
         else:
             if current:
@@ -1698,7 +1767,9 @@ def _reread_number_segments(numbers, image, line, dpi: int) -> tuple[int, int, s
             if [w.text for w in covered] == [t.text]:
                 done.update(id(w) for w in covered)
                 continue
-            changes.append((t, covered))
+            t.text = mark_shapes.keep(covered, t.text)
+            if [w.text for w in covered] != [t.text]:
+                changes.append((t, covered))
         if not changes:
             continue
         first = " ".join(w.text for w in segment)
@@ -1706,7 +1777,7 @@ def _reread_number_segments(numbers, image, line, dpi: int) -> tuple[int, int, s
             at = next((i for i, w in enumerate(line.words) if w is covered[0]), None)
             if at is None:
                 continue
-            new_word = type(covered[0])(t.text, t.bbox, t.confidence)
+            new_word = type(covered[0])(t.text, t.bbox, t.confidence, marks_shown=any(w.marks_shown for w in covered))
             line.words[:] = [w for w in line.words if not any(w is c for c in covered)]
             line.words.insert(at, new_word)
             done.add(id(new_word))
@@ -1752,7 +1823,7 @@ def _reread_number_runs(numbers, image, line, dpi: int, skip: set = frozenset())
     median_gap = gaps[len(gaps) // 2] if gaps else 0.0
     runs, current = [], []
     for word in words:
-        fits = bool(_RUN_PIECE.match(word.text)) and id(word) not in skip
+        fits = bool(_RUN_PIECE.match(word.text)) and id(word) not in skip and not mark_shapes.is_sign(word)
         if fits and current:
             prev = current[-1]
             height = max(word.bbox[3] - word.bbox[1], prev.bbox[3] - prev.bbox[1], 1.0)
@@ -1906,6 +1977,7 @@ def _reread_number_words(numbers, image, result, dpi: int, *, batch: bool = Fals
                 continue
             if word.text[-1] in ".:" and reading[-1].isdigit():
                 reading += word.text[-1]  # eng drops a label's closing stop more often than heb invents one
+            reading = mark_shapes.keep([word], reading)
             if reading != word.text:
                 # Every replacement is logged with both readings (decision 0002), as a cell's are: a
                 # reviewer can audit it, a consumer can revert it.
@@ -2206,7 +2278,9 @@ def _page_number_pass(numbers, image, result, dpi: int) -> tuple[tuple[int, int]
                 continue  # at 150 dpi eng confuses 3 and 5: a digit heb read surer than eng stays
             if any("₪" in w.text for w in covered) and not _SEGMENT_DATE.match(text):
                 continue  # only a date may take a ₪'s place: an amount keeps its currency
-            changes.append((t, text, covered))
+            text = mark_shapes.keep(covered, text)
+            if [w.text for w in covered] != [text]:
+                changes.append((t, text, covered))
         for t, text, covered in changes:
             at = next((i for i, w in enumerate(line.words) if w is covered[0]), None)
             if at is None:
@@ -2215,7 +2289,7 @@ def _page_number_pass(numbers, image, result, dpi: int) -> tuple[tuple[int, int]
                                          "first_confidence": min(w.confidence for w in covered), "second_confidence": t.confidence,
                                          "model": numbers.lang, "wider": False, "page_pass": True})
             line.words[:] = [w for w in line.words if not any(w is c for c in covered)]
-            line.words.insert(at, type(covered[0])(text, list(t.bbox), t.confidence))
+            line.words.insert(at, type(covered[0])(text, list(t.bbox), t.confidence, marks_shown=any(w.marks_shown for w in covered)))
             line.numbers_replaced += 1
             replaced += 1
         if changes:
@@ -2262,10 +2336,20 @@ def _ocr_block(index, engine, lines, group, dpi, flags, attached) -> Block:
         checks={"number_readings": [r for line in group for r in line.number_readings]} if replaced or any(line.number_readings for line in group) else None,
         flags=["ocr_unverified", *flags] + (["render_dpi_reduced"] if dpi < RENDER_DPI else [])
         + (["numbers_from_second_reading"] if replaced else [])
+        + (["number_disagreement"] if any(r.get("lone") and r.get("used") is False for line in group for r in line.number_readings) else [])
         + (["latin_from_second_reading"] if latin else [])
         + (["reading_order_ocr_margin_numbers_unverified"] if any(id(line) in attached for line in group) else [])
-        + text_flags(text),
+        + _unsure_marks(group) + text_flags(text),
+        repairs=_turned_marks(group),
     )
+
+
+def _turned_marks(lines) -> list[dict]:
+    return repairs.record(repairs.OCR_MARK_SHAPE, sum((line.marks_turned for line in lines), Counter()))
+
+
+def _unsure_marks(lines) -> list[str]:
+    return ["ocr_sign_unsure"] if any(line.marks_unsure for line in lines) else []
 
 
 def _ocr_blocks(
@@ -2562,7 +2646,9 @@ PLAIN_REREAD_MIN = 40  # ... and to at least this many
 PLAIN_REREAD_PIECE = 4  # words: a line this short may be a table cell
 PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by side, and the reading is a scrambled table
 PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
-                         "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces"}
+                         "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
+                         "tick_boxes", "digit_boxes", "under_stamps"}
+BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
 
@@ -2570,10 +2656,10 @@ def _letters_digits(text: str) -> int:
     return sum(ch.isalnum() for ch in text)
 
 
-def _ordinary_reading(doc: Document) -> bool:
+def _ordinary_reading(doc: Document, besides=frozenset()) -> bool:
     """Whether the page was laid out in the ordinary way. A reader or a layout the caller chose is not replaced; a line
     model (``crnn_model``) reads the lines of whichever layout is kept."""
-    return (set(doc._ocr_settings or ()) <= PLAIN_REREAD_SETTINGS
+    return (set(doc._ocr_settings or ()) - besides <= PLAIN_REREAD_SETTINGS
             and not any((doc._hybrid, doc._handwriting, doc._table_proposer)))
 
 
@@ -2600,6 +2686,7 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     if (not asked or len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr"
             or asked == "default" and not _ordinary_reading(doc)
             or {"ocr_photo_straightened", "ocr_page_turned"} & set(doc.pages[-1].flags)  # settled already
+            or "few_text_marks" in signals  # a page number and nothing more: there is too little to tell its other turns by
             or orientation.page_stands(doc.blocks[first_block:], _mostly_unread(doc.pages[-1], doc.unread[first_unread:]))
             or time_up(doc)):
         return
@@ -2624,11 +2711,17 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
                    rendered=None, *, turn=None, **options) -> None:
     """Read a page by OCR: a photo piece by piece, when that reads well (``heocr.ocr.pieces``); else the ordinary way."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
-    pieces = None
-    doc._photo = page is None and _taken_by_camera(rendered[0], signals, flags, width, height)
-    if doc._photo and _reads_photos(doc):
+    pieces, sure = None, False
+    photo_in_pdf = False
+    if page is not None and rendered is None and page_class in OCR_CLASSES and _reads_photos(doc):
+        rendered = _photo_in_pdf(page, signals)  # a phone scanning app's page: one photo and no text layer
+        photo_in_pdf = rendered is not None
+    doc._photo = (page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height)
+    by_camera = doc._photo and _reads_photos(doc)
+    if by_camera:
         sure, turn = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn)
         if sure is not None and (sure >= PIECES_SURE or time_up(doc)):
+            _photo_unsure(doc, index, first_block, first_page)
             return
         if sure is not None:  # doubtful: the page is read the ordinary way too, and the fuller reading stays
             pieces = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
@@ -2636,6 +2729,64 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
     _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
     if pieces is not None and _sure_letters(pieces[0]) * PIECES_AGAINST >= _sure_letters(doc.blocks[first_block:]):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
+    if sure is not False:  # it was read as a photo first
+        _photo_unsure(doc, index, first_block, first_page)
+    elif not by_camera and page_class in OCR_CLASSES:
+        _read_misread_tables_by_pieces(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn,
+                                       (first_block, first_unread, first_page))
+
+
+def _photo_unsure(doc: Document, index: int, first_block: int, first_page: int) -> None:
+    """Warn about a photo that stays hard to read, whichever way it was read in the end: the words that were read average too low a
+    confidence, so text, and figures above all, may be wrong though they look right. A page already warned about is left."""
+    if len(doc.pages) != first_page + 1 or "ocr_short_for_ink" in doc.pages[-1].flags:
+        return
+    read = [(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row)), sure)
+            for block in doc.blocks[first_block:] if (sure := (block.ocr or {}).get("mean_confidence")) is not None]
+    total = sum(count for count, _ in read)
+    average = sum(count * sure for count, sure in read) / total if total else 100.0
+    if average < PHOTO_UNSURE:
+        doc.pages[-1].flags.append("ocr_short_for_ink")
+        doc.pages[-1].coverage["status"] = "partial"
+        doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index,
+                                 detail=f"a photo that is hard to read: its words average a confidence of {average:.0f}"))
+
+
+def _misread_tables(blocks, unread) -> bool:
+    """Whether the ordinary reading of a page reports enough table cells it knows it misread. One or two in a good table are
+    no reason to read it another way: short cells get lost there."""
+    misread = sum(entry.reason in MISREAD_CELLS for entry in unread)
+    filled = sum(bool(cell.text.strip()) for block in blocks if block.kind == "table" for row in block.cells or () for cell in row)
+    return misread >= MISREAD_CELLS_MIN or 0 < misread >= MISREAD_CELLS_SHARE * filled
+
+
+def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
+                                   rendered, turn, first: tuple[int, int, int]) -> None:
+    """A page whose table cells the ordinary reading flags as misread, or whose unruled table it read column by column, is read
+    piece by piece too, and that reading replaces it unless the ordinary one has clearly more sure letters. A page that reads
+    well is never touched. Figures in its tables that no second reading bears out are flagged: they look as sure as the rest."""
+    first_block, first_unread, first_page = first
+    if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc)
+            or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)  # the other reading would lose them
+            or not (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:]))
+            or time_up(doc)):
+        return
+    ordinary = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+    del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+    if rendered is None:
+        rendered = _render(page) if page is not None else None
+        if rendered is None:
+            doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = ordinary
+            return
+        if rendered[1] * 72 < RENDER_DPI:
+            flags = flags + ["render_dpi_reduced"]
+    sure, _ = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn, confirm=True)
+    if (sure is not None and _sure_letters(doc.blocks[first_block:]) * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0])
+            and rows_apart(doc.blocks[first_block:]) <= rows_apart(ordinary[0])):
+        doc.pages[-1].flags.append("ocr_pieces_for_misread_tables")
+        return
+    del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+    doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = ordinary
 
 
 def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
@@ -2644,7 +2795,7 @@ def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_clas
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     _ocr_page_once(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _ordinary_reading(doc)
-            or not _mostly_unread(doc.pages[-1], doc.unread[first_unread:]) or time_up(doc)):
+            or not _mostly_unread(doc.pages[-1], doc.unread[first_unread:]) or "few_text_marks" in signals or time_up(doc)):
         return
     image, scale = rendered if rendered is not None else _render(page)
     size = image.size
@@ -2657,6 +2808,10 @@ def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_clas
 PIECES_MIN_CONFIDENCE = 60.0  # a photo read piece by piece is kept when its words average this much; else it is read as any page
 PIECES_SURE = 85.0  # words averaging less: the page is read the ordinary way too ...
 PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters
+PIECES_ON_SCANS_AGAINST = 1.25  # a page the ordinary reading misread tables of, read piece by piece: that reading stays unless the ordinary has this many times its sure letters
+MISREAD_CELLS = ("table_cell_garbled", "table_cell_not_a_number")  # the ordinary reading's own entries for table cells it knows it misread
+MISREAD_CELLS_MIN, MISREAD_CELLS_SHARE = 4, 0.08  # a page with this many of them, or this share of its filled cells, is read piece by piece
+PHOTO_UNSURE = 70.0  # a photo whose words average less carries a warning
 PIECES_PARAGRAPH = 0.8  # line heights of space between two lines start a new block
 
 
@@ -2688,16 +2843,52 @@ def _taken_by_camera(image, signals, flags, width, height) -> bool:
     return is_photo(image) and not (_scanned(signals, flags, width, height) and in_flat_tones(image))
 
 
+PHOTO_PDF_PROBE_DPI = 40  # a page is looked at this small to tell whether its one image is a photo
+
+
+def _photo_in_pdf(page, signals) -> tuple | None:
+    """A page that is one photo, and nothing else, as ``(image, pixels per point)`` at the photo's own resolution, the way the
+    photo reader gets it from an image file; None for any other page (several images, paper-white scans, no image).
+    The page is rendered as displayed, so ``/Rotate`` and the crop box are applied."""
+    import pypdfium2.raw as raw
+
+    if signals.get("images") != 1 or signals.get("image_coverage", 0.0) < PAGE_IMAGE:
+        return None
+    size = None
+    for obj in page.get_objects(max_depth=8):
+        if obj.type == raw.FPDF_PAGEOBJ_IMAGE:
+            try:
+                (pixels, (x0, y0, x1, y1)) = obj.get_px_size(), obj.get_bounds()
+            except Exception:  # an image pdfium cannot describe
+                return None
+            if (x1 - x0) * (y1 - y0) > 0:
+                size = pixels[0] * pixels[1] / ((x1 - x0) * (y1 - y0))  # pixels per square point
+    if not size:
+        return None
+    width, height = page.get_size()
+    probe = page.render(scale=PHOTO_PDF_PROBE_DPI / 72).to_pil()
+    if not is_photo(probe):
+        return None
+    scale = min(size ** 0.5, (MAX_RENDER_PIXELS / (width * height)) ** 0.5)
+    image = page.render(scale=scale).to_pil().convert("L")  # an image file is read in grey levels
+    if not is_photo(image):
+        return None
+    signals["photo_in_pdf_dpi"] = round(scale * 72, 1)
+    return image, scale
+
+
 def _sure_letters(blocks) -> int:
     """The letters and digits of the blocks whose words average ``PLAIN_REREAD_SURE`` or more."""
     return sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
                for block in blocks if ((block.ocr or {}).get("mean_confidence") or 0) >= PLAIN_REREAD_SURE)
 
 
-def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn) -> tuple:
+def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn,
+                      *, confirm: bool = False) -> tuple:
     """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so, and the turn the
-    page is to be read in from here on (``turn``, or the one found here)."""
-    from heocr.ocr import pieces as found, wayup
+    page is to be read in from here on (``turn``, or the one found here). ``confirm``: look at every figure in its short lines
+    again, and flag those in tables that are not borne out."""
+    from heocr.ocr import hardphoto, pieces as found, wayup
 
     engine = engine_for(doc)
     if engine is None or engine.psm != 3 or not hasattr(engine, "recognize_batch"):
@@ -2722,25 +2913,35 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 flags = flags + ["ocr_page_turned"]
         if not pieces or not found.upright(pieces):
             return None, turn
-        read = found.read(engine, image, pieces, RENDER_DPI)
+        read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc))
     except OcrUnavailable:
         return None, turn
     result = OcrResult([line for line, _ in read])
     if not result.words or (result.mean_confidence or 0) < PIECES_MIN_CONFIDENCE:
         return None, turn
     gray = image.convert("L")
+    boxes = _bracket_boxes(gray, read, pieces)
+    if _lone_figures(doc):
+        with mark_shapes.kept(result.lines):
+            lone.reread_lines(engine, gray, result.lines, lambda: number_model_for(doc))
     numbers = _ocr_number_engine(doc)
     number_words = None
     if numbers is not None and numbers is not engine:
         number_words = _reread_number_words(numbers, gray, result, dpi, batch=doc._deadline is None)
+    if confirm:
+        lone.confirm_lines(engine, gray, result.lines, lambda: number_model_for(doc))
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale)
+    if confirm:
+        _table_arithmetic(doc.blocks[first_block:])
     # Ink says little about a photo: the desk, shadows and the paper's shading are dark too. What counts here is the text the
     # detector found and the reader could not read. The ink still decides, as before, whether other turns are looked at.
     unread = found.unread_share(pieces, read)
     short = unread >= found.UNREAD_SHARE
     ink_short, outside = short_for_ink(gray, result)
     signals = {**signals, "render_dpi": round(scale * 72, 1), "ocr_pieces": len(pieces)}
+    if boxes:
+        signals["ocr_bracket_boxes"] = boxes
     restored = sum(line.word_order_restored for line in result.lines)
     if restored:
         signals["ocr_word_order_lines"] = restored
@@ -2748,6 +2949,11 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         signals["ocr_page_turn_degrees"] = turn[0]
         _unquarter_records(doc, first_block, first_unread, index, turn[0], size)
     flags = flags + ["ocr_photo_pieces"] + (["unruled_tables"] if has_tables else []) + (["ocr_short_for_ink"] if short else [])
+    unconfirmed = sum(UNCONFIRMED in item.flags for block in doc.blocks[first_block:] if UNCONFIRMED in block.flags
+                      for item in (block.lines or [cell for row in block.cells or () for cell in row]))
+    if unconfirmed:
+        signals["ocr_table_figures_unconfirmed"] = unconfirmed
+        flags.append(UNCONFIRMED)
     if short:
         doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index,
                                  detail=f"{unread:.0%} of the text found on the photo, by length, gave no words or only doubtful ones"))
@@ -2759,20 +2965,73 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     return result.mean_confidence, turn
 
 
+ARITHMETIC_CLEARS = True  # a row of a price list that multiplies up loses the flag of its figures
+
+
+def _table_arithmetic(blocks) -> None:
+    """Flag the figures of a price list's row that does not multiply up, though its other rows do (``heocr.ocr.rowsums``), and
+    clear those of a row that does."""
+    for block in blocks:
+        if block.kind != "table" and "ocr_rows" not in block.flags:
+            continue
+        rows = block.cells if block.kind == "table" else [[line] for line in block.lines]
+        verdict = rowsums.judge([" ".join(item.text for item in row) for row in rows])
+        if not verdict:
+            continue
+        doubtful = [entry for entry in (block.checks or {}).get("figures_unconfirmed", ()) if verdict.get(entry["line"]) is None]
+        for n, right in sorted(verdict.items()):
+            for item in rows[n]:
+                words = [word for word in item.text.split() if any(ch.isdigit() for ch in word)]
+                if words and not right and UNCONFIRMED not in item.flags:
+                    item.flags.append(UNCONFIRMED)
+                elif right and ARITHMETIC_CLEARS and UNCONFIRMED in item.flags:
+                    item.flags.remove(UNCONFIRMED)
+                if block.kind != "table" and UNCONFIRMED in item.flags:
+                    doubtful += [{"line": n, "text": word} for word in words]
+        if block.kind != "table":
+            block.checks = {**(block.checks or {}), "figures_unconfirmed": sorted(doubtful, key=lambda entry: entry["line"])}
+            if not doubtful:
+                del block.checks["figures_unconfirmed"]
+                block.checks = block.checks or None
+        block.flags = [flag for flag in block.flags if flag != UNCONFIRMED]
+        if any(UNCONFIRMED in item.flags for row in rows for item in row):
+            block.flags.append(UNCONFIRMED)
+
+
+def _bracket_boxes(gray, read, pieces) -> int:
+    """The boxes printed as "[X]" and "[ ]" among the pieces, put into their lines by the ink between the brackets."""
+    from heocr.ocr import bracketcells, hardphoto
+    from heocr.ocr.bracketboxes import bracket_boxes
+
+    lean: list[float] = []
+
+    def crop(i):
+        if not lean:
+            lean.extend(hardphoto.leans(gray, pieces))
+        return hardphoto.straightened(gray, pieces[i], lean=lean[i])
+
+    return bracketcells.settle(read, pieces, crop, bracket_boxes)
+
+
 def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float) -> tuple[int, bool]:
     """The pieces' lines as blocks in reading order, tables in rows. Returns the characters and whether there are tables."""
     from heocr.ocr import pieces as found
 
     level = found.Level(pieces)
-    on_page = {}
-    for line, i in read:  # rows are found where the page's rows are level; the record keeps boxes on the page
-        x0, y0, x1, y1 = level.boxes[i]
-        for item in (line, *line.words):
-            on_page[id(item)] = item.bbox
-            item.bbox = [item.bbox[0], y0, item.bbox[2], y1]
-        line.bbox = [x0, y0, x1, y1]
+    on_page = {id(item): item.bbox for line, _ in read for item in (line, *line.words)}
+
+    def place(boxes):  # rows are found where the page's rows are level; the record keeps boxes on the page
+        for line, i in read:
+            x0, y0, x1, y1 = boxes[i]
+            for word in line.words:
+                word.bbox = [on_page[id(word)][0], y0, on_page[id(word)][2], y1]
+            line.bbox = [x0, y0, x1, y1]
+
     lines = [line for line, _ in read]
-    tables = sorted(table_rows(lines, scale, doc._rtl), key=lambda t: t.bbox[1]) if OCR_TABLE_ROWS else []
+    place(level.rows())
+    tables = table_rows(lines, scale, doc._rtl, cell_lines=True) if OCR_TABLE_ROWS else []
+    place(level.boxes)
+    tables.sort(key=lambda t: t.bbox[1])
     held = {id(line) for table in tables for line in table.lines}
     rest = [[*line.bbox, line] for line in lines if id(line) not in held]
     parts = []  # a table splits the page: what is above it, the table, what is below
@@ -2811,12 +3070,25 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
             count = 0
             for in_rows, group in _row_runs(part):
                 joined = [_one_line(row, group[0][1] if in_rows else number) for row, number in group]
+                first = len(doc.blocks)
                 count += _ocr_blocks(doc, index, engine, OcrResult(joined), scale,
                                      flags=["ocr_photo_pieces", *(["ocr_rows"] if in_rows else [])])
+                if in_rows:
+                    rows = iter(joined)
+                    for block in doc.blocks[first:]:
+                        doubtful = []  # a row holds several figures: the block's checks name those meant
+                        for n, (record, line) in enumerate(zip(block.lines, rows)):
+                            texts = [word.text for word in line.words if word.unconfirmed]
+                            record.flags += [UNCONFIRMED] * bool(texts)
+                            doubtful += [{"line": n, "text": text} for text in texts]
+                        if doubtful:
+                            block.flags.append(UNCONFIRMED)
+                            block.checks = {**(block.checks or {}), "figures_unconfirmed": doubtful}
         characters += count
     return characters, bool(tables)
 
 
+UNCONFIRMED = "table_figures_unconfirmed"  # a table, cell or row holds a figure that no second reading bore out
 PIECES_CELL_GAP = 1.5  # line heights: pieces of a row this far apart are cells, not words (a word space is about a third)
 
 
@@ -2854,7 +3126,8 @@ def _one_line(row: list[OcrLine], number: int) -> OcrLine:
                    [c for line in row for c in line.confidences], ("photo", str(number)), [w for line in row for w in line.words],
                    numbers_replaced=sum(line.numbers_replaced for line in row),
                    number_readings=[r for line in row for r in line.number_readings],
-                   word_order_restored=any(line.word_order_restored for line in row))
+                   word_order_restored=any(line.word_order_restored for line in row),
+                   marks_turned=sum((line.marks_turned for line in row), Counter()), marks_unsure=sum(line.marks_unsure for line in row))
 
 
 def _scrambled(lines) -> bool:
@@ -2878,7 +3151,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     image, scale = rendered
     record = doc.pages[-1]
     had = sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
-              for block in doc.blocks[first_block:])
+              for block in doc.blocks[first_block:]) - record.letters_added
     record.signals["ocr_plain_reread"] = "rejected"
     try:
         result = engine.recognize(image, dpi=PLAIN_REREAD_DPI)
@@ -2894,6 +3167,9 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     if _scrambled(running):
         return False
     short, outside = short_for_ink(image.convert("L"), result)
+    if _lone_figures(doc):
+        with mark_shapes.kept(result.lines):
+            lone.reread_lines(engine, image.convert("L"), result.lines, lambda: number_model_for(doc))
     del doc.blocks[first_block:]
     del doc.unread[first_unread:]
     read = _ocr_blocks(doc, index, engine, OcrResult(running), scale, flags=["ocr_plain_reread"])
@@ -2907,7 +3183,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
         from heocr.ocr.crnn import read_page_lines
 
         read += read_page_lines(doc, doc.blocks[first_block:], image, scale)
-    record.signals = {key: value for key, value in record.signals.items() if key not in ("deskew_degrees", "ocr_word_order_lines")}
+    record.signals = {key: value for key, value in record.signals.items() if key not in ("deskew_degrees", "ocr_word_order_lines", *BOX_SIGNALS)}
     record.signals["ocr_plain_reread"] = "kept"
     restored = sum(line.word_order_restored for line in result.lines)
     if restored:
@@ -2924,8 +3200,16 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     return True
 
 
+def _flag_blocks_at(doc: Document, first: int, box, flag: str) -> None:
+    """Give the flag to the OCR text blocks of this reading that hold the place (points)."""
+    x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    for block in doc.blocks[first:]:
+        if block.bbox and block.bbox[0] <= x <= block.bbox[2] and block.bbox[1] <= y <= block.bbox[3] and flag not in block.flags:
+            block.flags.append(flag)
+
+
 def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-                   rendered=None, *, camera_jpeg: bool = False, form_image=None, hybrid_image=None,
+                   rendered=None, *, camera_jpeg: bool = False, form_image=None, colour_image=None, hybrid_image=None,
                    turn=None) -> None:
     """Read a page by OCR. ``rendered`` is (image, pixels per point) when the page is already an
     image (an image file, D4b); otherwise the PDF page is rendered. ``turn`` is the quarter turn the page is to be read
@@ -2976,6 +3260,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             reading = _kept_photo_reading(doc, engine, turned, round(turned_scale * 72))
             if reading is not None:  # a turn is taken only when the page then reads with confidence
                 image, scale, form_image = turned, turned_scale, turned_form
+                colour_image = None  # a photo's colours are its light's too
                 turned_read = (turned, *reading)
                 photo_turn = angle
                 turned_size = (image.size[0] / scale, image.size[1] / scale)
@@ -2996,6 +3281,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             size_before_turn = (image.size[0] / scale, image.size[1] / scale)
             image = upright
             form_image = None if form_image is None else orientation.turned(form_image, quarter_turn)
+            colour_image = None if colour_image is None else orientation.turned(colour_image, quarter_turn)
             flags = flags + ["ocr_page_turned"]
             signals["ocr_page_turn_degrees"] = quarter_turn
         quarter_read = (image, reading)
@@ -3018,6 +3304,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             image, grids = turned, turned_grids
             if form_image is not None:
                 form_image = form_image.rotate(deskew, resample=_BICUBIC, fillcolor=(level,) * 3)
+            if colour_image is not None:
+                colour_image = colour_image.rotate(deskew, resample=_BICUBIC, fillcolor=(level,) * 3)
             flags = flags + ["deskewed"]
             signals["deskew_degrees"] = deskew
         else:
@@ -3037,6 +3325,17 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         learned_grids, proposal_flags = _ocr_table_proposals(doc, index, image, scale, grids, camera_jpeg)
         flags = flags + proposal_flags
     rectified_read = None
+    ticks, ticks_on, digit_rows = [], image, []
+    stamps, reading_image = [], image
+    steps = {} if doc._photo else doc._ocr_settings or {}  # on scans: a photo's light and bends look like ink and frames
+    if steps.get("under_stamps") and not rectified:
+        inked = colour_image if colour_image is not None and colour_image.size == image.size else image
+        reading_image, stamps = overprint.take_out(inked, scale * 72, grey=steps["under_stamps"] is True)
+        if not stamps:
+            reading_image = image  # not its colour version: a reading of this very image is used again
+    if steps.get("digit_boxes") and not rectified:
+        digit_rows = digitboxes.read_rows(lambda: (number_engine_for(doc) or engine, engine), reading_image, scale * 72, lambda: time_up(doc))
+        grids = [g for g in grids if not digitboxes.is_row(g.bbox, digit_rows, scale)]
     page_failed = False
     last_page = index + 1 >= min(doc.page_count or index + 1, doc._max_pages)
     dpi = round(scale * 72)
@@ -3076,14 +3375,19 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                     learned_grids, proposal_flags = _ocr_table_proposals(doc, index, image, scale, grids, camera_jpeg)
                     flags = flags + proposal_flags
 
-        page_image = _without(image, scale, [t.bbox for t in grids],
-                              polygons=[candidate.mask for candidate in rectified]) if grids or rectified else image
+        page_image = _without(reading_image, scale, [t.bbox for t in grids],
+                              polygons=[candidate.mask for candidate in rectified]) if grids or rectified else reading_image
         if (doc._ocr_settings or {}).get("drop_leaders") and not time_up(doc):
             cleaned, leader_rows = drop_leaders(page_image, scale * 72)
             if leader_rows:  # only the image Tesseract reads: table rules were found on the page as it was
                 page_image = cleaned
                 flags = flags + ["ocr_leader_dots_removed"]
                 signals["ocr_leader_rows"] = leader_rows
+        page_image = digitboxes.without_rows(page_image, digit_rows, scale * 72)
+        if steps.get("tick_boxes"):
+            ticks = tickboxes.find_boxes(image, scale * 72)
+            if ticks:
+                page_image = tickboxes.without_boxes(page_image, ticks, scale * 72)
         # Bare paper outside a table can produce noise when Tesseract thresholds its texture.
         if (grids or rectified) and not _rest_has_ink(page_image, scale):
             result = OcrResult([])
@@ -3267,6 +3571,31 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 joined_camera_lines = len(result.lines) - len(joined.lines)
                 result = joined
                 flags = flags + ["ocr_camera_line_fragments_joined"]
+    spots_read, letters_added, spots_unread = 0, 0, []
+    # Whether the page is read once more, plainly, and which reading stays, goes by its own reading, not by what is found beside it.
+    mostly_unread = not result.lines or short and round(outside_share, 2) >= PLAIN_REREAD_INK
+    if (extend_recovery and doc._rtl and engine.psm == 3 and _ordinary_reading(doc) and not page_failed
+            and not (_taken_by_camera(gray, signals, flags, width, height) if page is None
+                     else is_photo(gray) and not in_flat_tones(gray))):
+        spot_tables = [[v * scale for v in t.bbox] for t in grids]
+        spot_tables += [[f(p[k] for p in c.mask) for f in (min, max) for k in (0, 1)] for c in rectified]
+        recovered = ocrspots.recover(engine, lambda: _second_model(doc), gray, result, spot_tables, stop=lambda: time_up(doc), whole=taken)
+        spots_read, spots_unread = len(recovered.added), recovered.unread
+        letters_added = sum(_letters_digits(text) for text in recovered.added)
+        if spots_read:
+            result = recovered.result
+            flags = flags + ["ocr_short_text_recovered"]
+            tables = table_rows(result.lines, scale, doc._rtl, layout=layout) if OCR_TABLE_ROWS else []
+            if sum(len(table.lines) for table in tables) >= sum(len(table.lines) for table in unruled):
+                unruled = tables
+                taken = {id(line) for table in unruled for line in table.lines}
+            result = OcrResult(ocrspots.into_rows(result.lines, recovered.rows, taken), result.line_model_sha256)
+            short, outside_share = short_for_ink(gray, result)
+        for box in spots_unread:
+            doc.unread.append(Unread(scope="part_line", reason="ocr_short_text_unread", page=index, bbox=[v / scale for v in box],
+                                     detail="ink that looks like a short piece of text, outside every line; its readings do not agree"))
+        if spots_unread:
+            flags = flags + ["ocr_short_text_unread"]
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
@@ -3289,6 +3618,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 signals["ocr_phone_geometry_line_sha256"] = corrected.line_model_sha256
             elif profile := doc.options["ocr"].get("profile"):
                 signals["ocr_phone_geometry_line_sha256"] = profile["line_model_sha256"]
+    if _lone_figures(doc):
+        with mark_shapes.kept(result.lines):
+            lone.reread_lines(engine, gray, result.lines, lambda: number_model_for(doc))
     columns = None
     if layout and doc._rtl:
         ltr_changes += ocr_layout.normalize_ltr(line for line in result.lines if id(line) not in taken)
@@ -3310,7 +3642,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     scan_marks = settings.get("form_scan_marks") and page_class == "T5" and not camera_jpeg
     form_grid = doc._form_grid_recovery and page_class == "T5"
     line_records = _OcrLineRecords() if record_lines or gated or scan_marks or form_grid else None
-    read = _ocr_blocks(doc, index, engine, OcrResult([line for line in result.lines if id(line) not in taken]), scale,
+    untabled = OcrResult([line for line in result.lines if id(line) not in taken])
+    if ticks and image is ticks_on:
+        untabled = tickboxes.put_back(untabled, tickboxes.outside(ticks, [t.bbox for t in grids], scale), scale * 72)
+    if image is ticks_on:
+        untabled = digitboxes.put_back(untabled, digit_rows, scale * 72)
+    read = _ocr_blocks(doc, index, engine, untabled, scale,
                        form_tables=form_tables, margin_page=margin_page, line_records=line_records)
     if columns is None and _order_ocr_paragraphs(doc.blocks, first):
         flags = flags + ["reading_order_ocr_adjusted_unverified"]
@@ -3335,19 +3672,20 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                     form_probe = engine.recognize(image, dpi=dpi).lines
                 except OcrUnavailable:
                     pass
-            table_image = image
+            table_image = reading_image if image is ticks_on else image
             if (page is not None and page_class == "T5" and doc._rtl and dpi == RENDER_DPI and engine.psm == 3
                     and not (page_failed or routes.pending(doc) or time_up(doc))
                     and all("table_open_sides_inferred" not in grid.flags for grid in grids)):
                 from heocr.ocr.scan_gaps import bridge_scan_stroke_gaps
 
-                table_image, bands = bridge_scan_stroke_gaps(image)
+                table_image, bands = bridge_scan_stroke_gaps(table_image)
                 if bands:
                     flags = flags + ["ocr_scan_table_stroke_gaps_bridged"]
                     signals["ocr_scan_table_dropout_bands"] = bands
             t_blocks, in_cells = _ocr_tables(doc, index, engine, table_image, scale, grids,
                                             None if numbers is engine else numbers,
-                                            **({"form_probe": form_probe} if form_probe else {}))
+                                            **({"form_probe": form_probe} if form_probe else {}),
+                                            **({"ticks": ticks} if ticks and image is ticks_on else {}))
         for block in t_blocks:
             tidy(block)  # D3g: learned proposals only; ruled grids are never reshaped
             desnake(block)
@@ -3364,6 +3702,34 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         from heocr.ocr.crnn import read_page_lines
 
         read += read_page_lines(doc, doc.blocks[first:], page_image, scale)
+    if stamps and image is ticks_on:
+        unsure = [[v / scale for v in box] for box in overprint.covered(untabled.lines, stamps)]  # read, but not surely
+        signals["ocr_under_stamps"] = {"places": [[round(v / scale, 1) for v in p.bbox] for p in stamps],
+                                       "unsure": [[round(v, 1) for v in box] for box in unsure]}
+        flags = flags + ["ocr_under_stamps_read"]
+        for box in unsure:
+            _flag_blocks_at(doc, first, box, "covered_by_stamp")
+        own = [] if page_failed else overprint.stamp_lines(engine, inked, reading_image, stamps, scale * 72, lambda: time_up(doc))
+        if own:
+            read += _ocr_blocks(doc, index, engine, OcrResult(own), scale, flags=["ocr_stamp_text"])
+    if digit_rows:
+        signals["ocr_digit_boxes"] = {"read": sum(r.text is not None for r in digit_rows), "unsure": sum(r.text is None for r in digit_rows),
+                                      "check_digit": [[round(v / scale, 1) for v in r.bbox] for r in digit_rows if not r.check]}
+        for row in digit_rows:
+            if row.text is None:
+                doc.unread.append(Unread(scope="part_line", reason="digit_boxes_unsure", page=index,
+                                         bbox=[v / scale for v in row.bbox], detail="a number in boxes: the readings do not agree"))
+            elif not row.check:  # read, and the same three times: a place to check, not missing text
+                _flag_blocks_at(doc, first, [v / scale for v in row.bbox], "digit_boxes_check_digit")
+    if ticks and image is ticks_on:
+        for block in doc.blocks[first:]:
+            if block.kind != "table" and any(sign in block.text for sign in tickboxes.SIGNS):
+                block.flags.append("ocr_checkbox")
+        signals["ocr_checkboxes"] = tickboxes.record(ticks, scale)
+        for box in ticks:
+            if box.state is None:
+                doc.unread.append(Unread(scope="part_line", reason="checkbox_state_unsure", page=index,
+                                         bbox=[v / scale for v in box.bbox], detail="a tick box: empty or marked is not clear"))
     entries = []
     if form_image is not None and not page_failed and not time_up(doc):
         from heocr.pdf.formtext import recover_colored_form_entries
@@ -3452,12 +3818,15 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
               **({"ocr_form_entries_recovered": len(entries)} if entries else {}),
               **({"ocr_same_column_lines_recovered": recovered_lines} if recovered_lines else {}),
               **({"ocr_photo_gap_lines_recovered": photo_gap_lines} if photo_gap_lines else {}),
+              **({"ocr_short_text_recovered": spots_read} if spots_read else {}),
+              **({"ocr_short_text_unread": len(spots_unread)} if spots_unread else {}),
               **({"ocr_pixel_lines_recovered": pixel_gap_lines} if pixel_gap_lines else {}),
               **({"ocr_contained_fragments_removed": fragments_removed} if fragments_removed else {}),
               **({"ocr_camera_line_fragments_joined": joined_camera_lines} if joined_camera_lines else {}),
               **({"number_words_reread": number_words[0], "number_words_replaced": number_words[1]} if number_words else {}),
               **({"page_number_tokens": page_numbers[0], "page_number_words_replaced": page_numbers[1]} if page_numbers else {}),
-              "status": "ocr" if found and not (short or page_failed) else "partial" if found else "unread"}, flags)
+              "status": "ocr" if found and not (short or page_failed or spots_unread) else "partial" if found else "unread"}, flags,
+             ink_unread=bool(spots_read and mostly_unread), letters_added=letters_added)
     )
 
 
@@ -3472,7 +3841,8 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
     blocks: list[Block] = []
     read = 0
     for table in tables:
-        cells = [[Cell(" ".join(piece.text for piece in cell)) for cell in row] for row in table.rows]
+        cells = [[Cell("\n".join(piece.text for piece in cell), flags=[UNCONFIRMED] * any(word.unconfirmed for piece in cell for word in piece.words))
+                  for cell in row] for row in table.rows]
         read += sum(1 for row in cells for cell in row for ch in cell.text if not ch.isspace())
         replaced = sum(line.numbers_replaced for line in table.lines)
         readings = [r for line in table.lines for r in line.number_readings]
@@ -3489,7 +3859,10 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                      **({"duplicate_lines_dropped": table.duplicates} if table.duplicates else {})},
                 checks={"number_readings": readings} if readings else None,
                 flags=["unruled_table", "ocr_unverified"] + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
-                + (["numbers_from_second_reading"] if replaced else []),
+                + (["numbers_from_second_reading"] if replaced else [])
+                + (["number_disagreement"] if any(r.get("lone") and r.get("used") is False for r in readings) else [])
+                + [UNCONFIRMED] * any(cell.flags for row in cells for cell in row) + _unsure_marks(table.lines),
+                repairs=_turned_marks(table.lines),
             )
         )
     return blocks, read
@@ -3568,7 +3941,7 @@ def _cell_number_boxes(text, result, geometry, window, scale, offset):
     return found
 
 
-def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, numbers=None, offset=(0.0, 0.0), *, text_scale=None, form_probe=()) -> tuple[list[Block], int]:
+def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, numbers=None, offset=(0.0, 0.0), *, text_scale=None, form_probe=(), ticks=()) -> tuple[list[Block], int]:
     """Table blocks for ruled tables found in a page image, each inked cell OCR'd as its own region.
 
     With ``numbers`` (the number model), a cell whose reading holds digits is read a second time.
@@ -3590,6 +3963,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
         preserved = 0
         checks = {"numbers": 0, "agreed": 0, "disagreed": 0, "read_by_number_model": 0}
         cell_numbers: list[dict] = []  # cells whose figures Tesseract and the line model read differently
+        alone = []  # cells holding one figure: looked at again together, once the table is read
         for row in grid.rows:
             ordered = sorted(row, key=lambda cell: -cell["col"] if doc._rtl else cell["col"])
             out_row: list[Cell] = []
@@ -3602,9 +3976,15 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 cell_bbox = [x0 + ox, y0 + oy, x1 + ox, y1 + oy]
                 crop = cell_crop(image, cell["box"], scale)
                 faint = False
+                in_cell = tickboxes.in_window(ticks, cell_window(image.size, cell["box"], scale)) if ticks else []
+                if in_cell:
+                    crop = tickboxes.without_boxes(crop, in_cell, dpi)
                 if not cell_has_ink(crop):
                     if not cell_has_faint_ink(crop):
-                        out_row.append(Cell("", colspan=cell["colspan"], rowspan=cell["rowspan"], bbox=cell_bbox))
+                        signs = tickboxes.in_cell("", None, in_cell, dpi)
+                        out_row.append(Cell(signs, colspan=cell["colspan"], rowspan=cell["rowspan"], bbox=cell_bbox,
+                                            **({"flags": ["ocr_checkbox"]} if in_cell else {})))
+                        read += len(signs.replace(" ", ""))
                         continue
                     # Ink too light for the ink test: read with its contrast stretched, and flagged so.
                     crop, faint = faint_cell_image(crop), True
@@ -3691,6 +4071,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 checked = bool(text.strip()) and numbers is not None and any(ch.isdigit() for ch in text)
                 if checked:
                     text, readings, second = _second_number_reading(numbers, crop, dpi, psm, first, cell_flags, checks)
+                    if readings and not cell_crnn:
+                        text = _with_marks(result, text)
                 if half is not None:
                     taken = _take_half_reading(half, text, second, numbers, crop, dpi)
                     if taken:
@@ -3699,7 +4081,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                         readings = [r for r in (readings or [first, second]) if r is not None] + [half]
                         if not text.strip():
                             empty -= 1
-                        text = half["text"]
+                        text = half["text"] if cell_crnn else _with_marks(result, half["text"])
                         second = None  # settled: the half-resolution reading is confirmed by its own evidence
                 # A third reading that agrees with the cell's text confirms it.
                 confirmed = half is not None and half["text"] == text.strip()
@@ -3738,6 +4120,9 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     first_kept = {"model": "crnn" if cell_crnn else engine.lang, "text": text,
                                   "confidence": None if cell_crnn else first["confidence"]}
                     readings = _flag_cell_numbers(flagger, crop, dpi, psm, result, first_kept, readings, cell_flags)
+                if in_cell:
+                    text = tickboxes.in_cell(text, result, in_cell, dpi)
+                    cell_flags.append("ocr_checkbox")
                 read += sum(1 for ch in text if not ch.isspace())
                 boxes = None
                 if locate_numbers and not cell_crnn:
@@ -3745,12 +4130,24 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     boxes = _cell_number_boxes(text, result, geometry, window, scale, offset)
                 out_row.append(Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=cell_flags,
                                     readings=readings, bbox=cell_bbox, number_boxes=boxes))
+                if result is not None and readings is None and not cell_crnn:
+                    alone.append((out_row[-1], crop, result))
             unread_cells += empty
             if inked and empty == inked:
                 boxes = [c["box"] for c in row if c["box"] is not None]
                 bbox = [min(b[0] for b in boxes) + ox, min(b[1] for b in boxes) + oy, max(b[2] for b in boxes) + ox, max(b[3] for b in boxes) + oy]
                 doc.unread.append(Unread(scope="page", reason="table_row_ink_unread", page=index, bbox=bbox, detail=f"{inked} inked cells, OCR read none"))
             rows.append(out_row)
+        with mark_shapes.kept([line for _, _, result in alone for line in result.lines]):
+            again = lone.reread_cells(engine, alone, lambda: number_model_for(doc)) if _lone_figures(doc) else []
+        for cell, _, result in alone:
+            if "number_read_again" in cell.flags:  # a cell of one line
+                cell.text = next(line.text for line in result.lines if line.words)
+        settled = [cell for cell, _, _ in alone if {"number_read_again", "table_cell_garbled"} <= set(cell.flags)]
+        for cell in settled:  # the marks no cell holds were a number
+            cell.flags.remove("table_cell_garbled")
+            doc.unread[:] = [entry for entry in doc.unread
+                             if not (entry.reason == "table_cell_garbled" and entry.page == index and entry.bbox == cell.bbox)]
         _flag_cells_out_of_column(doc, index, grid, rows, (ox, oy))
         flags = ([] if PROPOSED in grid.flags else ["ruled_table"]) + ["ocr_unverified", *grid.flags]
         if unread_cells:
@@ -3759,6 +4156,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
             flags.append("table_native_lines_preserved")
         if checks["disagreed"]:
             flags.append("number_disagreement")
+        flags.extend(again)
         if checks["read_by_number_model"]:
             flags.append("numbers_read_by_number_model")
         blocks.append(
@@ -3774,7 +4172,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                      **({"native_lines_preserved": preserved} if preserved else {})},
                 checks={**(checks if checks["numbers"] or checks["read_by_number_model"] else {}),
                         **({"number_readings": cell_numbers} if cell_numbers else {})} or None,
-                flags=flags + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else []),
+                flags=flags + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else []) + _unsure_marks(lines_all),
+                repairs=_turned_marks(lines_all),
             )
         )
     return blocks, read
@@ -3823,6 +4222,11 @@ def _flag_cells_out_of_column(doc: Document, index: int, grid, rows: list[list[C
             doc.unread.append(Unread(scope="block", reason="table_cell_not_a_number", page=index,
                                      bbox=[box[0] + ox, box[1] + oy, box[2] + ox, box[3] + oy],
                                      detail=f"row {r}, column {c}: no digit in a column of numbers"))
+
+
+def _with_marks(result, text: str) -> str:
+    """A cell's number from the number model, with the brackets and comparison signs the page shows around it."""
+    return mark_shapes.keep(result.lines[0].words, text) if result is not None and len(result.lines) == 1 else text
 
 
 def _number_like_cell(text: str) -> bool:
@@ -3938,12 +4342,30 @@ def _second_number_reading(numbers, crop, dpi: int, psm: int, first: dict, cell_
     return text, None, reading
 
 
+def _second_model(doc: Document):
+    """The number model where figures are read once, or None when it is not installed."""
+    engine = number_engine_for(doc)
+    return None if engine is engine_for(doc) else engine
+
+
 def _ocr_number_engine(doc: Document):
-    """The reader of an OCR page's numbers, or None when they are read once: by default those of a photo, where a second
-    reading breaks more than it mends."""
-    if not doc._ocr_numbers or doc._ocr_numbers == "scans" and doc._photo:
+    """The reader that reads all of an OCR page's numbers again, or None. By default only the numbers that stand alone are
+    looked at again (``_lone_figures``); another model, reader or layout keeps the full second reading on scans."""
+    if not doc._ocr_numbers or doc._ocr_numbers == "lone" and (_lone_figures(doc) or doc._photo):
         return None
     return number_engine_for(doc) if doc.options.get("check_numbers", "suspect") else None
+
+
+SAME_READER = frozenset({"flag_numbers", "drop_leaders", "straighten_photos"})  # options that leave the reader as it is
+
+
+def _lone_figures(doc: Document) -> bool:
+    """Whether figures standing alone are looked at again (``heocr.ocr.lone``): by default, on pages the default recognizer
+    reads the ordinary way. Stock ``heb`` drops the same digit from a lone number in every size, so its readings prove nothing."""
+    if doc._ocr_numbers != "lone" or not _ordinary_reading(doc, SAME_READER):
+        return False
+    released = getattr(engine_for(doc), "released", None)
+    return getattr(released, "name", None) == routes.ROUTES[routes.DEFAULT_DOMAIN]
 
 
 def _number_flags_enabled(doc: Document) -> bool:
@@ -4157,7 +4579,7 @@ def _ocr_regions(
             return
         inside = [b for b in drawn_boxes if b[0] < box[2] and b[2] > box[0] and b[1] < box[3] and b[3] > box[1]]
         region, masked = mask_layer_text(image.crop(crop), (crop[0] / scale, crop[1] / scale), scale, inside)
-        if not has_ink(region):
+        if not has_ink(region) and (masked or not text_marks(region)):  # what is left of masked letters is no text
             # Not a loss: the layer holds this region's text, or it holds none. Counted in coverage
             # (within image_regions_no_ocr_needed), never as unread: unread is what was not read.
             key = "image_regions_text_in_layer" if masked else "image_regions_blank"
@@ -4199,6 +4621,9 @@ def _ocr_regions(
             # In a region, ink beyond the text is often the drawing itself: flagged on the block, for review.
             flags += ("ocr_short_for_ink",)
         first = len(doc.blocks)
+        if _lone_figures(doc):
+            with mark_shapes.kept(result.lines):
+                lone.reread_lines(engine, region.convert("L"), result.lines, lambda: number_model_for(doc))
         numbers = _ocr_number_engine(doc)
         if numbers is not None and numbers is not engine:
             reread, replaced = _reread_number_words(numbers, region, result, round(scale * 72))

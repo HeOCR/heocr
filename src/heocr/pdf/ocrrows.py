@@ -20,6 +20,12 @@ rows:
 - **Columns.** The run's gutters, strips free of ink in every row, at least ``GUTTER_HEIGHTS`` line
   heights wide. A row that puts two pieces in one column makes the run unstable, and it is left as
   Tesseract read it.
+- **Lines of one cell** (``cell_lines``, photos read piece by piece). A row with a single short piece
+  that stands under a cell of the row above, one line gap away, is the next line of that cell, not a row
+  of its own: the line gaps of a run fall in two groups (a line gap inside a cell, and the larger gap
+  between rows), and a line is joined only when its gap is in the smaller group, it leaves a column
+  empty, and it continues a column the row already has. A run whose gaps do not fall in two groups
+  keeps one row to a line.
 - **Every word once.** A number Tesseract split over two blocks, and read again whole, can give the same
   reading twice; the repeat is dropped (``duplicates``). A line cut across the table's edge would lose
   words, so such a table is left as read.
@@ -27,6 +33,8 @@ rows:
 
 from __future__ import annotations
 
+import bisect
+import math
 import re
 import statistics
 from dataclasses import dataclass, field
@@ -37,12 +45,29 @@ COLUMN_GAP_HEIGHTS = 2.5
 COLUMN_GAP_MIN_PT = 24.0
 MIN_ROWS = 3
 MAX_CELL_WORDS = 4
+TALL = 2.0  # line heights: a taller piece is no cell
+LONG_CELL_WORDS = 9  # with ``cell_lines``, one cell of a row of three or more can be a longer label
 NEAR = 1.5  # line heights between one row's bottom and the next row's top
 SAME_ROW = 0.5  # two pieces are one row when their vertical overlap is at least this share of the smaller
 # A gutter, free of ink in every row of the run, is at least this many line heights wide. It can be
 # narrower than a column gap: two date columns side by side are a line height apart, and Tesseract
 # already reads them as lines of their own.
 GUTTER_HEIGHTS = 0.8
+GUTTER_NARROW = 0.5  # photos: the narrowest strip between two columns that tilt
+SIDE_GAP = 2.0  # line heights: a free strip this wide between two parts of the page can cut them apart
+SIDE_WIDEST = 0.5  # pieces wider than this share of the page are not counted in finding a strip (a heading over both)
+SIDE_CROSSED = 0.03  # at most this share of the pieces may cross the strip
+SIDE_ALIGNED = 0.3  # line heights: rows of two sides at this height are one row
+SIDE_DRIFT = 0.1  # the two halves of one table have the same row pitch, give or take this much
+SIDE_ANCHORS = 3  # rows at the start and the end of the larger part tried as the smaller part's first and last row
+SIDE_ROWS = 4  # rows each part of the page has, at least
+SIDE_MATCHING = 0.6  # parts are tables of their own when at most this share of the smaller part's rows has a counterpart in the other
+LEAN_MOST = 0.3  # columns lean at most this much (sideways per unit down) on a tilted photo
+LEAN_STEPS = 30
+LINE_GAP_SPREAD = 1.35  # the larger gaps of a run are this many times the smaller ones (medians), or no line is joined
+LINE_GAP_MOST = 1.8  # line heights: a gap between two lines of one cell is at most this (centre to centre)
+LINES_IN_CELL = 6  # a cell goes on over at most this many lines
+LINE_GAPS_PER_ROW = 2  # joined lines are at most this many times the number of row gaps
 SPLIT_ROWS = 0.5  # at least this share of a run's rows is made of two Tesseract lines or more
 LEFTOVER_CHARS = 3  # at most this many characters left over inside a number's box
 DUPLICATE_OVERLAP = 0.9  # a piece whose text is in another's, with this share of its box inside the other's, is that piece again
@@ -150,8 +175,15 @@ def _bottom(row) -> float:
     return max(p.bbox[3] for p in row)
 
 
-def _gutters(rows: list[list[Piece]], width: float) -> list[tuple[float, float]]:
-    spans = sorted((p.bbox[0], p.bbox[2]) for row in rows for p in row)
+def _across(piece: Piece, lean: float = 0.0) -> tuple[float, float]:
+    """The piece's left and right edge, moved sideways by ``lean`` per unit down the page (columns of a tilted page lean)."""
+    box = piece.bbox
+    shift = lean * (box[1] + box[3]) / 2
+    return box[0] + shift, box[2] + shift
+
+
+def _gutters(rows: list[list[Piece]], width: float, lean: float = 0.0) -> list[tuple[float, float]]:
+    spans = sorted(_across(p, lean) for row in rows for p in row)
     left, right = spans[0][0], max(s[1] for s in spans)
     out, reach = [], left
     for x0, x1 in spans:
@@ -161,30 +193,48 @@ def _gutters(rows: list[list[Piece]], width: float) -> list[tuple[float, float]]
     return [g for g in out if g[0] > left and g[1] < right]
 
 
-def _band(piece: Piece, gutters) -> int:
-    centre = (piece.bbox[0] + piece.bbox[2]) / 2
+def _band(piece: Piece, gutters, lean: float = 0.0) -> int:
+    x0, x1 = _across(piece, lean)
+    centre = (x0 + x1) / 2
     return sum(1 for g in gutters if (g[0] + g[1]) / 2 < centre)
 
 
-def _table(run: list[list[Piece]], width: float, rtl: bool, layout: bool = False) -> TableRows | None:
+def _leaning(rows: list[list[Piece]], width: float) -> float:
+    """How far the columns of a run lean: the sideways move per unit down the page that leaves the most room between them
+    (found on a coarse grid, then on a fine one around the best)."""
+    def score(lean):
+        free = _gutters(rows, width, lean)
+        return len(free), sum(b - a for a, b in free) - abs(lean) * width
+
+    best = max((step * LEAN_MOST / LEAN_STEPS for step in range(-LEAN_STEPS, LEAN_STEPS + 1)), key=lambda lean: (score(lean), -abs(lean)))
+    fine = LEAN_MOST / LEAN_STEPS
+    return max((best + k * fine / 10 for k in range(-10, 11)), key=lambda lean: (score(lean), -abs(lean)))
+
+
+def _table(run: list[list[list[Piece]]], width: float, rtl: bool, layout: bool = False, lean: float = 0.0) -> TableRows | None:
+    """``run`` holds logical rows, each a list of visual rows (more than one when a cell goes on in a second line)."""
+    visual = [row for logical in run for row in logical]
     # Tesseract's order is wrong only where it read the columns apart: a row put together from lines of
     # its own. When most rows are one line each (cut at a wide gap), Tesseract read the table row by row,
     # and its order stands.
-    split = sum(1 for row in run if len({id(p.line) for p in row}) >= 2) >= SPLIT_ROWS * len(run)
+    split = sum(1 for row in visual if len({id(p.line) for p in row}) >= 2) >= SPLIT_ROWS * len(visual)
     if not split and not layout:
         return None
-    gutters = _gutters(run, width)
+    gutters = _gutters(visual, width, lean)
     if not gutters:
         return None
     count = len(gutters) + 1
     grid = []
-    for row in run:
+    for logical in run:
         cells: list[list[Piece]] = [[] for _ in range(count)]
-        for piece in row:
-            band = _band(piece, gutters)
-            if cells[band]:
-                return None  # two pieces of one row in one column: the columns are not stable
-            cells[band].append(piece)
+        for row in logical:
+            seen = set()
+            for piece in row:
+                band = _band(piece, gutters, lean)
+                if band in seen:
+                    return None  # two pieces of one row in one column: the columns are not stable
+                seen.add(band)
+                cells[band].append(piece)
         grid.append(cells[::-1] if rtl else cells)
     if not split:
         # A stable amount/ID column corroborates cell segmentation when the engine
@@ -196,17 +246,160 @@ def _table(run: list[list[Piece]], width: float, rtl: bool, layout: bool = False
         ):
             return None
     lines = []
-    for row in run:
+    for row in visual:
         for piece in row:
             if not any(piece.line is line for line in lines):
                 lines.append(piece.line)
     return TableRows(grid, lines)
 
 
-def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False) -> list[TableRows]:
+def _centre(row) -> float:
+    return (_top(row) + _bottom(row)) / 2
+
+
+def _parts(run, width: float, rtl: bool, layout: bool, lean: float) -> list[TableRows]:
+    """A run whose rows have no columns in common (a table with its sums below, at other places), as the longest tables it begins with."""
+    out = []
+    while sum(len(r[0]) >= 2 for r in run) >= MIN_ROWS:
+        for end in range(len(run) - 1, MIN_ROWS - 1, -1):
+            if sum(len(r[0]) >= 2 for r in run[:end]) >= MIN_ROWS and (table := _table(run[:end], width, rtl, layout, lean)) is not None:
+                out.append(table)
+                run = run[end:]
+                break
+        else:
+            run = run[1:]
+    return out
+
+
+def _line_gap(rows: list[list[Piece]], height: float) -> float:
+    """The gap (centre to centre) below which a line is the next line of a cell, or 0 when the run's gaps do not fall in two groups.
+    The gaps are split where that separates them best (largest difference of the logarithms' means between the groups)."""
+    gaps = sorted(_centre(b) - _centre(a) for a, b in zip(rows, rows[1:]))
+    if len(gaps) < 2 or gaps[0] <= 0:
+        return 0.0
+    logs = [math.log(g) for g in gaps]
+
+    def between(k):
+        low, high = logs[:k], logs[k:]
+        return k * (len(logs) - k) * (sum(high) / len(high) - sum(low) / len(low)) ** 2
+
+    k = max(range(1, len(gaps)), key=between)
+    small, large = gaps[:k], gaps[k:]
+    if (statistics.median(large) < LINE_GAP_SPREAD * statistics.median(small) or small[-1] > LINE_GAP_MOST * height
+            or len(small) > LINE_GAPS_PER_ROW * len(large)):
+        return 0.0
+    return (small[-1] * large[0]) ** .5
+
+
+def _full(rows, i) -> bool:
+    """Whether the rows just above and below row ``i`` fill most of the columns: a single piece between them is of the same table."""
+    usual = statistics.median(len(row) for row in rows if len(row) >= 2)
+    return 0 < i < len(rows) - 1 and min(len(rows[i - 1]), len(rows[i + 1])) >= max(3, usual - 1)
+
+
+def _logical(rows: list[list[Piece]], height: float, width: float, lean: float = 0.0) -> list[list[list[list[Piece]]]]:
+    """A run whose rows may include rows of a single piece, as runs of logical rows: a single piece joins the row above when it
+    is the next line of one of its cells; one that does not ends the run, as it did before."""
+    core = [row for row in rows if len(row) >= 2]
+    gutters = _gutters(core, width, lean) if len(core) >= MIN_ROWS else []
+    cut = _line_gap(rows, height) if gutters else 0.0
+    runs: list[list[list[list[Piece]]]] = [[]]
+
+    def bands(row):
+        return {_band(p, gutters, lean) for p in row}
+
+    def fits(row):
+        return all(not any(a < g[1] and b > g[0] for g in gutters) for a, b in (_across(p, lean) for p in row))
+
+    for i, row in enumerate(rows):
+        above = runs[-1][-1] if runs[-1] else None
+        follows = (cut and above is not None and _centre(row) - _centre(rows[i - 1]) < cut and fits(row)
+                   and bands(row) <= bands(rows[i - 1]) and len(above) < LINES_IN_CELL
+                   and (len(bands(row)) < len(gutters) + 1 or len(bands(rows[i - 1])) < len(gutters) + 1))
+        if follows:
+            above.append(row)
+        elif len(row) >= 2 or (gutters and above is not None and fits(row) and _full(rows, i)):
+            runs[-1].append([row])
+        else:
+            runs.append([])
+    return [run for run in runs if run]
+
+
+def _heights(pieces: list[Piece]) -> list[float]:
+    """Where the rows of these pieces are (their middles, top down)."""
+    return [_centre(row) for row in _rows(pieces)]
+
+
+def _matching(small: list[float], big: list[float], height: float) -> float:
+    """The share of ``small`` that has a counterpart in ``big`` within ``SIDE_ALIGNED`` line heights, after the best map of one onto the
+    other that keeps the row pitch (the two halves of one photographed table drift apart a little)."""
+    big = sorted(big)
+
+    def near(y):
+        k = bisect.bisect_left(big, y)
+        return min(abs(y - big[j]) for j in (k - 1, k) if 0 <= j < len(big))
+
+    span = small[-1] - small[0]
+    best = sum(near(y) <= SIDE_ALIGNED * height for y in small) / len(small)  # as they stand: the smaller part may lie in the middle of the other
+    for lo in small[:SIDE_ANCHORS]:
+        for hi in small[-SIDE_ANCHORS:]:
+            if hi - lo < 0.5 * span:
+                continue
+            for first in big[:SIDE_ANCHORS]:
+                for last in big[-SIDE_ANCHORS:]:
+                    if last - first < 0.5 * span:
+                        continue
+                    scale = (last - first) / (hi - lo)
+                    if abs(scale - 1) > SIDE_DRIFT:
+                        continue
+                    share = sum(near(first + scale * (y - lo)) <= SIDE_ALIGNED * height for y in small) / len(small)
+                    best = max(best, share)
+    return best
+
+
+def _sides(pieces: list[Piece], height: float, depth: int = 2) -> list[list[Piece]] | None:
+    """The page's pieces as parts that are tables side by side, or None. A strip free of pieces (a few wide ones, such as a
+    heading over both, may cross it) cuts the page in two; the parts are separate tables when their rows are not at the same
+    heights. Rows at the same heights are one wide table with a wide gap in it."""
+    spans = sorted(((p.bbox[0], p.bbox[2], p) for p in pieces), key=lambda s: s[:2])
+    if len(spans) < 4 * MIN_ROWS:
+        return None
+    total = max(s[1] for s in spans) - spans[0][0]
+    narrow = [s for s in spans if s[1] - s[0] <= SIDE_WIDEST * total]
+    if not narrow:
+        return None
+    cuts, reach = [], narrow[0][1]
+    for x0, x1, _ in narrow:
+        if x0 - reach >= SIDE_GAP * height:
+            cuts.append((reach + x0) / 2)
+        reach = max(reach, x1)
+    best = None
+    for cut in cuts:
+        if sum(s[0] < cut < s[1] for s in spans) > SIDE_CROSSED * len(spans):
+            continue
+        left = [s[2] for s in spans if (s[0] + s[1]) / 2 <= cut]
+        right = [s[2] for s in spans if (s[0] + s[1]) / 2 > cut]
+        if min(len(left), len(right)) < 2 * MIN_ROWS:
+            continue
+        one, two = _heights(left), _heights(right)
+        if min(len(one), len(two)) < SIDE_ROWS:
+            continue
+        share = _matching(*sorted((one, two), key=len), height)
+        if best is None or share < best[0]:
+            best = share, left, right
+    if best is None or best[0] > SIDE_MATCHING:
+        return None
+    parts = []
+    for part in best[1:]:
+        more = _sides(part, height, depth - 1) if depth > 1 else None
+        parts += more or [part]
+    return parts
+
+
+def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False) -> list[TableRows]:
     """Unruled tables in an OCR result whose ``scale`` is pixels per point. A line any of whose words
     falls in a table belongs to it whole: a table is returned only when every word of its lines is
-    one of its cells' words."""
+    one of its cells' words. With ``cell_lines``, the next line of a cell is part of that cell, not a row of its own."""
     if not lines:
         return []
     heights = [line.bbox[3] - line.bbox[1] for line in lines if line.bbox[3] > line.bbox[1]]
@@ -226,25 +419,59 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
             twins = [(dup, piece if kept is twin else kept) for dup, kept in twins] + [(twin, piece)]
         else:
             twins.append((piece, twin))
-    rows = _rows(pieces)
-    tables: list[TableRows] = []
-    run: list[list[Piece]] = []
+    def find(group: list[Piece]) -> list[TableRows]:
+        # A stray mark as tall as several lines (a shadow, the edge of the sheet) overlaps them all and would make one row of them.
+        rows = _rows([p for p in group if p.bbox[3] - p.bbox[1] <= TALL * height] if cell_lines else group)
+        found_tables: list[TableRows] = []
+        run: list[list[Piece]] = []
 
-    def close():
-        if len(run) >= MIN_ROWS:
-            table = _table(run, GUTTER_HEIGHTS * height, rtl, layout)
-            if table is not None:
-                tables.append(table)
+        def close():
+            if not cell_lines:
+                if len(run) >= MIN_ROWS:
+                    table = _table([[row] for row in run], GUTTER_HEIGHTS * height, rtl, layout)
+                    if table is not None:
+                        found_tables.append(table)
+                return
+            core = [row for row in run if len(row) >= 2]
+            if len(core) < MIN_ROWS:
+                return
+            best: list[TableRows] = []
+            for gutter in (GUTTER_HEIGHTS, GUTTER_NARROW):  # a narrower strip between columns, when the first leaves two pieces in one
+                width = gutter * height
+                lean = _leaning(core, width)
+                groups = [g for g in _logical(run, height, width, lean) if sum(len(r[0]) >= 2 for r in g) >= MIN_ROWS]
+                built = [_table(g, width, rtl, layout, lean) for g in groups]
+                made = []
+                for g, t in zip(groups, built):
+                    made += [t] if t is not None else _parts(g, width, rtl, layout, lean)
+                if sum(len(t.lines) for t in made) > sum(len(t.lines) for t in best):
+                    best = made
+                if all(t is not None for t in built):
+                    break
+            found_tables.extend(best)
 
-    for row in rows:
-        cellish = len(row) >= 2 and all(len(p.words) <= MAX_CELL_WORDS for p in row)
-        near = run and _top(row) - _bottom(run[-1]) <= NEAR * height
-        if cellish and (not run or near):
-            run.append(row)
-            continue
+        for row in rows:
+            over = sum(len(p.words) > MAX_CELL_WORDS for p in row)
+            short = not over or cell_lines and over == 1 and len(row) >= 3 and all(len(p.words) <= LONG_CELL_WORDS for p in row)
+            cellish = len(row) >= 2 and short
+            near = run and _top(row) - _bottom(run[-1]) <= NEAR * height
+            if cellish and (not run or near):
+                run.append(row)
+                continue
+            if cell_lines and run and near and len(row) == 1 and short:
+                run.append(row)  # perhaps the next line of a cell: ``_logical`` decides
+                continue
+            close()
+            run = [row] if cellish else []
         close()
-        run = [row] if cellish else []
-    close()
+        return found_tables
+
+    tables = find(pieces)
+    if cell_lines:
+        sides = _sides(pieces, height)
+        parts = [find(side) for side in sides] if sides else []
+        if sum(bool(part) for part in parts) >= 2:
+            tables = [table for part in parts for table in part]
     # A line cut across a table's edge (part in the table, part out) would lose words: such a table is dropped.
     out = []
     for table in tables:

@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
@@ -45,6 +46,8 @@ BESIDE_ROWS = 5  # rows a narrow column has at least, to be told from a table's 
 BESIDE_MATCH = 0.6  # of the shorter column's rows stand level with one of the other's, after the best shift: rows of a table
 BESIDE_WIDE = 7.0  # line heights: one of the two sides has lines about this long, at least; two narrow ones are a table's
 BESIDE_NEAR = 0.2  # line heights: rows this near are level
+CUT_SAME = 0.8  # of the narrower one's width: a column and the one below it lie under one another ...
+CUT_GAP = 1.5  # ... at most this many line heights apart: they are one column that was cut across
 COLUMN_CROSSED = 0.05  # of the pieces may cross the empty strip between two columns
 _MEAN, _STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 
@@ -279,11 +282,8 @@ def upright(pieces) -> bool:
     return level >= standing
 
 
-def cut(gray, piece: Piece, near: bool = False, paper: int = 255):
-    """The piece as a level image at the page's own resolution, with its margins; and ``back(x, y)``, the page position of a
-    position in that image. Where the cut reaches past the page it is filled with ``paper``."""
-    from PIL import Image
-
+def frame(piece: Piece, near: bool = False):
+    """The size of a piece's level image, with its margins, and ``back(x, y)``: the page position of a position in that image."""
     ends, sides = MARGIN_ENDS * piece.height, (MARGIN_NEAR if near else MARGIN_SIDES) * piece.height
     width, height = max(8, round(piece.width + 2 * ends)), max(8, round(piece.height + 2 * sides))
     c, s = math.cos(piece.angle), math.sin(piece.angle)
@@ -294,6 +294,15 @@ def cut(gray, piece: Piece, near: bool = False, paper: int = 255):
             across += piece.offset(along)
         return piece.centre[0] + c * along - s * across, piece.centre[1] + s * along + c * across
 
+    return width, height, back
+
+
+def cut(gray, piece: Piece, near: bool = False, paper: int = 255):
+    """The piece as a level image at the page's own resolution, and ``back`` (``frame``). Where the cut reaches past the page
+    it is filled with ``paper``."""
+    from PIL import Image
+
+    width, height, back = frame(piece, near)
     if piece.bend:
         step = max(4, round(piece.height / 2))
         edges = [*range(0, width, step), width]
@@ -301,7 +310,8 @@ def cut(gray, piece: Piece, near: bool = False, paper: int = 255):
                    for x0, x1 in zip(edges, edges[1:])]
         image = gray.transform((width, height), Image.Transform.MESH, patches, Image.Resampling.BICUBIC, fillcolor=paper)
     else:
-        (x0, y0) = back(0, 0)
+        c, s = math.cos(piece.angle), math.sin(piece.angle)
+        x0, y0 = back(0, 0)
         image = gray.transform((width, height), Image.Transform.AFFINE, (c, -s, x0, s, c, y0), Image.Resampling.BICUBIC, fillcolor=paper)
     return image, back
 
@@ -352,41 +362,111 @@ def stand(engine, image, pieces, find, vote=None):
     return degrees, image, pieces
 
 
+LEVEL_EVEN = (0.3, 0.0, 3.0)  # how many long lines' weight says that the tilt is the same all over the page: tried in turn ...
+LEVEL_BETTER = 1.05  # ... and one is taken when it stacks the pieces in rows this many times as well as the first
+
+
 class Level:
     """The page with its rows made level: a camera held at an angle tilts them by an amount that changes over the page.
     ``boxes`` are the pieces' boxes there, and ``lean`` is how far the columns lean (``_lean``)."""
 
     def __init__(self, pieces):
-        import numpy as np
-
-        slope = np.tan([p.angle for p in pieces])
-        centres = np.array([p.centre for p in pieces], float)
-        long = np.array([p.width > 3 * p.height and abs(math.tan(p.angle)) < 0.6 for p in pieces])
-        if long.sum() < 6:
-            a, b, c = (float(np.median(slope[long])) if long.any() else 0.0), 0.0, 0.0
-        else:
-            origin, spread = centres.mean(0), max(1.0, np.abs(centres - centres.mean(0)).max())
-            design = np.c_[np.ones(len(pieces)), (centres - origin) / spread]
-            length = np.array([p.width for p in pieces]) * long
-            weight = length
-            for _ in range(8):  # the middle plane, not the mean: a title set at a slant does not tilt the page
-                root = np.sqrt(weight)
-                plane = np.linalg.lstsq(design * root[:, None], slope * root, rcond=None)[0]
-                weight = length / np.maximum(np.abs(design @ plane - slope), 0.003)
-            b, c = (plane[1:] / spread).tolist()
-            a = float(plane[0]) - b * origin[0] - c * origin[1]
-        self._plane = a, b, c
         self.lean = _lean(pieces)
-        self.boxes = []
-        for piece in pieces:
-            xs = [x for x, _ in piece.corners()]
-            bend = [piece.offset(place * piece.width / 2) for place in (-0.8, -0.4, 0.0, 0.4, 0.8)]
-            y = self._to(piece.centre[0], piece.centre[1] + sum(bend) / len(bend))
-            self.boxes.append([min(xs), y - piece.height / 2, max(xs), y + piece.height / 2])
+        tilts = _tilts(pieces)
+        ways = [[self._box(piece, tilt) for piece in pieces] for tilt in tilts]
+        # A few long lines set at a hair must not bend a flat table; a curled sheet is bent. The rows tell.
+        best = max(range(len(ways)), key=lambda k: _in_rows(ways[k]) * (1 if k else LEVEL_BETTER)) if len(ways) > 1 else 0
+        self.boxes = ways[best]
+        self._pieces, self._tilt = pieces, tilts[best]
 
-    def _to(self, x, y):
-        a, b, c = self._plane
-        return y - (a * x + b * x * x / 2 + c * x * y)
+    def rows(self) -> list[list[float]]:
+        """The pieces' boxes with the tilt moved until they stand in rows best: for tables, whose short cells say little about the
+        slope by themselves. Running text has no rows across its columns, and keeps ``boxes``."""
+        tilt = _by_rows(self._pieces, self.boxes, self._tilt)
+        return self.boxes if tilt == self._tilt else [self._box(piece, tilt) for piece in self._pieces]
+
+    @staticmethod
+    def _box(piece, plane):
+        a, b, c = plane
+        xs = [x for x, _ in piece.corners()]
+        bend = [piece.offset(place * piece.width / 2) for place in (-0.8, -0.4, 0.0, 0.4, 0.8)]
+        x, y = piece.centre[0], piece.centre[1] + sum(bend) / len(bend)
+        y -= a * x + b * x * x / 2 + c * x * y
+        return [min(xs), y - piece.height / 2, max(xs), y + piece.height / 2]
+
+
+def _tilts(pieces):
+    """What the long pieces say about the slope of the rows, as ``a + b * x + c * y``: one answer, or one for each ``LEVEL_EVEN``."""
+    import numpy as np
+
+    slope = np.tan([p.angle for p in pieces])
+    centres = np.array([p.centre for p in pieces], float)
+    long = np.array([p.width > 3 * p.height and abs(math.tan(p.angle)) < 0.6 for p in pieces])
+    if long.sum() < 6:
+        return [(float(np.median(slope[long])) if long.any() else 0.0, 0.0, 0.0)]
+    origin, spread = centres.mean(0), max(1.0, np.abs(centres - centres.mean(0)).max())
+    design = np.c_[np.ones(len(pieces)), (centres - origin) / spread]
+    length = np.array([p.width for p in pieces]) * long
+    planes = []
+    for lines in LEVEL_EVEN:
+        even = math.sqrt(lines * float(np.median(length[long])) / 0.01) * np.eye(3)[1:]
+        weight = length
+        for _ in range(8):  # the middle plane, not the mean: a title set at a slant does not tilt the page
+            root = np.sqrt(weight)
+            plane = np.linalg.lstsq(np.r_[design * root[:, None], even], np.r_[slope * root, 0, 0], rcond=None)[0]
+            weight = length / np.maximum(np.abs(design @ plane - slope), 0.003)
+        b, c = (plane[1:] / spread).tolist()
+        planes.append((float(plane[0]) - b * origin[0] - c * origin[1], b, c))
+    return planes
+
+
+def _in_rows(boxes) -> float:
+    """How well boxes stand in rows: the pairs of them at one height, counted in strips half a line high at two offsets."""
+    import numpy as np
+
+    height = median(box[3] - box[1] for box in boxes)
+    place = np.array([(box[1] + box[3]) / 2 for box in boxes]) / (0.5 * height)
+    return float(sum(int((np.unique(np.floor(place + start), return_counts=True)[1] ** 2).sum()) for start in (0.0, 0.5)))
+
+
+ROWS_PIECES = 12  # fewer pieces say nothing about rows
+ROWS_BETTER = 1.1  # times as well in rows as before, or the tilt is left
+ROWS_ROUNDS = 4  # of moving it: in steps of half a line across the page, halved when none helps
+
+
+def _by_rows(pieces, boxes, tilt):
+    import numpy as np
+
+    if len(pieces) < ROWS_PIECES:
+        return tilt
+    height = median(p.height for p in pieces)
+    a, b, c = tilt
+    x = np.array([p.centre[0] for p in pieces], float)
+    levelled = np.array([(box[1] + box[3]) / 2 for box in boxes])
+    y = np.array([p.centre[1] for p in pieces], float)
+    wide, tall = max(1.0, float(np.ptp(x))), max(1.0, float(np.ptp(y)))
+
+    def rows(moved):
+        place = (levelled - (moved[0] * x + moved[1] * x * x / 2 + moved[2] * x * y)) / (0.5 * height)
+        return sum(int((np.unique(np.floor(place + start), return_counts=True)[1] ** 2).sum()) for start in (0.0, 0.25, 0.5, 0.75))
+
+    moved = np.zeros(3)
+    first = best = rows(moved)
+    step = np.array([0.5 * height / wide, 2 * height / wide ** 2, 0.5 * height / (wide * tall)])
+    middle = (0.0, float(x.mean()), float(y.mean()))  # a change of slope across or down the page turns about its middle
+    for _ in range(ROWS_ROUNDS):
+        before = best
+        for k in range(3):
+            for way in (1, -1):
+                tried = moved.copy()
+                tried[k] += way * step[k]
+                tried[0] -= way * step[k] * middle[k]
+                score = rows(tried)
+                if score > 1.01 * best:
+                    moved, best = tried, score
+        if best == before:
+            step = step / 2
+    return tuple((np.array([a, b, c]) + moved).tolist()) if best > ROWS_BETTER * first else tilt
 
 
 LEANS = 25  # sideways moves tried, per pixel down the page ...
@@ -431,14 +511,19 @@ def _rows(boxes):
     return [sorted(row, key=lambda b: -b[2]) for _, _, row in rows]
 
 
-def read(engine, image, pieces, dpi: int):
+def read(engine, image, pieces, dpi: int, prepare=None, cut=cut, around=None):
     """The pieces' texts as Tesseract lines in the page's own pixels, read in batches, and the index of each one's piece.
-    A piece with no text is left out. ``engine`` has Tesseract's ``recognize_batch``; another reader can stand in for it."""
+    A piece with no text is left out. ``engine`` has Tesseract's ``recognize_batch``; another reader can stand in for it.
+    ``prepare(image, piece)`` makes a cut ready for it."""
     from heocr.ocr.tesseract import OcrLine, OcrWord
 
     gray = image.convert("L")
     paper = int(median(gray.resize((32, 32)).tobytes()))
-    cuts = [cut(gray, piece, _near(pieces, i), paper) for i, piece in enumerate(pieces)]
+    every = pieces if around is None else around  # all of the page's pieces, when only some are read
+    places = {id(piece): i for i, piece in enumerate(every)}
+    cuts = [cut(gray, piece, _near(every, places[id(piece)]), paper) for piece in pieces]
+    if prepare is not None:  # an image of the same size
+        cuts = [(prepare(image, piece), back) for (image, back), piece in zip(cuts, pieces)]
     lines = []
     for start in range(0, len(cuts), BATCH):
         for i, result in enumerate(engine.recognize_batch([c for c, _ in cuts[start:start + BATCH]], dpi, psm=7), start):
@@ -450,10 +535,12 @@ def read(engine, image, pieces, dpi: int):
             for word in words:
                 x0, y0, x1, y1 = word.bbox
                 xs, ys = zip(*(back(x, y) for x in (x0, x1) for y in (y0, y1)))
-                on_page.append(OcrWord(word.text, [min(xs), min(ys), max(xs), max(ys)], word.confidence))
+                on_page.append(OcrWord(word.text, [min(xs), min(ys), max(xs), max(ys)], word.confidence, marks_shown=word.marks_shown))
             lines.append((OcrLine(" ".join(w.text for w in words), pieces[i].bbox(), [w.confidence for w in words],
                                   (str(i), "0"), on_page,
-                                  word_order_restored=any(line.word_order_restored for line in result.lines)), i))
+                                  word_order_restored=any(line.word_order_restored for line in result.lines),
+                                  marks_turned=sum((line.marks_turned for line in result.lines), Counter()),
+                                  marks_unsure=sum(line.marks_unsure for line in result.lines)), i))
     return lines
 
 
@@ -480,7 +567,34 @@ def in_order(boxes, rtl: bool = True, lean: float = 0.0) -> list[list[list]]:
         leaning = _blocks([[b[0] + lean * (b[1] + b[3]) / 2, b[1], b[2] + lean * (b[1] + b[3]) / 2, b[3], b[4]] for b in boxes], height, 0)
         if _across(leaning) <= LEAN_ACROSS * across:
             blocks = leaning
-    return [[[b[4] for b in row] for row in block] for block in blocks]
+    return [[[b[4] for b in row] for row in block] for block in _one_under_another(blocks, height)]
+
+
+def _one_under_another(blocks, height):
+    """Columns that were cut across, put together again. On a folded or curled sheet the strip between two columns bends, so
+    that a line of one seems to cross it, and the page falls into pieces one below the other, each with the two columns. Where
+    nothing stands between two such pieces, the first column goes on in the lower one."""
+    def bounds(block):
+        boxes = [b for row in block for b in row]
+        return [f(b[i] for b in boxes) for i, f in enumerate((min, min, max, max))]
+
+    def column(block):
+        return len(block) >= COLUMN_ROWS and sum(len(row) == 1 for row in block) >= COLUMN_SINGLE * len(block)
+
+    def goes_on(upper, lower):
+        a, b = bounds(upper), bounds(lower)
+        return (min(a[2], b[2]) - max(a[0], b[0]) >= CUT_SAME * min(a[2] - a[0], b[2] - b[0])
+                and -height <= b[1] - a[3] <= CUT_GAP * height)
+
+    blocks, i = list(blocks), 0
+    while i + 3 < len(blocks):
+        right, left, right_below, left_below = blocks[i:i + 4]
+        if (all(map(column, blocks[i:i + 4])) and goes_on(right, right_below) and goes_on(left, left_below)
+                and not goes_on(right, left_below) and not goes_on(left, right_below)):
+            blocks[i:i + 4] = [right + right_below, left + left_below]
+        else:
+            i += 1
+    return blocks
 
 
 def _across(blocks) -> int:

@@ -25,7 +25,7 @@ from __future__ import annotations
 import io
 
 from heocr.contract import Document, Page, Unread, page_limit, pages_left_unread, time_up
-from heocr.ocr.regions import MAX_RENDER_PIXELS, RENDER_DPI, has_ink
+from heocr.ocr.regions import MAX_RENDER_PIXELS, RENDER_DPI, has_ink, text_marks
 
 MIN_DPI = 50  # a smaller declared resolution is a placeholder (JFIF's 1:1 aspect, 72 by default in some tools)
 MAX_DPI = 2400
@@ -109,12 +109,17 @@ def read_image(body: bytes, doc: Document) -> None:
             flags.append("image_downscaled")
         image_format = (image.format or "").lower()
         signals = {"image_format": image_format, "frame": index, "dpi": round(dpi, 1), "pixels": list(frame.size)}
+        few = None
         if not has_ink(frame):
+            few = len(text_marks(frame))  # a page number or one short line is far less ink than has_ink asks for
+        if few == 0:
             if doc._ocr_settings is not None:
                 doc.unread.append(Unread(scope="page", reason="ocr_skipped_no_ink", page=index,
                                          detail="image below the ink threshold; OCR was not run"))
             doc.pages.append(Page(index, round(width, 2), round(height, 2), "empty", "none", signals, {"chars_total": 0, "chars_read": 0, "status": "nothing_to_read"}, flags))
             continue
+        if few:
+            signals["few_text_marks"] = few
         exif = image.getexif() if image.format == "JPEG" and doc._rtl else {}
         camera_jpeg = bool(exif.get(271) or exif.get(272))  # Camera Make or Model.
         if (doc._ocr_settings is not None and doc._handwriting is None
@@ -133,6 +138,8 @@ def read_image(body: bytes, doc: Document) -> None:
             from PIL import ImageOps
 
             options["form_image"] = ImageOps.exif_transpose(copied)
+        if (doc._ocr_settings or {}).get("under_stamps") and copied.mode not in ("L", "1", "LA", "I", "I;16", "F"):
+            options["colour_image"] = _oriented(copied).convert("RGB")  # the page itself is read in grey levels
         max_edge = (doc._ocr_settings or {}).get("phone_max_edge")
         if max_edge is not None and max(frame.size) > max_edge:
             factor = max_edge / max(frame.size)
@@ -143,6 +150,8 @@ def read_image(body: bytes, doc: Document) -> None:
             scale *= factor
             flags.append("ocr_phone_raster_downscaled")
             signals["ocr_pixels"] = list(size)
+        if "colour_image" in options and options["colour_image"].size != frame.size:
+            options["colour_image"] = options["colour_image"].resize(frame.size, Image.Resampling.BICUBIC)
         _ocr_page(doc, index, None, round(width, 2), round(height, 2), "T5", signals, PageText(), flags,
                   rendered=(frame, scale), camera_jpeg=camera_jpeg, hybrid_image=hybrid_image, **options)
         if doc._handwriting is None and "form_image" in options and signals.get("ocr_hybrid") != "hosted":

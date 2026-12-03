@@ -69,7 +69,7 @@ _LATIN = re.compile("[A-Za-z]")
 _MARKS = "\u200e\u200f\u202a-\u202e\u2066-\u2069"  # direction marks: OCR puts them at line ends; never removed
 _END_OF_SENTENCE = re.compile(rf"[.!?\u2026:\u05c3][\"'\u201d\u2019\u05f4)\]{_MARKS}]*\Z")  # a stop, then any closing marks
 _HYPHEN = re.compile(rf"(\w)([-\u2010\u2011\u05be\u00ad])[{_MARKS}]*\Z")  # hyphen-minus, hyphens, maqaf, soft hyphen
-_MARKER = re.compile(r"\A\s*(?:[\u2022\u00b7\u25cf\u25aa\u25a0\u25e6\u2023*]|[-\u2013\u2014]\s|\(?\d{1,3}(?:\.\d{1,3})*[.)]\s|\d{1,2}(?:\.\d{1,2})+\s|[\u05d0-\u05d9][.)]\s|\([\u05d0-\u05d9]\))")  # a bullet, a number, a letter
+_MARKER = re.compile(r"\A\s*(?:[\u2022\u00b7\u25cf\u25aa\u25a0\u25e6\u2023\u2610-\u2612*]|[-\u2013\u2014]\s|\(?\d{1,3}(?:\.\d{1,3})*[.)]\s|\d{1,2}(?:\.\d{1,2})+\s|[\u05d0-\u05d9][.)]\s|\([\u05d0-\u05d9]\))")  # a bullet, a number, a letter
 _TOKEN_EDGE = re.compile(rf"\A[\W_]+|[\W_]+\Z|[{_MARKS}]")
 _INLINE_ROLES = ("body", "textbox")
 

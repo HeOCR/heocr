@@ -204,5 +204,39 @@ class TablesAreNotColumnsTest(unittest.TestCase):
         self.assertEqual(" ".join(b.text for b in doc.blocks if b.kind == "text").split(), (said(right) + " " + said(left)).split())
 
 
+TALL = (-260, 1050)  # lowest and highest point of a font with room above and below its letters, such as Heebo
+
+
+class TallFontTest(unittest.TestCase):
+    """The same pages in a font whose boxes are 1.31 times its size: what is read and cut doesn't change."""
+
+    def setUp(self) -> None:
+        patch = mock.patch(f"{__name__}.read", lambda lines, **page: heocr.extract(make_pdf([PdfPage(lines=list(lines), font_box=TALL, **page)]), ocr=False))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+
+class TallFontColumnsTest(TallFontTest, TextColumnsTest):
+    test_a_ruled_table_stays_in_its_column = None  # its order holds, but paragraphs are still told apart by box heights
+
+    def test_a_gutter_of_less_than_a_box_height(self) -> None:
+        room = 240.0  # 10 points between columns of 12-point type, LaTeX's own gap: 0.83 of the type size, 0.64 of the box
+        right, left = [story("ראשון", 34), story("שני", 27)], [story("שלישי", 25), story("רביעי", 38)]
+        lines = column(right, 543, room, 760, size=12, leading=14.5)[0] + column(left, 543 - room - 10, room, 760, size=12, leading=14.5)[0]
+        self.assert_order(read(lines), right, left)
+
+
+class TallFontTablesTest(TallFontTest, TablesAreNotColumnsTest):
+    def test_a_table_of_text_whose_boxes_overlap_from_line_to_line(self) -> None:
+        # Cells that wrap, 14.5 points from line to line and from row to row: only the white below a row's shorter cell shows
+        # the rows, and the boxes (15.7 points) would hide it.
+        room, lines, y = 240.0, [], 760.0
+        for n in range(8):
+            cells = [wrap(story(f"תא{'אב'[c]}{n}", 9 + (n * 5 + c * 7) % 14), room, 12.0) for c in (0, 1)]
+            for c, cell in enumerate(cells):
+                lines += [TextLine(t, 543 - c * (room + 10), y - 14.5 * i, 12.0) for i, t in enumerate(cell)]
+            y -= 14.5 * max(map(len, cells))
+        self.assertNotIn("reading_order_column_major_unverified", read(lines).pages[0].flags)
+
 if __name__ == "__main__":
     unittest.main()

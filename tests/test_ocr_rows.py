@@ -9,6 +9,7 @@ from unittest import mock
 
 import heocr
 from heocr.ocr.tesseract import OcrLine, OcrWord
+from heocr.pdf import ocrrows
 from heocr.pdf.ocrrows import table_rows
 
 SCALE = 300 / 72  # pixels per point at 300 dpi
@@ -267,6 +268,139 @@ class OcrRowsReaderTest(unittest.TestCase):
         for n, (x, y, text) in enumerate(paragraphs, 1):
             rows.append(f"5\t1\t{n}\t1\t1\t1\t{x}\t{y}\t700\t{H}\t90.0\t{text}")
         self.tsv.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+def piece(text: str, x0: float, x1: float, top: float, block: str = "0") -> OcrLine:
+    """One photographed piece of text: its own OCR line, one word per word of the text spread over the width."""
+    words = text.split()
+    step = (x1 - x0) / len(words)
+    ws = [OcrWord(w, [x1 - (i + 1) * step + 4, top, x1 - i * step - 4, top + H], 90.0) for i, w in enumerate(words)]
+    return OcrLine(text, [x0, top, x1, top + H], [90.0] * len(ws), (block, "1"), ws)
+
+
+COLUMNS = [(2000, 2300), (1600, 1850), (1200, 1450)]  # right column first; free strips of 150 pixels between them
+
+
+def grid(rows, pitch: float = 100, top: float = 300, lean: float = 0.0):
+    """Pieces of a table: ``rows`` holds, per row, per column, the lines of its cell (none when the cell is empty). A cell's
+    next line stands 50 pixels below the one before; a row starts ``pitch`` pixels below the last line of the row above."""
+    out, y = [], top
+    for row in rows:
+        for c, cell in enumerate(row):
+            for k, text in enumerate(cell):
+                x0, x1 = COLUMNS[c]
+                out.append(piece(text, x0 + lean * (y + 50 * k), x1 + lean * (y + 50 * k), y + 50 * k, str(len(out))))
+        y += pitch + 50 * (max(len(cell) for cell in row) - 1)
+    return out
+
+
+def texts(table):
+    return [["\n".join(p.text for p in cell) for cell in row] for row in table.rows]
+
+
+class CellLinesTest(unittest.TestCase):
+    ROWS = [
+        [["מספר"], ["תאריך"], ["סכום"]],
+        [["17"], ["02.05.2021", "ועוד"], ["4,310"]],
+        [["23"], ["11.08.2021"], ["980", "ש״ח"]],
+        [["31"], ["29.12.2021"], ["12,045"]],
+        [["42"], ["06.03.2022"], ["57"]],
+    ]
+
+    def test_the_next_line_of_a_cell_is_part_of_the_cell(self) -> None:
+        tables = table_rows(grid(self.ROWS), SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(len(tables), 1)
+        self.assertEqual(texts(tables[0]), [
+            ["מספר", "תאריך", "סכום"], ["17", "02.05.2021\nועוד", "4,310"], ["23", "11.08.2021", "980\nש״ח"],
+            ["31", "29.12.2021", "12,045"], ["42", "06.03.2022", "57"],
+        ])
+
+    def test_without_the_option_every_line_is_a_row(self) -> None:
+        # the earlier behaviour, for scans: a line with one piece ends the run of rows
+        tables = table_rows(grid(self.ROWS), SCALE, rtl=True)
+        self.assertTrue(all(len(row) == 3 for table in tables for row in table.rows))
+        self.assertLess(sum(len(t.rows) for t in tables), len(self.ROWS))
+
+    def test_a_table_of_one_line_rows_is_not_joined(self) -> None:
+        rows = [[[str(10 * r)], ["05.0%d.2021" % (r % 9 + 1)], ["1,%d00" % r] if r % 2 else []] for r in range(8)]
+        tables = table_rows(grid(rows, pitch=70), SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(sum(len(t.rows) for t in tables), 8)
+
+    def test_a_heading_far_below_a_row_is_a_row_not_a_line(self) -> None:
+        rows = self.ROWS[:3] + [[["סיכום"], [], []]] + self.ROWS[3:]
+        tables = table_rows(grid(rows), SCALE, rtl=True, cell_lines=True)
+        self.assertNotIn("סיכום", [cell for table in tables for row in texts(table) for cell in row if "\n" in cell])
+
+    def test_columns_that_lean_are_found(self) -> None:
+        tables = table_rows(grid(self.ROWS, lean=0.12), SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(len(tables), 1)
+        self.assertEqual(texts(tables[0])[1], ["17", "02.05.2021\nועוד", "4,310"])
+
+    def test_two_tables_side_by_side_are_two_tables(self) -> None:
+        left = [[[f"{r}", ], [f"{r * 7},5"]] for r in range(1, 11)]
+        right = [[[f"א{r}"], [f"ב{r}"], [f"{r}00"]] for r in range(1, 7)]
+        pieces = []
+        for r, row in enumerate(left):
+            for c, cell in enumerate(row):
+                x0, x1 = [(200, 350), (450, 700)][c]
+                pieces.append(piece(cell[0], x0, x1, 300 + 70 * r, f"L{r}{c}"))
+        for r, row in enumerate(right):
+            for c, cell in enumerate(row):
+                x0, x1 = [(1700, 1800), (1500, 1650), (1300, 1450)][c]
+                pieces.append(piece(cell[0], x0, x1, 335 + 100 * r, f"R{r}{c}"))
+        tables = table_rows(pieces, SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(sorted(len(t.rows) for t in tables), [6, 10])
+
+    def test_one_wide_table_with_a_wide_gap_is_one_table(self) -> None:
+        pieces = []
+        for r in range(8):
+            for c, (x0, x1) in enumerate([(2000, 2150), (1700, 1850), (700, 850), (400, 550)]):
+                pieces.append(piece(f"{r}{c}7", x0, x1, 300 + 100 * r, f"{r}{c}"))
+        tables = table_rows(pieces, SCALE, rtl=True, cell_lines=True)
+        self.assertEqual([len(t.rows) for t in tables], [8])
+
+    def test_a_table_in_the_middle_of_other_lines_is_not_cut_at_a_wide_gap(self) -> None:
+        # Its left columns have lines of their own above them, its right ones above and below: the rows still stand at the same heights.
+        pieces = [piece("כותרת", 400, 700, 100, "t"), piece("עוד", 450, 700, 190, "u")]
+        pieces += [piece(f"מילה{k}", 1800, 2150, y, f"r{k}") for k, y in enumerate((100, 190, 280, 370, 460, 1500, 1600, 1700, 1850, 1950))]
+        for r in range(6):
+            for c, (x0, x1) in enumerate([(2000, 2150), (1700, 1850), (700, 850), (400, 550)]):
+                pieces.append(piece(f"{r}{c}7", x0, x1, 600 + 120 * r, f"{r}{c}"))
+        self.assertIsNone(ocrrows._sides([p for line in pieces for p in ocrrows._pieces(line, 100)], 50))
+
+    GOODS = [["שולחן עגול לשישה, עץ אורן", "3", "380", "1,140"], ["כיסא", "16", "95", "1,520"], ["מדף", "2", "610", "1,220"], ["ארון", "1", "350", "350"]]
+    PLACES = [(1500, 2100), (1200, 1290), (800, 950), (400, 600)]
+
+    def goods(self, top=300, pitch=90):
+        return [piece(text, x1 - 24 * len(text) if c == 0 else x0, x1, top + pitch * r, f"g{r}{c}")
+                for r, row in enumerate(self.GOODS) for c, (text, (x0, x1)) in enumerate(zip(row, self.PLACES))]
+
+    def test_one_longer_label_stands_in_a_table(self) -> None:
+        (table,) = table_rows(self.goods(), SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(texts(table), self.GOODS)
+        self.assertEqual([len(t.rows) for t in table_rows(self.goods(), SCALE, rtl=True)], [3])  # as before for scans read the ordinary way
+
+    def test_the_sums_below_a_table_do_not_undo_it(self) -> None:
+        sums = [piece(text, x0, x1, 700 + 90 * r, f"s{r}{c}") for r in range(2)
+                for c, (text, x0, x1) in enumerate((("סכום", 1900, 2100), ("4,230", 1550, 1750)))]
+        tables = table_rows(self.goods() + sums, SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(texts(tables[0]), self.GOODS)
+
+    def test_a_label_that_goes_on_below_does_not_end_the_table(self) -> None:
+        lines = self.goods(pitch=90)
+        lines = [line for line in lines if line.bbox[1] < 450] + [piece("מעץ מלא", 1850, 2100, 480, "w")] + [
+            piece(line.text, line.bbox[0], line.bbox[2], line.bbox[1] + 90, f"m{n}") for n, line in enumerate(lines) if line.bbox[1] >= 450]
+        tables = table_rows(lines, SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(len(tables), 1)
+        self.assertEqual([row[1:] for row in texts(tables[0]) if any(row[1:])], [row[1:] for row in self.GOODS])
+
+    def test_a_mark_several_lines_tall_beside_a_table_changes_nothing(self) -> None:
+        lines = self.goods()
+        mark = piece("ט", 100, 180, 330, "x")
+        for item in (mark, *mark.words):
+            item.bbox = [100, 330, 180, 560]
+        (table,) = table_rows([*lines, mark], SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(texts(table), self.GOODS)
 
 
 if __name__ == "__main__":

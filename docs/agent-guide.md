@@ -67,6 +67,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `route_unavailable`, `ocr_failed`, `ocr_call_failed` | A required route or OCR call failed; inspect `unread` and retry. |
 | `ocr_short_for_ink`, `table_cells_ink_unread`, `coverage_mismatch` | Detected ink, text found on a photo, or layer characters may be missing from output; review the page and `unread`. |
 | `render_dpi_reduced`, `deskewed`, `ocr_rest_blank` | OCR render resolution was reduced, image deskewed, or the non-table remainder found blank; check image and resulting text. |
+| `ocr_short_text_recovered`, `ocr_short_text_unread` | Short pieces of a scan's text that the page layout had left out were read by themselves, or look like text and could not be read; look at the boxes in `unread`. |
 | `dpi_assumed`, `image_downscaled` | Image DPI was assumed or the image downscaled; check OCR and coordinates. |
 | `page_rotated`, `text_sideways_on_screen`, `rotated_text_read`, `rotated_text_not_read`, `text_outside_page` | Rotation or text outside the displayed page affected reading; inspect the original and `unread`. |
 | `lone_surrogates_replaced` | Invalid Unicode surrogates were replaced; inspect the source text. |
@@ -82,6 +83,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | Flag | Meaning and consumer action |
 |---|---|
 | `ocr_unverified`, `ocr_short_for_ink` | OCR text may omit ink and has not been verified; compare important content with the original. |
+| `ocr_sign_unsure` | A "<" or ">" read by OCR could not be confirmed by its shape on the page; check its direction against the original. |
 | `from_image_region`, `from_embedded_image`, `layer_text_masked`, `repeated_image_text` | Text came from an image region or embedded image, overlapping layer text was masked, or a previous image reading was reused; inspect provenance and `checks.repeated_image`. |
 | `reading_order_region_appended`, `reading_order_region_placed`, `reading_order_rotated_appended` | Image or rotated text was appended or placed in flow; verify its position. |
 | `bidi_ambiguous_ltr_run`, `rtl_brackets_unverified` | Bidirectional ordering or brackets are uncertain; check against the source. |
@@ -90,6 +92,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `unmapped_characters`, `suspicious_glyph_mapping`, `implausible_date`, `implausible_time`, `digit_groups_suspect` | Text contains unmapped/suspicious glyphs, an implausible date/time, or suspect digit groups; verify against the source. |
 | `digit_groups_confirmed`, `numbers_from_second_reading`, `numbers_read_by_number_model` | A number was checked or supplied by a second reading; inspect `checks`, and verify important values. |
 | `number_disagreement`, `numbers_unconfirmed` | Number readings disagree or are not confirmed; inspect `checks` and verify. |
+| `table_figures_unconfirmed` | Figures of a table that was hard to read were not borne out by a second reading; verify the cells or lines with the same flag against the page. |
 | `ruled_table`, `unruled_table`, `table_rows_unruled`, `table_grid_unresolved`, `table_cells_ink_unread` | Table structure was inferred, rows unruled, grid unresolved, or ink left unread; check cells and original. |
 | `table_ltr_layout` | A Hebrew table has left-to-right layout; preserve or check its layout. |
 | `page_furniture`, `site_menu`, `site_footer_menu` | Block classified as recurring furniture or site navigation; use `role` when selecting content. |
@@ -113,7 +116,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `nested_table`, `image_not_read`, `hidden_text_dropped`, `white_text_dropped` | Nested or hidden content was flattened or omitted; inspect the source. |
 | `ocr_failed`, `ocr_empty_with_ink`, `faint_ink_read` | OCR failed, found no text despite ink, or read faint ink; verify the cell. |
 | `table_cell_unconfirmed`, `table_cell_garbled`, `table_cell_not_a_number` | OCR cell readings are uncertain, garbled, or nonnumeric in a numeric column; inspect `readings`, `unread`, and source. |
-| `number_disagreement`, `number_read_by_number_model`, `number_read_at_half_resolution` | Number readings disagreed, or a number model or lower-resolution retry supplied the reading; inspect `readings` and verify. |
+| `number_disagreement`, `number_read_again`, `number_read_by_number_model`, `number_read_at_half_resolution` | Number readings disagreed, or a closer look, a number model or a lower-resolution retry supplied the reading; inspect `readings` and verify. |
 
 ## OCR models and export formats
 

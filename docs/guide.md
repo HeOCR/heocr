@@ -929,7 +929,7 @@ if "time_limit_reached" in doc.flags:
 
 ## The number checks
 
-heocr can read numbers a second time. Every second reading is logged next to the first, and a reviewer or a program can revert it. By default it does so for the numbers of scans, and for text-layer lines whose digit groups look reversed.
+heocr can read numbers a second time. Every second reading is logged next to the first, and a reviewer or a program can revert it. By default it does so for numbers that stand alone on a page read by OCR, and for text-layer lines whose digit groups look reversed.
 
 **On text-layer PDFs,** `check_numbers` chooses which lines are read again by OCR of their own image:
 
@@ -942,7 +942,15 @@ heocr can read numbers a second time. Every second reading is logged next to the
 
 A digit group is repaired only when the second reading confirms one of its two readings (`digit_groups_confirmed`). Otherwise it stays as read, flagged `digit_groups_suspect`. A block whose numbers disagree with the second reading is flagged `number_disagreement`, and one whose numbers could not all be confirmed is flagged `numbers_unconfirmed`.
 
-**On OCR pages,** the numbers of scans and scanned PDF pages are read again by default, and those of photos once: on a photo the second reading breaks more numbers than it mends, and it takes much longer. `--check-numbers suspect` (or `tables`, `all`) reads a photo's numbers again too, and `--check-numbers off` reads all of them once. Words with digits are read again by Tesseract's `eng` model, the number model, which reads digits better than `heb`. So are number segments, cut section labels, and the whole page once more. A reading replaces heb's only on fixed rules:
+**On OCR pages,** the default looks again at numbers that stand alone: a price at the end of a line, with or without its currency sign, a figure in a narrow column, a table cell that holds one number. A recognizer learns from lines of text, and misreads such a number more often than one in a sentence (62 as 02, 12 as 2, 33 as two letters). It works like this, on scans, photos and images in documents:
+- **Which:** a number with white on both sides, at least as wide as the number is high, that was read with some doubt. A currency sign or one unit after it (12 ק"מ) may stand with it. A short word without a digit that was read badly counts too, since it may be a number.
+- **How:** its ink decides where it ends. The crop is brought to a size that suits the recognizer, and the page's own model reads it again, in two sizes. Tesseract's `eng` model, which makes other mistakes, reads it too.
+- **When the new reading is taken:** a figure of one to four digits, when both sizes agree and are sure, or when one of them and `eng` agree and nothing speaks for the first reading. A number with a point, a comma or a percent sign only when `eng` reads the same too. Without `eng` installed, only figures on which both sizes agree change, with no warning.
+- **When nothing agrees:** the first reading stays. A figure that was doubtful from the start is flagged `number_disagreement`.
+
+Numbers inside sentences, dates and long numbers are read once. In the record, a line's two readings are in `checks.number_readings` with `lone: true` (`used: false` when the first one stayed), and its block is flagged `numbers_from_second_reading`. A table cell has them in `readings` and the flag `number_read_again`. `options.ocr.reread_numbers` is `"lone"`.
+
+**Every number again:** `--check-numbers suspect` (or `tables`, `all`) reads all the numbers of OCR pages a second time instead. This takes much longer, and inside sentences it can break a number that was right. Another model than the default one (stock `heb` as the fallback too), an opt-in reader or a layout uses it on scans by default. `--check-numbers off` reads all numbers once. Words with digits are read again by Tesseract's `eng` model, the number model, which reads digits better than `heb`. So are number segments, cut section labels, and the whole page once more. A reading replaces heb's only on fixed rules:
 - the number model must be confident, or the label sequence must vouch for it;
 - it never adds text that heb did not read.
 
@@ -972,6 +980,44 @@ thresholds are provisional, and it is not measured on a held-out set yet.
 
 A row of dots beside a label can keep Tesseract from reading the label, value or caption next to it, and the dots come out as junk. `--ocr-drop-leaders` (`ocr_drop_leaders=True`), off by default, paints over long rows (12 or more) of small, evenly spaced dots in the image Tesseract reads. Ellipses, decimal points and shorter rows stay, and table rules are still found on the page as it was. The thresholds were set on made-up pages and are not measured on a held-out set yet, so compare the result with the page.
 
+### Printed tick boxes on scans
+
+OCR has no sign for a tick box, so a scanned form does not say which option was chosen. On scans heocr finds square and round boxes by their shape and writes them in their line, before the option as printed: ☐ empty, ☑ ticked, ☒ crossed. `-f forms` reads these signs.
+
+- A box whose state is not clear gets no sign. `unread` then has a `checkbox_state_unsure` entry with its place.
+- A box needs print beside it. One as small as the letters counts only when it is drawn thinner than they are, stands alone, and is not the only one on the page, so that a ם or ס is never taken for a box.
+- Boxes in very heavy black-and-white scans, or with broken frames, can be missed. No sign does not mean that there is no box.
+- Photographs are not covered.
+- `--no-ocr-tick-boxes` (`ocr_tick_boxes=False`) turns it off.
+
+The thresholds are provisional, and not measured on a held-out set yet.
+
+### Numbers written one digit to a box
+
+An ID number, a date or an account number on a form often has a box for each digit, and the lines between them keep OCR from reading it. On scans heocr finds a single row of five or more equal boxes, joined, apart or open at the top. It sets the digits side by side without the lines, and reads them three times.
+
+- The number is written only when there is a digit for every filled box and all three readings agree. Two are enough for nine digits that pass the check digit of an Israeli ID or company number. Nine digits that do not pass it are written too, and their block has the flag `digit_boxes_check_digit`.
+- Otherwise nothing is guessed: `unread` has a `digit_boxes_unsure` entry with the place.
+- Only digits are read, not letters in boxes. Rows that are part of a larger table are read as a table.
+- `--no-ocr-digit-boxes` (`ocr_digit_boxes=False`) turns it off.
+
+The thresholds are provisional, and not measured on a held-out set yet.
+
+### Print under stamps, coloured pens and shading
+
+A stamp over a name joins its letters, and OCR misreads the line or drops it. On scans heocr finds other ink that crosses the print. It takes that ink out of the image Tesseract reads, and leaves the print as it is. There are two choices:
+
+- `colour` (`ocr_under_stamps="colour"`), the default: coloured ink only, on a colour scan.
+- `all` (`ocr_under_stamps=True`): also ink that is paler than the print, and grey shading behind a value. On a page copied several times, a thin line can be paler than the rest too, and some of it can be lost.
+
+- What the stamp itself says is read on its own, and given after the page's text when it reads surely (block flag `ocr_stamp_text`).
+- A word under such ink that was not read surely is listed in the page's signal `ocr_under_stamps`, and its block has the flag `covered_by_stamp`. Check such words and figures against the page.
+- Ink as dark as the print, such as a black pen or anything on a black-and-white scan or fax, cannot be told from it and stays.
+- `--ocr-under-stamps off` (`ocr_under_stamps=False`) turns it off. Photographs are not covered.
+- A page in thin, light print, or whose own print is pale in places (worn toner, a faint copy), is left alone, except for coloured ink.
+
+The thresholds are provisional, and not measured on a held-out set yet.
+
 ### Photographed pages
 
 The photo reader needs no download: its text detector is in the release wheel.
@@ -982,13 +1028,27 @@ Tesseract's page layout is made for flat scans. On a photo the sheet is tilted a
 2. Each piece is cut out along its own bend and read by the page's Tesseract model, in batches.
 3. The pieces are put in order by their positions, after the tilt of the sheet is taken off: columns of running text one after the other (also three, or the columns of an open book: its right page first), tables in rows, anything else row by row.
 
-It applies to image files that look like photos: the paper is lighter here and darker there, or the file is a JPEG that names no resolution, as chat apps save them. Scans and PDF pages are read as before. A sideways or upside-down photo is turned first: the pieces show which way its lines run, and a small classifier that comes with heocr looks at a few long lines to see where its head is. Only when it can't tell are those lines read both ways up. When the words average under 85 confidence, the page is read the ordinary way too, and the reading with more sure letters stays.
+It applies to image files that look like photos: the paper is lighter here and darker there, or the file is a JPEG that names no resolution, as chat apps save them. It applies as well to a PDF page that is one photo and nothing else, with no usable text layer (what a phone scanning app writes): the picture is read at its own resolution as an image file would be, and every box is in the page's coordinates, with its `/Rotate` entry and crop box applied (signal `photo_in_pdf_dpi`). A scan or a PDF scan with clean paper is read as before; only when heocr's own reading of it reports four or more table cells it misread, or 8% of the filled ones (`table_cell_garbled`, `table_cell_not_a_number`), or when a table without lines came out column by column, is it read piece by piece too, and that reading replaces the ordinary one unless the ordinary one has clearly more sure letters (flag `ocr_pieces_for_misread_tables`). Every figure in its tables is then read once more by itself. One that neither the same recognizer in two sizes nor Tesseract's `eng` model bears out is flagged `table_figures_unconfirmed`: the cell (or the line, in a block flagged `ocr_rows`), its block and the page, with the number of such cells and lines in the page signal `ocr_table_figures_unconfirmed`. The command line says so on stderr. Check those figures against the page. A sideways or upside-down photo is turned first: the pieces show which way its lines run, and a small classifier that comes with heocr looks at a few long lines to see where its head is. Only when it can't tell are those lines read both ways up. When the words average under 85 confidence, the page is read the ordinary way too, and the reading with more sure letters stays.
+
+Each piece is made level along its own ink, its leaning letters are stood up, its light is evened out and its edges sharpened before it is read; doubtful pieces, and photos that read badly as a whole, are read again from another preparation. A photo that stays hard to read carries the `ocr_short_for_ink` warning: check its figures against the photo.
 
 The page has the flag `ocr_photo_pieces` and the signal `ocr_pieces`. An install without the detector's file (one from the GitHub repository) reads a photo the ordinary way, and the document has the flag `photo_detector_unavailable`; `heocr --download-model ppocrv5_mobile_det` adds the file. `--no-ocr-photo-pieces` (`ocr_photo_pieces=False`) turns the photo reader off. Opt-in readers and layouts, and the fixed profiles, are not replaced by it.
 
 Text may be missing when at least a tenth of the text found on the photo, by its length along the lines, gave no words or only doubtful ones (averaging under 60 confidence). The page then has the flag `ocr_short_for_ink`, the status `partial` and an `unread` entry with that share; `coverage.pieces_unread_share` has it on every such page. Other OCR pages measure the ink outside the lines that were read (`coverage.ink_outside_ocr_share`), which on a photo would count the desk and the shadows. Text the detector did not find is not in the share, nor are words that were read wrongly but with confidence.
 
-Known limits: a cell with several lines of text can come out as several rows, and a page with two tables side by side can be read across both.
+Tables on a photo are found from the places of the pieces alone, with no ruling lines. A piece that stands under a cell of the row above, one line gap away (the gaps between the lines of a table fall in two groups: inside a cell, and between rows), is the next line of that cell: the cell keeps both lines, joined with a line break, and the row stays one row. Columns that lean on a tilted sheet are followed, and two tables side by side, whose rows are not at the same heights, are two tables.
+
+Known limits: a table whose rows are as close together as the lines of one cell (no ruling lines to tell them apart) keeps one row to a line, as does a table whose cells all wrap alike; a table on a badly curled sheet, whose cells of one row stand at different heights, or with columns that lean differently across the page, may not be found; two tables side by side whose rows happen to stand at the same heights, or one wide table with a wide gap in it that a curled sheet makes look like two, can be read wrongly; and a heading line of one cell right under the table's first row can be taken for the cell's next line.
+
+### Short text the page layout leaves out
+
+On a scan, Tesseract's page layout can leave out a short piece of text: a figure alone in its column, a page number, one word. The same page at another size or angle may have it. So after a scan is read, heocr looks at the ink that no line or table covers. Marks as high as the page's own words, next to each other in a row and with paper around them, are cut out and read by themselves. Frames and rules are taken out first, so a value in a drawn box is found too, and faint print is judged by the page's own ink. When Tesseract took a box with a label and a figure for one doubtful letter, that letter is dropped for what is read in the box.
+
+- A word counts when it is read the same at two sizes, and surely. A figure counts only when the number model (`eng`) reads the same figure too.
+- What is read goes between its neighbours of the column when Tesseract read that column by itself, else into the line of its row. The page has the flag `ocr_short_text_recovered`.
+- What looks like text and is not read surely goes to `unread` with its box (`ocr_short_text_unread`), and the page's status is `partial`. Without `eng`, that is every figure left out.
+
+It runs on image files and on PDF pages read by OCR, not on photos. A page with nothing left out is read as before. A digit left out in the middle of a line, or inside a word that was read without it, is not found this way. `--no-ocr-recover-lines` (`ocr_recover_lines=False`) turns it off.
 
 ### Pages on their side or on their head
 
@@ -1010,7 +1070,8 @@ continues to use installed stock Hebrew and English. The HeOCR-based mixed
 reviewer produced the same fixture outputs in a paired check, so the product
 keeps the stock reviewer. If either reviewer model is unavailable or the
 review cannot confirm the proposal, the primary reading is retained. This English page pass and its mixed review belong to the number checks of
-OCR pages, so `--check-numbers off` turns them off, and a photo has them only with `--check-numbers suspect`, `tables` or `all`.
+OCR pages that read every number again, so they run only with `--check-numbers suspect`, `tables` or `all`
+(and on scans with another model, an opt-in reader or a layout).
 
 For a reproducible product run, check the primary route in
 `ocr.model_route` and pin the Tesseract binary plus every model recorded in

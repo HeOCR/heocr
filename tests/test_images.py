@@ -75,7 +75,7 @@ class ImageInputTest(unittest.TestCase):
                 draw.line([(480, 216), (490, 226), (505, 209)], fill="black", width=3)
                 draw.rectangle((600, 300, 700, 320), fill="black")
                 body = encoded(image, "PNG", dpi=(300, 300))
-                doc = heocr.extract(body, tesseract=FAKE, ocr_model="heb", check_numbers=False)
+                doc = heocr.extract(body, tesseract=FAKE, ocr_model="heb", check_numbers=False, ocr_tick_boxes=False)
                 checked = [block for block in doc.blocks if "ocr_checkbox" in block.flags]
                 self.assertEqual(len(checked), int(companions))
                 if checked:
@@ -145,6 +145,35 @@ class ImageInputTest(unittest.TestCase):
         self.assertEqual(doc.page_count, 3)
         self.assertEqual(sorted({b.page for b in doc.blocks}), [0, 2])
         self.assertEqual([(u.page, u.reason) for u in doc.unread], [(1, "ocr_skipped_no_ink")])
+
+    def test_a_page_with_only_a_page_number_is_read(self) -> None:
+        from PIL import ImageDraw
+
+        page = page_image(ink=False)
+        for x in (600, 622):
+            ImageDraw.Draw(page).rectangle((x, 1640, x + 13, 1661), outline=0, width=3)
+        doc = heocr.extract(encoded(page, "PNG", dpi=(150, 150)), tesseract=FAKE, ocr_model="heb")
+        record, = doc.pages
+        self.assertEqual((record.page_class, record.route, record.signals["few_text_marks"]), ("T5", "ocr", 2))
+        self.assertTrue(doc.text)
+        self.assertNotIn("ocr_skipped_no_ink", [u.reason for u in doc.unread])
+
+    def test_what_is_on_a_blank_scan_is_no_text(self) -> None:
+        from PIL import ImageDraw
+
+        from heocr.ocr.regions import text_marks
+
+        for name, drawing in (
+            ("nothing", lambda d: None),
+            ("dust", lambda d: [d.ellipse((90 * k, 110 * k, 90 * k + 3 + k % 9, 110 * k + 3 + k % 9), fill=60) for k in range(1, 13)]),
+            ("a rule", lambda d: d.line((100, 800, 1100, 803), fill=0, width=2)),
+            ("a hair", lambda d: d.arc((300, 300, 420, 380), 10, 160, fill=90)),
+            ("the paper's edge", lambda d: d.rectangle((1232, 0, 1240, 1754), fill=80)),
+        ):
+            with self.subTest(name):
+                page = page_image(ink=False)
+                drawing(ImageDraw.Draw(page))
+                self.assertEqual(text_marks(page), [])
 
     def test_a_sparse_image_has_a_diagnostic_without_running_ocr(self) -> None:
         from heocr.cli import main

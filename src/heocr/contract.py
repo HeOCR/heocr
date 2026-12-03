@@ -88,14 +88,18 @@ class Line:
     bbox: list[float]
     direction: str = "rtl"
     _pdf_punctuation: dict[int, str] = field(default_factory=dict, repr=False, compare=False)
+    _pdf_brackets: dict[int, str] = field(default_factory=dict, repr=False, compare=False)  # beside numbers or Latin letters
     _form_mark_reading: tuple[str, str] | None = field(default=None, repr=False, compare=False)
     _form_grid_words: tuple[tuple[str, list[float]], ...] = field(default=(), repr=False, compare=False)
     _words: tuple[tuple[str, float], ...] = field(default=(), repr=False, compare=False)  # Tesseract's, with confidences, for a line model
     _inserted: bool = field(default=False, repr=False, compare=False)  # one of them was put in by another step (``OcrWord.inserted``)
     number_boxes: list[dict[str, Any]] | None = None
+    flags: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         out = {"text": self.text, "bbox": _round_box(self.bbox), "direction": self.direction}
+        if self.flags:
+            out["flags"] = list(self.flags)
         boxes = _number_boxes_for_text(self.text, self.number_boxes)
         if boxes:
             out["number_boxes"] = boxes
@@ -164,6 +168,7 @@ class Page:
     coverage: dict[str, Any] = field(default_factory=dict)
     flags: list[str] = field(default_factory=list)
     ink_unread: bool = field(default=False, repr=False, compare=False)  # for the reader's own decisions; not in the record
+    letters_added: int = field(default=0, repr=False, compare=False)  # the same: letters and digits of ``ocr_short_text_recovered``
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -276,7 +281,7 @@ class Document:
     _ocr_engine: Any = field(default=None, repr=False, compare=False)
     _ocr_error: str | None = field(default=None, repr=False, compare=False)
     _ocr_engines: dict = field(default_factory=dict, repr=False, compare=False)  # ocr_model="auto": model -> engine
-    _ocr_numbers: bool | str = field(default=True, repr=False, compare=False)  # whether the numbers of OCR pages are read a second time ("scans": not a photo's)
+    _ocr_numbers: bool | str = field(default=True, repr=False, compare=False)  # whether the numbers of OCR pages are read a second time ("lone": those that stand alone)
     _photo: bool = field(default=False, repr=False, compare=False)  # the page being read is a photo
     _route: Any = field(default=None, repr=False, compare=False)  # ocr_model="auto": the probe's state, then its decision
     _hybrid: Any = field(default=None, repr=False, compare=False)  # optional hosted page reader

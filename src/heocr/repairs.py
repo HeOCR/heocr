@@ -82,9 +82,22 @@ PDF_BIDI_PUNCTUATION = Rule(
     example=('שלישי ”הערה“', 'שלישי “הערה”'),
     formats=("pdf",),
     evidence="Visible RTL line punctuation uniquely matches one of two glyphs in the same embedded font. "
-             "Round and square brackets require a line without Latin or numeric direction runs.",
+             "Round and square brackets require a line without Latin or numeric direction runs, or one in which the "
+             "witnessed brackets leave fewer without a partner. Comparison signs, "
+             "angle quotes and set signs are read by the side their glyph points to: turned round in a right-to-left "
+             "run, as shown in a left-to-right one.",
 )
 PDF_PUNCTUATION_PAIRS = {char: pair for pair in ("()", "[]", "“”") for char in pair}
+# Signs that a right-to-left line shows turned round. They change a statement's meaning ("משקל < 50"), and are settled wherever
+# their line's direction is, beside numbers and Latin letters too. Arrows are not turned, and are no part of this.
+PDF_SIGN_PAIRS = {char: pair for pair in ("<>", "≤≥", "⩽⩾", "≪≫", "«»", "‹›", "∈∋", "⊂⊃", "⊆⊇") for char in pair}
+PDF_PUNCTUATION_PAIRS.update(PDF_SIGN_PAIRS)
+
+
+def other_of_pair(char: str) -> str:
+    pair = PDF_PUNCTUATION_PAIRS[char]
+    return pair[pair.index(char) ^ 1]
+
 
 LATIN_WRAP_BRACKETS = Rule(
     rule_id="latin_wrap_brackets",
@@ -124,6 +137,17 @@ OCR_DATE_BRACKET_ORDER = Rule(
     evidence=(
         "an RTL OCR line's only two bracket glyphs are inside a valid Gregorian day, Hebrew month and "
         "four-digit year; moving them outside the date balances the OCR block"
+    ),
+)
+
+OCR_MARK_SHAPE = Rule(
+    rule_id="ocr_mark_shape",
+    reason="The Hebrew OCR models write brackets and comparison signs turned round inside left-to-right runs, which turns a statement into its opposite.",
+    example=("נמצא הבדל מובהק .)p>0.05(", "נמצא הבדל מובהק (p<0.05)."),
+    formats=("ocr",),
+    evidence=(
+        "the ink in the mark's own box opens clearly to one side, and its neighbours in the text agree on the way the text runs there; "
+        "a level bar under the sign makes it \"≤\" or \"≥\" (heocr.ocr.signs)"
     ),
 )
 
@@ -206,7 +230,7 @@ def cp1255_letter(code: int) -> str | None:
 RULES: dict[str, Rule] = {
     rule.rule_id: rule
     for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, LATIN_WRAP_BRACKETS,
-                 HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_HEBREW_ELLIPSIS, FONT_PRIVATE_USE_BY_OCR,
+                 HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_HEBREW_ELLIPSIS, FONT_PRIVATE_USE_BY_OCR,
                  REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT)
 }
 
@@ -425,6 +449,8 @@ def bracket_labels(text: str) -> int:
 # Brackets of Latin text inside an RTL line ("Article 76(1)", "(Annual Report)", "§75(1)"): line building
 # reads them as shown (lines._latin_brackets), whatever the producer mapped; a pair it left balanced is
 # the Latin text's own.
+_FOREIGN_LETTER = re.compile("[A-Za-z§\u0391-\u03c9\U0001d400-\U0001d7cb]")  # Greek and the italic letters of formulas too
+_SET = re.compile(r"[∈∋∉⊂⊃⊆⊇]\s?(\{)[^{}]*\}")
 _LATIN_STRETCH = re.compile(r"[^\u05d0-\u05ea]+")
 _LATIN_END = re.compile(r"[^\u05d0-\u05ea]*$")
 
@@ -440,7 +466,7 @@ def latin_sub_levels(text: str, lead: bool = False) -> set[int]:
         if lead and at == 0:
             keep.update(i for i, ch in enumerate(body) if ch in "()")
             continue
-        if not re.search(r"[A-Za-z§]", body):
+        if not _FOREIGN_LETTER.search(body):
             continue
         opened: dict[str, list[int]] = {"(": [], "[": []}
         for i, ch in enumerate(body):
@@ -448,7 +474,24 @@ def latin_sub_levels(text: str, lead: bool = False) -> set[int]:
                 opened[ch].append(i)
             elif ch in ")]" and (matches := opened[ch.translate(_MIRROR)]):
                 keep.update((at + matches.pop(), at + i))
+        for found in _SET.finditer(body):
+            keep.update((at + found.start(1), at + found.end() - 1))
     return keep
+
+
+def unpaired_brackets(text: str) -> int:
+    """How many brackets of a text have no partner in the right order."""
+    opened: list[str] = []
+    alone = 0
+    for ch in text:
+        if ch in "([{":
+            opened.append(ch)
+        elif ch in ")]}":
+            if opened and opened[-1] == ch.translate(_MIRROR):
+                opened.pop()
+            else:
+                alone += 1
+    return alone + len(opened)
 
 
 def mirror_brackets(text: str, lead: bool = False) -> str:

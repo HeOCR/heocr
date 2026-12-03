@@ -21,6 +21,9 @@ A cut needs the evidence of running text, or nothing changes:
   Margin headings beside the clauses of a law aren't one either: a narrow side, or one that isn't
   prose, has to be one block of lines from the top of the other (``NARROW``, ``WHITE``).
 
+Line heights are the letters' (``Atom.em``, ``top``, ``bottom``). The boxes of some fonts are so tall that they overlap
+from line to line: they would hide the white between a table's rows, and make a gutter look narrow.
+
 The order is inferred from positions, so the page says ``reading_order_column_major_unverified``.
 """
 
@@ -108,7 +111,7 @@ def _split(atoms, tables, rules, rtl, depth) -> list[Part] | None:
     free = [a for a in valid if not a.is_space and not any(_inside(a, t) for t in tables)]
     if depth >= MAX_DEPTH or len(free) < 40:
         return None
-    height = statistics.median(a.height for a in free)
+    height = statistics.median(a.em for a in free)
     table = _page_rows(free, height)
     if not MIN_LIST < len(table) <= MAX_ROWS or sum(len(row.pieces) for row in table) > MAX_PIECES:
         return None
@@ -130,8 +133,8 @@ def _split(atoms, tables, rules, rtl, depth) -> list[Part] | None:
         right = [a for a in members if a.cx >= middle]
         if not _columns_of_text(left, right, gutter, height, page_rtl, rules, depth):
             continue
-        top = min(a.y0 for a in members)
-        bottom = max(a.y1 for a in members)
+        top = min(a.top for a in members)
+        bottom = max(a.bottom for a in members)
         inner = {id(a) for a in members}
         above = {id(a) for row in table[:first] for a in row.atoms}
         groups: dict[str, Part] = {name: Part([], [], name in ("left", "right")) for name in ("above", "left", "right", "below")}
@@ -192,7 +195,7 @@ def _page_rows(atoms: list[Atom], height: float) -> list[_Row]:
                 pieces[-1][1] = max(pieces[-1][1], a.x1)
             else:
                 pieces.append([a.x0, a.x1])
-        out.append(_Row(row, [(p[0], p[1]) for p in pieces], min(a.y0 for a in row), max(a.y1 for a in row)))
+        out.append(_Row(row, [(p[0], p[1]) for p in pieces], min(a.top for a in row), max(a.bottom for a in row)))
     return out
 
 
@@ -305,13 +308,13 @@ def _lines(atoms: list[Atom], height: float, rtl: bool) -> list[_Line]:
         for a in ordered:
             previous = words[-1][-1] if words else None
             gap = None if previous is None else (previous.x0 - a.x1 if rtl else a.x0 - previous.x1)
-            if gap is None or gap > 0.15 * a.height:
+            if gap is None or gap > 0.15 * a.em:
                 words.append([a])
             else:
                 words[-1].append(a)
         first = max(a.x1 for a in words[0]) - min(a.x0 for a in words[0])
         out.append(
-            _Line(min(a.x0 for a in row), min(a.y0 for a in row), max(a.x1 for a in row), max(a.y1 for a in row),
+            _Line(min(a.x0 for a in row), min(a.top for a in row), max(a.x1 for a in row), max(a.bottom for a in row),
                   " ".join("".join(a.text for a in w) for w in words), first, len(words),
                   any(_between(v, w) > MIN_GUTTER * height for v, w in zip(words, words[1:])))
         )

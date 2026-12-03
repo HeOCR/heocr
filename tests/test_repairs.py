@@ -77,6 +77,8 @@ class RuleListTest(unittest.TestCase):
         for rule in repairs.RULES.values():
             self.assertTrue(rule.reason and rule.evidence and rule.formats)
             before, after = rule.example
+            if rule == repairs.OCR_MARK_SHAPE:
+                continue  # it goes by the page image (tests/test_ocr_signs.py)
             repair = getattr(repairs, rule.rule_id)
             if rule == repairs.PDF_BIDI_PUNCTUATION:
                 evidence = {i: right for i, (left, right) in enumerate(zip(before, after, strict=True)) if left != right}

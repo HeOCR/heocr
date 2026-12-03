@@ -30,10 +30,13 @@ import sys
 import tempfile
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from heocr.ocr import signs
+from heocr.ocr.dates import join as join_dates
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew, restore
 
 DEFAULT_LANG = "heb"
@@ -57,7 +60,9 @@ class OcrWord:
     text: str
     bbox: list[float]  # pixels of the recognized image, top-left origin
     confidence: float
+    unconfirmed: bool = False  # a number that no second reading bore out (``lone.confirm_lines``)
     inserted: bool = False  # put in by another step, which may have painted it out of the image: no second reader can see it
+    marks_shown: bool = False  # its brackets and comparison signs are as the page shows them (heocr.ocr.signs)
 
 
 @dataclass
@@ -71,6 +76,8 @@ class OcrLine:
     number_readings: list[dict] = field(default_factory=list)  # each replacement, both readings (pdf.reader)
     latin_runs_reread: int = 0  # English runs confirmed against a mixed Hebrew/English crop
     word_order_restored: bool = False  # Tesseract read the Hebrew line left to right (heocr.ocr.wordorder)
+    marks_turned: Counter = field(default_factory=Counter)  # brackets and comparison signs set by their shape (heocr.ocr.signs)
+    marks_unsure: int = 0  # comparison signs whose shape or place was not clear
 
 
 @dataclass
@@ -203,6 +210,7 @@ class Tesseract:
     route: dict | None = None  # how a routed model was chosen (heocr.ocr.routes)
     failures: int = 0  # recognize() calls that failed or timed out (heocr.ocr.call_failures)
     hebrew_page: bool | None = None  # the page being read, by its own letters; None until it has been read
+    read_marks: bool = False  # set brackets and comparison signs by their shape on the image (heocr.ocr.signs)
 
     @classmethod
     def find(
@@ -318,7 +326,7 @@ class Tesseract:
                     result = parse_tsv(tsv.read_text(encoding="utf-8", errors="replace"))
                 except ValueError as exc:
                     raise OcrUnavailable("tesseract produced invalid TSV output") from exc
-                return self._in_reading_order(result, self.psm if psm is None else psm)
+                return self._in_reading_order(result, self.psm if psm is None else psm, image, self._markup(base, 1)[0])
         except OcrUnavailable:
             self.failures += 1
             raise
@@ -326,16 +334,28 @@ class Tesseract:
             self.failures += 1
             raise _io_failure("tesseract image or output I/O failed", exc) from exc
 
-    def _in_reading_order(self, result: OcrResult, psm: int) -> OcrResult:
-        """The words of Hebrew lines Tesseract read left to right, put back in reading order (heocr.ocr.wordorder).
+    def _markup(self, base: Path, count: int) -> list[list[str]]:
+        """The words of each image in the hOCR output, which gives the boxes of their characters; empty when there is none."""
+        path = base.with_suffix(".hocr")
+        pages = signs.pages(path.read_text(encoding="utf-8", errors="replace")) if self.read_marks and path.is_file() else []
+        return pages if len(pages) == count else [[]] * count
+
+    def _in_reading_order(self, result: OcrResult, psm: int, image=None, markup=()) -> OcrResult:
+        """The words of Hebrew lines Tesseract read left to right, put back in reading order (heocr.ocr.wordorder), dates it
+        cut in two put together (heocr.ocr.dates), and brackets and comparison signs set by their shape (heocr.ocr.signs).
 
         A page read says whether the page is Hebrew, for itself and for the crops read after it; ``hebrew_page`` is
         cleared when a page starts. A crop read before it goes by its own letters."""
         own = is_hebrew(result.lines)
         if psm == DEFAULT_PSM and len(result.lines) >= PAGE_LINES:
             self.hebrew_page = own
-        if own if self.hebrew_page is None else self.hebrew_page:
+        hebrew = own if self.hebrew_page is None else self.hebrew_page
+        symbols = signs.symbols_of(result.lines, markup) if markup else {}
+        if hebrew:
             restore(result.lines)
+            join_dates(result.lines)
+        if symbols:
+            signs.restore(image, result.lines, symbols, hebrew)
         return result
 
     def _tsv_config_cause(self) -> str:
@@ -363,6 +383,7 @@ class Tesseract:
                 str(self.psm if psm is None else psm),
                 "--dpi",
                 str(dpi),
+                *(["-c", "tessedit_create_hocr=1", "-c", "hocr_char_boxes=1"] if self.read_marks else []),
                 "tsv",
             ],
             self.timeout,
@@ -378,6 +399,7 @@ class Tesseract:
             folder = Path(temp)
             if "\n" in temp or "\r" in temp:
                 raise OcrUnavailable("tesseract cannot frame this path in an image list")
+            images = list(images)
             paths = []
             sizes = []
             for index, image in enumerate(images):
@@ -397,7 +419,8 @@ class Tesseract:
             if done.returncode != 0 or not tsv.is_file():
                 raise OcrUnavailable("tesseract line batch failed" + self._tsv_config_cause())
             results = _parse_line_batch(tsv.read_text(encoding="utf-8", errors="replace"), sizes)
-            return [self._in_reading_order(result, psm) for result in results]
+            return [self._in_reading_order(result, psm, image, markup)
+                    for result, image, markup in zip(results, images, self._markup(base, len(images)))]
 
 
 def _parse_line_batch(tsv: str, sizes: Sequence[tuple[int, int]]) -> list[OcrResult]:

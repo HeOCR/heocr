@@ -60,7 +60,7 @@ def _parser() -> argparse.ArgumentParser:
         "--check-numbers",
         choices=("suspect", "tables", "all", "off"),
         help="read numbers a second time: suspect digit groups of text layers and the numbers of OCR pages, also every table cell, "
-             "all amounts and dates, or off (default: suspect, with the numbers of photos read once)",
+             "all amounts and dates, or off (default: suspect digit groups, and on OCR pages only the numbers that stand alone)",
     )
     parser.add_argument("--form-fields", action="store_true",
                         help="include supported label/value associations in JSON block checks")
@@ -138,8 +138,14 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
     parser.add_argument("--ocr-drop-leaders", action="store_true",
                         help="experimental: paint over the dotted leaders of fill-in forms before OCR")
+    parser.add_argument("--ocr-tick-boxes", action=argparse.BooleanOptionalAction, default=None,
+                        help="find printed tick boxes on scans and say which are marked (default: on)")
+    parser.add_argument("--ocr-digit-boxes", action=argparse.BooleanOptionalAction, default=None,
+                        help="read numbers written one digit to a box on scans (default: on)")
+    parser.add_argument("--ocr-under-stamps", choices=["off", "colour", "all"], default=None,
+                        help="take stamps, pens and shading in another ink out before reading: coloured ink only (default), or all, with paler ink and grey shading")
     parser.add_argument("--ocr-recover-lines", action=argparse.BooleanOptionalAction, default=True,
-                        help="recover missed OCR lines in all image formats (default: on)")
+                        help="recover missed OCR lines in all image formats, and short text left out of scans (default: on)")
     parser.add_argument("--ocr-try-turns", action=argparse.BooleanOptionalAction, default=None,
                         help="read a page on its side or head, when it does not read well as it stands (default: on)")
     parser.add_argument("--ocr-photo-pieces", action=argparse.BooleanOptionalAction, default=None,
@@ -288,6 +294,9 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_straighten_photos=args.ocr_straighten_photos,
             ocr_flag_numbers=args.ocr_flag_numbers,
             ocr_drop_leaders=args.ocr_drop_leaders,
+            ocr_tick_boxes=args.ocr_tick_boxes,
+            ocr_digit_boxes=args.ocr_digit_boxes,
+            ocr_under_stamps={"off": False, "all": True}.get(args.ocr_under_stamps, args.ocr_under_stamps),
             ocr_recover_lines=args.ocr_recover_lines,
             ocr_try_turns=args.ocr_try_turns,
             ocr_photo_pieces=args.ocr_photo_pieces,
@@ -362,6 +371,11 @@ def _main(argv: list[str] | None = None) -> int:
                           if p.signals.get("ocr_hybrid") not in (None, "hosted")})
         print(f"heocr: used local OCR fallback on hybrid pages ({', '.join(reasons)})", file=sys.stderr)
     if not args.quiet:
+        for page in doc.pages:
+            count = page.signals.get("ocr_table_figures_unconfirmed")
+            if count:
+                print(f"heocr: page {page.index + 1}: check the figures of the table against the page: {count} of its cells or rows "
+                      "could not be confirmed (table_figures_unconfirmed)", file=sys.stderr)
         for item in doc.unread:
             where = f"page {item.page + 1}: " if item.page is not None else ""
             detail = f" ({item.detail})" if item.detail else ""
