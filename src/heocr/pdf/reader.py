@@ -3715,9 +3715,18 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if columns is not None:
             flags = flags + ["reading_order_ocr_prose_columns_unverified"]
         else:
-            columns = prose.margin_headings(result.lines, *page_image.size)
-            if columns is not None:
-                flags = flags + ["reading_order_ocr_margin_headings_unverified"]
+            if _reads_photos(doc) and not doc._photo and doc.options.get("repairs", True):
+                from heocr.ocr import pieces, scan_note_pieces
+
+                proposed = scan_note_pieces.read(doc, engine, gray, result, running=lambda: not time_up(doc))
+                if proposed and not table_rows(proposed, scale, doc._rtl, page_image=gray):
+                    columns = proposed
+                    pieces.detector_for(doc)
+                    flags = flags + ["reading_order_ocr_scan_note_pieces_unverified"]
+            if columns is None:
+                columns = prose.margin_headings(result.lines, *page_image.size)
+                if columns is not None:
+                    flags = flags + ["reading_order_ocr_margin_headings_unverified"]
         if columns is not None:
             result = OcrResult(columns)
             prose_ordered = True

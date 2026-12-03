@@ -85,7 +85,7 @@ class Piece:
         return [min(xs), min(ys), max(xs), max(ys)]
 
 
-def detector_for(doc) -> Detector | None:
+def detector_for(doc, *, report: bool = True) -> Detector | None:
     """The document's detector, loaded once; None, with a document flag, when it cannot run here."""
     from heocr.models import PHOTO_DETECTOR, ModelError, locate
 
@@ -97,11 +97,15 @@ def detector_for(doc) -> Detector | None:
             except ModelError as exc:
                 raise Unavailable(str(exc)) from None
             doc._ocr_engines[key] = Detector(path, PHOTO_DETECTOR.sha256)
-            doc.components[f"photo_detector:{PHOTO_DETECTOR.name}"] = f"sha256:{PHOTO_DETECTOR.sha256}"
         except Unavailable:
             doc._ocr_engines[key] = None
+    detector = doc._ocr_engines[key]
+    if report:
+        if detector is not None:
+            doc.components[f"photo_detector:{PHOTO_DETECTOR.name}"] = f"sha256:{PHOTO_DETECTOR.sha256}"
+        elif "photo_detector_unavailable" not in doc.flags:
             doc.flags.append("photo_detector_unavailable")
-    return doc._ocr_engines[key]
+    return detector
 
 
 class Detector:
