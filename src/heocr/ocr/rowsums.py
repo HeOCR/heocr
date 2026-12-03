@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 
 _FIGURE = re.compile(r"[₪$€]?(\d{1,3}(?:,\d{3})+|\d{1,7})(\.\d{1,2})?[₪$€]?")
+_POINTED = re.compile(r"(?<![\d.,])\d{1,3}\.\d{3}(?![\d.,])")  # 1.048 for 1,048: the thousands' comma read as a point
 _AROUND = "‎‏()[]{}|:;"
 AGREE = 3  # rows that agree, at least ...
 SHARE = 0.5  # ... and this share of the rows with three figures
@@ -32,9 +33,10 @@ def _product(row) -> bool:
 
 def judge(rows: list[str]) -> dict[int, bool]:
     """For each row of a table that its arithmetic can judge: whether its figures are borne out. Empty when the table has none."""
-    read = [figures(row) for row in rows]
+    pointed = {i for i, row in enumerate(rows) if _POINTED.search(row)}
+    read = [figures(_POINTED.sub(lambda m: m[0].replace(".", ","), row)) for row in rows]
     three = [i for i, row in enumerate(read) if len(row) == 3 and None not in row]
-    agree = {i for i in three if _product(read[i])}
+    agree = {i for i in three if _product(read[i])} - pointed
     if len(agree) < AGREE or len(agree) < SHARE * len(three):
         return {}
     one = {i for i in three if 100 in read[i] and len(set(read[i])) == 2}  # one piece: its price is its amount
