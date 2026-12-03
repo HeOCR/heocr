@@ -125,6 +125,11 @@ def logical_with_order(visual: str) -> tuple[str, list[int]]:
     return text, order
 
 
+def logical_left_to_right(visual: str) -> str:
+    """A CRNN's characters as the text of a left-to-right line, such as an English one with Hebrew words in it."""
+    return _reorder(visual, False, pair_brackets=True, base_first=False)[0]
+
+
 def _reorder(text: str, rtl: bool, *, pair_brackets: bool, base_first: bool) -> tuple[str, list[int]]:
     levels = _levels(text, rtl, pair_brackets)
     chars = [ch.translate(_MIRROR) if level % 2 else ch for ch, level in zip(text, levels)]
