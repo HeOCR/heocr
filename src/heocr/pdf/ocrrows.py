@@ -405,13 +405,79 @@ def _label_and_amounts(row: list[Piece], rtl: bool) -> bool:
             and all(_AMOUNT.fullmatch(piece.text.strip()) for piece in ordered[1:]))
 
 
-def _names(row: list[Piece], below: list[Piece], boxes=()) -> bool:
-    """Whether a row can be the column names of the row below it: words without a digit, one for each column, or for all but
-    one of three or more. A line with a tick box or digit box in it (``boxes``), or with a colon, is a form's line."""
+_YEAR = re.compile(r"(?:19|20)\d{2}")
+_PERIOD = re.compile(r"(?:רבעון [1-4]|חודש (?:[1-9]|1[0-2])|שנת? (?:19|20)\d{2})")
+_ITEM_NAMES = {"סעיף", "פריט", "תיאור", "שירות", "רכיב"}
+_BIDI_MARKS = str.maketrans("", "", "\u200e\u200f")
+
+
+def _period_name(text):
+    text = text.translate(_BIDI_MARKS).strip()
+    return bool(_YEAR.fullmatch(text) or _PERIOD.fullmatch(text))
+
+
+def _names(row: list[Piece], below: list[Piece], boxes=(), *, rtl: bool = True) -> bool:
+    """Column names above an amount list. The label and column alignment guard digit-bearing names."""
     top, bottom = _top(row), _bottom(row)
-    return (len(row) >= 2 and 0 <= len(below) - len(row) <= (1 if len(below) > 2 else 0)
-            and not any(top <= (box[1] + box[3]) / 2 <= bottom for box in boxes)
-            and all(any(ch.isalpha() for ch in piece.text) and not any(ch.isdigit() or ch in ":☐☑☒" for ch in piece.text) for piece in row))
+    if (len(row) < 2 or not 0 <= len(below) - len(row) <= (1 if len(below) > 2 else 0)
+            or any(top <= (box[1] + box[3]) / 2 <= bottom for box in boxes)):
+        return False
+    names = [piece.text.translate(_BIDI_MARKS).strip() for piece in row]
+    if any(any(ch in ":☐☑☒" for ch in name) for name in names):
+        return False
+
+    def words(name):
+        return any(ch.isalpha() for ch in name) and not any(ch.isdigit() for ch in name)
+
+    if all(words(name) for name in names):
+        return True
+    # A bare year can be a field value. Require a clear item heading and a
+    # full row on the same column tracks as the amounts immediately below.
+    first, rest = (names[-1], names[:-1]) if rtl else (names[0], names[1:])
+    if len(row) != len(below) or first not in _ITEM_NAMES:
+        return False
+    if not all(words(name) or _period_name(name) for name in rest):
+        return False
+    for header, body in zip(row, below, strict=True):
+        a, b = header.bbox, body.bbox
+        if min(abs(a[0] - b[0]), abs(a[2] - b[2])) > 2 * (b[3] - b[1]):
+            return False
+    return True
+
+
+def _add_period_names(tables, rows, boxes, rtl, height):
+    """Attach an exact, unused heading to a table across a broken first row."""
+    claimed = {id(line) for table in tables for line in table.lines}
+    for table in tables:
+        if len(table.rows) < MIN_ROWS:
+            continue
+        first_rows = [[cell[0] for cell in row] for row in table.rows[:MIN_ROWS]
+                      if all(len(cell) == 1 for cell in row)]
+        if len(first_rows) != MIN_ROWS or not all(_label_and_amounts(row, rtl) for row in first_rows):
+            continue
+        supports = [sorted(row, key=lambda p: p.bbox[0]) for row in first_rows]
+        if any(_period_name(p.text) for p in supports[0]) and _names(supports[0], supports[1], boxes, rtl=rtl):
+            continue
+        top = _top(supports[0])
+        eligible = []
+        for header in rows:
+            if not 0 <= top - _bottom(header) <= 10 * height:
+                continue
+            if not any(_period_name(p.text) for p in header):
+                continue
+            lines = {id(p.line): p.line for p in header}
+            if lines.keys() & claimed:
+                continue
+            words = {id(w) for piece in header for w in piece.words}
+            if not all(id(w) in words for line in lines.values() for w in line.words):
+                continue
+            if all(_names(header, body, boxes, rtl=rtl) for body in supports):
+                eligible.append((header, lines))
+        if len(eligible) == 1:
+            header, lines = eligible[0]
+            table.rows.insert(0, [[p] for p in (header[::-1] if rtl else header)])
+            table.lines[:0] = lines.values()
+            claimed.update(lines)
 
 
 def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False,
@@ -482,7 +548,7 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
             space = (_top(row) - _bottom(run[-1])) / height if run else 0.0
             near = run and space <= NEAR
             if cellish and run and not near and not cell_lines and space <= NEAR_AMOUNTS and _label_and_amounts(row, rtl) and (
-                    _label_and_amounts(run[-1], rtl) or len(run) == 1 and _names(run[0], row, boxes)):
+                    _label_and_amounts(run[-1], rtl) or len(run) == 1 and _names(run[0], row, boxes, rtl=rtl)):
                 named = named or not _label_and_amounts(run[-1], rtl)
                 wide.append(len(run))
                 run.append(row)
@@ -517,4 +583,6 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
         if all(id(w) in taken for line in table.lines for w in line.words):
             table.duplicates = len(repeats)
             out.append(table)
+    if out and not cell_lines and any(_period_name(piece.text) for piece in pieces):
+        _add_period_names(out, _rows(pieces), boxes, rtl, height)
     return out
