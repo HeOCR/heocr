@@ -38,7 +38,7 @@ import bisect
 import math
 import re
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from heocr.ocr.tesseract import OcrLine, OcrWord
 
@@ -79,6 +79,8 @@ SPLIT_ROWS = 0.5  # at least this share of a run's rows is made of two Tesseract
 LEFTOVER_CHARS = 3  # at most this many characters left over inside a number's box
 DUPLICATE_OVERLAP = 0.9  # a piece whose text is in another's, with this share of its box inside the other's, is that piece again
 _AMOUNT = re.compile(r"[₪$€+−-]?\s*\d[\d.,:/−–-]*\s*[%₪$€]?")
+_LIST_NUMBER = re.compile(r"^\s*(?:\((\d{1,4})\)|(\d{1,4})[.)])\s+[^\W\d_]")
+_HEBREW_FINALS = str.maketrans("ךםןףץ", "כמנפצ")
 
 
 @dataclass
@@ -106,6 +108,7 @@ class TableRows:
     lines: list[OcrLine] = field(default_factory=list)  # the lines it took
     duplicates: int = 0  # pieces given twice (same text, same box), dropped
     column: tuple[float, float] | None = None  # from where to where, in pixels, the column of a scanned page goes that it stands in
+    horizontal_rules: bool = False
     header_rows: int = 0
     spans: dict[tuple[int, int], int] = field(default_factory=dict)
 
@@ -221,14 +224,86 @@ def _leaning(rows: list[list[Piece]], width: float) -> float:
     return max((best + k * fine / 10 for k in range(-10, 11)), key=lambda lean: (score(lean), -abs(lean)))
 
 
-def _table(run: list[list[list[Piece]]], width: float, rtl: bool, layout: bool = False, lean: float = 0.0) -> TableRows | None:
+def _ordered_list(grid: list[list[list[Piece]]]) -> bool:
+    """Look for one sequence that continues down the columns in reading order."""
+    if len(grid) < 6 or not 2 <= len(grid[0]) <= 3 or any(len(cell) != 1 for row in grid for cell in row):
+        return False
+    pieces = [cell[0] for row in grid for cell in row]
+    # Never claim a piece of a line whose other words belong elsewhere.
+    held = {id(word) for piece in pieces for word in piece.words}
+    if any(id(word) not in held for piece in pieces for word in piece.line.words):
+        return False
+    columns = [[cell[0].text for cell in col] for col in zip(*grid, strict=True)]
+    numbers = [_LIST_NUMBER.match(text) for col in columns for text in col]
+    if all(numbers):
+        values = [int(found[1] or found[2]) for found in numbers]
+        return values == list(range(values[0], values[0] + len(values)))
+
+    if any(any(ch.isdigit() or ch in ":☐☑☒" for ch in text) for col in columns for text in col):
+        return False
+    lengths = [statistics.median(len(text.split()) for text in col) for col in columns]
+    if max(lengths) - min(lengths) > 1:
+        return False
+    keys = [["".join(ch for ch in text.casefold().translate(_HEBREW_FINALS) if ch.isalpha()) for text in col]
+            for col in columns]
+    if any(not key for col in keys for key in col):
+        return False
+    if any(len({key[0] for key in col}) < 3 for col in keys):
+        return False
+    # A glossary or other paired table may be sorted on one side. Require
+    # distinct alphabetical ranges that advance across every column, as
+    # well as the order down each column. Allow nearby spellings to swap
+    # within a letter, but require the initial letters to advance.
+    if any(max(first) >= min(second) for first, second in zip(keys, keys[1:])):
+        return False
+    edges = [(a, b) for col in keys for a, b in zip(col, col[1:])]
+    return all(a[0] <= b[0] for a, b in edges) and sum(a >= b for a, b in edges) <= .15 * len(edges)
+
+
+def place_column_lists(lines: list[OcrLine], lists: list[list[Piece]]) -> list[OcrLine]:
+    """Keep a confirmed list together and below the text above its first row."""
+    for number, group in enumerate(lists):
+        held = {id(piece.line) for piece in group}
+        positions = [i for i, line in enumerate(lines) if id(line) in held]
+        if len(positions) != len(held):
+            continue
+        top = min(piece.bbox[1] for piece in group)
+        bottom = max(piece.bbox[3] for piece in group)
+        # A separate flow on the same band makes its position ambiguous.
+        if any(min(bottom, line.bbox[3]) > max(top, line.bbox[1]) for line in lines if id(line) not in held):
+            continue
+        rest = [line for line in lines if id(line) not in held]
+        at = max((i + 1 for i, line in enumerate(rest) if line.bbox[3] <= top), default=positions[0])
+        paragraph = ("column-list", str(number))
+        ordered = []
+        seen = set()
+        for piece in group:
+            line = piece.line
+            if len(piece.words) == len(line.words):
+                ordered.append(replace(line, paragraph=paragraph))
+                continue
+            # Keep original words and boxes. Credit line-level OCR repairs
+            # once, to the first fragment of the line that carried them.
+            conf = [word.confidence for word in piece.words]
+            if id(line) in seen:
+                ordered.append(OcrLine(piece.text, piece.bbox, conf, paragraph, piece.words))
+            else:
+                ordered.append(replace(line, text=piece.text, bbox=piece.bbox, confidences=conf,
+                                       paragraph=paragraph, words=piece.words))
+                seen.add(id(line))
+        lines = rest[:at] + ordered + rest[at:]
+    return lines
+
+
+def _table(run: list[list[list[Piece]]], width: float, rtl: bool, layout: bool = False, lean: float = 0.0,
+           column_lists: list[list[Piece]] | None = None) -> TableRows | None:
     """``run`` holds logical rows, each a list of visual rows (more than one when a cell goes on in a second line)."""
     visual = [row for logical in run for row in logical]
     # Tesseract's order is wrong only where it read the columns apart: a row put together from lines of
     # its own. When most rows are one line each (cut at a wide gap), Tesseract read the table row by row,
     # and its order stands.
     split = sum(1 for row in visual if len({id(p.line) for p in row}) >= 2) >= SPLIT_ROWS * len(visual)
-    if not split and not layout:
+    if not split and not layout and (column_lists is None or len(run) < 6):
         return None
     gutters = _gutters(visual, width, lean)
     if not gutters:
@@ -246,6 +321,11 @@ def _table(run: list[list[list[Piece]]], width: float, rtl: bool, layout: bool =
                 seen.add(band)
                 cells[band].append(piece)
         grid.append(cells[::-1] if rtl else cells)
+    if column_lists is not None and _ordered_list(grid):
+        column_lists.append([cell[0] for column in zip(*grid, strict=True) for cell in column])
+        return None
+    if not split and not layout:
+        return None
     if not split:
         # A stable amount/ID column corroborates cell segmentation when the engine
         # already read across the rows. Pure prose columns keep their existing flow.
@@ -370,10 +450,15 @@ def _matching(small: list[float], big: list[float], height: float, flat: bool = 
     return best
 
 
+def _is_text(piece: Piece) -> bool:
+    """Whether a piece is a line of running text: enough words of two letters or more, not the marks and boxes of a form."""
+    return sum(sum(ch.isalpha() for ch in word.text) >= 2 for word in piece.words) >= SIDE_TEXT_WORDS
+
+
 def _text_lines(part: list[Piece]) -> int:
     """The lines of running text that go over most of this part of the page."""
     width = max(p.bbox[2] for p in part) - min(p.bbox[0] for p in part)
-    return sum(len(p.words) >= SIDE_TEXT_WORDS and p.bbox[2] - p.bbox[0] >= SIDE_TEXT_WIDE * width for p in part)
+    return sum(_is_text(p) and p.bbox[2] - p.bbox[0] >= SIDE_TEXT_WIDE * width for p in part)
 
 
 def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = False, rtl: bool = True,
@@ -407,7 +492,8 @@ def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = Fals
         one, two = _heights(left), _heights(right)
         if min(len(one), len(two)) < SIDE_ROWS:
             continue
-        lines = [_text_lines(part) for part in (left, right)] if flat else [0, 0]
+        over = flat and any(x0 < cut < x1 and _is_text(p) for x0, x1, p in spans)  # text over both sides: no page columns
+        lines = [_text_lines(part) for part in (left, right)] if flat and not over else [0, 0]
         if min(lines) and sum(lines) >= SIDE_TEXT_LINES:
             if best is None or best[0] > 0:
                 best = 0.0, left, right
@@ -450,17 +536,83 @@ def _label_and_amounts(row: list[Piece], rtl: bool) -> bool:
             and all(_AMOUNT.fullmatch(piece.text.strip()) for piece in ordered[1:]))
 
 
-def _names(row: list[Piece], below: list[Piece], boxes=()) -> bool:
-    """Whether a row can be the column names of the row below it: words without a digit, one for each column, or for all but
-    one of three or more. A line with a tick box or digit box in it (``boxes``), or with a colon, is a form's line."""
+_YEAR = re.compile(r"(?:19|20)\d{2}")
+_PERIOD = re.compile(r"(?:רבעון [1-4]|חודש (?:[1-9]|1[0-2])|שנת? (?:19|20)\d{2})")
+_ITEM_NAMES = {"סעיף", "פריט", "תיאור", "שירות", "רכיב"}
+_BIDI_MARKS = str.maketrans("", "", "\u200e\u200f")
+
+
+def _period_name(text):
+    text = text.translate(_BIDI_MARKS).strip()
+    return bool(_YEAR.fullmatch(text) or _PERIOD.fullmatch(text))
+
+
+def _names(row: list[Piece], below: list[Piece], boxes=(), *, rtl: bool = True) -> bool:
+    """Column names above an amount list. The label and column alignment guard digit-bearing names."""
     top, bottom = _top(row), _bottom(row)
-    return (len(row) >= 2 and 0 <= len(below) - len(row) <= (1 if len(below) > 2 else 0)
-            and not any(top <= (box[1] + box[3]) / 2 <= bottom for box in boxes)
-            and all(any(ch.isalpha() for ch in piece.text) and not any(ch.isdigit() or ch in ":☐☑☒" for ch in piece.text) for piece in row))
+    if (len(row) < 2 or not 0 <= len(below) - len(row) <= (1 if len(below) > 2 else 0)
+            or any(top <= (box[1] + box[3]) / 2 <= bottom for box in boxes)):
+        return False
+    names = [piece.text.translate(_BIDI_MARKS).strip() for piece in row]
+    if any(any(ch in ":☐☑☒" for ch in name) for name in names):
+        return False
+
+    def words(name):
+        return any(ch.isalpha() for ch in name) and not any(ch.isdigit() for ch in name)
+
+    if all(words(name) for name in names):
+        return True
+    # A bare year can be a field value. Require a clear item heading and a
+    # full row on the same column tracks as the amounts immediately below.
+    first, rest = (names[-1], names[:-1]) if rtl else (names[0], names[1:])
+    if len(row) != len(below) or first not in _ITEM_NAMES:
+        return False
+    if not all(words(name) or _period_name(name) for name in rest):
+        return False
+    for header, body in zip(row, below, strict=True):
+        a, b = header.bbox, body.bbox
+        if min(abs(a[0] - b[0]), abs(a[2] - b[2])) > 2 * (b[3] - b[1]):
+            return False
+    return True
+
+
+def _add_period_names(tables, rows, boxes, rtl, height):
+    """Attach an exact, unused heading to a table across a broken first row."""
+    claimed = {id(line) for table in tables for line in table.lines}
+    for table in tables:
+        if len(table.rows) < MIN_ROWS:
+            continue
+        first_rows = [[cell[0] for cell in row] for row in table.rows[:MIN_ROWS]
+                      if all(len(cell) == 1 for cell in row)]
+        if len(first_rows) != MIN_ROWS or not all(_label_and_amounts(row, rtl) for row in first_rows):
+            continue
+        supports = [sorted(row, key=lambda p: p.bbox[0]) for row in first_rows]
+        if any(_period_name(p.text) for p in supports[0]) and _names(supports[0], supports[1], boxes, rtl=rtl):
+            continue
+        top = _top(supports[0])
+        eligible = []
+        for header in rows:
+            if not 0 <= top - _bottom(header) <= 10 * height:
+                continue
+            if not any(_period_name(p.text) for p in header):
+                continue
+            lines = {id(p.line): p.line for p in header}
+            if lines.keys() & claimed:
+                continue
+            words = {id(w) for piece in header for w in piece.words}
+            if not all(id(w) in words for line in lines.values() for w in line.words):
+                continue
+            if all(_names(header, body, boxes, rtl=rtl) for body in supports):
+                eligible.append((header, lines))
+        if len(eligible) == 1:
+            header, lines = eligible[0]
+            table.rows.insert(0, [[p] for p in (header[::-1] if rtl else header)])
+            table.lines[:0] = lines.values()
+            claimed.update(lines)
 
 
 def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False,
-               boxes=(), flat: bool = True, rulings=None) -> list[TableRows]:
+               boxes=(), flat: bool = True, column_lists: list[list[Piece]] | None = None, rulings=None) -> list[TableRows]:
     """Unruled tables in an OCR result whose ``scale`` is pixels per point. A line any of whose words
     falls in a table belongs to it whole: a table is returned only when every word of its lines is
     one of its cells' words. With ``cell_lines``, the next line of a cell is part of that cell, not a row of its own.
@@ -486,6 +638,8 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
             twins = [(dup, piece if kept is twin else kept) for dup, kept in twins] + [(twin, piece)]
         else:
             twins.append((piece, twin))
+    lists = (column_lists if column_lists is not None else []) if flat and not cell_lines else None
+
     def find(group: list[Piece]) -> list[TableRows]:
         # A stray mark as tall as several lines (a shadow, the edge of the sheet) overlaps them all and would make one row of them.
         rows = _rows([p for p in group if p.bbox[3] - p.bbox[1] <= TALL * height] if cell_lines else group)
@@ -499,8 +653,11 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
                 # When the whole run is no table, it may be one without its column names, or its parts between the wide spaces.
                 for ends in ([0, len(run)], [0, *wide[:1], len(run)], [0, *wide, len(run)]):
                     parts = [run[a:b] for a, b in zip(ends, ends[1:]) if b - a >= MIN_ROWS + (named and a == 0)]
-                    made = [table for part in parts if (table := _table([[row] for row in part], GUTTER_HEIGHTS * height, rtl, layout)) is not None]
-                    if made:
+                    before = len(lists) if lists is not None else 0
+                    made = [table for part in parts
+                            if (table := _table([[row] for row in part], GUTTER_HEIGHTS * height, rtl, layout,
+                                                column_lists=lists)) is not None]
+                    if made or lists is not None and len(lists) > before:
                         found_tables.extend(made)
                         break
                 return
@@ -529,7 +686,7 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
             space = (_top(row) - _bottom(run[-1])) / height if run else 0.0
             near = run and space <= NEAR
             if cellish and run and not near and not cell_lines and space <= NEAR_AMOUNTS and _label_and_amounts(row, rtl) and (
-                    _label_and_amounts(run[-1], rtl) or len(run) == 1 and _names(run[0], row, boxes)):
+                    _label_and_amounts(run[-1], rtl) or len(run) == 1 and _names(run[0], row, boxes, rtl=rtl)):
                 named = named or not _label_and_amounts(run[-1], rtl)
                 wide.append(len(run))
                 run.append(row)
@@ -568,6 +725,8 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
         if all(id(w) in taken for line in table.lines for w in line.words):
             table.duplicates = len(repeats)
             out.append(table)
+    if out and not cell_lines and any(_period_name(piece.text) for piece in pieces):
+        _add_period_names(out, _rows(pieces), boxes, rtl, height)
     if cell_lines:
         return out
     from heocr.pdf.ocrheaders import with_wrapped_headings

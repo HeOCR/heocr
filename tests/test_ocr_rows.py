@@ -37,6 +37,46 @@ def column_major() -> list[OcrLine]:
 
 
 class OcrRowsTest(unittest.TestCase):
+    def test_one_alphabetical_sequence_continues_down_both_columns(self) -> None:
+        right = ("אגוז", "בצל", "גזר", "דבש", "ורד", "חיטה")
+        left = ("כרוב", "לימון", "מלח", "נענע", "פלפל", "תאנה")
+        first = [line([(word, 2000, 2090)], 350 + 80 * j, "1") for j, word in enumerate(right)]
+        second = [line([(word, 850, 950)], 350 + 80 * j, "2") for j, word in enumerate(left)]
+        heading = line([("מצרכים", 1250, 1500)], 275, "3")
+        source = first + [heading] + second
+        lists = []
+        self.assertEqual(table_rows(source, SCALE, rtl=True, column_lists=lists), [])
+        ordered = ocrrows.place_column_lists(source, lists)
+        self.assertEqual([item.text for item in ordered], [heading.text, *right, *left])
+        self.assertIs(ordered[1].words, first[0].words)
+        self.assertEqual(len({item.paragraph for item in ordered[1:]}), 1)
+
+        # Keep the same order if OCR read the two entries as one line.
+        across = [line([(a, 2000, 2090), (b, 850, 950)], 350 + 80 * j, "1")
+                  for j, (a, b) in enumerate(zip(right, left))]
+        lists = []
+        self.assertEqual(table_rows([heading, *across], SCALE, rtl=True, column_lists=lists), [])
+        ordered = ocrrows.place_column_lists([heading, *across], lists)
+        self.assertEqual([item.text for item in ordered], [heading.text, *right, *left])
+        self.assertEqual({id(word) for item in ordered for word in item.words},
+                         {id(word) for item in [heading, *across] for word in item.words})
+
+        # A paired glossary can be in alphabetical order on just one side.
+        paired = [line([(word, 850, 950)], 350 + 80 * j, "2")
+                  for j, word in enumerate((left[3], left[0], left[5], left[2], left[1], left[4]))]
+        (table,) = table_rows(first + paired, SCALE, rtl=True)
+        self.assertEqual([[cell[0].text for cell in row] for row in table.rows],
+                         [[a.text, b.text] for a, b in zip(first, paired)])
+
+    def test_list_numbers_continue_across_the_gutter(self) -> None:
+        def items(first, x):
+            return [line([(f"({n + first}) פריט", x, x + 150)], 350 + 80 * n, str(x))
+                    for n in range(6)]
+
+        right = items(1, 2000)
+        self.assertEqual(table_rows(right + items(7, 900), SCALE, rtl=True), [])
+        self.assertEqual(len(table_rows(right + items(1, 900), SCALE, rtl=True)), 1)
+
     def test_columns_read_one_after_another_come_back_in_rows(self) -> None:
         lines = column_major()
         tables = table_rows(lines, SCALE, rtl=True)
@@ -145,6 +185,15 @@ class OcrRowsTest(unittest.TestCase):
         tables = table_rows([*over, *rows], SCALE, rtl=True)
         self.assertEqual([(len(t.rows), len(t.rows[0])) for t in tables], [(8, 4)])
         self.assertEqual(len(ocrrows.page_columns([*over, *rows], SCALE, rtl=True)), 1)
+
+    def test_one_line_of_text_over_both_sides_is_enough_to_leave_a_form_whole(self) -> None:
+        text = "אנו מודיעים בזה כי הוגשו בקשות אלה לפי החוק"
+        notices = [self.running(text, left, right, top, f"t{left}") for left, right in ((1500, 2200), (720, 1440)) for top in (150, 210)]
+        over = self.running(text, 720, 2200, 1000, "o")
+        self.assertEqual(len(ocrrows.page_columns([*notices, *self.two_page_columns(0)], SCALE, rtl=True)), 2)
+        self.assertEqual(len(ocrrows.page_columns([*notices, *self.two_page_columns(0), over], SCALE, rtl=True)), 1)
+        marks = [self.running("4 | 0 | 5 | 7 | 6", left, right, top, f"t{left}") for left, right in ((1500, 2200), (720, 1440)) for top in (150, 210)]
+        self.assertEqual(len(ocrrows.page_columns([*marks, *self.two_page_columns(0)], SCALE, rtl=True)), 1)
 
     def test_a_table_is_placed_in_its_page_column(self) -> None:
         from types import SimpleNamespace

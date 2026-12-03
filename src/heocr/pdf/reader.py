@@ -16,13 +16,13 @@ import math
 import re
 import statistics
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from heocr import repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
-from heocr.ocr import lone, orientation, rowsums
+from heocr.ocr import beside, lone, orientation, rowsums
 from heocr.ocr import signs as mark_shapes
 from heocr.ocr.tesseract import Asking, OcrLine, OcrResult, OcrWord, ReadLater, Tesseract, forget_ahead, read_wanted
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
@@ -64,7 +64,7 @@ from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
 from heocr.pdf.ocrmargins import attach_margin_numbers
 from heocr.pdf.ocrorder import order_across_disjoint_gaps
-from heocr.pdf.ocrrows import TableRows, page_columns, table_rows
+from heocr.pdf.ocrrows import TableRows, page_columns, place_column_lists, table_rows
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
 from heocr.pdf.ocrpixel import recover_pixel_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
@@ -3573,11 +3573,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if restored:
         signals["ocr_word_order_lines"] = restored
     ltr_changes = ocr_layout.normalize_ltr(result.lines) if layout and doc._rtl else 0
+    column_lists = []
+
     def row_rulings():
         return image_rulings(image, scale)
 
     unruled = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes, flat=not doc._photo,
-                         rulings=row_rulings) if OCR_TABLE_ROWS else []
+                         column_lists=column_lists, rulings=row_rulings) if OCR_TABLE_ROWS else []
     taken = {id(line) for table in unruled for line in table.lines}
     if english_page is not None and numbers.lang == "eng":
         english, english_size = english_page
@@ -3665,6 +3667,17 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                                      detail="ink that looks like a short piece of text, outside every line; its readings do not agree"))
         if spots_unread:
             flags = flags + ["ocr_short_text_unread"]
+    ruled_rows = []
+    if (OCR_TABLE_ROWS and len(result.lines) >= 8
+            and not (doc._photo or camera_jpeg or grids or rectified or page_failed or time_up(doc))):
+        from heocr.pdf.ocrhorizontal import horizontal_tables
+
+        ruled_rows = horizontal_tables(page_image, result.lines, scale, doc._rtl, boxes=boxes)
+        if ruled_rows:
+            ruled_lines = {id(line) for table in ruled_rows for line in table.lines}
+            remaining = [line for line in result.lines if id(line) not in ruled_lines]
+            unruled = ruled_rows + table_rows(remaining, scale, doc._rtl, layout=layout, boxes=boxes, flat=True, rulings=row_rulings)
+            taken = {id(line) for table in unruled for line in table.lines}
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
@@ -3702,17 +3715,32 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 if columns is not None:
                     result = OcrResult(columns)
                     flags = flags + ["ocr_layout_issuer_staggered_lanes"]
-    form_tables = [t.bbox for t in grids]
+    form_tables = [t.bbox for t in grids] + [[v / scale for v in table.bbox] for table in ruled_rows]
     margin_page = image.size if doc._rtl and not unruled and not (grids or rectified) else None
     record_lines = page is not None and page_class == "T5" and margin_page is not None
     scan_marks = settings.get("form_scan_marks") and page_class == "T5" and not camera_jpeg
     form_grid = doc._form_grid_recovery and page_class == "T5"
     line_records = _OcrLineRecords() if record_lines or gated or scan_marks or form_grid else None
-    untabled = OcrResult([line for line in result.lines if id(line) not in taken])
+    running = [line for line in result.lines if id(line) not in taken]
+    if doc._rtl and not (doc._photo or camera_jpeg or grids or rectified):
+        from heocr.pdf.ocrfieldrows import detached
+
+        fields = detached(running, scale, unruled)
+        if fields:
+            values = set(fields.values())
+            running = [replace(_one_line([line, running[fields[i]]], i), paragraph=line.paragraph,
+                               latin_runs_reread=line.latin_runs_reread + running[fields[i]].latin_runs_reread)
+                       if i in fields else line for i, line in enumerate(running) if i not in values]
+    untabled = OcrResult(place_column_lists(running, column_lists))
     if ticks and image is ticks_on:
         untabled = tickboxes.put_back(untabled, tickboxes.outside(ticks, [t.bbox for t in grids], scale), scale * 72)
     if image is ticks_on:
         untabled = digitboxes.put_back(untabled, digit_rows, scale * 72)
+    if columns is None and doc._rtl and not (doc._photo or camera_jpeg or page_failed):
+        items = beside.in_items(untabled.lines)
+        if items is not None:
+            columns, untabled = items, OcrResult(items, untabled.line_model_sha256)
+            flags = flags + ["reading_order_ocr_items"]
     read = _ocr_blocks(doc, index, engine, untabled, scale,
                        form_tables=form_tables, margin_page=margin_page, line_records=line_records)
     if columns is None and _order_ocr_paragraphs(doc.blocks, first):
@@ -3726,7 +3754,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         row_blocks, in_rows = _ocr_row_tables(doc, index, engine, unruled, scale)
         _place_tables(doc, first, row_blocks, [table.column and tuple(v / scale for v in table.column) for table in unruled])
         read += in_rows
-        flags = flags + ["unruled_tables"]
+        if any(not table.horizontal_rules for table in unruled):
+            flags = flags + ["unruled_tables"]
+        if ruled_rows:
+            flags = flags + ["ocr_horizontal_rule_tables"]
     if grids or rectified:
         if rectified_read is not None:
             t_blocks, in_cells = rectified_read
@@ -3930,7 +3961,8 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                 ocr={**block_ocr(engine, table.lines), "dpi": round(scale * 72, 1), **({"number_words_replaced": replaced} if replaced else {}),
                      **({"duplicate_lines_dropped": table.duplicates} if table.duplicates else {})},
                 checks={"number_readings": readings} if readings else None,
-                flags=["unruled_table", "ocr_unverified"] + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
+                flags=["table_horizontal_rules" if table.horizontal_rules else "unruled_table", "ocr_unverified"]
+                + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
                 + (["wrapped_table_headings"] if table.header_rows else [])
                 + (["numbers_from_second_reading"] if replaced else [])
                 + [UNCONFIRMED] * any(cell.flags for row in cells for cell in row) + _unsure_marks(table.lines),
