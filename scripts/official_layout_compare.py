@@ -71,7 +71,7 @@ def table(cases):
 
 def audit(cases):
     print("page\tdpi\tlight filter\tmedium\tkind\tordered edit delta\tunordered edit delta"
-          "\tadjacent delta\tmain text relation\tbranch order flags")
+          "\tadjacent delta\tmain text relation\tadjacent delta vs main\tbranch flags")
     for main, branch, plain, _ in cases:
         edits = branch["edits"] - plain["edits"]
         adj = branch["adjacent_correct"] - plain["adjacent_correct"]
@@ -81,9 +81,9 @@ def audit(cases):
         relation = ("identical" if branch["plain_sha256"] == main["plain_sha256"]
                     else "fewer edits" if branch["edits"] < main["edits"]
                     else "more edits" if branch["edits"] > main["edits"] else "equal edits")
-        flags = ", ".join(flag for flag in branch["flags"] if flag.startswith("reading_order_"))
+        main_adj = branch["adjacent_correct"] - main["adjacent_correct"]
         print("\t".join(map(str, [*branch["id"], branch["media"], branch["kind"],
-                                  edits, bag, adj, relation, flags])))
+                                  edits, bag, adj, relation, main_adj, ", ".join(branch["flags"])])))
 
 
 def main():
