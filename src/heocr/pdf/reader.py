@@ -2406,7 +2406,8 @@ def _ocr_blocks(
         lines = [Line(line.text, placed(line.bbox),
                       number_boxes=numberflags.number_locations(line.text, line.words, placed) if locate_numbers else None)
                  for line in group]
-        block = _ocr_block(index, engine, lines, group, dpi, flags, attached)
+        block_flags = (*flags, "ocr_picture_caption") if all(line.picture_caption for line in group) else flags
+        block = _ocr_block(index, engine, lines, group, dpi, block_flags, attached)
         read += sum(not ch.isspace() for ch in block.text)
         doc.blocks.append(block)
         if line_records is not None:
@@ -3110,7 +3111,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
         reverse_type = (editorial.recover_reverse_type(gray, engine, round(scale * 72))
                         if doc.options.get("repairs", True) and not time_up(doc) else 0)
         previous = [line for part in ordered if not isinstance(part, TableRows) for row, _ in part for line in row]
-        if tables or [id(line) for line in editorial.lines] != [id(line) for line in previous]:
+        if tables or editorial.captions or [id(line) for line in editorial.lines] != [id(line) for line in previous]:
             count = _ocr_blocks(doc, index, engine, OcrResult(editorial.paragraphs()), scale, flags=["ocr_photo_pieces"])
             return count, False, True, reverse_type
     characters = 0
@@ -3681,7 +3682,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                             if doc.options.get("repairs", True) else 0)
             if reverse_type:
                 signals["ocr_reverse_type_lines"] = reverse_type
-            if unruled or [id(line) for line in editorial.lines] != [id(line) for line in result.lines]:
+            if unruled or editorial.captions or [id(line) for line in editorial.lines] != [id(line) for line in result.lines]:
                 columns = editorial.paragraphs()
                 result, unruled, taken = OcrResult(columns), [], set()
                 editorial_changed = True

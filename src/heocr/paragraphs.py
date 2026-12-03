@@ -118,6 +118,7 @@ class _Line:
 def _eligible(block: "Block") -> bool:
     """OCR text with a box for each of its lines."""
     return (block.source == "ocr" and block.kind == "text" and block.role in _INLINE_ROLES and not block.label
+            and "ocr_picture_caption" not in block.flags
             and bool(block.lines) and len(block.lines) == len(block.text.split("\n")))
 
 
