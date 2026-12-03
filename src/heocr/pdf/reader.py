@@ -2903,7 +2903,7 @@ def _letters_by_sureness(blocks) -> float:
     """``_sure_letters`` without its step: a block averaging ``PIECES_HALF_SURE`` counts half, and 10 more or less count all or
     nothing. A photo can be one or two large blocks, and one of them just under a limit would count for nothing."""
     return sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
-               * min(1.0, max(0.0, (((block.ocr or {}).get("mean_confidence") or 0) - PIECES_HALF_SURE + 10) / 20)) for block in blocks)
+               * min(1.0, max(0.0, ((_judged_by(block) or 0) - PIECES_HALF_SURE + 10) / 20)) for block in blocks)
 
 
 def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn,
