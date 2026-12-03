@@ -69,6 +69,40 @@ class OcrRowsTest(unittest.TestCase):
         words = [("חניה", "בחצר"), ("ביקור", "בבוקר"), ("חלק", "חדש"), ("סוף", "היום")]
         self.assertEqual(table_rows(read(120, words), SCALE, rtl=True), [])  # two columns of words
 
+    def test_column_names_above_a_widely_spaced_list_belong_to_it(self) -> None:
+        names, rows = ("סעיף", "תכנון", "בפועל"), [("גינון", "2,150", "1,980"), ("ניקיון", "640", "705"), ("תאורה", "75", "90")]
+        columns = ((2000, 2120), (1500, 1620), (1000, 1120))
+
+        def read(names, pitch=120, above=120):
+            out = []
+            for c, x in enumerate(columns):  # column by column, as Tesseract can give them
+                out += [line([(names[c], *x)], 300 - above, str(c + 1))] if c < len(names) else []
+                out += [line([(row[c], *x)], 300 + pitch * r, str(c + 1)) for r, row in enumerate(rows)]
+            return [[" ".join(p.text for p in cell) for cell in row] for table in table_rows(out, SCALE, rtl=True) for row in table.rows]
+        self.assertEqual(read(names), [list(names), *map(list, rows)])
+        self.assertEqual(read(names[:2]), [["סעיף", "תכנון", ""], *map(list, rows)])  # one column without a name
+        self.assertEqual(read(names, above=300), [list(row) for row in rows])  # too far above
+        self.assertEqual(read(("טלפון", "2031", "בפועל")), [list(row) for row in rows])  # no names
+        rows.pop()
+        self.assertEqual(read(names), [])  # names and two rows are no table: another reading may find all of it
+
+    def test_a_line_of_boxes_or_fields_is_no_row_of_names(self) -> None:
+        charges = [("שכירות", "310"), ("קסדה", "45"), ("לתשלום", "355")]
+
+        def read(above, boxes=(), at=180):
+            out = [line([(text, *x)], at, str(k)) for k, (text, x) in enumerate(zip(above, ((2000, 2180), (900, 1040))))]
+            out += [line([(row[c], *x)], 300 + 120 * r, str(c + 1)) for c, x in enumerate(((2000, 2180), (900, 1040))) for r, row in enumerate(charges)]
+            return [[" ".join(p.text for p in cell) for cell in row] for table in table_rows(out, SCALE, rtl=True, boxes=boxes) for row in table.rows]
+        rows = [list(row) for row in charges]
+        self.assertEqual(read(("פריט", "מחיר")), [["פריט", "מחיר"], *rows])
+        self.assertEqual(read(("בוקר", "ערב"), [(2200, 178, 2240, 218), (1060, 178, 1100, 218)]), rows)  # painted out, one was ticked
+        self.assertEqual(read(("מספר", "חדר"), [(600, 160, 880, 235)]), rows)  # a number in boxes stood there
+        self.assertEqual(read(("פריט", "מחיר"), [(2200, 60, 2240, 100), (2200, 700, 2240, 740)]), [["פריט", "מחיר"], *rows])  # boxes in other lines
+        self.assertEqual(read(("☐ בוקר", "☒ ערב")), rows)
+        self.assertEqual(read(("שם:", "דפנה")), rows)
+        # The same line below the list stays out of it, as before.
+        self.assertEqual(read(("בוקר", "ערב"), [(2200, 658, 2240, 698)], at=660), rows)
+
     def test_a_number_given_twice_is_dropped_once(self) -> None:
         # A number split over two blocks is read again whole, and both pieces then carry it and its box.
         lines = column_major()
