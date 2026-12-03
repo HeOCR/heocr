@@ -1,0 +1,2274 @@
+{
+  "original_controls": "../auto_study/FIRST-ROUND-roster.json",
+  "rows": [
+    {
+      "id": "50c192ab6637cd86156cf3ea",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "archive_leaf": 44,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0044.jp2",
+      "source_sha256": "0b9813bd5f150739cd1c0670744cf9711def32889efb6eab52239aaef91c0cf8",
+      "pby_work_ids": [
+        "2961"
+      ]
+    },
+    {
+      "id": "265fc59887bcbe26428689d0",
+      "kind": "old-print",
+      "source": "prayer-archive",
+      "licence": "pd_19th_century",
+      "doc": "siddur-london-1848-images",
+      "half": "A",
+      "archive_leaf": 32,
+      "source_locator": "https://archive.org/details/siddur-london-1848-images",
+      "locator": "https://archive.org/download/siddur-london-1848-images/Siddur_London_1848_jp2.zip/Siddur_London_1848_jp2%2FSiddur_London_1848_0032.jp2",
+      "source_sha256": "60dd6396f99f6427aba0ffa9ff0395d2a2930fd5863a4c25afa490cdfb8739bf",
+      "pby_work_ids": []
+    },
+    {
+      "id": "4090a410a799cfb0605961b3",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol101unse",
+      "half": "A",
+      "archive_leaf": 44,
+      "source_locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0044.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0044.jp2",
+      "source_sha256": "3180aa3ed9ec6cacd837a50fa82fb2379359330f19ff16e7e87f0680bd8e44a4",
+      "pby_work_ids": []
+    },
+    {
+      "id": "24c8f6fd0cbc08be9572180f",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol131unse",
+      "half": "A",
+      "archive_leaf": 36,
+      "source_locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0036.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0036.jp2",
+      "source_sha256": "095096a1a928224b7853a65b3189d7f419ae67c93f9421ea019d928dffc95db6",
+      "pby_work_ids": []
+    },
+    {
+      "id": "02a0f160a4ef44735ed97d34",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol141unse",
+      "half": "A",
+      "archive_leaf": 80,
+      "source_locator": "https://archive.org/download/talmudbavliimkol141unse/talmudbavliimkol141unse_jp2.zip/talmudbavliimkol141unse_jp2%2Ftalmudbavliimkol141unse_0080.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol141unse/talmudbavliimkol141unse_jp2.zip/talmudbavliimkol141unse_jp2%2Ftalmudbavliimkol141unse_0080.jp2",
+      "source_sha256": "982878eb0d5affce1d73bd4bb409765328f03ec60ac23baabec322392828bea3",
+      "pby_work_ids": []
+    },
+    {
+      "id": "011ed0753e71d147c0d59c29",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol221unse",
+      "half": "A",
+      "archive_leaf": 251,
+      "source_locator": "https://archive.org/download/talmudbavliimkol221unse/talmudbavliimkol221unse_jp2.zip/talmudbavliimkol221unse_jp2%2Ftalmudbavliimkol221unse_0251.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol221unse/talmudbavliimkol221unse_jp2.zip/talmudbavliimkol221unse_jp2%2Ftalmudbavliimkol221unse_0251.jp2",
+      "source_sha256": "ad15d07d8cb308aac7399ddfc5d9e33a9e192e802b82f8ad00d55c21f7a3df18",
+      "pby_work_ids": []
+    },
+    {
+      "id": "a1b473ff90aa572316d9a424",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "archive_leaf": 23,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0023.jp2",
+      "source_sha256": "24b2132cca6332925d3eeb163ab887de2f1999b3111ce4cff35ad401952b8608",
+      "pby_work_ids": [
+        "31971"
+      ]
+    },
+    {
+      "id": "273d89d3a0ce35ca4b433a03",
+      "kind": "old-print",
+      "source": "prayer-archive",
+      "licence": "pd_19th_century",
+      "doc": "siddur-london-1848-images",
+      "half": "A",
+      "archive_leaf": 72,
+      "source_locator": "https://archive.org/details/siddur-london-1848-images",
+      "locator": "https://archive.org/download/siddur-london-1848-images/Siddur_London_1848_jp2.zip/Siddur_London_1848_jp2%2FSiddur_London_1848_0072.jp2",
+      "source_sha256": "ad7c23b38e553fb93e417ddc9ee9100361e71f6a22fc2c460cdaffa962d84a7e",
+      "pby_work_ids": []
+    },
+    {
+      "id": "960c1204e3756e8570f336b8",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol101unse",
+      "half": "A",
+      "archive_leaf": 188,
+      "source_locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0188.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0188.jp2",
+      "source_sha256": "b8439660e682ef4ce43784eb1f0ce262ec5d9a37a972d4dbee80212475a4f06d",
+      "pby_work_ids": []
+    },
+    {
+      "id": "ee12b3d1e907ea04e3d5c1fc",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol131unse",
+      "half": "A",
+      "archive_leaf": 30,
+      "source_locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0030.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0030.jp2",
+      "source_sha256": "6791594d5f93fa0880aa7d7a9e66ad8b9a22ba303a0b27786aa3f78afe7e0002",
+      "pby_work_ids": []
+    },
+    {
+      "id": "04fb5c30f04c43ce17366e32",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol141unse",
+      "half": "A",
+      "archive_leaf": 72,
+      "source_locator": "https://archive.org/download/talmudbavliimkol141unse/talmudbavliimkol141unse_jp2.zip/talmudbavliimkol141unse_jp2%2Ftalmudbavliimkol141unse_0072.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol141unse/talmudbavliimkol141unse_jp2.zip/talmudbavliimkol141unse_jp2%2Ftalmudbavliimkol141unse_0072.jp2",
+      "source_sha256": "deb0dfdf0fd80ad4248aae89a9a1a2c80d3ff8edccc236815e8bb6d7a495442b",
+      "pby_work_ids": []
+    },
+    {
+      "id": "027408fe659e573dcd3786ec",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol221unse",
+      "half": "A",
+      "archive_leaf": 174,
+      "source_locator": "https://archive.org/download/talmudbavliimkol221unse/talmudbavliimkol221unse_jp2.zip/talmudbavliimkol221unse_jp2%2Ftalmudbavliimkol221unse_0174.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol221unse/talmudbavliimkol221unse_jp2.zip/talmudbavliimkol221unse_jp2%2Ftalmudbavliimkol221unse_0174.jp2",
+      "source_sha256": "76c70fb37026b6162ffd6935dafd0a34d0f9b0dfb82917f591c983af2379e940",
+      "pby_work_ids": []
+    },
+    {
+      "id": "1d93ef8c84fa3c2b8bdfbccf",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "archive_leaf": 50,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0050.jp2",
+      "source_sha256": "dcb417c5b6bf07a164691bb67e5abd964aa9b1cf7e585f11cb479d8559bebb17",
+      "pby_work_ids": [
+        "2961"
+      ]
+    },
+    {
+      "id": "37896925fffe4e7600ac4d55",
+      "kind": "old-print",
+      "source": "prayer-archive",
+      "licence": "pd_19th_century",
+      "doc": "siddur-london-1848-images",
+      "half": "A",
+      "archive_leaf": 64,
+      "source_locator": "https://archive.org/details/siddur-london-1848-images",
+      "locator": "https://archive.org/download/siddur-london-1848-images/Siddur_London_1848_jp2.zip/Siddur_London_1848_jp2%2FSiddur_London_1848_0064.jp2",
+      "source_sha256": "8f644a5fcadc55be253ad805709f10f70abe27116720f8ef663d55ae817f72b0",
+      "pby_work_ids": []
+    },
+    {
+      "id": "c12bab95f43040976990d734",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol101unse",
+      "half": "A",
+      "archive_leaf": 68,
+      "source_locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0068.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0068.jp2",
+      "source_sha256": "d6afb391bb083627301c9dbf92e015d150593184edc23b1c51a27b41d3d400c2",
+      "pby_work_ids": []
+    },
+    {
+      "id": "187edd0fd34719579716797e",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol131unse",
+      "half": "A",
+      "archive_leaf": 33,
+      "source_locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0033.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0033.jp2",
+      "source_sha256": "b0d3d4f3d2bafabbacadae53a91d44fffe0fc225a7369f80a3cac09e3f5918f6",
+      "pby_work_ids": []
+    },
+    {
+      "id": "08cd256054466ae718ca81e1",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol141unse",
+      "half": "A",
+      "archive_leaf": 37,
+      "source_locator": "https://archive.org/download/talmudbavliimkol141unse/talmudbavliimkol141unse_jp2.zip/talmudbavliimkol141unse_jp2%2Ftalmudbavliimkol141unse_0037.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol141unse/talmudbavliimkol141unse_jp2.zip/talmudbavliimkol141unse_jp2%2Ftalmudbavliimkol141unse_0037.jp2",
+      "source_sha256": "1299fba07e06137d33882a28f3eed24239a1a74b81cce7d49714083f489632da",
+      "pby_work_ids": []
+    },
+    {
+      "id": "04568b651fbf1ad2a1714a95",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol221unse",
+      "half": "A",
+      "archive_leaf": 143,
+      "source_locator": "https://archive.org/download/talmudbavliimkol221unse/talmudbavliimkol221unse_jp2.zip/talmudbavliimkol221unse_jp2%2Ftalmudbavliimkol221unse_0143.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol221unse/talmudbavliimkol221unse_jp2.zip/talmudbavliimkol221unse_jp2%2Ftalmudbavliimkol221unse_0143.jp2",
+      "source_sha256": "49ee61b930271edd66c4ea0ce0f1909a63cbf5eab94c5e87c4862460a4d3d160",
+      "pby_work_ids": []
+    },
+    {
+      "id": "8e394d211cca69bf79b02301",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "archive_leaf": 144,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0144.jp2",
+      "source_sha256": "8a3edee4a4bdd6f0664db8756e115707464d06b1f081f1230a5d22b10987b14b",
+      "pby_work_ids": [
+        "6464"
+      ]
+    },
+    {
+      "id": "51a5c1070e68b6735748efd3",
+      "kind": "old-print",
+      "source": "prayer-archive",
+      "licence": "pd_19th_century",
+      "doc": "siddur-london-1848-images",
+      "half": "A",
+      "archive_leaf": 56,
+      "source_locator": "https://archive.org/details/siddur-london-1848-images",
+      "locator": "https://archive.org/download/siddur-london-1848-images/Siddur_London_1848_jp2.zip/Siddur_London_1848_jp2%2FSiddur_London_1848_0056.jp2",
+      "source_sha256": "344c72ae31f6bbb2833cf2d7654429f8afe900038bae8ffc70dee6b709a0c04d",
+      "pby_work_ids": []
+    },
+    {
+      "id": "00270c890041c650ea878838",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol101unse",
+      "half": "A",
+      "archive_leaf": 52,
+      "source_locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0052.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0052.jp2",
+      "source_sha256": "06c3bf1447993ab6f0a5ffb73c5d2f87e9cb2c4be113e7e372acadf4630b1de6",
+      "pby_work_ids": []
+    },
+    {
+      "id": "049cf493aa2ce4975b804c4b",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol131unse",
+      "half": "A",
+      "archive_leaf": 157,
+      "source_locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0157.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0157.jp2",
+      "source_sha256": "3e4625a5a295a14c90503254e058e932e7c3625fd4256f6b286df754b3efa660",
+      "pby_work_ids": []
+    },
+    {
+      "id": "198d54655d2ffb3773a8e2c2",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol141unse",
+      "half": "A",
+      "archive_leaf": 77,
+      "source_locator": "https://archive.org/download/talmudbavliimkol141unse/talmudbavliimkol141unse_jp2.zip/talmudbavliimkol141unse_jp2%2Ftalmudbavliimkol141unse_0077.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol141unse/talmudbavliimkol141unse_jp2.zip/talmudbavliimkol141unse_jp2%2Ftalmudbavliimkol141unse_0077.jp2",
+      "source_sha256": "d84706d2b8345316abad1912cf2105b5759ee530fe49d06e82513435e1067380",
+      "pby_work_ids": []
+    },
+    {
+      "id": "04ea594faccd791b191752f4",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol221unse",
+      "half": "A",
+      "archive_leaf": 51,
+      "source_locator": "https://archive.org/download/talmudbavliimkol221unse/talmudbavliimkol221unse_jp2.zip/talmudbavliimkol221unse_jp2%2Ftalmudbavliimkol221unse_0051.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol221unse/talmudbavliimkol221unse_jp2.zip/talmudbavliimkol221unse_jp2%2Ftalmudbavliimkol221unse_0051.jp2",
+      "source_sha256": "e7b32630d552bd6aff0dedd353f4fb2594d2edf98d8f250d9471585eb64296c8",
+      "pby_work_ids": []
+    },
+    {
+      "id": "83d987396ac9bed649ac3948",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "archive_leaf": 26,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0026.jp2",
+      "source_sha256": "bb987ecc9b711129aa0ed5783eed17f282191411cd9251ab42facb171ced5f74",
+      "pby_work_ids": [
+        "31971"
+      ]
+    },
+    {
+      "id": "745c97db031241445fa20254",
+      "kind": "old-print",
+      "source": "prayer-archive",
+      "licence": "pd_19th_century",
+      "doc": "siddur-london-1848-images",
+      "half": "A",
+      "archive_leaf": 88,
+      "source_locator": "https://archive.org/details/siddur-london-1848-images",
+      "locator": "https://archive.org/download/siddur-london-1848-images/Siddur_London_1848_jp2.zip/Siddur_London_1848_jp2%2FSiddur_London_1848_0088.jp2",
+      "source_sha256": "dd1e370712d2ac737ac2417886d2236a37ae48d5caffc39fc5349dcc32837eaf",
+      "pby_work_ids": []
+    },
+    {
+      "id": "00b0efe9f14326fb6a693082",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol101unse",
+      "half": "A",
+      "archive_leaf": 31,
+      "source_locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0031.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0031.jp2",
+      "source_sha256": "982c0390a0b73d4eae14c83a655e20c5fdc33b8ccca58f290c58dfa665a17477",
+      "pby_work_ids": []
+    },
+    {
+      "id": "04a09e44584833d51c94bcbd",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol131unse",
+      "half": "A",
+      "archive_leaf": 146,
+      "source_locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0146.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0146.jp2",
+      "source_sha256": "a2542fec80a3e9056e4a590350c30adb339222d05fece53acc88ca64d3094b47",
+      "pby_work_ids": []
+    },
+    {
+      "id": "19ac2c15be9829412d18dc4e",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol141unse",
+      "half": "A",
+      "archive_leaf": 50,
+      "source_locator": "https://archive.org/download/talmudbavliimkol141unse/talmudbavliimkol141unse_jp2.zip/talmudbavliimkol141unse_jp2%2Ftalmudbavliimkol141unse_0050.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol141unse/talmudbavliimkol141unse_jp2.zip/talmudbavliimkol141unse_jp2%2Ftalmudbavliimkol141unse_0050.jp2",
+      "source_sha256": "c00d8f94e2d9f04bd529623b0a0c948f18181c283e6950f440c514178af0cd63",
+      "pby_work_ids": []
+    },
+    {
+      "id": "04eeacc48f5d58fed5e4a92a",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol221unse",
+      "half": "A",
+      "archive_leaf": 218,
+      "source_locator": "https://archive.org/download/talmudbavliimkol221unse/talmudbavliimkol221unse_jp2.zip/talmudbavliimkol221unse_jp2%2Ftalmudbavliimkol221unse_0218.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol221unse/talmudbavliimkol221unse_jp2.zip/talmudbavliimkol221unse_jp2%2Ftalmudbavliimkol221unse_0218.jp2",
+      "source_sha256": "24210366894f5274a2d9ed4b01cb4b2d61382c7a120dfc878b2d47c2f155eaac",
+      "pby_work_ids": []
+    },
+    {
+      "id": "b5fd3e04385be83326687623",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "archive_leaf": 118,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0118.jp2",
+      "source_sha256": "4e04fea8f66d17f7a0a956594cd7e74875603204446af1e63021c9eaa5b3f174",
+      "pby_work_ids": [
+        "6464"
+      ]
+    },
+    {
+      "id": "a89995c8e19d1a9ca7cad03a",
+      "kind": "old-print",
+      "source": "prayer-archive",
+      "licence": "pd_19th_century",
+      "doc": "siddur-london-1848-images",
+      "half": "A",
+      "archive_leaf": 80,
+      "source_locator": "https://archive.org/details/siddur-london-1848-images",
+      "locator": "https://archive.org/download/siddur-london-1848-images/Siddur_London_1848_jp2.zip/Siddur_London_1848_jp2%2FSiddur_London_1848_0080.jp2",
+      "source_sha256": "43fee9915152e96b900db84365f1dd092a2ff2de8a95cae7190eda19dcb1e846",
+      "pby_work_ids": []
+    },
+    {
+      "id": "00dc670a46752de5dc418c14",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol101unse",
+      "half": "A",
+      "archive_leaf": 201,
+      "source_locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0201.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0201.jp2",
+      "source_sha256": "81af01744fc9ac8a69a4a47b9b712e043ecf5f5584c4a33c2797c6b7e4cc2cc1",
+      "pby_work_ids": []
+    },
+    {
+      "id": "05284e4f1842581056ccc6d2",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol131unse",
+      "half": "A",
+      "archive_leaf": 102,
+      "source_locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0102.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0102.jp2",
+      "source_sha256": "9a7734e0c4941e20411cdfce4b22bdedc3c89d6bc34c426decbb271578594fd7",
+      "pby_work_ids": []
+    },
+    {
+      "id": "1b8d508be2a507b13aa1b44a",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol141unse",
+      "half": "A",
+      "archive_leaf": 54,
+      "source_locator": "https://archive.org/download/talmudbavliimkol141unse/talmudbavliimkol141unse_jp2.zip/talmudbavliimkol141unse_jp2%2Ftalmudbavliimkol141unse_0054.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol141unse/talmudbavliimkol141unse_jp2.zip/talmudbavliimkol141unse_jp2%2Ftalmudbavliimkol141unse_0054.jp2",
+      "source_sha256": "01a54890e5347ce6af2a4ba4a2a7216e0abb91d4304b8ee964d2b8ed90782b23",
+      "pby_work_ids": []
+    },
+    {
+      "id": "077f728078c66327c10544a0",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol221unse",
+      "half": "A",
+      "archive_leaf": 159,
+      "source_locator": "https://archive.org/download/talmudbavliimkol221unse/talmudbavliimkol221unse_jp2.zip/talmudbavliimkol221unse_jp2%2Ftalmudbavliimkol221unse_0159.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol221unse/talmudbavliimkol221unse_jp2.zip/talmudbavliimkol221unse_jp2%2Ftalmudbavliimkol221unse_0159.jp2",
+      "source_sha256": "ebdb36b28455dd89da0469da9c5d90919b32b541cf519a5441c847eb909809ec",
+      "pby_work_ids": []
+    },
+    {
+      "id": "ce7877e6fef14d79d6fd9816",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "melitseadminiale00zedeuoft",
+      "half": "A",
+      "archive_leaf": 139,
+      "source_locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft.pdf",
+      "locator": "https://archive.org/download/melitseadminiale00zedeuoft/melitseadminiale00zedeuoft_jp2.zip/melitseadminiale00zedeuoft_jp2%2Fmelitseadminiale00zedeuoft_0139.jp2",
+      "source_sha256": "1f177e04425d582224c0667fdc431891c7966fbd764c2b4249654a43b0c028a3",
+      "pby_work_ids": [
+        "6464"
+      ]
+    },
+    {
+      "id": "aae681823e4e5f16f4bfa448",
+      "kind": "old-print",
+      "source": "prayer-archive",
+      "licence": "pd_19th_century",
+      "doc": "siddur-london-1848-images",
+      "half": "A",
+      "archive_leaf": 24,
+      "source_locator": "https://archive.org/details/siddur-london-1848-images",
+      "locator": "https://archive.org/download/siddur-london-1848-images/Siddur_London_1848_jp2.zip/Siddur_London_1848_jp2%2FSiddur_London_1848_0024.jp2",
+      "source_sha256": "2a133d0b719988063c7c5e624d231c906c04bfb8f696e691457dfd44da0c73c7",
+      "pby_work_ids": []
+    },
+    {
+      "id": "01f8a3c79d3d038468f61c4d",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol101unse",
+      "half": "A",
+      "archive_leaf": 179,
+      "source_locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0179.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol101unse/talmudbavliimkol101unse_jp2.zip/talmudbavliimkol101unse_jp2%2Ftalmudbavliimkol101unse_0179.jp2",
+      "source_sha256": "f4a0d3872daae15273431b8b094c6d4a5ef604fa6769a81bc9dbd21b70dd1d0c",
+      "pby_work_ids": []
+    },
+    {
+      "id": "066154265dadf97bfb64b441",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol131unse",
+      "half": "A",
+      "archive_leaf": 135,
+      "source_locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0135.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol131unse/talmudbavliimkol131unse_jp2.zip/talmudbavliimkol131unse_jp2%2Ftalmudbavliimkol131unse_0135.jp2",
+      "source_sha256": "8a315f864829101b8e87c1553d6c5f1809c035dc4d85fbaa8f35fe02dd1af389",
+      "pby_work_ids": []
+    },
+    {
+      "id": "13837935ebde0d55e96f9c1e",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah01fris",
+      "half": "A",
+      "archive_leaf": 336,
+      "source_locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris.pdf",
+      "locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris_jp2.zip/hatekufah01fris_jp2%2Fhatekufah01fris_0336.jp2",
+      "source_sha256": "bc32c187362a1a5af841cc3dd5ef97942e2c1265677d22506a3bbbca218fff10",
+      "pby_work_ids": [
+        "4860"
+      ]
+    },
+    {
+      "id": "199f2924990dcf9bf79324ca",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah06fris",
+      "half": "A",
+      "archive_leaf": 378,
+      "source_locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris.pdf",
+      "locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris_jp2.zip/hatekufah06fris_jp2%2Fhatekufah06fris_0378.jp2",
+      "source_sha256": "efc78c253a517538743e586a3ce4674c36b6e921ae01f86ab7ecc23981d84c10",
+      "pby_work_ids": [
+        "27785"
+      ]
+    },
+    {
+      "id": "f43ab61e659c267f6cba05a8",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah08telauoft",
+      "half": "A",
+      "archive_leaf": 100,
+      "source_locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft_jp2.zip/hatekufah08telauoft_jp2%2Fhatekufah08telauoft_0100.jp2",
+      "source_sha256": "c5113b5b2f2e48a69a798c175069d0ded0eb9bbfbdb58b4e0299a82091354701",
+      "pby_work_ids": [
+        "27786"
+      ]
+    },
+    {
+      "id": "ff4f0d8572f8d17c262a5bab",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah14telauoft",
+      "half": "A",
+      "archive_leaf": 350,
+      "source_locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft_jp2.zip/hatekufah14telauoft_jp2%2Fhatekufah14telauoft_0350.jp2",
+      "source_sha256": "1a69348077254bdff2bdc226bc82ec4a0cccd9bacbcbb331a4e2685df76fdc5f",
+      "pby_work_ids": [
+        "884"
+      ]
+    },
+    {
+      "id": "b318fc164b2f0e6efed789aa",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah20telauoft",
+      "half": "A",
+      "archive_leaf": 451,
+      "source_locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft_jp2.zip/hatekufah20telauoft_jp2%2Fhatekufah20telauoft_0451.jp2",
+      "source_sha256": "e7922bbd74a8aa3ae6826ee235293f1b16a4b14a400e08c4e4420b2b530399b5",
+      "pby_work_ids": [
+        "2344"
+      ]
+    },
+    {
+      "id": "11d413e1f5f18ecb05abeff8",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah26telauoft",
+      "half": "A",
+      "archive_leaf": 354,
+      "source_locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft_jp2.zip/hatekufah26telauoft_jp2%2Fhatekufah26telauoft_0354.jp2",
+      "source_sha256": "09e517e1532e34c92800e0126e3294ddb4c2dbb2931be99ef2a9aa4dcfba1dfa",
+      "pby_work_ids": [
+        "3486"
+      ]
+    },
+    {
+      "id": "0e1f39c5544e13d45e2acd82",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah29telauoft",
+      "half": "A",
+      "archive_leaf": 316,
+      "source_locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft_jp2.zip/hatekufah29telauoft_jp2%2Fhatekufah29telauoft_0316.jp2",
+      "source_sha256": "3230db126743e6f84bf90895f237fb0ea013ca038dcebdcb53d2df8fbdf46ea0",
+      "pby_work_ids": [
+        "28466"
+      ]
+    },
+    {
+      "id": "d90cdfc70838cda861e54423",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah01fris",
+      "half": "A",
+      "archive_leaf": 320,
+      "source_locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris.pdf",
+      "locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris_jp2.zip/hatekufah01fris_jp2%2Fhatekufah01fris_0320.jp2",
+      "source_sha256": "ce31597279968831cdff4dafd34dd584512eca2013b6e2e729fcfa2f1017b0d6",
+      "pby_work_ids": [
+        "4860"
+      ]
+    },
+    {
+      "id": "8e4ab06f06021dd9fab33c54",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah06fris",
+      "half": "A",
+      "archive_leaf": 389,
+      "source_locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris.pdf",
+      "locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris_jp2.zip/hatekufah06fris_jp2%2Fhatekufah06fris_0389.jp2",
+      "source_sha256": "881137f6076c1afee68b6f9345f04428cf676cead5622b263c634ec8428bbfaa",
+      "pby_work_ids": [
+        "27785"
+      ]
+    },
+    {
+      "id": "a06863db0145f1154a88ae43",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah08telauoft",
+      "half": "A",
+      "archive_leaf": 106,
+      "source_locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft_jp2.zip/hatekufah08telauoft_jp2%2Fhatekufah08telauoft_0106.jp2",
+      "source_sha256": "f2ca36e0475e81d58eb7ecb53ef457d0c1f68bec66edc3a140617f9b1c6ddac0",
+      "pby_work_ids": [
+        "27786"
+      ]
+    },
+    {
+      "id": "5f70d60271f7743c5618b72c",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah14telauoft",
+      "half": "A",
+      "archive_leaf": 333,
+      "source_locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft_jp2.zip/hatekufah14telauoft_jp2%2Fhatekufah14telauoft_0333.jp2",
+      "source_sha256": "863378c053e515f766546ed4e13e370babd18da68a3be1b3be9fae0cf63c930b",
+      "pby_work_ids": [
+        "884"
+      ]
+    },
+    {
+      "id": "34b018a83e14afd4c2062638",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah20telauoft",
+      "half": "A",
+      "archive_leaf": 511,
+      "source_locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft_jp2.zip/hatekufah20telauoft_jp2%2Fhatekufah20telauoft_0511.jp2",
+      "source_sha256": "8c03ea2c38cef5ca7b72769958d00c082f4b805e5e19ea2988baf118edd01d32",
+      "pby_work_ids": [
+        "2344"
+      ]
+    },
+    {
+      "id": "2e29137a7a592573ba16cb8b",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah26telauoft",
+      "half": "A",
+      "archive_leaf": 361,
+      "source_locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft_jp2.zip/hatekufah26telauoft_jp2%2Fhatekufah26telauoft_0361.jp2",
+      "source_sha256": "8b8095d60e44a7c3a8ade283244b93f6fdf64fa9b1ac474520bf4c1773688df8",
+      "pby_work_ids": [
+        "3486"
+      ]
+    },
+    {
+      "id": "a2635d48e7c76321b5573554",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah29telauoft",
+      "half": "A",
+      "archive_leaf": 313,
+      "source_locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft_jp2.zip/hatekufah29telauoft_jp2%2Fhatekufah29telauoft_0313.jp2",
+      "source_sha256": "a206cf0ae08c34a9d53b69f3746d23bf97981be338a385192f22f7271b6d2a0b",
+      "pby_work_ids": [
+        "28466"
+      ]
+    },
+    {
+      "id": "fddbbfca49fd76446e3125a3",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah01fris",
+      "half": "A",
+      "archive_leaf": 322,
+      "source_locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris.pdf",
+      "locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris_jp2.zip/hatekufah01fris_jp2%2Fhatekufah01fris_0322.jp2",
+      "source_sha256": "3a9cfa8d12ade0d4bb345ff1b616abbd069bebc4628817fe520778b8e5e463a5",
+      "pby_work_ids": [
+        "4860"
+      ]
+    },
+    {
+      "id": "16630d353a91ae2efbd2d9f2",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah06fris",
+      "half": "A",
+      "archive_leaf": 387,
+      "source_locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris.pdf",
+      "locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris_jp2.zip/hatekufah06fris_jp2%2Fhatekufah06fris_0387.jp2",
+      "source_sha256": "1152384830a3a4454e11d407f3c841dfe227cb37154043fe48f88b5525bad210",
+      "pby_work_ids": [
+        "27785"
+      ]
+    },
+    {
+      "id": "4d8e2bbfb5b0e256d647a481",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah08telauoft",
+      "half": "A",
+      "archive_leaf": 92,
+      "source_locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft_jp2.zip/hatekufah08telauoft_jp2%2Fhatekufah08telauoft_0092.jp2",
+      "source_sha256": "3449dff5a1376eb15c409dba39189cc090e8240e696ea39e8a22b9cc895249cf",
+      "pby_work_ids": [
+        "27786"
+      ]
+    },
+    {
+      "id": "e53d4099eb14e4fc11fb1354",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah14telauoft",
+      "half": "A",
+      "archive_leaf": 351,
+      "source_locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft_jp2.zip/hatekufah14telauoft_jp2%2Fhatekufah14telauoft_0351.jp2",
+      "source_sha256": "9ec39b64ccf81226a3ff1f682be3872ea843e00c5bc747c8daafef2cd5d56d8a",
+      "pby_work_ids": [
+        "884"
+      ]
+    },
+    {
+      "id": "fafbf38eded29a11723b8c28",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah20telauoft",
+      "half": "A",
+      "archive_leaf": 518,
+      "source_locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft_jp2.zip/hatekufah20telauoft_jp2%2Fhatekufah20telauoft_0518.jp2",
+      "source_sha256": "579022f5cce27316ebb6dcc3113b191ae05d3ce59fda348b7b6fc596e1b5750d",
+      "pby_work_ids": [
+        "2344"
+      ]
+    },
+    {
+      "id": "78244f40a05081f8380aef76",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah26telauoft",
+      "half": "A",
+      "archive_leaf": 344,
+      "source_locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft_jp2.zip/hatekufah26telauoft_jp2%2Fhatekufah26telauoft_0344.jp2",
+      "source_sha256": "a9001f0718ad06121b4005d37411b9c9b2f9e10452f596b173f5221b17c6a104",
+      "pby_work_ids": [
+        "3486"
+      ]
+    },
+    {
+      "id": "d53b2e56ac3388ccb9117a0a",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah29telauoft",
+      "half": "A",
+      "archive_leaf": 310,
+      "source_locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft_jp2.zip/hatekufah29telauoft_jp2%2Fhatekufah29telauoft_0310.jp2",
+      "source_sha256": "d21713e34be12250c459657b1ddf2a318b6831cffaa85ff4f43b563b27349438",
+      "pby_work_ids": [
+        "28466"
+      ]
+    },
+    {
+      "id": "0d0e16f48d1e606b6cf7b9a6",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah01fris",
+      "half": "A",
+      "archive_leaf": 464,
+      "source_locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris.pdf",
+      "locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris_jp2.zip/hatekufah01fris_jp2%2Fhatekufah01fris_0464.jp2",
+      "source_sha256": "74633ae22957dc518d1d94752893cb4ee59e9161dcfca4a402d1550ab7d58000",
+      "pby_work_ids": [
+        "23246"
+      ]
+    },
+    {
+      "id": "5f9c82d561f8dc9477866bb3",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah06fris",
+      "half": "A",
+      "archive_leaf": 384,
+      "source_locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris.pdf",
+      "locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris_jp2.zip/hatekufah06fris_jp2%2Fhatekufah06fris_0384.jp2",
+      "source_sha256": "7bcd94ef52eda52447c334470a70123efbefbe3ecbf582e92042639312c98a66",
+      "pby_work_ids": [
+        "27785"
+      ]
+    },
+    {
+      "id": "050c17bdb594e9aa8bb231ce",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah08telauoft",
+      "half": "A",
+      "archive_leaf": 105,
+      "source_locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft_jp2.zip/hatekufah08telauoft_jp2%2Fhatekufah08telauoft_0105.jp2",
+      "source_sha256": "a4d42e5e2365d213266df2a8b1c22a230a6829803c63cb3d45cfbebc1f47c658",
+      "pby_work_ids": [
+        "27786"
+      ]
+    },
+    {
+      "id": "00e7be7948fbdde2515aa58d",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah14telauoft",
+      "half": "A",
+      "archive_leaf": 362,
+      "source_locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft_jp2.zip/hatekufah14telauoft_jp2%2Fhatekufah14telauoft_0362.jp2",
+      "source_sha256": "7c4bdbf3638c02435e18c3cbaac8e19d8d5bf1920b1fd373793ee2e81066f8c6",
+      "pby_work_ids": [
+        "884"
+      ]
+    },
+    {
+      "id": "00327c32b6c6ee1d3a91a22a",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah20telauoft",
+      "half": "A",
+      "archive_leaf": 470,
+      "source_locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft_jp2.zip/hatekufah20telauoft_jp2%2Fhatekufah20telauoft_0470.jp2",
+      "source_sha256": "908e271387e04e7f9998062b38aa40ef7e6b3c3aa36bc2f933f6f0e8b088eb05",
+      "pby_work_ids": [
+        "2344"
+      ]
+    },
+    {
+      "id": "11cde59d021a18b418b83a52",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah26telauoft",
+      "half": "A",
+      "archive_leaf": 348,
+      "source_locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft_jp2.zip/hatekufah26telauoft_jp2%2Fhatekufah26telauoft_0348.jp2",
+      "source_sha256": "7f85f24bf69ea684122ddc03ea0ea968cc951eb1ebe233803da549804cbc9b0c",
+      "pby_work_ids": [
+        "3486"
+      ]
+    },
+    {
+      "id": "05881a4458d3269674da6641",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah29telauoft",
+      "half": "A",
+      "archive_leaf": 323,
+      "source_locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft_jp2.zip/hatekufah29telauoft_jp2%2Fhatekufah29telauoft_0323.jp2",
+      "source_sha256": "05b3cfebd9ad7965bd578d261dbc87e01555a578a356749a30f0fefca9443037",
+      "pby_work_ids": [
+        "28465"
+      ]
+    },
+    {
+      "id": "190b23aba3cd46dbd7949cd9",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah01fris",
+      "half": "A",
+      "archive_leaf": 485,
+      "source_locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris.pdf",
+      "locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris_jp2.zip/hatekufah01fris_jp2%2Fhatekufah01fris_0485.jp2",
+      "source_sha256": "971b41634a707709397cc9716008788565269bf208c4ae432e9de894a2414267",
+      "pby_work_ids": [
+        "10875"
+      ]
+    },
+    {
+      "id": "aec803462593f7c5bb2a189b",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah06fris",
+      "half": "A",
+      "archive_leaf": 373,
+      "source_locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris.pdf",
+      "locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris_jp2.zip/hatekufah06fris_jp2%2Fhatekufah06fris_0373.jp2",
+      "source_sha256": "892f71f6ace2e3f063f72f97a9af117c350f81fe3ac70166e4719c2d17f7faea",
+      "pby_work_ids": [
+        "27785"
+      ]
+    },
+    {
+      "id": "18a0d58d7904293e241b677d",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah08telauoft",
+      "half": "A",
+      "archive_leaf": 99,
+      "source_locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft_jp2.zip/hatekufah08telauoft_jp2%2Fhatekufah08telauoft_0099.jp2",
+      "source_sha256": "bcbec1eaa8053c469263aab5a08318f62b93e83c322dce745b017318dbaa7ed2",
+      "pby_work_ids": [
+        "27786"
+      ]
+    },
+    {
+      "id": "02eedc8490fffd0c5f1ecafd",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah14telauoft",
+      "half": "A",
+      "archive_leaf": 346,
+      "source_locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft_jp2.zip/hatekufah14telauoft_jp2%2Fhatekufah14telauoft_0346.jp2",
+      "source_sha256": "49951366a5c08ae7d6f727a114c39a2349340861428833227962f2506ef16207",
+      "pby_work_ids": [
+        "884"
+      ]
+    },
+    {
+      "id": "02b9f10cda8a615962d633b5",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah20telauoft",
+      "half": "A",
+      "archive_leaf": 186,
+      "source_locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft_jp2.zip/hatekufah20telauoft_jp2%2Fhatekufah20telauoft_0186.jp2",
+      "source_sha256": "5c880047a60b40af754d9adb7f61e326b6c76e0a514b959be0aa0aae3a978aae",
+      "pby_work_ids": [
+        "1152"
+      ]
+    },
+    {
+      "id": "1f40f8afebabd88a3f2ce38e",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah26telauoft",
+      "half": "A",
+      "archive_leaf": 352,
+      "source_locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah26telauoft/hatekufah26telauoft_jp2.zip/hatekufah26telauoft_jp2%2Fhatekufah26telauoft_0352.jp2",
+      "source_sha256": "412313422c75f4fb9b532442c65fda22c2274bcd3236ffe1e7a26afe33d4f26b",
+      "pby_work_ids": [
+        "3486"
+      ]
+    },
+    {
+      "id": "0f45f63b067566096c67471c",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah29telauoft",
+      "half": "A",
+      "archive_leaf": 317,
+      "source_locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah29telauoft/hatekufah29telauoft_jp2.zip/hatekufah29telauoft_jp2%2Fhatekufah29telauoft_0317.jp2",
+      "source_sha256": "979856f05a7b72603da4f6bc61e77a6a54b0dfcd38ffc4bd2ca5683b90412d12",
+      "pby_work_ids": [
+        "28465",
+        "28466"
+      ]
+    },
+    {
+      "id": "1f4d0f4884caa37c5e0a501e",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah01fris",
+      "half": "A",
+      "archive_leaf": 461,
+      "source_locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris.pdf",
+      "locator": "https://archive.org/download/hatekufah01fris/hatekufah01fris_jp2.zip/hatekufah01fris_jp2%2Fhatekufah01fris_0461.jp2",
+      "source_sha256": "aa4f2cb4597c5e0ddb17b6344ebb50829006e1ce12fe16ea3d7fc3c6009a356a",
+      "pby_work_ids": [
+        "23246"
+      ]
+    },
+    {
+      "id": "d382043c9f324957c4b4462d",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah06fris",
+      "half": "A",
+      "archive_leaf": 381,
+      "source_locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris.pdf",
+      "locator": "https://archive.org/download/hatekufah06fris/hatekufah06fris_jp2.zip/hatekufah06fris_jp2%2Fhatekufah06fris_0381.jp2",
+      "source_sha256": "048aab45a2a7514cbf59b635d4a0714a514b413a0a0811b5513936047cbb5d05",
+      "pby_work_ids": [
+        "27785"
+      ]
+    },
+    {
+      "id": "3a3f27a107b5ee8a06fe608d",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah08telauoft",
+      "half": "A",
+      "archive_leaf": 101,
+      "source_locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah08telauoft/hatekufah08telauoft_jp2.zip/hatekufah08telauoft_jp2%2Fhatekufah08telauoft_0101.jp2",
+      "source_sha256": "5b5f89723bacc342e4df9ec187ba7a0fc713af662c31e5a642df4770883b6b41",
+      "pby_work_ids": [
+        "27786"
+      ]
+    },
+    {
+      "id": "07a205bc13f367203a0f4e29",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah14telauoft",
+      "half": "A",
+      "archive_leaf": 368,
+      "source_locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah14telauoft/hatekufah14telauoft_jp2.zip/hatekufah14telauoft_jp2%2Fhatekufah14telauoft_0368.jp2",
+      "source_sha256": "735f58ea87591f38115b3ddf2a2d54c8ae54bccb3dfb64f34c90d92289756150",
+      "pby_work_ids": [
+        "884"
+      ]
+    },
+    {
+      "id": "032f0a929a3ce5e51d95f40d",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah20telauoft",
+      "half": "A",
+      "archive_leaf": 500,
+      "source_locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah20telauoft/hatekufah20telauoft_jp2.zip/hatekufah20telauoft_jp2%2Fhatekufah20telauoft_0500.jp2",
+      "source_sha256": "efce94e2daee0442ac82afe747e0fa503b2442f2cc444ce73514b23d1bea436d",
+      "pby_work_ids": [
+        "2344"
+      ]
+    },
+    {
+      "id": "00a5c7e2ca6952fe943a2d0f",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hashiloahyarhonl6189unse",
+      "half": "B",
+      "archive_leaf": 383,
+      "source_locator": "https://archive.org/download/hashiloahyarhonl6189unse/hashiloahyarhonl6189unse.pdf",
+      "locator": "https://archive.org/download/hashiloahyarhonl6189unse/hashiloahyarhonl6189unse_jp2.zip/hashiloahyarhonl6189unse_jp2%2Fhashiloahyarhonl6189unse_0383.jp2",
+      "source_sha256": "d0a51938017db914257dc0186a55fc84dffcfa9f0d9a65e9ba1ba0d4495a072a",
+      "pby_work_ids": [
+        "1899"
+      ]
+    },
+    {
+      "id": "0dfa8c90dd6b21e71f5d1024",
+      "kind": "old-print",
+      "source": "prayer-archive",
+      "licence": "pd_19th_century",
+      "doc": "mahzor-shel-pesah-revised-david-levi-1852",
+      "half": "B",
+      "archive_leaf": 68,
+      "source_locator": "https://archive.org/details/mahzor-shel-pesah-revised-david-levi-1852",
+      "locator": "https://archive.org/download/mahzor-shel-pesah-revised-david-levi-1852/Mahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_jp2.zip/Mahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_jp2%2FMahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_0068.jp2",
+      "source_sha256": "e14db520a220a94096b276de68ca5e6f65bd3a8540d13e574206be9802f25486",
+      "pby_work_ids": []
+    },
+    {
+      "id": "f33c24c1250d913a2d492f35",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "archive_leaf": 53,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0053.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0053.jp2",
+      "source_sha256": "fca49bae3d6a5ddba6b490ba8c574194b562b63a5bdbc05e8e50614b6e9c3a5d",
+      "pby_work_ids": []
+    },
+    {
+      "id": "001e6943eb85ecd262c60daf",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol151unse",
+      "half": "B",
+      "archive_leaf": 166,
+      "source_locator": "https://archive.org/download/talmudbavliimkol151unse/talmudbavliimkol151unse_jp2.zip/talmudbavliimkol151unse_jp2%2Ftalmudbavliimkol151unse_0166.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol151unse/talmudbavliimkol151unse_jp2.zip/talmudbavliimkol151unse_jp2%2Ftalmudbavliimkol151unse_0166.jp2",
+      "source_sha256": "9d7e7484bc06e86556808f8cf58587ac02310c65e8623c89e893f18f5a337378",
+      "pby_work_ids": []
+    },
+    {
+      "id": "00a871b2922b893b4272d3af",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol161unse",
+      "half": "B",
+      "archive_leaf": 53,
+      "source_locator": "https://archive.org/download/talmudbavliimkol161unse/talmudbavliimkol161unse_jp2.zip/talmudbavliimkol161unse_jp2%2Ftalmudbavliimkol161unse_0053.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol161unse/talmudbavliimkol161unse_jp2.zip/talmudbavliimkol161unse_jp2%2Ftalmudbavliimkol161unse_0053.jp2",
+      "source_sha256": "0d41efa7cd97620b22ab14a01117c2edea38907a07c64badf0821494891c9fdc",
+      "pby_work_ids": []
+    },
+    {
+      "id": "000a05d8a6428b7723aed707",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol211unse",
+      "half": "B",
+      "archive_leaf": 117,
+      "source_locator": "https://archive.org/download/talmudbavliimkol211unse/talmudbavliimkol211unse_jp2.zip/talmudbavliimkol211unse_jp2%2Ftalmudbavliimkol211unse_0117.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol211unse/talmudbavliimkol211unse_jp2.zip/talmudbavliimkol211unse_jp2%2Ftalmudbavliimkol211unse_0117.jp2",
+      "source_sha256": "18099be56aa42f786f52b0b866d576e4cabf50eedac81a11f86a1737a67b3f34",
+      "pby_work_ids": []
+    },
+    {
+      "id": "00e59d199cae3bcf698b04d9",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hashiloahyarhonl6189unse",
+      "half": "B",
+      "archive_leaf": 15,
+      "source_locator": "https://archive.org/download/hashiloahyarhonl6189unse/hashiloahyarhonl6189unse.pdf",
+      "locator": "https://archive.org/download/hashiloahyarhonl6189unse/hashiloahyarhonl6189unse_jp2.zip/hashiloahyarhonl6189unse_jp2%2Fhashiloahyarhonl6189unse_0015.jp2",
+      "source_sha256": "a0cc38d40dae6132d4713b8ddcad539ac4c856ef432e3586416e672d3ef52abf",
+      "pby_work_ids": [
+        "45869"
+      ]
+    },
+    {
+      "id": "33e132884c8f52270b94c087",
+      "kind": "old-print",
+      "source": "prayer-archive",
+      "licence": "pd_19th_century",
+      "doc": "mahzor-shel-pesah-revised-david-levi-1852",
+      "half": "B",
+      "archive_leaf": 92,
+      "source_locator": "https://archive.org/details/mahzor-shel-pesah-revised-david-levi-1852",
+      "locator": "https://archive.org/download/mahzor-shel-pesah-revised-david-levi-1852/Mahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_jp2.zip/Mahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_jp2%2FMahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_0092.jp2",
+      "source_sha256": "a07a1258f9c6886e0d02b5423e45be83c36940c3c39551ca08503eceb49c0d12",
+      "pby_work_ids": []
+    },
+    {
+      "id": "1d589c5c17b384a4b79a7df0",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "archive_leaf": 107,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0107.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0107.jp2",
+      "source_sha256": "9164f1e7dba21abfa06dac6f72a4aba224792e7684c7d0e9ad7971bf2a4fa818",
+      "pby_work_ids": []
+    },
+    {
+      "id": "025ab5cb1ae9682ec90a11b3",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol151unse",
+      "half": "B",
+      "archive_leaf": 233,
+      "source_locator": "https://archive.org/download/talmudbavliimkol151unse/talmudbavliimkol151unse_jp2.zip/talmudbavliimkol151unse_jp2%2Ftalmudbavliimkol151unse_0233.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol151unse/talmudbavliimkol151unse_jp2.zip/talmudbavliimkol151unse_jp2%2Ftalmudbavliimkol151unse_0233.jp2",
+      "source_sha256": "ebe8c758ed990f71f7e547c2ba1c1958a868705142786e113f4ab7ba99d89a07",
+      "pby_work_ids": []
+    },
+    {
+      "id": "016e0cedd2e83ab6d45f2f71",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol161unse",
+      "half": "B",
+      "archive_leaf": 105,
+      "source_locator": "https://archive.org/download/talmudbavliimkol161unse/talmudbavliimkol161unse_jp2.zip/talmudbavliimkol161unse_jp2%2Ftalmudbavliimkol161unse_0105.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol161unse/talmudbavliimkol161unse_jp2.zip/talmudbavliimkol161unse_jp2%2Ftalmudbavliimkol161unse_0105.jp2",
+      "source_sha256": "9782e14f0eb461435d2752c26baef921a07bdbda7b59ed11242b78f92e5a2de2",
+      "pby_work_ids": []
+    },
+    {
+      "id": "01b8878b2ee54d102985674a",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol211unse",
+      "half": "B",
+      "archive_leaf": 177,
+      "source_locator": "https://archive.org/download/talmudbavliimkol211unse/talmudbavliimkol211unse_jp2.zip/talmudbavliimkol211unse_jp2%2Ftalmudbavliimkol211unse_0177.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol211unse/talmudbavliimkol211unse_jp2.zip/talmudbavliimkol211unse_jp2%2Ftalmudbavliimkol211unse_0177.jp2",
+      "source_sha256": "240597b35069c2a827049a955b91d6a8c728ef190578ce75df893540df2a0ce8",
+      "pby_work_ids": []
+    },
+    {
+      "id": "01d69d4819ab214913b472a8",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hashiloahyarhonl6189unse",
+      "half": "B",
+      "archive_leaf": 387,
+      "source_locator": "https://archive.org/download/hashiloahyarhonl6189unse/hashiloahyarhonl6189unse.pdf",
+      "locator": "https://archive.org/download/hashiloahyarhonl6189unse/hashiloahyarhonl6189unse_jp2.zip/hashiloahyarhonl6189unse_jp2%2Fhashiloahyarhonl6189unse_0387.jp2",
+      "source_sha256": "4784d5e539a36e27cd7d8175ffc1649ab1e5a73e645450c2f86b9dffd3ea490c",
+      "pby_work_ids": [
+        "2834"
+      ]
+    },
+    {
+      "id": "47a9230bedabba80b0a8a91f",
+      "kind": "old-print",
+      "source": "prayer-archive",
+      "licence": "pd_19th_century",
+      "doc": "mahzor-shel-pesah-revised-david-levi-1852",
+      "half": "B",
+      "archive_leaf": 44,
+      "source_locator": "https://archive.org/details/mahzor-shel-pesah-revised-david-levi-1852",
+      "locator": "https://archive.org/download/mahzor-shel-pesah-revised-david-levi-1852/Mahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_jp2.zip/Mahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_jp2%2FMahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_0044.jp2",
+      "source_sha256": "d1a58581e28d91d15075624fc986db0d2c68f81762ca72f21be9d729eaa04913",
+      "pby_work_ids": []
+    },
+    {
+      "id": "4814108c8942a6b8221ed8a3",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "archive_leaf": 205,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0205.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0205.jp2",
+      "source_sha256": "f13a422ad3fa598716bcf2bb3ee26570b77ca16d415b94aa484b4b2ea44e6088",
+      "pby_work_ids": []
+    },
+    {
+      "id": "0280b7d4f2a4bd418dc97d55",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol151unse",
+      "half": "B",
+      "archive_leaf": 212,
+      "source_locator": "https://archive.org/download/talmudbavliimkol151unse/talmudbavliimkol151unse_jp2.zip/talmudbavliimkol151unse_jp2%2Ftalmudbavliimkol151unse_0212.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol151unse/talmudbavliimkol151unse_jp2.zip/talmudbavliimkol151unse_jp2%2Ftalmudbavliimkol151unse_0212.jp2",
+      "source_sha256": "d7a06e765ee8d6db427ad1321c894c2728d2269ea55392d68b9e882cc590e218",
+      "pby_work_ids": []
+    },
+    {
+      "id": "02c9767718e399660bf013c3",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol161unse",
+      "half": "B",
+      "archive_leaf": 206,
+      "source_locator": "https://archive.org/download/talmudbavliimkol161unse/talmudbavliimkol161unse_jp2.zip/talmudbavliimkol161unse_jp2%2Ftalmudbavliimkol161unse_0206.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol161unse/talmudbavliimkol161unse_jp2.zip/talmudbavliimkol161unse_jp2%2Ftalmudbavliimkol161unse_0206.jp2",
+      "source_sha256": "b7e22e29f54f06e3c63a548225f2f4c6a2d34591a2f18659861f01fb0c876b5b",
+      "pby_work_ids": []
+    },
+    {
+      "id": "02f5dca74ed473748a6f88d6",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol211unse",
+      "half": "B",
+      "archive_leaf": 136,
+      "source_locator": "https://archive.org/download/talmudbavliimkol211unse/talmudbavliimkol211unse_jp2.zip/talmudbavliimkol211unse_jp2%2Ftalmudbavliimkol211unse_0136.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol211unse/talmudbavliimkol211unse_jp2.zip/talmudbavliimkol211unse_jp2%2Ftalmudbavliimkol211unse_0136.jp2",
+      "source_sha256": "5be63d0aaf1819ed043a62a7ea6aa6164007987d08ca02194c7293f6c6c57f75",
+      "pby_work_ids": []
+    },
+    {
+      "id": "0de5de58795f0bf332aa9873",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hashiloahyarhonl6189unse",
+      "half": "B",
+      "archive_leaf": 18,
+      "source_locator": "https://archive.org/download/hashiloahyarhonl6189unse/hashiloahyarhonl6189unse.pdf",
+      "locator": "https://archive.org/download/hashiloahyarhonl6189unse/hashiloahyarhonl6189unse_jp2.zip/hashiloahyarhonl6189unse_jp2%2Fhashiloahyarhonl6189unse_0018.jp2",
+      "source_sha256": "db99e490a8feb7432de79c04034025749481d43bfc6954dc009978aa49b9d6c8",
+      "pby_work_ids": [
+        "45869"
+      ]
+    },
+    {
+      "id": "5889ab850a1490d5857b97ec",
+      "kind": "old-print",
+      "source": "prayer-archive",
+      "licence": "pd_19th_century",
+      "doc": "mahzor-shel-pesah-revised-david-levi-1852",
+      "half": "B",
+      "archive_leaf": 36,
+      "source_locator": "https://archive.org/details/mahzor-shel-pesah-revised-david-levi-1852",
+      "locator": "https://archive.org/download/mahzor-shel-pesah-revised-david-levi-1852/Mahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_jp2.zip/Mahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_jp2%2FMahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_0036.jp2",
+      "source_sha256": "3bb47b227379527811e1d9f08be0131263a01d9bf65aaec76e6c3b2c6b9afa6e",
+      "pby_work_ids": []
+    },
+    {
+      "id": "670813c269c7edb96665ce35",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "archive_leaf": 98,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0098.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0098.jp2",
+      "source_sha256": "e983c220de8c06e5ad6941950fa35d76164857387883e74aab07280d2aa0de20",
+      "pby_work_ids": []
+    },
+    {
+      "id": "02d275f3bad81995ba5dc892",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol151unse",
+      "half": "B",
+      "archive_leaf": 145,
+      "source_locator": "https://archive.org/download/talmudbavliimkol151unse/talmudbavliimkol151unse_jp2.zip/talmudbavliimkol151unse_jp2%2Ftalmudbavliimkol151unse_0145.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol151unse/talmudbavliimkol151unse_jp2.zip/talmudbavliimkol151unse_jp2%2Ftalmudbavliimkol151unse_0145.jp2",
+      "source_sha256": "a47f7788545b520a6c35ab23aab40329a22efa27ebbc2c1d0ef68991bca8638b",
+      "pby_work_ids": []
+    },
+    {
+      "id": "0618c04e8de8b39ab2ab3013",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol161unse",
+      "half": "B",
+      "archive_leaf": 147,
+      "source_locator": "https://archive.org/download/talmudbavliimkol161unse/talmudbavliimkol161unse_jp2.zip/talmudbavliimkol161unse_jp2%2Ftalmudbavliimkol161unse_0147.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol161unse/talmudbavliimkol161unse_jp2.zip/talmudbavliimkol161unse_jp2%2Ftalmudbavliimkol161unse_0147.jp2",
+      "source_sha256": "78b2687f8060d9edef7bebe2e4e8b5c630616757b10127615e6a6461d34141a3",
+      "pby_work_ids": []
+    },
+    {
+      "id": "0425f30a5179599b9538a8e3",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol211unse",
+      "half": "B",
+      "archive_leaf": 131,
+      "source_locator": "https://archive.org/download/talmudbavliimkol211unse/talmudbavliimkol211unse_jp2.zip/talmudbavliimkol211unse_jp2%2Ftalmudbavliimkol211unse_0131.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol211unse/talmudbavliimkol211unse_jp2.zip/talmudbavliimkol211unse_jp2%2Ftalmudbavliimkol211unse_0131.jp2",
+      "source_sha256": "358921b066a306e37ea2bedda0654edf62bf509415a46b066b56421a01922a76",
+      "pby_work_ids": []
+    },
+    {
+      "id": "0e6fb480279aa2f865a734f6",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hashiloahyarhonl6189unse",
+      "half": "B",
+      "archive_leaf": 477,
+      "source_locator": "https://archive.org/download/hashiloahyarhonl6189unse/hashiloahyarhonl6189unse.pdf",
+      "locator": "https://archive.org/download/hashiloahyarhonl6189unse/hashiloahyarhonl6189unse_jp2.zip/hashiloahyarhonl6189unse_jp2%2Fhashiloahyarhonl6189unse_0477.jp2",
+      "source_sha256": "4b34df4467cadf1fe96c8b9d656c4af7c11723087126fb8742ed414a229457c5",
+      "pby_work_ids": [
+        "2321"
+      ]
+    },
+    {
+      "id": "7d55b42ddf1d2396b7f2fa0b",
+      "kind": "old-print",
+      "source": "prayer-archive",
+      "licence": "pd_19th_century",
+      "doc": "mahzor-shel-pesah-revised-david-levi-1852",
+      "half": "B",
+      "archive_leaf": 84,
+      "source_locator": "https://archive.org/details/mahzor-shel-pesah-revised-david-levi-1852",
+      "locator": "https://archive.org/download/mahzor-shel-pesah-revised-david-levi-1852/Mahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_jp2.zip/Mahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_jp2%2FMahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_0084.jp2",
+      "source_sha256": "1e275667e8686a2ac792a7b5c68a1c0e39fb4bbe93641a21e95c60548dbff339",
+      "pby_work_ids": []
+    },
+    {
+      "id": "9cbb77da1628dad965a2998d",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "archive_leaf": 104,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0104.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0104.jp2",
+      "source_sha256": "ff1d858f1cb69a3e6a20752260a8a5fca89d93188b9358ecc8daa71a8ddc5ee6",
+      "pby_work_ids": []
+    },
+    {
+      "id": "0314852c1f596bcb616591fc",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol151unse",
+      "half": "B",
+      "archive_leaf": 186,
+      "source_locator": "https://archive.org/download/talmudbavliimkol151unse/talmudbavliimkol151unse_jp2.zip/talmudbavliimkol151unse_jp2%2Ftalmudbavliimkol151unse_0186.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol151unse/talmudbavliimkol151unse_jp2.zip/talmudbavliimkol151unse_jp2%2Ftalmudbavliimkol151unse_0186.jp2",
+      "source_sha256": "5f4951605096ded36d99007e7eef992ff688bc960f4df73d741c5b7c58c7749f",
+      "pby_work_ids": []
+    },
+    {
+      "id": "061dc4fccdd84ecf67816418",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol161unse",
+      "half": "B",
+      "archive_leaf": 28,
+      "source_locator": "https://archive.org/download/talmudbavliimkol161unse/talmudbavliimkol161unse_jp2.zip/talmudbavliimkol161unse_jp2%2Ftalmudbavliimkol161unse_0028.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol161unse/talmudbavliimkol161unse_jp2.zip/talmudbavliimkol161unse_jp2%2Ftalmudbavliimkol161unse_0028.jp2",
+      "source_sha256": "a66e55dca7e9b9a3f26256c6755711cf8f9c6b938bca304d25fa516bdf27acbe",
+      "pby_work_ids": []
+    },
+    {
+      "id": "04f03a44e23fb741506194d4",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol211unse",
+      "half": "B",
+      "archive_leaf": 105,
+      "source_locator": "https://archive.org/download/talmudbavliimkol211unse/talmudbavliimkol211unse_jp2.zip/talmudbavliimkol211unse_jp2%2Ftalmudbavliimkol211unse_0105.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol211unse/talmudbavliimkol211unse_jp2.zip/talmudbavliimkol211unse_jp2%2Ftalmudbavliimkol211unse_0105.jp2",
+      "source_sha256": "82635b670c107f32f19977269c273427b2fde2ee1e77e269f4bdf3d1775f6766",
+      "pby_work_ids": []
+    },
+    {
+      "id": "1a830bea9526c5853ddf381e",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hashiloahyarhonl6189unse",
+      "half": "B",
+      "archive_leaf": 14,
+      "source_locator": "https://archive.org/download/hashiloahyarhonl6189unse/hashiloahyarhonl6189unse.pdf",
+      "locator": "https://archive.org/download/hashiloahyarhonl6189unse/hashiloahyarhonl6189unse_jp2.zip/hashiloahyarhonl6189unse_jp2%2Fhashiloahyarhonl6189unse_0014.jp2",
+      "source_sha256": "b7ea9267f44f25c7c8a240d9403973547ec9b9a16921f74472f98605d62e5ce6",
+      "pby_work_ids": [
+        "45869"
+      ]
+    },
+    {
+      "id": "8d671ef53c7ea828733e968b",
+      "kind": "old-print",
+      "source": "prayer-archive",
+      "licence": "pd_19th_century",
+      "doc": "mahzor-shel-pesah-revised-david-levi-1852",
+      "half": "B",
+      "archive_leaf": 76,
+      "source_locator": "https://archive.org/details/mahzor-shel-pesah-revised-david-levi-1852",
+      "locator": "https://archive.org/download/mahzor-shel-pesah-revised-david-levi-1852/Mahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_jp2.zip/Mahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_jp2%2FMahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_0076.jp2",
+      "source_sha256": "a7876c683475f1093a5440d7d9daff5091b0b4819fa7df6d93cb2aa1e5b95c97",
+      "pby_work_ids": []
+    },
+    {
+      "id": "d9cf3eec77103b54c1e33da9",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "archive_leaf": 44,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0044.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0044.jp2",
+      "source_sha256": "a21407f3b85f4f2202192e089e4047f24a041eb1e6ed025a423a9d99730a4f92",
+      "pby_work_ids": []
+    },
+    {
+      "id": "053f4e63dc8de22a8da3b5ad",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol151unse",
+      "half": "B",
+      "archive_leaf": 141,
+      "source_locator": "https://archive.org/download/talmudbavliimkol151unse/talmudbavliimkol151unse_jp2.zip/talmudbavliimkol151unse_jp2%2Ftalmudbavliimkol151unse_0141.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol151unse/talmudbavliimkol151unse_jp2.zip/talmudbavliimkol151unse_jp2%2Ftalmudbavliimkol151unse_0141.jp2",
+      "source_sha256": "ac8f76d1853632de5db4d0f873e08feda9d26e421b57d5b0b720fa21a0f7310b",
+      "pby_work_ids": []
+    },
+    {
+      "id": "06472781afcedafd0f8763ab",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol161unse",
+      "half": "B",
+      "archive_leaf": 192,
+      "source_locator": "https://archive.org/download/talmudbavliimkol161unse/talmudbavliimkol161unse_jp2.zip/talmudbavliimkol161unse_jp2%2Ftalmudbavliimkol161unse_0192.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol161unse/talmudbavliimkol161unse_jp2.zip/talmudbavliimkol161unse_jp2%2Ftalmudbavliimkol161unse_0192.jp2",
+      "source_sha256": "5d6503eba7e7a763c8b134287b390e74a2b94cb8fee9a9cb9ada510fa9ac7a24",
+      "pby_work_ids": []
+    },
+    {
+      "id": "05ff6b325658d5246162f8de",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol211unse",
+      "half": "B",
+      "archive_leaf": 124,
+      "source_locator": "https://archive.org/download/talmudbavliimkol211unse/talmudbavliimkol211unse_jp2.zip/talmudbavliimkol211unse_jp2%2Ftalmudbavliimkol211unse_0124.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol211unse/talmudbavliimkol211unse_jp2.zip/talmudbavliimkol211unse_jp2%2Ftalmudbavliimkol211unse_0124.jp2",
+      "source_sha256": "f65743798db1039af6fc43981048be6758440cc34de3eae9aed006606e2a8047",
+      "pby_work_ids": []
+    },
+    {
+      "id": "2eeaec721a4e96eac760d44c",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hashiloahyarhonl6189unse",
+      "half": "B",
+      "archive_leaf": 16,
+      "source_locator": "https://archive.org/download/hashiloahyarhonl6189unse/hashiloahyarhonl6189unse.pdf",
+      "locator": "https://archive.org/download/hashiloahyarhonl6189unse/hashiloahyarhonl6189unse_jp2.zip/hashiloahyarhonl6189unse_jp2%2Fhashiloahyarhonl6189unse_0016.jp2",
+      "source_sha256": "d1c7be003ddce8008719267982274503340c6f4412884fe556cac4896207275b",
+      "pby_work_ids": [
+        "45869"
+      ]
+    },
+    {
+      "id": "acdb4a957bd31b018eff5d69",
+      "kind": "old-print",
+      "source": "prayer-archive",
+      "licence": "pd_19th_century",
+      "doc": "mahzor-shel-pesah-revised-david-levi-1852",
+      "half": "B",
+      "archive_leaf": 60,
+      "source_locator": "https://archive.org/details/mahzor-shel-pesah-revised-david-levi-1852",
+      "locator": "https://archive.org/download/mahzor-shel-pesah-revised-david-levi-1852/Mahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_jp2.zip/Mahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_jp2%2FMahzor%20shel%20Pesah%20%5Brevised%5D%20%28David%20Levi%201852%29_0060.jp2",
+      "source_sha256": "b1d562c08d149d079dc45c2d868cf82ee3cdc52abc11f9fded6fa4a74b95f873",
+      "pby_work_ids": []
+    },
+    {
+      "id": "25dcec45869938b8d9ce1ce5",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol111unse_0",
+      "half": "B",
+      "archive_leaf": 15,
+      "source_locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0015.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol111unse_0/talmudbavliimkol111unse_0_jp2.zip/talmudbavliimkol111unse_0_jp2%2Ftalmudbavliimkol111unse_0_0015.jp2",
+      "source_sha256": "02057d80e5ff8d05c26326fff406385020139ae650e98acf9ae96ea6faeb0f31",
+      "pby_work_ids": []
+    },
+    {
+      "id": "0852b824db9922ef9630ba48",
+      "kind": "old-print",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "talmudbavliimkol151unse",
+      "half": "B",
+      "archive_leaf": 235,
+      "source_locator": "https://archive.org/download/talmudbavliimkol151unse/talmudbavliimkol151unse_jp2.zip/talmudbavliimkol151unse_jp2%2Ftalmudbavliimkol151unse_0235.jp2",
+      "locator": "https://archive.org/download/talmudbavliimkol151unse/talmudbavliimkol151unse_jp2.zip/talmudbavliimkol151unse_jp2%2Ftalmudbavliimkol151unse_0235.jp2",
+      "source_sha256": "1582ddbbd2a47f0d01287bc251922576a4edbc7bd8064e6b07e179beaa952a95",
+      "pby_work_ids": []
+    },
+    {
+      "id": "28563a4b70a4ef6857e545ef",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "halevdeam00deamuoft",
+      "half": "B",
+      "archive_leaf": 308,
+      "source_locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft.pdf",
+      "locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft_jp2.zip/halevdeam00deamuoft_jp2%2Fhalevdeam00deamuoft_0308.jp2",
+      "source_sha256": "0abb5494b41960529d5d7ac51946ed5c6f2b467850bf97cad25f8306e650c595",
+      "pby_work_ids": [
+        "4621"
+      ]
+    },
+    {
+      "id": "c74890129c870f456178fa51",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah02fris",
+      "half": "B",
+      "archive_leaf": 525,
+      "source_locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris.pdf",
+      "locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris_jp2.zip/hatekufah02fris_jp2%2Fhatekufah02fris_0525.jp2",
+      "source_sha256": "fea804ee208ec5091887c782abda6a7fa0eee01adcc62439d37fad10643eb32a",
+      "pby_work_ids": [
+        "3832"
+      ]
+    },
+    {
+      "id": "0c172c1a276fe2a00e56b419",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah19telauoft",
+      "half": "B",
+      "archive_leaf": 210,
+      "source_locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft_jp2.zip/hatekufah19telauoft_jp2%2Fhatekufah19telauoft_0210.jp2",
+      "source_sha256": "1c7622eaa6fe49f4a9eee56621bf4975e672b900ef605551e2567fac2ce1f3c8",
+      "pby_work_ids": [
+        "2282"
+      ]
+    },
+    {
+      "id": "3a9eb0aaf31b44336c94b8b2",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah24telauoft",
+      "half": "B",
+      "archive_leaf": 326,
+      "source_locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft_jp2.zip/hatekufah24telauoft_jp2%2Fhatekufah24telauoft_0326.jp2",
+      "source_sha256": "2b7220708b59ead44b9eed80473a0708301062aaded60e22d820d82d6742045d",
+      "pby_work_ids": [
+        "8252"
+      ]
+    },
+    {
+      "id": "23f699a58ff284d0f7ffd383",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah28telauoft",
+      "half": "B",
+      "archive_leaf": 443,
+      "source_locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft_jp2.zip/hatekufah28telauoft_jp2%2Fhatekufah28telauoft_0443.jp2",
+      "source_sha256": "9f14e22cdc4a7f630eef18b9f57cfaac552065bd2b0544762fe642b5cdf61e4d",
+      "pby_work_ids": [
+        "28462"
+      ]
+    },
+    {
+      "id": "530f3ac55e4eabd0360b2169",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "maazorimperushib00alfeuoft",
+      "half": "B",
+      "archive_leaf": 438,
+      "source_locator": "https://archive.org/download/maazorimperushib00alfeuoft/maazorimperushib00alfeuoft.pdf",
+      "locator": "https://archive.org/download/maazorimperushib00alfeuoft/maazorimperushib00alfeuoft_jp2.zip/maazorimperushib00alfeuoft_jp2%2Fmaazorimperushib00alfeuoft_0438.jp2",
+      "source_sha256": "080cc1f031640a1352ced58832d85f0e4dbd5d4b9ec1a78823508ad52243117a",
+      "pby_work_ids": [
+        "33320"
+      ]
+    },
+    {
+      "id": "906270c79c62d44c37459bd5",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "micahyoseflevinz0000jaco",
+      "half": "B",
+      "archive_leaf": 209,
+      "source_locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco.pdf",
+      "locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco_jp2.zip/micahyoseflevinz0000jaco_jp2%2Fmicahyoseflevinz0000jaco_0209.jp2",
+      "source_sha256": "0fe50fbebbebfa0c238ad6174f1b2655646a7dce0b33c766f483f162541c4ebf",
+      "pby_work_ids": [
+        "1801"
+      ]
+    },
+    {
+      "id": "33204513f7cf80a52fc2d35a",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "halevdeam00deamuoft",
+      "half": "B",
+      "archive_leaf": 243,
+      "source_locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft.pdf",
+      "locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft_jp2.zip/halevdeam00deamuoft_jp2%2Fhalevdeam00deamuoft_0243.jp2",
+      "source_sha256": "5909bc5125288f718e25cd9d51c18a3efbda1962b06b90c1c1df64702cf7d2ab",
+      "pby_work_ids": [
+        "4621"
+      ]
+    },
+    {
+      "id": "45fde9d539ae434889228324",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah02fris",
+      "half": "B",
+      "archive_leaf": 519,
+      "source_locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris.pdf",
+      "locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris_jp2.zip/hatekufah02fris_jp2%2Fhatekufah02fris_0519.jp2",
+      "source_sha256": "9d3a31c8a3e230f6911c257bb948b6d96b62a6328ac4deb915942890dd80050a",
+      "pby_work_ids": [
+        "3832"
+      ]
+    },
+    {
+      "id": "e7771f85bc69e8c22755333b",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah19telauoft",
+      "half": "B",
+      "archive_leaf": 214,
+      "source_locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft_jp2.zip/hatekufah19telauoft_jp2%2Fhatekufah19telauoft_0214.jp2",
+      "source_sha256": "c5d6231379784a7a57d4405875ac8c2593d015e17705214722b1b5772fca7044",
+      "pby_work_ids": [
+        "2282"
+      ]
+    },
+    {
+      "id": "f7d3b74d6406653aeb18feeb",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah24telauoft",
+      "half": "B",
+      "archive_leaf": 322,
+      "source_locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft_jp2.zip/hatekufah24telauoft_jp2%2Fhatekufah24telauoft_0322.jp2",
+      "source_sha256": "3bc8398d8858cf0210316db74035efb8943523f34ef59bb9ca966c5fa6e2272d",
+      "pby_work_ids": [
+        "8252"
+      ]
+    },
+    {
+      "id": "7ed08f34d675fae62b683540",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah28telauoft",
+      "half": "B",
+      "archive_leaf": 442,
+      "source_locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft_jp2.zip/hatekufah28telauoft_jp2%2Fhatekufah28telauoft_0442.jp2",
+      "source_sha256": "63ad4e93433f5c5cf525748f65327bc8c54d98c9bdb584fe41775a41e62b4824",
+      "pby_work_ids": [
+        "28462"
+      ]
+    },
+    {
+      "id": "f6329cf5e336a942b58c0e6a",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "micahyoseflevinz0000jaco",
+      "half": "B",
+      "archive_leaf": 206,
+      "source_locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco.pdf",
+      "locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco_jp2.zip/micahyoseflevinz0000jaco_jp2%2Fmicahyoseflevinz0000jaco_0206.jp2",
+      "source_sha256": "c4a71c2f377bdcbaa1e703fe2550b31b865d0e3f0919a235628b8eb37e5541df",
+      "pby_work_ids": [
+        "1801"
+      ]
+    },
+    {
+      "id": "63435ec3c07b4722760153b5",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "halevdeam00deamuoft",
+      "half": "B",
+      "archive_leaf": 161,
+      "source_locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft.pdf",
+      "locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft_jp2.zip/halevdeam00deamuoft_jp2%2Fhalevdeam00deamuoft_0161.jp2",
+      "source_sha256": "aceeb1ef1d8cc801ddf90ce7f39c6e8f6cbbb0641bcccab69423434f3d4393cd",
+      "pby_work_ids": [
+        "4621"
+      ]
+    },
+    {
+      "id": "c471a973c4b97c584e47bed0",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah02fris",
+      "half": "B",
+      "archive_leaf": 528,
+      "source_locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris.pdf",
+      "locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris_jp2.zip/hatekufah02fris_jp2%2Fhatekufah02fris_0528.jp2",
+      "source_sha256": "abe9e19338a5c1fbc8b5c71bb8ad1865d9331f01513f22eee93fed31acd3e2f1",
+      "pby_work_ids": [
+        "3832"
+      ]
+    },
+    {
+      "id": "5401a1b1b768627abb751ff3",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah19telauoft",
+      "half": "B",
+      "archive_leaf": 217,
+      "source_locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft_jp2.zip/hatekufah19telauoft_jp2%2Fhatekufah19telauoft_0217.jp2",
+      "source_sha256": "aa92960c12a53bb22dc058755ea0169f9b38f6c7f906e147690bc25908d1e6ac",
+      "pby_work_ids": [
+        "2282"
+      ]
+    },
+    {
+      "id": "1d089d6880996a215b74a377",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah24telauoft",
+      "half": "B",
+      "archive_leaf": 317,
+      "source_locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft_jp2.zip/hatekufah24telauoft_jp2%2Fhatekufah24telauoft_0317.jp2",
+      "source_sha256": "f336013d610c2bc995e07c6de884eeb23d0917ce50e64e496bf13688f3bbdd70",
+      "pby_work_ids": [
+        "8252"
+      ]
+    },
+    {
+      "id": "f51205e410e1c33c621997d3",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah28telauoft",
+      "half": "B",
+      "archive_leaf": 434,
+      "source_locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft_jp2.zip/hatekufah28telauoft_jp2%2Fhatekufah28telauoft_0434.jp2",
+      "source_sha256": "f15cc89fc28e4cd3193a0d38ca3180de50ff197ef8b94356842a63cf146484d3",
+      "pby_work_ids": [
+        "28464"
+      ]
+    },
+    {
+      "id": "b328162bd561efc2f7eac26a",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "micahyoseflevinz0000jaco",
+      "half": "B",
+      "archive_leaf": 225,
+      "source_locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco.pdf",
+      "locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco_jp2.zip/micahyoseflevinz0000jaco_jp2%2Fmicahyoseflevinz0000jaco_0225.jp2",
+      "source_sha256": "ff191e1c07ea23ed9ce9ee0f530bc47313f345f2417b1b71853c0b1bbbbfcb66",
+      "pby_work_ids": [
+        "1801"
+      ]
+    },
+    {
+      "id": "a571641fe13c05a007585db0",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "halevdeam00deamuoft",
+      "half": "B",
+      "archive_leaf": 50,
+      "source_locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft.pdf",
+      "locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft_jp2.zip/halevdeam00deamuoft_jp2%2Fhalevdeam00deamuoft_0050.jp2",
+      "source_sha256": "5d664ceb0943fa379c649f056b7fa7ca2ded59bed8d53fffd5a9447c37c9a1da",
+      "pby_work_ids": [
+        "4621"
+      ]
+    },
+    {
+      "id": "35406bde9bd06b290654adfe",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah02fris",
+      "half": "B",
+      "archive_leaf": 527,
+      "source_locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris.pdf",
+      "locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris_jp2.zip/hatekufah02fris_jp2%2Fhatekufah02fris_0527.jp2",
+      "source_sha256": "7bd8635519de1eda14728d21856d1bf14e7b627cb90e4849c29166247e6d5c5e",
+      "pby_work_ids": [
+        "3832"
+      ]
+    },
+    {
+      "id": "8a979ca4e7253781ace8073e",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah19telauoft",
+      "half": "B",
+      "archive_leaf": 213,
+      "source_locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft_jp2.zip/hatekufah19telauoft_jp2%2Fhatekufah19telauoft_0213.jp2",
+      "source_sha256": "f365c5846474626fb3f18f6c783b7190bf916e21b1c76c806e5da8593c258f4a",
+      "pby_work_ids": [
+        "2282"
+      ]
+    },
+    {
+      "id": "0a179d65f4ac42b01620122a",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah24telauoft",
+      "half": "B",
+      "archive_leaf": 321,
+      "source_locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft_jp2.zip/hatekufah24telauoft_jp2%2Fhatekufah24telauoft_0321.jp2",
+      "source_sha256": "fe14ecf7d1753af223e3678333f6fc4324bc5865979b0217ba8efe7c0b2b1e1a",
+      "pby_work_ids": [
+        "8252"
+      ]
+    },
+    {
+      "id": "15a3247104e004c9f798d225",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah28telauoft",
+      "half": "B",
+      "archive_leaf": 444,
+      "source_locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft_jp2.zip/hatekufah28telauoft_jp2%2Fhatekufah28telauoft_0444.jp2",
+      "source_sha256": "acdeaab8a1488f2b697af062b0f0e23c23c03f73cf559073a7bc7808b9e95fe6",
+      "pby_work_ids": [
+        "28462"
+      ]
+    },
+    {
+      "id": "07838cb35a200844cfe38ed8",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "micahyoseflevinz0000jaco",
+      "half": "B",
+      "archive_leaf": 60,
+      "source_locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco.pdf",
+      "locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco_jp2.zip/micahyoseflevinz0000jaco_jp2%2Fmicahyoseflevinz0000jaco_0060.jp2",
+      "source_sha256": "ae28d40a6852a924031c43c3c5b73fbb4d917392fe0f20a0ae63c4f5b91da3b9",
+      "pby_work_ids": [
+        "912"
+      ]
+    },
+    {
+      "id": "01c280eafd45cbc1fe086b54",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "halevdeam00deamuoft",
+      "half": "B",
+      "archive_leaf": 252,
+      "source_locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft.pdf",
+      "locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft_jp2.zip/halevdeam00deamuoft_jp2%2Fhalevdeam00deamuoft_0252.jp2",
+      "source_sha256": "3c1c25559580ef1359fef73a906b21d50374d3cffe03449169b26b68f7b30516",
+      "pby_work_ids": [
+        "4621"
+      ]
+    },
+    {
+      "id": "40306efdb465d07f7e86beb4",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah02fris",
+      "half": "B",
+      "archive_leaf": 521,
+      "source_locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris.pdf",
+      "locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris_jp2.zip/hatekufah02fris_jp2%2Fhatekufah02fris_0521.jp2",
+      "source_sha256": "a7c3199ba41eae760c76164e765482d998337ac02b41e13f5a8e8866f62e7406",
+      "pby_work_ids": [
+        "3832"
+      ]
+    },
+    {
+      "id": "056146b640a2fdeabaf9a694",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah19telauoft",
+      "half": "B",
+      "archive_leaf": 218,
+      "source_locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft_jp2.zip/hatekufah19telauoft_jp2%2Fhatekufah19telauoft_0218.jp2",
+      "source_sha256": "6a3938716ab1c8edfef5315aebc79881da77f21b0e324ea196860bbca7bd6195",
+      "pby_work_ids": [
+        "2282"
+      ]
+    },
+    {
+      "id": "0dd57daa60c5f1269eb44839",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah24telauoft",
+      "half": "B",
+      "archive_leaf": 314,
+      "source_locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft_jp2.zip/hatekufah24telauoft_jp2%2Fhatekufah24telauoft_0314.jp2",
+      "source_sha256": "2ed45b47551616eca13869aedac301e50487b4f36f98a2d7212a37a1c9e948b6",
+      "pby_work_ids": [
+        "8252"
+      ]
+    },
+    {
+      "id": "3fe1dfa285248346eba909c9",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah28telauoft",
+      "half": "B",
+      "archive_leaf": 435,
+      "source_locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft_jp2.zip/hatekufah28telauoft_jp2%2Fhatekufah28telauoft_0435.jp2",
+      "source_sha256": "0aa0dbf8779eacb4ce1d8fc24bff094a3961205804f105b1d281c3b88bb42deb",
+      "pby_work_ids": [
+        "28464"
+      ]
+    },
+    {
+      "id": "09046182ba05284965169eb0",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "micahyoseflevinz0000jaco",
+      "half": "B",
+      "archive_leaf": 226,
+      "source_locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco.pdf",
+      "locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco_jp2.zip/micahyoseflevinz0000jaco_jp2%2Fmicahyoseflevinz0000jaco_0226.jp2",
+      "source_sha256": "429a4776567ba03a78c085016e86aa947e60911418cf290b04ecb8871b378fbc",
+      "pby_work_ids": [
+        "485"
+      ]
+    },
+    {
+      "id": "03325d2edb6f80e91324b269",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "halevdeam00deamuoft",
+      "half": "B",
+      "archive_leaf": 201,
+      "source_locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft.pdf",
+      "locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft_jp2.zip/halevdeam00deamuoft_jp2%2Fhalevdeam00deamuoft_0201.jp2",
+      "source_sha256": "040dd3ca4253287b63fa271539957befe04721ae823d288183c58b364ad1d7b5",
+      "pby_work_ids": [
+        "4621"
+      ]
+    },
+    {
+      "id": "4a5ac9364f63824fe882f556",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah02fris",
+      "half": "B",
+      "archive_leaf": 510,
+      "source_locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris.pdf",
+      "locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris_jp2.zip/hatekufah02fris_jp2%2Fhatekufah02fris_0510.jp2",
+      "source_sha256": "4adcdeecb2ae52bafd4d824d70db5808dc68b3131ebabe8698f970031b51e17f",
+      "pby_work_ids": [
+        "3832"
+      ]
+    },
+    {
+      "id": "2a16aaaa1da44fc0df243e9a",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah19telauoft",
+      "half": "B",
+      "archive_leaf": 215,
+      "source_locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft_jp2.zip/hatekufah19telauoft_jp2%2Fhatekufah19telauoft_0215.jp2",
+      "source_sha256": "540fea3a36255c348f45854cbd9ed91ec7a571fe362cac66092365f492b9dd14",
+      "pby_work_ids": [
+        "2282"
+      ]
+    },
+    {
+      "id": "2a26a3ca40b62003bdb702dd",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah24telauoft",
+      "half": "B",
+      "archive_leaf": 324,
+      "source_locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah24telauoft/hatekufah24telauoft_jp2.zip/hatekufah24telauoft_jp2%2Fhatekufah24telauoft_0324.jp2",
+      "source_sha256": "7c4969c005fe97b7e6921f3c95cddb72fb0f652ce254e59781107e33ae80ff18",
+      "pby_work_ids": [
+        "8252"
+      ]
+    },
+    {
+      "id": "60e37e22bb5f471f4b88e44e",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah28telauoft",
+      "half": "B",
+      "archive_leaf": 438,
+      "source_locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah28telauoft/hatekufah28telauoft_jp2.zip/hatekufah28telauoft_jp2%2Fhatekufah28telauoft_0438.jp2",
+      "source_sha256": "e20f7442b476cbb6bfdd604ce7d113ba7dd82b8b0c3f8405de019161e5b28eac",
+      "pby_work_ids": [
+        "28464"
+      ]
+    },
+    {
+      "id": "0bb911bc7edec6b41fecc12d",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "micahyoseflevinz0000jaco",
+      "half": "B",
+      "archive_leaf": 202,
+      "source_locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco.pdf",
+      "locator": "https://archive.org/download/micahyoseflevinz0000jaco/micahyoseflevinz0000jaco_jp2.zip/micahyoseflevinz0000jaco_jp2%2Fmicahyoseflevinz0000jaco_0202.jp2",
+      "source_sha256": "39f5af481d095a24612c7d9c7c9bcd0824fa1ae93264f3270dff585efef97b8e",
+      "pby_work_ids": [
+        "1801"
+      ]
+    },
+    {
+      "id": "033cf48074fef5f9fb35718a",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "halevdeam00deamuoft",
+      "half": "B",
+      "archive_leaf": 108,
+      "source_locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft.pdf",
+      "locator": "https://archive.org/download/halevdeam00deamuoft/halevdeam00deamuoft_jp2.zip/halevdeam00deamuoft_jp2%2Fhalevdeam00deamuoft_0108.jp2",
+      "source_sha256": "c896affd87d149f3e6916390540cc4ab4f2df3b4e3a1b3a185166760b97df16c",
+      "pby_work_ids": [
+        "4621"
+      ]
+    },
+    {
+      "id": "f6d8dff1d1de80a4cfdb6dac",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah02fris",
+      "half": "B",
+      "archive_leaf": 517,
+      "source_locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris.pdf",
+      "locator": "https://archive.org/download/hatekufah02fris/hatekufah02fris_jp2.zip/hatekufah02fris_jp2%2Fhatekufah02fris_0517.jp2",
+      "source_sha256": "b85d2e9e239f2c70e06e60cd5e8033d1cba05df637e5c7c8c50f636be7cd0922",
+      "pby_work_ids": [
+        "3832"
+      ]
+    },
+    {
+      "id": "2b9d4a212620c40b73a4c909",
+      "kind": "pointed",
+      "source": "line-pairs",
+      "licence": "pd_il",
+      "doc": "hatekufah19telauoft",
+      "half": "B",
+      "archive_leaf": 216,
+      "source_locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft.pdf",
+      "locator": "https://archive.org/download/hatekufah19telauoft/hatekufah19telauoft_jp2.zip/hatekufah19telauoft_jp2%2Fhatekufah19telauoft_0216.jp2",
+      "source_sha256": "ead10d5b34f8c2e76151f7bd3067bda66f86d9330ee18485b4fcdc04dd83b4a6",
+      "pby_work_ids": [
+        "2282"
+      ]
+    }
+  ]
+}
