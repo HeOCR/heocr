@@ -727,10 +727,13 @@ def _beside(right, left, height) -> bool:
     return max(sum(any(abs(a + shift - b) <= BESIDE_NEAR * height for b in many) for a in few) for shift in shifts) < BESIDE_MATCH * len(few)
 
 
-def _straight(right, left, height) -> bool:
+def _straight(right, left, height, x=None) -> bool:
     """Whether two sides that nearly touch are columns all the same: the lines of both begin and end in straight edges where they
-    meet. The words of one line that the detector took apart stand at other places from line to line."""
+    meet. The words of one line that the detector took apart stand at other places from line to line. ``x``, where the page is cut,
+    has to be there too: further to one side it would pass beside a heading that stands over both columns."""
     edges = [b[0] for b in right], [b[2] for b in left]
+    if x is not None and abs(x - (median(edges[0]) + median(edges[1])) / 2) > CLOSE_EDGE * height:
+        return False
     return all(sum(abs(x - median(side)) <= CLOSE_EDGE * height for x in side) >= CLOSE_STRAIGHT * len(side) for side in edges)
 
 
@@ -769,7 +772,7 @@ def _blocks(boxes, height, depth):
                     right, left = [b for b in between if b[0] + b[2] >= 2 * x], [b for b in between if b[0] + b[2] < 2 * x]
                     size = min(len(right), len(left)), len(between)
                     if (size[0] >= least and (best is None or size > best[0]) and _running(right, height) and _running(left, height)
-                            and (half > 0 or size[0] >= CLOSE_MORE * (found[0][0] if found else 0) and _straight(right, left, height))):
+                            and (half > 0 or size[0] >= CLOSE_MORE * (found[0][0] if found else 0) and _straight(right, left, height, x))):
                         best = size, low, high, right, left
             best = best or found
         for x in _gutters(boxes, height) if best is None else ():
