@@ -3545,8 +3545,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             engine, result = historical
             signals["ocr_old_print"] = "phist_v2"
     layout_angle = 0.0
-    if (_SHALLOW_DESKEW_MODE == "geometry" and not (deskew or grids or rectified or learned_grids
-            or doc._photo or camera_jpeg or page_failed or time_up(doc))):
+    if (_SHALLOW_DESKEW_MODE == "geometry" and len(result.lines) >= shallow_skew.MIN_LINES
+            and not (deskew or grids or rectified or learned_grids or doc._photo or camera_jpeg or page_failed or time_up(doc))):
         layout_angle = shallow_skew.estimate(page_image, result.lines)
     places = shallow_skew.Layout(layout_angle, image.width / 2)
     points = shallow_skew.Layout(layout_angle, image.width / (2 * scale))

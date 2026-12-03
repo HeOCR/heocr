@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from math import radians, tan
 
 MIN_ANGLE = 0.30
+MIN_LINES = 4
 
 
 def estimate(image, lines=None, *, minimum=MIN_ANGLE) -> float:
@@ -18,7 +19,7 @@ def estimate(image, lines=None, *, minimum=MIN_ANGLE) -> float:
     from PIL import Image, ImageDraw
 
     w, h = image.size
-    if w < 160 or h < 160 or (lines is not None and len(lines) < 4):
+    if w < 160 or h < 160 or (lines is not None and len(lines) < MIN_LINES):
         return 0.0
     ratio = min(1.0, 1200 / max(w, h * .7))
     w, h = round(w * ratio), round(h * ratio)
