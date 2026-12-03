@@ -68,6 +68,21 @@ def summarize(documents, geometry, thresholds):
                 median_seconds=median(times) if times else None)
 
 
+def select_calibration(rows):
+    candidates = []
+    for geometry in ('original', 'body', 'upright'):
+        summary = summarize(rows, geometry, calibrate(rows, geometry))
+        for variant in ('classifier', 'combined'):
+            matrix = summary['tables'][variant]
+            protection = ('modern-documents', 'modern-literature', 'mixed')
+            switches = sum(matrix[kind][other] for kind in protection for other in SPECIALISTS)
+            wrong = sum(matrix[kind][other] for kind in SPECIALISTS for other in SPECIALISTS if kind != other)
+            score = (-switches, -wrong, matrix['pointed']['pointed'], matrix['old-print']['old-print'])
+            candidates.append((score, summary, variant))
+    _, best, variant = max(candidates, key=lambda entry: entry[0])
+    return best['geometry'], best['thresholds'], variant
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('scores', type=Path)
@@ -75,6 +90,7 @@ def main():
     p.add_argument('--geometry', choices=('original', 'body', 'upright'))
     p.add_argument('--frozen', type=Path, help='geometry and thresholds exported from A')
     p.add_argument('--freeze', type=Path, help='save the rule after calibration on A')
+    p.add_argument('--select', action='store_true', help='pick the rule on A by safety then specialist recall')
     args = p.parse_args()
     data = json.loads(args.scores.read_text())
     rows = data['documents']
@@ -83,21 +99,28 @@ def main():
         if rule['classifier_sha256'] != data['classifier_sha256']:
             p.error('classifier differs from the model frozen on A')
         geometry, thresholds = rule['geometry'], rule['thresholds']
-        if args.freeze or args.geometry:
+        if args.freeze or args.geometry or args.select:
             p.error('frozen measurements already specify geometry and thresholds')
+        chosen = rule.get('selected_variant')
     else:
-        if data['half'] != 'A' or not args.geometry:
-            p.error('calibration requires geometry and the open half A')
-        geometry = args.geometry
-        thresholds = calibrate(rows, geometry)
+        if data['half'] != 'A' or bool(args.geometry) == args.select:
+            p.error('calibration on A requires either --geometry or --select')
+        if args.select:
+            geometry, thresholds, chosen = select_calibration(rows)
+        else:
+            geometry = args.geometry
+            thresholds = calibrate(rows, geometry)
+            chosen = None
         if args.freeze:
             with args.scores.open('rb') as f:
                 digest = file_digest(f, 'sha256').hexdigest()
             args.freeze.write_text(json.dumps(dict(geometry=geometry, thresholds=thresholds,
+                                                   selected_variant=chosen,
                                                    classifier_sha256=data['classifier_sha256'],
                                                    calibration_sha256=digest), indent=2) + '\n')
     result = summarize(rows, geometry, thresholds)
     result['half'] = data['half']
+    result['selected_variant'] = chosen
     args.output.write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps({k: v for k, v in result.items() if k != 'decisions'}, indent=2))
 
