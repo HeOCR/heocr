@@ -55,7 +55,8 @@ class EditorialOrder:
         added = 0
         for panel, lines, group in self.panel_groups:
             original_count = len(lines)
-            if panel.dark and (count := recover(image, panel.box, lines, engine, dpi)):
+            others = [line for candidate in self.groups if candidate is not group for line in candidate]
+            if panel.dark and (count := recover(image, panel.box, lines, engine, dpi, surrounding=others)):
                 group[:original_count] = lines
                 added += count
         return added

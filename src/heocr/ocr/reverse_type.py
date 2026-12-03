@@ -26,7 +26,7 @@ def _match(line, existing):
             and min(a[2], b[2]) - max(a[0], b[0]) >= .55 * min(a[2] - a[0], b[2] - b[0]))
 
 
-def recover(image, box, existing, engine, dpi) -> int:
+def recover(image, box, existing, engine, dpi, *, surrounding=()) -> int:
     """Add missing white lines or extend a truncated reading that it corroborates."""
     from PIL import Image, ImageDraw
 
@@ -50,7 +50,7 @@ def recover(image, box, existing, engine, dpi) -> int:
     # avoids rereading boxes the regular recognizer already read in full.
     outside = light.copy()
     mask = ImageDraw.Draw(outside)
-    for line in existing:
+    for line in [*existing, *surrounding]:
         a, b, c, d = line.bbox
         mask.rectangle((round(a) - x0 - 2, round(b) - y0 - 2, round(c) - x0 + 2, round(d) - y0 + 2), fill=0)
     if outside.histogram()[255] < max(10, bright * .035):
@@ -70,6 +70,10 @@ def recover(image, box, existing, engine, dpi) -> int:
             continue
         line = _on_page(candidate, x0 - border, y0 - border)
         if not (x0 <= line.bbox[0] < line.bbox[2] <= x1 and y0 <= line.bbox[1] < line.bbox[3] <= y1):
+            continue
+        # A line can cross the panel boundary in the original OCR. Its text
+        # still exists in the surrounding flow, even without a panel assignment.
+        if any(_match(line, other) for other in surrounding):
             continue
         matches = [i for i, other in enumerate(existing) if _match(line, other)]
         if not matches:
