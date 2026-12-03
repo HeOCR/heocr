@@ -2729,7 +2729,8 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
     doc._photo = (page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height)
     by_camera = doc._photo and _reads_photos(doc)
     if by_camera:
-        sure, turn = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn)
+        again = bool(doc.options.get("check_numbers", "suspect"))
+        sure, turn = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn, confirm=again, drop=again)
         if sure is not None and (sure >= PIECES_SURE or time_up(doc)):
             _photo_unsure(doc, index, first_block, first_page)
             return
@@ -2902,10 +2903,10 @@ def _letters_by_sureness(blocks) -> float:
 
 
 def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn,
-                      *, confirm: bool = False) -> tuple:
+                      *, confirm: bool = False, drop: bool = False) -> tuple:
     """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so, and the turn the
     page is to be read in from here on (``turn``, or the one found here). ``confirm``: look at every figure in its short lines
-    again, and flag those in tables that are not borne out."""
+    again, and flag those in tables that are not borne out. ``drop``: a table cell of one or two digits that is not stays empty."""
     from heocr.ocr import hardphoto, pieces as found, wayup
 
     engine = engine_for(doc)
@@ -2947,11 +2948,13 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         number_words = _reread_number_words(numbers, gray, result, dpi)
         forget_ahead(numbers)
     if confirm:
-        lone.confirm_lines(engine, gray, result.lines, lambda: number_model_for(doc))
+        (lone.settle_lines if drop else lone.confirm_lines)(engine, gray, result.lines, lambda: number_model_for(doc))
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale)
     if confirm:
         _table_arithmetic(doc.blocks[first_block:])
+    if drop:
+        characters -= _drop_short_figures(doc, index, first_block)
     # Ink says little about a photo: the desk, shadows and the paper's shading are dark too. What counts here is the text the
     # detector found and the reader could not read. The ink still decides, as before, whether other turns are looked at.
     unread = found.unread_share(pieces, read)
@@ -2981,6 +2984,27 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                            "status": "partial" if short else "ocr"}, flags,
                           ink_unread=ink_short and round(outside, 2) >= PLAIN_REREAD_INK))
     return result.mean_confidence, turn
+
+
+SHORT_FIGURE = re.compile(r"[.,:;|']{0,2}\d{1,2}[.,:;|']{0,2}")  # a cell with one or two digits, and loose marks at most
+
+
+def _drop_short_figures(doc: Document, index: int, first_block: int) -> int:
+    """Empty the table cells of one or two digits that no second reading bore out, and say in ``unread`` where they are and what
+    was read. On a photo such a figure is read wrong far more often than a longer one, and nothing about it looks wrong.
+    Returns the characters taken out."""
+    taken = 0
+    for block in doc.blocks[first_block:]:
+        if block.kind != "table" or UNCONFIRMED not in block.flags:
+            continue
+        for r, row in enumerate(block.cells):
+            for c, cell in enumerate(row):
+                if UNCONFIRMED in cell.flags and SHORT_FIGURE.fullmatch(cell.text.strip()):
+                    doc.unread.append(Unread(scope="block", reason="table_figure_unconfirmed", page=index, bbox=cell.bbox or block.bbox,
+                                             detail=f"row {r}, column {c}: read as {cell.text.strip()!r}, and no second reading bore it out"))
+                    taken += sum(not ch.isspace() for ch in cell.text)
+                    cell.text = ""
+    return taken
 
 
 ARITHMETIC_CLEARS = True  # a row of a price list that multiplies up loses the flag of its figures
@@ -3856,6 +3880,11 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
     for table in tables:
         cells = [[Cell("\n".join(piece.text for piece in cell), flags=[UNCONFIRMED] * any(word.unconfirmed for piece in cell for word in piece.words))
                   for cell in row] for row in table.rows]
+        for row, pieces in zip(cells, table.rows):
+            for cell, held in zip(row, pieces):
+                if cell.flags and doc._photo:  # its place is named when it is emptied (``_drop_short_figures``)
+                    cell.bbox = [v * to_pt for v in (*(min(piece.bbox[k] for piece in held) for k in (0, 1)),
+                                                     *(max(piece.bbox[k] for piece in held) for k in (2, 3)))]
         read += sum(1 for row in cells for cell in row for ch in cell.text if not ch.isspace())
         replaced = sum(line.numbers_replaced for line in table.lines)
         readings = [r for line in table.lines for r in line.number_readings]

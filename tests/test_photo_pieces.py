@@ -50,6 +50,12 @@ class FindTest(unittest.TestCase):
         self.assertTrue(pieces.upright([Piece((0, 0), 300, 20, 0.0)]))
         self.assertFalse(pieces.upright([Piece((0, 0), 20, 300, 0.0), Piece((50, 0), 20, 300, 0.0), Piece((90, 0), 100, 20, 0.0)]))
 
+    def test_a_table_of_single_digits_stands(self):
+        """A digit alone in its cell is taller than wide, and there can be more of them than words."""
+        page = [(40, 88), (38, 90), (44, 86), (42, 91)] * 6 + [(130, 94), (105, 90), (140, 92), (118, 95)] * 4 + [(450, 100), (172, 93)]
+        self.assertTrue(pieces.upright([Piece((0, 0), w, h, 0.0) for w, h in page]))
+        self.assertFalse(pieces.upright([Piece((0, 0), h, w, 0.0) for w, h in page]))
+
 
 class CutTest(unittest.TestCase):
     def test_a_bent_line_is_cut_out_straight_and_alone(self):
@@ -260,7 +266,7 @@ class ReaderTest(unittest.TestCase):
         self.detector.find.side_effect = found if callable(found) else lambda image: found
         with mock.patch.object(reader, "engine_for", return_value=engine), mock.patch.object(reader, "number_engine_for", return_value=None), \
                 mock.patch.object(pieces, "detector_for", return_value=self.detector if found is not None else None):
-            doc = heocr.extract(body.getvalue(), check_numbers=False, **options)
+            doc = heocr.extract(body.getvalue(), **{"check_numbers": False, **options})
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         return doc
 
@@ -277,6 +283,32 @@ class ReaderTest(unittest.TestCase):
         scale = doc.pages[0].width / 1200
         for got, want in zip(doc.blocks[0].lines[0].bbox, (150, 235, 1050, 265)):
             self.assertAlmostEqual(got, want * scale, delta=0.5)
+
+    CELLS = [Piece((x, 300 + 60 * row), 160, 30, 0.0) for row in range(5) for x in (1000, 600, 200)]
+    ROWS = [("תפוז", "4", "120"), ("אגס", "7", "85"), ("שזיף", "3", "240"), ("ענב", "9", "65"), ("תות", "6", "310")]
+
+    def test_a_short_figure_of_a_table_that_nothing_bears_out_is_left_empty(self):
+        def settle(engine, gray, lines, other=None):
+            for line in lines:
+                for word in line.words:
+                    word.unconfirmed = word.text in ("7", "240")
+        with mock.patch.object(reader.lone, "settle_lines", side_effect=settle) as again:
+            doc = self.extract(self.CELLS, Reader([text for row in self.ROWS for text in row]), check_numbers=None)
+            (table,) = [block for block in doc.blocks if block.kind == "table"]
+            self.assertEqual([cell.text for cell in table.cells[1]], ["אגס", "", "85"])
+            self.assertEqual([cell.text for cell in table.cells[2]], ["שזיף", "3", "240"])  # a longer one stays, and is flagged
+            self.assertEqual([[c for c, cell in enumerate(row) if "table_figures_unconfirmed" in cell.flags] for row in table.cells],
+                             [[], [1], [2], [], []])
+            (entry,) = doc.unread
+            self.assertEqual((entry.reason, entry.page), ("table_figure_unconfirmed", 0))
+            self.assertIn("row 1, column 1: read as '7'", entry.detail)
+            scale = doc.pages[0].width / 1200
+            self.assertTrue(entry.bbox[0] < 600 * scale < entry.bbox[2] and entry.bbox[1] < 360 * scale < entry.bbox[3])
+            self.assertEqual(doc.pages[0].signals["ocr_table_figures_unconfirmed"], 2)
+            again.reset_mock()
+            doc = self.extract(self.CELLS, Reader([text for row in self.ROWS for text in row]))  # check_numbers=False
+            again.assert_not_called()
+            self.assertEqual(doc.unread, [])
 
     ON_DESK = [Piece((600, 400 + 60 * k), 640, 30, 0.0) for k in range(10)] + [Piece((330, 1200), 60, 60, 0.0), Piece((60, 800), 20, 900, 0.0)]
     INVENTED = [f"שורה {name} של מכתב שלא נכתב" for name in ("ראשונה", "שנייה", "שלישית", "רביעית", "חמישית", "שישית", "שביעית", "שמינית", "תשיעית", "עשירית")]

@@ -399,7 +399,7 @@ def _without_readings(checks: Any) -> Any:
     if not isinstance(checks, dict):
         return checks
     filtered = dict(checks)
-    for name, text_keys in (("number_readings", READING_KEYS), ("form_fields", {"label", "value"})):
+    for name, text_keys in (("number_readings", READING_KEYS), ("figures_unconfirmed", {"text"}), ("form_fields", {"label", "value"})):
         entries = checks.get(name)
         if isinstance(entries, list):
             filtered[name] = [

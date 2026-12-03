@@ -78,5 +78,71 @@ class ConfirmTest(unittest.TestCase):
         self.assertFalse(any(word.unconfirmed for word in line.words))
 
 
+class SettleTest(unittest.TestCase):
+    """Doubtful figures on a photo: cut free of the lines beside them and read again (``lone.settle_lines``)."""
+
+    def page(self, text="7", line_at=None):
+        image, (box, _) = drawn((text, 200), ("", 600))
+        loose = [box[0] - 10, box[1] - 15, box[2] + 25, box[3] + 15]  # a detector's piece is larger than the figure in it
+        if line_at is not None:
+            ImageDraw.Draw(image).line([(box[2] + line_at, 0), (box[2] + line_at, image.height)], fill=30, width=3)
+        return image, loose
+
+    def settled(self, first, confidence, *batches, line_at=None, other=None, text="7"):
+        image, box = self.page(text, line_at)
+        line = OcrLine(first, box, [confidence], ("1", "1"), [OcrWord(first, list(box), confidence)])
+        engine = Again(*batches)
+        lone.settle_lines(engine, image, [line], other)
+        return line, len(engine.batches)
+
+    def test_the_line_beside_a_figure_is_taken_out_of_its_cut(self):
+        image, box = self.page(line_at=12)
+        free, crossed = lone.cut_free(image, box)
+        alone, clear = lone.cut_free(*self.page())
+        self.assertTrue(crossed)
+        self.assertFalse(clear)
+        self.assertEqual(free.size, alone.size)
+        self.assertLess(sum(abs(a - b) for a, b in zip(free.tobytes(), alone.tobytes())) / len(free.tobytes()), 3)
+
+    def test_a_figure_whose_line_runs_through_its_box_is_what_the_new_readings_say(self):
+        line, _ = self.settled("2", 96.0, [("7", 95.0)], line_at=12)
+        self.assertEqual((line.text, line.words[0].text, line.words[0].unconfirmed), ("7", "7", False))
+        (kept,) = line.number_readings
+        self.assertEqual((kept["first"], kept["second"], kept["first_confidence"]), ("2", "7", 96.0))
+
+    def test_a_sure_figure_with_nothing_in_its_box_is_not_asked_about(self):
+        line, _ = self.settled("2", 96.0, [("7", 95.0)])
+        self.assertEqual((line.text, line.words[0].unconfirmed, line.number_readings), ("2", False, []))
+        self.assertEqual(self.settled("2", 70.0, [("7", 95.0)])[0].text, "7")
+
+    def test_readings_that_do_not_agree_leave_it_open(self):
+        for batches, other in (([("7", 95.0)], [("1", 97.0)]), ([("", -1.0)], [("", -1.0)]), ([("7", 20.0)], [("", -1.0)])):
+            with self.subTest(batches=batches, other=other):
+                line, _ = self.settled("2", 70.0, batches, other=lambda: Again(other))
+                self.assertEqual((line.text, line.words[0].unconfirmed), ("2", True))
+        line, _ = self.settled("2", 70.0, OcrUnavailable("gone"))
+        self.assertEqual((line.text, line.words[0].unconfirmed), ("2", True))
+
+    def test_the_first_reading_counts_too(self):
+        line, _ = self.settled("7", 70.0, [("ד", 96.0)], other=lambda: Again([("7", 96.0)]))
+        self.assertEqual((line.text, line.words[0].unconfirmed, line.number_readings), ("7", False, []))
+
+    def test_a_figure_that_only_lost_a_digit_is_marked(self):
+        line, _ = self.settled("43", 60.0, [("4", 95.0)], text="4")
+        self.assertEqual((line.text, line.words[0].unconfirmed), ("43", True))
+        self.assertEqual(self.settled("43", 60.0, [("7", 95.0)])[0].text, "7")
+
+    def test_a_letter_becomes_a_figure_only_when_the_other_reader_sees_it(self):
+        self.assertEqual(self.settled("ד", 60.0, [("7", 90.0)], other=lambda: Again([("", -1.0)]))[0].text, "ד")
+        self.assertEqual(self.settled("ד", 60.0, [("7", 90.0)], other=lambda: Again([("7", 90.0)]))[0].text, "7")
+        self.assertFalse(self.settled("ד", 60.0, [("", -1.0)])[0].words[0].unconfirmed)
+
+    def test_a_longer_number_keeps_its_text_and_is_marked(self):
+        line, _ = self.settled("-4715", 70.0, [("4715", 95.0)], text="4715")  # the sign stands apart
+        self.assertEqual((line.text, line.words[0].unconfirmed), ("-4715", False))
+        line, _ = self.settled("4115", 70.0, [("4715", 95.0)], text="4715")
+        self.assertEqual((line.text, line.words[0].unconfirmed), ("4115", True))
+
+
 if __name__ == "__main__":
     unittest.main()
