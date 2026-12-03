@@ -102,6 +102,8 @@ class TableRows:
     lines: list[OcrLine] = field(default_factory=list)  # the lines it took
     duplicates: int = 0  # pieces given twice (same text, same box), dropped
     column: tuple[float, float] | None = None  # from where to where, in pixels, the column of a scanned page goes that it stands in
+    header_rows: int = 0
+    spans: dict[tuple[int, int], int] = field(default_factory=dict)
 
     @property
     def bbox(self) -> list[float]:
@@ -424,11 +426,12 @@ def _names(row: list[Piece], below: list[Piece], boxes=()) -> bool:
 
 
 def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False,
-               boxes=(), flat: bool = True) -> list[TableRows]:
+               boxes=(), flat: bool = True, rulings=None) -> list[TableRows]:
     """Unruled tables in an OCR result whose ``scale`` is pixels per point. A line any of whose words
     falls in a table belongs to it whole: a table is returned only when every word of its lines is
     one of its cells' words. With ``cell_lines``, the next line of a cell is part of that cell, not a row of its own.
     ``boxes`` are the tick and digit boxes painted out of the page before it was read, in its pixels.
+    ``rulings`` supplies image rules in points when needed to corroborate a short table body.
     ``flat`` says that the page is no photo: its rows are level, and page columns whose rows are not hold no table across both."""
     if not lines:
         return []
@@ -531,4 +534,8 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
         if all(id(w) in taken for line in table.lines for w in line.words):
             table.duplicates = len(repeats)
             out.append(table)
-    return out
+    if cell_lines:
+        return out
+    from heocr.pdf.ocrheaders import with_wrapped_headings
+
+    return with_wrapped_headings(out, lines, height, scale, rtl, boxes, rulings)

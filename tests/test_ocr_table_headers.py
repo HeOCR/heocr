@@ -1,0 +1,43 @@
+import unittest
+
+from heocr.ocr.tesseract import OcrLine, OcrWord
+from heocr.pdf.ocrrows import table_rows
+from heocr.pdf.tables import Rule
+
+
+def line(y, *items):
+    words = [OcrWord(text, [x - 10, y, x + 10, y + 10], 95) for x, text in reversed(items)]
+    return OcrLine(" ".join(word.text for word in words),
+                   [min(w.bbox[0] for w in words), y, max(w.bbox[2] for w in words), y + 10], words=words)
+
+
+def cell_text(table):
+    return [[" ".join(piece.text for piece in cell) for cell in row] for row in table.rows]
+
+
+class WrappedTableHeaderTest(unittest.TestCase):
+    def test_names_wrap_at_different_heights_above_a_ruled_row(self):
+        lines = [line(5, (50, "משך")), line(19, (50, "הפעילות"), (125, "מספר")),
+                 line(33, (50, "בשנים"), (125, "הימים"), (200, "תקציב")),
+                 line(52, (50, "3"), (125, "120"), (200, "5200")), line(71, (125, "פעילים"))]
+        tables = table_rows(lines, 1, True, rulings=lambda: ([Rule(47, 30, 224), Rule(86, 30, 224)], []))
+        self.assertEqual(len(tables), 1)
+        self.assertEqual(cell_text(tables[0]), [["תקציב", "מספר הימים", "משך הפעילות בשנים"],
+                                                ["5200", "120 פעילים", "3"]])
+        self.assertEqual(tables[0].lines, lines)
+
+    def test_group_heading_precedes_the_names_under_it_without_rules(self):
+        lines = [line(-4, (162.5, "תכנון")), line(10, (162.5, "שנתי")), line(28, (50, "יתרת"), (200, "סעיף")),
+                 line(42, (50, "התקציב"), (125, "הוצאות"), (200, "שירות"))]
+        lines += [line(60 + i * 19, (50, str(394 + i)), (125, str(41 + i)), (200, str(90 + i))) for i in range(3)]
+        tables = table_rows(lines, 1, True)
+        self.assertEqual(len(tables), 1)
+        self.assertEqual(cell_text(tables[0])[:2], [["תכנון שנתי", ""], ["סעיף שירות", "הוצאות", "יתרת התקציב"]])
+        self.assertEqual(tables[0].spans, {(0, 0): 2})
+
+    def test_two_prose_columns_are_not_column_names(self):
+        lines = [line(10, (50, "מדיניות"), (200, "תפעול")), line(24, (50, "עירונית"), (200, "המועדון"))]
+        for i in range(5):
+            lines += [line(44 + 16 * i, *((10 + 21 * n, "מלל") for n in range(6))),
+                      line(44 + 16 * i, *((162 + 21 * n, "המשך") for n in range(6)))]
+        self.assertFalse(table_rows(lines, 1, True))

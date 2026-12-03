@@ -3569,7 +3569,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if restored:
         signals["ocr_word_order_lines"] = restored
     ltr_changes = ocr_layout.normalize_ltr(result.lines) if layout and doc._rtl else 0
-    unruled = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes, flat=not doc._photo) if OCR_TABLE_ROWS else []
+    def row_rulings():
+        return image_rulings(image, scale)
+
+    unruled = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes, flat=not doc._photo,
+                         rulings=row_rulings) if OCR_TABLE_ROWS else []
     taken = {id(line) for table in unruled for line in table.lines}
     if english_page is not None and numbers.lang == "eng":
         english, english_size = english_page
@@ -3645,7 +3649,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if spots_read:
             result = recovered.result
             flags = flags + ["ocr_short_text_recovered"]
-            tables = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes, flat=not doc._photo) if OCR_TABLE_ROWS else []
+            tables = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes, flat=not doc._photo,
+                                rulings=row_rulings) if OCR_TABLE_ROWS else []
             if sum(len(table.lines) for table in tables) >= sum(len(table.lines) for table in unruled):
                 unruled = tables
                 taken = {id(line) for table in unruled for line in table.lines}
@@ -3898,8 +3903,9 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
     blocks: list[Block] = []
     read = 0
     for table in tables:
-        cells = [[Cell("\n".join(piece.text for piece in cell), flags=[UNCONFIRMED] * any(word.unconfirmed for piece in cell for word in piece.words))
-                  for cell in row] for row in table.rows]
+        cells = [[Cell("\n".join(piece.text for piece in cell), colspan=table.spans.get((i, j), 1),
+                       flags=[UNCONFIRMED] * any(word.unconfirmed for piece in cell for word in piece.words))
+                  for j, cell in enumerate(row)] for i, row in enumerate(table.rows)]
         for row, pieces in zip(cells, table.rows):
             for cell, held in zip(row, pieces):
                 if cell.flags and doc._photo:  # its place is named when it is emptied (``_drop_short_figures``)
@@ -3921,6 +3927,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                      **({"duplicate_lines_dropped": table.duplicates} if table.duplicates else {})},
                 checks={"number_readings": readings} if readings else None,
                 flags=["unruled_table", "ocr_unverified"] + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
+                + (["wrapped_table_headings"] if table.header_rows else [])
                 + (["numbers_from_second_reading"] if replaced else [])
                 + [UNCONFIRMED] * any(cell.flags for row in cells for cell in row) + _unsure_marks(table.lines),
                 repairs=_turned_marks(table.lines),
