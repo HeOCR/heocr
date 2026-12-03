@@ -102,9 +102,30 @@ def crops(image):
     background = np.asarray(gray.filter(ImageFilter.BoxBlur(14)), dtype=np.int16)
     ink = (pixels < background - 19) & (pixels < 210)
     pad_x = max(3, width // 36)
+    columns = [(x0 + pad_x, x1 + pad_x) for x0, x1 in _columns(ink[:, pad_x:width - pad_x])]
+    windows = _strip_windows(original, ink, columns, scale_x, scale_y)
+    if len(windows) < MIN_CROPS and width >= 300:
+        # In a commentary layout, different columns have different baselines
+        # and no uninterrupted gutter. Sampling narrow, disjoint bands recovers
+        # lines that merge in a full-width projection.
+        usable = width - 2 * pad_x
+        columns = [(pad_x + i * usable // 3, pad_x + (i + 1) * usable // 3) for i in range(3)]
+        alternate = _strip_windows(original, ink, columns, scale_x, scale_y)
+        if len(alternate) > len(windows):
+            windows = alternate
+    # Cap work while covering the first, middle and last text on the page.
+    windows.sort(key=lambda window: window[:2])
+    if len(windows) > 9:
+        windows = [windows[i * (len(windows) - 1) // 8] for i in range(9)]
+    return [cut for _, _, cut in windows]
+
+
+def _strip_windows(original, ink, columns, scale_x, scale_y):
+    import numpy as np
+
+    height = ink.shape[0]
     windows = []
-    for x0, x1 in _columns(ink[:, pad_x:width - pad_x]):
-        x0, x1 = x0 + pad_x, x1 + pad_x
+    for x0, x1 in columns:
         column = ink[:, x0:x1]
         bands = _line_bands(column)
         if len(bands) < 3:
@@ -132,11 +153,7 @@ def crops(image):
                 packed = _pack_lines(original, xl, xr, lines, scale_x, scale_y)
                 if packed is not None:
                     windows.append((top, xl, packed))
-    # Cap work while covering the first, middle and last text on the page.
-    windows.sort(key=lambda window: window[:2])
-    if len(windows) > 9:
-        windows = [windows[i * (len(windows) - 1) // 8] for i in range(9)]
-    return [cut for _, _, cut in windows]
+    return windows
 
 
 def tensor(cuts):
