@@ -48,6 +48,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     photo_skew_angle,
     short_for_ink,
     skew_angle,
+    text_marks,
     text_rows,
     unrotate_box,
 )
@@ -2657,6 +2658,7 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     if (not asked or len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr"
             or asked == "default" and not _ordinary_reading(doc)
             or {"ocr_photo_straightened", "ocr_page_turned"} & set(doc.pages[-1].flags)  # settled already
+            or "few_text_marks" in signals  # a page number and nothing more: there is too little to tell its other turns by
             or orientation.page_stands(doc.blocks[first_block:], _mostly_unread(doc.pages[-1], doc.unread[first_unread:]))
             or time_up(doc)):
         return
@@ -2764,7 +2766,7 @@ def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_clas
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     _ocr_page_once(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _ordinary_reading(doc)
-            or not _mostly_unread(doc.pages[-1], doc.unread[first_unread:]) or time_up(doc)):
+            or not _mostly_unread(doc.pages[-1], doc.unread[first_unread:]) or "few_text_marks" in signals or time_up(doc)):
         return
     image, scale = rendered if rendered is not None else _render(page)
     size = image.size
@@ -4397,7 +4399,7 @@ def _ocr_regions(
             return
         inside = [b for b in drawn_boxes if b[0] < box[2] and b[2] > box[0] and b[1] < box[3] and b[3] > box[1]]
         region, masked = mask_layer_text(image.crop(crop), (crop[0] / scale, crop[1] / scale), scale, inside)
-        if not has_ink(region):
+        if not has_ink(region) and (masked or not text_marks(region)):  # what is left of masked letters is no text
             # Not a loss: the layer holds this region's text, or it holds none. Counted in coverage
             # (within image_regions_no_ocr_needed), never as unread: unread is what was not read.
             key = "image_regions_text_in_layer" if masked else "image_regions_blank"

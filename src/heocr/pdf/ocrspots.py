@@ -26,13 +26,13 @@ from statistics import median
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-from heocr.ocr.regions import paper_level
+from heocr.ocr.regions import paper_level, text_marks
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
 from heocr.pdf.ocrtables import _runs
 from heocr.pdf.perspective import _outlines
 
 GLYPH = 20  # px: spots are looked for on a copy whose words are this high
-MIN_WORDS = 5  # fewer words read: no measure of their height
+MIN_WORDS = 5  # fewer words read: their height is measured on the page's ink instead
 MIN_HEIGHT, MAX_HEIGHT = .004, .06  # of the page: words smaller or larger than this are no measure
 INK_SHARE = .22  # a mark is darker than the paper by this share of what the page's own words are
 MIN_CONTRAST = 8  # grey levels: less than this between paper and mark, and the page has nothing to find
@@ -77,11 +77,14 @@ class Found:
     junk: list = field(default_factory=list)  # words read that are none: their boxes hold text that was not read
 
 
-def word_height(result) -> float | None:
-    """How high the page's words are, in pixels, or None when it has few."""
+def word_height(gray, result) -> float | None:
+    """How high the page's words are, in pixels: by the words read, or by its ink when it has few."""
     heights = [word.bbox[3] - word.bbox[1] for line in result.lines for word in line.words
                if len(word.text) > 1 and word.bbox[3] > word.bbox[1]]
-    return median(heights) if len(heights) >= MIN_WORDS else None
+    if len(heights) >= MIN_WORDS:
+        return median(heights)
+    marks = text_marks(gray)
+    return 1.1 * median(marks) if marks else None
 
 
 def _ink_level(small, words, paper) -> float:
@@ -199,7 +202,7 @@ def _ink_around(mask, box, band) -> float:
 
 def find(gray, result, tables=()) -> Found:
     """The spots of a grey page, in its pixels. ``tables``: boxes (pixels) that are read in another way."""
-    typical = word_height(result)
+    typical = word_height(gray, result)
     if typical is None or not MIN_HEIGHT * gray.height <= typical <= MAX_HEIGHT * gray.height:
         return Found()
     factor = min(1.0, GLYPH / typical)
