@@ -68,6 +68,23 @@ class PointedTest(TestCase):
             doc = extract(source.getvalue(), repairs=False, check_numbers=False)
         self.assertEqual(doc.options['ocr']['model_route']['reason'], 'sustained_vowel_marks')
 
+    def test_ordinary_pdf_still_uses_its_photo_when_available(self):
+        source = BytesIO()
+        page = invented_page([])
+        page.save(source, 'PDF', resolution=300)
+        photo = (page.copy(), 300 / 72)
+
+        def read_page(doc, i, _, width, height, page_class, signals, text, flags, rendered=None, **kwargs):
+            self.assertIs(rendered, photo)
+            doc.pages.append(Page(i, width, height, page_class, 'ocr', signals, {}, flags))
+
+        with (patch('heocr.pdf.reader._photo_in_pdf', return_value=photo) as read_photo,
+              patch('heocr.pdf.reader._taken_by_camera', return_value=False),
+              patch('heocr.pdf.reader._ocr_page_once', side_effect=read_page)):
+            doc = extract(source.getvalue(), repairs=False, check_numbers=False, ocr_try_turns=False)
+        read_photo.assert_called_once()
+        self.assertEqual(doc.options['ocr']['model_route']['reason'], 'sparse_vowel_marks')
+
     def test_named_kind_and_disabled_detection_win(self):
         data = raster(invented_page(range(17)))
         for kwargs in ({'ocr_model': 'modern-literature'}, {'ocr_pointed': False}, {'ocr_model': 'modern-documents'}):

@@ -1375,9 +1375,10 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
             image, scale = rendered
             if abs(width * scale - image.width) > 1 or abs(height * scale - image.height) > 1:
                 rendered = None  # the native inspection changed the page's crop box
-            elif scale * 72 < RENDER_DPI:
-                flags = flags + ["render_dpi_reduced"]
-        _ocr_page(doc, index, page, width, height, page_class, signals, text, flags, rendered=rendered)
+        if rendered is None:
+            _ocr_page(doc, index, page, width, height, page_class, signals, text, flags)
+        else:
+            _ocr_page(doc, index, page, width, height, page_class, signals, text, flags, preview=rendered)
         return
     # From here the page is read from its text layer, in the frame its positions are in (the page
     # as displayed, or the user frame when the layer is sideways on screen): the page's size is
@@ -2727,13 +2728,13 @@ def _mostly_unread(record: Page, unread) -> bool:
 
 
 def _ocr_page(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-              rendered=None, **options) -> None:
+              rendered=None, *, preview=None, **options) -> None:
     """Read a page by OCR; when it does not read well as it stands, try it on its side and on its head, and read it
     again the way one of those turns reads far better (``heocr.ocr.orientation``)."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     asked = (doc._ocr_settings or {}).get("try_turns")
     route = copy.deepcopy(doc._route)
-    _ocr_page_kept(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+    _ocr_page_kept(doc, index, page, width, height, page_class, signals, text, flags, rendered, preview=preview, **options)
     if (not asked or len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr"
             or asked == "default" and not _ordinary_reading(doc)
             or {"ocr_photo_straightened", "ocr_page_turned"} & set(doc.pages[-1].flags)  # settled already
@@ -2745,7 +2746,7 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     if engine is None or engine.psm != 3:
         return
     if rendered is None:
-        rendered = _render(page)
+        rendered = preview if preview is not None else _render(page)
         if rendered[1] * 72 < RENDER_DPI:
             flags = flags + ["render_dpi_reduced"]
     turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc))
@@ -2759,7 +2760,7 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
 
 
 def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-                   rendered=None, *, turn=None, **options) -> None:
+                   rendered=None, *, turn=None, preview=None, **options) -> None:
     """Read a page by OCR: a photo piece by piece, when that reads well (``heocr.ocr.pieces``); else the ordinary way."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     pieces, sure = None, False
@@ -2768,6 +2769,10 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
         rendered = _photo_in_pdf(page, signals)  # a phone scanning app's page: one photo and no text layer
         photo_in_pdf = rendered is not None
     doc._photo = (page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height)
+    if rendered is None and preview is not None:
+        rendered = preview
+        if rendered[1] * 72 < RENDER_DPI:
+            flags = flags + ["render_dpi_reduced"]
     by_camera = doc._photo and _reads_photos(doc)
     if by_camera:
         again = bool(doc.options.get("check_numbers", "suspect"))

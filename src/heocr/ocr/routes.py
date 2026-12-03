@@ -163,6 +163,11 @@ def manual_record(model: str) -> dict:
     return {"mode": "fixed", "model": model}
 
 
+def fixed_record(doc, model: str) -> dict:
+    record = doc.options.get("ocr", {}).get("model_route", {})
+    return dict(record) if record.get("mode") == "marks" else manual_record(model)
+
+
 def detect_pointed(doc, page_count, read_page) -> None:
     """Use the installed pointed reader when sustained raster niqqud is present."""
     from PIL import Image
@@ -193,7 +198,7 @@ def detect_pointed(doc, page_count, read_page) -> None:
         return
     record = {"mode": "marks", "domain": DEFAULT_DOMAIN, "model": settings["model"], "reason": reason,
               "sampled_pages": sampled, "marked_lines": marked, "checked_lines": checked, "lines": lines}
-    settings["pointed_route"] = record
+    doc.options["ocr"]["model_route"] = record
     if not selected:
         return
     model = model_for("pointed")
@@ -221,7 +226,7 @@ def finish(doc) -> None:
             route.update({key: previous[key] for key in ("model", "unavailable") if key in previous})
         doc.options["ocr"]["model_route"] = route
     elif model in ROUTES.values() and model is not None:
-        route = {**doc._ocr_settings.get("pointed_route", manual_record(model))}
+        route = fixed_record(doc, model)
         if "routed_model_unavailable" in doc.flags:
             engine = doc._ocr_engine
             route.update(model=engine.lang if engine is not None else None, unavailable=model)
