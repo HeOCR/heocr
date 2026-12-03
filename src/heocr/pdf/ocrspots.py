@@ -516,7 +516,7 @@ class Recovered:
     unread: list = field(default_factory=list)  # boxes, page pixels
 
 
-def recover(engine, numbers, gray, result, tables=(), rtl=True, stop=lambda: False, whole=()) -> Recovered:
+def recover(engine, numbers, gray, result, tables=(), rtl=True, stop=lambda: False, whole=(), *, places=None) -> Recovered:
     """The page's reading with the short pieces of text it left out, each a line of its own, and those that could not be read.
     ``whole``: the ids of lines that keep all their words."""
     seen = find(gray, result, tables)
@@ -550,7 +550,11 @@ def recover(engine, numbers, gray, result, tables=(), rtl=True, stop=lambda: Fal
     if not added:
         return Recovered(result, unread=unread)
     own = {id(line) for line in lines}
-    rows = [(line, row) for line in added if (row := place(lines, line, height, rtl, own)) is not None]
+    if places is None:
+        rows = [(line, row) for line in added if (row := place(lines, line, height, rtl, own)) is not None]
+    else:
+        with places.lines([*lines, *added]):
+            rows = [(line, row) for line in added if (row := place(lines, line, height, rtl, own)) is not None]
     return Recovered(OcrResult(lines, result.line_model_sha256), rows, [line.text for line in added], unread)
 
 

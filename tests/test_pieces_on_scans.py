@@ -1,14 +1,15 @@
 """A scan whose tables the ordinary reading reports as misread is read piece by piece too (heocr.pdf.reader): a scripted
 ordinary reading, made-up detector and reader, invented text only."""
 
+import math
 import unittest
 from io import BytesIO
 from unittest import mock
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 import heocr
-from heocr.contract import Block, Cell, Page, Unread
+from heocr.contract import Block, Cell, Line, Page, Unread
 from heocr.ocr import pieces
 from heocr.ocr.pieces import Piece
 from heocr.pdf import reader
@@ -38,9 +39,9 @@ def ordinary(text: str, reasons=(), confidence=90.0):
 class PiecesOnScansTest(unittest.TestCase):
     found = LINES
 
-    def extract(self, once, engine, image=None, **options):
+    def extract(self, once, engine, image=None, *, dpi=200, **options):
         body = BytesIO()
-        (image or scan()).save(body, "PNG", dpi=(200, 200))
+        (image or scan()).save(body, "PNG", dpi=(dpi, dpi))
         detector = mock.Mock()
         detector.find.side_effect = lambda image: self.found
         options.setdefault("ocr_try_turns", False)
@@ -59,6 +60,54 @@ class PiecesOnScansTest(unittest.TestCase):
                 self.assertIn("ocr_pieces_for_misread_tables", doc.pages[0].flags)
                 self.assertEqual(len(doc.pages), 1)
                 self.assertEqual([u.reason for u in doc.unread], [])  # what the replaced reading reported goes with it
+
+    def test_loose_cells_between_table_fragments_retry_a_faint_shallow_scan(self):
+        angle, dpi = .45, 300
+        image = Image.new("L", (1400, 1800), 247)
+        pen = ImageDraw.Draw(image)
+        font = ImageFont.load_default(size=40)
+        rows = [(str(120 + row), str(37 + row), str(260 + row)) for row in range(8)]
+        positions = (1150, 700, 250)
+        pitch = 82
+        radians = math.radians(angle)
+        slope = math.tan(radians)
+        to_points = 72 / dpi
+
+        def box(x, y):
+            return [v * to_points for v in (x - 35, y - 18, x + 35, y + 18)]
+
+        self.found = []
+        row_boxes = []
+        for row, values in enumerate(rows):
+            y = 350 + row * pitch
+            boxes = []
+            for x, value in zip(positions, values, strict=True):
+                pen.text((x, y), value, fill=155, anchor="mm", font=font)
+                tilted_y = y + slope * (image.width / 2 - x)
+                boxes.append(box(x, tilted_y))
+                self.found.append(Piece((x, tilted_y), 120, 36, -radians))
+            row_boxes.append(boxes)
+        image = image.rotate(angle, resample=Image.Resampling.BICUBIC, fillcolor=247)
+
+        def read(doc, index, page, width, height, page_class, signals, page_text, flags, *rest, **options):
+            doc.pages.append(Page(index, width, height, page_class, "ocr", dict(signals),
+                                  {"chars_total": 0, "chars_read": sum(len(value) for row in rows for value in row)},
+                                  list(flags)))
+            ocr = {"status": "unverified", "mean_confidence": 71.0}
+            for start, end in ((0, 4), (5, 8)):
+                boxes = [b for row in row_boxes[start:end] for b in row]
+                bounds = [fn(b[i] for b in boxes) for i, fn in enumerate((min, min, max, max))]
+                doc.blocks.append(Block(kind="table", page=index, bbox=bounds, source="ocr", flags=["unruled_table"],
+                                        cells=[[Cell(value) for value in row] for row in rows[start:end]], ocr=ocr))
+            for value, bounds in zip(rows[4], row_boxes[4], strict=True):
+                doc.blocks.append(Block(kind="text", page=index, bbox=bounds, source="ocr", text=value,
+                                        lines=[Line(value, bounds)], ocr=ocr))
+
+        engine = Reader([value for row in rows for value in row])
+        result = self.extract(read, engine, image, dpi=dpi)
+        self.assertIn("ocr_pieces_for_misread_tables", result.pages[0].flags)
+        (table,) = [block for block in result.blocks if block.kind == "table"]
+        self.assertEqual([tuple(cell.text for cell in row) for row in table.cells], rows)
 
     def test_a_page_that_reads_well_is_not_touched(self):
         engine = Reader([])
