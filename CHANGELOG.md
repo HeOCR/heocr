@@ -6,6 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Scans: margin headings and amounts stand with the item they belong to.** In laws and regulations a short heading stands in the margin beside each section, and in price lists the amount stands beside the first line of a label that goes on over several lines. Tesseract reads such a narrow column in one go, or puts the amount into the middle of its label. heocr now puts each short entry with the item whose first line it is level with. Pages put in order this way have the flag `reading_order_ocr_items`.
 - **Pages in two columns that stand close together are read column by column when they are read as photos.** In many periodicals hardly more than a thin rule stands between the columns. The photo reader looked for a space as wide as a line is high and read straight across both columns. Photos of such pages came out so, and scans on yellowed or unevenly dark paper, which heocr takes for photos. It now finds close columns by the straight edges where they meet, and cuts a line in two that the text detector had joined across both. This was so since 0.4.0.
 - **The CRNN line reader no longer needs python-bidi:** heocr restores the reading order of its training labels and keeps niqqud on the printed letters.
 

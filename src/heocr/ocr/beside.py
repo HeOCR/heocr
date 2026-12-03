@@ -21,6 +21,9 @@ ON_ITEMS = 0.8  # ... and this share of them are level with the first line of an
 WRAPPED = 2  # items of two lines or more with an entry beside them: else it is a table of plain rows, or a form
 NARROW = 0.6  # of the wide column's line width
 LIGHT = 0.5  # of the wide column's letters
+SPARSE = 0.6  # of the wide column's rows: more, and it is a second column of text
+HEADINGS = 2  # entries are enough when they are headings: words without a figure ...
+HEADING_ROWS = 8  # ... beside this many rows
 MAIN_ROWS = 5
 HOLE = 2.5  # line heights: a wide column is one column, with a space this wide in hardly any of its lines ...
 SOLID = 0.85  # ... that is, in none of this share
@@ -85,13 +88,23 @@ def _starts(rows: list[_Row], rtl: bool) -> list[bool]:
     return out
 
 
+def _level(row: _Row, other: _Row, height: float) -> bool:
+    """Whether two rows are on one line, by their middles or, as for a margin in smaller type, by their tops."""
+    return min(abs(row.middle - other.middle), abs(row.top - other.top)) <= LEVEL * height
+
+
+def _page_number(rows: list[_Row], at: int, main: list[_Row]) -> bool:
+    """Whether an entry is the page's number: figures alone, level with the first or the last line of the page."""
+    return at in (0, len(main) - 1) and not any(ch.isalpha() for row in rows for _, words in row.parts for w in words for ch in w.text)
+
+
 def _entries(side: list[_Row], main: list[_Row], starts: list[bool], height: float) -> list[tuple[list[_Row], int, bool]]:
     """The narrow column as entries: their rows, the row of the wide column they belong to, and whether an item begins there, level
     with them."""
     out: list[tuple[list[_Row], int, bool]] = []
     for row in side:
         at = min(range(len(main)), key=lambda k: abs(main[k].middle - row.middle))
-        level = abs(main[at].middle - row.middle) <= LEVEL * height
+        level = _level(row, main[at], height)
         if out and not (level and starts[at]) and row.top - out[-1][0][-1].bottom <= height:
             out[-1][0].append(row)
             continue
@@ -102,7 +115,7 @@ def _entries(side: list[_Row], main: list[_Row], starts: list[bool], height: flo
 
 
 def _column(lines, x: float, low: float, high: float, height: float, rtl: bool):
-    """Between the heights ``low`` and ``high``: the wide column, its item starts, the entries, and whether these stand on the right."""
+    """Between the heights ``low`` and ``high``: the wide column, its item starts, the entries, and whether these come before their items."""
     sides: tuple[list, list] = ([], [])  # right, left
     for index, line in enumerate(lines):
         if low < (line.bbox[1] + line.bbox[3]) / 2 < high:
@@ -111,7 +124,7 @@ def _column(lines, x: float, low: float, high: float, height: float, rtl: bool):
                     side.append((index, words))
     right, left = (_rows(side, height) for side in sides)
     main, side, on_right = (left, right, True) if _letters(left) > _letters(right) else (right, left, False)
-    if len(main) < MAIN_ROWS or len(side) < ENTRIES or _letters(side) > LIGHT * _letters(main):
+    if len(main) < MAIN_ROWS or len(side) < HEADINGS or _letters(side) > LIGHT * _letters(main) or len(side) > SPARSE * len(main):
         return None
     if median(_ink(row) for row in side) > NARROW * median(_ink(row) for row in main):
         return None
@@ -121,12 +134,14 @@ def _column(lines, x: float, low: float, high: float, height: float, rtl: bool):
     if sum(starts) > MOST_STARTS * len(main):
         return None
     entries = _entries(side, main, starts, height)
-    good = [at for _, at, on_item in entries if on_item]
-    if len(good) < ENTRIES or len(good) < ON_ITEMS * len(entries):
+    counted = [entry for entry in entries if not _page_number(entry[0], entry[1], main)]
+    good = [at for _, at, on_item in counted if on_item]
+    headings = not any(ch.isdigit() for rows, _, _ in counted for row in rows for _, words in row.parts for w in words for ch in w.text)
+    if len(good) < (HEADINGS if headings and len(main) >= HEADING_ROWS else ENTRIES) or len(good) < ON_ITEMS * len(counted):
         return None
     if sum(at + 1 < len(main) and not starts[at + 1] for at in set(good)) < WRAPPED:
         return None
-    return len(good), _letters(side), main, starts, entries, on_right
+    return len(good), _letters(side), main, starts, entries, on_right == rtl
 
 
 def _best(lines, height: float, rtl: bool):
@@ -185,7 +200,7 @@ def in_items(lines, rtl: bool = True, depth: int = 0):
     best = _best(lines, height, rtl) if height > 0 else None
     if best is None:
         return None
-    (_, _, main, starts, entries, on_right), low, high = best
+    (_, _, main, starts, entries, before), low, high = best
 
     def row_parts(rows, name):
         return [(index, words, name) for row in rows
@@ -196,7 +211,7 @@ def in_items(lines, rtl: bool = True, depth: int = 0):
     for n, (a, b) in enumerate(zip(begins, [*begins[1:], len(main)])):
         beside = [part for e, (rows, at, _) in enumerate(entries) if a <= at < b for part in row_parts(rows, f"beside{depth}.{n}.{e}")]
         item = row_parts(main[a:b], f"item{depth}.{n}")
-        order += beside + item if on_right == rtl else item + beside
+        order += beside + item if before else item + beside
     held: dict[int, list] = {}
     for index, words, _ in order:
         held.setdefault(index, []).append(words)
