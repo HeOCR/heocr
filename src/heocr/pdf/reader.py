@@ -844,6 +844,14 @@ def _log_cell_repairs(doc: Document, table: Block) -> None:
     table._cell_repairs = None
 
 
+def _render_sample(page, scale):
+    bitmap = page.render(scale=scale)
+    try:
+        return bitmap.to_pil().copy()
+    finally:
+        bitmap.close()
+
+
 def read_pdf(body: bytes, doc: Document) -> None:
     import pypdfium2 as pdfium
     import pypdfium2.version as pdfium_version
@@ -863,6 +871,20 @@ def read_pdf(body: bytes, doc: Document) -> None:
             doc._pdf_body = body
         pages = min(len(pdf), doc._max_pages)
         page_limit(doc, len(pdf))
+        if "visual_print" in (doc._ocr_settings or {}):
+            from heocr.ocr import print_kind
+
+            def sample(index):
+                page = pdf[index]
+                try:
+                    scale = min(2.0, print_kind.MAX_SAMPLE_EDGE / max(1, *page.get_size()))
+                    return _render_sample(page, scale)
+                except pdfium.PdfiumError as exc:
+                    raise OSError("cannot sample a PDF page for print routing") from exc
+                finally:
+                    page.close()
+
+            print_kind.route(doc, sample, pages)
         verdict = document_is_rtl(pdf, pages)
         doc._rtl = verdict if verdict is not None else _language_is_rtl(doc)
         eth_fonts = eth_fonts_of(pdf, pages) if doc.options.get("repairs", True) else frozenset()

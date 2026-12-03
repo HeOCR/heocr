@@ -90,6 +90,8 @@ def extract(
     ocr_psm: int = DEFAULT_PSM,
     tesseract: str | Sequence[str] | None = None,
     ocr_model: str | None = DEFAULT_MODEL,
+    ocr_print_classifier: str | os.PathLike[str] | None = None,
+    ocr_print_classifier_sha256: str | None = None,
     ocr_router: str | None = None,
     ocr_category: str | None = None,
     ocr_specialist_config: str | os.PathLike[str] | None = None,
@@ -155,6 +157,9 @@ def extract(
     ``ocr`` runs the OCR route on pages and regions that need it, through stock Tesseract
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
+    ``ocr_print_classifier`` and ``ocr_print_classifier_sha256`` opt into pixel-only document routing
+    for PDFs and raster images using a locally trusted classifier.
+
     ``ocr_model`` requests HeOCR's modern-documents model, ``heocr_modern_measured``, by default: the command
     line's default. ``"modern"`` requests ``heocr_modern_v1`` (the earlier default), ``"oldprint"`` requests
     ``heocr_oldprint_v1``; both are downloads (``heocr --download-model NAME``), as is
@@ -333,6 +338,19 @@ def extract(
             _ocr_fallback_to_stock = True  # the default model: stock Tesseract reads when its file is missing
     if isinstance(ocr_model, str):
         ocr_model = routes.ROUTES.get(ocr_model, MODEL_ALIASES.get(ocr_model, ocr_model))
+    visual_print = None
+    if ocr_print_classifier is not None or ocr_print_classifier_sha256 is not None:
+        from heocr.models import pin_sha256
+
+        digest = pin_sha256(ocr_print_classifier_sha256)
+        if ocr_print_classifier is None or digest is None or Path(ocr_print_classifier).suffix.lower() != ".onnx":
+            raise ValueError("visual print routing needs an ONNX file and its SHA-256")
+        if (not ocr or ocr_lang != DEFAULT_LANG or ocr_model != routes.model_for(routes.DEFAULT_DOMAIN)
+                or any(value is not None for value in (ocr_router, ocr_capture_type, profile, crnn_model,
+                                                        handwriting, ocr_hybrid, ocr_old_print_model))):
+            raise ValueError("visual print routing needs ordinary Hebrew OCR without another model or router")
+        visual_print = Path(ocr_print_classifier), digest
+        _ocr_fallback_to_stock = True
     fast_mix_profile = profile if profile in FAST_MIX_PROFILES else None
     fast_mix = fast_mix_profile is not None
     if (ocr_phone_latin_edges or ocr_oblique_rivok or ocr_issuer_staggered_lanes or ocr_footer_order) and not fast_mix:
@@ -444,6 +462,8 @@ def extract(
     if crnn_model is not None and (not ocr or ocr_lang != DEFAULT_LANG):
         raise ValueError("CRNN needs Hebrew OCR (ocr_lang='heb')")
     kind = identify(body)
+    if visual_print is not None and kind.format not in (*IMAGE_FORMATS, "pdf"):
+        raise ValueError("visual print routing is available for PDFs and raster images")
     phone_profile = None
     classified = None
     if fast_mix:
@@ -566,6 +586,8 @@ def extract(
         doc.options["time_limit"] = time_limit
         doc._time_limit, doc._deadline = float(time_limit), started + time_limit
     doc._ocr_settings = {"cmd": tesseract, "lang": ocr_lang, "psm": ocr_psm, "model": ocr_model} if ocr else None
+    if visual_print is not None and kind.format in (*IMAGE_FORMATS, "pdf"):
+        doc._ocr_settings["visual_print"] = visual_print
     if ocr and _ocr_fallback_to_stock:
         doc._ocr_settings["fallback_to_stock"] = True
     if ocr_layout is not None:

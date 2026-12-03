@@ -45,6 +45,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--force-ocr", action="store_true", help="read every PDF page by OCR, ignoring its text layer (a workaround for a text layer heocr reads badly)")
     parser.add_argument("--document-roles", action="store_true",
                         help="tag supported page headers, footnotes and footers with pagewise JSON order")
+    parser.add_argument("--ocr-print-classifier", metavar="ONNX", help="opt into visual print routing with a local ONNX file")
+    parser.add_argument("--ocr-print-classifier-sha256", metavar="SHA256", help="SHA-256 of the local visual print classifier")
     parser.add_argument("--ocr-line-v6", metavar="MODEL", help="reread Rivok Full prose lines with the pinned local v6 model")
     parser.add_argument("--ocr-line-batch", action="store_true", help="batch Rivok and v6 prose crops within each page (needs --ocr-line-v6)")
     parser.add_argument("--ocr-number-batch", action="store_true", help="batch full-page OCR number-word rereads")
@@ -268,6 +270,8 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_psm=args.psm,
             tesseract=args.tesseract,
             ocr_model=ocr_model,
+            ocr_print_classifier=args.ocr_print_classifier,
+            ocr_print_classifier_sha256=args.ocr_print_classifier_sha256,
             ocr_router=args.ocr_router,
             ocr_category=args.ocr_category,
             ocr_specialist_config=args.ocr_specialist_config,

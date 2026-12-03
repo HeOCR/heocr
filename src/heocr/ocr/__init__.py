@@ -74,6 +74,8 @@ def engine_for(doc: "Document") -> Tesseract | None:
             elif requested_model is not None:
                 domain_model = requested_model if model is None and fallback else engine.lang
                 engine.route = routes.manual_record(domain_model)
+                if visual := doc.options["ocr"].get("print_route"):
+                    engine.route.update(mode="visual", reason=visual["reason"])
                 if model is None:
                     engine.route.update(model=engine.lang, unavailable=requested_model)
             engine.photo_gray_otsu = settings.get("photo_gray_otsu", False)

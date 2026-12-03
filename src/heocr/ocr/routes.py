@@ -179,6 +179,8 @@ def finish(doc) -> None:
         doc.options["ocr"]["model_route"] = route
     elif model in ROUTES.values() and model is not None:
         route = manual_record(model)
+        if visual := doc.options["ocr"].get("print_route"):
+            route.update(mode="visual", reason=visual["reason"])
         if "routed_model_unavailable" in doc.flags:
             engine = doc._ocr_engine
             route.update(model=engine.lang if engine is not None else None, unavailable=model)
