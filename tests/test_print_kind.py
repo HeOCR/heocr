@@ -54,6 +54,14 @@ class PrintKindTest(unittest.TestCase):
             domain, reason, _, _ = print_kind.decide([page(), page()], predict([1, 1, 1]))
             self.assertEqual((domain, reason), ("modern-documents", "too_few_strips"))
 
+    def test_long_document_can_abstain_on_one_page(self):
+        clean, mixed = [1] * 5, [0] * 5
+        with patch.object(print_kind, "crops", return_value=[page()] * 5):
+            domain, reason, _, _ = print_kind.decide([page()] * 5, predict(clean, clean, mixed, clean, clean))
+            self.assertEqual((domain, reason), ("pointed", "visual_agreement"))
+            domain, reason, _, _ = print_kind.decide([page()] * 5, predict(clean, mixed, mixed, clean, clean))
+            self.assertEqual((domain, reason), ("modern-documents", "uncertain_or_mixed"))
+
     def test_tiff_uses_one_decision_before_any_read(self):
         output = BytesIO()
         pages = [page(), page()]

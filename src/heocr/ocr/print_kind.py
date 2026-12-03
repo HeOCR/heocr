@@ -15,7 +15,10 @@ MAX_MODEL_BYTES = 3_000_000
 MAX_SAMPLE_EDGE = 1400
 MAX_PAGES = 5
 MIN_CROPS = 3
-CONFIDENCE = 0.95
+CONFIDENCE = 0.80
+SINGLE_PAGE_CONFIDENCE = 0.95
+MIN_PAGE_AGREEMENT = 2 / 3
+MIN_DOCUMENT_AGREEMENT = 0.80
 
 
 def page_indexes(pages: int) -> tuple[int, ...]:
@@ -221,23 +224,38 @@ def predictor(path: Path, expected_sha256: str):
 
 
 def decide(pages, predict):
-    """Require confident agreement across every sampled page and distinct strip."""
+    """Require agreement across the document, with a stricter single-page rule."""
     total = Counter()
     page_counts = []
-    consensus = None
+    support = Counter()
+    first_page = Counter()
     for image in pages:
         cuts = crops(image)
         page_counts.append(len(cuts))
         if len(cuts) < MIN_CROPS:
             return KINDS[0], "too_few_strips", page_counts, dict(total)
-        votes = [KINDS[row.argmax()] if row.max() >= CONFIDENCE else "unsure" for row in predict(cuts)]
+        evidence = [(KINDS[row.argmax()], row.max()) for row in predict(cuts)]
+        if len(page_counts) == 1:
+            first_page.update(kind if confidence >= SINGLE_PAGE_CONFIDENCE else "unsure"
+                              for kind, confidence in evidence)
+        votes = Counter(kind if confidence >= CONFIDENCE else "unsure" for kind, confidence in evidence)
         total.update(votes)
-        if len(set(votes)) != 1 or votes[0] == "unsure" or (consensus is not None and votes[0] != consensus):
-            return KINDS[0], "uncertain_or_mixed", page_counts, dict(total)
-        consensus = votes[0]
-        if consensus == KINDS[0]:
-            return KINDS[0], "ordinary_print", page_counts, dict(total)
-    return consensus or KINDS[0], "visual_agreement" if consensus else "no_pages", page_counts, dict(total)
+        support.update(kind for kind in KINDS
+                       if votes[kind] >= MIN_CROPS and votes[kind] / len(cuts) >= MIN_PAGE_AGREEMENT)
+    if not page_counts:
+        return KINDS[0], "no_pages", page_counts, {}
+    if len(page_counts) == 1:
+        total = first_page
+        accepted = [kind for kind in KINDS if total[kind] == page_counts[0]]
+    else:
+        strips = sum(page_counts)
+        accepted = [kind for kind in KINDS if total[kind] / strips >= MIN_DOCUMENT_AGREEMENT
+                    and support[kind] / len(page_counts) >= MIN_DOCUMENT_AGREEMENT]
+    if not accepted:
+        return KINDS[0], "uncertain_or_mixed", page_counts, dict(total)
+    domain = accepted[0]
+    reason = "visual_agreement" if domain != KINDS[0] else "ordinary_print"
+    return domain, reason, page_counts, dict(total)
 
 
 def route(doc, read_page, page_count):

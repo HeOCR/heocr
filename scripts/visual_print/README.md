@@ -15,9 +15,11 @@ Sample up to five spaced pages before OCR starts. Find disjoint strips of
 three or four lines from ink density and column gutters. Locate lines on a
 thumbnail, extract pixels from the original, and scale each detected line to
 48 pixels high while preserving its aspect ratio. Normalize darkness against
-the paper in each strip. Every sampled page
-must have at least three usable strips, every strip must vote for the same
-specialist, and every vote must be at least 0.95. The ordinary reader handles
+the paper in each strip. Every sampled page needs at least three strips.
+For a one-page document, all strips must agree at 0.95 or above. Across several
+pages, at least four fifths of all strips must vote for the same model at 0.80
+or above, and at least four fifths of sampled pages must have a two-thirds
+majority for that model with at least three confident votes. The ordinary reader handles
 weak, sparse, mixed and unavailable evidence. The two specialist choices are
 pointed and old print. Unpointed modern literature remains with the ordinary
 reader. The route and evidence counts are recorded without paths or text.
