@@ -116,7 +116,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `nested_table`, `image_not_read`, `hidden_text_dropped`, `white_text_dropped` | Nested or hidden content was flattened or omitted; inspect the source. |
 | `ocr_failed`, `ocr_empty_with_ink`, `faint_ink_read` | OCR failed, found no text despite ink, or read faint ink; verify the cell. |
 | `table_cell_unconfirmed`, `table_cell_garbled`, `table_cell_not_a_number` | OCR cell readings are uncertain, garbled, or nonnumeric in a numeric column; inspect `readings`, `unread`, and source. |
-| `number_disagreement`, `number_read_by_number_model`, `number_read_at_half_resolution` | Number readings disagreed, or a number model or lower-resolution retry supplied the reading; inspect `readings` and verify. |
+| `number_disagreement`, `number_read_again`, `number_read_by_number_model`, `number_read_at_half_resolution` | Number readings disagreed, or a closer look, a number model or a lower-resolution retry supplied the reading; inspect `readings` and verify. |
 
 ## OCR models and export formats
 

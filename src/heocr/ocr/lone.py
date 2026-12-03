@@ -1,7 +1,8 @@
-"""Cut a figure out of a page by its ink alone, read it again, and say which figures of a table no second reading bears out.
+"""A second look at numbers that stand alone: a price at the end of a line, a figure in a narrow column, a table cell.
 
 A recognizer learns from lines of text, and misreads a short number with nothing beside it more often than one in a sentence:
-62 as 02, 12 as 2. With white on both sides such a number can be cut out and read again in a size that suits the recognizer.
+62 as 02, 12 as 2, 33 as "בב". With white on both sides such a number can be cut out by its ink alone, and read again in a
+size that suits the recognizer. Numbers inside sentences are never touched.
 """
 
 from __future__ import annotations
@@ -11,10 +12,23 @@ from dataclasses import dataclass
 
 from heocr.ocr.tesseract import RENDER_DPI, OcrUnavailable
 
+_FIGURE = re.compile(r"\d{1,4}")
+_AMOUNT = re.compile(r"%?(?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,2})?%?")  # 1,400 12.50 7% and plain figures
+_MARKED = re.compile(r"\d[.,]\d")
+_LETTER = re.compile(r"[A-Za-z\u05d0-\u05ea]")
+_LEADER = re.compile(r"[.…·•_|\-–—]+")  # dots or a line leading to the figure, a bullet, a rule read as a mark: no text beside it
+_CURRENCY = re.compile(r"[₪$€]|ש[\"״']{1,2}ח")  # a price stands alone with its currency
+_UNIT = re.compile(r"(?P<rtl>[\u05d0-\u05ea][\u05d0-\u05ea\"'״׳]{1,4})|(?P<ltr>[A-Za-z]{1,3})")  # ק"מ ליטר kg: one short word after a number
 GAP = 1.0  # heights of white a lone number has on both sides: a word space is about a third
 BREAK = 0.35  # heights of white between two of its own digits, at most
 MARGIN = 0.5  # heights of paper left around it when it is read again
 HEIGHT, SMALLER = 40, 30  # ... with its digits this many pixels high; and once more, when that gives something else
+UNSURE = 94.0  # a number read with less confidence is read again
+SHORT, BAD = 5, 80.0  # so is any other word this short, read with less than this: it may be a number
+SURE = 80.0  # the new reading is taken when it has this confidence in both sizes ...
+SURER = 90.0  # ... and this, when the first one had no digit: a mark between words is no number
+OTHER, KEPT = 50.0, 60.0  # a figure the other reader reads too needs this from it; and the page's reader may not repeat the first one with that
+DOUBTFUL = 85.0  # a figure first read with less, whose readings do not agree, is flagged
 LINE_PSM, WORD_PSM = 7, 8
 BATCH = 64  # crops per run
 
@@ -25,6 +39,53 @@ class Figure:
     confidence: float
     image: object  # its crop (``cut``)
     place: object = None  # where the reading belongs
+    second: str | None = None  # what it says on a closer look, when that is something else
+    second_confidence: float = -1.0
+    taken: bool = False
+
+
+def lone_words(lines):
+    """The numbers among a page's words that stand alone in their row and were read with some doubt, as ``(line, word, limits)``.
+    A currency sign or one unit after the number (12 ק"מ) stands with it. ``limits``: where the words beside it begin, left
+    and right, or None."""
+    words = [(line, word) for line in lines for word in line.words if not _LEADER.fullmatch(word.text)]
+
+    def beside(word):
+        x0, y0, x1, y1 = word.bbox
+        near: tuple[list, list] = [], []  # (gap in heights, word), left and right
+        for _, other in words:
+            if other is not word and min(y1, other.bbox[3]) - max(y0, other.bbox[1]) >= 0.4 * min(y1 - y0, other.bbox[3] - other.bbox[1]):
+                side = int(other.bbox[0] + other.bbox[2] > x0 + x1)
+                near[side].append(((other.bbox[0] - x1 if side else x0 - other.bbox[2]) / (y1 - y0), other))
+        return [min(side, key=lambda v: v[0], default=None) for side in near]
+
+    for line, word in words:
+        x0, y0, x1, y1 = word.bbox
+        if not looked_at(word) or y1 <= y0 or x1 <= x0:
+            continue
+        limits, alone, units = [None, None], True, 0
+        for side, nearest in enumerate(beside(word)):
+            if nearest is None or nearest[0] >= GAP:
+                continue
+            other = nearest[1]
+            unit = _UNIT.fullmatch(other.text)
+            if _CURRENCY.fullmatch(other.text) or unit and any(ch.isdigit() for ch in word.text) and side == (0 if unit["rtl"] else 1):
+                further = beside(other)[side] if other.bbox[3] > other.bbox[1] else None
+                units += not _CURRENCY.fullmatch(other.text)
+                alone = alone and units <= 1 and (further is None or further[0] >= GAP)
+                limits[side] = other.bbox[0] if side else other.bbox[2]
+            else:
+                alone = False
+        if alone:
+            yield line, word, limits
+
+
+def looked_at(word) -> bool:
+    """A lone number read with some doubt, or a short word read so badly that it may be one ("בב" for 33, ":" for 5)."""
+    text = word.text
+    if _AMOUNT.fullmatch(text) or _MARKED.search(text) and not _LETTER.search(text):
+        return word.confidence < UNSURE
+    return len(text) <= SHORT and word.confidence < BAD
 
 
 def _ink(gray, bound):
@@ -125,8 +186,112 @@ def read_crops(engine, images, height: int = HEIGHT, psm: int = WORD_PSM) -> lis
     return out
 
 
+def _marks(text: str) -> int:
+    return sum(ch in ".,%" for ch in text)
+
+
 def _digits(text: str) -> int:
     return sum(ch.isdigit() for ch in text)
+
+
+def look_again(engine, figures: list[Figure], other=None) -> None:
+    """Read each number's own crop again, in two sizes and as a word and as a line, and by ``other()``, a reader of another
+    kind, when there is one. ``Figure.second`` holds the new reading, and ``Figure.taken`` says whether it stands now."""
+    if not figures or not hasattr(engine, "recognize_batch"):
+        return
+    try:
+        images = [figure.image for figure in figures]
+        words = read_crops(engine, images)
+        smaller = read_crops(engine, images, SMALLER)
+        lines = others = [None] * len(figures)
+        reader = other() if other is not None else None
+        if reader is not None:
+            lines, others = (read_crops(one, images, SMALLER, LINE_PSM) for one in (engine, reader))
+        for figure, word, small, line, reading in zip(figures, words, smaller, lines, others, strict=True):
+            found = _settled(figure.text, (word, small, line), reading)
+            if found is not None:
+                figure.second, figure.second_confidence, figure.taken = found[0], round(found[1], 2), True
+            elif _FIGURE.fullmatch(figure.text) and figure.confidence < DOUBTFUL and figure.text not in (word[0], small[0]):
+                figure.second, figure.second_confidence = word[0], round(word[1], 2)
+    except (OcrUnavailable, OSError, ValueError):
+        return  # the first readings stand
+
+
+def _settled(first: str, own, other) -> tuple[str, float] | None:
+    """What a number first read as ``first`` says, when its new readings settle it: ``own`` by the page's reader (as a word, as
+    a smaller word, as a smaller line), ``other`` by a reader of another kind or None."""
+    (text, confidence), (small, small_confidence), _ = own
+    sure = SURE if _digits(first) else SURER
+    if (text == small != first and min(confidence, small_confidence) >= sure and _FIGURE.fullmatch(text)
+            and not _MARKED.search(first)):
+        return text, min(confidence, small_confidence)  # a figure of one to four digits, on which both sizes agree
+    if other is None or other[0] == first:
+        return None
+    text = other[0]
+    more_marks = _marks(text) > _marks(first) and re.sub(r"\D", "", text) == re.sub(r"\D", "", first)
+    # The two line readings can share a fault; with a mark to mistake for a digit, a word reading must bear out a new digit.
+    counted = own if more_marks or not _marks(text) else own[:2]
+    agreed = max((c for t, c in counted if t == text), default=-1.0)
+    repeated = max((c for t, c in own if t == first), default=-1.0)
+    if agreed < sure or repeated >= (agreed if more_marks else KEPT):  # a small mark is easily lost, a digit is not
+        return None
+    if _FIGURE.fullmatch(text) and not _MARKED.search(first):
+        return (text, agreed) if other[1] >= OTHER else None
+    if (_marks(text) and _AMOUNT.fullmatch(text) and (other[1] >= SURE or own[0][0] == own[1][0] == text) and _digits(text) >= _digits(first)
+            and _marks(text) >= _marks(first.strip(".,"))):
+        return text, agreed
+    return None
+
+
+def reread_lines(engine, gray, lines, other=None) -> None:
+    """Look again at the lone numbers of a page's lines. Words and lines are changed in place; both readings are kept."""
+    figures = []
+    for line, word, limits in lone_words(lines):
+        image = cut(gray, word.bbox, limits)
+        if image is not None:
+            figures.append(Figure(word.text, word.confidence, image, (line, word)))
+    look_again(engine, figures, other)
+    for figure in figures:
+        if figure.second is None:
+            continue
+        line, word = figure.place
+        line.number_readings.append({"first": figure.text, "second": figure.second, "first_confidence": figure.confidence,
+                                     "second_confidence": figure.second_confidence, "model": engine.lang, "lone": True,
+                                     **({} if figure.taken else {"used": False})})
+        if figure.taken:
+            word.text = figure.second
+            line.text = " ".join(w.text for w in line.words)
+            line.numbers_replaced += 1
+
+
+def reread_cells(engine, cells, other=None) -> list[str]:
+    """Look again at the table cells holding one number, with its unit or currency or without: ``(cell, its image, its
+    reading)``. Cells are changed in place. Returns the flags their table gets."""
+    figures = []
+    for cell, crop, result in cells:
+        read = [line for line in result.lines if line.words]
+        if len(read) != 1 or read[0].text != cell.text or len(read[0].words) > 2:
+            continue
+        for line, word, limits in lone_words(read):
+            image = cut(crop.convert("L"), word.bbox, limits)
+            if image is not None:
+                figures.append(Figure(word.text, word.confidence, image, (cell, line, word)))
+    look_again(engine, figures, other)
+    flags = []
+    for figure in figures:
+        if figure.second is None:
+            continue
+        cell, line, word = figure.place
+        second = " ".join(figure.second if w is word else w.text for w in line.words)
+        cell.readings = [{"model": engine.lang, "text": cell.text, "confidence": figure.confidence},
+                         {"model": engine.lang, "text": second, "confidence": figure.second_confidence}]
+        if figure.taken:
+            word.text, cell.text, line.text = figure.second, second, second
+        for holder, flag in ((cell.flags, "number_read_again" if figure.taken else "number_disagreement"),
+                             (flags, "numbers_from_second_reading" if figure.taken else "number_disagreement")):
+            if flag not in holder:
+                holder.append(flag)
+    return flags
 
 
 CELL_WORDS = 4  # a line this short can be a table cell
@@ -145,11 +310,12 @@ def confirm_lines(engine, gray, lines, other=None) -> None:
     for line in lines:
         if not 0 < len(line.words) <= CELL_WORDS:
             continue
+        settled = {r["second"] for r in line.number_readings if r.get("lone") and r.get("used") is not False}
         for word, beside in zip(line.words, line.words[1:]):  # "15 1 2000": one value torn in pieces, each read right perhaps
             if _digits(word.text) and _digits(beside.text):
                 word.unconfirmed = beside.unconfirmed = True
         for word in line.words:
-            if any(ch.isdigit() for ch in word.text) and not word.unconfirmed:
+            if any(ch.isdigit() for ch in word.text) and word.text not in settled and not word.unconfirmed:
                 image = cut(gray, word.bbox)
                 if image is None:
                     word.unconfirmed = True

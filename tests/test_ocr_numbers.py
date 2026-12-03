@@ -15,6 +15,7 @@ from unittest import mock
 
 import heocr
 from heocr.pdf import reader
+from heocr.models import MODELS
 from heocr.ocr import OcrUnavailable
 from heocr.ocr.tesseract import Tesseract
 from tests.synth.fake_tesseract import NOTHING
@@ -534,18 +535,26 @@ class NumberWordsTest(unittest.TestCase):
         doc = self.read(["סכום", "20000", "₪"], "256,000")
         self.assertEqual(doc.blocks[0].text, "סכום 256,000 ₪")
 
-    def test_by_default_the_numbers_of_scans_are_read_again(self) -> None:
-        doc = self.read(["1.", "תאגיד"], "1.1.", check_numbers=None)
+    def test_with_another_model_the_numbers_of_scans_are_read_again_by_default(self) -> None:
+        doc = self.read(["1.", "תאגיד"], "1.1.", check_numbers=None)  # stock heb
         self.assertEqual(doc.blocks[0].text, "1.1. תאגיד")
-        self.assertEqual(doc.options["ocr"]["reread_numbers"], "scans")
+        self.assertEqual(doc.options["ocr"]["reread_numbers"], "lone")
         self.assertEqual(doc.options["check_numbers"], "suspect")
         self.assertNotIn("reread_numbers", self.read(["1.", "תאגיד"], "1.1.").options["ocr"])
 
-    def test_by_default_the_numbers_of_photos_are_read_once(self) -> None:
-        for photo, asked, again in ((True, None, False), (True, "suspect", True), (False, None, True)):
+    def test_the_default_recognizer_has_lone_numbers_looked_at_and_no_others(self) -> None:
+        own, stock = mock.Mock(released=MODELS["heocr_modern_measured"]), mock.Mock(released=None)
+        for photo, asked, settings, engine, lone, again in (
+            (False, None, {}, own, True, False), (True, None, {}, own, True, False), (False, None, {"flag_numbers": True}, own, True, False),
+            (False, "suspect", {}, own, False, True), (True, "suspect", {}, own, False, True),
+            (False, None, {"layout": "v1"}, own, False, True), (True, None, {"layout": "v1"}, own, False, False),
+            (False, None, {}, stock, False, True), (True, None, {}, stock, False, False), (False, None, {}, None, False, True),
+        ):
             doc = heocr.Document(sha256="0" * 64, size=1, format="png", format_evidence="test")
-            doc._ocr_numbers, doc._photo, doc.options["check_numbers"] = asked is not None or "scans", photo, "suspect"
-            with self.subTest(photo=photo, asked=asked), mock.patch("heocr.pdf.reader.number_engine_for", return_value="eng"):
+            doc._ocr_numbers, doc._photo, doc.options["check_numbers"], doc._ocr_settings = asked is not None or "lone", photo, "suspect", settings
+            with self.subTest(photo=photo, asked=asked, settings=settings, own=engine is own), \
+                    mock.patch.object(reader, "number_engine_for", return_value="eng"), mock.patch.object(reader, "engine_for", return_value=engine):
+                self.assertEqual(reader._lone_figures(doc), lone)
                 self.assertEqual(reader._ocr_number_engine(doc), "eng" if again else None)
 
     def test_no_second_reading_when_number_checks_are_off(self) -> None:

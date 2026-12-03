@@ -2337,6 +2337,7 @@ def _ocr_block(index, engine, lines, group, dpi, flags, attached) -> Block:
         checks={"number_readings": [r for line in group for r in line.number_readings]} if replaced or any(line.number_readings for line in group) else None,
         flags=["ocr_unverified", *flags] + (["render_dpi_reduced"] if dpi < RENDER_DPI else [])
         + (["numbers_from_second_reading"] if replaced else [])
+        + (["number_disagreement"] if any(r.get("lone") and r.get("used") is False for line in group for r in line.number_readings) else [])
         + (["latin_from_second_reading"] if latin else [])
         + (["reading_order_ocr_margin_numbers_unverified"] if any(id(line) in attached for line in group) else [])
         + _unsure_marks(group) + text_flags(text),
@@ -2654,9 +2655,9 @@ def _letters_digits(text: str) -> int:
     return sum(ch.isalnum() for ch in text)
 
 
-def _ordinary_reading(doc: Document) -> bool:
+def _ordinary_reading(doc: Document, besides=frozenset()) -> bool:
     """Whether the page was read in the ordinary way. A reader or a layout the caller chose is not replaced."""
-    return (set(doc._ocr_settings or ()) <= PLAIN_REREAD_SETTINGS
+    return (set(doc._ocr_settings or ()) - besides <= PLAIN_REREAD_SETTINGS
             and not any((doc._crnn, doc._hybrid, doc._handwriting, doc._table_proposer)))
 
 
@@ -2920,6 +2921,9 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         return None, turn
     gray = image.convert("L")
     boxes = _bracket_boxes(gray, read, pieces)
+    if _lone_figures(doc):
+        with mark_shapes.kept(result.lines):
+            lone.reread_lines(engine, gray, result.lines, lambda: number_model_for(doc))
     numbers = _ocr_number_engine(doc)
     number_words = None
     if numbers is not None and numbers is not engine:
@@ -3085,8 +3089,6 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
 
 
 UNCONFIRMED = "table_figures_unconfirmed"  # a table, cell or row holds a figure that no second reading bore out
-
-
 PIECES_CELL_GAP = 1.5  # line heights: pieces of a row this far apart are cells, not words (a word space is about a third)
 
 
@@ -3165,6 +3167,9 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     if _scrambled(running):
         return False
     short, outside = short_for_ink(image.convert("L"), result)
+    if _lone_figures(doc):
+        with mark_shapes.kept(result.lines):
+            lone.reread_lines(engine, image.convert("L"), result.lines, lambda: number_model_for(doc))
     del doc.blocks[first_block:]
     del doc.unread[first_unread:]
     read = _ocr_blocks(doc, index, engine, OcrResult(running), scale, flags=["ocr_plain_reread"])
@@ -3609,6 +3614,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 signals["ocr_phone_geometry_line_sha256"] = corrected.line_model_sha256
             elif profile := doc.options["ocr"].get("profile"):
                 signals["ocr_phone_geometry_line_sha256"] = profile["line_model_sha256"]
+    if _lone_figures(doc):
+        with mark_shapes.kept(result.lines):
+            lone.reread_lines(engine, gray, result.lines, lambda: number_model_for(doc))
     columns = None
     if layout and doc._rtl:
         ltr_changes += ocr_layout.normalize_ltr(line for line in result.lines if id(line) not in taken)
@@ -3848,6 +3856,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                 checks={"number_readings": readings} if readings else None,
                 flags=["unruled_table", "ocr_unverified"] + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
                 + (["numbers_from_second_reading"] if replaced else [])
+                + (["number_disagreement"] if any(r.get("lone") and r.get("used") is False for r in readings) else [])
                 + [UNCONFIRMED] * any(cell.flags for row in cells for cell in row) + _unsure_marks(table.lines),
                 repairs=_turned_marks(table.lines),
             )
@@ -3949,6 +3958,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
         psms: Counter = Counter()
         preserved = 0
         checks = {"numbers": 0, "agreed": 0, "disagreed": 0, "read_by_number_model": 0}
+        alone = []  # cells holding one figure: looked at again together, once the table is read
         for row in grid.rows:
             ordered = sorted(row, key=lambda cell: -cell["col"] if doc._rtl else cell["col"])
             out_row: list[Cell] = []
@@ -4108,12 +4118,24 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     boxes = _cell_number_boxes(text, result, geometry, window, scale, offset)
                 out_row.append(Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=cell_flags,
                                     readings=readings, bbox=cell_bbox, number_boxes=boxes))
+                if result is not None and readings is None and not cell_crnn:
+                    alone.append((out_row[-1], crop, result))
             unread_cells += empty
             if inked and empty == inked:
                 boxes = [c["box"] for c in row if c["box"] is not None]
                 bbox = [min(b[0] for b in boxes) + ox, min(b[1] for b in boxes) + oy, max(b[2] for b in boxes) + ox, max(b[3] for b in boxes) + oy]
                 doc.unread.append(Unread(scope="page", reason="table_row_ink_unread", page=index, bbox=bbox, detail=f"{inked} inked cells, OCR read none"))
             rows.append(out_row)
+        with mark_shapes.kept([line for _, _, result in alone for line in result.lines]):
+            again = lone.reread_cells(engine, alone, lambda: number_model_for(doc)) if _lone_figures(doc) else []
+        for cell, _, result in alone:
+            if "number_read_again" in cell.flags:  # a cell of one line
+                cell.text = next(line.text for line in result.lines if line.words)
+        settled = [cell for cell, _, _ in alone if {"number_read_again", "table_cell_garbled"} <= set(cell.flags)]
+        for cell in settled:  # the marks no cell holds were a number
+            cell.flags.remove("table_cell_garbled")
+            doc.unread[:] = [entry for entry in doc.unread
+                             if not (entry.reason == "table_cell_garbled" and entry.page == index and entry.bbox == cell.bbox)]
         _flag_cells_out_of_column(doc, index, grid, rows, (ox, oy))
         flags = ([] if PROPOSED in grid.flags else ["ruled_table"]) + ["ocr_unverified", *grid.flags]
         if unread_cells:
@@ -4122,6 +4144,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
             flags.append("table_native_lines_preserved")
         if checks["disagreed"]:
             flags.append("number_disagreement")
+        flags.extend(again)
         if checks["read_by_number_model"]:
             flags.append("numbers_read_by_number_model")
         blocks.append(
@@ -4313,11 +4336,23 @@ def _second_model(doc: Document):
 
 
 def _ocr_number_engine(doc: Document):
-    """The reader of an OCR page's numbers, or None when they are read once: by default those of a photo, where a second
-    reading breaks more than it mends."""
-    if not doc._ocr_numbers or doc._ocr_numbers == "scans" and doc._photo:
+    """The reader that reads all of an OCR page's numbers again, or None. By default only the numbers that stand alone are
+    looked at again (``_lone_figures``); another model, reader or layout keeps the full second reading on scans."""
+    if not doc._ocr_numbers or doc._ocr_numbers == "lone" and (_lone_figures(doc) or doc._photo):
         return None
     return number_engine_for(doc) if doc.options.get("check_numbers", "suspect") else None
+
+
+SAME_READER = frozenset({"flag_numbers", "drop_leaders", "straighten_photos"})  # options that leave the reader as it is
+
+
+def _lone_figures(doc: Document) -> bool:
+    """Whether figures standing alone are looked at again (``heocr.ocr.lone``): by default, on pages the default recognizer
+    reads the ordinary way. Stock ``heb`` drops the same digit from a lone number in every size, so its readings prove nothing."""
+    if doc._ocr_numbers != "lone" or not _ordinary_reading(doc, SAME_READER):
+        return False
+    released = getattr(engine_for(doc), "released", None)
+    return getattr(released, "name", None) == routes.ROUTES[routes.DEFAULT_DOMAIN]
 
 
 def _number_flags_enabled(doc: Document) -> bool:
@@ -4573,6 +4608,9 @@ def _ocr_regions(
             # In a region, ink beyond the text is often the drawing itself: flagged on the block, for review.
             flags += ("ocr_short_for_ink",)
         first = len(doc.blocks)
+        if _lone_figures(doc):
+            with mark_shapes.kept(result.lines):
+                lone.reread_lines(engine, region.convert("L"), result.lines, lambda: number_model_for(doc))
         numbers = _ocr_number_engine(doc)
         if numbers is not None and numbers is not engine:
             reread, replaced = _reread_number_words(numbers, region, result, round(scale * 72))
