@@ -1,5 +1,5 @@
 """How a line of Hebrew, Latin and numbers is displayed: the Unicode bidirectional algorithm (UAX #9) for one line without
-embeddings or Arabic. It is used to see that two texts look the same, not to print any."""
+embeddings or Arabic. It is also used to order the CRNN line reader output."""
 
 from __future__ import annotations
 
@@ -7,7 +7,12 @@ import unicodedata
 
 MARKS = "‎‏"
 _MIRROR = str.maketrans("()[]{}<>«»≤≥‹›", ")(][}{><»«≥≤›‹")
-_OPEN = dict(zip("([{", ")]}"))
+# Unicode 16.0 BidiBrackets.txt: paired brackets (not quotation marks).
+_OPEN = dict(zip(
+    '([{༺༼᚛⁅⁽₍⌈⌊〈❨❪❬❮❰❲❴⟅⟦⟨⟪⟬⟮⦃⦅⦇⦉⦋⦍⦏⦑⦓⦕⦗⧘⧚⧼⸢⸤⸦⸨⹕⹗⹙⹛〈《「『【〔〖〘〚﹙﹛﹝（［｛｟｢',
+    ')]}༻༽᚜⁆⁾₎⌉⌋〉❩❫❭❯❱❳❵⟆⟧⟩⟫⟭⟯⦄⦆⦈⦊⦌⦐⦎⦒⦔⦖⦘⧙⧛⧽⸣⸥⸧⸩⹖⹘⹚⹜〉》」』】〕〗〙〛﹚﹜﹞）］｝｠｣',
+))
+_MIRROR.update(str.maketrans({**_OPEN, **{v: k for k, v in _OPEN.items()}}))
 
 
 def _types(text: str) -> list[str]:
@@ -56,7 +61,7 @@ def _levels(text: str, rtl: bool) -> list[int]:
     for i, ch in enumerate(text):
         if ch in _OPEN and types[i] == "ON":
             stack.append((_OPEN[ch], i))
-        elif ch in ")]}" and types[i] == "ON":
+        elif ch in _OPEN.values() and types[i] == "ON":
             for k in range(len(stack) - 1, -1, -1):
                 if stack[k][0] == ch:
                     pairs.append((stack[k][1], i))
@@ -100,4 +105,16 @@ def display(text: str, rtl: bool = True) -> str:
                 stop += 1
             order[i:stop] = order[i:stop][::-1]
             i = max(stop, i + 1)
+    # L3: restore each sequence of combining marks to its base after reversal.
+    i = 0
+    while i < len(text):
+        end = i + 1
+        while end < len(text) and unicodedata.bidirectional(text[end]) == "NSM":
+            end += 1
+        if end > i + 1:
+            for mark in range(i + 1, end):
+                order.remove(mark)
+            at = order.index(i) + 1
+            order[at:at] = range(i + 1, end)
+        i = end
     return "".join(chars[i] for i in order if chars[i] not in MARKS)

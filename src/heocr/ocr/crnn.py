@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 
 from heocr.models import pin_sha256
+from heocr.ocr.bidi import display
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
@@ -63,7 +64,6 @@ class CrnnReader:
         try:
             import numpy as np
             import onnxruntime as ort
-            from bidi.algorithm import get_display
         except ImportError as exc:
             raise ValueError("CRNN needs the optional heocr[crnn] dependencies") from exc
 
@@ -114,7 +114,6 @@ class CrnnReader:
         self.alphabet = tuple(alphabet)
         self._input, self._output = image.name, logits.name
         self._np = np
-        self._get_display = get_display
         self.version = f"onnxruntime {ort.__version__}"
 
     def recognize(self, crop) -> str | None:
@@ -137,7 +136,7 @@ class CrnnReader:
             best = (best.max(axis=-1) / best.sum(axis=-1))[tokens != 0]
             if best.size and float(best.mean()) < self.min_confidence:
                 return None
-        return self._get_display(ctc_characters(tokens, self.alphabet), base_dir="R")
+        return display(ctc_characters(tokens, self.alphabet))
 
     def recognize_many(self, crops) -> list[str | None]:
         """Read many line crops; one result per crop, as ``recognize`` gives for one.
