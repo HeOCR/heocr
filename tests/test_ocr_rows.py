@@ -394,6 +394,14 @@ class CellLinesTest(unittest.TestCase):
         self.assertEqual(len(tables), 1)
         self.assertEqual([row[1:] for row in texts(tables[0]) if any(row[1:])], [row[1:] for row in self.GOODS])
 
+    def test_a_mark_several_lines_tall_beside_a_table_changes_nothing(self) -> None:
+        lines = self.goods()
+        mark = piece("ט", 100, 180, 330, "x")
+        for item in (mark, *mark.words):
+            item.bbox = [100, 330, 180, 560]
+        (table,) = table_rows([*lines, mark], SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(texts(table), self.GOODS)
+
 
 if __name__ == "__main__":
     unittest.main()

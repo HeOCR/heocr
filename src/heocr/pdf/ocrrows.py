@@ -45,6 +45,7 @@ COLUMN_GAP_HEIGHTS = 2.5
 COLUMN_GAP_MIN_PT = 24.0
 MIN_ROWS = 3
 MAX_CELL_WORDS = 4
+TALL = 2.0  # line heights: a taller piece is no cell
 LONG_CELL_WORDS = 9  # with ``cell_lines``, one cell of a row of three or more can be a longer label
 NEAR = 1.5  # line heights between one row's bottom and the next row's top
 SAME_ROW = 0.5  # two pieces are one row when their vertical overlap is at least this share of the smaller
@@ -419,7 +420,8 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
         else:
             twins.append((piece, twin))
     def find(group: list[Piece]) -> list[TableRows]:
-        rows = _rows(group)
+        # A stray mark as tall as several lines (a shadow, the edge of the sheet) overlaps them all and would make one row of them.
+        rows = _rows([p for p in group if p.bbox[3] - p.bbox[1] <= TALL * height] if cell_lines else group)
         found_tables: list[TableRows] = []
         run: list[list[Piece]] = []
 
