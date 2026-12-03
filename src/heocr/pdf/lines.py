@@ -36,6 +36,10 @@ TIGHT_JOIN = 0.35
 HUG_MARGIN = 1.1
 # A vertical gap above this many median line heights starts a new paragraph.
 PARAGRAPH_GAP = 0.9
+# Where the PDF library saw a word break between two Latin letters or digits, a gap this much wider than the line's letter
+# gaps is one: a letter that leans into the space ("f", "J") leaves less than WORD_GAP_EM.
+SEEN_WORD_GAP_EM = 0.05
+DRAWN_WORD_GAP_EM = 0.02  # the same where the page draws a space glyph there: only a space taken back leaves less
 # A word break wider than this share of the loose box height, still under a column gap, between two words that
 # hold digits, is a cell gap: table cells set side by side ("QX-418" and "62" in an RTL table). Bidi treats it
 # as a segment separator (a tab, UAX #9 L1), so no direction run crosses it and each cell keeps its place in the row.
@@ -44,7 +48,10 @@ CELL_GAP_HEIGHTS = 0.8
 _OPENING = frozenset("([{")
 _CLOSING = frozenset(".,;:!?)]}")
 _BRACKETS = frozenset("()[]{}<>")
+FRACTIONS = frozenset("¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞↉")
 _PUNCT_HUG = _OPENING | _CLOSING
+
+from heocr.repairs import PDF_SIGN_PAIRS, other_of_pair
 
 
 @dataclass
@@ -65,6 +72,8 @@ class Atom:
     font: str = ""  # the font's name, recorded for private-use codes (font_private_use_by_ocr)
     reflected_number: tuple[int, int] | None = None  # first stream index and length of this numeric object
     pdf_punctuation: str | None = None  # logical mark witnessed by the PDF's visible glyph
+    after_space: bool = False  # the PDF library put a word break between the character before it in the stream and this one
+    before_space: bool = False  # and between this one and the next
 
     @property
     def cx(self) -> float:
@@ -120,6 +129,10 @@ def _unit_type(text: str) -> str:
         if kind != "N":
             return kind
     return "N"
+
+
+def has_hebrew(atoms: list[Atom]) -> bool:
+    return any(_bidi_type(ch) == "R" for atom in atoms for ch in atom.text)
 
 
 def is_rtl(text: str) -> bool:
@@ -262,6 +275,27 @@ def _word_gap(ink: list[Atom]) -> float:
     return (tracking + typical_space) / 2
 
 
+def _letter_gap(ink: list[Atom]) -> float:
+    """The usual gap between two Latin letters of a line, in letter heights. Below 0 in a slanted or condensed face."""
+    gaps = [
+        (right.x0 - left.x1) / max(left.height, right.height)
+        for left, right in zip(ink, ink[1:])
+        if not right.after_space and _unit_type(left.text) == _unit_type(right.text) == "L" and max(left.height, right.height) > 0
+    ]
+    return statistics.median(gaps) if gaps else 0.0
+
+
+def _seen_word_break(previous: Atom, atom: Atom, space: bool, least: float) -> bool:
+    """Whether a space (``space``: the stream has one right after ``previous``) stands between two neighbours of a
+    sentence read left to right, and the page shows some of it. The second may be the end of a Hebrew phrase."""
+    kinds = (_unit_type(previous.text), _unit_type(atom.text))
+    return (
+        space and kinds[0] in ("L", "EN")
+        and (kinds == ("L", "R") or (kinds[1] in ("L", "EN") and previous.index == atom.index - 2))
+        and atom.x0 - previous.x1 > least * max(atom.height, previous.height)
+    )
+
+
 def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
     """Visual sequence of character units, with word breaks made explicit as spaces.
 
@@ -275,10 +309,14 @@ def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
     previous_index = -1
     ink = [a for a in component if not a.is_space]
     word_gap = _word_gap(ink) if len(ink) == len(component) else WORD_GAP_EM
+    letter_gap = _letter_gap(ink)
     for index, atom in enumerate(component):
         if atom.is_space:
-            # A space glyph drawn over a letter (a geresh placed on it, say) is not a visual gap.
-            if any(_overlap(atom, other) > 0.5 * min(atom.x1 - atom.x0, other.x1 - other.x0) for other in ink):
+            # A space glyph drawn over a letter (a geresh placed on it, say) is not a visual gap; a letter that
+            # leans into the space of its own sentence ("to join") leaves one.
+            around = component[index - 1 : index + 2 : 2] if 0 < index < len(component) - 1 else []
+            leans = len(around) == 2 and _seen_word_break(*around, around[0].index == atom.index - 1, letter_gap + DRAWN_WORD_GAP_EM)
+            if not leans and any(_overlap(atom, other) > 0.5 * min(atom.x1 - atom.x0, other.x1 - other.x0) for other in ink):
                 continue
             if units and units[-1][0] != " ":
                 units.append((" ", atom))
@@ -299,6 +337,8 @@ def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
                     hugs = other is None or other > gap * HUG_MARGIN
                 if not hugs:
                     units.append((" ", None))
+            elif _seen_word_break(previous, atom, previous.before_space, max(0.0, letter_gap) + SEEN_WORD_GAP_EM):
+                units.append((" ", None))
         units.append((atom.text, atom))
         previous = atom
         previous_index = index
@@ -503,10 +543,92 @@ def _unreflect_numbers(units: list[tuple[str, Atom | None]], texts: list[str]) -
             texts[first:last + 1] = reversed(texts[first:last + 1])
 
 
+def _is_mark(text: str) -> bool:
+    return text in (".", ",", ";", ":", "!", "?")
+
+
+_QUOTES = frozenset("\"'“”‘’«»‹›")
+
+
+def _hebrew_in_ltr(texts: list[str], types: list[str], resolved: list[str]) -> None:
+    """Numbers and brackets beside the Hebrew of a left-to-right line.
+
+    - A number between Hebrew words, or just left of one ("5 לקדה" on the page), belongs to the Hebrew
+      phrase and is read after the word on its right: "הדקל 5". Left of the Hebrew, "5 הדקל" looks the same;
+      an RTL line already reads the Hebrew first. A list label ("1.") is not such a number.
+    - Brackets are shown as they are read. A PDF library may give mirrored characters in a line with
+      Hebrew, so their side tells which they are: the one that touches the text on its right opens. A pair
+      with only Hebrew in it is part of the phrase when a Hebrew word stands on its right (UAX #9 N0).
+    """
+    n = len(texts)
+    k = n - 1
+    while k >= 0:
+        if types[k] != "EN":
+            k -= 1
+            continue
+        start = k
+        while start > 0 and (types[start - 1] == "EN" or (texts[start - 1] == "-" and start > 1 and types[start - 2] == "EN")):
+            start -= 1
+        right = k + 1
+        while right < n and texts[right] == " ":
+            right += 1
+        if right < n and resolved[right] == "R" and types[right] in ("R", "EN") and (start == 0 or texts[start - 1] in (" ", "(", ")", "[", "]") or types[start - 1] == "R"):
+            for x in range(start, right):
+                resolved[x] = "R"
+            x = start - 1
+            while x >= 0 and types[x] == "N":
+                x -= 1
+            if x >= 0 and types[x] == "R":
+                for y in range(x + 1, start):
+                    resolved[y] = "R"
+        k = start - 1
+
+    opened: list[int] = []
+    for k in range(n):
+        if texts[k] not in "()[]{}":
+            continue
+        after = k + 1
+        while after < n and texts[after] in _QUOTES:
+            after += 1  # a quote that closes after the bracket is no text for it to open
+        right_ink = after < n and texts[after] != " " and not _is_mark(texts[after])
+        left_ink = k > 0 and texts[k - 1] != " " and not (right_ink and _is_mark(texts[k - 1]))
+        if left_ink == right_ink:
+            continue
+        pair = next(p for p in ("()", "[]", "{}") if texts[k] in p)
+        if right_ink:
+            texts[k] = pair[0]
+            opened.append(k)
+            continue
+        texts[k] = pair[1]
+        if not opened:
+            continue
+        first = opened.pop()
+        inside = {resolved[x] for x in range(first + 1, k) if types[x] != "N"}
+        if texts[first] != pair[0] or inside != {"R"}:
+            continue
+        after = k + 1
+        while after < n and texts[after] == " ":
+            after += 1
+        if after < n and types[after] == "R":
+            resolved[first] = resolved[k] = "R"
+        else:
+            resolved[first] = resolved[k] = "L"
+            x = first - 1
+            while x >= 0 and types[x] == "N":
+                resolved[x] = "L"
+                x -= 1
+    for k in range(n):
+        if resolved[k] == "R" and texts[k] in "()[]{}":
+            pair = next(p for p in ("()", "[]", "{}") if texts[k] in p)
+            texts[k] = pair[1 - pair.index(texts[k])]  # the phrase is read from its right end
+
+
 def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool = False,
-                 *, punctuation: dict[int, str] | None = None) -> tuple[str, str, list[str]]:
+                 *, punctuation: dict[int, str] | None = None, brackets: dict[int, str] | None = None,
+                 ltr: bool = False) -> tuple[str, str, list[str]]:
     """Inverse bidi for one visual line segment: (text, direction, flags). ``latin_lead``: the line
-    continues a Latin reference from the line before it in its paragraph or cell."""
+    continues a Latin reference from the line before it in its paragraph or cell. ``ltr``: the line is
+    known to run left to right (``_english_lines``)."""
     units = _units(component)
     texts = _cell_gaps(units)
     # Tesseract's invisible reflected number objects have logical text but RTL coordinates.
@@ -524,10 +646,20 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
         if types[i] == "N" and all(unicodedata.bidirectional(ch) == "ET" for ch in texts[i]):
             if (i > 0 and types[i - 1] == "EN") or (i + 1 < n and types[i + 1] == "EN"):
                 types[i] = "EN"
-    rtl = line_is_rtl("".join(texts), page_rtl)
-    if not rtl and page_rtl and _cells_follow_page(texts, types):
+    rtl = not ltr and line_is_rtl("".join(texts), page_rtl)
+    if not rtl and not ltr and page_rtl and _cells_follow_page(texts, types):
         rtl = True
     base = "R" if rtl else "L"
+    if rtl:
+        # "2½" is shown as "½2" (a fraction is a neutral, and turns with the line) or, by some programs, as "2½". It is the
+        # number and then its fraction either way.
+        for i, text in enumerate(texts):
+            if text in FRACTIONS and types[i] == "N":
+                around = [next((types[k] for k in way if types[k] in ("L", "R", "EN")), "R") for way in (range(i - 1, -1, -1), range(i + 1, n))]
+                if i > 0 and types[i - 1] == "EN":
+                    types[i] = "EN"
+                elif around != ["L", "L"]:
+                    types[i] = "R"
     # Neutrals between two LTR units (Latin or number) join them; otherwise base.
     ltr_like = [("L" if t in ("L", "EN") else t) for t in types]
     resolved = list(ltr_like)
@@ -561,6 +693,8 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
         i = j
     if rtl:
         _latin_brackets(texts, types, resolved, latin_lead)
+    elif "R" in types and "L" in types:
+        _hebrew_in_ltr(texts, types, resolved)
     flags: list[str] = []
     order = list(range(n))
     run_type = "L" if rtl else "R"
@@ -585,18 +719,35 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
             has_gap = any(texts[x] == " " for x in run)
             if "L" in run_types and "EN" in run_types and has_gap:
                 flags.append("bidi_ambiguous_ltr_run")
+        else:
+            # A number inside a Hebrew phrase keeps its own left-to-right order.
+            a = 0
+            while a < len(run):
+                b = a
+                while b < len(run) and (types[run[b]] == "EN" or (texts[run[b]] == "-" and 0 < b < len(run) - 1 and types[run[b - 1]] == types[run[b + 1]] == "EN")):
+                    b += 1
+                run[a:b] = run[a:b][::-1]
+                a = max(b, a + 1)
         out.extend(run)
         k = m
     joined = "".join(texts[x] for x in out).replace("\t", " ")
     text = joined.strip()
-    if punctuation is not None and rtl:
+    if punctuation is not None:
         position = len(joined.lstrip()) - len(joined)
-        pure_rtl = not latin_lead and not set(types) & {"L", "EN", "S"}
+        pure_rtl = rtl and not latin_lead and not set(types) & {"L", "EN", "S"}
         for x in out:
             atom = units[x][1]
-            if (atom is not None and atom.pdf_punctuation is not None and len(texts[x]) == 1
-                    and (pure_rtl or atom.text in "“”") and 0 <= position < len(text)):
-                punctuation[position] = atom.pdf_punctuation
+            if atom is not None and atom.pdf_punctuation is not None and len(texts[x]) == 1 and 0 <= position < len(text):
+                # The witness is the mark of a right-to-left run; in a left-to-right one it is as shown.
+                mark = atom.pdf_punctuation if resolved[x] != "L" and (rtl or "R" in types) else other_of_pair(atom.pdf_punctuation)
+                if not rtl and "R" in types:
+                    if atom.text in PDF_SIGN_PAIRS:  # its brackets are settled in _hebrew_in_ltr
+                        punctuation[position] = mark
+                elif rtl and (atom.text in PDF_SIGN_PAIRS or pure_rtl or atom.text in "“”"):
+                    punctuation[position] = atom.pdf_punctuation if atom.text in "“”" else mark
+                elif brackets is not None and atom.text in "()[]":
+                    # Its run's direction is less sure beside numbers and Latin letters: for the line as a whole to confirm.
+                    brackets[position] = mark
             position += len(texts[x])
     if rtl and any(ch in _BRACKETS for ch in text):
         # Whether the layer maps mirrored bracket glyphs to the logical character is producer-specific.
@@ -616,8 +767,179 @@ def clear_two_column_gutter(rendered_rows: list[list[BuiltLine]], median_height:
     return True
 
 
+def _side_marks(component: list[Atom]) -> list[str]:
+    """What the marks of a line that mixes scripts say of its direction: "L" (left to right), "R" (right to left).
+
+    A full stop or comma between the two scripts, or at the line's end, stands at the side where the text
+    before it ends: right of it in a left-to-right line ("group, לחנה תניג, sent"), left of it in a
+    right-to-left one. Inside one script's text it says nothing: it goes with that text's own order. "r" is
+    the weaker "R" of a Hebrew phrase that reaches the line's right end, which a line break can cut at its
+    comma; the same for Latin text at the left end of a Hebrew line is no evidence. A mark that stands apart from
+    both its neighbours, as in a justified line, does not say "L". One at the line's right end says it twice.
+    """
+    units = _units(component)
+    texts = [text for text, _ in units]
+    types = [_unit_type(text) for text in texts]
+    n = len(texts)
+
+    def strong(index: int, step: int, word: bool) -> int | None:
+        while 0 <= index < n and not (word and texts[index] == " "):
+            if types[index] != "N":
+                return index
+            index += step
+        return None
+
+    found: list[str] = []
+    for k in range(n):
+        if not _is_mark(texts[k]):
+            continue
+        left_ink, right_ink = k > 0 and texts[k - 1] != " ", k + 1 < n and texts[k + 1] != " "
+        if left_ink == right_ink or (left_ink and _is_mark(texts[k - 1])) or (right_ink and _is_mark(texts[k + 1])):
+            continue
+        step = -1 if left_ink else 1
+        near, far = strong(k + step, step, True), strong(k - step, -step, False)
+        if near is None:
+            continue
+        beside, beyond = types[near], types[far] if far is not None else ""
+        if left_ink:
+            mark, word = units[k][1], units[k - 1][1]
+            if mark is None or word is None or mark.x0 - word.x1 > TOUCHING * max(mark.height, word.height):
+                continue
+            if not beyond:
+                # Not a list label at a line's right end ("1.", "A.").
+                if beside == "R" or (beside == "L" and near > 0 and types[near - 1] == "L"):
+                    found += ["L", "L"]
+            elif (beside, beyond) == ("R", "L") or ((beside, beyond) == ("L", "R") and "R" in types[:near]):
+                found.append("L")
+        elif not beyond or (beside, beyond) == ("L", "R"):
+            found.append("R")
+        elif beside == "R" and beyond in ("L", "EN"):
+            found.append("R" if texts[k] == ":" or "L" in types[near:] else "r")
+    return found
+
+
+TOUCHING = 0.1  # letter heights: a mark this close to a letter belongs to its word
+
+
+def _ends_at_right(component: list[Atom]) -> bool:
+    """Whether a line with Latin text has its last mark at its right end."""
+    texts = [text for text, _ in _units(component)]
+    while texts and texts[-1] in ("\"", "'", ")", "”", "’"):
+        texts.pop()
+    return len(texts) > 2 and texts[-1] in (".", "!", "?", ":") and texts[-2] not in (" ", ".") and any(_unit_type(t) == "L" for t in texts)
+
+
+SAME_SIZE = 1.15  # two lines of one paragraph differ at most by this factor in height
+RAGGED = 1.5  # line heights: the edge where lines end this far apart is the one they end at
+ALIGNED = 0.4  # line heights: the edge where they start
+
+
+def _english_lines(lines: list[BuiltLine], ltr_document: bool) -> list[BuiltLine]:
+    """The lines with both scripts that were taken as right to left and run left to right.
+
+    A page with a Hebrew letter makes every line with Hebrew letters an RTL one, which is right in a Hebrew
+    document: an English name there does not turn a line. It is wrong for an English sentence with a Hebrew
+    name in it. The line stays RTL unless something says otherwise. Evidence for RTL wins, then evidence for LTR:
+
+    1. a mark that stands where an RTL line has it (``_side_marks``): RTL;
+    2. the paragraph's lines start at the right and end unevenly at the left: RTL, but for an English document's line
+       whose marks say LTR;
+    3. its marks say LTR: LTR. With a Hebrew line in the paragraph of a Hebrew document, one mark inside the line is not enough;
+    4. the paragraph's lines start at the left, end unevenly at the right, and its last full stop is at the right: LTR;
+    5. a Hebrew line in its paragraph: RTL;
+    6. the document is an English one (``ltr_document``) and so is the page: LTR. Else RTL.
+
+    The line must also be mostly English: twice the Latin letters of the Hebrew ones in a Hebrew document, as many in an
+    English document or beside a line of English text. Beside such a line, marks that say left to right are enough.
+    """
+    if not any(line.direction == "rtl" for line in lines):
+        return []
+    letters = []
+    for line in lines:
+        kinds = [_bidi_type(ch) for atom in line.atoms for ch in atom.text[:1]]
+        letters.append((kinds.count("R"), kinds.count("L")))
+    candidates = [i for i, (hebrew, latin) in enumerate(letters) if hebrew and latin and lines[i].direction == "rtl"]
+    if not candidates:
+        return []
+    if sum(hebrew for hebrew, _ in letters) > sum(latin for _, latin in letters):
+        ltr_document = False  # a Hebrew page in it
+    median = statistics.median(line.bbox[3] - line.bbox[1] for line in lines)
+    left_margin, right_margin = min(line.bbox[0] for line in lines), max(line.bbox[2] for line in lines)
+
+    def neighbour(i: int, step: int) -> int | None:
+        line, best, best_gap = lines[i], None, PARAGRAPH_GAP * median
+        height = line.bbox[3] - line.bbox[1]
+        for j, other in enumerate(lines):
+            if j == i or other.row == line.row or (other.row > line.row) != (step > 0):
+                continue
+            gap = other.bbox[1] - line.bbox[3] if step > 0 else line.bbox[1] - other.bbox[3]
+            other_height = other.bbox[3] - other.bbox[1]
+            if (-0.5 * median <= gap <= best_gap and min(line.bbox[2], other.bbox[2]) > max(line.bbox[0], other.bbox[0])
+                    and max(height, other_height) <= SAME_SIZE * min(height, other_height)):
+                best, best_gap = j, gap
+        return best
+
+    marks: dict[int, list[str]] = {}
+
+    def marks_of(i: int) -> list[str]:
+        if i not in marks:
+            marks[i] = _side_marks(lines[i].atoms)
+        return marks[i]
+
+    def hebrew_line(i: int) -> bool:
+        hebrew, latin = letters[i]
+        return hebrew > latin and not (latin and "L" in marks_of(i))
+
+    out = []
+    for i in candidates:
+        hebrew, latin = letters[i]
+        paragraph, beside_hebrew, english_beside = [i], False, 0
+        for step in (-1, 1):
+            j = neighbour(i, step)
+            if j is not None and letters[j][1] >= max(4, 4 * letters[j][0]):
+                english_beside += 1
+            while j is not None and j not in paragraph:
+                if hebrew_line(j):
+                    beside_hebrew = True
+                    break
+                paragraph.append(j)
+                j = neighbour(j, step)
+        paragraph.sort(key=lambda j: lines[j].row)
+        lefts, rights = [lines[j].bbox[0] for j in paragraph], [lines[j].bbox[2] for j in paragraph]
+        starts_left = starts_right = ends_left = False
+        if len(paragraph) > 1:
+            # The first line may be indented.
+            rest = slice(1, None) if len(paragraph) > 2 else slice(None)
+            starts_left = max(lefts[rest]) - min(lefts[rest]) <= ALIGNED * median and max(rights) - min(rights) > RAGGED * median
+            starts_right = max(rights[rest]) - min(rights[rest]) <= ALIGNED * median and max(lefts) - min(lefts) > RAGGED * median
+            starts_left, starts_right = starts_left and not starts_right, starts_right and not starts_left
+            # A full stop at the left end of one of its lines is the end of an RTL sentence, wherever the paragraph is set.
+            ends_left = any("R" in marks_of(j) for j in paragraph)
+            # An RTL paragraph can be set at the left margin: the paragraph's last full stop must be on the right.
+            starts_left = starts_left and _ends_at_right(lines[paragraph[-1]].atoms)
+        elif len(lines) > 1:
+            starts_right = right_margin - rights[0] <= ALIGNED * median and lefts[0] - left_margin > RAGGED * median
+        said = marks_of(i)
+        mostly = latin >= hebrew if ltr_document or english_beside else latin >= 2 * hebrew
+        if not mostly and not (english_beside and "L" in said):
+            continue
+        if "R" in said or ("r" in said and not (ltr_document and english_beside)):
+            continue
+        if starts_right and not (ltr_document and "L" in said):  # an English letter may be set at the right margin
+            continue
+        if beside_hebrew and not starts_left and not ltr_document and said.count("L") < 2:
+            continue
+        if "L" not in said:
+            if ends_left or (beside_hebrew and not starts_left):
+                continue
+            if not (starts_left and english_beside) and not ltr_document:
+                continue
+        out.append(lines[i])
+    return out
+
+
 def build_lines(atoms: list[Atom], rtl: bool | None = None, default_rtl: bool | None = None,
-                *, column_gap: float | None = None) -> PageLines:
+                *, column_gap: float | None = None, ltr_document: bool = False) -> PageLines:
     """Lines in reading order, with the page's reading-order flags.
 
     ``selection_safe`` says when a geometric reading order may be used without review: every atom has
@@ -657,6 +979,10 @@ def build_lines(atoms: list[Atom], rtl: bool | None = None, default_rtl: bool | 
             rendered.append(BuiltLine(text, bbox, direction, comp, flags, row_index, slot))
         if rendered:
             built_rows.append(rendered)
+    for line in _english_lines([line for row in built_rows for line in row], ltr_document or rtl is False or default_rtl is False):
+        line.text, line.direction, line.flags = logical_text(line.atoms, page_rtl, ltr=True)
+    if page_rtl:
+        _end_left_to_right_paragraphs(built_rows)
     has_columns = any(len(row) > 1 for row in built_rows)
     clear_two = has_columns and clear_two_column_gutter(built_rows, median_height)
     if clear_two:
@@ -669,6 +995,21 @@ def build_lines(atoms: list[Atom], rtl: bool | None = None, default_rtl: bool | 
     if has_columns:
         flags.append("reading_order_column_major_unverified" if clear_two else "reading_order_unresolved_columns")
     return PageLines(lines, flags, invalid == 0 and not has_columns, has_columns, clear_two)
+
+
+PARAGRAPH_WORDS = 3
+
+
+def _end_left_to_right_paragraphs(built_rows: list[list[BuiltLine]]) -> None:
+    """A line with no letters ("1995.") takes the page's direction. Under a line of left-to-right text, short and at its
+    left edge, it ends that paragraph: a right-to-left one would end at the right."""
+    for (above, *more), (line, *others) in zip(built_rows, built_rows[1:]):
+        height = line.bbox[3] - line.bbox[1]
+        if (more or others or above.direction != "ltr" or line.direction != "rtl" or any(ch.isalpha() for ch in line.text)
+                or len(above.text.split()) < PARAGRAPH_WORDS or line.bbox[1] - above.bbox[3] > 1.5 * height
+                or abs(line.bbox[0] - above.bbox[0]) > 0.5 * height or above.bbox[2] - line.bbox[2] < 3 * height):
+            continue
+        line.text, line.direction, line.flags = logical_text(line.atoms, False)
 
 
 def carry_latin_context(lines: list[BuiltLine]) -> None:

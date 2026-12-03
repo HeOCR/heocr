@@ -6,7 +6,7 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw, ImageOps
 
 import heocr
-from heocr.pdf.punctuation import _match, _signature
+from heocr.pdf.punctuation import _match, _signature, _stood_up
 from tests.synth.pdf import PdfPage, TextLine, lines_block, make_pdf
 
 
@@ -25,6 +25,16 @@ class GlyphEvidenceTest(unittest.TestCase):
                 self.assertEqual(_match(opening, pair, (closing, opening)), pair[1])
                 self.assertEqual(_match(closing, pair, (closing, opening)), pair[0])
                 self.assertIsNone(_match(opening, pair, (opening, opening)))
+
+    def test_a_slanted_mark_is_stood_up_before_it_is_compared(self):
+        mark = Image.new("L", (60, 60))
+        ImageDraw.Draw(mark).line([(34, 10), (26, 18), (24, 30), (26, 42), (34, 50)], fill=255, width=3)
+        opening, closing = _signature(mark), _signature(ImageOps.mirror(mark))
+        for lean in (0.25, 0.34, -0.25):
+            with self.subTest(lean=lean):
+                # Up the page is up the mark: its head goes to the right for a forward slant.
+                slanted = mark.transform(mark.size, Image.Transform.AFFINE, (1, lean, -lean * 30, 0, 1, 0), Image.Resampling.BILINEAR)
+                self.assertEqual(_match(_signature(_stood_up(slanted, lean)), "()", (opening, closing)), ")")
 
     def test_quote_recovers_the_font_code_with_no_mirroring(self):
         mark = Image.new("L", (24, 36))

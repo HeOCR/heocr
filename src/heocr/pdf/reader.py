@@ -52,9 +52,9 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
 )
 from heocr.pdf import numberflags
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
-from heocr.pdf.frame import frame_of
+from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
-from heocr.pdf.lines import Atom, PageLines, build_lines, line_is_rtl, logical_text, paragraphs
+from heocr.pdf.lines import Atom, PageLines, build_lines, has_hebrew, line_is_rtl, logical_text, paragraphs
 from heocr.pdf.columns import UNRESOLVED, Segment, arrange, compact_table_hint
 from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
@@ -87,7 +87,32 @@ SYMBOL_FONT = re.compile(r"wingdings|webdings|symbol|dingbats", re.I)
 ROTATED_SIN = 0.1
 # PDFium generally expands these into separate characters before handing them to us.
 LATIN_LIGATURES = {chr(code): unicodedata.normalize("NFKD", chr(code)) for code in range(0xFB00, 0xFB07)}
+# In a line it reads right to left, PDFium also spells out signs such as ½, № and ™. Each piece has the sign's own place, and
+# in inverse bidi the figures of "1/2" would join the number beside them. The sign is put back. Not "...", nor a circled number.
+SPELLED_OUT = {unicodedata.normalize("NFKD", ch).replace("\u2044", "/"): ch for ch in "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞↉№™℠℡℃℉"}
+_SPELLED_STARTS = {text[0] for text in SPELLED_OUT}
+_SPELLED_SIZES = sorted({len(text) for text in SPELLED_OUT}, reverse=True)
 OCR_LAYER_NUMBER = re.compile(r"\d+(?:[.,:/]\d+)*%?")
+
+
+def _spelled_out(raw, textpage, index: int, count: int, obj) -> tuple[str, int]:
+    """The sign PDFium spelled out from this character on, and how many characters it made of it ("", 1 for none)."""
+    codes = [raw.FPDFText_GetUnicode(textpage, i) for i in range(index, min(index + _SPELLED_SIZES[0], count))]
+    text = "".join(chr(c) if 0 < c < 0xD800 else "\0" for c in codes).replace("\u2044", "/")
+    place = None
+    for size in _SPELLED_SIZES:
+        sign = SPELLED_OUT.get(text[:size]) if len(text) >= size else None
+        if sign is None:
+            continue
+        place = place or textpage.get_charbox(index, loose=True)
+        if all(_same_object(raw.FPDFText_GetTextObject(textpage, i), obj) and textpage.get_charbox(i, loose=True) == place
+               for i in range(index + 1, index + size)):
+            return sign, size
+    return "", 1
+
+
+def _same_object(a, b) -> bool:
+    return bool(a) and ctypes.cast(a, ctypes.c_void_p).value == ctypes.cast(b, ctypes.c_void_p).value
 
 
 @dataclass
@@ -157,13 +182,23 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
     try:
         count = raw.FPDFText_CountChars(textpage)
         skip_next = False
+        skip = 0
+        after_space = False
         for index in range(count):
             if skip_next:
                 skip_next = False
                 continue
+            if skip:
+                skip -= 1
+                continue
             obj = raw.FPDFText_GetTextObject(textpage, index)
             if not obj:
-                continue  # inserted by pdfium (spaces, line ends), not drawn by the page
+                # Inserted by pdfium (spaces, line ends), not drawn by the page.
+                after_space = raw.FPDFText_GetUnicode(textpage, index) == 0x20
+                if after_space and out.atoms and out.atoms[-1].index == index - 1:
+                    out.atoms[-1].before_space = True
+                continue
+            follows_space, after_space = after_space, False
             code = raw.FPDFText_GetUnicode(textpage, index)
             unmapped = code in (0, 0xFFFE) or raw.FPDFText_HasUnicodeMapError(textpage, index) == 1
             if not unmapped and 0xD800 <= code <= 0xDFFF and index + 1 < count:
@@ -179,6 +214,10 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 out.lone_surrogates += 1
                 code = 0xFFFD
             ch = chr(code) if 0 <= code <= 0x10FFFF else "\ufffd"
+            if ch in _SPELLED_STARTS and not unmapped:
+                sign, size = _spelled_out(raw, textpage, index, count, obj)
+                if sign:
+                    ch, skip = sign, size - 1
             if not unmapped and unicodedata.category(ch) == "Cc" and ch != "\t":
                 out.controls += 1
                 continue
@@ -232,11 +271,14 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             if not ch.isspace():
                 # Invisible text is masked too: it sits over the image that holds the same words.
                 out.drawn_boxes.append(box)
-            angle = raw.FPDFText_GetCharAngle(textpage, index)
+            angle, slant = char_angle(raw, textpage, index)
+            if slant is not None:
+                # The lean would close the gaps between words.
+                box = frame.box(*slant.upright_box(left, bottom, right, top))
             rotated = angle >= 0 and abs(math.sin(frame.angle(angle))) > ROTATED_SIN and not ch.isspace()
             # Keep the ligature letters at the same position, as PDFium does for mapped ligatures.
             for char in characters:
-                atom = Atom(char, *box, size or 1.0, index, repaired, font)
+                atom = Atom(char, *box, size or 1.0, index, repaired, font, after_space=follows_space)
                 if rotated:
                     out.rotated += 1
                     out.rotated_atoms.append((atom, round(math.degrees(frame.angle(angle))) % 360))
@@ -714,12 +756,15 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
                     bullets.update(changes)
                     line.flags.append("bullet_symbol_mapped")
             punctuation: dict[int, str] = {}
-            if text == line.text and line.direction == "rtl" and any(a.pdf_punctuation for a in line.atoms):
-                lead = bool(lines) and repairs.continues_latin(lines[-1].text)
-                rebuilt, _, _ = logical_text(line.atoms, True, lead, punctuation=punctuation)
+            brackets: dict[int, str] = {}
+            if text == line.text and any(a.pdf_punctuation for a in line.atoms):
+                rtl = line.direction == "rtl"
+                lead = rtl and bool(lines) and repairs.continues_latin(lines[-1].text)
+                rebuilt, _, _ = logical_text(line.atoms, rtl, lead, punctuation=punctuation, brackets=brackets, ltr=not rtl)
                 if rebuilt != text:
                     punctuation.clear()
-            lines.append(Line(text, line.bbox, line.direction, punctuation))
+                    brackets.clear()
+            lines.append(Line(text, line.bbox, line.direction, punctuation, brackets))
         flags = sorted({flag for line in group for flag in line.flags})
         block_repairs = _logged(bullets, eths, by_ocr, shifted)
         bbox = [
@@ -777,7 +822,7 @@ def _log_cell_repairs(doc: Document, table: Block) -> None:
         return
     by_ocr = Counter({(f"U+{ord(doc._font_codes[(font, letter)]):04X}", letter): n for (font, letter), n in ledger.pua.items()})
     shifted = Counter({(_shifted_code_of(doc, font, letter), letter): n for (font, letter), n in ledger.shifted.items()})
-    table.repairs += _logged(ledger.bullets, ledger.eth, by_ocr, shifted)
+    table.repairs += _logged(ledger.bullets, ledger.eth, by_ocr, shifted) + repairs.record(repairs.PDF_BIDI_PUNCTUATION, ledger.signs)
     table._cell_repairs = None
 
 
@@ -1084,10 +1129,15 @@ def _repair_witnessed_punctuation(doc: Document) -> None:
     for block in doc.blocks:
         changes: Counter = Counter()
         for line in block.lines or ():
-            if not line._pdf_punctuation:
-                continue
-            line.text, changed = repairs.pdf_bidi_punctuation(line.text, line._pdf_punctuation)
-            changes.update(changed)
+            if line._pdf_punctuation:
+                line.text, changed = repairs.pdf_bidi_punctuation(line.text, line._pdf_punctuation)
+                changes.update(changed)
+            if line._pdf_brackets:
+                # Beside numbers and Latin letters the witnesses are taken when they leave fewer brackets without a partner.
+                text, changed = repairs.pdf_bidi_punctuation(line.text, line._pdf_brackets)
+                if changed and repairs.unpaired_brackets(text) < repairs.unpaired_brackets(line.text):
+                    line.text = text
+                    changes.update(changed)
         if changes:
             block.text = "\n".join(line.text for line in block.lines)
             block.repairs += repairs.record(repairs.PDF_BIDI_PUNCTUATION, changes)
@@ -1182,7 +1232,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     text = page_text(page, eth_fonts, font_maps, shifted=shifted)
     width, height = page.get_size()  # after the frame: a page whose CropBox shows nothing has its MediaBox by now
     stats = object_stats(page)
-    built = build_lines(text.atoms)
+    built = build_lines(text.atoms, ltr_document=not doc._rtl)
     chars = "".join(a.text for a in text.atoms)
     signals = text_signals(chars, built.lines, text.invisible, text.chars_total, text.symbol_pua - text.other_pua)
     signals.update(stream_signals(stats.stream_text))
@@ -1303,8 +1353,10 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         table_flags = table_flags + proposal_flags
     repairs_on = doc.options.get("repairs", True)
     if repairs_on and text.invisible == 0:
-        candidates = [atom for line in built.lines if line.direction == "rtl"
-                      for atom in line.atoms if atom.text in repairs.PDF_PUNCTUATION_PAIRS]
+        # A comparison sign may stand in a right-to-left cell of a row that reads left to right as a whole.
+        candidates = [atom for line in built.lines for atom in line.atoms if atom.text in repairs.PDF_PUNCTUATION_PAIRS
+                      and (line.direction == "rtl" or (doc._rtl and atom.text not in "“”")
+                           or (atom.text in repairs.PDF_SIGN_PAIRS and has_hebrew(line.atoms)))]
         if candidates and not time_up(doc):
             from heocr.pdf.punctuation import observe
 
