@@ -362,6 +362,11 @@ def _main(argv: list[str] | None = None) -> int:
                           if p.signals.get("ocr_hybrid") not in (None, "hosted")})
         print(f"heocr: used local OCR fallback on hybrid pages ({', '.join(reasons)})", file=sys.stderr)
     if not args.quiet:
+        for page in doc.pages:
+            count = page.signals.get("ocr_table_figures_unconfirmed")
+            if count:
+                print(f"heocr: page {page.index + 1}: check the figures of the table against the page: {count} of its cells or rows "
+                      "could not be confirmed (table_figures_unconfirmed)", file=sys.stderr)
         for item in doc.unread:
             where = f"page {item.page + 1}: " if item.page is not None else ""
             detail = f" ({item.detail})" if item.detail else ""

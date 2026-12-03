@@ -1,0 +1,43 @@
+"""A table without lines that was read column by column is told by where its lines stand (``heocr.ocr.apart``)."""
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+
+from heocr.ocr.apart import columns_apart, rows_apart
+
+
+def block(*lines, kind="text"):
+    return SimpleNamespace(kind=kind, lines=[SimpleNamespace(text=text, bbox=[x0, y, x1, y + 8]) for text, x0, x1, y in lines])
+
+
+def column(x0, x1, rows, text="כוס", pitch=14):
+    return block(*[(text, x0, x1, 100 + pitch * k) for k in range(rows)])
+
+
+class ApartTest(unittest.TestCase):
+    def test_three_columns_of_cells_read_one_after_another(self):
+        page = [column(430, 460, 6), column(300, 330, 6, "12"), column(150, 175, 6, "340")]
+        self.assertEqual(rows_apart(page), 6)
+        self.assertTrue(columns_apart(page))
+
+    def test_what_was_read_in_rows_or_as_a_table_is_none(self):
+        self.assertFalse(columns_apart([column(150, 460, 6, "כוס 12 340")]))
+        self.assertFalse(columns_apart([column(430, 460, 6), column(300, 330, 6), SimpleNamespace(kind="table", lines=None)]))
+
+    def test_a_form_in_two_columns_and_text_in_three(self):
+        self.assertFalse(columns_apart([column(350, 460, 7, "שם: דנה"), column(100, 220, 7, "עיר: נחל")]))
+        prose = "מילים רבות בשורה אחת של טור"
+        self.assertFalse(columns_apart([column(400, 530, 12, prose), column(230, 360, 12, prose), column(60, 190, 12, prose)]))
+
+    def test_one_row_of_short_pieces_is_no_table(self):
+        page = [column(430, 460, 1), column(300, 330, 1), column(150, 175, 1), block(*[("סוף", 500, 530, 300 + 60 * k) for k in range(8)])]
+        self.assertFalse(columns_apart(page))
+
+    def test_rows_far_from_each_other_do_not_follow(self):
+        page = [column(x, x + 30, 4, pitch=120) for x in (430, 300, 150)]
+        self.assertEqual(rows_apart(page), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -119,6 +119,19 @@ def engine_for_model(doc: "Document", model: str | None) -> Tesseract | None:
 NUMBER_LANG = "eng"  # stock eng reads digits far better than stock heb, which drops or misreads isolated digits
 
 
+def number_model_for(doc: "Document") -> Tesseract | None:
+    """Stock ``eng`` at the document's Tesseract, found once; None when it is not installed, which is no fault in itself."""
+    if doc._number_engine is None and doc._number_error is None:
+        try:
+            doc._number_engine = Tesseract.find(doc._ocr_settings["cmd"], lang=NUMBER_LANG, psm=7)
+            doc.components["tesseract:number_lang"] = NUMBER_LANG
+            for language, sha in doc._number_engine.models.items():
+                doc.components[f"tesseract:{language}.traineddata"] = f"sha256:{sha}"
+        except OcrUnavailable as exc:
+            doc._number_error = str(exc)
+    return doc._number_engine
+
+
 def number_engine_for(doc: "Document") -> Tesseract | None:
     """The engine for second readings of numbers: stock ``eng`` at the same Tesseract, found once.
 
@@ -129,17 +142,10 @@ def number_engine_for(doc: "Document") -> Tesseract | None:
     main = engine_for(doc)
     if main is None:
         return None
-    if doc._number_engine is None and doc._number_error is None:
-        try:
-            doc._number_engine = Tesseract.find(doc._ocr_settings["cmd"], lang=NUMBER_LANG, psm=7)
-            doc.components["tesseract:number_lang"] = NUMBER_LANG
-            for language, sha in doc._number_engine.models.items():
-                doc.components[f"tesseract:{language}.traineddata"] = f"sha256:{sha}"
-        except OcrUnavailable as exc:
-            doc._number_error = str(exc)
-            if "numbers_read_with_main_model" not in doc.flags:
-                doc.flags.append("numbers_read_with_main_model")
-    return doc._number_engine or main
+    numbers = number_model_for(doc)
+    if numbers is None and "numbers_read_with_main_model" not in doc.flags:
+        doc.flags.append("numbers_read_with_main_model")
+    return numbers or main
 
 
 def latin_reviewer_for(doc: "Document") -> Tesseract | None:
@@ -189,4 +195,4 @@ def block_ocr(engine: Tesseract, lines) -> dict:
 
 from heocr.ocr import routes  # noqa: E402  (after engine_for_model, which it imports lazily)
 
-__all__ = ["NUMBER_LANG", "OcrUnavailable", "Tesseract", "block_ocr", "call_failures", "engine_for", "engine_for_model", "number_engine_for", "routes", "unavailable_reason"]
+__all__ = ["NUMBER_LANG", "OcrUnavailable", "Tesseract", "block_ocr", "call_failures", "engine_for", "engine_for_model", "number_engine_for", "number_model_for", "routes", "unavailable_reason"]
