@@ -8,6 +8,9 @@ from heocr.ocr.tesseract import OcrLine, OcrWord
 
 
 class ShallowSkewTest(unittest.TestCase):
+    def test_thin_preview_abstains(self):
+        self.assertEqual(estimate(Image.new("L", (160, 40_000))), 0.0)
+
     def test_baseline_votes_detect_both_directions_and_abstain_near_zero(self):
         image = Image.new("L", (1000, 1200), 248)
         pen = ImageDraw.Draw(image)

@@ -22,6 +22,8 @@ def estimate(image, lines=None, *, minimum=MIN_ANGLE) -> float:
         return 0.0
     ratio = min(1.0, 1200 / max(w, h * .7))
     w, h = round(w * ratio), round(h * ratio)
+    if min(w, h) < 160:  # an extreme aspect ratio can leave no usable preview
+        return 0.0
     ink = np.asarray(image.convert("L").resize((w, h), Image.Resampling.BOX)) < 155
     if lines is not None:
         mask = Image.new("1", (w, h))
