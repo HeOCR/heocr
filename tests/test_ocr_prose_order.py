@@ -32,6 +32,8 @@ class ProseOrderTests(unittest.TestCase):
         self.assertEqual([l.text for l in ordered], [l.text for l in [heading, *right, *left]])
         self.assertIsNone(column_order(image, [heading, *right, *left]))
         self.assertIsNone(column_order(image, right))
+        compact = [heading, *(l for pair in zip(left[:9], right[:9]) for l in pair)]
+        self.assertIsNone(column_order(image, compact))
         ImageDraw.Draw(image).line((300, 82, 435, 82), width=10, fill=0)
         self.assertIsNone(column_order(image, lines))
 

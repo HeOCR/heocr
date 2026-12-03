@@ -102,6 +102,12 @@ def column_order(image, lines, *, reread=None):
         if inner is not None and not (inner[0] or inner[3]):
             body[i:i + 1] = [inner[1], inner[2]]
             break
+    # Brief side-by-side groups can be notices, report summaries, or cells.
+    # Demand sustained overlap before replacing their established traversal.
+    top = max(min(l.bbox[1] for l in group) for group in body)
+    bottom = min(max(l.bbox[3] for l in group) for group in body)
+    if bottom - top < .35 * image.height:
+        return None
     body_order = [id(l) for group in body for l in group]
     body_ids = set(body_order)
     if body_order == [id(l) for l in lines if id(l) in body_ids]:
