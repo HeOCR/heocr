@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
@@ -534,10 +535,12 @@ def read(engine, image, pieces, dpi: int, prepare=None, cut=cut, around=None):
             for word in words:
                 x0, y0, x1, y1 = word.bbox
                 xs, ys = zip(*(back(x, y) for x in (x0, x1) for y in (y0, y1)))
-                on_page.append(OcrWord(word.text, [min(xs), min(ys), max(xs), max(ys)], word.confidence))
+                on_page.append(OcrWord(word.text, [min(xs), min(ys), max(xs), max(ys)], word.confidence, marks_shown=word.marks_shown))
             lines.append((OcrLine(" ".join(w.text for w in words), pieces[i].bbox(), [w.confidence for w in words],
                                   (str(i), "0"), on_page,
-                                  word_order_restored=any(line.word_order_restored for line in result.lines)), i))
+                                  word_order_restored=any(line.word_order_restored for line in result.lines),
+                                  marks_turned=sum((line.marks_turned for line in result.lines), Counter()),
+                                  marks_unsure=sum(line.marks_unsure for line in result.lines)), i))
     return lines
 
 

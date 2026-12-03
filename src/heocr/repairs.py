@@ -140,6 +140,17 @@ OCR_DATE_BRACKET_ORDER = Rule(
     ),
 )
 
+OCR_MARK_SHAPE = Rule(
+    rule_id="ocr_mark_shape",
+    reason="The Hebrew OCR models write brackets and comparison signs turned round inside left-to-right runs, which turns a statement into its opposite.",
+    example=("נמצא הבדל מובהק .)p>0.05(", "נמצא הבדל מובהק (p<0.05)."),
+    formats=("ocr",),
+    evidence=(
+        "the ink in the mark's own box opens clearly to one side, and its neighbours in the text agree on the way the text runs there; "
+        "a level bar under the sign makes it \"≤\" or \"≥\" (heocr.ocr.signs)"
+    ),
+)
+
 OCR_HEBREW_ELLIPSIS = Rule(
     rule_id="ocr_hebrew_ellipsis",
     reason="OCR transcribes the ellipsis glyph as three full stops.",
@@ -219,7 +230,7 @@ def cp1255_letter(code: int) -> str | None:
 RULES: dict[str, Rule] = {
     rule.rule_id: rule
     for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, LATIN_WRAP_BRACKETS,
-                 HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_HEBREW_ELLIPSIS, FONT_PRIVATE_USE_BY_OCR,
+                 HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_HEBREW_ELLIPSIS, FONT_PRIVATE_USE_BY_OCR,
                  REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT)
 }
 
