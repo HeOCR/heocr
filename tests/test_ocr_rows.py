@@ -1,6 +1,7 @@
 """Unruled tables on OCR pages (heocr.pdf.ocrrows): cells given back in rows. Values invented."""
 
 import os
+import math
 import sys
 import tempfile
 import unittest
@@ -37,6 +38,20 @@ def column_major() -> list[OcrLine]:
 
 
 class OcrRowsTest(unittest.TestCase):
+    @unittest.expectedFailure
+    def test_shallow_tilt_keeps_distant_amounts_with_their_labels(self) -> None:
+        charges = [("חניה", "1,730"), ("ביקור", "65"), ("חלק", "240"), ("לתשלום", "2,035")]
+        for angle in (-0.75, 0.75):
+            with self.subTest(angle=angle):
+                pieces = []
+                for col, (x0, x1) in enumerate(((2000, 2180), (400, 540))):
+                    for r, row in enumerate(charges):
+                        top = 300 + 120 * r + math.tan(math.radians(angle)) * ((x0 + x1) / 2 - 1250)
+                        pieces.append(line([(row[col], x0, x1)], top, str(col)))
+                tables = table_rows(pieces, SCALE, rtl=True)
+                actual = [[" ".join(p.text for p in cell) for cell in row] for table in tables for row in table.rows]
+                self.assertEqual(actual, [list(row) for row in charges])
+
     def test_columns_read_one_after_another_come_back_in_rows(self) -> None:
         lines = column_major()
         tables = table_rows(lines, SCALE, rtl=True)
