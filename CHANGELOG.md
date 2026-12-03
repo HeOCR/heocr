@@ -6,6 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Columns on a folded or curled photo are read to their end.** The strip between two columns bends with the sheet, so that a line seemed to cross it. The page then fell into parts one below the other, and each was read column by column: the top of both columns, then the next part of both. Parts with the same two columns and nothing between them are now put together.
 - **Photos that are folded, crumpled, taken from the side, badly lit or a little out of focus are read better.** Before a piece of a photo is read, heocr now follows its line by its own ink and makes it level, stands up letters that lean because the page was photographed from the side, evens out the light, stretches the contrast and sharpens the edges a little (`heocr.ocr.hardphoto`, numpy and Pillow only). A photo whose pieces still average under 85 confidence is tried on a few long pieces with two softer preparations and with none, and read again with the one that reads surely; a piece under 80 is read a second time and the surer reading stays. A photo whose words average under 70 in the end, however it was read, now always carries the `ocr_short_for_ink` warning: its text and figures may be wrong though they look right. Strong motion blur is not helped. Scans and PDFs are read as before, and `--no-ocr-photo-pieces` turns all of this off with the photo reader.
 
 ## 0.4.0
