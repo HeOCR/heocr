@@ -310,7 +310,20 @@ def editorial_order(image, lines) -> EditorialOrder | None:
     # A sidebar or panel is read as one group with its caption, after the
     # overlapping columns. Detached matter and footer follow.
     panel_groups = [(p, groups[p], groups[p] + captions[p]) for p in panels]
-    caption_ids = frozenset(id(line) for p in panels if not any(len(_HEBREW.findall(ln.text)) >= 8 for ln in groups[p])
-                            for line in captions[p])
+    caption_ids = set()
+    for p in panels:
+        if not p.dark or any(len(_HEBREW.findall(ln.text)) >= 8 for ln in groups[p]):
+            continue
+        caption_ids.update(map(id, captions[p]))
+        if captions[p]:
+            continue
+        # The coarse panel can end a tile before the printed picture edge.
+        # A small line on the paper directly below it can still be a caption.
+        nearby = [line for line in outside if .2 * height <= line.bbox[1] - p.box[3] <= 2.65 * height
+                  and line.bbox[3] - line.bbox[1] < 1.18 * height
+                  and len(_HEBREW.findall(line.text)) >= 8
+                  and _overlap(line.bbox, p.box) >= .9 * (line.bbox[2] - line.bbox[0])]
+        if nearby:
+            caption_ids.add(id(min(nearby, key=lambda line: line.bbox[1])))
     return EditorialOrder([headers, *main, *(group for _, _, group in panel_groups), ancillary, footer, pages],
-                          inset, panel_groups, caption_ids)
+                          inset, panel_groups, frozenset(caption_ids))
