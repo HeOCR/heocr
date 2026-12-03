@@ -234,7 +234,7 @@ class OrderTest(unittest.TestCase):
         def article(name, top):
             return [(top + 30 * k, [(504, 980, f"{name}r{k}"), (0, 497, f"{name}l{k}")]) for k in range(12)]
 
-        rows = [*article("a", 0), (368, [(400, 602, "heading")]), *article("b", 410)]
+        rows = [*article("a", 0), (368, [(450, 552, "heading")]), *article("b", 410)]
         self.assertEqual(" ".join(self.names(boxes(*rows))), " ".join(
             [f"a{side}{k}" for side in "rl" for k in range(12)] + ["heading"] + [f"b{side}{k}" for side in "rl" for k in range(12)]))
 
