@@ -93,6 +93,8 @@ def _parser() -> argparse.ArgumentParser:
         help="install a SHA-256-verified model in the local cache (the default recognizer and the photo detector are already in the release wheel). "
         "Use auto to install all four measured models and the photo detector.",
     )
+    parser.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
+                        help="use the ordinary default reader even when raster Hebrew has sustained vowel marks")
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
                         help="opt into experimental OCR routing for a declared capture")
     parser.add_argument("--ocr-router", choices=("v2", "specialist"),
@@ -269,6 +271,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_psm=args.psm,
             tesseract=args.tesseract,
             ocr_model=ocr_model,
+            ocr_pointed=args.ocr_pointed,
             ocr_router=args.ocr_router,
             ocr_category=args.ocr_category,
             ocr_specialist_config=args.ocr_specialist_config,

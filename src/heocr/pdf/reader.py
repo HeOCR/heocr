@@ -863,6 +863,22 @@ def read_pdf(body: bytes, doc: Document) -> None:
             doc._pdf_body = body
         pages = min(len(pdf), doc._max_pages)
         page_limit(doc, len(pdf))
+        if (doc._ocr_settings or {}).get("detect_pointed"):
+            def preview(index):
+                page = pdf[index]
+                try:
+                    if not doc.options.get("force_ocr"):
+                        text = page.get_textpage()
+                        try:
+                            if text.count_chars():
+                                return None
+                        finally:
+                            text.close()
+                    return _render(page)[0]
+                finally:
+                    page.close()
+
+            routes.detect_pointed(doc, pages, preview)
         verdict = document_is_rtl(pdf, pages)
         doc._rtl = verdict if verdict is not None else _language_is_rtl(doc)
         eth_fonts = eth_fonts_of(pdf, pages) if doc.options.get("repairs", True) else frozenset()

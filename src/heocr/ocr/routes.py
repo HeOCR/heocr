@@ -163,6 +163,53 @@ def manual_record(model: str) -> dict:
     return {"mode": "fixed", "model": model}
 
 
+def detect_pointed(doc, page_count, read_page) -> None:
+    """Use the installed pointed reader when sustained raster niqqud is present."""
+    from PIL import Image
+
+    from heocr.models import ModelError, resolve
+    from heocr.ocr import pointed
+
+    settings = doc._ocr_settings
+    if not settings or not settings.pop("detect_pointed", False):
+        return
+    sampled = []
+
+    def pages():
+        for index in pointed.page_indexes(page_count):
+            if time_up(doc):
+                break
+            try:
+                image = read_page(index)
+            except (OSError, ValueError, EOFError, Image.DecompressionBombError):
+                continue  # the regular reader accounts for unreadable pages
+            if image is not None:
+                with image:
+                    sampled.append(index)
+                    yield image
+
+    strips, lines, marked = pointed.evidence(pages())
+    selected, reason = pointed.decision(strips, lines, marked)
+    if time_up(doc) or strips < pointed.MIN_CROPS:
+        return
+    if not selected:
+        settings["pointed_route"] = {"mode": "marks", "domain": DEFAULT_DOMAIN, "model": settings["model"],
+                                     "reason": reason, "sampled_pages": sampled, "marked_lines": marked, "lines": lines}
+        return
+    model = model_for("pointed")
+    record = {"mode": "marks", "domain": "pointed", "model": model, "reason": reason,
+              "sampled_pages": sampled, "marked_lines": marked, "lines": lines}
+    try:
+        resolve(model)
+    except ModelError:
+        record.update(domain=DEFAULT_DOMAIN, model=settings["model"],
+                      reason="pointed_model_unavailable", unavailable=model)
+    else:
+        settings["model"] = model
+        doc.options["ocr"]["model"] = model
+    settings["pointed_route"] = record
+
+
 def finish(doc) -> None:
     """Write the document-level decision, including documents read without OCR."""
     model = (doc._ocr_settings or {}).get("model")
@@ -176,7 +223,7 @@ def finish(doc) -> None:
             route.update({key: previous[key] for key in ("model", "unavailable") if key in previous})
         doc.options["ocr"]["model_route"] = route
     elif model in ROUTES.values() and model is not None:
-        route = manual_record(model)
+        route = {**doc._ocr_settings.get("pointed_route", manual_record(model))}
         if "routed_model_unavailable" in doc.flags:
             engine = doc._ocr_engine
             route.update(model=engine.lang if engine is not None else None, unavailable=model)
