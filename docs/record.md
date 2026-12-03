@@ -200,7 +200,7 @@ Reasons are an open list. Those in use:
 | `pdf_encrypted`, `pdf_unreadable`, `docx_unreadable`, `xlsx_unreadable`, `pptx_unreadable`, `html_unreadable`, `image_unreadable` | A file that does not open or parse |
 | `converter_unavailable`, `conversion_failed`, `conversion_timeout` | LibreOffice missing, refusing the file, or stopped at its time limit |
 | `ocr_route_unavailable`, `ocr_failed`, `ocr_found_no_text`, `ocr_short_for_ink` | Tesseract missing or failing, or a page whose ink OCR did not read. A photo whose words average a confidence under 70 has it too. On a photo read piece by piece (`ocr_photo_pieces`), `ocr_short_for_ink` is about the text that was found, not the ink: at least a tenth of it, by length, gave no words or only doubtful ones |
-| `ocr_skipped_no_ink` | OCR is enabled and a standalone image or frame fell below the ink threshold before recognition |
+| `ocr_skipped_no_ink` | OCR is enabled, and a standalone image or frame has next to no ink and no marks shaped like letters or digits. A page with a few of them, such as a page number, is read (page signal `few_text_marks`: how many) |
 | `ocr_call_failed` | Tesseract calls that failed or timed out (a second reading, a check, a cell), counted for the document: what they would have read is missing |
 | `ocr_short_text_unread` | A short piece of text on a scan, outside every line and table, that could not be read surely: its box is given (`scope` `part_line`) |
 | `image_region_not_read`, `image_region_too_small`, `image_region_no_text_found`, `image_region_ocr_low_confidence` | Image regions on text-layer pages |
