@@ -36,7 +36,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from heocr.ocr import signs
+from heocr.ocr import bullets, signs
 from heocr.ocr.dates import join as join_dates
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew, restore
 
@@ -366,6 +366,8 @@ class Tesseract:
             join_dates(result.lines)
         if symbols:
             signs.restore(image, result.lines, symbols, hebrew)
+        if image is not None and hebrew and self.read_marks:
+            bullets.restore(image, result.lines)
         return result
 
     def _tsv_config_cause(self) -> str:
