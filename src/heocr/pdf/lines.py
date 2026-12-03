@@ -25,6 +25,12 @@ from dataclasses import dataclass, field
 # 1.1-1.2 em), with no space character in it, is a word break. The reported font size is not used:
 # many producers set it to 1 and scale the text matrix instead.
 WORD_GAP_EM = 0.15
+# Some fonts declare taller boxes (Heebo, Alef, Noto Sans Hebrew: 1.3-1.4 em), with room above and below the letters. For
+# gaps along the line, and for the white between columns and rows (``textcolumns``), the letters count, not that room: in a
+# box taller than this the type size is taken (``Atom.em``).
+TALL_BOX_EM = 1.2
+# ... unless the box is so much taller that the type size can't be right, as in many fonts drawn by the page itself.
+WRONG_SIZE_EM = 2.5
 # Rows cluster within 0.42 of the median height; a column gap is max(24 pt, 2.5 heights).
 ROW_TOLERANCE = 0.42
 COLUMN_GAP_MIN = 24.0
@@ -74,6 +80,7 @@ class Atom:
     pdf_punctuation: str | None = None  # logical mark witnessed by the PDF's visible glyph
     after_space: bool = False  # the PDF library put a word break between the character before it in the stream and this one
     before_space: bool = False  # and between this one and the next
+    type_size: float = 0.0  # in points on the page, where it tells the letters' size better than a tall box; else 0
 
     @property
     def cx(self) -> float:
@@ -86,6 +93,20 @@ class Atom:
     @property
     def height(self) -> float:
         return self.y1 - self.y0
+
+    @property
+    def em(self) -> float:
+        """The size of the letters: the box's height, or the type size where the box is much taller."""
+        return self.type_size or self.height
+
+    @property
+    def top(self) -> float:
+        """The top of the letters: a tall box without the room it has above and below them."""
+        return self.cy - self.type_size / 2 if self.type_size else self.y0
+
+    @property
+    def bottom(self) -> float:
+        return self.cy + self.type_size / 2 if self.type_size else self.y1
 
     @property
     def is_space(self) -> bool:
@@ -253,7 +274,7 @@ def _word_gap(ink: list[Atom]) -> float:
     if directions not in ({"R"}, {"L"}):
         return WORD_GAP_EM
     gaps = [
-        (right.x0 - left.x1) / max(left.height, right.height)
+        (right.x0 - left.x1) / max(left.em, right.em)
         for left, right in zip(ink, ink[1:])
         if left.text[0].isalpha() and right.text[0].isalpha()
         and (left.x0, left.x1) != (right.x0, right.x1)  # e.g. letters of one ligature
@@ -278,7 +299,7 @@ def _word_gap(ink: list[Atom]) -> float:
 def _letter_gap(ink: list[Atom]) -> float:
     """The usual gap between two Latin letters of a line, in letter heights. Below 0 in a slanted or condensed face."""
     gaps = [
-        (right.x0 - left.x1) / max(left.height, right.height)
+        (right.x0 - left.x1) / max(left.em, right.em)
         for left, right in zip(ink, ink[1:])
         if not right.after_space and _unit_type(left.text) == _unit_type(right.text) == "L" and max(left.height, right.height) > 0
     ]
@@ -292,7 +313,7 @@ def _seen_word_break(previous: Atom, atom: Atom, space: bool, least: float) -> b
     return (
         space and kinds[0] in ("L", "EN")
         and (kinds == ("L", "R") or (kinds[1] in ("L", "EN") and previous.index == atom.index - 2))
-        and atom.x0 - previous.x1 > least * max(atom.height, previous.height)
+        and atom.x0 - previous.x1 > least * max(atom.em, previous.em)
     )
 
 
@@ -323,7 +344,8 @@ def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
             continue
         if previous is not None and units and units[-1][0] != " ":
             gap = atom.x0 - previous.x1
-            if gap > word_gap * max(atom.height, previous.height):
+            joined = "־" in (previous.text[-1:], atom.text[:1])  # a maqaf joins two words: a little room beside it is no space
+            if gap > word_gap * max((a.height if joined else a.em) for a in (atom, previous)):
                 tight = gap <= min(atom.height, previous.height) * TIGHT_JOIN
                 # No space between hugging punctuation and its word when tight: the punctuation
                 # (right of the gap, or left of it) hugs this side when it sits clearly closer to it
