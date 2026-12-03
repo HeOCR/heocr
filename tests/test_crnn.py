@@ -3,13 +3,18 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
 import heocr
+from heocr.contract import Block, Line
+from heocr.ocr.orientation import page_stands
+from heocr.ocr.pieces import Piece
+from heocr.ocr.tesseract import OcrLine, OcrWord
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import CrnnReader, ctc_characters, input_width, line_box
+from heocr.ocr.crnn import CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, samekh_in_words, unwritable
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -17,7 +22,130 @@ class CrnnTest(unittest.TestCase):
     def test_crop_and_ctc_alignment(self):
         self.assertEqual(line_box(Image.new("L", (100, 75)), [-0.5, 3.1, 105, 9.6], 2), (0, 6, 100, 20))
         self.assertEqual([input_width(w, h) for w, h in [(1, 400), (13, 8), (900, 1)]], [4, 52, 2048])
-        self.assertEqual(ctc_characters([0, 1, 1, 0, 1, 2, 2, 0], ("ב", "א")), "בבא")
+        self.assertEqual(ctc_characters([0, 1, 1, 0, 1, 2, 2, 0], ("ב", "א")), ("בבא", [1.0, 1.0, 1.0]))
+        self.assertEqual(ctc_characters([1, 1, 0, 2], ("ב", "א"), [0.5, 0.75, 1.0, 0.25]), ("בא", [0.75, 0.25]))
+
+    def test_a_wide_gap_between_characters_is_a_space(self):
+        alphabet = ("ב", "א", " ")
+        self.assertEqual(ctc_characters([1, 0, 0, 0, 2], alphabet, wide=4)[0], "ב א")
+        self.assertEqual(ctc_characters([1, 1, 0, 0, 2], alphabet, wide=4)[0], "בא")   # from the character's last frame
+        self.assertEqual(ctc_characters([0, 0, 0, 0, 1, 0, 3, 0, 0, 0, 0, 2], alphabet, wide=4)[0], "ב א")   # one is enough
+
+    def test_a_zero_inside_a_word_is_a_samekh(self):
+        self.assertEqual(samekh_in_words("מ0פר 10 ב-0 פנ0יה"), "מספר 10 ב-0 פנסיה")
+        self.assertEqual(samekh_in_words("10שקל 0א ב0 2026/0841"), "10שקל 0א ב0 2026/0841")
+
+    def test_print_the_model_cannot_write(self):
+        alphabet = tuple("אבגדהוזחטיכלםמנסעפצקרשת 0123456789.,")
+        self.assertTrue(unwritable("שָׁלוֹם", alphabet))
+        self.assertTrue(unwritable("café", alphabet))
+        self.assertFalse(unwritable("שלוֹם 12\u200f \u200e3 © ■", alphabet))  # a speck, controls and marks are no reason
+
+    def test_a_lost_comparison_sign(self):
+        self.assertTrue(comparison_lost("with T<49.1 in both", "with T449.1 in both"))
+        self.assertTrue(comparison_lost("גיל ≥ 18", "גיל > 18"))
+        self.assertFalse(comparison_lost("with p < 0.05", "wiih p < 0.05"))
+        self.assertFalse(comparison_lost("תפריט > קובץ", "תפריט קובץ"))  # beside no number: often a speck
+        self.assertFalse(comparison_lost("12 שקל", "12 שקל"))
+
+    def test_a_number_in_brackets_after_a_latin_word(self):
+        reader = CrnnReader.__new__(CrnnReader)
+        try:
+            from bidi.algorithm import get_display
+        except ImportError:
+            self.skipTest("python-bidi is not installed")
+        reader._get_display = get_display
+        for seen, text in (("תולעמ pH (19) רדחב", "בחדר pH (19) מעלות"), ("לודג (12) תיב", "בית (12) גדול"),
+                           ("קהבומ (p<0.05) לדבהה", "ההבדל (p<0.05) מובהק"), ("שדח (OECD) קוח", "חוק (OECD) חדש"),
+                           ("וליק 50 > לקשמ", "משקל < 50 קילו")):
+            self.assertEqual(reader._logical(seen), text)
+
+    def test_an_english_line_keeps_its_order(self):
+        reading = LineReading("גינת הנחל Our partner group", (), "Our partner group גינת הנחל")
+        self.assertEqual(ordered_as(reading, "Our partner qroup גינת הנחל").text, "Our partner group גינת הנחל")
+        self.assertEqual(ordered_as(reading, "גינת הנחל Our partner qroup").text, "גינת הנחל Our partner group")
+        self.assertEqual(ordered_as(reading, "").text, reading.text)
+        self.assertEqual(ordered_as(LineReading(".inJune", (), "inJune."), "in June.").text, "inJune.")
+        self.assertEqual(ordered_as(LineReading("א 1"), "1 א").text, "א 1")  # one order only
+
+    def test_figures_are_compared_as_a_set(self):
+        self.assertTrue(figures_differ("סעיף 9197", "סעיף 919"))
+        self.assertTrue(figures_differ("סעיף", "סעיף 5"))
+        self.assertFalse(figures_differ("2 מתוך 40, 15%", "15% מתוך 40 2"))
+
+    def read_lines(self, pairs, inserted=()):
+        """A block of OCR lines, each Tesseract's reading with the line model's, after ``read_page_lines``."""
+        lines = [Line(text, [10, 20 * i, 90, 20 * i + 12], _words=tuple((word, 80.0 + i) for word in text.split()),
+                      _inserted=i in inserted) for i, (text, _) in enumerate(pairs)]
+        block = Block("text", "\n".join(line.text for line in lines), page=3, bbox=[10, 0, 90, 200], lines=lines, source="ocr",
+                      ocr={"engine": "tesseract", "words": 7, "mean_confidence": 91.0})
+        reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789.,:/-% "))
+        reader.read_many.return_value = [LineReading(reading, tuple((f, 0.97) for f in figures(reading))) for _, reading in pairs]
+        doc = SimpleNamespace(_crnn=reader, _deadline=None, unread=[])
+        read_page_lines(doc, [block], Image.new("L", (100, 220), 255), 1.0)
+        return block, doc
+
+    def test_lines_whose_figures_differ_keep_both_readings(self):
+        block, doc = self.read_lines([("סעיף 9197 ועוד 12", "סעיף 919 ועוד 12"), ("שורה 5", "שורה 5"), ("רק מילים", "רק 3 מילים")])
+        self.assertEqual([line.text for line in block.lines], ["סעיף 919 ועוד 12", "שורה 5", "רק 3 מילים"])
+        self.assertIn("number_readers_differ", block.flags)
+        self.assertEqual(doc.unread, [])
+        self.assertEqual(block.checks["number_readings"], [
+            {"first": "9197", "second": "919", "first_confidence": 80.0, "second_confidence": 97.0, "second_model": "crnn",
+             "bbox": [10, 0, 90, 12], "used": True},
+            {"first": "", "second": "3", "first_confidence": None, "second_confidence": 97.0, "second_model": "crnn",
+             "bbox": [10, 40, 90, 52], "used": True}])
+
+    def test_a_line_the_model_cannot_write_keeps_tesseracts_text(self):
+        block, doc = self.read_lines([("שָׁלוֹם 12", "שלום 18"), ("שורה", "שורת")])
+        self.assertEqual(block.text, "שָׁלוֹם 12\nשורת")
+        self.assertIn("crnn_characters_missing", block.flags)
+        self.assertNotIn("crnn_low_confidence_lines", block.flags)
+        self.assertEqual(doc.unread, [])
+        self.assertEqual(block.ocr["engine"], "crnn")
+        block, _ = self.read_lines([("שָׁלוֹם", "שלום")])
+        self.assertEqual((block.ocr["engine"], block.flags), ("tesseract", ["crnn_characters_missing"]))
+
+    def test_a_line_whose_comparison_sign_the_model_lost_keeps_tesseracts_text(self):
+        block, _ = self.read_lines([("טווח T<49.1", "טווח T449.1"), ("שורה", "שורת")])
+        self.assertEqual(block.text, "טווח T<49.1\nשורת")
+        self.assertIn("crnn_characters_missing", block.flags)
+        self.assertIsNone(block.checks)
+
+    def test_a_photo_is_read_piece_by_piece(self):
+        def line(i, words, sure=80.0, **more):
+            made = [OcrWord(word, [10 * k, 40 * i, 10 * k + 8, 40 * i + 20], sure, **more) for k, word in enumerate(words)]
+            return OcrLine(" ".join(words), [0, 40 * i, 100, 40 * i + 20], [sure] * len(made), (str(i), "0"), made), i
+
+        pieces = [Piece((50.0, 40.0 * i + 10), 100.0, 20.0, 0.0) for i in range(6)]
+        read = [line(0, ["סעיף", "9197"]), line(1, ["שלום", "עולם"]), line(2, ["☐", "כן"], inserted=True), line(3, ["T<49.1"]), line(4, ["נשאר"])]
+        texts = ["סעיף 919", "שלום לך עולם", "כן", "T449.1", None, "חדש"]
+        reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789.,:/-%<T "))
+        reader.read_many.return_value = [text and LineReading(text, tuple((f, 0.97) for f in figures(text)), None, 0.9) for text in texts]
+        doc = SimpleNamespace(_crnn=reader, _deadline=None)
+        out = read_pieces(doc, Image.new("RGB", (120, 260), "white"), pieces, read, 2.0)
+        self.assertEqual([(line.text, i) for line, i in out],
+                         [("סעיף 919", 0), ("שלום לך עולם", 1), ("☐ כן", 2), ("T<49.1", 3), ("נשאר", 4), ("חדש", 5)])
+        self.assertEqual([word.bbox for word in out[0][0].words], [word.bbox for word in read[0][0].words])  # as many words as before
+        self.assertEqual([word.text for word in sorted(out[1][0].words, key=lambda word: -word.bbox[0])], ["שלום", "לך", "עולם"])
+        self.assertEqual([line.confidences[0] for line, _ in out], [80.0, 80.0, 80.0, 80.0, 80.0, 90.0])
+        entry, = out[0][0].number_readings
+        self.assertEqual((entry["first"], entry["second"], entry["second_model"], entry["bbox"]), ("9197", "919", "crnn", [0.0, 0.0, 50.0, 10.0]))
+        block = Block("text", "א", ocr={"engine": "tesseract", "words": 7, "mean_confidence": 91.0, "dpi": 300.0, "status": "unverified"})
+        mark_blocks(doc, [block])
+        self.assertEqual(block.ocr, {"engine": "crnn", "layout_engine": "tesseract", "model_sha256": "0" * 64, "layout_words": 7,
+                                     "layout_confidence": 91.0, "dpi": 300.0, "status": "unverified"})
+
+    def test_a_line_with_a_word_another_step_put_in_keeps_its_text(self):
+        block, doc = self.read_lines([("☐ כן ☑ לא", "כן לא"), ("שורה", "שורת")], inserted=(0,))
+        self.assertEqual(block.text, "☐ כן ☑ לא\nשורת")
+        self.assertIn("crnn_characters_missing", block.flags)
+
+    def test_whether_a_page_stands_is_still_judged_by_tesseracts_reading(self):
+        block, _ = self.read_lines([("שורה אחת כאן", "שורה אחת כאן")])
+        for words, confidence, stands in ((90, 95.0, True), (90, 20.0, False)):
+            block.ocr |= {"layout_words": words, "layout_confidence": confidence}
+            self.assertEqual(page_stands([block], mostly_unread=True), stands)
 
     def test_model_checksum_precedes_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
