@@ -107,6 +107,22 @@ class OcrTableTest(unittest.TestCase):
         kinds = [b.kind for b in doc.blocks]
         self.assertEqual(kinds[-1], "table")
 
+    def test_a_paragraph_that_goes_on_below_a_table_is_split_there(self) -> None:
+        """With the table painted out, Tesseract can give the lines above and below it as one paragraph."""
+        rows = ["level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"]
+        for line, y, text in ((1, YS[0] - 40, "לפני הטבלה"), (2, YS[-1] + 30, "אחרי הטבלה")):
+            dims = "\t".join(str(round(v * 300 / 72)) for v in (XS[0] + 20, y, 210, 12))
+            rows.append(f"5\t1\t1\t1\t{line}\t1\t{dims}\t90.0\t{text}")
+        tsv = Path(self.tmp.name) / "around.tsv"
+        tsv.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        image = scan(LEVELS)
+        from PIL import ImageDraw
+
+        ImageDraw.Draw(image).rectangle([px(XS[0] + 20), px(YS[-1] + 30), px(XS[0] + 230), px(YS[-1] + 42)], fill=40)
+        with mock.patch.dict(os.environ, {"FAKE_TSV": str(tsv)}):
+            doc = heocr.extract(scanned_pdf(image), tesseract=FAKE, check_numbers=False)
+        self.assertEqual([b.text if b.kind == "text" else "table" for b in doc.blocks], ["לפני הטבלה", "table", "אחרי הטבלה"])
+
     def test_open_form_sides_still_give_three_rtl_cells(self) -> None:
         from PIL import Image, ImageDraw
 

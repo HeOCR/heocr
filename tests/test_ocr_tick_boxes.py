@@ -119,6 +119,51 @@ class FindTest(unittest.TestCase):
             letters(pen, 740, 110, 4)
         self.assertEqual(len(find_boxes(sheet(with_another), 300)), 2)
 
+    def test_a_tick_that_leaves_the_box_at_a_corner(self):
+        """It makes the top edge look longer than the bottom one."""
+        def ticked(pen):
+            row(pen)
+            box(pen, 280, 100)
+            pen.line((288, 124, 299, 140, 338, 92), fill=20, width=6)
+            letters(pen, 260, 110, 4)
+        self.assertEqual([(b.state, b.bbox[0]) for b in find_boxes(sheet(ticked), 300)], [("☑", 280), ("☑", 520), ("☒", 760), ("☐", 1000)])
+
+    def test_a_box_scribbled_full_counts_beside_an_empty_one(self):
+        def full(pen, empty=True):
+            box(pen, 1000, 100)
+            for y in range(108, 138, 7):
+                pen.line((1009, y, 1039, y + 3), fill=20, width=5)
+            letters(pen, 980, 110, 4)
+            if empty:
+                box(pen, 760, 100)
+                letters(pen, 740, 110, 4)
+        found = find_boxes(sheet(full), 300)
+        self.assertEqual([b.bbox[0] for b in found], [760, 1000])
+        self.assertEqual(found[0].state, "☐")
+        self.assertIn(found[1].state, ("☑", "☒"))
+        self.assertEqual(find_boxes(sheet(lambda pen: full(pen, False)), 300), [])  # a printed block
+
+    def test_a_box_a_little_low_for_its_letters_counts_when_a_sure_one_is_like_it(self):
+        def low(pen, sure=True):
+            box(pen, 1000, 100)
+            letters(pen, 980, 108, 4, height=41)  # tall letters
+            if sure:
+                box(pen, 1000, 300)
+                letters(pen, 980, 310, 4)
+        self.assertEqual(len(find_boxes(sheet(low), 300)), 2)
+        self.assertEqual(find_boxes(sheet(lambda pen: low(pen, False)), 300), [])
+
+    def test_digits_in_separate_boxes_are_not_marks(self):
+        def number(pen, boxes):
+            for k in range(boxes):
+                box(pen, 700 + 62 * k, 100)
+                pen.line((715 + 62 * k, 112, 733 + 62 * k, 112, 720 + 62 * k, 136), fill=20, width=4)
+            letters(pen, 1150, 110, 4)
+            letters(pen, 660, 110, 4)
+        for boxes in (2, 3, 5):
+            with self.subTest(boxes=boxes):
+                self.assertEqual(find_boxes(sheet(lambda pen: number(pen, boxes)), 300), [])
+
     def test_a_texture_and_a_blank_page(self):
         import random
 
