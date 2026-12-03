@@ -80,48 +80,63 @@ the crop is aligned to the known text. The returned error describes those
 lines; it does not measure page layout, unknown text or missing lines outside
 the provided crops. Publish coverage alongside error figures.
 
-## Development readback
+## Expanded development results
 
-The initial Apple MPS pilot predates the 48-pixel line pack. A review of 50
-failed pilot strips found that the old resize gave each line just 19–32 pixels
-including its share of whitespace. Weak niqqud could disappear as a result.
-There were 17 upside-down strips among the 20 old-print failures reviewed.
-The table gives the historical pilot on the original cohort.
+The original pilot classified every open-half document as ordinary. In 50
+failed pilot strips, scaling a whole strip to 96 pixels left just 19–32 pixels
+per line including whitespace, and weak niqqud could fade. Seventeen of the 20
+old-print failures inspected were upside down. With 48-pixel lines and the
+commentary cropper, every sampled specialist page in A yielded at least three
+usable strips.
 
-| Half | Pages | Ordinary docs switched | Pointed docs found | Old-print docs found |
-| --- | ---: | ---: | ---: | ---: |
-| A · local pilot | 155 | 0/84 | 0/7 | 0/3 |
-| B · closed | 152 | —/79 | —/7 | —/1 |
+The RTX 4090 model saw 60,000 augmented views. Its bases were 644 real strips
+(316 ordinary, 199 pointed and 129 old print) and 520 drawn strips per class.
+It exported a 477,862-byte ONNX file with SHA-256
+`d4f7519cf86febcc2b340ea8673f23a86f4864e406701f74c7911529936ce0cb`.
+The input crop archive SHA-256 was
+`8f6da90de92363034d2e28f181accbd6bdf665d7b22f672a9aed442a32b35c14`.
+The successful detached run had a maximum quote of $0.95. Final provider
+billing was pending when the verified archive was collected.
 
-Both local variants selected the ordinary model on every A document and all 30
-mixed-print cases. A contained seven unpointed literature documents, all
-of which stayed with the ordinary reader. The zero-switch result cannot
-demonstrate safety for a classifier that detects specialists. In an exploratory
-sweep on A with the first pilot, thresholds of 0.60 and 0.70 still found no
-specialist documents and caused two to four false switches on the mixed cases,
-depending on the agreement rule. Median preflight time was 0.206 s per A
-document for the rotation-aware pilot, including local decoding and hash checks.
+The earlier unanimous 0.95 rule found no specialists in A with these same
+weights. I chose the multi-page rule on A while retaining the unanimous 0.95
+rule for single pages. A rule that applied the multi-page threshold to single
+pages also switched one ordinary phone document. The final model and rule
+were frozen before opening B.
 
-The crop input contains 2,652 base strips: 402 real strips from 84 CLEAN-cleared
-source pages and 2,250 invented strips. Real material includes 191 pointed
-strips from one book, 54 old-print strips and 157 ordinary strips. Each pilot
-saw 21,000 augmented views. The rotation-aware ONNX is 391,846 bytes. Its exact
-digest and the crop input digest are recorded below for reproduction.
-
-| Artifact | SHA-256 |
-| --- | --- |
-| Local rotation-aware weights | `8b47a7946537c8ecf4af36933d37b5ae7cb46d611e9243aa150555db502a8600` |
-| Training crops | `b54c2f1d23571aaf900d847f75f326da7b5148c11f9bd264d09e63d417a8fbf8` |
-
-The available exact-row endpoint returned HTTP 503. Instead, visual alignment
-against published Project Ben-Yehuda text gave a small A subset. The pointed
-lines come from works 28466, 3486 and 884. The historical-press lines come from
-work 31971. Use these as line-crop diagnostics because the newspaper edition
-and the online transcription can differ in punctuation and spacing.
-
-| A known lines | Lines | Reference chars | Auto edits | Fixed documents edits | Named specialist edits |
+| Half | Pages | Ordinary docs switched | Pointed volumes found | Old-print volumes found | Median preflight per document |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Pointed | 23 | 1,210 | 338 | 338 | 308 |
-| Old print | 8 | 475 | 3 | 3 | 2 |
+| A · calibration | 195 | 0/84 | 3/7 | 1/6 | 0.292 s |
+| B · confirmation | 191 | 0/79 | 2/7 | 0/6 | 0.280 s |
 
-No registered held-out set was measured. The visual route should remain opt-in.
+All 19 unpointed literature documents and all 30 invented mixed cases stayed
+with the default. Every development document was scored. Other than the six
+correct specialist choices in the table, all choices were modern documents.
+Book labels describe physical editions. Some pages have mixed typography,
+especially historical prayer books. Page and line annotation offsets can differ
+between archive images and their source PDFs. The line check uses only crop
+and text pairs verified visually against Project Ben-Yehuda. It excludes the
+misaligned crops and measures neither page layout nor all text on a page.
+
+| Half and kind | Known lines | Reference characters | Visual auto edits | Fixed documents edits | Named specialist edits |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A pointed | 23 | 1,210 | 338 | 338 | 308 |
+| A old print | 6 | 416 | 5 | 5 | 5 |
+| B pointed | 12 | 720 | 41 | 41 | 17 |
+| B old print | 12 | 890 | 10 | 10 | 13 |
+
+The named pointed recognizer made 54 fewer edits across 1,930 characters.
+The visual router retained none of that gain on the aligned lines. In these
+small samples, the named historical recognizer tied the default on A and
+made three more edits on B. The reference works were [884][a1], [3486][a2],
+[28466][a3], [31971][a4], [2282][b1] and [45869][b2].
+
+[a1]: https://benyehuda.org/read/884
+[a2]: https://benyehuda.org/read/3486
+[a3]: https://benyehuda.org/read/28466
+[a4]: https://benyehuda.org/read/31971
+[b1]: https://benyehuda.org/read/2282
+[b2]: https://benyehuda.org/read/45869
+
+The route should remain opt-in because B found 29% of pointed volumes and
+none of the old-print volumes.
