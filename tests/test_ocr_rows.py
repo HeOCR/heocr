@@ -1,7 +1,7 @@
 """Unruled tables on OCR pages (heocr.pdf.ocrrows): cells given back in rows. Values invented."""
 
-import os
 import math
+import os
 import sys
 import tempfile
 import unittest
@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 import heocr
+from heocr.ocr.shallow_skew import Layout
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from heocr.pdf import ocrrows
 from heocr.pdf.ocrrows import table_rows
@@ -38,7 +39,6 @@ def column_major() -> list[OcrLine]:
 
 
 class OcrRowsTest(unittest.TestCase):
-    @unittest.expectedFailure
     def test_shallow_tilt_keeps_distant_amounts_with_their_labels(self) -> None:
         charges = [("חניה", "1,730"), ("ביקור", "65"), ("חלק", "240"), ("לתשלום", "2,035")]
         for angle in (-0.75, 0.75):
@@ -48,7 +48,12 @@ class OcrRowsTest(unittest.TestCase):
                     for r, row in enumerate(charges):
                         top = 300 + 120 * r + math.tan(math.radians(angle)) * ((x0 + x1) / 2 - 1250)
                         pieces.append(line([(row[col], x0, x1)], top, str(col)))
-                tables = table_rows(pieces, SCALE, rtl=True)
+                self.assertEqual(table_rows(pieces, SCALE, rtl=True), [])
+                original = [piece.bbox for piece in pieces]
+                with Layout(angle, 1250).lines(pieces):
+                    tables = table_rows(pieces, SCALE, rtl=True)
+                self.assertEqual([piece.bbox for piece in pieces], original)
+                self.assertEqual(tables[0].bbox, [400, min(box[1] for box in original), 2180, max(box[3] for box in original)])
                 actual = [[" ".join(p.text for p in cell) for cell in row] for table in tables for row in table.rows]
                 self.assertEqual(actual, [list(row) for row in charges])
 
@@ -213,6 +218,30 @@ class OcrRowsReaderTest(unittest.TestCase):
 
         pdf = make_pdf([PdfPage(images=[(0, 0, 595, 842)], image_gray=0xFF)])
         return heocr.extract(pdf, tesseract=self.FAKE, ocr_model="heb", check_numbers=False)
+
+    def test_layout_tilt_restores_phone_to_form_row_and_keeps_source_boxes(self):
+        from heocr.pdf import reader
+
+        fields = [("טלפון", "000-123-4567"), ("שם", "ענן"), ("הזמנה", "25013"), ("כמות", "34")]
+        header = self.tsv.read_text().splitlines()[0]
+        for angle in (-0.8, 0.8):
+            with self.subTest(angle=angle):
+                tsv = [header]
+                tops = []
+                for col, x in enumerate((2000, 400)):
+                    for r, row in enumerate(fields, 1):
+                        top = round(500 + 84 * r + math.tan(math.radians(angle)) * (x + 80 - 1240))
+                        tops.append(top)
+                        tsv.append(f"5\t1\t{col + 1}\t1\t{r}\t1\t{x}\t{top}\t160\t{H}\t95.0\t{row[col]}")
+                self.tsv.write_text("\n".join(tsv) + "\n", encoding="utf-8")
+                with mock.patch.object(reader, "skew_angle", return_value=0.0), \
+                        mock.patch.object(reader.shallow_skew, "estimate", return_value=angle):
+                    doc = self.extract()
+                (table,) = [b for b in doc.blocks if b.kind == "table"]
+                self.assertEqual([[cell.text for cell in row] for row in table.cells], [list(row) for row in fields])
+                for actual, original in zip(table.bbox, (400, min(tops), 2160, max(tops) + H)):
+                    self.assertAlmostEqual(actual, original / SCALE)
+                self.assertNotIn("deskew_degrees", doc.pages[0].signals)
 
     def test_the_table_comes_back_in_rows_after_the_title(self) -> None:
         doc = self.extract()
