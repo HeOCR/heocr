@@ -50,7 +50,7 @@ import statistics
 from dataclasses import dataclass, field
 
 from heocr.contract import Block, Cell
-from heocr.pdf.lines import COLUMN_GAP_HEIGHTS, COLUMN_GAP_MIN, Atom, BuiltLine, build_lines
+from heocr.pdf.lines import COLUMN_GAP_HEIGHTS, COLUMN_GAP_MIN, Atom, BuiltLine, build_lines, short_paired_rows
 from heocr.pdf.tables import CellRepairs
 
 TOOL = "heocr.pdf"
@@ -432,6 +432,8 @@ def _decide(rows, run, consumed, median_height, gap_limit, rtl, page_index, repa
         # Each row is built alone, so two stacked rows are never re-read column by column.
         return Segment("rows", atoms, bands=[row.atoms for row in members])
     if count <= MAX_FLOW_BANDS and len(members) >= MIN_FLOW_ROWS and _prose(members, bands_of, gutters, count):
+        if short_paired_rows([row.lines for row in members]):
+            return Segment("rows", atoms, bands=[row.atoms for row in members])
         order = range(count - 1, -1, -1) if rtl else range(count)
         bands = [[a for row, bands in zip(members, bands_of) for line, b in zip(row.lines, bands) if b == band for a in line.atoms] for band in order]
         return Segment("flow", atoms, bands=bands)
