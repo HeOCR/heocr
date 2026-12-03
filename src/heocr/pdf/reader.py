@@ -490,7 +490,6 @@ SAUVOLA_THRESHOLDING = 2  # Tesseract's thresholding_method for the retry of an 
 # A photo option's reading is kept only if its words' confidence averages this much: on pictures with no text,
 # both options can otherwise return words. Set on made-up pages; not measured on real photos.
 PHOTO_MIN_CONFIDENCE = 50.0
-_SHALLOW_DESKEW_MODE = "geometry"  # internal switch for the development comparison
 DESKEW_TEXT_MIN_DEG = 1.0  # a page with no ruled table is turned straight only from this skew (degrees)
 RULE_PAD_PT = 2.0  # around a ruling found in a scan
 # A kept OCR layer whose scan has this share of its ink (and SHORT_INK_MIN_PX), in dense areas,
@@ -3219,7 +3218,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     if sure < max(PLAIN_REREAD_MIN, PLAIN_REREAD_TIMES * had):
         return False
     # Tesseract reads an unruled table, or one whose rules it cannot see, column by column: its cells go back in rows.
-    angle = shallow_skew.estimate(image, result.lines) if _SHALLOW_DESKEW_MODE == "geometry" and not doc._photo else 0.0
+    angle = shallow_skew.estimate(image, result.lines) if not doc._photo else 0.0
     places = shallow_skew.Layout(angle, image.width / 2)
     with places.lines(result.lines):
         tables = table_rows(result.lines, scale, doc._rtl) if OCR_TABLE_ROWS else []
@@ -3351,17 +3350,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     shallow_turn = None
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     grids = tables_in(image, scale)
-    raster_shallow = 0.0
-    if _SHALLOW_DESKEW_MODE == "raster" and not (grids or doc._photo or camera_jpeg or abs(deskew) >= DESKEW_TEXT_MIN_DEG):
-        raster_shallow = shallow_skew.estimate(image)
-        if raster_shallow:
-            deskew = raster_shallow
     if deskew:
         source = image if image.mode in ("L", "RGB") else image.convert("RGB")
         level = paper_level(source)
         turned = source.rotate(deskew, resample=_BICUBIC, fillcolor=level if source.mode == "L" else (level, level, level))
         turned_grids = tables_in(turned, scale)
-        if turned_grids or (not grids and (raster_shallow or abs(deskew) >= DESKEW_TEXT_MIN_DEG)):
+        if turned_grids or (not grids and abs(deskew) >= DESKEW_TEXT_MIN_DEG):
             image, grids = turned, turned_grids
             if form_image is not None:
                 form_image = form_image.rotate(deskew, resample=_BICUBIC, fillcolor=(level,) * 3)
@@ -3545,7 +3539,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             engine, result = historical
             signals["ocr_old_print"] = "phist_v2"
     layout_angle = 0.0
-    if (_SHALLOW_DESKEW_MODE == "geometry" and len(result.lines) >= shallow_skew.MIN_LINES
+    if (len(result.lines) >= shallow_skew.MIN_LINES
             and not (deskew or grids or rectified or learned_grids or doc._photo or camera_jpeg or page_failed or time_up(doc))):
         layout_angle = shallow_skew.estimate(page_image, result.lines)
         if not layout_angle and shallow_turn and abs(shallow_turn[1]) >= 0.45:

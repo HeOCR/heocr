@@ -4,6 +4,8 @@
 Use the same Hebrew font files and stock Tesseract build for every arm. Install
 rapidfuzz in the study environment. The 100 new seeds are read only after choice
 of repair. Each split covers every angle and DPI; each page has one angle/DPI.
+Read each arm against its own checkout. The original raster comparison is
+reproducible at commit 4d184741, which retains the experimental switch.
 Use --jobs 1 for a sequential run. On a dedicated host set OMP_THREAD_LIMIT=1
 and pass its allotted process count with --jobs.
 """
@@ -124,41 +126,38 @@ def read(case, fonts, arms, model):
     import heocr
     from heocr.pdf import reader
 
+    arm_for_checkout = "geometry" if hasattr(reader, "shallow_skew") else "main"
+    if tuple(arms) != (arm_for_checkout,):
+        raise RuntimeError(f"This checkout supports only --arm {arm_for_checkout}")
     image, pairs, truth = render(case, fonts)
     buf = io.BytesIO()
     image.save(buf, format="PNG", dpi=(case[2], case[2]), compress_level=0)
-    outputs = {}
-    for arm in arms:
-        if hasattr(reader, "_SHALLOW_DESKEW_MODE"):
-            reader._SHALLOW_DESKEW_MODE = arm
-        elif arm != "main":
-            raise RuntimeError("This checkout only supports the main arm")
-        start = time.perf_counter()
-        doc = heocr.extract(buf.getvalue(), ocr_model=model, ocr_tick_boxes=True)
-        secs = time.perf_counter() - start
-        if not doc.pages or doc.pages[0].route != "ocr":
-            raise RuntimeError(f"Seed {case[0]} has no OCR page: {doc.unread}")
-        lines = [clean(" ".join(c.text for c in row)) for b in doc.blocks for row in b.cells or ()]
-        lines += [clean(line.text) for b in doc.blocks for line in b.lines or ()]
-        observed = clean(doc.text.replace(" | ", " "))
-        target = clean(" ".join(truth))
-        gold = Counter(FIGURE.findall(target))
-        figures = Counter(FIGURE.findall(observed))
-        def paired(label, value):
-            return any(clean(label) in line and re.search(r"(?<!\w)" + re.escape(value) + r"(?![\w.,-])", line)
-                       for line in lines)
+    start = time.perf_counter()
+    doc = heocr.extract(buf.getvalue(), ocr_model=model, ocr_tick_boxes=True)
+    secs = time.perf_counter() - start
+    if not doc.pages or doc.pages[0].route != "ocr":
+        raise RuntimeError(f"Seed {case[0]} has no OCR page: {doc.unread}")
+    lines = [clean(" ".join(c.text for c in row)) for b in doc.blocks for row in b.cells or ()]
+    lines += [clean(line.text) for b in doc.blocks for line in b.lines or ()]
+    observed = clean(doc.text.replace(" | ", " "))
+    target = clean(" ".join(truth))
+    gold = Counter(FIGURE.findall(target))
+    figures = Counter(FIGURE.findall(observed))
+    def paired(label, value):
+        return any(clean(label) in line and re.search(r"(?<!\w)" + re.escape(value) + r"(?![\w.,-])", line)
+                   for line in lines)
 
-        hits = sum(paired(label, value) for label, value in pairs)
-        phones = [(label, value) for label, value in pairs if label.startswith("טלפון")]
-        check_rows = [line.rsplit(maxsplit=1) for line in truth if line[-1] in "☐☑☒"]
-        result = doc.to_json().encode() + b"\0" + doc.text.encode()
-        outputs[arm] = dict(paired=hits, pairs=len(pairs), figures=sum((gold & figures).values()),
-                            numbers=sum(gold.values()), edits=Levenshtein.distance(target, observed),
-                            chars=len(target), seconds=secs, output=hashlib.sha256(result).hexdigest(),
-                            angle=doc.pages[0].signals.get("deskew_degrees", 0),
-                            phones=sum(paired(*pair) for pair in phones), phone_rows=len(phones),
-                            checks=sum(paired(*pair) for pair in check_rows), boxes=len(check_rows))
-    return case, outputs
+    hits = sum(paired(label, value) for label, value in pairs)
+    phones = [(label, value) for label, value in pairs if label.startswith("טלפון")]
+    check_rows = [line.rsplit(maxsplit=1) for line in truth if line[-1] in "☐☑☒"]
+    result = doc.to_json().encode() + b"\0" + doc.text.encode()
+    output = dict(paired=hits, pairs=len(pairs), figures=sum((gold & figures).values()),
+                  numbers=sum(gold.values()), edits=Levenshtein.distance(target, observed),
+                  chars=len(target), seconds=secs, output=hashlib.sha256(result).hexdigest(),
+                  angle=doc.pages[0].signals.get("deskew_degrees", 0),
+                  phones=sum(paired(*pair) for pair in phones), phone_rows=len(phones),
+                  checks=sum(paired(*pair) for pair in check_rows), boxes=len(check_rows))
+    return case, {arm_for_checkout: output}
 
 
 def task(args):
@@ -169,7 +168,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("split", choices=("develop", "closed"))
     parser.add_argument("--font", type=Path, action="append", required=True)
-    parser.add_argument("--arm", action="append", choices=("main", "raster", "geometry"))
+    parser.add_argument("--arm", action="append", choices=("main", "geometry"))
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--model", default="heb")
@@ -191,7 +190,12 @@ def main():
                                                            ensure_ascii=False) + "\n", encoding="utf-8")
         return
     start = time.perf_counter()
-    arms = args.arm or ("main", "raster", "geometry")
+    from heocr.pdf import reader
+
+    arm_for_checkout = "geometry" if hasattr(reader, "shallow_skew") else "main"
+    arms = args.arm or (arm_for_checkout,)
+    if tuple(arms) != (arm_for_checkout,):
+        parser.error(f"this checkout supports only --arm {arm_for_checkout}")
     print(json.dumps(headers), flush=True)
     tasks = ((case, fonts, arms, args.model) for case in cases_)
 
