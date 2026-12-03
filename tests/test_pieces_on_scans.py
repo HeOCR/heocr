@@ -111,6 +111,7 @@ class PiecesOnScansTest(unittest.TestCase):
         (block,) = doc.blocks
         self.assertEqual([line.get("flags") for line in block.to_dict(0)["lines"]], [None, ["table_figures_unconfirmed"]])
         self.assertIn("table_figures_unconfirmed", block.flags)
+        self.assertEqual(block.checks["figures_unconfirmed"], [{"line": 1, "text": "17"}])
 
     def test_one_misread_cell_in_a_good_table_leaves_the_page_alone(self):
         def table(cells):

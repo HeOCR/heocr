@@ -2951,10 +2951,16 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                 count += _ocr_blocks(doc, index, engine, OcrResult(joined), scale,
                                      flags=["ocr_photo_pieces", *(["ocr_rows"] if in_rows else [])])
                 if in_rows:
-                    for record, line in zip([record for block in doc.blocks[first:] for record in block.lines], joined, strict=True):
-                        record.flags += [UNCONFIRMED] * any(word.unconfirmed for word in line.words)
+                    rows = iter(joined)
                     for block in doc.blocks[first:]:
-                        block.flags += [UNCONFIRMED] * any(record.flags for record in block.lines)
+                        doubtful = []  # a row holds several figures: the block's checks name those meant
+                        for n, (record, line) in enumerate(zip(block.lines, rows)):
+                            texts = [word.text for word in line.words if word.unconfirmed]
+                            record.flags += [UNCONFIRMED] * bool(texts)
+                            doubtful += [{"line": n, "text": text} for text in texts]
+                        if doubtful:
+                            block.flags.append(UNCONFIRMED)
+                            block.checks = {**(block.checks or {}), "figures_unconfirmed": doubtful}
         characters += count
     return characters, bool(tables)
 
