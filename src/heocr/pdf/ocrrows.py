@@ -65,6 +65,10 @@ SIDE_ANCHORS = 3  # rows at the start and the end of the larger part tried as th
 SIDE_ROWS = 4  # rows each part of the page has, at least
 SIDE_MATCHING = 0.6  # parts are tables of their own when at most this share of the smaller part's rows has a counterpart in the other
 SIDE_LABELLED = 1 / 3  # scans: ... and at least this share of each part's rows is a label with its amounts
+SIDE_GAP_TEXT = 1.0  # scans: a strip this wide is enough between two page columns with running text in each
+SIDE_TEXT_WORDS = 6  # a line of running text has this many words ...
+SIDE_TEXT_WIDE = 0.6  # ... and is this share of its side's width, at least
+SIDE_TEXT_LINES = 3  # such lines in both sides together, and one in each
 LEAN_MOST = 0.3  # columns lean at most this much (sideways per unit down) on a tilted photo
 LEAN_STEPS = 30
 LINE_GAP_SPREAD = 1.35  # the larger gaps of a run are this many times the smaller ones (medians), or no line is joined
@@ -444,11 +448,20 @@ def _matching(small: list[float], big: list[float], height: float, flat: bool = 
     return best
 
 
-def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = False, rtl: bool = True) -> list[list[Piece]] | None:
+def _text_lines(part: list[Piece]) -> int:
+    """The lines of running text that go over most of this part of the page."""
+    width = max(p.bbox[2] for p in part) - min(p.bbox[0] for p in part)
+    return sum(len(p.words) >= SIDE_TEXT_WORDS and p.bbox[2] - p.bbox[0] >= SIDE_TEXT_WIDE * width for p in part)
+
+
+def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = False, rtl: bool = True,
+           by_text: bool = False) -> list[list[Piece]] | None:
     """The page's pieces as parts that are tables side by side, or None. A strip free of pieces (a few wide ones, such as a
     heading over both, may cross it) cuts the page in two; the parts are separate tables when their rows are not at the same
     heights. Rows at the same heights are one wide table with a wide gap in it. On a ``flat`` page each part must also have its own
-    labels with amounts: the figures of one table stand a little higher or lower than its labels, and look like rows of their own."""
+    labels with amounts: the figures of one table stand a little higher or lower than its labels, and look like rows of their own.
+    Where running text ends at the strip on both sides, the page is set in columns, also when their rows are level by chance: text
+    above or below one wide table would cross the strip. With ``by_text`` only such columns count."""
     spans = sorted(((p.bbox[0], p.bbox[2], p) for p in pieces), key=lambda s: s[:2])
     if len(spans) < 4 * MIN_ROWS:
         return None
@@ -458,11 +471,11 @@ def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = Fals
         return None
     cuts, reach = [], narrow[0][1]
     for x0, x1, _ in narrow:
-        if x0 - reach >= SIDE_GAP * height:
-            cuts.append((reach + x0) / 2)
+        if x0 - reach >= (SIDE_GAP_TEXT if flat else SIDE_GAP) * height:
+            cuts.append(((reach + x0) / 2, x0 - reach >= SIDE_GAP * height))
         reach = max(reach, x1)
     best = None
-    for cut in cuts:
+    for cut, wide in cuts:
         if sum(s[0] < cut < s[1] for s in spans) > SIDE_CROSSED * len(spans):
             continue
         left = [s[2] for s in spans if (s[0] + s[1]) / 2 <= cut]
@@ -472,7 +485,12 @@ def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = Fals
         one, two = _heights(left), _heights(right)
         if min(len(one), len(two)) < SIDE_ROWS:
             continue
-        if flat and any(sum(_label_and_amounts(row, rtl) for row in _rows(part)) < max(SIDE_ROWS, SIDE_LABELLED * len(rows))
+        lines = [_text_lines(part) for part in (left, right)] if flat else [0, 0]
+        if min(lines) and sum(lines) >= SIDE_TEXT_LINES:
+            if best is None or best[0] > 0:
+                best = 0.0, left, right
+            continue
+        if by_text or not wide or flat and any(sum(_label_and_amounts(row, rtl) for row in _rows(part)) < max(SIDE_ROWS, SIDE_LABELLED * len(rows))
                         for part, rows in ((left, one), (right, two))):
             continue
         share = _matching(*sorted((one, two), key=len), height, flat)
@@ -482,9 +500,25 @@ def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = Fals
         return None
     parts = []
     for part in best[1:]:
-        more = _sides(part, height, depth - 1, flat, rtl) if depth > 1 else None
+        more = _sides(part, height, depth - 1, flat, rtl, by_text) if depth > 1 else None
         parts += more or [part]
     return parts
+
+
+def page_columns(lines: list[OcrLine], scale: float, rtl: bool) -> list[list[OcrLine]]:
+    """The lines of a scan in the columns the page is set in, the first one first: one list when it has none, or when they can't be
+    told by the running text in each."""
+    heights = [line.bbox[3] - line.bbox[1] for line in lines if line.bbox[3] > line.bbox[1]]
+    if not heights:
+        return [lines]
+    height = statistics.median(heights)
+    pieces = [piece for line in lines if line.words for piece in _pieces(line, max(COLUMN_GAP_MIN_PT * scale, COLUMN_GAP_HEIGHTS * height))]
+    sides = _sides(pieces, height, flat=True, rtl=rtl, by_text=True)
+    if not sides:
+        return [lines]
+    sides.sort(key=lambda side: statistics.median((p.bbox[0] + p.bbox[2]) / 2 for p in side), reverse=rtl)
+    of_line = {id(piece.line): k for k, side in enumerate(sides) for piece in side}
+    return [[line for line in lines if of_line.get(id(line), 0) == k] for k in range(len(sides))]
 
 
 def _label_and_amounts(row: list[Piece], rtl: bool) -> bool:

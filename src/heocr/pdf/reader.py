@@ -64,7 +64,7 @@ from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
 from heocr.pdf.ocrmargins import attach_margin_numbers
 from heocr.pdf.ocrorder import order_across_disjoint_gaps
-from heocr.pdf.ocrrows import TableRows, place_column_lists, table_rows
+from heocr.pdf.ocrrows import TableRows, page_columns, place_column_lists, table_rows
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
 from heocr.pdf.ocrpixel import recover_pixel_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
@@ -3092,17 +3092,19 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
 
     lines = [line for line, _ in read]
     place(level.rows())
-    tables = table_rows(lines, scale, doc._rtl, cell_lines=True) if OCR_TABLE_ROWS else []
+    columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
+    found_tables = [table_rows(column, scale, doc._rtl, cell_lines=True) if OCR_TABLE_ROWS else [] for column in columns]
     place(level.boxes)
-    tables.sort(key=lambda t: t.bbox[1])
-    held = {id(line) for table in tables for line in table.lines}
-    rest = [[*line.bbox, line] for line in lines if id(line) not in held]
-    parts = []  # a table splits the page: what is above it, the table, what is below
-    for table in tables:
-        middle = (table.bbox[1] + table.bbox[3]) / 2
-        parts += [[b for b in rest if b[1] + b[3] < 2 * middle], table]
-        rest = [b for b in rest if b[1] + b[3] >= 2 * middle]
-    parts.append(rest)
+    parts = []  # a table splits its page column: what is above it, the table, what is below
+    for column, tables in zip(columns, found_tables):
+        tables.sort(key=lambda t: t.bbox[1])
+        held = {id(line) for table in tables for line in table.lines}
+        rest = [[*line.bbox, line] for line in column if id(line) not in held]
+        for table in tables:
+            middle = (table.bbox[1] + table.bbox[3]) / 2
+            parts += [[b for b in rest if b[1] + b[3] < 2 * middle], table]
+            rest = [b for b in rest if b[1] + b[3] >= 2 * middle]
+        parts.append(rest)
     ordered, number = [], 0
     for part in parts:
         if isinstance(part, TableRows):
@@ -3148,7 +3150,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                             block.flags.append(UNCONFIRMED)
                             block.checks = {**(block.checks or {}), "figures_unconfirmed": doubtful}
         characters += count
-    return characters, bool(tables)
+    return characters, any(found_tables)
 
 
 UNCONFIRMED = "table_figures_unconfirmed"  # a table, cell or row holds a figure that no second reading bore out

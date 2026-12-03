@@ -161,6 +161,31 @@ class OcrRowsTest(unittest.TestCase):
         tables = table_rows(self.two_page_columns(0), SCALE, rtl=True)
         self.assertEqual([(len(t.rows), len(t.rows[0]), t.column) for t in tables], [(8, 4, None)])
 
+    @staticmethod
+    def running(text, left, right, top, block):
+        """A line of running text from ``left`` to ``right``, its first word on the right."""
+        words = text.split()
+        step = (right - left) / len(words)
+        return line([(word, right - step * (k + 1) + 12, right - step * k) for k, word in enumerate(words)], top, block)
+
+    def test_running_text_in_both_columns_tells_them_apart_also_when_their_rows_are_level(self) -> None:
+        text = "אנו מודיעים בזה כי הוגשו בקשות אלה לפי החוק"
+        notices = [self.running(text, left, right, top, f"t{left}") for left, right in ((1500, 2200), (720, 1440)) for top in (150, 210)]
+        rows = self.two_page_columns(0)
+        tables = table_rows([*notices, *rows], SCALE, rtl=True)
+        self.assertEqual([(len(t.rows), len(t.rows[0])) for t in tables], [(8, 2)] * 2)
+        columns = ocrrows.page_columns([*notices, *rows], SCALE, rtl=True)
+        self.assertEqual([len(column) for column in columns], [18, 18])
+        self.assertGreater(min(item.bbox[0] for item in columns[0]), max(item.bbox[2] for item in columns[1]))  # the right one first
+
+    def test_text_over_the_whole_page_leaves_a_wide_table_whole(self) -> None:
+        text = "אנו מודיעים בזה כי הוגשו בקשות אלה לפי החוק ולפי התקנות שהותקנו על פיו"
+        over = [self.running(text, 700, 2200, top, "t") for top in (90, 150, 210)]
+        rows = self.two_page_columns(0)
+        tables = table_rows([*over, *rows], SCALE, rtl=True)
+        self.assertEqual([(len(t.rows), len(t.rows[0])) for t in tables], [(8, 4)])
+        self.assertEqual(len(ocrrows.page_columns([*over, *rows], SCALE, rtl=True)), 1)
+
     def test_a_table_is_placed_in_its_page_column(self) -> None:
         from types import SimpleNamespace
         from heocr.pdf.reader import _joins_tables, _place_tables
