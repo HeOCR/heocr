@@ -3,7 +3,8 @@ import argparse
 import json
 from pathlib import Path
 
-import matplotlib.pyplot as plt
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 import numpy as np
 
 KINDS = ('modern-documents', 'pointed', 'old-print')
@@ -29,7 +30,8 @@ def main():
     args = parser.parse_args()
     raw = json.loads(args.scores.read_text())
     scores = score_groups(raw['scores'])
-    figure = plt.figure(figsize=(10.6, 6.2), layout='constrained')
+    figure = Figure(figsize=(10.6, 6.2), layout='constrained')
+    FigureCanvasAgg(figure)
     grid = figure.add_gridspec(2, 6, height_ratios=[1, 1.05])
     figure.suptitle('Half A · visual print classifier on individual cut-outs', fontsize=15, fontweight='bold')
     thresholds = np.linspace(0, 1, 401)

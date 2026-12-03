@@ -45,3 +45,10 @@ The document test pools clipped log odds across cut-outs, with a confidence
 limit determined on A. Its independent niqqud signal checks for small,
 detached components above or below the letter body, aligned to letters at a
 plausible distance. A separate score uses the share of lines with those marks.
+
+No GPU retraining was needed to test the crop and document-rule changes. The
+current public line-pair release also falls short of a 200-book old-print
+training set. Parts 5 and 7 together list 18 distinct editions dated before
+1900. Adding every title listed for the other parts, even newer ones and
+duplicates, gives an upper bound of 164 before removing development volumes
+and applying the gate. [Public line-pair release](https://huggingface.co/datasets/HeOCR/hebrew-print-line-pairs/tree/4dd8843d59b3faa8c2629190c148dd3fe612d88a)
