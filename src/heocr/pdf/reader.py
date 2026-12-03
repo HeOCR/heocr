@@ -1613,9 +1613,17 @@ def _spread_halves(width: float, atoms: list[Atom], tables, rtl: bool):
     return gutter, [(half, *halves[half]) for half in order]
 
 
-def _place_tables(doc: Document, first: int, tables: list[Block]) -> None:
-    """Insert a page's table blocks among its line blocks, by their top edge."""
+def _place_tables(doc: Document, first: int, tables: list[Block], columns=()) -> None:
+    """Insert a page's table blocks among its line blocks, by their top edge. ``columns`` has for each table the column of the
+    page it stands in, or None: such a table goes among the blocks of that column."""
+    within = {id(table): column for table, column in zip(tables, columns) if column}
     for table in sorted(tables, key=lambda t: t.bbox[1]):
+        if id(table) in within:
+            x0, x1 = within[id(table)]
+            local = [i for i, b in enumerate(doc.blocks[first:], first) if b.bbox and x0 <= (b.bbox[0] + b.bbox[2]) / 2 <= x1]
+            if local:
+                doc.blocks.insert(next((i for i in local if doc.blocks[i].bbox[1] > table.bbox[1]), local[-1] + 1), table)
+                continue
         if "table_open_sides_inferred" in table.flags:
             # Put a form table with its own column, even if the preceding column runs lower.
             local = [(i, b.bbox) for i, b in enumerate(doc.blocks[first:], first)
@@ -2771,6 +2779,15 @@ def _misread_tables(blocks, unread) -> bool:
     return misread >= MISREAD_CELLS_MIN or 0 < misread >= MISREAD_CELLS_SHARE * filled
 
 
+def _joins_tables(blocks, others) -> bool:
+    """Whether a table of ``blocks`` goes over two tables that stand beside each other in the other reading of the page: the
+    columns of a page, each with a table of its own, would be one table with two unrelated rows in each of its rows."""
+    boxes = [block.bbox for block in others if block.kind == "table" and block.bbox]
+    pairs = [(a, b) for a in boxes for b in boxes if a[2] <= b[0] and min(a[3], b[3]) > max(a[1], b[1])]
+    return any(box[0] < (a[0] + a[2]) / 2 and (b[0] + b[2]) / 2 < box[2] and min(box[3], a[3], b[3]) > max(box[1], a[1], b[1])
+               for block in blocks if block.kind == "table" and (box := block.bbox) for a, b in pairs)
+
+
 def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                                    rendered, turn, first: tuple[int, int, int]) -> None:
     """A page whose table cells the ordinary reading flags as misread, or whose unruled table it read column by column, is read
@@ -2793,7 +2810,8 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
             flags = flags + ["render_dpi_reduced"]
     sure, _ = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn, confirm=True)
     if (sure is not None and _sure_letters(doc.blocks[first_block:]) * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0])
-            and rows_apart(doc.blocks[first_block:]) <= rows_apart(ordinary[0])):
+            and rows_apart(doc.blocks[first_block:]) <= rows_apart(ordinary[0])
+            and not _joins_tables(doc.blocks[first_block:], ordinary[0])):
         doc.pages[-1].flags.append("ocr_pieces_for_misread_tables")
         return
     del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
@@ -3219,7 +3237,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
         blocks, in_rows = _ocr_row_tables(doc, index, engine, tables, scale)
         for block in blocks:
             block.flags.append("ocr_plain_reread")
-        _place_tables(doc, first_block, blocks)
+        _place_tables(doc, first_block, blocks, [table.column and tuple(v / scale for v in table.column) for table in tables])
         read += in_rows
     record.signals = {key: value for key, value in record.signals.items() if key not in ("deskew_degrees", "ocr_word_order_lines", *BOX_SIGNALS)}
     record.signals["ocr_plain_reread"] = "kept"
@@ -3697,7 +3715,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             flags = flags + ["reading_order_ocr_disjoint_gaps_unverified"]
     if unruled:
         row_blocks, in_rows = _ocr_row_tables(doc, index, engine, unruled, scale)
-        _place_tables(doc, first, row_blocks)
+        _place_tables(doc, first, row_blocks, [table.column and tuple(v / scale for v in table.column) for table in unruled])
         read += in_rows
         flags = flags + ["unruled_tables"]
     if grids or rectified:

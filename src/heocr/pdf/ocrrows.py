@@ -100,6 +100,7 @@ class TableRows:
     rows: list[list[list[Piece]]]  # row -> cell -> pieces (a cell can be empty)
     lines: list[OcrLine] = field(default_factory=list)  # the lines it took
     duplicates: int = 0  # pieces given twice (same text, same box), dropped
+    column: tuple[float, float] | None = None  # from where to where, in pixels, the column of a scanned page goes that it stands in
 
     @property
     def bbox(self) -> list[float]:
@@ -332,9 +333,10 @@ def _heights(pieces: list[Piece]) -> list[float]:
     return [_centre(row) for row in _rows(pieces)]
 
 
-def _matching(small: list[float], big: list[float], height: float) -> float:
+def _matching(small: list[float], big: list[float], height: float, flat: bool = False) -> float:
     """The share of ``small`` that has a counterpart in ``big`` within ``SIDE_ALIGNED`` line heights, after the best map of one onto the
-    other that keeps the row pitch (the two halves of one photographed table drift apart a little)."""
+    other that keeps the row pitch (the two halves of one photographed table drift apart a little). On a ``flat`` page, a scan, the
+    rows of one table are level, and nothing is mapped: two tables with the same row pitch would always fit."""
     big = sorted(big)
 
     def near(y):
@@ -343,6 +345,8 @@ def _matching(small: list[float], big: list[float], height: float) -> float:
 
     span = small[-1] - small[0]
     best = sum(near(y) <= SIDE_ALIGNED * height for y in small) / len(small)  # as they stand: the smaller part may lie in the middle of the other
+    if flat:
+        return best
     for lo in small[:SIDE_ANCHORS]:
         for hi in small[-SIDE_ANCHORS:]:
             if hi - lo < 0.5 * span:
@@ -359,7 +363,7 @@ def _matching(small: list[float], big: list[float], height: float) -> float:
     return best
 
 
-def _sides(pieces: list[Piece], height: float, depth: int = 2) -> list[list[Piece]] | None:
+def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = False) -> list[list[Piece]] | None:
     """The page's pieces as parts that are tables side by side, or None. A strip free of pieces (a few wide ones, such as a
     heading over both, may cross it) cuts the page in two; the parts are separate tables when their rows are not at the same
     heights. Rows at the same heights are one wide table with a wide gap in it."""
@@ -386,14 +390,14 @@ def _sides(pieces: list[Piece], height: float, depth: int = 2) -> list[list[Piec
         one, two = _heights(left), _heights(right)
         if min(len(one), len(two)) < SIDE_ROWS:
             continue
-        share = _matching(*sorted((one, two), key=len), height)
+        share = _matching(*sorted((one, two), key=len), height, flat)
         if best is None or share < best[0]:
             best = share, left, right
     if best is None or best[0] > SIDE_MATCHING:
         return None
     parts = []
     for part in best[1:]:
-        more = _sides(part, height, depth - 1) if depth > 1 else None
+        more = _sides(part, height, depth - 1, flat) if depth > 1 else None
         parts += more or [part]
     return parts
 
@@ -499,11 +503,15 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
         return found_tables
 
     tables = find(pieces)
-    if cell_lines:
-        sides = _sides(pieces, height)
-        parts = [find(side) for side in sides] if sides else []
-        if sum(bool(part) for part in parts) >= 2:
-            tables = [table for part in parts for table in part]
+    sides = _sides(pieces, height, flat=not cell_lines) if tables else None
+    parts = [find(side) for side in sides] if sides else []
+    # Columns of a scanned page whose rows are not level hold no table across both, also when neither has a table of its own.
+    if sum(bool(part) for part in parts) >= 2 or sides and not cell_lines:
+        tables = [table for part in parts for table in part]
+        if not cell_lines:
+            for side, part in zip(sides, parts):
+                for table in part:
+                    table.column = min(p.bbox[0] for p in side), max(p.bbox[2] for p in side)
     # A line cut across a table's edge (part in the table, part out) would lose words: such a table is dropped.
     out = []
     for table in tables:
