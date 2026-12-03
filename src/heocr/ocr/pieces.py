@@ -354,6 +354,9 @@ def stand(engine, image, pieces, find, vote=None):
     return degrees, image, pieces
 
 
+LEVEL_EVEN = 0.3  # long lines that say the tilt is the same all over the page: three of them are no proof that it changes
+
+
 class Level:
     """The page with its rows made level: a camera held at an angle tilts them by an amount that changes over the page.
     ``boxes`` are the pieces' boxes there, and ``lean`` is how far the columns lean (``_lean``)."""
@@ -373,7 +376,8 @@ class Level:
             weight = length
             for _ in range(8):  # the middle plane, not the mean: a title set at a slant does not tilt the page
                 root = np.sqrt(weight)
-                plane = np.linalg.lstsq(design * root[:, None], slope * root, rcond=None)[0]
+                even = math.sqrt(LEVEL_EVEN * float(np.median(length[long])) / 0.01) * np.eye(3)[1:]
+                plane = np.linalg.lstsq(np.r_[design * root[:, None], even], np.r_[slope * root, 0, 0], rcond=None)[0]
                 weight = length / np.maximum(np.abs(design @ plane - slope), 0.003)
             b, c = (plane[1:] / spread).tolist()
             a = float(plane[0]) - b * origin[0] - c * origin[1]

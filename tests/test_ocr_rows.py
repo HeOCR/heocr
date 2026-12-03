@@ -9,6 +9,7 @@ from unittest import mock
 
 import heocr
 from heocr.ocr.tesseract import OcrLine, OcrWord
+from heocr.pdf import ocrrows
 from heocr.pdf.ocrrows import table_rows
 
 SCALE = 300 / 72  # pixels per point at 300 dpi
@@ -357,6 +358,15 @@ class CellLinesTest(unittest.TestCase):
                 pieces.append(piece(f"{r}{c}7", x0, x1, 300 + 100 * r, f"{r}{c}"))
         tables = table_rows(pieces, SCALE, rtl=True, cell_lines=True)
         self.assertEqual([len(t.rows) for t in tables], [8])
+
+    def test_a_table_in_the_middle_of_other_lines_is_not_cut_at_a_wide_gap(self) -> None:
+        # Its left columns have lines of their own above them, its right ones above and below: the rows still stand at the same heights.
+        pieces = [piece("כותרת", 400, 700, 100, "t"), piece("עוד", 450, 700, 190, "u")]
+        pieces += [piece(f"מילה{k}", 1800, 2150, y, f"r{k}") for k, y in enumerate((100, 190, 280, 370, 460, 1500, 1600, 1700, 1850, 1950))]
+        for r in range(6):
+            for c, (x0, x1) in enumerate([(2000, 2150), (1700, 1850), (700, 850), (400, 550)]):
+                pieces.append(piece(f"{r}{c}7", x0, x1, 600 + 120 * r, f"{r}{c}"))
+        self.assertIsNone(ocrrows._sides([p for line in pieces for p in ocrrows._pieces(line, 100)], 50))
 
 
 if __name__ == "__main__":

@@ -2705,8 +2705,9 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
     piece by piece too, and that reading replaces it unless the ordinary one has clearly more sure letters. A page that reads
     well is never touched. Figures in its tables that no second reading bears out are flagged: they look as sure as the rest."""
     first_block, first_unread, first_page = first
-    if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc) or time_up(doc)
-            or not (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:]))):
+    if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc)
+            or not (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:]))
+            or time_up(doc)):
         return
     ordinary = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
     del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]

@@ -165,6 +165,13 @@ class OrderTest(unittest.TestCase):
         table = boxes(*[(40 * k, [(800, 980, f"a{k}"), (550, 730, f"b{k}"), (300, 480, f"c{k}"), (0, 180, f"d{k}")]) for k in range(6)])
         self.assertEqual(" ".join(self.names(table)), " ".join(f"{c}{k}" for k in range(6) for c in "abcd"))
 
+    def test_a_few_long_lines_set_at_a_hair_do_not_bend_a_flat_table(self):
+        long = [Piece((1910, 291), 650, 80, -0.0135), Piece((1748, 562), 236, 79, 0.0), Piece((1752, 674), 227, 73, 0.0),
+                Piece((1732, 781), 264, 71, 0.0), Piece((1744, 889), 246, 75, 0.0), Piece((1722, 994), 284, 63, 0.0124), Piece((1713, 1148), 1046, 59, -0.0049)]
+        row = [Piece((x, 460), 120, 85, 0.0) for x in (2142, 1794, 1187, 783, 450)]
+        heights = [(box[1] + box[3]) / 2 for box in pieces.Level(long + row).boxes[len(long):]]
+        self.assertLess(max(heights) - min(heights), 30)
+
     def test_rows_are_found_on_a_page_seen_from_the_side(self):
         # The rows' tilt grows down the page, by more than a row's height from side to side.
         tilted = [Piece((x, y + (0.03 + 0.0001 * y) * x), 180, 20, math.atan(0.03 + 0.0001 * y)) for y in range(0, 600, 40) for x in (100, 500, 900)]

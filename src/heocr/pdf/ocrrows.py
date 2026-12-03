@@ -318,7 +318,7 @@ def _matching(small: list[float], big: list[float], height: float) -> float:
         return min(abs(y - big[j]) for j in (k - 1, k) if 0 <= j < len(big))
 
     span = small[-1] - small[0]
-    best = 0.0
+    best = sum(near(y) <= SIDE_ALIGNED * height for y in small) / len(small)  # as they stand: the smaller part may lie in the middle of the other
     for lo in small[:SIDE_ANCHORS]:
         for hi in small[-SIDE_ANCHORS:]:
             if hi - lo < 0.5 * span:
