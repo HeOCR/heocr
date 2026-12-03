@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw
 
 import heocr
 from heocr import models
+from heocr.contract import Block
 from heocr.ocr import pieces, wayup
 from heocr.ocr.pieces import Piece
 from heocr.ocr.regions import is_photo
@@ -369,6 +370,13 @@ class ReaderTest(unittest.TestCase):
         ImageDraw.Draw(clean).rectangle((200, 200, 900, 230), fill=0)
         doc = self.extract(self.LINES, Reader(["אחת", "שתיים", "שלוש"]), image=clean, kind="JPEG")
         self.assertIn("ocr_photo_pieces", doc.pages[0].flags)
+
+    def test_a_large_block_just_under_the_limit_still_counts(self):
+        def block(confidence, letters):
+            return Block(kind="text", text="א" * letters, ocr={"mean_confidence": confidence})
+        pieces, other = [block(69.9, 480), block(90, 510)], [block(83, 40), block(71, 515), block(50, 600)]
+        self.assertGreater(reader._letters_by_sureness(pieces), reader._letters_by_sureness(other))
+        self.assertEqual([round(reader._letters_by_sureness([block(c, 100)])) for c in (50, 60, 70, 80, 95)], [0, 0, 50, 100, 100])
 
     def test_a_doubtful_reading_gives_way_only_to_a_fuller_one(self):
         words = " ".join(["מילה"] * 5)
