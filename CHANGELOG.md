@@ -14,6 +14,9 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 - **Tables on a tilted photo are found more often.** The columns of a table lean on a tilted sheet; they are followed now, and a strip between two columns may be narrower than before when the first try leaves two cells in one column.
 - **Two tables side by side on a photo are two tables,** when their rows are not at the same heights, where they were read across both.
 - Scans and PDF pages are read as before.
+### Fixed
+
+- **Columns on a folded or curled photo are read to their end.** The strip between two columns bends with the sheet, so that a line seemed to cross it. The page then fell into parts one below the other, and each was read column by column: the top of both columns, then the next part of both. Parts with the same two columns and nothing between them are now put together.
 
 ## 0.4.0
 
