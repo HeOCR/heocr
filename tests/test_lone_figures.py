@@ -196,15 +196,32 @@ class LookAgainTest(unittest.TestCase):
         lone.reread_cells(Again([("58", 96.0)], [("58", 91.0)]), [(cell, image, OcrResult([row]))])
         self.assertEqual((cell.text, [r["text"] for r in cell.readings]), ('58 ק"מ', ['98 ק"מ', '58 ק"מ']))
 
+    def whole(self, first, confidence, others, own) -> tuple:
+        """A cell read as ``first``, shown whole to another reader in two sizes; then the page's reader on its number."""
+        image, [box] = drawn(("058", 100))
+        cell, row = Cell(first), line_of((first, box[0], box[2], confidence))
+        flags = lone.reread_cells(Again(*[[o] for o in own]), [(cell, image, OcrResult([row]))], lambda: Again(*[[o] for o in others]))
+        return cell.text, flags, [r["text"] for r in cell.readings or []]
+
     def test_a_lone_zero_in_a_cell_can_be_a_six_or_a_nine(self) -> None:
-        for answers, kept in (((("9", 96.0),), "9"), (((("e", 70.0)), ("6", 95.0)), "6"), (((("0", 96.0)), ("0", 96.0)), "0"),
-                              (((("9", 80.0)), ("9", 80.0)), "0"), (((("4", 96.0)), ("4", 96.0)), "0")):
-            with self.subTest(answers=answers):
-                image, [box] = drawn(("0", 100))
-                cell = Cell("0")
-                reader = Again(*[[answer] for answer in answers])  # the first reading was sure: no closer look at the crop
-                flags = lone.reread_cells(Again(), [(cell, image, OcrResult([line_of(("0", box[0], box[2], 96.0))]))], lambda: reader, 200)
-                self.assertEqual((cell.text, flags), (kept, ["numbers_from_second_reading"] if kept != "0" else []))
+        unsure, sure, changed = [("0", 64.0)], [("0", 95.0)], ["numbers_from_second_reading"]
+        self.assertEqual(self.whole("0", 96.0, [("9", 96.0)], unsure), ("9", changed, ["0", "9"]))
+        self.assertEqual(self.whole("0", 96.0, [("e", 70.0), ("6", 95.0)], unsure), ("6", changed, ["0", "6"]))
+        for others, own in (([("9", 96.0)], sure), ([("0", 96.0)], unsure), ([("9", 80.0)], unsure), ([("4", 96.0)], unsure)):
+            self.assertEqual(self.whole("0", 96.0, others, own), ("0", [], []))
+
+    def test_a_long_number_in_a_cell_needs_both_readers(self) -> None:
+        for first, text in (("386040937", "386040927"), ("12.7.1973", "12.7.1972"), ("726-43413", "726-43412")):
+            self.assertEqual(self.whole(first, 80.0, [(text, 92.0)], [(text, 75.0)])[0], text)
+            self.assertEqual(self.whole(first, 80.0, [(text, 92.0)], [(first, 75.0)])[0], first)
+            self.assertEqual(self.whole(first, 80.0, [(text, 70.0)], [(text, 75.0)])[0], first)
+            self.assertEqual(self.whole(first, 96.0, [(text, 92.0)], [(text, 75.0)])[0], first)  # read surely: not looked at
+
+    def test_the_pieces_of_a_number_in_a_cell_become_one(self) -> None:
+        image, [box] = drawn(("726-43412", 100))
+        cell, row = Cell("726-434 12"), line_of(("726-434", box[0], box[2] - 60, 60.0), ("12", box[2] - 50, box[2], 60.0))
+        lone.reread_cells(Again([("726-43412", 90.0)]), [(cell, image, OcrResult([row]))], lambda: Again([("726-43412", 92.0)]))
+        self.assertEqual(cell.text, "726-43412")
 
     def test_a_cell_with_more_than_the_figure_is_left_alone(self) -> None:
         cell = Cell("98 יח'")

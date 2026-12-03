@@ -14,6 +14,7 @@ from heocr.ocr.tesseract import RENDER_DPI, OcrUnavailable
 
 _FIGURE = re.compile(r"\d{1,4}")
 _AMOUNT = re.compile(r"%?(?:\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.\d{1,2})?%?")  # 1,400 12.50 7% and plain figures
+_LONG = re.compile(r"\d{5,10}|\d{1,2}([./])\d{1,2}\1(?:\d{4}|\d{2})|\d{2,7}(?:-\d{2,7}){1,2}")  # 123456789 12.03.2024 052-1234567
 _MARKED = re.compile(r"\d[.,]\d")
 _LETTER = re.compile(r"[A-Za-z\u05d0-\u05ea]")
 _LEADER = re.compile(r"[.…·•_|\-–—]+")  # dots or a line leading to the figure, a bullet, a rule read as a mark: no text beside it
@@ -26,6 +27,7 @@ HEIGHT, SMALLER = 40, 30  # ... with its digits this many pixels high; and once 
 UNSURE = 94.0  # a number read with less confidence is read again
 SHORT, BAD = 5, 80.0  # so is any other word this short, read with less than this: it may be a number
 SURE = 80.0  # the new reading is taken when it has this confidence in both sizes ...
+BORNE = 70.0  # a long number in a cell that the reader of another kind reads with SURE needs this from the page's reader
 SURER = 90.0  # ... and this, when the first one had no digit: a mark between words is no number
 OTHER, KEPT = 50.0, 60.0  # a figure the other reader reads too needs this from it; and the page's reader may not repeat the first one with that
 DOUBTFUL = 85.0  # a figure first read with less, whose readings do not agree, is flagged
@@ -178,10 +180,15 @@ def read_crops(engine, images, height: int = HEIGHT, psm: int = WORD_PSM) -> lis
     if height != HEIGHT:
         images = [image.resize((max(1, round(image.width * height / HEIGHT)), max(1, round(image.height * height / HEIGHT))),
                                Image.Resampling.LANCZOS) for image in images]
+    return _read_words(engine, images, RENDER_DPI, psm, bars=True)
+
+
+def _read_words(engine, images, dpi: int, psm: int, bars: bool = False) -> list[tuple[str, float]]:
+    """``read_crops`` of images as they are. Without ``bars`` a cell's own rules, which come back as "|", are left out."""
     out = []
     for start in range(0, len(images), BATCH):
-        for result in engine.recognize_batch(images[start:start + BATCH], RENDER_DPI, psm=psm):
-            words = [word for line in result.lines for word in line.words]
+        for result in engine.recognize_batch(images[start:start + BATCH], dpi, psm=psm):
+            words = [word for line in result.lines for word in line.words if bars or word.text.strip("|")]
             out.append((" ".join(word.text for word in words), min((word.confidence for word in words), default=-1.0)))
     return out
 
@@ -264,27 +271,60 @@ def reread_lines(engine, gray, lines, other=None) -> None:
             line.numbers_replaced += 1
 
 
-def _round_digits(reader, cells, dpi: int) -> dict[int, tuple[str, float]]:
-    """Cells that hold a 0 alone and say 6 or 9 to a reader of another kind, by their index. The page's reader takes a lone 6
-    or 9 for a 0 in some types, in every size and often surely. The other reader tells them apart on the cell's own image, or on
-    one half its size, not on an enlarged crop."""
+def _wanted_whole(text: str, confidence: float) -> bool:
+    """A cell to show whole to a reader of another kind: a 0 alone, or a long number read with some doubt."""
+    return text == "0" or _digits(text) >= 5 and confidence < UNSURE and len(_LETTER.findall(text)) <= 2
+
+
+def _whole_cell(first: str, others, own) -> tuple[str, float] | None:
+    """What a cell first read as ``first`` says: ``others`` are the other reader's readings of the whole cell, in its own size and
+    in half of it; ``own`` the page's reader's readings of its number cut out (as a word, as a smaller word, as a smaller line)."""
+    for text, confidence in sorted(((text.strip(".,:; "), c) for text, c in others), key=lambda reading: -reading[1]):
+        if first == "0":
+            # The page's reader takes a lone 6 or 9 for a 0 in some types. It is never sure of that 0 on the enlarged number, as
+            # it is of a true one.
+            if text in ("6", "9") and confidence >= SURER and all(t != "0" or c < DOUBTFUL for t, c in own[:2]):
+                return text, confidence
+        elif text != first.strip(".,:; ") and _LONG.fullmatch(text) and confidence >= SURE and any(t.strip(".,:; ") == text and c >= BORNE for t, c in own):
+            return text, confidence
+    return None
+
+
+def _whole_cells(engine, reader, cells) -> list[tuple]:
+    """The cells that say something else to both readers than they were read as, as ``(cell, line, first confidence, text,
+    confidence)``. The other reader reads some numbers right on the cell's own image and not on an enlarged crop."""
     from PIL import Image
 
-    zeros = [(i, crop.convert("L")) for i, (cell, crop, _) in enumerate(cells) if cell.text == "0"]
-    found: dict[int, tuple[str, float]] = {}
+    wanted = []
+    for cell, crop, result in cells:
+        read = [line for line in result.lines if line.words]
+        if len(read) == 1 and read[0].text == cell.text:
+            confidence = min(word.confidence for word in read[0].words)
+            if _wanted_whole(cell.text, confidence):
+                boxes = [word.bbox for word in read[0].words]
+                number = cut(crop.convert("L"), [f(box[i] for box in boxes) for i, f in enumerate((min, min, max, max))])
+                if number is not None:
+                    wanted.append((cell, read[0], confidence, crop.convert("L"), number))
+    if not wanted:
+        return []
+    others = []
     for part in (1, 2):
-        left = [(i, crop) for i, crop in zeros if i not in found]
-        for start in range(0, len(left), BATCH):
-            group = left[start:start + BATCH]
-            images = [crop.resize((max(1, crop.width // part), max(1, crop.height // part)), Image.Resampling.LANCZOS) for _, crop in group]
-            for (i, _), result in zip(group, reader.recognize_batch(images, max(1, dpi // part), psm=LINE_PSM), strict=True):
-                words = [word for line in result.lines for word in line.words if word.text.strip("|")]
-                if len(words) == 1 and words[0].text in ("6", "9") and words[0].confidence >= SURER:
-                    found[i] = words[0].text, words[0].confidence
+        images = [crop if part == 1 else crop.resize((max(1, crop.width // 2), max(1, crop.height // 2)), Image.Resampling.LANCZOS)
+                  for *_, crop, _ in wanted]
+        others.append(_read_words(reader, images, RENDER_DPI // part, LINE_PSM))
+    doubted = [(item, readings) for item, readings in zip(wanted, zip(*others), strict=True)
+               if any(text.strip(".,:; ") not in ("", item[0].text.strip(".,:; ")) for text, _ in readings)]
+    numbers = [item[4] for item, _ in doubted]
+    own = zip(read_crops(engine, numbers), read_crops(engine, numbers, SMALLER), read_crops(engine, numbers, SMALLER, LINE_PSM), strict=True)
+    found = []
+    for ((cell, line, confidence, _, _), readings), mine in zip(doubted, own, strict=True):
+        settled = _whole_cell(cell.text, readings, mine)
+        if settled is not None:
+            found.append((cell, line, confidence, *settled))
     return found
 
 
-def reread_cells(engine, cells, other=None, dpi: int = RENDER_DPI) -> list[str]:
+def reread_cells(engine, cells, other=None) -> list[str]:
     """Look again at the table cells holding one number, with its unit or currency or without: ``(cell, its image, its
     reading)``. Cells are changed in place. Returns the flags their table gets."""
     figures = []
@@ -297,26 +337,30 @@ def reread_cells(engine, cells, other=None, dpi: int = RENDER_DPI) -> list[str]:
             if image is not None:
                 figures.append(Figure(word.text, word.confidence, image, (cell, line, word)))
     look_again(engine, figures, other)
-    if any(cell.text == "0" for cell, _, _ in cells) and (reader := other() if other is not None else None) is not None:
+    taken = {id(figure.place[0]) for figure in figures if figure.taken}
+    left = [item for item in cells if id(item[0]) not in taken
+            and _wanted_whole(item[0].text, min((w.confidence for line in item[2].lines for w in line.words), default=-1.0))]
+    reader = other() if left and other is not None else None
+    if reader is not None and hasattr(reader, "recognize_batch"):
         try:
-            round_digits = _round_digits(reader, cells, dpi)
+            whole = _whole_cells(engine, reader, left)
         except (OcrUnavailable, OSError, ValueError):
-            round_digits = {}
-        for i, (text, confidence) in round_digits.items():
-            cell, _, result = cells[i]
-            line = next(line for line in result.lines if line.words)
+            whole = []
+        for cell, line, confidence, text, second_confidence in whole:
             figures = [figure for figure in figures if figure.place[0] is not cell]
-            figures.append(Figure("0", line.words[0].confidence, None, (cell, line, line.words[0]), text, round(confidence, 2), True))
+            figures.append(Figure(cell.text, confidence, None, (cell, line, None), text, round(second_confidence, 2), True))
     flags = []
     for figure in figures:
         if figure.second is None:
             continue
         cell, line, word = figure.place
-        second = " ".join(figure.second if w is word else w.text for w in line.words)
+        second = figure.second if word is None else " ".join(figure.second if w is word else w.text for w in line.words)
         cell.readings = [{"model": engine.lang, "text": cell.text, "confidence": figure.confidence},
                          {"model": engine.lang, "text": second, "confidence": figure.second_confidence}]
         if figure.taken:
-            word.text, cell.text, line.text = figure.second, second, second
+            cell.text = line.text = second
+            if word is not None:
+                word.text = figure.second
         for holder, flag in ((cell.flags, "number_read_again" if figure.taken else "number_disagreement"),
                              (flags, "numbers_from_second_reading" if figure.taken else "number_disagreement")):
             if flag not in holder:

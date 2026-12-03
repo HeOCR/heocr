@@ -3741,7 +3741,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 bbox = [min(b[0] for b in boxes) + ox, min(b[1] for b in boxes) + oy, max(b[2] for b in boxes) + ox, max(b[3] for b in boxes) + oy]
                 doc.unread.append(Unread(scope="page", reason="table_row_ink_unread", page=index, bbox=bbox, detail=f"{inked} inked cells, OCR read none"))
             rows.append(out_row)
-        again = lone.reread_cells(engine, alone, lambda: number_model_for(doc), dpi) if _lone_figures(doc) else []
+        again = lone.reread_cells(engine, alone, lambda: number_model_for(doc)) if _lone_figures(doc) else []
         settled = [cell for cell, _, _ in alone if {"number_read_again", "table_cell_garbled"} <= set(cell.flags)]
         for cell in settled:  # the marks no cell holds were a number
             cell.flags.remove("table_cell_garbled")
