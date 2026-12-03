@@ -18,6 +18,9 @@ ink that could not be read: the answer is empty. A call in ``eng`` (the number m
 $FAKE_CELLS_ENG instead, when it is set, at confidence $FAKE_CELLS_CONF (default 90; heb cells at $FAKE_CELLS_CONF_HEB).
 An ``eng`` cell call below 200 dpi (a half-resolution reading) uses $FAKE_CELLS_ENG_HALF at
 $FAKE_CELLS_CONF_HALF, and finds nothing when it is not set.
+
+A list of images (crops read ahead by one process) is refused and not logged, so a test counts and scripts its
+crops one by one, as they are read then; $FAKE_LISTS=1 reads each image of a list as a call of its own.
 """
 
 import json
@@ -41,7 +44,29 @@ DEFAULT_TSV = "\n".join(
 )
 
 
+def read_list(argv: list[str]) -> int:
+    """Each image of a list as a call of its own, with the pages Tesseract numbers them by."""
+    from PIL import Image
+
+    rows = ["level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"]
+    for page, path in enumerate(open(argv[0], encoding="utf-8").read().split("\n")[:-1], 1):
+        base = f"{argv[1]}-{page}"
+        if main([path, base, *argv[2:]]):
+            return 1
+        width, height = Image.open(path).size
+        rows.append(f"1\t{page}\t0\t0\t0\t0\t0\t0\t{width}\t{height}\t-1\t")
+        for row in open(base + ".tsv", encoding="utf-8").read().splitlines()[1:]:
+            columns = row.split("\t")
+            if columns[0] == "5":
+                rows.append("\t".join([columns[0], str(page), *columns[2:]]))
+    with open(argv[1] + ".tsv", "w", encoding="utf-8") as stream:
+        stream.write("\n".join(rows) + "\n")
+    return 0
+
+
 def main(argv: list[str]) -> int:
+    if argv and argv[0].endswith("images.txt"):
+        return read_list(argv) if os.environ.get("FAKE_LISTS") == "1" else 1
     for key in [k for k, v in os.environ.items() if v == ""]:
         del os.environ[key]  # as on Windows, where an empty variable never reaches the child
     log = os.environ.get("FAKE_LOG")
