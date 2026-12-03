@@ -149,6 +149,41 @@ class CrnnTest(unittest.TestCase):
         plain, _ = _ocr_row_tables(doc, 0, engine, [table], 2.0, Image.new("L", (320, 100), 255))
         self.assertEqual([[cell.text for cell in row] for row in plain[0].cells], [["תפוח", "9197"], ["אגס ירוק", "12"], ["תות", ""]])
 
+    def test_an_earlier_reading_of_a_number_goes_where_the_model_overwrote_it(self):
+        from heocr.pdf.ocrrows import Piece as CellPiece, TableRows
+        from heocr.pdf.reader import UNCONFIRMED, _ocr_row_tables
+
+        def cell(text, x, y, **more):
+            words = [OcrWord(text, [x, y, x + 40, y + 14], 80.0, **more)]
+            return [CellPiece(OcrLine(text, [x, y, x + 40, y + 14], [80.0], words=words), words)]
+
+        old = {"first": "3", "first_confidence": 50.0, "second_confidence": 95.0, "model": "eng"}
+        rows = [[cell("תפוח", 200, 10), cell("8", 20, 10, unconfirmed=True)], [cell("אגס", 200, 40), cell("12", 20, 40, unconfirmed=True)]]
+        for row, number in zip(rows, ("8", "12")):
+            row[1][0].line.number_readings, row[1][0].line.numbers_replaced = [{**old, "second": number}], 1
+        table = TableRows(rows, [c[0].line for row in rows for c in row])
+        reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789 "))
+        doc = SimpleNamespace(_crnn=reader, _deadline=None, _rtl=True, _photo=False, options={})
+        engine = Mock(lang="heb", psm=3, version="t", route=None)
+
+        def read(texts):
+            reader.read_many.return_value = [None if text is None else LineReading(text, tuple((f, 0.97) for f in figures(text)), None, 0.9) for text in texts]
+            return _ocr_row_tables(doc, 0, engine, [table], 2.0, Image.new("L", (320, 100), 255))[0][0]
+
+        block = read(["תפוח", "6", "אגס", None])  # the model reads another figure in the first row and leaves the second to Tesseract
+        self.assertEqual([row[1].text for row in block.cells], ["6", "12"])
+        self.assertEqual([UNCONFIRMED in row[1].flags for row in block.cells], [False, True])
+        self.assertEqual([(r["first"], r["second"], r.get("second_model")) for r in block.checks["number_readings"]], [("3", "12", None), ("8", "6", "crnn")])
+        self.assertIn("numbers_from_second_reading", block.flags)
+        self.assertEqual(block.ocr["number_words_replaced"], 1)
+        block = read(["תפוח", "6", "אגס", "12"])
+        self.assertEqual([r["second"] for r in block.checks["number_readings"]], ["6"])
+        self.assertNotIn("numbers_from_second_reading", block.flags)
+        self.assertNotIn("number_words_replaced", block.ocr)
+        self.assertEqual([UNCONFIRMED in row[1].flags for row in block.cells], [False, True])  # the same figure: still borne out by nothing else
+        doc._crnn = None
+        self.assertEqual(_ocr_row_tables(doc, 0, engine, [table], 2.0)[0][0].ocr["number_words_replaced"], 2)
+
     def test_a_photo_is_read_piece_by_piece(self):
         def line(i, words, sure=80.0, **more):
             made = [OcrWord(word, [10 * k, 40 * i, 10 * k + 8, 40 * i + 20], sure, **more) for k, word in enumerate(words)]

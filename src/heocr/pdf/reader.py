@@ -3923,7 +3923,8 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
         by_model = crnn.read_row_tables(doc, image, tables)
     for table in tables:
         cells = [[Cell("\n".join(by_model.get(id(piece), (piece.text,))[0] for piece in cell),
-                       flags=[UNCONFIRMED] * any(word.unconfirmed for piece in cell for word in piece.words))
+                       flags=[UNCONFIRMED] * any(word.unconfirmed and (id(piece) not in by_model or word.text in by_model[id(piece)][0].split())
+                                                 for piece in cell for word in piece.words))
                   for cell in row] for row in table.rows]
         differ = []
         for r, row in enumerate(table.rows):
@@ -3941,7 +3942,16 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                                                      *(max(piece.bbox[k] for piece in held) for k in (2, 3)))]
         read += sum(1 for row in cells for cell in row for ch in cell.text if not ch.isspace())
         replaced = sum(line.numbers_replaced for line in table.lines)
-        readings = [r for line in table.lines for r in line.number_readings] + differ
+        readings = [r for line in table.lines for r in line.number_readings]
+        if by_model:  # what an earlier reading of a number says holds only for text the model left as it was
+            left = defaultdict(set)
+            for piece in (piece for row in table.rows for cell in row for piece in cell):
+                if id(piece) not in by_model:
+                    left[id(piece.line)].update(piece.text.split())
+            readings = [r for line in table.lines for r in line.number_readings if set(str(r["second"]).split()) & left[id(line)]
+                        or r.get("used") is False and set(str(r["first"]).split()) & left[id(line)]]
+            replaced = min(replaced, sum(r.get("used") is not False for r in readings))
+            readings += differ
         blocks.append(
             Block(
                 kind="table",
@@ -3956,7 +3966,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                 checks={"number_readings": readings} if readings else None,
                 flags=["unruled_table", "ocr_unverified"] + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
                 + (["numbers_from_second_reading"] if replaced else [])
-                + [UNCONFIRMED] * any(UNCONFIRMED in cell.flags for row in cells for cell in row) 
+                + [UNCONFIRMED] * any(UNCONFIRMED in cell.flags for row in cells for cell in row)
                 + (_readers_differ(table.lines) or ([crnn.NUMBER_FLAG] if differ else []))
                 + _unsure_marks(table.lines),
                 repairs=_turned_marks(table.lines),
