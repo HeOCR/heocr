@@ -1,28 +1,47 @@
-# Magazine development fixtures (work in progress)
+# Magazine layout development fixtures
 
-`magazine.py` writes fictional CC0 Hebrew text and geometric artwork to PNG,
-with a JSON reference for each image. Reference boxes use pixel coordinates
-from the top left. Text blocks are listed in the intended reading order; picture
-and background boxes are separately listed under `objects`. The explicit scan
-variant has mild blur and reduced contrast and keeps the same geometry.
+`magazine.py` generates fictional CC0 Hebrew text and procedural illustrations.
+There are 60 magazine designs with varied page sizes, text, fonts and block
+positions across five families, plus 100 ordinary pages. The ordinary set
+includes single-column prose and unruled price lists. Each reference contains
+the exact text of each line or label in intended reading order and its pixel
+box. Photos are represented by procedural illustrations.
 
-The script needs Pillow and openly licensed Hebrew regular and bold TrueType
-fonts. For example, Google Fonts' [Heebo, SIL OFL 1.1](https://github.com/google/fonts/blob/main/ofl/heebo/OFL.txt).
-Fonts are not distributed here; SHA-256 fingerprints are stored in references.
+The font files are separate. Supply regular and bold fonts in pairs, such as
+[Heebo](https://github.com/google/fonts/tree/main/ofl/heebo) and
+[Alef](https://github.com/google/fonts/tree/main/ofl/alef), both SIL OFL 1.1.
+The reference records the font file hashes. Use the same font and Pillow
+versions across comparison runs.
 
 ```sh
-python -m tests.synth.magazine --font /path/Heebo-Regular.ttf \
-  --bold-font /path/Heebo-Bold.ttf --output /temporary/output --split open
+python tests/synth/magazine.py --font /path/Heebo-Regular.ttf /path/Heebo-Bold.ttf \
+  --font /path/Alef-Regular.ttf /path/Alef-Bold.ttf --output /temporary/output --split open
 ```
 
-The open split is pages 0–29 and the closed split is 30–59. Each is generated
-only when explicitly selected, at 100, 150 and 300 dpi, both digital and light
-scan. Do not open or generate the closed split until development is frozen.
-These are synthetic development signals, not real-world benchmark results.
+Each magazine design has digital and lightly blurred, lower contrast renderings
+at 100, 150 and 300 dpi. The ordinary set uses one balanced raster variant per
+page. Open pages are seeds 0–29, and closed pages are seeds 30–59. Generate or
+read the closed rasters only after the reader and scoring protocol are frozen.
 
-This is a preliminary fixture, not the requested finished study: it uses two
-related templates, repeated invented sentences and a geometric illustration in
-place of a photo. More independent layouts and text, verified producer order,
-ordinary-page controls, a scoring harness and a frozen holdout protocol are
-still needed. Bold is recorded at block level only when a bold font is provided;
-this does not establish that OCR recovers bold style.
+`scripts/magazine_study.py` runs OCR in memory and needs RapidFuzz and the
+pinned default HeOCR model. The test suite needs neither. Use
+`--all-variants` to score all six rasters per magazine design. By default
+the harness selects one balanced raster per design. Point `PYTHONPATH` at
+each reader checkout for a before-and-after comparison.
+
+```sh
+PYTHONPATH=src python scripts/magazine_study.py \
+  --font /path/Heebo-Regular.ttf /path/Heebo-Bold.ttf \
+  --font /path/Alef-Regular.ttf /path/Alef-Bold.ttf \
+  --split open --all-variants --workers 4 > /temporary/open.jsonl
+python scripts/magazine_study.py --summary /temporary/open.jsonl
+```
+
+Ordered character error uses Levenshtein edits after folding whitespace and
+removing direction controls. Unordered character error allows arbitrary
+character reordering before the same edit calculation. Neighbouring reference
+lines earn credit when their boxes match separate OCR readings and the first
+is emitted before the second. An unmatched or tied pair contributes zero.
+Ordinary controls are compared using hashes of the complete records and plain
+text with `--compare BEFORE AFTER`. These fixtures provide development
+signals. They do not measure real-world OCR performance.
