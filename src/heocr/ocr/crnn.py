@@ -274,10 +274,10 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         readings = everything[position:position + len(boxes)]
         position += len(boxes)
         original = block.text
-        kept = [reading is not None and unwritable(line.text, reader.alphabet)
+        kept = [reading is not None and (line._inserted or unwritable(line.text, reader.alphabet))
                 for line, reading in zip(block.lines, readings, strict=True)]
         doubtful = any(reading is None for reading in readings)
-        if any(kept):  # Tesseract's line stays: the model has no character for what is printed there
+        if any(kept):  # Tesseract's line stays: the model has no character for what is printed there, or cannot see it
             block.flags.append("crnn_characters_missing")
             readings = [None if keep else reading for keep, reading in zip(kept, readings, strict=True)]
         if all(reading is None for reading in readings):
@@ -334,7 +334,7 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
     read_any = False
     for k, line in enumerate(lines):
         reading = found[k] if k in found else LineReading("")
-        if reading is not None and unwritable(line.text, reader.alphabet):
+        if reading is not None and (any(word.inserted for word in line.words) or unwritable(line.text, reader.alphabet)):
             reading = None
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))
                         if reading is None else reading)

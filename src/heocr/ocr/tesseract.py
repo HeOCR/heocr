@@ -57,6 +57,7 @@ class OcrWord:
     text: str
     bbox: list[float]  # pixels of the recognized image, top-left origin
     confidence: float
+    inserted: bool = False  # put in by another step, which may have painted it out of the image: no second reader can see it
 
 
 @dataclass

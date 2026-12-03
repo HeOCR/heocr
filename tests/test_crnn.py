@@ -44,10 +44,10 @@ class CrnnTest(unittest.TestCase):
         self.assertTrue(figures_differ("סעיף", "סעיף 5"))
         self.assertFalse(figures_differ("2 מתוך 40, 15%", "15% מתוך 40 2"))
 
-    def read_lines(self, pairs):
+    def read_lines(self, pairs, inserted=()):
         """A block of OCR lines, each Tesseract's reading with the line model's, after ``read_page_lines``."""
-        lines = [Line(text, [10, 20 * i, 90, 20 * i + 12], _words=tuple((word, 80.0 + i) for word in text.split()))
-                 for i, (text, _) in enumerate(pairs)]
+        lines = [Line(text, [10, 20 * i, 90, 20 * i + 12], _words=tuple((word, 80.0 + i) for word in text.split()),
+                      _inserted=i in inserted) for i, (text, _) in enumerate(pairs)]
         block = Block("text", "\n".join(line.text for line in lines), page=3, bbox=[10, 0, 90, 200], lines=lines, source="ocr",
                       ocr={"engine": "tesseract", "words": 7, "mean_confidence": 91.0})
         reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789.,:/-% "))
@@ -76,6 +76,11 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(block.ocr["engine"], "crnn")
         block, _ = self.read_lines([("שָׁלוֹם", "שלום")])
         self.assertEqual((block.ocr["engine"], block.flags), ("tesseract", ["crnn_characters_missing"]))
+
+    def test_a_line_with_a_word_another_step_put_in_keeps_its_text(self):
+        block, doc = self.read_lines([("☐ כן ☑ לא", "כן לא"), ("שורה", "שורת")], inserted=(0,))
+        self.assertEqual(block.text, "☐ כן ☑ לא\nשורת")
+        self.assertIn("crnn_characters_missing", block.flags)
 
     def test_whether_a_page_stands_is_still_judged_by_tesseracts_reading(self):
         block, _ = self.read_lines([("שורה אחת כאן", "שורה אחת כאן")])

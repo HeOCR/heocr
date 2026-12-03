@@ -18,7 +18,7 @@ from PIL import Image
 
 import heocr
 from heocr.ocr import crnn
-from heocr.ocr.tesseract import OcrLine
+from heocr.ocr.tesseract import OcrLine, OcrWord
 from tests.test_ocr_tables import FAKE, LEVELS, TEXTS, scan, scanned_pdf
 
 
@@ -200,6 +200,12 @@ class RereadLinesTest(unittest.TestCase):
             self.assertEqual(texts(doc, image, lines), ["קרא", "קרא"])
         sizes = [call.args[0].size for call in doc._crnn.recognize.call_args_list]
         self.assertEqual(sizes, [(53, 20), (95, 32)])
+
+    def test_a_cell_line_with_a_word_another_step_put_in_keeps_its_text(self) -> None:
+        lines = [OcrLine("☑ a", [5.0, 5.0, 50.0, 20.0], words=[OcrWord("☑", [40.0, 5.0, 50.0, 20.0], 100.0, inserted=True)]),
+                 OcrLine("b", [5.0, 30.0, 50.0, 45.0])]
+        with mock.patch("heocr.contract.time_up", return_value=False):
+            self.assertEqual(texts(self.doc(), Image.new("L", (100, 60), 255), lines), ["☑ a", "קרא"])
 
     def test_a_line_tesseract_read_as_blank_is_not_read(self) -> None:
         image = Image.new("L", (100, 60), 255)
