@@ -33,6 +33,22 @@ def predict(*choices):
 
 
 class PrintKindTest(unittest.TestCase):
+    def test_body_crop_leaves_letters_when_it_removes_page_rules(self):
+        import numpy as np
+
+        image = page()
+        draw = ImageDraw.Draw(image)
+        draw.line((18, 37, 244, 37), fill=10, width=2)
+        draw.line((243, 9, 243, 447), fill=10, width=2)
+        layout_ink = np.asarray(image) < 120
+        repaired = print_kind._without_rules(layout_ink)
+        self.assertFalse(repaired[37].any())
+        self.assertFalse(repaired[:, 243].any())
+        self.assertTrue(repaired[23, 32])
+        strips = print_kind.crops(image, body_only=True)
+        self.assertGreaterEqual(len(strips), print_kind.MIN_CROPS)
+        self.assertTrue(all(len(strip.info['line_slots']) in (3, 4) for strip in strips))
+
     def test_projection_produces_multiple_disjoint_strips(self):
         strips = print_kind.crops(page())
         self.assertGreaterEqual(len(strips), print_kind.MIN_CROPS)

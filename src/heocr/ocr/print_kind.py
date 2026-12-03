@@ -55,15 +55,15 @@ def _columns(ink):
     return [(0, width)]
 
 
-def _pack_lines(original, x0, x1, lines, scale_x, scale_y):
+def _pack_lines(original, x0, x1, lines, scale_x, scale_y, spans=None):
     """Map layout coordinates back to source pixels and preserve line aspect ratio."""
     import numpy as np
     from PIL import Image
 
-    left, right = round(x0 * scale_x), round(x1 * scale_x)
     samples = []
     paper_samples = []
-    for top, bottom in lines:
+    for (top, bottom), (left, right) in zip(lines, spans or [(x0, x1)] * len(lines)):
+        left, right = round(left * scale_x), round(right * scale_x)
         top, bottom = round(top * scale_y), round(bottom * scale_y)
         size = bottom - top
         if size <= 0 or right <= left:
@@ -85,10 +85,11 @@ def _pack_lines(original, x0, x1, lines, scale_x, scale_y):
     origin = (HEIGHT - len(samples) * LINE_STEP) // 2
     for i, (image, offset) in enumerate(samples):
         canvas.paste(image, (WIDTH - image.width, origin + i * LINE_STEP + offset))
+    canvas.info['line_slots'] = tuple(origin + i * LINE_STEP for i in range(len(samples)))
     return canvas
 
 
-def crops(image):
+def crops(image, *, body_only=False):
     """Find disjoint strips of three to five adjacent text lines by ink geometry."""
     import numpy as np
     from PIL import Image, ImageFilter
@@ -104,16 +105,18 @@ def crops(image):
     pixels = np.asarray(gray, dtype=np.int16)
     background = np.asarray(gray.filter(ImageFilter.BoxBlur(14)), dtype=np.int16)
     ink = (pixels < background - 19) & (pixels < 210)
+    if body_only:
+        ink = _without_rules(ink)
     pad_x = max(3, width // 36)
     columns = [(x0 + pad_x, x1 + pad_x) for x0, x1 in _columns(ink[:, pad_x:width - pad_x])]
-    windows = _strip_windows(original, ink, columns, scale_x, scale_y)
+    windows = _strip_windows(original, ink, columns, scale_x, scale_y, body_only)
     if len(windows) < MIN_CROPS and width >= 300:
         # In a commentary layout, different columns have different baselines
         # and no uninterrupted gutter. Sampling narrow, disjoint bands recovers
         # lines that merge in a full-width projection.
         usable = width - 2 * pad_x
         columns = [(pad_x + i * usable // 3, pad_x + (i + 1) * usable // 3) for i in range(3)]
-        alternate = _strip_windows(original, ink, columns, scale_x, scale_y)
+        alternate = _strip_windows(original, ink, columns, scale_x, scale_y, body_only)
         if len(alternate) > len(windows):
             windows = alternate
     # Cap work while covering the first, middle and last text on the page.
@@ -123,7 +126,59 @@ def crops(image):
     return [cut for _, _, cut in windows]
 
 
-def _strip_windows(original, ink, columns, scale_x, scale_y):
+def upright_body_crops(image, strips):
+    """Repack a page if the bundled line orientation model can turn it upright."""
+    from PIL import Image
+
+    from heocr.ocr import wayup
+
+    if len(strips) < 3:
+        return strips
+    sample = [strips[i * (len(strips) - 1) // 3] for i in range(4)] if len(strips) >= 4 else strips
+    lines = [strip.crop((0, top, WIDTH, top + LINE_STEP)) for strip in sample
+             for top in strip.info['line_slots'][1:3]]
+    if wayup.vote(lines) == -1:
+        return crops(image.transpose(Image.Transpose.ROTATE_180), body_only=True)
+    return strips
+
+
+def _without_rules(ink):
+    import numpy as np
+
+    def ruled_rows(pixels):
+        length = max(28, pixels.shape[1] // 9)
+        sums = np.pad(np.cumsum(pixels, axis=1, dtype=np.int32), ((0, 0), (1, 0)))
+        return ((sums[:, length:] - sums[:, :-length]) >= 0.84 * length).any(axis=1)
+
+    return ink & ~ruled_rows(ink)[:, None] & ~ruled_rows(ink.T)[None, :]
+
+
+def _body_span(column, band):
+    import numpy as np
+
+    top, bottom = band
+    height = bottom - top
+    occupied = np.flatnonzero(column[top:bottom].sum(axis=0) >= max(2, height // 7))
+    if not len(occupied):
+        return None
+    # A page number, rule or ornament can sit on the same rows as the text.
+    blocks = np.split(occupied, np.flatnonzero(np.diff(occupied) > max(12, height * 3)) + 1)
+    body = max(blocks, key=len)
+    span = int(body[-1] - body[0] + 1)
+    if len(body) < max(20, height * 2) or span < max(40, height * 4):
+        return None
+    return max(0, int(body[0]) - 5), min(column.shape[1], int(body[-1]) + 6)
+
+
+def _line_groups(group, body_only):
+    offset = 0
+    while len(group) - offset >= 3:
+        count = 3 if body_only and len(group) - offset in (6, 9) else 4
+        yield group[offset:offset + count]
+        offset += count
+
+
+def _strip_windows(original, ink, columns, scale_x, scale_y, body_only):
     import numpy as np
 
     height = ink.shape[0]
@@ -131,6 +186,9 @@ def _strip_windows(original, ink, columns, scale_x, scale_y):
     for x0, x1 in columns:
         column = ink[:, x0:x1]
         bands = _line_bands(column)
+        spans = {band: span for band in bands if (span := _body_span(column, band))} if body_only else {}
+        if body_only:
+            bands = list(spans)
         if len(bands) < 3:
             continue
         # Avoid combining isolated titles, footers and separated panels.
@@ -142,10 +200,7 @@ def _strip_windows(original, ink, columns, scale_x, scale_y):
                 groups.append([])
             groups[-1].append(band)
         for group in groups:
-            for offset in range(0, len(group), 4):
-                lines = group[offset:offset + 4]
-                if len(lines) < 3:
-                    continue
+            for lines in _line_groups(group, body_only):
                 top = max(0, lines[0][0] - 4)
                 bottom = min(height, lines[-1][1] + 4)
                 cols = np.flatnonzero(column[top:bottom].sum(axis=0) >= 2)
@@ -153,7 +208,8 @@ def _strip_windows(original, ink, columns, scale_x, scale_y):
                     continue
                 xl = max(x0, x0 + int(cols[0]) - 5)
                 xr = min(x1, x0 + int(cols[-1]) + 6)
-                packed = _pack_lines(original, xl, xr, lines, scale_x, scale_y)
+                bounds = [(x0 + spans[line][0], x0 + spans[line][1]) for line in lines] if body_only else None
+                packed = _pack_lines(original, xl, xr, lines, scale_x, scale_y, bounds)
                 if packed is not None:
                     windows.append((top, xl, packed))
     return windows
