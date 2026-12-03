@@ -3077,7 +3077,9 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
             line.bbox = [x0, y0, x1, y1]
 
     lines = [line for line, _ in read]
-    editorial = magazine.editorial_order(gray, lines) if doc._rtl and not time_up(doc) else None
+    editorial = None
+    if doc._rtl and magazine.has_editorial_line_count(lines) and not time_up(doc):
+        editorial = magazine.editorial_order(gray, lines)
     place(level.rows())
     tables = table_rows(lines, scale, doc._rtl, cell_lines=True, page_image=gray) if OCR_TABLE_ROWS else []
     place(level.boxes)
@@ -3677,6 +3679,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     columns = None
     editorial_changed = False
     if (page_class == "T5" and doc._rtl and not layout and not (grids or rectified or learned_grids or page_failed)
+            and magazine.has_editorial_line_count(result.lines)
             and not (ticks or digit_rows or doc._form_grid_recovery or time_up(doc))):
         editorial = magazine.editorial_order(gray, result.lines)
         if editorial is not None and editorial.accepts_tables(unruled):

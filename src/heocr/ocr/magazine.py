@@ -245,9 +245,14 @@ def _body_sections(lines, panels, image, height):
     return separate or _columns(lines, height)
 
 
+def has_editorial_line_count(lines) -> bool:
+    """Cheap rejection before inspecting the raster or checking the deadline."""
+    return 8 <= len(lines) <= 240
+
+
 def editorial_order(image, lines) -> EditorialOrder | None:
     """Return line groups only when visible editorial panels and columns corroborate the order."""
-    if not 8 <= len(lines) <= 240:
+    if not has_editorial_line_count(lines):
         return None
     height = median(line.bbox[3] - line.bbox[1] for line in lines)
     if height <= 0:
