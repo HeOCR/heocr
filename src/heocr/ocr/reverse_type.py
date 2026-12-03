@@ -51,8 +51,9 @@ def recover(image, box, existing, engine, dpi, *, surrounding=()) -> int:
     outside = light.copy()
     mask = ImageDraw.Draw(outside)
     for line in [*existing, *surrounding]:
-        a, b, c, d = line.bbox
-        mask.rectangle((round(a) - x0 - 2, round(b) - y0 - 2, round(c) - x0 + 2, round(d) - y0 + 2), fill=0)
+        boxes = [word.bbox for word in line.words] or [line.bbox]
+        for a, b, c, d in boxes:
+            mask.rectangle((round(a) - x0 - 2, round(b) - y0 - 2, round(c) - x0 + 2, round(d) - y0 + 2), fill=0)
     if outside.histogram()[255] < max(10, bright * .035):
         return 0
     border = max(8, round(dpi / 12))
