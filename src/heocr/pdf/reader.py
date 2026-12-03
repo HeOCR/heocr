@@ -3685,7 +3685,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if doc._rtl and not (doc._photo or camera_jpeg or grids or rectified):
         from heocr.pdf.ocrfieldrows import detached
 
-        fields = detached(running)
+        fields = detached(running, scale, unruled)
         if fields:
             values = set(fields.values())
             running = [replace(_one_line([line, running[fields[i]]], i), paragraph=line.paragraph,
