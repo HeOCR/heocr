@@ -126,6 +126,51 @@ class CutApartTest(unittest.TestCase):
         self.assertEqual(pieces.cut_apart(image, found), found)
 
 
+class StripTest(unittest.TestCase):
+    """Two columns with hardly more than a word's space between them, where the detector joined every line across both."""
+
+    def page(self, gap=16, angle=0.0, letters=0):
+        """Lines of words of changing widths; with ``letters``, of letters that all have this width."""
+        image, found, random = Image.new("L", (1500, 1500), 240), [], np.random.default_rng(3)
+        pen = ImageDraw.Draw(image)
+        for row in range(22):
+            y, columns = 100 + 50 * row, ((100, 700 - gap // 2), (700 + gap // 2, 1300)) if gap else ((100, 1300),)
+            for left, right in columns:
+                x = left
+                while x < right:
+                    end = min(right, x + (letters or int(random.integers(30, 130))))
+                    if right - end < 30:
+                        end = right
+                    corners = [(a, b - 12 if up else b + 12) for a, b, up in ((x, y, 1), (end, y, 1), (end, y, 0), (x, y, 0))]
+                    pen.polygon([(700 + (u - 700) * math.cos(angle) - (v - 700) * math.sin(angle), 700 + (u - 700) * math.sin(angle) + (v - 700) * math.cos(angle))
+                                 for u, v in corners], fill=30)
+                    x = end + 14
+            centre = 700 - (y - 700) * math.sin(angle), 700 + (y - 700) * math.cos(angle)
+            found.append(Piece(centre, 1210, 34, angle))
+        return image, found
+
+    def test_every_line_is_cut_at_the_strip_also_on_a_tilted_page(self):
+        for angle in (0.0, 0.009, -0.009):
+            with self.subTest(angle=angle):
+                image, found = self.page(angle=angle)
+                cut = pieces.cut_apart(image, found)
+                self.assertEqual(len(cut), 44)
+                for piece in cut:
+                    self.assertAlmostEqual(piece.width, 605, delta=12)
+
+    def test_the_spaces_between_words_are_no_strip(self):
+        image, found = self.page(gap=0)
+        self.assertEqual(pieces.cut_apart(image, found), found)
+
+    def test_letters_of_one_width_stand_in_a_grid_and_are_no_columns(self):
+        image, found = self.page(gap=0, letters=26)
+        self.assertEqual(pieces.cut_apart(image, found), found)
+
+    def test_a_few_lines_are_not_enough(self):
+        image, found = self.page()
+        self.assertEqual(pieces.cut_apart(image, found[:pieces.STRIP_LINES - 1]), found[:pieces.STRIP_LINES - 1])
+
+
 class OrderTest(unittest.TestCase):
     def names(self, found, rtl=True):
         return ["".join(str(item) + " " for row in block for item in row).strip() for block in pieces.in_order(found, rtl)]
@@ -183,6 +228,15 @@ class OrderTest(unittest.TestCase):
     def test_a_line_that_takes_in_a_bit_of_the_other_column_stays_in_its_own(self):
         rows = [(40 * k, [(520, 980, f"r{k}"), (0, 560 if k in (5, 11) else 512, f"l{k}")]) for k in range(16)]
         self.assertEqual(" ".join(self.names(boxes(*rows))), " ".join(f"r{k}" for k in range(16)) + " " + " ".join(f"l{k}" for k in range(16)))
+
+    def test_two_articles_one_above_the_other_are_read_one_after_the_other(self):
+        """A short heading stands over the columns of the second, close below the first: the page is not cut beside it."""
+        def article(name, top):
+            return [(top + 30 * k, [(504, 980, f"{name}r{k}"), (0, 497, f"{name}l{k}")]) for k in range(12)]
+
+        rows = [*article("a", 0), (368, [(400, 602, "heading")]), *article("b", 410)]
+        self.assertEqual(" ".join(self.names(boxes(*rows))), " ".join(
+            [f"a{side}{k}" for side in "rl" for k in range(12)] + ["heading"] + [f"b{side}{k}" for side in "rl" for k in range(12)]))
 
     def test_lines_taken_apart_at_changing_places_are_no_columns(self):
         rows = [(40 * k, [(400 + 37 * (k * 5 % 9), 980, f"a{k}"), (0, 392 + 37 * (k * 5 % 9), f"b{k}")]) for k in range(16)]
