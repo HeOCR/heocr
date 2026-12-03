@@ -429,7 +429,11 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             if doubtful:
                 block.flags.append("crnn_low_confidence")
             continue
-        differ = []
+        # What the number check found in a line that keeps Tesseract's text still holds.
+        stay = set(figures(" ".join(line.text for line, reading in zip(block.lines, readings, strict=True) if reading is None)))
+        differ = [entry for entry in (block.checks or {}).get("number_readings") or ()
+                  if stay.intersection(figures(f"{entry['first']} {entry['second']}"))]
+        earlier = len(differ)
         for line, reading in zip(block.lines, readings, strict=True):
             if reading is not None:
                 if figures_differ(line.text, reading.text):
@@ -440,7 +444,9 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
                     line._align_words()
         block.text = "\n".join(line.text for line in block.lines)
         difference += sum(not c.isspace() for c in block.text) - sum(not c.isspace() for c in original)
-        stale = set(text_flags(original)) | {"numbers_from_second_reading", "latin_from_second_reading"}
+        stale = set(text_flags(original)) | {"latin_from_second_reading"}
+        if all(entry.get("used") is False for entry in differ[:earlier]):
+            stale.add("numbers_from_second_reading")
         block.flags[:] = [flag for flag in block.flags if flag not in stale] + text_flags(block.text)
         if doubtful:
             block.flags.append("crnn_low_confidence_lines")
@@ -451,7 +457,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             block.ocr |= {"layout_words": found.get("words", 0), "layout_confidence": found["mean_confidence"]}
         block.tool = reader.version
         block.checks = {"number_readings": differ} if differ else None
-        if differ:
+        if len(differ) > earlier:
             block.flags.append(NUMBER_FLAG)
     return difference
 

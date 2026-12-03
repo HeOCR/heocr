@@ -75,14 +75,15 @@ class CrnnTest(unittest.TestCase):
         self.assertTrue(figures_differ("סעיף", "סעיף 5"))
         self.assertFalse(figures_differ("2 מתוך 40, 15%", "15% מתוך 40 2"))
 
-    def read_lines(self, pairs, inserted=(), sure=80.0):
+    def read_lines(self, pairs, inserted=(), sure=80.0, checks=None, flags=()):
         """A block of OCR lines, each Tesseract's reading with the line model's, after ``read_page_lines``."""
         lines = [Line(text, [10, 20 * i, 90, 20 * i + 12], _words=tuple((word, sure + i) for word in text.split()),
                       _inserted=i in inserted) for i, (text, _) in enumerate(pairs)]
         block = Block("text", "\n".join(line.text for line in lines), page=3, bbox=[10, 0, 90, 200], lines=lines, source="ocr",
-                      ocr={"engine": "tesseract", "words": 7, "mean_confidence": 91.0})
+                      ocr={"engine": "tesseract", "words": 7, "mean_confidence": 91.0}, checks=checks, flags=list(flags))
         reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789.,:/-% "))
-        reader.read_many.return_value = [LineReading(reading, tuple((f, 0.97) for f in figures(reading))) for _, reading in pairs]
+        reader.read_many.return_value = [reading if reading is None else LineReading(reading, tuple((f, 0.97) for f in figures(reading)))
+                                         for _, reading in pairs]
         doc = SimpleNamespace(_crnn=reader, _deadline=None, unread=[], options={})
         read_page_lines(doc, [block], Image.new("L", (100, 220), 255), 1.0)
         return block, doc
@@ -97,6 +98,16 @@ class CrnnTest(unittest.TestCase):
              "bbox": [10, 0, 90, 12], "used": True},
             {"first": "", "second": "3", "first_confidence": None, "second_confidence": 97.0, "second_model": "crnn",
              "bbox": [10, 40, 90, 52], "used": True}])
+
+    def test_the_number_check_of_a_kept_line_stays(self):
+        kept, gone = ({"first": first, "second": second, "first_confidence": 96.0, "second_confidence": 45.0, "model": "eng"}
+                      for first, second in (("4", "17%"), ("8", "88")))
+        block, _ = self.read_lines([("17% x 4 0", None), ("שורה 88", "שורה 8")], checks={"number_readings": [kept, gone]},
+                                   flags=["numbers_from_second_reading"])
+        self.assertEqual([line.text for line in block.lines], ["17% x 4 0", "שורה 8"])
+        self.assertEqual(block.checks["number_readings"][0], kept)
+        self.assertEqual([entry["second"] for entry in block.checks["number_readings"]], ["17%", "8"])
+        self.assertEqual(block.flags, ["numbers_from_second_reading", "crnn_low_confidence_lines", "number_readers_differ"])
 
     def test_a_line_the_model_cannot_write_keeps_tesseracts_text(self):
         block, doc = self.read_lines([("שָׁלוֹם 12", "שלום 18"), ("שורה", "שורת")])

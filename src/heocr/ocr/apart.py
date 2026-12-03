@@ -18,9 +18,10 @@ ROWS = 2  # rows of cells that must follow each other
 
 
 def rows_apart(blocks) -> int:
-    """The most rows of cells, one after another, whose cells were read as separate lines outside any table."""
+    """The most rows of cells, one after another, whose cells were read as separate lines outside any table. A line that a line
+    model emptied counts by Tesseract's words: where the lines stand is Tesseract's finding."""
     pieces = [line.bbox for block in blocks if block.kind != "table" for line in block.lines or ()
-              if line.bbox and line.text.strip() and len(line.text.split()) <= SHORT_WORDS]
+              if line.bbox and 0 < len(line.text.split() or line._words) <= SHORT_WORDS]
     if len(pieces) < MIN_LINES:
         return 0
     height = median(box[3] - box[1] for box in pieces)
