@@ -150,7 +150,7 @@ def read(case, fonts, arms, model):
         hits = sum(paired(label, value) for label, value in pairs)
         phones = [(label, value) for label, value in pairs if label.startswith("טלפון")]
         check_rows = [line.rsplit(maxsplit=1) for line in truth if line[-1] in "☐☑☒"]
-        result = json.dumps(doc.to_dict(), ensure_ascii=False, sort_keys=True).encode()
+        result = doc.to_json().encode() + b"\0" + doc.text.encode()
         outputs[arm] = dict(paired=hits, pairs=len(pairs), figures=sum((gold & figures).values()),
                             numbers=sum(gold.values()), edits=Levenshtein.distance(target, observed),
                             chars=len(target), seconds=secs, output=hashlib.sha256(result).hexdigest(),
