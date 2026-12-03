@@ -64,7 +64,7 @@ from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
 from heocr.pdf.ocrmargins import attach_margin_numbers
 from heocr.pdf.ocrorder import order_across_disjoint_gaps
-from heocr.pdf.ocrrows import TableRows, table_rows
+from heocr.pdf.ocrrows import TableRows, place_column_lists, table_rows
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
 from heocr.pdf.ocrpixel import recover_pixel_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
@@ -3571,7 +3571,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if restored:
         signals["ocr_word_order_lines"] = restored
     ltr_changes = ocr_layout.normalize_ltr(result.lines) if layout and doc._rtl else 0
-    unruled = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes, flat=not doc._photo) if OCR_TABLE_ROWS else []
+    column_lists = []
+    unruled = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes, flat=not doc._photo,
+                         column_lists=column_lists) if OCR_TABLE_ROWS else []
     taken = {id(line) for table in unruled for line in table.lines}
     if english_page is not None and numbers.lang == "eng":
         english, english_size = english_page
@@ -3711,7 +3713,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             running = [replace(_one_line([line, running[fields[i]]], i), paragraph=line.paragraph,
                                latin_runs_reread=line.latin_runs_reread + running[fields[i]].latin_runs_reread)
                        if i in fields else line for i, line in enumerate(running) if i not in values]
-    untabled = OcrResult(running)
+    untabled = OcrResult(place_column_lists(running, column_lists))
     if ticks and image is ticks_on:
         untabled = tickboxes.put_back(untabled, tickboxes.outside(ticks, [t.bbox for t in grids], scale), scale * 72)
     if image is ticks_on:

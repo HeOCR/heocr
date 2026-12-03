@@ -38,7 +38,7 @@ import bisect
 import math
 import re
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from heocr.ocr.tesseract import OcrLine, OcrWord
 
@@ -75,6 +75,8 @@ SPLIT_ROWS = 0.5  # at least this share of a run's rows is made of two Tesseract
 LEFTOVER_CHARS = 3  # at most this many characters left over inside a number's box
 DUPLICATE_OVERLAP = 0.9  # a piece whose text is in another's, with this share of its box inside the other's, is that piece again
 _AMOUNT = re.compile(r"[₪$€+−-]?\s*\d[\d.,:/−–-]*\s*[%₪$€]?")
+_LIST_NUMBER = re.compile(r"^\s*(?:\((\d{1,4})\)|(\d{1,4})[.)])\s+[^\W\d_]")
+_HEBREW_FINALS = str.maketrans("ךםןףץ", "כמנפצ")
 
 
 @dataclass
@@ -215,14 +217,86 @@ def _leaning(rows: list[list[Piece]], width: float) -> float:
     return max((best + k * fine / 10 for k in range(-10, 11)), key=lambda lean: (score(lean), -abs(lean)))
 
 
-def _table(run: list[list[list[Piece]]], width: float, rtl: bool, layout: bool = False, lean: float = 0.0) -> TableRows | None:
+def _ordered_list(grid: list[list[list[Piece]]]) -> bool:
+    """Look for one sequence that continues down the columns in reading order."""
+    if len(grid) < 6 or not 2 <= len(grid[0]) <= 3 or any(len(cell) != 1 for row in grid for cell in row):
+        return False
+    pieces = [cell[0] for row in grid for cell in row]
+    # Never claim a piece of a line whose other words belong elsewhere.
+    held = {id(word) for piece in pieces for word in piece.words}
+    if any(id(word) not in held for piece in pieces for word in piece.line.words):
+        return False
+    columns = [[cell[0].text for cell in col] for col in zip(*grid, strict=True)]
+    numbers = [_LIST_NUMBER.match(text) for col in columns for text in col]
+    if all(numbers):
+        values = [int(found[1] or found[2]) for found in numbers]
+        return values == list(range(values[0], values[0] + len(values)))
+
+    if any(any(ch.isdigit() or ch in ":☐☑☒" for ch in text) for col in columns for text in col):
+        return False
+    lengths = [statistics.median(len(text.split()) for text in col) for col in columns]
+    if max(lengths) - min(lengths) > 1:
+        return False
+    keys = [["".join(ch for ch in text.casefold().translate(_HEBREW_FINALS) if ch.isalpha()) for text in col]
+            for col in columns]
+    if any(not key for col in keys for key in col):
+        return False
+    if any(len({key[0] for key in col}) < 3 for col in keys):
+        return False
+    # A glossary or other paired table may be sorted on one side. Require
+    # distinct alphabetical ranges that advance across every column, as
+    # well as the order down each column. Allow nearby spellings to swap
+    # within a letter, but require the initial letters to advance.
+    if any(max(first) >= min(second) for first, second in zip(keys, keys[1:])):
+        return False
+    edges = [(a, b) for col in keys for a, b in zip(col, col[1:])]
+    return all(a[0] <= b[0] for a, b in edges) and sum(a >= b for a, b in edges) <= .15 * len(edges)
+
+
+def place_column_lists(lines: list[OcrLine], lists: list[list[Piece]]) -> list[OcrLine]:
+    """Keep a confirmed list together and below the text above its first row."""
+    for number, group in enumerate(lists):
+        held = {id(piece.line) for piece in group}
+        positions = [i for i, line in enumerate(lines) if id(line) in held]
+        if len(positions) != len(held):
+            continue
+        top = min(piece.bbox[1] for piece in group)
+        bottom = max(piece.bbox[3] for piece in group)
+        # A separate flow on the same band makes its position ambiguous.
+        if any(min(bottom, line.bbox[3]) > max(top, line.bbox[1]) for line in lines if id(line) not in held):
+            continue
+        rest = [line for line in lines if id(line) not in held]
+        at = max((i + 1 for i, line in enumerate(rest) if line.bbox[3] <= top), default=positions[0])
+        paragraph = ("column-list", str(number))
+        ordered = []
+        seen = set()
+        for piece in group:
+            line = piece.line
+            if len(piece.words) == len(line.words):
+                ordered.append(replace(line, paragraph=paragraph))
+                continue
+            # Keep original words and boxes. Credit line-level OCR repairs
+            # once, to the first fragment of the line that carried them.
+            conf = [word.confidence for word in piece.words]
+            if id(line) in seen:
+                ordered.append(OcrLine(piece.text, piece.bbox, conf, paragraph, piece.words))
+            else:
+                ordered.append(replace(line, text=piece.text, bbox=piece.bbox, confidences=conf,
+                                       paragraph=paragraph, words=piece.words))
+                seen.add(id(line))
+        lines = rest[:at] + ordered + rest[at:]
+    return lines
+
+
+def _table(run: list[list[list[Piece]]], width: float, rtl: bool, layout: bool = False, lean: float = 0.0,
+           column_lists: list[list[Piece]] | None = None) -> TableRows | None:
     """``run`` holds logical rows, each a list of visual rows (more than one when a cell goes on in a second line)."""
     visual = [row for logical in run for row in logical]
     # Tesseract's order is wrong only where it read the columns apart: a row put together from lines of
     # its own. When most rows are one line each (cut at a wide gap), Tesseract read the table row by row,
     # and its order stands.
     split = sum(1 for row in visual if len({id(p.line) for p in row}) >= 2) >= SPLIT_ROWS * len(visual)
-    if not split and not layout:
+    if not split and not layout and (column_lists is None or len(run) < 6):
         return None
     gutters = _gutters(visual, width, lean)
     if not gutters:
@@ -240,6 +314,11 @@ def _table(run: list[list[list[Piece]]], width: float, rtl: bool, layout: bool =
                 seen.add(band)
                 cells[band].append(piece)
         grid.append(cells[::-1] if rtl else cells)
+    if column_lists is not None and _ordered_list(grid):
+        column_lists.append([cell[0] for column in zip(*grid, strict=True) for cell in column])
+        return None
+    if not split and not layout:
+        return None
     if not split:
         # A stable amount/ID column corroborates cell segmentation when the engine
         # already read across the rows. Pure prose columns keep their existing flow.
@@ -490,7 +569,7 @@ def _add_period_names(tables, rows, boxes, rtl, height):
 
 
 def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False,
-               boxes=(), flat: bool = True) -> list[TableRows]:
+               boxes=(), flat: bool = True, column_lists: list[list[Piece]] | None = None) -> list[TableRows]:
     """Unruled tables in an OCR result whose ``scale`` is pixels per point. A line any of whose words
     falls in a table belongs to it whole: a table is returned only when every word of its lines is
     one of its cells' words. With ``cell_lines``, the next line of a cell is part of that cell, not a row of its own.
@@ -515,6 +594,8 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
             twins = [(dup, piece if kept is twin else kept) for dup, kept in twins] + [(twin, piece)]
         else:
             twins.append((piece, twin))
+    lists = (column_lists if column_lists is not None else []) if flat and not cell_lines else None
+
     def find(group: list[Piece]) -> list[TableRows]:
         # A stray mark as tall as several lines (a shadow, the edge of the sheet) overlaps them all and would make one row of them.
         rows = _rows([p for p in group if p.bbox[3] - p.bbox[1] <= TALL * height] if cell_lines else group)
@@ -528,8 +609,11 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
                 # When the whole run is no table, it may be one without its column names, or its parts between the wide spaces.
                 for ends in ([0, len(run)], [0, *wide[:1], len(run)], [0, *wide, len(run)]):
                     parts = [run[a:b] for a, b in zip(ends, ends[1:]) if b - a >= MIN_ROWS + (named and a == 0)]
-                    made = [table for part in parts if (table := _table([[row] for row in part], GUTTER_HEIGHTS * height, rtl, layout)) is not None]
-                    if made:
+                    before = len(lists) if lists is not None else 0
+                    made = [table for part in parts
+                            if (table := _table([[row] for row in part], GUTTER_HEIGHTS * height, rtl, layout,
+                                                column_lists=lists)) is not None]
+                    if made or lists is not None and len(lists) > before:
                         found_tables.extend(made)
                         break
                 return
