@@ -102,6 +102,7 @@ class TableRows:
     lines: list[OcrLine] = field(default_factory=list)  # the lines it took
     duplicates: int = 0  # pieces given twice (same text, same box), dropped
     column: tuple[float, float] | None = None  # from where to where, in pixels, the column of a scanned page goes that it stands in
+    horizontal_rules: bool = False
 
     @property
     def bbox(self) -> list[float]:
