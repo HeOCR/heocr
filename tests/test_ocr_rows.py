@@ -146,6 +146,15 @@ class OcrRowsTest(unittest.TestCase):
         self.assertEqual([(len(t.rows), len(t.rows[0])) for t in tables], [(8, 4)])
         self.assertEqual(len(ocrrows.page_columns([*over, *rows], SCALE, rtl=True)), 1)
 
+    def test_one_line_of_text_over_both_sides_is_enough_to_leave_a_form_whole(self) -> None:
+        text = "אנו מודיעים בזה כי הוגשו בקשות אלה לפי החוק"
+        notices = [self.running(text, left, right, top, f"t{left}") for left, right in ((1500, 2200), (720, 1440)) for top in (150, 210)]
+        over = self.running(text, 720, 2200, 1000, "o")
+        self.assertEqual(len(ocrrows.page_columns([*notices, *self.two_page_columns(0)], SCALE, rtl=True)), 2)
+        self.assertEqual(len(ocrrows.page_columns([*notices, *self.two_page_columns(0), over], SCALE, rtl=True)), 1)
+        marks = [self.running("4 | 0 | 5 | 7 | 6", left, right, top, f"t{left}") for left, right in ((1500, 2200), (720, 1440)) for top in (150, 210)]
+        self.assertEqual(len(ocrrows.page_columns([*marks, *self.two_page_columns(0)], SCALE, rtl=True)), 1)
+
     def test_a_table_is_placed_in_its_page_column(self) -> None:
         from types import SimpleNamespace
         from heocr.pdf.reader import _joins_tables, _place_tables
