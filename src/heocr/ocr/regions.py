@@ -74,6 +74,41 @@ def has_ink(image) -> bool:
     return dark >= max(MIN_INK_PIXELS, MIN_INK_SHARE * image.size[0] * image.size[1])
 
 
+SPARSE_EDGE = 1400  # px: marks on a nearly empty page are looked for on a copy this long
+SPARSE_DELTA = 40  # grey levels under the paper
+SPARSE_HEIGHT = (.005, .03)  # of the page's long side: how high a letter or digit is
+SPARSE_RIM = .012  # of the page's width and height
+
+
+def text_marks(image) -> list[float]:
+    """The heights, in pixels, of the marks shaped like letters or digits in an image with too little ink for ``has_ink``: a
+    page number, a short line, a stamped date. Dust, hairs, rules, punch holes, the paper's edge and print that shows through
+    are none."""
+    from PIL import Image
+
+    from heocr.pdf.perspective import _outlines
+
+    gray = image.convert("L")
+    factor = min(1.0, SPARSE_EDGE / max(gray.size))
+    if factor < 1:
+        gray = gray.resize((max(1, round(gray.width * factor)), max(1, round(gray.height * factor))), Image.Resampling.BOX)
+    cut = paper_level(gray) - SPARSE_DELTA
+    low, high = (share * max(gray.size) for share in SPARSE_HEIGHT)
+    open_, others = [], []
+    for outline in _outlines(gray.point(lambda v: 0 if v < cut else 255)):
+        xs, ys = [x for x, _ in outline], [y for _, y in outline]
+        x0, y0, x1, y1 = min(xs), min(ys), max(xs) + 1, max(ys) + 1
+        w, h = x1 - x0, y1 - y0
+        if (not low <= h <= high or not .12 * h <= w <= 1.6 * h
+                or min(x0, gray.width - x1) < SPARSE_RIM * gray.width or min(y0, gray.height - y1) < SPARSE_RIM * gray.height):
+            continue
+        solid = sum(b[0] - a[0] + 1 for a, b in zip(outline[::2], outline[1::2])) / (w * h)
+        (open_ if .2 <= solid <= .7 else others).append((x0, y0, x1, y1))  # dust is solid, a hair is nearly all paper
+    marks = open_ + [a for a in others if any(a is not b and min(a[3], b[3]) - max(a[1], b[1]) >= .6 * max(a[3] - a[1], b[3] - b[1])
+                                              and 0 <= max(a[0], b[0]) - min(a[2], b[2]) <= a[3] - a[1] for b in open_ + others)]
+    return [(mark[3] - mark[1]) / factor for mark in marks]
+
+
 def ink_outside(image, boxes_px, pad: int = 2) -> tuple[int, int]:
     """Dark pixels in a grey image, in total and outside the given boxes (OCR line boxes)."""
     from PIL import ImageDraw

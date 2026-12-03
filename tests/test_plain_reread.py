@@ -39,7 +39,7 @@ def reading(words: int, confidence: float = 95.0, lines: int = 12) -> OcrResult:
 
 class PlainRereadTest(unittest.TestCase):
     def read(self, first_text: str, plain, *, reason: str = "ocr_short_for_ink", share: float = 0.9, flags=("dpi_assumed",),
-             settings=None, member: str | None = None):
+             settings=None, member: str | None = None, added: int = 0):
         doc = Document(sha256="0" * 64, size=0, format="image", format_evidence="made up")
         doc._ocr_settings = {"cmd": None, "lang": "heb", "psm": 3, "model": None, **(settings or {})}
         if member:
@@ -53,7 +53,7 @@ class PlainRereadTest(unittest.TestCase):
             if reason:
                 doc.unread.append(Unread(scope="page", reason=reason, page=index))
             doc.pages.append(Page(index, width, height, page_class, "ocr", {"deskew_degrees": 1.0, "dpi": 72},
-                                  dict(INK, ink_outside_ocr_share=share), [*flags, "ocr_tables", "ocr_short_for_ink"]))
+                                  dict(INK, ink_outside_ocr_share=share), [*flags, "ocr_tables", "ocr_short_for_ink"], letters_added=added))
 
         self.doc, self.engine = doc, engine
         with mock.patch.object(reader, "_ocr_page_once", once), mock.patch.object(reader, "engine_for", return_value=engine), \
@@ -80,6 +80,10 @@ class PlainRereadTest(unittest.TestCase):
         self.assertEqual([entry.reason for entry in self.doc.unread], ["ocr_short_for_ink"])
         self.assertIn("ocr_tables", record.flags)
         self.assertEqual(record.signals["ocr_plain_reread"], "rejected")
+
+    def test_short_text_found_beside_the_reading_does_not_count_for_it(self) -> None:
+        had = "שלושה " * 70  # too much for the plain reading, but for the 100 letters that were found beside the page's reading
+        self.assertEqual(self.read(had, reading(6), added=100).signals["ocr_plain_reread"], "kept")
 
     def test_unsure_words_do_not_count(self) -> None:
         self.assertEqual(self.read("מעט", reading(6, confidence=69.0)).signals["ocr_plain_reread"], "rejected")

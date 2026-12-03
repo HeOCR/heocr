@@ -23,7 +23,7 @@ from heocr import repairs
 from heocr.contract import Block, Cell, Document, Unread, cap_span, time_limit_reached, time_up
 from heocr.docx.numbering import W, Numbering
 from heocr.ocr import OcrUnavailable, block_ocr, engine_for, unavailable_reason
-from heocr.ocr.regions import MAX_RENDER_PIXELS, MIN_REGION_PX, REGION_MIN_CONFIDENCE, RENDER_DPI, has_ink, short_for_ink
+from heocr.ocr.regions import MAX_RENDER_PIXELS, MIN_REGION_PX, REGION_MIN_CONFIDENCE, RENDER_DPI, has_ink, short_for_ink, text_marks
 from heocr.docx.styles import Styles, toggle
 
 TOOL = "heocr.docx"
@@ -91,7 +91,7 @@ def image_blocks(doc: Document, data: bytes, role: str, note_id: str | None, *, 
         return unread("image_format_not_supported", problem)
     if image.size[0] < MIN_REGION_PX or image.size[1] < MIN_REGION_PX:
         return unread("image_too_small")
-    if not has_ink(image):
+    if not has_ink(image) and not text_marks(image):
         return unread("image_blank")
     try:
         result = engine.recognize(image, dpi=dpi)

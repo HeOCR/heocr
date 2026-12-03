@@ -151,6 +151,8 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `ocr_plain_reread` (page and block flag; page signal `kept` or `rejected`): the page came out mostly unread and was read once more without ruled tables or layout steps, at 200 dpi. `kept`: that reading was clearly better and is the page now, so the ruled tables and second readings of the first reading are gone; `rejected`: the page is as it was;
   - `ocr_photo_straightened` (experimental `ocr_straighten_photos`: the image was turned before OCR, by `signals.ocr_photo_turn_degrees`, counter-clockwise; boxes are given back in the page's own coordinates, as upright rectangles around the turned ones, kept inside the page);
   - `ocr_pixel_lines_recovered` (isolated OCR confirmed new lines from unread pixel bands on a scan; the coverage key of the same name counts them);
+  - `ocr_short_text_recovered` (short pieces of text, such as a figure alone in its column or a page number, that Tesseract's page layout had left out were read by themselves and put in their place; the coverage key of the same name counts them);
+  - `ocr_short_text_unread` (marks that look like such a piece but whose readings do not agree; each has an `unread` entry of that name with its box, the coverage key of the same name counts them, and the page's status is `partial`);
   - `ocr_call_failed` (a page, and the document, where a Tesseract call failed or timed out; the page's `signals.ocr_calls_failed` counts them);
   - `latin_from_second_reading` (an aligned Latin run from the English page pass was confirmed by a stock Hebrew/English line read; `ocr.latin_runs_reread` counts the replacements);
   - `from_image_region`, `layer_text_masked`, `repeated_image_text`.
@@ -198,8 +200,9 @@ Reasons are an open list. Those in use:
 | `pdf_encrypted`, `pdf_unreadable`, `docx_unreadable`, `xlsx_unreadable`, `pptx_unreadable`, `html_unreadable`, `image_unreadable` | A file that does not open or parse |
 | `converter_unavailable`, `conversion_failed`, `conversion_timeout` | LibreOffice missing, refusing the file, or stopped at its time limit |
 | `ocr_route_unavailable`, `ocr_failed`, `ocr_found_no_text`, `ocr_short_for_ink` | Tesseract missing or failing, or a page whose ink OCR did not read. A photo whose words average a confidence under 70 has it too. On a photo read piece by piece (`ocr_photo_pieces`), `ocr_short_for_ink` is about the text that was found, not the ink: at least a tenth of it, by length, gave no words or only doubtful ones |
-| `ocr_skipped_no_ink` | OCR is enabled and a standalone image or frame fell below the ink threshold before recognition |
+| `ocr_skipped_no_ink` | OCR is enabled, and a standalone image or frame has next to no ink and no marks shaped like letters or digits. A page with a few of them, such as a page number, is read (page signal `few_text_marks`: how many) |
 | `ocr_call_failed` | Tesseract calls that failed or timed out (a second reading, a check, a cell), counted for the document: what they would have read is missing |
+| `ocr_short_text_unread` | A short piece of text on a scan, outside every line and table, that could not be read surely: its box is given (`scope` `part_line`) |
 | `image_region_not_read`, `image_region_too_small`, `image_region_no_text_found`, `image_region_ocr_low_confidence` | Image regions on text-layer pages |
 | `image_not_read`, `image_too_small`, `image_too_large`, `image_blank`, `image_no_text_found`, `image_ocr_low_confidence`, `image_format_not_supported` | Embedded images and image files |
 | `number_possibly_missed` | Experimental `ocr_flag_numbers`: a second read of ink outside recognized words finds a possible missed number. Each word gets a `part_line` entry with its own `page` and `bbox` in the record's page frame. The primary text stays intact. The command line reports these entries on stderr and Markdown omits them. |

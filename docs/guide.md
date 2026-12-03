@@ -986,6 +986,16 @@ Text may be missing when at least a tenth of the text found on the photo, by its
 
 Known limits: a cell with several lines of text can come out as several rows, and a page with two tables side by side can be read across both.
 
+### Short text the page layout leaves out
+
+On a scan, Tesseract's page layout can leave out a short piece of text: a figure alone in its column, a page number, one word. The same page at another size or angle may have it. So after a scan is read, heocr looks at the ink that no line or table covers. Marks as high as the page's own words, next to each other in a row and with paper around them, are cut out and read by themselves. Frames and rules are taken out first, so a value in a drawn box is found too, and faint print is judged by the page's own ink. When Tesseract took a box with a label and a figure for one doubtful letter, that letter is dropped for what is read in the box.
+
+- A word counts when it is read the same at two sizes, and surely. A figure counts only when the number model (`eng`) reads the same figure too.
+- What is read goes between its neighbours of the column when Tesseract read that column by itself, else into the line of its row. The page has the flag `ocr_short_text_recovered`.
+- What looks like text and is not read surely goes to `unread` with its box (`ocr_short_text_unread`), and the page's status is `partial`. Without `eng`, that is every figure left out.
+
+It runs on image files and on PDF pages read by OCR, not on photos. A page with nothing left out is read as before. A digit left out in the middle of a line, or inside a word that was read without it, is not found this way. `--no-ocr-recover-lines` (`ocr_recover_lines=False`) turns it off.
+
 ### Pages on their side or on their head
 
 A half-turned scan or photo reads as noise, and one on its side reads as noise or as lines standing on end that cannot be laid out. `heocr` reads each page as it stands; when that reading is poor, it reads the page at its four quarter turns too and takes a turn only when its lines lie flat and it reads far better. The page is then read again that way, with its tables. A photo read piece by piece is turned sooner, from its pieces and the look of a few of its lines (see above), and goes through these readings only when it still reads badly. A page that reads well costs nothing extra; one that reads badly at every turn costs four more readings and stays as it was. The page has the flag `ocr_page_turned` and the signal `ocr_page_turn_degrees`, and every box is in the page's own coordinates.

@@ -16,8 +16,10 @@ from heocr.pdf.ocrfragments import recover_narrow_lines, suppress_contained_frag
 from tests.synth.pdf import PdfPage, make_pdf
 from tests.test_ocr import FAKE
 from tests.test_ocr_pixel import line, paint
+from tests.test_ocr_spots import without_spots
 
 
+@without_spots
 class ResidualScanLineTest(unittest.TestCase):
     def setUp(self):
         self.gray = Image.new("L", (600, 800), 255)
