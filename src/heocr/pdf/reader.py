@@ -2915,12 +2915,12 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if _lone_figures(doc):
         with mark_shapes.kept(result.lines):
             lone.reread_lines(engine, gray, result.lines, lambda: number_model_for(doc))
-    if confirm:
-        lone.confirm_lines(engine, gray, result.lines, lambda: number_model_for(doc))
     numbers = _ocr_number_engine(doc)
     number_words = None
     if numbers is not None and numbers is not engine:
         number_words = _reread_number_words(numbers, gray, result, dpi, batch=doc._deadline is None)
+    if confirm:
+        lone.confirm_lines(engine, gray, result.lines, lambda: number_model_for(doc))
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale)
     if confirm:
