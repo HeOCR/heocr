@@ -448,10 +448,15 @@ def _matching(small: list[float], big: list[float], height: float, flat: bool = 
     return best
 
 
+def _is_text(piece: Piece) -> bool:
+    """Whether a piece is a line of running text: enough words of two letters or more, not the marks and boxes of a form."""
+    return sum(sum(ch.isalpha() for ch in word.text) >= 2 for word in piece.words) >= SIDE_TEXT_WORDS
+
+
 def _text_lines(part: list[Piece]) -> int:
     """The lines of running text that go over most of this part of the page."""
     width = max(p.bbox[2] for p in part) - min(p.bbox[0] for p in part)
-    return sum(len(p.words) >= SIDE_TEXT_WORDS and p.bbox[2] - p.bbox[0] >= SIDE_TEXT_WIDE * width for p in part)
+    return sum(_is_text(p) and p.bbox[2] - p.bbox[0] >= SIDE_TEXT_WIDE * width for p in part)
 
 
 def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = False, rtl: bool = True,
@@ -485,7 +490,8 @@ def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = Fals
         one, two = _heights(left), _heights(right)
         if min(len(one), len(two)) < SIDE_ROWS:
             continue
-        lines = [_text_lines(part) for part in (left, right)] if flat else [0, 0]
+        over = flat and any(x0 < cut < x1 and _is_text(p) for x0, x1, p in spans)  # text over both sides: no page columns
+        lines = [_text_lines(part) for part in (left, right)] if flat and not over else [0, 0]
         if min(lines) and sum(lines) >= SIDE_TEXT_LINES:
             if best is None or best[0] > 0:
                 best = 0.0, left, right
