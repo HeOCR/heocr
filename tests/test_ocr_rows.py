@@ -368,6 +368,32 @@ class CellLinesTest(unittest.TestCase):
                 pieces.append(piece(f"{r}{c}7", x0, x1, 600 + 120 * r, f"{r}{c}"))
         self.assertIsNone(ocrrows._sides([p for line in pieces for p in ocrrows._pieces(line, 100)], 50))
 
+    GOODS = [["שולחן עגול לשישה, עץ אורן", "3", "380", "1,140"], ["כיסא", "16", "95", "1,520"], ["מדף", "2", "610", "1,220"], ["ארון", "1", "350", "350"]]
+    PLACES = [(1500, 2100), (1200, 1290), (800, 950), (400, 600)]
+
+    def goods(self, top=300, pitch=90):
+        return [piece(text, x1 - 24 * len(text) if c == 0 else x0, x1, top + pitch * r, f"g{r}{c}")
+                for r, row in enumerate(self.GOODS) for c, (text, (x0, x1)) in enumerate(zip(row, self.PLACES))]
+
+    def test_one_longer_label_stands_in_a_table(self) -> None:
+        (table,) = table_rows(self.goods(), SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(texts(table), self.GOODS)
+        self.assertEqual([len(t.rows) for t in table_rows(self.goods(), SCALE, rtl=True)], [3])  # as before for scans read the ordinary way
+
+    def test_the_sums_below_a_table_do_not_undo_it(self) -> None:
+        sums = [piece(text, x0, x1, 700 + 90 * r, f"s{r}{c}") for r in range(2)
+                for c, (text, x0, x1) in enumerate((("סכום", 1900, 2100), ("4,230", 1550, 1750)))]
+        tables = table_rows(self.goods() + sums, SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(texts(tables[0]), self.GOODS)
+
+    def test_a_label_that_goes_on_below_does_not_end_the_table(self) -> None:
+        lines = self.goods(pitch=90)
+        lines = [line for line in lines if line.bbox[1] < 450] + [piece("מעץ מלא", 1850, 2100, 480, "w")] + [
+            piece(line.text, line.bbox[0], line.bbox[2], line.bbox[1] + 90, f"m{n}") for n, line in enumerate(lines) if line.bbox[1] >= 450]
+        tables = table_rows(lines, SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(len(tables), 1)
+        self.assertEqual([row[1:] for row in texts(tables[0]) if any(row[1:])], [row[1:] for row in self.GOODS])
+
 
 if __name__ == "__main__":
     unittest.main()

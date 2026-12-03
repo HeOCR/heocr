@@ -45,6 +45,7 @@ COLUMN_GAP_HEIGHTS = 2.5
 COLUMN_GAP_MIN_PT = 24.0
 MIN_ROWS = 3
 MAX_CELL_WORDS = 4
+LONG_CELL_WORDS = 9  # with ``cell_lines``, one cell of a row of three or more can be a longer label
 NEAR = 1.5  # line heights between one row's bottom and the next row's top
 SAME_ROW = 0.5  # two pieces are one row when their vertical overlap is at least this share of the smaller
 # A gutter, free of ink in every row of the run, is at least this many line heights wide. It can be
@@ -255,6 +256,20 @@ def _centre(row) -> float:
     return (_top(row) + _bottom(row)) / 2
 
 
+def _parts(run, width: float, rtl: bool, layout: bool, lean: float) -> list[TableRows]:
+    """A run whose rows have no columns in common (a table with its sums below, at other places), as the longest tables it begins with."""
+    out = []
+    while sum(len(r[0]) >= 2 for r in run) >= MIN_ROWS:
+        for end in range(len(run) - 1, MIN_ROWS - 1, -1):
+            if sum(len(r[0]) >= 2 for r in run[:end]) >= MIN_ROWS and (table := _table(run[:end], width, rtl, layout, lean)) is not None:
+                out.append(table)
+                run = run[end:]
+                break
+        else:
+            run = run[1:]
+    return out
+
+
 def _line_gap(rows: list[list[Piece]], height: float) -> float:
     """The gap (centre to centre) below which a line is the next line of a cell, or 0 when the run's gaps do not fall in two groups.
     The gaps are split where that separates them best (largest difference of the logarithms' means between the groups)."""
@@ -273,6 +288,12 @@ def _line_gap(rows: list[list[Piece]], height: float) -> float:
             or len(small) > LINE_GAPS_PER_ROW * len(large)):
         return 0.0
     return (small[-1] * large[0]) ** .5
+
+
+def _full(rows, i) -> bool:
+    """Whether the rows just above and below row ``i`` fill most of the columns: a single piece between them is of the same table."""
+    usual = statistics.median(len(row) for row in rows if len(row) >= 2)
+    return 0 < i < len(rows) - 1 and min(len(rows[i - 1]), len(rows[i + 1])) >= max(3, usual - 1)
 
 
 def _logical(rows: list[list[Piece]], height: float, width: float, lean: float = 0.0) -> list[list[list[list[Piece]]]]:
@@ -296,7 +317,7 @@ def _logical(rows: list[list[Piece]], height: float, width: float, lean: float =
                    and (len(bands(row)) < len(gutters) + 1 or len(bands(rows[i - 1])) < len(gutters) + 1))
         if follows:
             above.append(row)
-        elif len(row) >= 2:
+        elif len(row) >= 2 or (gutters and above is not None and fits(row) and _full(rows, i)):
             runs[-1].append([row])
         else:
             runs.append([])
@@ -418,15 +439,18 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
                 lean = _leaning(core, width)
                 groups = [g for g in _logical(run, height, width, lean) if sum(len(r[0]) >= 2 for r in g) >= MIN_ROWS]
                 built = [_table(g, width, rtl, layout, lean) for g in groups]
-                made = [t for t in built if t is not None]
-                if len(made) > len(best):
+                made = []
+                for g, t in zip(groups, built):
+                    made += [t] if t is not None else _parts(g, width, rtl, layout, lean)
+                if sum(len(t.lines) for t in made) > sum(len(t.lines) for t in best):
                     best = made
-                if len(made) == len(built):
+                if all(t is not None for t in built):
                     break
             found_tables.extend(best)
 
         for row in rows:
-            short = all(len(p.words) <= MAX_CELL_WORDS for p in row)
+            over = sum(len(p.words) > MAX_CELL_WORDS for p in row)
+            short = not over or cell_lines and over == 1 and len(row) >= 3 and all(len(p.words) <= LONG_CELL_WORDS for p in row)
             cellish = len(row) >= 2 and short
             near = run and _top(row) - _bottom(run[-1]) <= NEAR * height
             if cellish and (not run or near):
