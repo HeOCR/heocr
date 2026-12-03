@@ -857,7 +857,6 @@ def read_pdf(body: bytes, doc: Document) -> None:
         doc.unread.append(Unread(scope="document", reason=reason, detail=str(exc)[:200]))
         doc.flags.append("not_read")
         return
-    pointed_renders = {}
     try:
         doc.page_count = len(pdf)
         if doc._table_proposer is not None:
@@ -865,28 +864,19 @@ def read_pdf(body: bytes, doc: Document) -> None:
         pages = min(len(pdf), doc._max_pages)
         page_limit(doc, len(pdf))
         if (doc._ocr_settings or {}).get("detect_pointed"):
-            remaining_pixels = MAX_RENDER_PIXELS
+            from contextlib import closing
 
-            def preview(index):
-                nonlocal remaining_pixels
-                page = pdf[index]
-                try:
+            from heocr.ocr import pointed_probe
+
+            def preview(index, *, detail=False):
+                with closing(pdf[index]) as page:
+                    if detail:
+                        return _render(page)[0]
                     if not doc.options.get("force_ocr"):
-                        text = page.get_textpage()
-                        try:
+                        with closing(page.get_textpage()) as text:
                             if text.count_chars():
                                 return None
-                        finally:
-                            text.close()
-                    rendered = _render(page)
-                    image, _ = rendered
-                    pixels = image.width * image.height
-                    if pixels <= remaining_pixels:
-                        pointed_renders[index] = rendered
-                        remaining_pixels -= pixels
-                    return image
-                finally:
-                    page.close()
+                    return pointed_probe.preview_pdf(page, pointed_probe.EDGE)
 
             routes.detect_pointed(doc, pages, preview)
         verdict = document_is_rtl(pdf, pages)
@@ -904,16 +894,10 @@ def read_pdf(body: bytes, doc: Document) -> None:
             page = pdf[index]
             failed = call_failures(doc)
             first_unread = len(doc.unread)
-            rendered = pointed_renders.pop(index, None)
             try:
-                if rendered is None:
-                    _read_page(doc, index, page, eth_fonts, font_maps, doc._shifted_fonts)
-                else:
-                    _read_page(doc, index, page, eth_fonts, font_maps, doc._shifted_fonts, rendered=rendered)
+                _read_page(doc, index, page, eth_fonts, font_maps, doc._shifted_fonts)
             finally:
                 page.close()
-                if rendered is not None:
-                    rendered[0].close()
             failed = call_failures(doc) - failed
             record = doc.pages[-1]
             if failed:
@@ -925,8 +909,6 @@ def read_pdf(body: bytes, doc: Document) -> None:
         if doc.options.get("check_numbers"):
             _check_numbers(doc, pdf, doc.options["check_numbers"])
     finally:
-        for image, _ in pointed_renders.values():
-            image.close()
         pdf.close()
     if doc.options.get("repairs", True):
         _repair_rtl_brackets(doc)
@@ -1280,8 +1262,7 @@ def _report_side_losses(doc: Document, index: int, text: PageText, flags: list[s
         )
 
 
-def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | None = None,
-               shifted: dict | None = None, *, rendered=None) -> None:
+def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | None = None, shifted: dict | None = None) -> None:
     text = page_text(page, eth_fonts, font_maps, shifted=shifted)
     width, height = page.get_size()  # after the frame: a page whose CropBox shows nothing has its MediaBox by now
     stats = object_stats(page)
@@ -1371,14 +1352,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     # T3 reaches here only with codes no rule recovered: whole-page OCR, as the plan says.
     needs_ocr = forced or page_class in OCR_CLASSES or page_class == "T3" or (page_class == "T2" and "reversed_after_line_building" in flags)
     if needs_ocr:
-        if rendered is not None:
-            image, scale = rendered
-            if abs(width * scale - image.width) > 1 or abs(height * scale - image.height) > 1:
-                rendered = None  # the native inspection changed the page's crop box
-        if rendered is None:
-            _ocr_page(doc, index, page, width, height, page_class, signals, text, flags)
-        else:
-            _ocr_page(doc, index, page, width, height, page_class, signals, text, flags, preview=rendered)
+        _ocr_page(doc, index, page, width, height, page_class, signals, text, flags)
         return
     # From here the page is read from its text layer, in the frame its positions are in (the page
     # as displayed, or the user frame when the layer is sideways on screen): the page's size is
@@ -2728,13 +2702,13 @@ def _mostly_unread(record: Page, unread) -> bool:
 
 
 def _ocr_page(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-              rendered=None, *, preview=None, **options) -> None:
+              rendered=None, **options) -> None:
     """Read a page by OCR; when it does not read well as it stands, try it on its side and on its head, and read it
     again the way one of those turns reads far better (``heocr.ocr.orientation``)."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     asked = (doc._ocr_settings or {}).get("try_turns")
     route = copy.deepcopy(doc._route)
-    _ocr_page_kept(doc, index, page, width, height, page_class, signals, text, flags, rendered, preview=preview, **options)
+    _ocr_page_kept(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
     if (not asked or len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr"
             or asked == "default" and not _ordinary_reading(doc)
             or {"ocr_photo_straightened", "ocr_page_turned"} & set(doc.pages[-1].flags)  # settled already
@@ -2746,7 +2720,7 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     if engine is None or engine.psm != 3:
         return
     if rendered is None:
-        rendered = preview if preview is not None else _render(page)
+        rendered = _render(page)
         if rendered[1] * 72 < RENDER_DPI:
             flags = flags + ["render_dpi_reduced"]
     turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc))
@@ -2760,7 +2734,7 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
 
 
 def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-                   rendered=None, *, turn=None, preview=None, **options) -> None:
+                   rendered=None, *, turn=None, **options) -> None:
     """Read a page by OCR: a photo piece by piece, when that reads well (``heocr.ocr.pieces``); else the ordinary way."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     pieces, sure = None, False
@@ -2769,10 +2743,6 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
         rendered = _photo_in_pdf(page, signals)  # a phone scanning app's page: one photo and no text layer
         photo_in_pdf = rendered is not None
     doc._photo = (page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height)
-    if rendered is None and preview is not None:
-        rendered = preview
-        if rendered[1] * 72 < RENDER_DPI:
-            flags = flags + ["render_dpi_reduced"]
     by_camera = doc._photo and _reads_photos(doc)
     if by_camera:
         again = bool(doc.options.get("check_numbers", "suspect"))

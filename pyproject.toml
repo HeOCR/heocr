@@ -63,6 +63,7 @@ include = ["heocr*"]
 [tool.setuptools.package-data]
 heocr = [
   "schemas/*.json",
+  "ocr/pointed_hebrew.txt.gz",
   "models_data/*.traineddata",
   "models_data/*.onnx",
   "models_data/LICENSE.*",

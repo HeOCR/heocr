@@ -8,6 +8,10 @@ heocr is Apache-2.0. **Its wheel's Python code is pure Python and bundles no thi
 - **Licence texts:** taken from each wheel's own licence files (`*.dist-info/licenses/`).
 - **In CI:** `scripts/package_smoke.py` checks every runtime dependency's declared licence against an allow-list on every CI run.
 
+## Hebrew word list
+
+The pointed-print comparison uses a compressed list of 24,000 entries from Tesseract's Apache-2.0 Hebrew training word list. HeOCR removes the vowel marks, keeps only Hebrew words, and discards repeats before taking the first 24,000 entries. [Pinned source](https://github.com/tesseract-ocr/langdata_lstm/blob/07930fd9f246622c26eb5de794d9212ceac432d3/heb/heb.wordlist)
+
 ## Runtime dependencies
 
 | Package | Licence | What it bundles |

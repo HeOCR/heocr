@@ -69,7 +69,8 @@ A PDF page with a good text layer, and an office or web file, is read by heocr's
 ## Automatic OCR routing
 
 When no model is named, heocr uses the installed pointed reader on raster
-Hebrew with sustained vowel marks. To keep the ordinary reader, use
+Hebrew with sustained vowel marks when it also reads two short samples better.
+To keep the ordinary reader, use
 `--no-ocr-pointed`. Install the existing pointed reader explicitly with
 `heocr --download-model heocr_pointed`.
 
