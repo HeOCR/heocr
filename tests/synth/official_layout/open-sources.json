@@ -1,0 +1,147 @@
+{
+  "documents": [
+    {
+      "id": "kovetz_hatakanot_12491",
+      "series": "kovetz_hatakanot",
+      "booklet": 12491,
+      "date": "2026-07-29",
+      "pages": 8,
+      "url": "https://free-justice.openapi.gov.il/free/moj/portal/rest/searchpredefinedapi/v1/SearchPredefinedApi/Documents/doyMEPDd6FPUYFBsOgKR9z4vxMTaaiT61WwWoYIu7ew=",
+      "split": "open",
+      "sha256": "81646f8debf0e27bf919c26b673eca0c3b00deb14fa3619169582272b0d8e135"
+    },
+    {
+      "id": "kovetz_hatakanot_12498",
+      "series": "kovetz_hatakanot",
+      "booklet": 12498,
+      "date": "2026-08-05",
+      "pages": 12,
+      "url": "https://free-justice.openapi.gov.il/free/moj/portal/rest/searchpredefinedapi/v1/SearchPredefinedApi/Documents/doyMEPDd6FPUYFBsOgKR9~rywcd7syfBBYhGHA7lwMs=",
+      "split": "open",
+      "sha256": "fea0c6b573a24a5a81022b47c5188c13a3c10c2cbf91c3c4e2e8be17604efbef"
+    },
+    {
+      "id": "kovetz_hatakanot_12518",
+      "series": "kovetz_hatakanot",
+      "booklet": 12518,
+      "date": "2026-08-31",
+      "pages": 2,
+      "url": "https://free-justice.openapi.gov.il/free/moj/portal/rest/searchpredefinedapi/v1/SearchPredefinedApi/Documents/VQj7A5lht3jHuwjg63E5EnKm2DfFTT+O~JU1YBfYRA8=",
+      "split": "open",
+      "sha256": "9a5cd4aa947b0e9fab0fff08f3540d6915f777f03e41b6ac9a149cd2b2ab3684"
+    },
+    {
+      "id": "kovetz_hatakanot_12528",
+      "series": "kovetz_hatakanot",
+      "booklet": 12528,
+      "date": "2026-09-15",
+      "pages": 8,
+      "url": "https://free-justice.openapi.gov.il/free/moj/portal/rest/searchpredefinedapi/v1/SearchPredefinedApi/Documents/F9bg9ryZESlDqrIFTdQefuYAIyoqBXYHSxv5ewhHdBM=",
+      "split": "open",
+      "sha256": "4ca714e08c395f7e4a9c6f1e092579ed4b17956ac199c4e771d830cac22b577f"
+    },
+    {
+      "id": "kovetz_hatakanot_12532",
+      "series": "kovetz_hatakanot",
+      "booklet": 12532,
+      "date": "2026-09-24",
+      "pages": 40,
+      "url": "https://free-justice.openapi.gov.il/free/moj/portal/rest/searchpredefinedapi/v1/SearchPredefinedApi/Documents/F9bg9ryZESlDqrIFTdQefjkgfM6G6lQU4MrljMP363o=",
+      "split": "open",
+      "sha256": "84cda0a90473f89d625dd1fb423ae7aa7d7222bf20f6d43946ed4da818d9c0a6"
+    },
+    {
+      "id": "kovetz_hatakanot_12540",
+      "series": "kovetz_hatakanot",
+      "booklet": 12540,
+      "date": "2026-10-06",
+      "pages": 2,
+      "url": "https://free-justice.openapi.gov.il/free/moj/portal/rest/searchpredefinedapi/v1/SearchPredefinedApi/Documents/rmZPzFkt1GS5rhqfIpSX7fjW3nI~r8+2kMAeRZLzwpU=",
+      "split": "open",
+      "sha256": "fb9b70123e235635893daafceca0f773c60d049e784d799fb139e3191f4ede7a"
+    },
+    {
+      "id": "kovetz_hatakanot_12547",
+      "series": "kovetz_hatakanot",
+      "booklet": 12547,
+      "date": "2026-10-12",
+      "pages": 2,
+      "url": "https://free-justice.openapi.gov.il/free/moj/portal/rest/searchpredefinedapi/v1/SearchPredefinedApi/Documents/rmZPzFkt1GS5rhqfIpSX7WkDPxD7vq~33FsPROTCbjc=",
+      "split": "open",
+      "sha256": "dc36262df1ea3b4395ae318b3d6ad657a80ca82b60bd60036a3ecdd04c4fad4f"
+    },
+    {
+      "id": "kovetz_hatakanot_12550",
+      "series": "kovetz_hatakanot",
+      "booklet": 12550,
+      "date": "2026-10-13",
+      "pages": 8,
+      "url": "https://free-justice.openapi.gov.il/free/moj/portal/rest/searchpredefinedapi/v1/SearchPredefinedApi/Documents/rmZPzFkt1GS5rhqfIpSX7SZ+V4894UEBphJIEG3eT8A=",
+      "split": "open",
+      "sha256": "55b67192b3d5694d6c227452477fd72dff2d2bfa9a727f2afd27862ea9026fa3"
+    },
+    {
+      "id": "kovetz_hatakanot_12556",
+      "series": "kovetz_hatakanot",
+      "booklet": 12556,
+      "date": "2026-10-21",
+      "pages": 12,
+      "url": "https://free-justice.openapi.gov.il/free/moj/portal/rest/searchpredefinedapi/v1/SearchPredefinedApi/Documents/rmZPzFkt1GS5rhqfIpSX7UY85A78bb64+Lc~cEI5W8c=",
+      "split": "open",
+      "sha256": "f9e0703abdb957be04cb05692162ee680b8f9a5ef384c51c264d388c1159a4a1"
+    },
+    {
+      "id": "kovetz_hatakanot_12586",
+      "series": "kovetz_hatakanot",
+      "booklet": 12586,
+      "date": "2026-11-30",
+      "pages": 4,
+      "url": "https://free-justice.openapi.gov.il/free/moj/portal/rest/searchpredefinedapi/v1/SearchPredefinedApi/Documents/XsJFwvKEQ4EBTOpCUYrbWGYDBIfEMQCezjtuCwQlc84=",
+      "split": "open",
+      "sha256": "5fd731a0fc61307b18ee5129df84ea8731a28521a55baf8b4d87515e78c33ac4"
+    },
+    {
+      "id": "sefer_hachukim_3537",
+      "series": "sefer_hachukim",
+      "booklet": 3537,
+      "date": "2026-06-15",
+      "pages": 8,
+      "url": "https://free-justice.openapi.gov.il/free/moj/portal/rest/searchpredefinedapi/v1/SearchPredefinedApi/Documents/kwAHz5VrNmfF6P0NTqsPnNobJhET83lDG~tdnDQHo6Y=",
+      "split": "open",
+      "sha256": "b0ac24a92d94982164a9dfdd7832503e6940eb31a9c8f684c9c873695c3addca"
+    },
+    {
+      "id": "sefer_hachukim_3538",
+      "series": "sefer_hachukim",
+      "booklet": 3538,
+      "date": "2026-06-15",
+      "pages": 24,
+      "url": "https://free-justice.openapi.gov.il/free/moj/portal/rest/searchpredefinedapi/v1/SearchPredefinedApi/Documents/kwAHz5VrNmfF6P0NTqsPnG7Qe2v7iwcqBAC3JHFc+Q0=",
+      "split": "open",
+      "sha256": "681fdad8529d21ac7b3809af2edf2fa55ba4ecebb6d488b71130a22e69c5be6e"
+    },
+    {
+      "id": "knesset_12_plenum_397",
+      "series": "knesset_plenary",
+      "booklet": 397,
+      "date": "1992-03-16",
+      "url": "https://fs.knesset.gov.il/12/Plenum/12_ptm_531970.PDF",
+      "split": "open",
+      "sha256": "d31ca5564c7fdaf6be79990c0f89abf62be555915c0ec647ac4807678ebeea57"
+    },
+    {
+      "id": "knesset_12_plenum_398",
+      "series": "knesset_plenary",
+      "booklet": 398,
+      "date": "1992-03-17",
+      "url": "https://fs.knesset.gov.il/12/Plenum/12_ptm_531972.PDF",
+      "split": "open",
+      "sha256": "879d056a20acd6b5feb233afeb2a54453a3214622b2b1714e6320cbc84677314"
+    }
+  ],
+  "gate_revision": "4d35eda2322ade3b9ec1dd6f1206fce86c24f679",
+  "screening_inputs": [
+    "e4dc62d1bb810698981b3130104b790d15ad4fdd8789826d4a51aacb4b550ab2",
+    "983b69d8e101293b62e3c96eb0032f1ed825d6c7b39d269d307d1895b283db41"
+  ]
+}

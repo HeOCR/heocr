@@ -58,13 +58,13 @@ from heocr.pdf import numberflags, ocrspots
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
-from heocr.pdf.lines import TALL_BOX_EM, WRONG_SIZE_EM, Atom, PageLines, build_lines, has_hebrew, line_is_rtl, logical_text, paragraphs
+from heocr.pdf.lines import TALL_BOX_EM, TIGHT_BOX_EM, WRONG_SIZE_EM, Atom, PageLines, build_lines, has_hebrew, line_is_rtl, logical_text, paragraphs
 from heocr.pdf.columns import UNRESOLVED, Segment, arrange, compact_table_hint
 from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
 from heocr.pdf.ocrmargins import attach_margin_numbers
 from heocr.pdf.ocrorder import order_across_disjoint_gaps
-from heocr.pdf.ocrrows import TableRows, table_rows
+from heocr.pdf.ocrrows import TableRows, page_columns, table_rows
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
 from heocr.pdf.ocrpixel import recover_pixel_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
@@ -294,9 +294,11 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 run = (place, ctypes.cast(raw.FPDFTextObj_GetFont(obj), ctypes.c_void_p).value or 0)
             em = size * scale
             tall = not rotated and TALL_BOX_EM * em < box[3] - box[1] <= WRONG_SIZE_EM * em
+            tight = not rotated and 0 < box[3] - box[1] < TIGHT_BOX_EM * em
             # Keep the ligature letters at the same position, as PDFium does for mapped ligatures.
             for char in characters:
-                atom = Atom(char, *box, size or 1.0, index, repaired, font, after_space=follows_space, type_size=em if tall else 0.0, run=run)
+                atom = Atom(char, *box, size or 1.0, index, repaired, font, after_space=follows_space,
+                            type_size=em if tall else 0.0, run=run, column_em=em if tight else 0.0)
                 if rotated:
                     out.rotated += 1
                     out.rotated_atoms.append((atom, round(math.degrees(frame.angle(angle))) % 360))
@@ -3090,17 +3092,19 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
 
     lines = [line for line, _ in read]
     place(level.rows())
-    tables = table_rows(lines, scale, doc._rtl, cell_lines=True) if OCR_TABLE_ROWS else []
+    columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
+    found_tables = [table_rows(column, scale, doc._rtl, cell_lines=True) if OCR_TABLE_ROWS else [] for column in columns]
     place(level.boxes)
-    tables.sort(key=lambda t: t.bbox[1])
-    held = {id(line) for table in tables for line in table.lines}
-    rest = [[*line.bbox, line] for line in lines if id(line) not in held]
-    parts = []  # a table splits the page: what is above it, the table, what is below
-    for table in tables:
-        middle = (table.bbox[1] + table.bbox[3]) / 2
-        parts += [[b for b in rest if b[1] + b[3] < 2 * middle], table]
-        rest = [b for b in rest if b[1] + b[3] >= 2 * middle]
-    parts.append(rest)
+    parts = []  # a table splits its page column: what is above it, the table, what is below
+    for column, tables in zip(columns, found_tables):
+        tables.sort(key=lambda t: t.bbox[1])
+        held = {id(line) for table in tables for line in table.lines}
+        rest = [[*line.bbox, line] for line in column if id(line) not in held]
+        for table in tables:
+            middle = (table.bbox[1] + table.bbox[3]) / 2
+            parts += [[b for b in rest if b[1] + b[3] < 2 * middle], table]
+            rest = [b for b in rest if b[1] + b[3] >= 2 * middle]
+        parts.append(rest)
     ordered, number = [], 0
     for part in parts:
         if isinstance(part, TableRows):
@@ -3146,7 +3150,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                             block.flags.append(UNCONFIRMED)
                             block.checks = {**(block.checks or {}), "figures_unconfirmed": doubtful}
         characters += count
-    return characters, bool(tables)
+    return characters, any(found_tables)
 
 
 UNCONFIRMED = "table_figures_unconfirmed"  # a table, cell or row holds a figure that no second reading bore out
