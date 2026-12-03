@@ -4,6 +4,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+- **The CRNN line reader no longer needs python-bidi:** heocr restores the reading order of its training labels and keeps niqqud on the printed letters.
+
 ## 0.4.1 (2026-12-03)
 
 ### What was wrong in 0.4.0 and is fixed
@@ -54,7 +58,6 @@ The models are those of 0.4.0. New in the parts around them: the photo reader al
 
 ### Details
 
-- **The CRNN line reader no longer needs python-bidi:** heocr restores the reading order of its training labels and keeps niqqud on the printed letters.
 
 - **Single figures in photographed tables are read without the lines beside them.** The text detector's box around a figure alone in its cell can take in the table's ruling line, and the two were read as another figure, often a 2 or a 9, with nothing to show that it was wrong. heocr now cuts a doubtful figure out by its own ink and reads it again, with the page's recognizer in two sizes and with the `eng` model. One to three digits become what two of the readings agree on. Where they don't, a cell with one or two digits stays empty and `unread` says where it is and what was read (`table_figure_unconfirmed`); longer numbers are kept and flagged (`table_figures_unconfirmed`). `--check-numbers off` turns it off. A mark on a figure means "look", not "wrong": most of the marked ones are right.
 - **Photos of tables with many single figures are no longer turned on their side.** Such a figure is taller than wide, and heocr took the page for one that lies on its side and read next to nothing.
