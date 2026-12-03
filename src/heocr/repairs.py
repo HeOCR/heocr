@@ -438,6 +438,8 @@ def bracket_labels(text: str) -> int:
 # Brackets of Latin text inside an RTL line ("Article 76(1)", "(Annual Report)", "§75(1)"): line building
 # reads them as shown (lines._latin_brackets), whatever the producer mapped; a pair it left balanced is
 # the Latin text's own.
+_FOREIGN_LETTER = re.compile("[A-Za-z§\u0391-\u03c9\U0001d400-\U0001d7cb]")  # Greek and the italic letters of formulas too
+_SET = re.compile(r"[∈∋∉⊂⊃⊆⊇]\s?(\{)[^{}]*\}")
 _LATIN_STRETCH = re.compile(r"[^\u05d0-\u05ea]+")
 _LATIN_END = re.compile(r"[^\u05d0-\u05ea]*$")
 
@@ -453,7 +455,7 @@ def latin_sub_levels(text: str, lead: bool = False) -> set[int]:
         if lead and at == 0:
             keep.update(i for i, ch in enumerate(body) if ch in "()")
             continue
-        if not re.search(r"[A-Za-z§]", body):
+        if not _FOREIGN_LETTER.search(body):
             continue
         opened: dict[str, list[int]] = {"(": [], "[": []}
         for i, ch in enumerate(body):
@@ -461,6 +463,8 @@ def latin_sub_levels(text: str, lead: bool = False) -> set[int]:
                 opened[ch].append(i)
             elif ch in ")]" and (matches := opened[ch.translate(_MIRROR)]):
                 keep.update((at + matches.pop(), at + i))
+        for found in _SET.finditer(body):
+            keep.update((at + found.start(1), at + found.end() - 1))
     return keep
 
 
