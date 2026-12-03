@@ -4,6 +4,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+- **Fonts with tall letter boxes no longer mix columns or run words together in PDFs.** Some fonts (Heebo, Alef, Noto Sans Hebrew, Segoe UI) leave much room above and below their letters. heocr took that room for the size of the letters. Two columns 10 points apart were read straight across, and the narrow spaces of a tight line were dropped ("אישלאידע"). For spaces between words, and for telling columns from tables, it now goes by the type size where the box is more than 1.2 times that. Pages in other fonts are read as before.
+
 ## 0.4.0
 
 ### What you will notice
