@@ -37,6 +37,46 @@ def column_major() -> list[OcrLine]:
 
 
 class OcrRowsTest(unittest.TestCase):
+    def test_one_alphabetical_sequence_continues_down_both_columns(self) -> None:
+        right = ("אגוז", "בצל", "גזר", "דבש", "ורד", "חיטה")
+        left = ("כרוב", "לימון", "מלח", "נענע", "פלפל", "תאנה")
+        first = [line([(word, 2000, 2090)], 350 + 80 * j, "1") for j, word in enumerate(right)]
+        second = [line([(word, 850, 950)], 350 + 80 * j, "2") for j, word in enumerate(left)]
+        heading = line([("מצרכים", 1250, 1500)], 275, "3")
+        source = first + [heading] + second
+        lists = []
+        self.assertEqual(table_rows(source, SCALE, rtl=True, column_lists=lists), [])
+        ordered = ocrrows.place_column_lists(source, lists)
+        self.assertEqual([item.text for item in ordered], [heading.text, *right, *left])
+        self.assertIs(ordered[1].words, first[0].words)
+        self.assertEqual(len({item.paragraph for item in ordered[1:]}), 1)
+
+        # Keep the same order if OCR read the two entries as one line.
+        across = [line([(a, 2000, 2090), (b, 850, 950)], 350 + 80 * j, "1")
+                  for j, (a, b) in enumerate(zip(right, left))]
+        lists = []
+        self.assertEqual(table_rows([heading, *across], SCALE, rtl=True, column_lists=lists), [])
+        ordered = ocrrows.place_column_lists([heading, *across], lists)
+        self.assertEqual([item.text for item in ordered], [heading.text, *right, *left])
+        self.assertEqual({id(word) for item in ordered for word in item.words},
+                         {id(word) for item in [heading, *across] for word in item.words})
+
+        # A paired glossary can be in alphabetical order on just one side.
+        paired = [line([(word, 850, 950)], 350 + 80 * j, "2")
+                  for j, word in enumerate((left[3], left[0], left[5], left[2], left[1], left[4]))]
+        (table,) = table_rows(first + paired, SCALE, rtl=True)
+        self.assertEqual([[cell[0].text for cell in row] for row in table.rows],
+                         [[a.text, b.text] for a, b in zip(first, paired)])
+
+    def test_list_numbers_continue_across_the_gutter(self) -> None:
+        def items(first, x):
+            return [line([(f"({n + first}) פריט", x, x + 150)], 350 + 80 * n, str(x))
+                    for n in range(6)]
+
+        right = items(1, 2000)
+        self.assertEqual(table_rows(right + items(7, 900), SCALE, rtl=True), [])
+        self.assertEqual(len(table_rows(right + items(1, 900), SCALE, rtl=True)), 1)
+
     def test_columns_read_one_after_another_come_back_in_rows(self) -> None:
         lines = column_major()
         tables = table_rows(lines, SCALE, rtl=True)
@@ -102,6 +142,79 @@ class OcrRowsTest(unittest.TestCase):
         self.assertEqual(read(("שם:", "דפנה")), rows)
         # The same line below the list stays out of it, as before.
         self.assertEqual(read(("בוקר", "ערב"), [(2200, 658, 2240, 698)], at=660), rows)
+
+    @staticmethod
+    def two_page_columns(shift):
+        """Labels and amounts in each of two page columns; those on the left stand ``shift`` pixels lower. Read column by column."""
+        goods = ("לחם", "חלב", "ביצים", "תפוחים", "קמח", "סוכר", "שמן", "מלח")
+        return [line([(f"{100 + 10 * r + side}" if amounts else goods[r], *x)], 300 + 60 * r + shift * side, f"{side}{amounts}")
+                for side, xs in enumerate((((2000, 2200), (1500, 1640)), ((1200, 1400), (700, 840))))
+                for amounts, x in enumerate(xs) for r in range(len(goods))]
+
+    def test_the_tables_of_two_page_columns_are_two_tables(self) -> None:
+        """The rows have the same distance from each other in both, but they are not level: no row goes over both columns."""
+        tables = table_rows(self.two_page_columns(26), SCALE, rtl=True)
+        self.assertEqual([(len(t.rows), len(t.rows[0])) for t in tables], [(8, 2)] * 2)
+        self.assertEqual(sorted(t.column for t in tables), [(700, 1400), (1500, 2200)])
+
+    def test_rows_that_are_level_over_the_whole_page_are_one_table(self) -> None:
+        tables = table_rows(self.two_page_columns(0), SCALE, rtl=True)
+        self.assertEqual([(len(t.rows), len(t.rows[0]), t.column) for t in tables], [(8, 4, None)])
+
+    @staticmethod
+    def running(text, left, right, top, block):
+        """A line of running text from ``left`` to ``right``, its first word on the right."""
+        words = text.split()
+        step = (right - left) / len(words)
+        return line([(word, right - step * (k + 1) + 12, right - step * k) for k, word in enumerate(words)], top, block)
+
+    def test_running_text_in_both_columns_tells_them_apart_also_when_their_rows_are_level(self) -> None:
+        text = "אנו מודיעים בזה כי הוגשו בקשות אלה לפי החוק"
+        notices = [self.running(text, left, right, top, f"t{left}") for left, right in ((1500, 2200), (720, 1440)) for top in (150, 210)]
+        rows = self.two_page_columns(0)
+        tables = table_rows([*notices, *rows], SCALE, rtl=True)
+        self.assertEqual([(len(t.rows), len(t.rows[0])) for t in tables], [(8, 2)] * 2)
+        columns = ocrrows.page_columns([*notices, *rows], SCALE, rtl=True)
+        self.assertEqual([len(column) for column in columns], [18, 18])
+        self.assertGreater(min(item.bbox[0] for item in columns[0]), max(item.bbox[2] for item in columns[1]))  # the right one first
+
+    def test_text_over_the_whole_page_leaves_a_wide_table_whole(self) -> None:
+        text = "אנו מודיעים בזה כי הוגשו בקשות אלה לפי החוק ולפי התקנות שהותקנו על פיו"
+        over = [self.running(text, 700, 2200, top, "t") for top in (90, 150, 210)]
+        rows = self.two_page_columns(0)
+        tables = table_rows([*over, *rows], SCALE, rtl=True)
+        self.assertEqual([(len(t.rows), len(t.rows[0])) for t in tables], [(8, 4)])
+        self.assertEqual(len(ocrrows.page_columns([*over, *rows], SCALE, rtl=True)), 1)
+
+    def test_one_line_of_text_over_both_sides_is_enough_to_leave_a_form_whole(self) -> None:
+        text = "אנו מודיעים בזה כי הוגשו בקשות אלה לפי החוק"
+        notices = [self.running(text, left, right, top, f"t{left}") for left, right in ((1500, 2200), (720, 1440)) for top in (150, 210)]
+        over = self.running(text, 720, 2200, 1000, "o")
+        self.assertEqual(len(ocrrows.page_columns([*notices, *self.two_page_columns(0)], SCALE, rtl=True)), 2)
+        self.assertEqual(len(ocrrows.page_columns([*notices, *self.two_page_columns(0), over], SCALE, rtl=True)), 1)
+        marks = [self.running("4 | 0 | 5 | 7 | 6", left, right, top, f"t{left}") for left, right in ((1500, 2200), (720, 1440)) for top in (150, 210)]
+        self.assertEqual(len(ocrrows.page_columns([*marks, *self.two_page_columns(0)], SCALE, rtl=True)), 1)
+
+    def test_a_table_is_placed_in_its_page_column(self) -> None:
+        from types import SimpleNamespace
+        from heocr.pdf.reader import _joins_tables, _place_tables
+
+        def block(name, *bbox, kind="text"):
+            return SimpleNamespace(name=name, bbox=list(bbox), kind=kind, flags=[])
+
+        def placed(columns):
+            doc = SimpleNamespace(blocks=[block("right, top", 300, 10, 500, 50), block("right, bottom", 300, 200, 500, 250),
+                                          block("left, top", 50, 10, 250, 90), block("left, bottom", 50, 220, 250, 260)])
+            _place_tables(doc, 0, tables, columns)
+            return [b.name for b in doc.blocks]
+
+        tables = [block("right table", 300, 60, 500, 190, kind="table"), block("left table", 50, 100, 250, 210, kind="table")]
+        self.assertEqual(placed([(300, 500), (50, 250)]),
+                         ["right, top", "right table", "right, bottom", "left, top", "left table", "left, bottom"])
+        self.assertEqual(placed(()), ["right, top", "right table", "left table", "right, bottom", "left, top", "left, bottom"])
+        self.assertTrue(_joins_tables([block("both", 50, 60, 500, 210, kind="table")], tables))
+        self.assertFalse(_joins_tables(tables, tables))
+        self.assertFalse(_joins_tables([block("below both", 50, 300, 500, 400, kind="table")], tables))
 
     def test_a_number_given_twice_is_dropped_once(self) -> None:
         # A number split over two blocks is read again whole, and both pieces then carry it and its box.
