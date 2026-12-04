@@ -2394,6 +2394,9 @@ class _OcrLineRecords:
     attached: set[int] = field(default_factory=set)
 
 
+_LateScanRows = tuple[list[tuple[Line, Line, bool]], dict[int, OcrLine]]
+
+
 def _ocr_block(index, engine, lines, group, dpi, flags, attached) -> Block:
     """Project the line readings and their aggregate checks onto one output block."""
     text = "\n".join(line.text for line in lines)
@@ -2858,7 +2861,7 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
         if sure is not None:  # doubtful: the page is read the ordinary way too, and the fuller reading stays
             pieces = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
             del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
-    _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
+    late_rows = _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
     if pieces is not None and _letters_by_sureness(pieces[0]) * PIECES_AGAINST >= _letters_by_sureness(doc.blocks[first_block:]):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
     if sure is not False:  # it was read as a photo first
@@ -2866,6 +2869,14 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
     elif not by_camera and page_class in OCR_CLASSES:
         _read_misread_tables_by_pieces(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn,
                                        (first_block, first_unread, first_page))
+    if late_rows:
+        from heocr.pdf.ocrfieldrows import join_selected_rows
+
+        blocks = doc.blocks[first_block:]
+        header = join_selected_rows(blocks, *late_rows)
+        doc.blocks[first_block:] = blocks
+        if header:
+            doc.pages[-1].flags.append("reading_order_ocr_header_reference")
 
 
 def _photo_unsure(doc: Document, index: int, first_block: int, first_page: int) -> None:
@@ -2932,19 +2943,22 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
 
 
 def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-                       rendered=None, *, turn=None, **options) -> None:
-    """``_ocr_page_once``; when the page comes out mostly unread, one plain reading."""
+                       rendered=None, *, turn=None, **options) -> _LateScanRows | None:
+    """Read the page, with a plain reread when mostly unread, and keep the selected reading's row proposals."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
-    _ocr_page_once(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
+    late_rows = _ocr_page_once(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _ordinary_reading(doc)
             or not _mostly_unread(doc.pages[-1], doc.unread[first_unread:]) or "few_text_marks" in signals or time_up(doc)):
-        return
+        return late_rows
     image, scale = rendered if rendered is not None else _render(page)
     size = image.size
     if turn is not None:
         image, flags = turn[1], flags + ["ocr_page_turned"]
-    if _plain_reread(doc, index, (image, scale), list(flags), first_block, first_unread) and turn is not None:
-        _unquarter_records(doc, first_block, first_unread, index, turn[0], (size[0] / scale, size[1] / scale))
+    if _plain_reread(doc, index, (image, scale), list(flags), first_block, first_unread):
+        if turn is not None:
+            _unquarter_records(doc, first_block, first_unread, index, turn[0], (size[0] / scale, size[1] / scale))
+        return None
+    return late_rows
 
 
 PIECES_MIN_CONFIDENCE = 60.0  # a photo read piece by piece is kept when its words average this much; else it is read as any page
@@ -3410,10 +3424,11 @@ def _flag_blocks_at(doc: Document, first: int, box, flag: str) -> None:
 
 def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                    rendered=None, *, camera_jpeg: bool = False, form_image=None, colour_image=None, hybrid_image=None,
-                   turn=None) -> None:
+                   turn=None) -> _LateScanRows | None:
     """Read a page by OCR. ``rendered`` is (image, pixels per point) when the page is already an
     image (an image file, D4b); otherwise the PDF page is rendered. ``turn`` is the quarter turn the page is to be read
-    in, as ``orientation.best_turn`` gives it; its reading may be missing (None)."""
+    in, as ``orientation.best_turn`` gives it; its reading may be missing (None).
+    Row proposals are applied to the surviving lines after the page's table retry is judged."""
     hybrid = doc._hybrid
     gated = hybrid is not None and hybrid.confidence is not None
     if hybrid is not None and not gated and hybrid.eligible(doc, signals):
@@ -3893,10 +3908,21 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     form_grid = doc._form_grid_recovery and page_class == "T5"
     line_records = _OcrLineRecords() if record_lines or gated or scan_marks or form_grid else None
     running = [line for line in result.lines if id(line) not in taken]
-    if doc._rtl and not (doc._photo or camera_jpeg or grids or rectified):
-        from heocr.pdf.ocrfieldrows import detached
+    late_rows = []
+    if doc._rtl and not (doc._photo or camera_jpeg):
+        from heocr.pdf.ocrfieldrows import detached, detached_on_tracks, header_reference
 
-        fields = detached(running, scale, unruled)
+        fields = detached(running, scale, unruled) if not (grids or rectified) else {}
+        if not page_failed:
+            late = detached_on_tracks(running, scale, places.box, fields)
+            reference = header_reference(running, page_image.width, page_image.height, places.box)
+            header = (reference is not None and 0 not in fields and 0 not in late
+                      and reference not in fields.values() and reference not in late.values())
+            if header:
+                late[0] = reference
+            late_rows = [(id(running[i]), id(running[j]), header and i == 0) for i, j in late.items()]
+            if late_rows and line_records is None:
+                line_records = _OcrLineRecords()
         if fields:
             values = set(fields.values())
             running = [replace(_one_line([line, running[fields[i]]], i), paragraph=line.paragraph,
@@ -4107,6 +4133,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
               "status": "ocr" if found and not (short or page_failed or spots_unread) else "partial" if found else "unread"}, flags,
              ink_unread=bool(spots_read and mostly_unread), letters_added=letters_added)
     )
+    if late_rows:
+        records = {id(reading): line for block in doc.blocks[first_block:] for line in block.lines or ()
+                   if (reading := line_records.by_line.get(id(line))) is not None}
+        pairs = [(records[i], records[j], header) for i, j, header in late_rows if i in records and j in records]
+        return (pairs, line_records.by_line) if pairs else None
+    return None
 
 
 # Unruled tables on OCR pages (``heocr.pdf.ocrrows``): off, the table stays as OCR text.
