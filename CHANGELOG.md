@@ -7,6 +7,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 ## Unreleased
 
 - **Faint scans: a table put together from only some of its columns** (#370) is noticed and read again with the photo reader. 0.4.1 kept it, with the other columns as loose figures beside it.
+- **A line model (`crnn_model`) now works with heocr's own layout on scans and photos.** Turned pages, the second plain reading, photos read piece by piece, misread tables and tables without rules no longer switch it off or pass it by. Tesseract finds the lines, the model reads them. Tesseract's text stays where the model is unsure or can't write what is printed, and where it sees nothing but Tesseract was sure of the line. Where the two read different figures, the record has both and a flag (`number_readers_differ`). Without a line model nothing changes.
 - **PDFs: a page of notes in a Hebrew document is read from the right column also when most of the notes are in English** (#369). The numbers of the notes decide: they go on from the right column to the left one.
 - **Scans of forms: a phone number or date stands beside its label** when Tesseract read it correctly but left it at the end of the page. And a list of amounts keeps its column names when one of them is a year or a period, such as "2025" or "רבעון 1".
 - **Scans: a list that runs down two or three columns is read down the columns.** An alphabetical or numbered list used to be taken for a table and read row by row.

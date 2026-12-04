@@ -33,10 +33,11 @@ def _rows_inside(table, pieces) -> int:
 
 def rows_apart(blocks) -> int:
     """The most rows whose cells were read as separate lines: rows one after another outside any table, or those inside the box of
-    a table without ruling lines that does not hold them. Such a table was put together from some of its columns only."""
+    a table without ruling lines that does not hold them. Such a table was put together from some of its columns only. A line that
+    a line model emptied counts by Tesseract's words: where the lines stand is Tesseract's finding."""
     blocks = list(blocks)
     pieces = [line.bbox for block in blocks if block.kind != "table" for line in block.lines or ()
-              if line.bbox and line.text.strip() and len(line.text.split()) <= SHORT_WORDS]
+              if line.bbox and 0 < len(line.text.split() or line._words) <= SHORT_WORDS]
     inside = max((_rows_inside(block.bbox, pieces) for block in blocks
                   if block.kind == "table" and block.bbox and "unruled_table" in block.flags), default=0)
     if len(pieces) < MIN_LINES:
