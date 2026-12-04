@@ -61,6 +61,12 @@ class PiecesOnScansTest(unittest.TestCase):
                 self.assertEqual(len(doc.pages), 1)
                 self.assertEqual([u.reason for u in doc.unread], [])  # what the replaced reading reported goes with it
 
+    def test_photo_retry_keeps_signers_with_explicit_captions(self):
+        self.found = [Piece((x, y), 140, 30, 0.0) for y in (250, 287) for x in (850, 350)]
+        engine = Reader(["ליה נווה", "אדם ורדי", "חתימת המשכירה", "חתימת השוכר"])
+        doc = self.extract(ordinary("טקסט", ["table_cell_garbled"]), engine)
+        self.assertEqual([block.text for block in doc.blocks], ["ליה נווה\nחתימת המשכירה", "אדם ורדי\nחתימת השוכר"])
+
     def test_a_table_made_of_some_of_its_columns_is_read_again(self):
         rows = [(name, str(12 + k), str(340 + k), str(900 + k)) for k, name in enumerate(("כוסות", "ספרים", "מדפים", "ערכות", "מנורות"))]
         centres = (1050, 750, 450, 150)
