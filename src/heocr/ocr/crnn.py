@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
-from heocr.ocr.settle import round_letters, settle, signed
+from heocr.ocr.settle import round_letters, settle, signed, values
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
@@ -148,7 +148,7 @@ class LineReading(NamedTuple):
     words: list[dict] | None = None  # with scores, when asked for: of ``scored``, the model's own text before any repair
     scored: str | None = None
     unsure: frozenset[str] = frozenset()  # its Hebrew words with a letter under ``UNSURE_LETTER``
-    signs: tuple[str, str] = ("", "")  # the numbers with a plus or a minus, Tesseract's and the model's, where these differ
+    signs: tuple[str, str] = ("", "")  # Tesseract's numbers and the model's where only a sign or a separator differs
 
 
 def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
@@ -166,7 +166,14 @@ def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
         if english or near(reading.left) > near(reading.text):
             reading = reading._replace(text=reading.left)
     signs = signed(first), signed(reading.text)
-    return reading._replace(text=settle(reading.text, first, words), signs=tuple(map(" ".join, signs)) if sorted(signs[0]) != sorted(signs[1]) else ("", ""))
+    if sorted(signs[0]) == sorted(signs[1]):
+        signs = [], []
+    text = settle(reading.text, first, words)
+    seen, now = Counter(values(reading.text)), Counter(values(text))
+    gone, new = list((seen - now).elements()), list((now - seen).elements())
+    if sorted(re.sub(r"\D", "", number) for number in gone) == sorted(re.sub(r"\D", "", number) for number in new):  # "15.00" for the model's "1500"
+        signs = signs[0] + new, signs[1] + gone
+    return reading._replace(text=text, signs=tuple(map(" ".join, signs)))
 
 
 def _sureness(line) -> float:
@@ -196,7 +203,7 @@ def number_reading(words, text: str, reading: LineReading, bbox) -> dict:
         return {"first": reading.signs[0], "second": reading.signs[1], "first_confidence": None, "second_confidence": None,
                 "second_model": "crnn", "bbox": [round(v, 2) for v in bbox], "used": False}
     sure_first = [confidence for figure, confidence in tesseract_figures(words) if figure in only_first]
-    return {"first": " ".join(only_first.elements()), "second": " ".join(only_second.elements()),
+    return {"first": " ".join(filter(None, [*only_first.elements(), reading.signs[0]])), "second": " ".join(filter(None, [*only_second.elements(), reading.signs[1]])),
             "first_confidence": round(min(sure_first), 1) if sure_first else None,
             "second_confidence": _share([confidence for figure, confidence in reading.figures if figure in only_second]),
             "second_model": "crnn", "bbox": [round(v, 2) for v in bbox], "used": True}

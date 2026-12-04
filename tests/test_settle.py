@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import unittest
 
-from heocr.ocr.settle import round_letters, settle, signed
+from heocr.ocr.crnn import LineReading, ordered_as
+from heocr.ocr.settle import round_letters, settle, signed, values
 
 
 class SettleTest(unittest.TestCase):
@@ -77,6 +78,17 @@ class SettleTest(unittest.TestCase):
         self.assertEqual(signed("19.3-,29+ 4.5%- 2020- 5-"), ["-19.3", "+29", "-4.5"])
         self.assertEqual(signed("שוטף + 60"), ["+60"])
         self.assertEqual(signed("5 + 4 = 9, התשפ\"ו -2026"), [])
+
+    def test_a_printed_four_stays(self):
+        self.check(("חדרים 4 מתוך 5", "חדרים + מתוך 5", "חדרים 4 מתוך 5"), ("דירה 4", "דירה +", "דירה 4"), ("5 4 9", "5 + 9", "5 + 9"), ("ב-20°C4", "ב-20°C", "ב-20°C"), ("20°C4", '20"C+', "+20°C"))
+        self.assertEqual(settle("* הערה", "+ הערה", [("+", 20.0)]), "* הערה")
+
+    def test_a_separator_that_changes_the_number_is_recorded(self):
+        self.assertEqual(values("1,500 1500 15.00 12.05.26 120526 4/7"), ["1500", "1500", "15.00", "120526", "4/7"])
+        for read, first, signs in (("יתרה 1500", "יתרה 15.00", ("15.00", "1500")), ("תיק 47", "תיק 4/7", ("4/7", "47")), ("יתרה 1500", "יתרה 1,500", ("", "")), ("יום 120526", "יום 12.05.26", ("", "")), ("at 18.00", "at 18:00", ("", "")),
+                                   ("הסכום 29.648.54", "הסכום 29,648.54", ("", ""))):
+            with self.subTest(read):
+                self.assertEqual(ordered_as(LineReading(read), first).signs, signs)
 
     def test_time_zones(self):
         self.check(("שעון: UTC42,UTC4+9,UTC-4.", "שעון: UTC+2, UTC+9, UTC-4.", "שעון: UTC+2, UTC+9, UTC-4."), ("(UTC-+1)", "(UTC+1)", "(UTC+1)"), ("GMT43:30", "GMT+3:30", "GMT+3:30"),

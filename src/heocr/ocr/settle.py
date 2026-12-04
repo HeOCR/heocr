@@ -33,6 +33,7 @@ _ONE_NUMBER = re.compile(r"[*+±(-]*(?:4[*+±-]+)?\d(?:[\d.,]*\d)?[%°]?[₪$€
 _PLUS_AS_LETTER = re.compile(r"(?<=[\d%-])ד$|^[Hידן](?=-?\d)|^[<>](?=\d)")
 _AFTER = re.compile(r"(?<!\w)(?<!\d[.,])(?:(\d[\d.,]*\d|\d)(%?)\+(?![\w+])|(\d[\d.,]*[.,]\d+)(%?)-(?![\w-]))")  # "58.40+" is how "+58.40" looks in a Hebrew line
 _PLUS_SEEN = re.compile(r"(?<![\w.,*+-])(?:--|\+-|-\+)-?(?=\d)|(?:(?<=[.,]\d\d)|(?<=[.,]\d))(%?)(?:--|\+-|-\+)(?![\w+-])|(?<=\d[.,]\d)(\d*%?)ד(?![\w\"'׳״])")  # nobody prints these
+_VALUE = re.compile(r"\d(?:[\d.,:/]*\d)?")
 _YEAR = re.compile(r"-(?:1[89]|20)\d\d")  # the hyphen of "התשפ"ו-2026", where a reader has a space before it
 _APART = re.compile(r"(?<!\w)(?<!\d\s)\+\s+(?=[.,]?\d)")  # "+ 58.40", and no sum
 _ZONE = re.compile(r"(?<![A-Za-z])(UTC|GMT)\s?(H?[*+±\d:–-]*\d)")
@@ -181,7 +182,7 @@ def _temperatures(text: str, first: str) -> str:
             if there and (digits == number or "+" in there[1] + there[2]):
                 at, number = there.end(), digits
                 before = there[1] if not re.search(r"[\dא-ת]$", first[:there.start(1)]) else ""  # a hyphen after a prefix
-                signs += before + there[2]
+                signs = (signs if "+" in there[2] + before else signs.rstrip("4")) + before + there[2]  # Tesseract has it without a plus: a speck
                 break
         sign = "±" if "±" in signs else "+" if set("+*4דH") & set(signs) else "-" if signs else ""
         return f"{prefix}{sign}{number}°{letter}"
@@ -386,8 +387,10 @@ def settle(text: str, first: str, words=()) -> str:
             out.append("+")
         elif kind == "replace":
             i = 0
-            for token in ours:
-                if theirs[i:i + 1] == ["+"] and (token == "4" or not token.strip(_SIGN_MARKS + "–—")) and len(ours) == len(theirs):
+            for at, token in enumerate(ours):
+                beside = [bool(re.match(r"[₪$€£]?\d", word)) for word in (words[b0 + at - 1] if b0 + at else "", words[b0 + at + 1] if b0 + at + 1 < len(words) else "")]
+                if theirs[i:i + 1] == ["+"] and len(ours) == len(theirs) and (
+                        all(beside) if token == "4" else not token.strip(_SIGN_MARKS + "–—") and (any(beside) or sure.get("+", 100.0) >= SURE)):  # "5 4 9", and not "דירה 4"
                     out.append("+")
                     i += 1
                     continue
@@ -412,3 +415,10 @@ def settle(text: str, first: str, words=()) -> str:
             out.extend(_word(token, other, sure.get(other, 100.0)) for token, other in zip(ours, theirs)) if kind == "equal" else out.extend(ours)
     out = [_PLUS_SEEN.sub(lambda m: (m[1] or m[2] or "") + "+", word) for word in out]
     return samekh(" ".join(out) if out != text.split() else text, first)
+
+
+def values(text: str) -> list[str]:
+    """The plain numbers of a line by what they say: "1500" and "15.00" are two, "1500" and "1,500" are one. Dates, times and numbers of no
+    proper form aren't in it."""
+    found = (number.replace(",", "") if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", number) else number for number in _VALUE.findall(_plain(text)))
+    return [number for number in found if re.fullmatch(r"\d+(?:[./]\d+)?", number)]
