@@ -197,7 +197,7 @@ def detect_pointed(doc, page_count, read_page) -> None:
     from heocr.ocr import OcrUnavailable, pointed_probe as probe
 
     settings = doc._ocr_settings
-    if not settings or not settings.pop("detect_pointed", False):
+    if not settings or not settings.pop("detect_pointed", False) or page_count < 2:
         return
     samples = []
     for index in probe.page_indexes(page_count):
@@ -221,10 +221,11 @@ def detect_pointed(doc, page_count, read_page) -> None:
         return
     if marked / checked < probe.POLICY["marks"]:
         return
-    record["suggestion"] = {
-        "model": "pointed", "reason": "sustained_vowel_marks",
-        "message": "This looks like pointed print. Use --ocr-model pointed to read it.",
-    }
+    if marked >= 5:
+        record["suggestion"] = {
+            "model": "pointed", "reason": "sustained_vowel_marks",
+            "message": "This looks like pointed print. Use --ocr-model pointed to read it.",
+        }
     windows = sorted(((i, p) for i, p in samples if p.strip), key=lambda v: (-v[1].strip_marks, -v[1].marked, v[0]))[:2]
     if len(windows) < 2:
         record["reason"] = "too_few_pointed_pages"
@@ -249,7 +250,7 @@ def detect_pointed(doc, page_count, read_page) -> None:
     record["probe_pages"] = sorted(index for index, _ in windows)
     record["probe"] = [{key: round(value, 4) for key, value in reading.items()} for reading in comparison["pair"]]
     if probe.choose(evidence, probe.POLICY):
-        record.pop("suggestion")
+        record.pop("suggestion", None)
         record.update(
             domain="pointed", model=specialist, reason="pointed_probe_won", automatic=True,
             message="Automatically chose the pointed reader because the vowel marks and sample OCR agreed. "

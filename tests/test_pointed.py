@@ -94,6 +94,29 @@ class PointedTest(TestCase):
         self.assertEqual(route["reason"], "pointed_probe_did_not_win")
         self.assertIn("--ocr-model pointed", route["suggestion"]["message"])
 
+    def test_single_page_skips_the_hint_even_with_sustained_marks(self):
+        page = invented_page(range(17))
+        with patch("heocr.pdf.reader._ocr_page"), patch.object(probe, "sample") as sample:
+            doc = extract(raster(page))
+        sample.assert_not_called()
+        self.assertNotIn("suggestion", doc.options["ocr"]["model_route"])
+
+    def test_five_marked_lines_are_required_for_the_hint(self):
+        page = invented_page(range(17))
+        source = raster(page, page)
+        strip = (.1, .2, .9, .8)
+        for marked, wins, hinted in ((4, False, False), (5, False, True), (4, True, False)):
+            with (self.subTest(marked=marked, wins=wins), patch("heocr.models.resolve"),
+                  patch.object(probe, "sample", side_effect=[probe.Sample(6, 2, strip, 2),
+                                                             probe.Sample(6, marked - 2, strip, marked - 2)]),
+                  patch.object(routes, "_pointed_witness", return_value=witness(wins=wins)) as prose,
+                  patch("heocr.pdf.reader._ocr_page")):
+                doc = extract(source)
+            prose.assert_called_once()
+            route = doc.options["ocr"]["model_route"]
+            self.assertEqual("suggestion" in route, hinted)
+            self.assertEqual(route.get("automatic", False), wins)
+
     def test_hint_when_pointed_model_is_unavailable(self):
         page = invented_page(range(17))
         with (patch("heocr.models.resolve", side_effect=ModelError("missing")),
