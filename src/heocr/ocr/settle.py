@@ -195,7 +195,12 @@ def _temperatures(text: str, first: str) -> str:
             if there and (digits == number or "+" in there[1] + there[2]):
                 at, number = there.end(), digits
                 before = there[1] if not re.search(r"[\dא-ת]$", first[:there.start(1)]) else ""  # a hyphen after a prefix
-                signs = (signs if "+" in there[2] + before else signs.rstrip("4")) + before + there[2]  # Tesseract has it without a plus: a speck
+                theirs = before + there[2]
+                if "+" not in theirs:
+                    signs = signs.rstrip("4")  # a speck
+                if "-" in theirs and "+" not in signs:  # and the model has a star
+                    signs = ""
+                signs += theirs
                 break
         sign = "±" if "±" in signs else "+" if set("+*4דH") & set(signs) else "-" if signs else ""
         return f"{prefix}{sign}{number}°{letter}"
@@ -229,9 +234,10 @@ def _sums(text: str, first: str) -> str:
 
 def mostly_latin(first: str, second: str) -> bool:
     """Whether a line is one for Tesseract: by both readings under a fifth of its letters are Hebrew. The model learned from Hebrew documents.
-    In English lines it earns nothing and loses signs. A code alone in its line ("K7-0045") isn't one, and "24°C" or "x + 7 = 15" holds no
-    Latin words."""
-    hebrew, words = len(_HEBREW.findall(first + second)), _MEASURE.sub(" ", first)
+    In English lines it earns nothing and loses signs. A code alone in its line ("K7-0045") isn't one, and "24°C", "2.3 bar" or "x + 7 = 15" holds
+    no Latin words."""
+    hebrew = len(_HEBREW.findall(first + second))
+    words = " ".join(word for word in _MEASURE.sub(" ", first).split() if not _unit(_core(word).strip("()")))  # "2.3 L/min", "760 mmHg"
     if not _LATIN.search(second) or not re.search("[A-Za-z]{2}", words) and not any(_GRADE.fullmatch(_core(word)) for word in words.split()) or hebrew >= 0.2 * (hebrew + len(_LATIN.findall(first + second))):
         return False
     return not (_CODE.fullmatch(_core(first.strip())) and _CODE.fullmatch(_core(second.strip())))
@@ -285,8 +291,8 @@ def _latin(core: str, known: str, sure: float) -> str | None:
             out.append("".join(c for c in ours if c not in _OTHER_SIGNS) if sure >= SURE else ours)
         elif len(theirs) == len(ours):
             out.append("".join(t if t in _OTHER_SIGNS else o for t, o in zip(theirs, ours)))
-        else:
-            out.append(theirs)
+        else:  # the signs, and of Tesseract's letters those that the model has nothing for; never a digit of its own
+            out.append("".join(c for c in theirs if c in _OTHER_SIGNS or not (ours or c.isdigit())) + "".join(c for c in ours if c.isdigit()) if re.search(r"\d", theirs + ours) else theirs)
     return "".join(out)
 
 
@@ -376,7 +382,7 @@ def _word(token: str, other: str, sure: float) -> str:
         return _as_written(before + known + after, token)
     if known.startswith(("+", "-")) and core == known[1:] + known[0] and known[1:2].isdigit():  # the same sign, and Tesseract has it before the number
         return _as_written(before + known + after, token)
-    if _PLUS.search(known) and (bare := core if set(_SIGNS) & set(known) else _PLUS_AS_LETTER.sub("", core)) and not _LATIN.search(bare + known) and not _HEBREW.search(bare):
+    if _PLUS.search(known) and (bare := core if set(_SIGNS) & set(known) or core[0] == known[0] else _PLUS_AS_LETTER.sub("", core)) and not _LATIN.search(bare + known) and not _HEBREW.search(bare):
         # The model saw few plus signs in training: for one it writes a star, a minus, a 4, a ד, an H or nothing. So the sign is Tesseract's, however
         # sure it is, and the digits are the model's. Where it has one more and that is a 4 at either end, this is the plus. Where
         # the two have another number of digits, Tesseract's stay if it is sure of them.
@@ -551,8 +557,10 @@ def settle(text: str, first: str, words=()) -> str:
                     i += 1
         else:
             out.extend(_word(token, other, sure.get(other, 100.0)) for token, other in zip(ours, theirs)) if kind == "equal" else out.extend(ours)
-    minus = {re.sub(r"\D", "", word) for word in known if re.search(r"^\W*-\d|\d%?-\W*$", word)}
-    out = [_PLUS_SEEN.sub(lambda m: (m[1] or m[2] or "") + ("-" if re.sub(r"\D", "", word) in minus else "+"), word) for word in out]
+    if any(map(_PLUS_SEEN.search, out)):  # a minus of Tesseract's that no other word of the line has is this one's
+        others = {_core(word) for word in out if not _PLUS_SEEN.search(word)}
+        minus = [word for word in map(_core, known) if "-" in word and not _HEBREW.match(word) and word not in others]
+        out = [_PLUS_SEEN.sub(lambda m: (m[1] or m[2] or "") + ("-" if minus else "+"), word) for word in out]
     if _HEBREW.search(first):
         out = [_SIGN_FIRST.sub(r"\2\1", word) for word in out]
     return samekh(" ".join(out) if out != text.split() else text, first)
