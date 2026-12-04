@@ -66,6 +66,7 @@ from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
 from heocr.pdf.ocrmargins import attach_margin_numbers
 from heocr.pdf.ocrorder import order_across_disjoint_gaps
+from heocr.pdf.ocrpanels import TextPanels, headed_panels
 from heocr.pdf.ocrrows import TableRows, page_columns, place_column_lists, table_rows
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
 from heocr.pdf.ocrpixel import recover_pixel_lines
@@ -3366,15 +3367,18 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     place(level.rows())
     columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
     found_tables = [table_rows(column, scale, doc._rtl, cell_lines=True) if OCR_TABLE_ROWS else [] for column in columns]
+    panels = {id(table): panel for column, tables in zip(columns, found_tables)
+              for table in tables if (panel := headed_panels(table, column, doc._rtl)) is not None}
     place(level.boxes)
     parts = []  # a table splits its page column: what is above it, the table, what is below
     for column, tables in zip(columns, found_tables):
         tables.sort(key=lambda t: t.bbox[1])
-        held = {id(line) for table in tables for line in table.lines}
+        held = {id(line) for table in tables for line in (panels[id(table)].lines if id(table) in panels else table.lines)}
         rest = [[*line.bbox, line] for line in column if id(line) not in held]
         for table in tables:
             middle = (table.bbox[1] + table.bbox[3]) / 2
-            parts += [[b for b in rest if b[1] + b[3] < 2 * middle], table]
+            part = panels[id(table)] if id(table) in panels else table
+            parts += [[b for b in rest if b[1] + b[3] < 2 * middle], part]
             rest = [b for b in rest if b[1] + b[3] >= 2 * middle]
         parts.append(rest)
     ordered, number = [], 0
@@ -3383,7 +3387,9 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
             ordered.append(part)
             continue
         out = []
-        for block in found.in_order(part, doc._rtl, level.lean):
+        groups = ([[[line] for line in column] for column in part.columns] if isinstance(part, TextPanels)
+                  else found.in_order(part, doc._rtl, level.lean))
+        for block in groups:
             number, above = number + 1, None
             for row in block:
                 top, bottom = min(line.bbox[1] for line in row), max(line.bbox[3] for line in row)
@@ -3426,7 +3432,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                             block.flags.append(UNCONFIRMED)
                             block.checks = {**(block.checks or {}), "figures_unconfirmed": doubtful}
         characters += count
-    return characters, any(found_tables)
+    return characters, any(isinstance(part, TableRows) for part in parts)
 
 
 UNCONFIRMED = ocrretryfigures.UNCONFIRMED  # a table, cell or row holds a figure that no second reading bore out
@@ -4019,12 +4025,18 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 signals["ocr_phone_geometry_line_sha256"] = corrected.line_model_sha256
             elif profile := doc.options["ocr"].get("profile"):
                 signals["ocr_phone_geometry_line_sha256"] = profile["line_model_sha256"]
+    with places.lines(result.lines):
+        panels = [panel for table in unruled if (panel := headed_panels(table, result.lines, doc._rtl)) is not None]
+    if panels:
+        panel_lines = {id(line) for panel in panels for line in panel.lines}
+        unruled = [table for table in unruled if all(id(line) not in panel_lines for line in table.lines)]
+        taken = {id(line) for table in unruled for line in table.lines}
     columns = None
     if layout and doc._rtl:
         ltr_changes += ocr_layout.normalize_ltr(line for line in result.lines if id(line) not in taken)
         if ltr_changes:
             signals["ocr_layout_ltr_runs"] = ltr_changes
-        if not (unruled or grids or rectified):
+        if not (unruled or grids or rectified or panels):
             with places.lines(result.lines):
                 columns = ocr_layout.column_order(result.lines, page_image.width)
             if columns is not None:
@@ -4064,6 +4076,18 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             running = [replace(_one_line([line, running[fields[i]]], i), paragraph=line.paragraph,
                                latin_runs_reread=line.latin_runs_reread + running[fields[i]].latin_runs_reread)
                        if i in fields else line for i, line in enumerate(running) if i not in values]
+    if panels:
+        for number, panel in enumerate(panels):
+            held = {id(line) for line in panel.lines}
+            top = min(line.bbox[1] for line in panel.lines)
+            rest = [line for line in running if id(line) not in held]
+            before = [line for line in rest if line.bbox[1] < top]
+            after = [line for line in rest if line.bbox[1] >= top]
+            body = [replace(line, paragraph=(f"panel:{number}:{side}:{line.paragraph[0]}", line.paragraph[1]))
+                    for side, column in enumerate(panel.columns) for line in column]
+            running = before + body + after
+        columns = running
+        flags = flags + ["reading_order_ocr_headed_panels"]
     untabled = OcrResult(place_column_lists(running, column_lists))
     if ticks and image is ticks_on:
         untabled = tickboxes.put_back(untabled, tickboxes.outside(ticks, [t.bbox for t in grids], scale), scale * 72, place=places.box)

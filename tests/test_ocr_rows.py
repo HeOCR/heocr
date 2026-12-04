@@ -42,6 +42,23 @@ def column_major() -> list[OcrLine]:
 
 
 class OcrRowsTest(unittest.TestCase):
+    def test_two_widely_separated_headed_panels_keep_their_own_entries(self) -> None:
+        from heocr.pdf.ocrpanels import headed_panels
+
+        def column(edge, entries, block):
+            return [line([(a, edge - 65, edge), (b, edge - 130, edge - 90), (str(120 + i), edge - 190, edge - 150)],
+                         370 + 76 * i, block) for i, (a, b) in enumerate(entries)]
+
+        right = column(2150, [("פתיחת", "חשבון"), ("עדכון", "כתובת"), ("הזמנת", "ציוד"), ("שינוי", "הרשאה")], "1")
+        left = column(1060, [("קבלת", "טופס"), ("בדיקת", "רישום"), ("אישור", "בקשה"), ("תיאום", "בדיקה")], "2")
+        heads = [line([("פעולות", 2070, 2150)], 263, "1"), line([("הערות", 990, 1060)], 265, "2")]
+        (body,) = table_rows(right + left, SCALE, rtl=True)
+        panels = headed_panels(body, right + left + heads, rtl=True)
+        self.assertEqual(panels.columns, [[heads[0], *right], [heads[1], *left]])
+        self.assertIsNone(headed_panels(body, right + left + heads[:1], rtl=True))
+        body.horizontal_rules = True
+        self.assertIsNone(headed_panels(body, right + left + heads, rtl=True))
+
     def test_tilted_table_requires_text_above_and_in_its_column(self) -> None:
         from heocr.pdf import reader
 
@@ -413,6 +430,30 @@ class OcrRowsReaderTest(unittest.TestCase):
 
         pdf = make_pdf([PdfPage(images=[(0, 0, 595, 842)], image_gray=0xFF)])
         return heocr.extract(pdf, tesseract=self.FAKE, ocr_model="heb", check_numbers=False)
+
+    def test_each_panel_heading_and_entries_precede_the_next_panel(self):
+        rows = [self.tsv.read_text(encoding="utf-8").splitlines()[0]]
+
+        def write(block, number, x, y, words):
+            rows.extend(f"5\t1\t{block}\t1\t{number}\t{i + 1}\t{x - 78 * i}\t{y}\t68\t{H}\t95.0\t{word}"
+                        for i, word in enumerate(words))
+
+        right = ("פתיחת חשבון", "עדכון כתובת", "הזמנת ציוד", "שינוי הרשאה")
+        left = ("קבלת טופס", "בדיקת רישום", "אישור בקשה", "תיאום בדיקה")
+        write(1, 1, 2070, 263, ["פעולות"])
+        for i, item in enumerate(right):
+            write(1, i + 2, 2070, 370 + 76 * i, [*item.split(), str(310 + i)])
+        write(2, 1, 2070, 805, ["סוף", "הדוח"])
+        write(3, 1, 1000, 265, ["הערות"])
+        for i, item in enumerate(left):
+            write(3, i + 2, 1000, 370 + 76 * i, [*item.split(), str(540 + i)])
+        self.tsv.write_text("\n".join(rows), encoding="utf-8")
+        doc = self.extract()
+        self.assertTrue(all(block.kind == "text" for block in doc.blocks))
+        self.assertEqual(doc.text.splitlines(), [
+            "פעולות", *(f"{item} {310 + i}" for i, item in enumerate(right)),
+            "הערות", *(f"{item} {540 + i}" for i, item in enumerate(left)), "סוף הדוח",
+        ])
 
     def test_layout_tilt_restores_phone_to_form_row_and_keeps_source_boxes(self):
         from heocr.pdf import reader
