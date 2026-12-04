@@ -850,7 +850,7 @@ def in_order(boxes, rtl: bool = True, lean: float = 0.0) -> list[list[list]]:
         for way in ways:
             leaning = _one_under_another(_blocks(way, height, 0), height)
             fewer = _across(leaning)
-            if any(len(block) >= COLUMN_ROWS and not _filled([b for row in block for b in row], height, COLUMN_ROWS) for block in leaning[1:]):
+            if any(len(block) >= COLUMN_ROWS and sum(len(row) == 1 for row in block) >= COLUMN_SINGLE * len(block) and not _filled([b for row in block for b in row], height, COLUMN_ROWS) for block in leaning[1:]):
                 continue  # notes in a margin, taken for a column
             if fewer <= LEAN_ACROSS * across or fewer <= across and len(leaning) < len(blocks):
                 blocks, across = leaning, fewer
