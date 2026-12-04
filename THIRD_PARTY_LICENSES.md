@@ -10,7 +10,21 @@ heocr is Apache-2.0. **Its wheel's Python code is pure Python and bundles no thi
 
 ## Hebrew word list
 
-The pointed-print comparison uses a compressed list of 24,000 entries from Tesseract's Apache-2.0 Hebrew training word list. HeOCR removes the vowel marks, keeps only Hebrew words, and discards repeats before taking the first 24,000 entries. [Pinned source](https://github.com/tesseract-ocr/langdata_lstm/blob/07930fd9f246622c26eb5de794d9212ceac432d3/heb/heb.wordlist)
+`src/heocr/ocr/pointed_hebrew.txt.gz` is a modified subset of Tesseract's
+`heb/heb.wordlist` from `tesseract-ocr/langdata_lstm` at commit
+`07930fd9f246622c26eb5de794d9212ceac432d3` (Apache-2.0). The upstream file is
+4,726,820 bytes and has SHA-256
+`b6ff96d712a31f32aa2f89166a8e7c20fde99c073bb8f626a247f4c73597e4e2`.
+[Upstream word list](https://github.com/tesseract-ocr/langdata_lstm/blob/07930fd9f246622c26eb5de794d9212ceac432d3/heb/heb.wordlist)
+· [Upstream licence](https://github.com/tesseract-ocr/langdata_lstm/blob/07930fd9f246622c26eb5de794d9212ceac432d3/LICENSE)
+
+Read the UTF-8 source line by line in its original order. Strip surrounding
+whitespace, normalize to NFKD, and remove characters with a nonzero Unicode
+combining class. Keep only full matches of `[א-ת]{2,}`. Keep each word's first
+occurrence and stop after 24,000 unique words. Write UTF-8 with one word per
+LF-terminated line, then use Python's `gzip.compress(data, compresslevel=9, mtime=0)`.
+The text is 280,850 bytes and the gzip is 88,517 bytes (86.4 KiB), with SHA-256
+`756fcbfd21a231420303e3dd7dffa2188d06672574df7079b24244acfbd229f3`.
 
 ## Runtime dependencies
 
