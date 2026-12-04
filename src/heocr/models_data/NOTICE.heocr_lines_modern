@@ -26,6 +26,8 @@ It was trained on:
   public-domain texts (CC0). No font is distributed with the model.
 The lines were changed for training (cut again, resized, worn, blurred and tilted).
 
+Some lines come from reprints of 1932 to 1936 whose status in the United States is not verified.
+
 heocr uses it to read the lines that Tesseract finds on scans (heocr.ocr.crnn). It is run on the CPU with onnxruntime.
 
 Neither Rivok Labs, Project Ben-Yehuda, Wikisource nor the Knesset endorses heocr.
