@@ -77,6 +77,7 @@ def samekh(text: str, first: str) -> str:
     must have the word with a samekh. Where Tesseract has a nought of its own that the model's line has not, this may be it, and
     nothing is touched."""
     known = {_core(word) for word in first.split()}
+    figures = {re.sub(r"\d", "0", word) for word in known if re.search(r"\d", word)}
     noughts = [sum(bool(_NOUGHT.fullmatch(word)) for word in line.split()) for line in (first, text)]
     if noughts[0] > noughts[1]:
         return text
@@ -85,6 +86,8 @@ def samekh(text: str, first: str) -> str:
         if len(re.findall(r"\d", token)) > 1 or _LATIN.search(re.sub("[oO]", "", token)) or not _HEBREW.search(token):
             return token
         new = _ROUND.sub("ס", token)
+        if len(_HEBREW.findall(token)) == 1 and re.sub(r"\d", "0", _core(token)) in figures:  # "דירה 0א", and Tesseract has a digit there too
+            return token
         if _core(whole := re.sub("[0oO]", "", token)) in known:  # a speck at a whole word
             return whole
         return new if new != token and (_core(new) in known or len(_HEBREW.findall(token)) >= 2 or _ROUND.match(token)) else token
@@ -548,7 +551,8 @@ def settle(text: str, first: str, words=()) -> str:
                     i += 1
         else:
             out.extend(_word(token, other, sure.get(other, 100.0)) for token, other in zip(ours, theirs)) if kind == "equal" else out.extend(ours)
-    out = [_PLUS_SEEN.sub(lambda m: (m[1] or m[2] or "") + "+", word) for word in out]
+    minus = {re.sub(r"\D", "", word) for word in known if re.search(r"^\W*-\d|\d%?-\W*$", word)}
+    out = [_PLUS_SEEN.sub(lambda m: (m[1] or m[2] or "") + ("-" if re.sub(r"\D", "", word) in minus else "+"), word) for word in out]
     if _HEBREW.search(first):
         out = [_SIGN_FIRST.sub(r"\2\1", word) for word in out]
     return samekh(" ".join(out) if out != text.split() else text, first)
