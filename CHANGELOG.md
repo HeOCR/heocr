@@ -13,8 +13,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ### Reading order on official pages
 
-- Margin headings, list amounts, form dates and phone numbers stay beside their labels. Scanned signers stay with their offices. Slightly tilted scans use levelled positions to find which items belong together (#347, #367, #373, #378).
-- Scanned tables keep wrapped and spanning headings together, and tables with only horizontal rules keep their rows. A caption, its table and the text below it stay in order. Levelling a tilted scan preserves the spacing evidence that keeps table rows together. A faint table that was read with only some of its columns can get a second reading (#364, #367, #370, #379, #382).
+- Margin headings, list amounts, form dates and phone numbers stay beside their labels. Scanned signers stay with their offices. Detached short form values can rejoin their captions, and a date or reference beside the issuer stays above the title (#394). Slightly tilted scans use levelled positions to find which items belong together (#347, #367, #373, #378).
+- Scanned tables keep wrapped and spanning headings together, and tables with only horizontal rules keep their rows. A caption, its table and the text below it stay in order. Upright and slightly tilted scans use the same rule for deciding where a table interrupts a paragraph (#391). Levelling a tilted scan preserves the spacing evidence that keeps table rows together. A faint table that was read with only some of its columns can get a second reading (#364, #367, #370, #379, #382).
 - Close columns are read one at a time, including on yellowed scans and in some PDFs printed by a browser. A vertical rule can separate two columns of print. In a Hebrew PDF, numbered notes can establish right-to-left column order even when the notes are mainly in English (#355, #359, #365, #369, #384).
 
 ### Older and pointed print
@@ -28,6 +28,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ### Known limits
 
+- Scan OCR can silently reverse the sign of a printed temperature. Check signed values against the original when the sign matters (#397).
 - Review `#` and `&` inside Hebrew lines, especially beside numbers. Formulas, mathematical notation and file paths can still lose signs or come out in the wrong order.
 - Note marks and the vertical bars between fields can be mistaken for text or left out. Check the original when these marks or a figure matter.
 - Scans set in a digital Rashi font can read worse with the older-print line reader. Use `--no-ocr-line-reader` to compare.
