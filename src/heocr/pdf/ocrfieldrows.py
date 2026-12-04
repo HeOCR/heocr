@@ -1,13 +1,16 @@
-"""Find a recognized phone or date detached from its printed form label."""
+"""Find short OCR values detached from their printed field or header."""
 from __future__ import annotations
 
 import re
 from collections import Counter
 from datetime import date
 
+from heocr.pdf.ocrrows import _pieces
+
 _LABEL = re.compile(r"(?P<kind>(?:מספר )?(?:ה?טלפון|נייד|פקס)|תאריך)(?: [א-ת׳״'\-]+){0,4}:?")
 _PHONE = re.compile(r"(?:\+972[ -]?[1-9]\d?|0\d{1,2})[ -]?\d{3}[ -]?\d{4}")
 _DATE = re.compile(r"(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})")
+_REFERENCE = re.compile(r"\d{2,}[-–]\d{4,}(?:[-–]\d{2,})?")
 _BIDI = str.maketrans("", "", "\u200e\u200f")
 _MAX_GAP_PT = 400  # the A4 study's printed gaps topped out at 378.24 pt
 _LONE_GAP_PT = 150  # a larger gap needs another field on the same two tracks
@@ -29,6 +32,30 @@ def _value(text):
             return None
         return "date"
     return None
+
+
+def header_reference(lines, width, page_height, place):
+    """Find an isolated date or reference on the issuer line of a two-line scan header."""
+    if len(lines) < 3:
+        return None
+    issuer, heading = (place(line.bbox) for line in lines[:2])
+    height = issuer[3] - issuer[1]
+    if (height <= 0 or issuer[0] < 0.5 * width or issuer[1] > 0.12 * page_height
+            or abs(issuer[2] - heading[2]) > height or not 0 <= heading[1] - issuer[3] <= 3 * height
+            or not all(any("א" <= ch <= "ת" for ch in line.text) for line in lines[:2])):
+        return None
+
+    matches = []
+    for i, line in enumerate(lines[2:], 2):
+        text = _clean(line.text)
+        if _value(text) != "date" and not _REFERENCE.fullmatch(text):
+            continue
+        left, top, right, bottom = place(line.bbox)
+        overlap = min(bottom, issuer[3]) - max(top, issuer[1])
+        if (left < 0.20 * width and right < 0.32 * width and issuer[0] - right > 6 * height
+                and overlap >= 0.35 * min(height, bottom - top)):
+            matches.append(i)
+    return matches[0] if len(matches) == 1 else None
 
 
 def detached(lines, scale, tables=()):
@@ -121,4 +148,60 @@ def detached(lines, scale, tables=()):
         if gap > _LONE_GAP_PT * scale and not (peers or any(same_tracks(box, x) for box, x in paired)):
             continue
         out[i] = j
+    return out
+
+
+def detached_on_tracks(lines, scale, place, already):
+    """Match a short value to a trailing printed caption, with another field on the same tracks."""
+    boxes = [place(line.bbox) for line in lines]
+    claimed = set(already) | set(already.values())
+    labels, filled, other_captions = [], [], []
+
+    def caption(piece):
+        return _clean(piece.text).endswith(":") and any(ch.isalpha() for ch in piece.text)
+
+    for i, line in enumerate(lines):
+        height = boxes[i][3] - boxes[i][1]
+        if height <= 0 or ":" not in line.text or not line.words:
+            continue
+        parts = list(reversed(_pieces(line, height)))
+        for part, value in zip(parts, [*parts[1:], None], strict=True):
+            if not caption(part):
+                continue
+            box = place(part.bbox)
+            other_captions.append(box)
+            if value is not None and not caption(value):
+                filled.append((box, place(value.bbox)[2]))
+            elif value is None and i not in claimed:
+                labels.append((i, box))
+    if not labels:
+        return {}
+
+    values = [i for i, line in enumerate(lines) if i not in claimed and 1 <= len(line.words) <= 3
+              and ":" not in line.text and any(ch.isalnum() for ch in line.text)]
+    proposals = {}
+    for i, (left, top, right, bottom) in labels:
+        height = bottom - top
+        column_left = max((box[2] for box in other_captions if box[2] <= left - height
+                           and abs(box[1] - top) <= 5 * height), default=0.0)
+        matches = []
+        for j in values:
+            a, b, c, d = boxes[j]
+            if (i >= j or a < column_left or d <= b or not 0 < left - c <= _LONE_GAP_PT * scale
+                    or min(bottom, d) - max(top, b) < 0.5 * min(height, d - b)):
+                continue
+            if not any(k not in (i, j) and x0 < left and x1 > c and min(bottom, y1) > max(top, y0)
+                       for k, (x0, y0, x1, y1) in enumerate(boxes)):
+                matches.append(j)
+        if len(matches) == 1:
+            proposals[i] = matches[0], (left, top, right, bottom)
+    counts = Counter(j for j, _ in proposals.values())
+    unique = {i: (j, box) for i, (j, box) in proposals.items() if counts[j] == 1}
+    tracks = filled + [(box, boxes[j][2]) for j, box in unique.values()]
+    out = {}
+    for i, (j, (_, top, right, bottom)) in unique.items():
+        height = bottom - top
+        if any(abs(other[2] - right) <= height and height <= abs(other[1] - top) <= 5 * height
+               and abs(value_right - boxes[j][2]) <= height for other, value_right in tracks):
+            out[i] = j
     return out

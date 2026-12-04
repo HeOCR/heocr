@@ -1,12 +1,41 @@
 """Form values and column names read after the row they belong to."""
 import unittest
 
-from heocr.pdf.ocrfieldrows import detached
+from heocr.pdf.ocrfieldrows import detached, detached_on_tracks, header_reference
 from heocr.pdf.ocrrows import Piece, TableRows, table_rows
 from tests.test_ocr_rows import SCALE, line
 
 
 class ScanFormRowsTest(unittest.TestCase):
+    def test_header_reference_needs_an_unambiguous_opening_row(self):
+        issuer = line([("המועצה המקומית", 1800, 2260)], 160, "1")
+        heading = line([("אישור מגורים", 1910, 2260)], 242, "2")
+        reference = line([("21-39481", 190, 344)], 159, "3")
+        on_lower_row = line([("21-39481", 190, 344)], 244, "3")
+        second = line([("14/08/2026", 480, 688)], 159, "4")
+        self.assertEqual(header_reference([issuer, heading, reference], 2480, 3508, lambda box: box), 2)
+        self.assertIsNone(header_reference([issuer, heading, on_lower_row], 2480, 3508, lambda box: box))
+        self.assertIsNone(header_reference([issuer, heading, reference, second], 2480, 3508, lambda box: box))
+
+    def test_missing_values_in_the_second_pair_join_their_printed_rows(self):
+        source = [line([("שם מטופל:", 1890, 2050), ("חן לבנה", 1410, 1550), ("מספר ביקור:", 1030, 1170)], 300, "1"),
+                  line([("תאריך:", 1940, 2050), ("12/10/2025", 1380, 1550), ("מטפל:", 1070, 1170)], 388, "1"),
+                  line([("המשך המעקב", 1780, 2050)], 656, "2"),
+                  line([("541234", 560, 730)], 305, "3"), line([("נועה גל", 585, 730)], 394, "3")]
+        same = lambda box: box
+        self.assertEqual(detached_on_tracks(source, SCALE, same, {}), {0: 3, 1: 4})
+        self.assertEqual(detached_on_tracks([source[i] for i in (0, 2, 3, 4)], SCALE, same, {}), {})
+
+        # A filled row establishes the same tracks even if only one value was read late.
+        source[1] = line([("מטפל:", 1070, 1170), ("נועה גל", 585, 730)], 388, "1")
+        self.assertEqual(detached_on_tracks(source[:-1], SCALE, same, {}), {0: 3})
+
+    def test_nearby_column_with_captions_keeps_its_own_values(self):
+        late = [line([("חשבון:", 1310, 1490)], 300, "1"), line([("תקופה:", 1300, 1490)], 388, "1"),
+                line([("נכס:", 720, 820)], 470, "2"), line([("שובר:", 700, 820)], 556, "2"),
+                line([("67233", 590, 700)], 300, "3"), line([("12/10/2025", 520, 700)], 388, "3")]
+        self.assertEqual(detached_on_tracks(late, SCALE, lambda box: box, {}), {})
+
     def test_detached_phone_and_date_match_their_own_labels(self):
         reading = [
             line([("טלפון לחזרה:", 1850, 2000)], 300, "1"),

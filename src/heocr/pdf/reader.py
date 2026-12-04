@@ -3890,15 +3890,22 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     form_grid = doc._form_grid_recovery and page_class == "T5"
     line_records = _OcrLineRecords() if record_lines or gated or scan_marks or form_grid else None
     running = [line for line in result.lines if id(line) not in taken]
-    if doc._rtl and not (doc._photo or camera_jpeg or grids or rectified):
-        from heocr.pdf.ocrfieldrows import detached
+    if doc._rtl and not (doc._photo or camera_jpeg or page_failed):
+        from heocr.pdf.ocrfieldrows import detached, detached_on_tracks, header_reference
 
-        fields = detached(running, scale, unruled)
+        fields = detached(running, scale, unruled) if not (grids or rectified) else {}
+        fields.update(detached_on_tracks(running, scale, places.box, fields))
         if fields:
             values = set(fields.values())
             running = [replace(_one_line([line, running[fields[i]]], i), paragraph=line.paragraph,
                                latin_runs_reread=line.latin_runs_reread + running[fields[i]].latin_runs_reread)
                        if i in fields else line for i, line in enumerate(running) if i not in values]
+        reference = header_reference(running, page_image.width, page_image.height, places.box)
+        if reference is not None:
+            issuer, number = running[0], running.pop(reference)
+            running[0] = replace(_one_line([issuer, number], 0), paragraph=issuer.paragraph,
+                                 latin_runs_reread=issuer.latin_runs_reread + number.latin_runs_reread)
+            flags = flags + ["reading_order_ocr_header_reference"]
     untabled = OcrResult(place_column_lists(running, column_lists))
     if ticks and image is ticks_on:
         untabled = tickboxes.put_back(untabled, tickboxes.outside(ticks, [t.bbox for t in grids], scale), scale * 72, place=places.box)
