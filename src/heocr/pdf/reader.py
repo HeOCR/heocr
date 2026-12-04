@@ -2711,10 +2711,12 @@ def _own_line_reader(doc: Document, page_class, signals):
     from heocr.models import LINE_READERS
 
     settings = doc._ocr_settings or {}
-    engine = None if doc._crnn is not None or not settings.get("line_reader") or settings.get("model") == "auto" else engine_for(doc)
+    engine = None  # asked for last: the routes that need no Tesseract don't look for one
+    if doc._crnn is None and settings.get("line_reader") and settings.get("model") != "auto" and doc._rtl and _ordinary_reading(doc):
+        engine = engine_for(doc)
     model = LINE_READERS.get(getattr(engine, "lang", None))
     named = model is not None and not model[0].bundled
-    if (model is None or engine.psm != 3 or not doc._rtl or not _ordinary_reading(doc) or doc._photo and not named
+    if (model is None or engine.psm != 3 or doc._photo and not named
             or not (page_class == "T5" or named and signals.get("image_coverage", 0.0) >= PAGE_IMAGE)):
         yield
         return
