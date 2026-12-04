@@ -25,13 +25,18 @@ def located(words, place):
                  for i in _short_positions([word.text for word in words]))
 
 
-def corroborated(digits, text):
+def corroborated(digits, text, independently_read):
     """Keep a figure only where its slot in the ordinary line agrees in both reads."""
     tokens = text.split()
     seen = [tokens[i] for i in _short_positions(tokens)]
     if len(seen) != len(digits):
         return ()
-    return tuple(item for item, word in zip(digits, seen) if item[0] == word and item[1] >= 50)
+    raw = Counter(figure for figure, _ in independently_read)
+    settled = Counter(seen)
+    # The line model can consult Tesseract when settling signs and lookalikes.
+    # Its settled text alone cannot supply independent agreement.
+    return tuple(item for item, word in zip(digits, seen)
+                 if item[0] == word and item[1] >= 50 and raw[word] == settled[word])
 
 
 def _center(box, axis):

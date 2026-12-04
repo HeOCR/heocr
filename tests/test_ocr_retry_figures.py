@@ -35,10 +35,12 @@ class RetryFiguresTest(unittest.TestCase):
 
     def test_agreement_is_required_in_the_same_slot(self):
         figures = (digit("87", 110, 25), digit("16", 160, 25))
-        self.assertEqual(corroborated(figures, "87 18"), figures[:1])
-        self.assertEqual(corroborated(figures, "16 87"), ())
-        self.assertEqual(corroborated(figures, "87"), ())
-        self.assertEqual(corroborated(figures, "- 87 16"), ())
+        raw = (("87", .97), ("18", .76))
+        self.assertEqual(corroborated(figures, "87 18", raw), figures[:1])
+        self.assertEqual(corroborated(figures, "16 87", raw), ())
+        self.assertEqual(corroborated(figures, "87", raw), ())
+        self.assertEqual(corroborated(figures, "- 87 16", raw), ())
+        self.assertEqual(corroborated(figures, "87 16", (("18", .76), ("16", .96))), figures[1:])
 
     def test_the_better_figure_keeps_the_rebuilt_layout_and_the_two_readings(self):
         earlier = Block("text", lines=[

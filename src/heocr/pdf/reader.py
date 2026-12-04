@@ -4322,7 +4322,8 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                         if all(id(piece) in by_model for piece in held):
                             digits = ocrretryfigures.located((word for piece in held for word in piece.words),
                                                            lambda box: [v * to_pt for v in box])
-                            cell._scan_digits = ocrretryfigures.corroborated(digits, cell.text)
+                            raw = [figure for piece in held for figure in by_model[id(piece)][2]]
+                            cell._scan_digits = ocrretryfigures.corroborated(digits, cell.text, raw)
         read += sum(1 for row in cells for cell in row for ch in cell.text if not ch.isspace())
         replaced = sum(line.numbers_replaced for line in table.lines)
         readings = [r for line in table.lines for r in line.number_readings]
