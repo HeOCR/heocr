@@ -29,6 +29,8 @@ ONE_HEADING_ROWS = 12  # beside this many one is enough, when a numbered section
 MAIN_ROWS = 5
 HOLE = 2.5  # line heights: a wide column is one column, with a space this wide in hardly any of its lines ...
 SOLID = 0.85  # ... that is, in none of this share
+PHRASE = 3  # words: a piece of a line this long is running text ...
+TWO_COLUMNS = 0.25  # ... and where this share of them stands beside the others, there are two columns
 MOST_STARTS = 0.75  # of the wide column's rows begin an item, at most: else every place is level with one
 _SECTION = re.compile(r'[.]?[0-9]{1,3}[.]?$')
 _LABEL = re.compile(r'["״”]?(?:\(?[0-9]{1,3}(?:\.[0-9]{1,2})*[.)]|\([א-ת]{1,2}[0-9]?\))')
@@ -83,6 +85,19 @@ def _hole(row: _Row) -> float:
 def _first(row: _Row, rtl: bool) -> str:
     """The word the row begins with."""
     return max(row.parts, key=lambda p: max(w.bbox[2] for w in p[1]) if rtl else -min(w.bbox[0] for w in p[1]))[1][0].text
+
+
+def _two_columns(rows: list[_Row]) -> bool:
+    """Whether the column is two columns of running text close together: its long pieces stand on two sides of one place, whether their
+    lines are level with each other or not."""
+    long = sorted((min(w.bbox[0] for w in words), max(w.bbox[2] for w in words), row.middle) for row in rows for _, words in row.parts if len(words) >= PHRASE)
+    for cut in range(2, len(long) - 1):
+        left, right = long[:cut], long[cut:]
+        if max(x1 for _, x1, _ in left) <= right[0][0] and min(len(left), len(right)) >= TWO_COLUMNS * len(long):
+            (a, b), (c, d) = ((min(y for _, _, y in side), max(y for _, _, y in side)) for side in (left, right))
+            if min(b, d) - max(a, c) >= min(b - a, d - c) / 2:  # beside each other, and not one below the other
+                return True
+    return False
 
 
 def _starts(rows: list[_Row], rtl: bool) -> list[bool]:
@@ -141,6 +156,8 @@ def _column(lines, x: float, low: float, high: float, height: float, rtl: bool):
     if median(_ink(row) for row in side) > NARROW * median(_ink(row) for row in main):
         return None
     if sum(_hole(row) < HOLE * height for row in main) < SOLID * len(main):
+        return None
+    if _two_columns(main):
         return None
     starts = _starts(main, rtl)
     if sum(starts) > MOST_STARTS * len(main):
