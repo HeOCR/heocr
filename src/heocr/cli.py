@@ -216,6 +216,8 @@ def _main(argv: list[str] | None = None) -> int:
                 print(f"heocr: {name} is ready ({path.name}, sha256 checked)", file=sys.stderr)
         except (ModelError, OSError) as exc:
             print(f"heocr: {exc}", file=sys.stderr)
+            if str(exc).startswith("unknown model"):
+                print(f"heocr: or a kind of print: {', '.join(candidates())}; or auto for all", file=sys.stderr)
             return 1
         return 0
     if args.file is None:

@@ -1044,6 +1044,13 @@ class AutoRouteTest(unittest.TestCase):
                                           "model": "heocr_literature", "reason": "manual_override"})
         self.assertEqual(self.recognition_langs(), [("heocr_literature", "3")])
 
+    def test_a_wrong_name_lists_the_kinds_of_print_too(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(main(["--download-model", "oldprint"]), 1)
+        for kind in ("old-print", "modern-literature", "pointed"):
+            self.assertIn(kind, err.getvalue())
+
     def test_a_kind_of_print_brings_its_line_reader(self) -> None:
         for asked, files in (("old-print", ["heocr_phist_measured", "heocr_lines_print"]), ("modern-literature", ["heocr_literature", "heocr_lines_print"]),
                              ("pointed", ["heocr_pointed", "heocr_lines_print"]), ("heocr_pointed", ["heocr_pointed", "heocr_lines_print"]),
