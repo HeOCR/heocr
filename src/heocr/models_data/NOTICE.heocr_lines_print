@@ -1,0 +1,41 @@
+heocr_lines_print.onnx, HeOCR's line reader for old, pointed and literary print: an optional download
+(heocr --download-model heocr_lines_print), not part of the heocr wheel.
+sha256 6cfe4d23cc823aab4c2dee4de704555bbb4adbc3982cfe1793a8356ae4036ff8, 30,638,224 bytes.
+
+A neural network of 15.3 million parameters, stored in 16 bits, that reads one printed line of Hebrew, with and without
+niqqud, in square and in Rashi script. HeOCR trained it from scratch in December 2026, and it continues no other model.
+The weights are licensed under the Apache License, Version 2.0.
+
+It was trained on:
+- lines from the Rivok Labs line dataset (https://huggingface.co/datasets/Rivok/tesseract-heb-rivok-v2-lines,
+  revision 62ce5c18badf325f0d71f91579e506f4fb145f33), licensed CC BY-SA 4.0, credit Rivok Labs. The line images are
+  cut from public-domain scans on Wikimedia Commons; the line texts come from Hebrew Wikisource
+  (https://he.wikisource.org), CC BY-SA 4.0, with attribution to its contributors (page histories);
+- lines from HeOCR's Hebrew print line pairs (https://huggingface.co/datasets/HeOCR/hebrew-print-line-pairs, revision
+  c4376626813153a2b61ebbec8f60b3f14236a427), licensed CC BY-SA 4.0. The line images are cut from scans of printings
+  in the public domain in Israel, from the Internet Archive and its holding libraries and from Wikimedia Commons.
+  The texts are public-domain texts of Project Ben-Yehuda (https://benyehuda.org) and its volunteers, and texts of
+  Hebrew Wikisource, CC BY-SA 4.0, with attribution to its contributors. The method of pairing lines with text is
+  Rivok Labs';
+- lines from the plenary records of the Knesset and from official gazettes of the State of Israel (Reshumot), which
+  Israeli law excludes from copyright (section 6 of the Copyright Act, 2007);
+- lines from HeOCR's own printed sheets, photographed and scanned. The images are released under CC0 1.0. The printed
+  texts are mostly CC BY 4.0 (Hebrew Wikinews articles and open-access articles), with Unicode CLDR territory names
+  (Copyright (c) Unicode, Inc., Unicode License v3); their authors and sources are listed in
+  CREDITS.heocr_lines_print.txt;
+- lines drawn by HeOCR's generators with open fonts, partly from HeOCR's collection of Project Ben-Yehuda's
+  public-domain texts (CC0). No font is distributed with the model;
+- 123,032 lines from the Vilna (Romm) Talmud in HeOCR's Hebrew print line pairs
+  (https://huggingface.co/datasets/HeOCR/hebrew-print-line-pairs, revision 70ebb7114c3513e162559a674485cc0a0a0a12b5): 21,007
+  Gemara lines whose text is the Hebrew Wikisource Talmud Bavli, taken through Sefaria, CC BY-SA 4.0, with attribution to
+  Hebrew Wikisource contributors (https://he.wikisource.org/wiki/תלמוד_בבלי) and Sefaria; and 102,025 lines of Rashi, Rashbam
+  and Tosafot with Sefaria's public-domain Vilna Edition texts. The scans are public domain in Israel, digitized by Duke
+  University Libraries and served by the Internet Archive.
+The lines were changed for training (cut again, resized, worn, blurred and tilted).
+
+Some lines come from reprints of 1932 to 1936 whose status in the United States is not verified.
+
+heocr uses it to read the lines that Tesseract finds, when the kind of print is named (heocr.ocr.crnn). It is run on the CPU
+with onnxruntime.
+
+Neither Rivok Labs, Project Ben-Yehuda, Wikisource, Sefaria nor the Knesset endorses heocr.

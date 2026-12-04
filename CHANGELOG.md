@@ -6,7 +6,9 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
-- **Scans are read better: heocr has its own line reader for them, on by default.** Tesseract still finds the lines of the page; the new reader, which is in the wheel, reads them. Tesseract's text stays where the reader is unsure. Numbers the two read differently are flagged, with both readings in the record. Signs such as +, #, &, @ and / come from Tesseract, and so do lines that are mostly English. Photos, PDFs with a text layer, old, pointed and literary print are read as before. `--no-ocr-line-reader` (`ocr_line_reader=False`) turns it off. A page takes about 0.5 to 1 second longer.
+- **Old, pointed and literary print: a line reader of its own.** `heocr --download-model old-print` (or `modern-literature`, `pointed`) fetches the kind's model and the reader, 31 MB, once. The reader then reads the lines whenever you name the kind of print with `--ocr-model`. Without it Tesseract reads these kinds alone, as before, and a note says how to get it. Single pointed words in unpointed print, such as names, keep their niqqud.
+
+- **Scans are read better: heocr has its own line reader for them, on by default.** Tesseract still finds the lines of the page; the new reader, which is in the wheel, reads them. Tesseract's text stays where the reader is unsure. Numbers the two read differently are flagged, with both readings in the record. Signs such as +, #, &, @ and / come from Tesseract, and so do lines that are mostly English. Photos and PDFs with a text layer are read as before. `--no-ocr-line-reader` (`ocr_line_reader=False`) turns it off. A page takes about 0.5 to 1 second longer.
 
 - **Scans: each signer stays with the office printed below their name.** In a two-column signature block, the names used to come out together, followed by both offices.
 - **Faint scans: a table put together from only some of its columns** (#370) is noticed and read again with the photo reader. 0.4.1 kept it, with the other columns as loose figures beside it.

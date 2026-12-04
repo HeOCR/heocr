@@ -15,21 +15,29 @@ SCAN = {"cmd": None, "lang": "heb", "psm": 3, "model": "heocr_modern_measured", 
 
 
 class WhereTest(unittest.TestCase):
-    def reads(self, *, settings=None, photo=False, page_class="T5", lang="heocr_modern_measured", psm=3, given=None, rtl=True):
+    def reads(self, *, settings=None, photo=False, page_class="T5", signals=None, lang="heocr_modern_measured", psm=3, given=None, rtl=True):
         """The line model while the page is read, and after it."""
         doc = SimpleNamespace(_ocr_settings={**SCAN, **(settings or {})}, _crnn=given, _photo=photo, _rtl=rtl,
                               _hybrid=None, _handwriting=None, _table_proposer=None)
         with mock.patch.object(reader, "engine_for", return_value=SimpleNamespace(lang=lang, psm=psm)), \
-                mock.patch("heocr.ocr.crnn.line_reader_for", return_value="ours"):
-            with reader._own_line_reader(doc, page_class):
+                mock.patch("heocr.ocr.crnn.line_reader_for", side_effect=lambda doc, model: f"ours for {model}"):
+            with reader._own_line_reader(doc, page_class, signals or {}):
                 inside = doc._crnn
         return inside, doc._crnn
 
     def test_a_scan_of_a_modern_document(self):
-        self.assertEqual(self.reads(), ("ours", None))
+        self.assertEqual(self.reads(), ("ours for heocr_modern_measured", None))
+
+    def test_print_that_is_named_also_where_it_looks_like_a_photo(self):
+        for model in ("heocr_phist_measured", "heocr_literature", "heocr_pointed"):
+            self.assertEqual(self.reads(lang=model), (f"ours for {model}", None))
+            self.assertEqual(self.reads(lang=model, photo=True), (f"ours for {model}", None))
+            self.assertEqual(self.reads(lang=model, page_class="T4", signals={"image_coverage": 1.0}), (f"ours for {model}", None))
+            self.assertEqual(self.reads(lang=model, page_class="T3", signals={"image_coverage": 1.0}), (f"ours for {model}", None))
+            self.assertEqual(self.reads(lang=model, page_class="T4", signals={"image_coverage": 0.4}), (None, None))
 
     def test_everything_else_is_left_as_it_was(self):
-        for case in ({"photo": True}, {"page_class": "T1"}, {"page_class": "T4"}, {"lang": "heb"}, {"lang": "heocr_pointed"}, {"psm": 4},
+        for case in ({"photo": True}, {"page_class": "T1"}, {"page_class": "T4"}, {"lang": "heb"}, {"lang": "heocr_modern_v1"}, {"psm": 4},
                      {"rtl": False}, {"settings": {"line_reader": False}}, {"settings": {"model": "auto"}}, {"settings": {"layout": "v1"}}):
             with self.subTest(case):
                 self.assertEqual(self.reads(**case), (None, None))
@@ -42,7 +50,7 @@ class WhereTest(unittest.TestCase):
         doc = SimpleNamespace(_ocr_settings=SCAN, _crnn=None, _photo=False, _rtl=True, _hybrid=None, _handwriting=None, _table_proposer=None)
         with mock.patch.object(reader, "engine_for", return_value=SimpleNamespace(lang="heocr_modern_measured", psm=3)), \
                 mock.patch("heocr.ocr.crnn.line_reader_for", return_value="ours"), self.assertRaises(KeyError):
-            with reader._own_line_reader(doc, "T5"):
+            with reader._own_line_reader(doc, "T5", {}):
                 raise KeyError
         self.assertIsNone(doc._crnn)
 
@@ -51,9 +59,22 @@ class LoadTest(unittest.TestCase):
     def test_without_the_file_the_document_says_so_once(self):
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
         with mock.patch.object(models, "locate", side_effect=models.ModelError("not here")):
-            self.assertIsNone(line_reader_for(doc))
-            self.assertIsNone(line_reader_for(doc))
-        self.assertEqual(doc.flags, ["line_reader_unavailable"])
+            self.assertIsNone(line_reader_for(doc, "heocr_modern_measured"))
+            self.assertIsNone(line_reader_for(doc, "heocr_modern_measured"))
+            self.assertEqual(doc.flags, ["line_reader_unavailable"])
+            self.assertIsNone(line_reader_for(doc, "heocr_pointed"))
+            self.assertIsNone(line_reader_for(doc, "heocr_literature"))
+        self.assertEqual(doc.flags, ["line_reader_unavailable", "print_line_reader_unavailable"])
+
+    def test_pointed_print_has_its_own_limit(self):
+        doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
+        with mock.patch.object(models, "locate", return_value="file"), \
+                mock.patch("heocr.ocr.crnn.CrnnReader", side_effect=lambda path, sha256: SimpleNamespace(min_confidence=0.927, sha256=sha256)):
+            readers = {model: line_reader_for(doc, model) for model in models.LINE_READERS}
+        self.assertEqual({model: r.min_confidence for model, r in readers.items()},
+                         {"heocr_modern_measured": 0.927, "heocr_phist_measured": 0.927, "heocr_literature": 0.927, "heocr_pointed": 0.80})
+        self.assertEqual([model for model, r in readers.items() if r.settles_words], ["heocr_modern_measured"])
+        self.assertEqual(readers["heocr_pointed"].sha256, models.PRINT_LINE_READER.sha256)
 
     def test_the_switch(self):
         page = b"<p>\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d</p>"
@@ -67,6 +88,8 @@ class LoadTest(unittest.TestCase):
         self.assertTrue(models.LINE_READER.bundled)
         self.assertEqual(models.LINE_READER.suffix, ".onnx")
         self.assertIs(models.other_files()[models.LINE_READER.name], models.LINE_READER)
+        self.assertFalse(models.PRINT_LINE_READER.bundled)
+        self.assertIs(models.other_files()[models.PRINT_LINE_READER.name], models.PRINT_LINE_READER)
 
 
 if __name__ == "__main__":
