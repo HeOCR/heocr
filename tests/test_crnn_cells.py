@@ -294,6 +294,29 @@ class RereadLinesTest(unittest.TestCase):
             self.assertIsNone(crnn.reread_lines(doc, image, [OcrLine("a", [1.0, 1.0, 50.0, 20.0])]))
 
 
+class HeadedRowsTest(unittest.TestCase):
+    def test_row_major_table_uses_the_full_line_reading(self) -> None:
+        from heocr.pdf.ocrrows import Piece, TableRows
+
+        words = [OcrWord(text, [x, 10, x + 12, 20], 90)
+                 for x, text in ((136, "חשבון"), (119, "משפחתי"), (72, "55"), (30, "110"))]
+        line = OcrLine("חשבון משפחתי 55 110", [30, 10, 148, 20], [90] * 4, words=words)
+        label, count, amount = (Piece(line, part) for part in (words[:2], words[2:3], words[3:]))
+        table = TableRows([[[label], [count], [amount]]], [line], row_major=True)
+        image = Image.new("L", (160, 50), 255)
+        doc = SimpleNamespace()
+        reading = crnn.LineReading("חשבון שגרתי 55 110", confidence=.98)
+        with mock.patch.object(crnn, "reread_lines", return_value=[reading]) as read:
+            cells = crnn.read_row_tables(doc, image, [table])
+        read.assert_called_once_with(doc, image, [line], whole_rows=True)
+        self.assertEqual({key: value[0] for key, value in cells.items()},
+                         {id(label): "חשבון שגרתי", id(count): "55", id(amount): "110"})
+
+        with mock.patch.object(crnn, "reread_lines",
+                               return_value=[reading._replace(text="חשבוןשגרתי 55 110")]):
+            self.assertEqual(crnn.read_row_tables(doc, image, [table]), {})
+
+
 class FormEntryTest(unittest.TestCase):
     """The entries are found on the blue-only mask, so the CRNN must read that mask, not the page."""
 

@@ -645,7 +645,7 @@ def mark_blocks(doc, blocks) -> None:
         block.tool = doc._crnn.version
 
 
-def reread_lines(doc, image, lines) -> list[LineReading] | None:
+def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineReading] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
     Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
@@ -671,7 +671,8 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
         reading = found[k] if k in found else LineReading("")
         seen = [(word.text, word.confidence) for word in line.words]
         reading = reading and ordered_as(reading, line.text, seen)
-        reading = reading._replace(text=_settled_by(reader, reading, seen)) if reading and not _settles_words(reader) else reading
+        if reading and (whole_rows or not _settles_words(reader)):
+            reading = reading._replace(text=_settled_by(reader, reading, seen))
         if reading is not None and line.text.strip() and (latin := _left_to_tesseract(line.text, reading)):
             readings.append(latin)
             read_any = read_any or latin.text != line.text or any(latin.signs)
@@ -692,7 +693,8 @@ def read_row_tables(doc, image, tables) -> dict[int, tuple[str | None, dict | No
     text, for the same reasons as a line, is not in it, or with None for a text if the two read other figures there."""
     from heocr.ocr.tesseract import OcrLine
 
-    pieces = [piece for table in tables for row in table.rows for cell in row for piece in cell if piece.text.strip()]
+    pieces = [piece for table in tables if not table.row_major
+              for row in table.rows for cell in row for piece in cell if piece.text.strip()]
     lines = [OcrLine(piece.text, piece.bbox, [word.confidence for word in piece.words], words=list(piece.words)) for piece in pieces]
     seen = [k for k, line in enumerate(lines) if (box := line_box(image, line.bbox, 1.0, CROP_MARGIN_X, CROP_MARGIN_Y))[0] < box[2] and box[1] < box[3]]
     readings = reread_lines(doc, image, [lines[k] for k in seen]) if seen else None
@@ -705,4 +707,31 @@ def read_row_tables(doc, image, tables) -> dict[int, tuple[str | None, dict | No
             continue
         entry = number_reading([(word.text, word.confidence) for word in line.words], line.text, reading, line.bbox) if figures_differ(line.text, reading.text) or any(reading.signs) else None
         out[id(pieces[k])] = reading.text, entry
+    return {**out, **_read_headed_rows(doc, image, tables)}
+
+
+def _read_headed_rows(doc, image, tables):
+    """Use the same full row the ordinary line reader had, with its text placed in cells."""
+    rows = [[cell[0] for cell in row] for table in tables if table.row_major for row in table.rows]
+    lines = [row[0].line for row in rows]
+    readings = reread_lines(doc, image, lines, whole_rows=True) if lines else None
+    if readings is None:
+        return {}
+    out = {}
+    for row, line, reading in zip(rows, lines, readings, strict=True):
+        if reading.confidence is None:
+            continue
+        tokens = reading.text.split()
+        if len(tokens) != len(line.words) or any(len(word.text.split()) != 1 for word in line.words):
+            continue
+        by_word = {id(word): token for word, token in zip(line.words, tokens, strict=True)}
+        texts = [" ".join(by_word[id(word)] for word in piece.words) for piece in row]
+        if any(bool(figures(text)) != bool(figures(piece.text)) for piece, text in zip(row, texts, strict=True)):
+            continue  # a number crossed an OCR word boundary
+        for piece, text in zip(row, texts, strict=True):
+            entry = None
+            if figures_differ(piece.text, text):
+                entry = number_reading([(word.text, word.confidence) for word in piece.words],
+                                       piece.text, reading._replace(text=text, signs=("", "")), piece.bbox)
+            out[id(piece)] = text, entry
     return out
