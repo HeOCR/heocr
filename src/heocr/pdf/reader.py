@@ -3356,7 +3356,8 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     angle = shallow_skew.estimate(image, result.lines) if not doc._photo else 0.0
     places = shallow_skew.Layout(angle, image.width / 2)
     with places.lines(result.lines):
-        tables = table_rows(result.lines, scale, doc._rtl, flat=not doc._photo) if OCR_TABLE_ROWS else []
+        tables = table_rows(result.lines, scale, doc._rtl, flat=not doc._photo,
+                            source_box=places.source_box if places.slope else None) if OCR_TABLE_ROWS else []
         in_tables = {id(line) for table in tables for line in table.lines}
         running = [line for line in result.lines if id(line) not in in_tables]
         if _scrambled(running):
@@ -3711,7 +3712,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             return []
         with places.lines(lines):
             return table_rows(lines, scale, doc._rtl, layout=layout, boxes=[places.box(box) for box in boxes], flat=not doc._photo,
-                              column_lists=column_lists, rulings=row_rulings)
+                              column_lists=column_lists, rulings=row_rulings,
+                              source_box=places.source_box if places.slope else None)
 
     first = len(doc.blocks)
     numbers = _ocr_number_engine(doc)

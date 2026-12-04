@@ -408,6 +408,26 @@ class OcrRowsReaderTest(unittest.TestCase):
         self.assertEqual(doc.blocks[2].text, "בברכה")
         self.assertEqual([[cell.text for cell in row] for row in doc.blocks[1].cells], [list(row) for row in ROWS])
 
+    def test_widely_spaced_grade_rows_stay_in_a_shallow_tilt_table(self):
+        from heocr.pdf import reader
+
+        rows = [("לשון", "פטור", "93", "7"), ("חשבון", "טוב", "8", "108"),
+                ("מדעים", "מעולה", "91", "2504"), ("ספרות", "טוב", "104", "21"),
+                ("אנגלית", "מצוין", "95", "711")]
+        angle = .65
+        slope = math.tan(math.radians(angle))
+        tsv = [self.tsv.read_text(encoding="utf-8").splitlines()[0]]
+        for column, x in enumerate((2070, 1530, 950, 370)):
+            for number, row in enumerate(rows, 1):
+                top = round(400 + 105 * number + slope * (x + 60 - 1240))
+                tsv.append(f"5\t1\t{column + 1}\t1\t{number}\t1\t{x}\t{top}\t120\t{H}\t93.0\t{row[column]}")
+        self.tsv.write_text("\n".join(tsv) + "\n", encoding="utf-8")
+        with mock.patch.object(reader, "skew_angle", return_value=0.0), \
+                mock.patch.object(reader.shallow_skew, "estimate", return_value=angle):
+            doc = self.extract()
+        self.assertEqual([block.kind for block in doc.blocks], ["table"])
+        self.assertEqual([[cell.text for cell in row] for row in doc.blocks[0].cells], [list(row) for row in rows])
+
     def test_the_table_comes_back_in_rows_after_the_title(self) -> None:
         doc = self.extract()
         self.assertEqual([b.kind for b in doc.blocks], ["text", "table"])
