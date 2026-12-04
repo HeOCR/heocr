@@ -2,7 +2,7 @@ import unittest
 
 from PIL import Image, ImageDraw
 
-from heocr.ocr.crnn import LineReading, number_reading, ordered_as
+from heocr.ocr.crnn import LineReading, _with_printed_sign, number_reading, ordered_as
 from heocr.ocr.polarity import correct_printed_sign, printed_sign, word_signs
 from heocr.ocr.settle import settle
 from tests.synth.sign_settlement import cases, check
@@ -39,7 +39,7 @@ class PolarityTest(unittest.TestCase):
         self.assertEqual(word_signs(first, second, "A: 28kg B: 17°C", (("-28kg", minus), ("28", plus)),
                                     lambda crop: crop), ("A: 28kg B: 17°C", None))
         self.assertEqual(word_signs("A: 170+", "A: 17°C-", "A: 17°C", (("170+", plus),), lambda crop: crop),
-                         ("A: +17°C", "+"))
+                         ("A: 17°C", None))
 
     def test_wide_plus_and_a_narrow_digit_four_are_distinguishable(self):
         crop = Image.new("L", (120, 34), 248)
@@ -76,6 +76,15 @@ class PolarityTest(unittest.TestCase):
         evidence = number_reading([("170", 91)], "170", reading, (1, 2, 3, 4))
         self.assertEqual((evidence["first"], evidence["second"]), ("170", "17°C-"))
         self.assertTrue(evidence["sign_disagreement"])
+
+    def test_later_word_settling_cannot_put_back_an_unconfirmed_polarity(self):
+        first = "ניכוי: 965+, חוף: 21.990, הנחה: 139+."
+        reading = ordered_as(LineReading("ניכוי: 96°C-, חוף: 21.9°C-, הנחה: 13°C-."), first)
+        reading = reading._replace(text="ניכוי: -96°C, חוף: -21.9°C, הנחה: -13°C.")
+        crop = Image.new("L", (200, 28), 248)
+        settled = _with_printed_sign(reading, crop, (0, 0, *crop.size), first)
+        self.assertEqual(settled.text, "ניכוי: 96°C, חוף: -21.9°C, הנחה: 13°C.")
+        self.assertTrue(any(settled.polarity))
 
     def test_a_plus_in_an_equation_and_hyphens_inside_identifiers_stay_intact(self):
         for text in ("5 + 2 = 7", "עמודים 1-9", "Part K7-OO46 here", "טווח: +5 – −7"):

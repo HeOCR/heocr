@@ -232,11 +232,7 @@ def word_signs(first: str, second: str, text: str, words, crop_word) -> tuple[st
     for i, field in enumerate(fields):
         a, b = one.get(i), two.get(i)
         sa, sb = _signs(a, b), _signs(b, a)
-        key = field.key
-        if key not in boxes and a and b and b.key == key and a.key.startswith(key) and 0 < len(a.key) - len(key) <= 2:
-            # A unit or degree mark can contribute an extra digit to Tesseract's word.
-            key = a.key
-        matched = boxes.get(key, ())
+        matched = boxes.get(field.key, ())
         if field.protected or sa == sb or "±" in sa | sb or counts[field.key] != 1 or len(matched) != 1:
             continue
         word, box, word_field = matched[0]

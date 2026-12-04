@@ -175,13 +175,16 @@ def _with_polarity(first: str, reading: LineReading, text: str) -> LineReading:
     return reading._replace(text=text, raw=raw, polarity=evidence if any(evidence) else reading.polarity)
 
 
-def _with_printed_sign(reading: LineReading, image, box, first="", words=(), scale=1.) -> LineReading:
+def _with_printed_sign(reading: LineReading, image, box, first=None, words=(), scale=1.) -> LineReading:
     if not any(reading.polarity):
         return reading
+    if first is not None:
+        reading = _with_polarity(first, reading, reading.text)
+
     def crop_word(word_box):
         return image.crop(line_box(image, word_box, scale, .10, .12))
 
-    text, mark = word_signs(first, reading.raw or "", reading.text, words, crop_word) if words else (reading.text, None)
+    text, mark = word_signs(first or "", reading.raw or "", reading.text, words, crop_word) if words else (reading.text, None)
     if mark is None and not any("±" in evidence for evidence in reading.polarity):
         text, mark = correct_printed_sign(text, image.crop(box))
     return reading._replace(text=text, printed_sign=mark, words=None) if mark else reading
@@ -691,7 +694,7 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
                                                                before, reading, [v / scale for v in line.bbox]))
                 out.append((line, i))
                 continue
-        reading = _with_printed_sign(reading, crops[i], (0, 0, *crops[i].size))
+        reading = _with_printed_sign(reading, crops[i], (0, 0, *crops[i].size), before)
         texts = reading.text.split()
         sure = (sum(line.confidences) / len(line.confidences) if line is not None and line.confidences
                 else 100 * (reading.confidence or 0.0))
@@ -751,7 +754,7 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
         reading = _settled_order(reading, line.text, seen)
         reading = reading._replace(text=_settled_by(reader, reading, seen)) if reading and not _settles_words(reader) else reading
         if reading is not None and line.text.strip() and (latin := _left_to_tesseract(line.text, reading)):
-            latin = _with_printed_sign(latin, image, boxes[k])
+            latin = _with_printed_sign(latin, image, boxes[k], line.text)
             readings.append(latin)
             read_any = read_any or number_disagrees(line.text, latin) or latin.text != line.text
             continue
@@ -761,7 +764,7 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
             kept = _with_polarity(line.text, reading, line.text)
             reading = kept._replace(confidence=None) if any(kept.polarity) else None
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))
-                        if reading is None else _with_printed_sign(reading, image, boxes[k]))
+                        if reading is None else _with_printed_sign(reading, image, boxes[k], line.text))
         read_any = read_any or (reading is not None and bool(line.text.strip()))
     return readings if read_any or not any(line.text.strip() for line in lines) else None
 
