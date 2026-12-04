@@ -10,6 +10,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 - **Printed signature captions stay with their signers on scans.** Two or three signers can be grouped even when the page contains a ruled table or the piece reader handles the scan.
 - **A temperature whose sign only one of the two readers saw is in the record.** `checks.number_readings` has it with its sign (`-17`), so a plus read as a minus can be found.
 - **Scanned tables keep their section titles and nearby form fields outside the grid** when their position or alignment separates them from the data.
+- **Low-resolution scans keep corroborated short figures when a table is read again in pieces.** The retry can repair the layout without losing digits that the ordinary scan read saw in the same cell.
 
 ## 0.4.2
 
