@@ -1,5 +1,6 @@
 """Unruled tables on OCR pages (heocr.pdf.ocrrows): cells given back in rows. Values invented."""
 
+import math
 import os
 import sys
 import tempfile
@@ -8,9 +9,11 @@ from pathlib import Path
 from unittest import mock
 
 import heocr
+from heocr.ocr.shallow_skew import Layout
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from heocr.pdf import ocrrows
 from heocr.pdf.ocrrows import table_rows
+from heocr.pdf.tables import Rule
 
 SCALE = 300 / 72  # pixels per point at 300 dpi
 H = 40  # a line's height in pixels
@@ -76,6 +79,24 @@ class OcrRowsTest(unittest.TestCase):
         right = items(1, 2000)
         self.assertEqual(table_rows(right + items(7, 900), SCALE, rtl=True), [])
         self.assertEqual(len(table_rows(right + items(1, 900), SCALE, rtl=True)), 1)
+
+    def test_shallow_tilt_keeps_distant_amounts_with_their_labels(self) -> None:
+        charges = [("חניה", "1,730"), ("ביקור", "65"), ("חלק", "240"), ("לתשלום", "2,035")]
+        for angle in (-0.75, 0.75):
+            with self.subTest(angle=angle):
+                pieces = []
+                for col, (x0, x1) in enumerate(((2000, 2180), (400, 540))):
+                    for r, row in enumerate(charges):
+                        top = 300 + 120 * r + math.tan(math.radians(angle)) * ((x0 + x1) / 2 - 1250)
+                        pieces.append(line([(row[col], x0, x1)], top, str(col)))
+                self.assertEqual(table_rows(pieces, SCALE, rtl=True), [])
+                original = [piece.bbox for piece in pieces]
+                with Layout(angle, 1250).lines(pieces):
+                    tables = table_rows(pieces, SCALE, rtl=True)
+                self.assertEqual([piece.bbox for piece in pieces], original)
+                self.assertEqual(tables[0].bbox, [400, min(box[1] for box in original), 2180, max(box[3] for box in original)])
+                actual = [[" ".join(p.text for p in cell) for cell in row] for table in tables for row in table.rows]
+                self.assertEqual(actual, [list(row) for row in charges])
 
     def test_columns_read_one_after_another_come_back_in_rows(self) -> None:
         lines = column_major()
@@ -195,6 +216,29 @@ class OcrRowsTest(unittest.TestCase):
         marks = [self.running("4 | 0 | 5 | 7 | 6", left, right, top, f"t{left}") for left, right in ((1500, 2200), (720, 1440)) for top in (150, 210)]
         self.assertEqual(len(ocrrows.page_columns([*marks, *self.two_page_columns(0)], SCALE, rtl=True)), 1)
 
+    @staticmethod
+    def ruled(*vertical):
+        """The rulings of a page, (x, top, bottom) in its pixels."""
+        return lambda: ([], [Rule(x / SCALE, top / SCALE, bottom / SCALE) for x, top, bottom in vertical])
+
+    def test_a_rule_between_two_columns_of_a_dictionary(self) -> None:
+        """Headwords with short explanations. The rows that are level by chance look like a table over both columns."""
+        def column(left, tops, block):
+            return [line([("ערך", left + 340, left + 460), ("פירוש", left + 130, left + 330)], top, block) for top in tops]
+
+        tops = range(300, 1800, 100)
+        page = column(1300, tops, "1") + column(300, [top if k < 6 else top + 50 for k, top in enumerate(tops)], "2")
+        self.assertEqual([len(table.rows) for table in table_rows(page, SCALE, rtl=True, rulings=self.ruled())], [6])
+        self.assertEqual(table_rows(page, SCALE, rtl=True, rulings=self.ruled((1150, 290, 900), (1152, 910, 1850))), [])  # a scan has it in two parts
+        self.assertEqual(len(table_rows(page, SCALE, rtl=True, rulings=self.ruled((1150, 290, 900)))), 1)  # too short
+
+    def test_a_rule_inside_a_table_of_two_columns_leaves_it_whole(self) -> None:
+        tops = range(300, 1200, 70)
+        page = [line([(f"סעיף{k}", 1300, 1500)], top, "1") for k, top in enumerate(tops)] + [line([(f"{k}45", 900, 1000)], top, "2") for k, top in enumerate(tops)]
+        found = [table_rows(page, SCALE, rtl=True, rulings=rulings) for rulings in (self.ruled(), self.ruled((1150, 290, 1200)))]
+        self.assertEqual([[len(row) for row in table.rows] for table in found[0]], [[2] * len(tops)])
+        self.assertEqual([table.rows for table in found[1]], [table.rows for table in found[0]])
+
     def test_a_table_is_placed_in_its_page_column(self) -> None:
         from types import SimpleNamespace
         from heocr.pdf.reader import _joins_tables, _place_tables
@@ -312,6 +356,78 @@ class OcrRowsReaderTest(unittest.TestCase):
         pdf = make_pdf([PdfPage(images=[(0, 0, 595, 842)], image_gray=0xFF)])
         return heocr.extract(pdf, tesseract=self.FAKE, ocr_model="heb", check_numbers=False)
 
+    def test_layout_tilt_restores_phone_to_form_row_and_keeps_source_boxes(self):
+        from heocr.pdf import reader
+
+        fields = [("טלפון", "000-123-4567"), ("שם", "ענן"), ("הזמנה", "25013"), ("כמות", "34")]
+        header = self.tsv.read_text(encoding="utf-8").splitlines()[0]
+        for angle in (-0.8, 0.8):
+            with self.subTest(angle=angle):
+                tsv = [header]
+                tops = []
+                for col, x in enumerate((2000, 400)):
+                    for r, row in enumerate(fields, 1):
+                        top = round(500 + 84 * r + math.tan(math.radians(angle)) * (x + 80 - 1240))
+                        tops.append(top)
+                        tsv.append(f"5\t1\t{col + 1}\t1\t{r}\t1\t{x}\t{top}\t160\t{H}\t95.0\t{row[col]}")
+                self.tsv.write_text("\n".join(tsv) + "\n", encoding="utf-8")
+                for coarse, estimates in ((0.0, [angle]), (angle, [0.0, angle])):
+                    with self.subTest(coarse=coarse):
+                        with mock.patch.object(reader, "skew_angle", return_value=coarse), \
+                                mock.patch.object(reader.shallow_skew, "estimate", side_effect=estimates):
+                            doc = self.extract()
+                        (table,) = [b for b in doc.blocks if b.kind == "table"]
+                        self.assertEqual([[cell.text for cell in row] for row in table.cells], [list(row) for row in fields])
+                        for actual, original in zip(table.bbox, (400, min(tops), 2160, max(tops) + H)):
+                            self.assertAlmostEqual(actual, original / SCALE)
+                        self.assertNotIn("deskew_degrees", doc.pages[0].signals)
+
+    def test_a_tilted_table_separates_text_from_its_closing(self):
+        from heocr.pdf import reader
+
+        angle = .65
+        slope = math.tan(math.radians(angle))
+        tsv = [self.tsv.read_text(encoding="utf-8").splitlines()[0]]
+
+        def word(text, block, line, number, x, y, width):
+            top = round(y + slope * (x + width / 2 - 1240))
+            tsv.append(f"5\t1\t{block}\t1\t{line}\t{number}\t{x}\t{top}\t{width}\t{H}\t91.0\t{text}")
+
+        for line, base, words in ((1, 300, ("סיכום", "תשלומים", "לשנה")), (2, 850, ("בברכה",))):
+            for number, text in enumerate(words, 1):
+                word(text, 1, line, number, 1900 - number * 240, base, 180)
+        for col, (left, right) in X.items():
+            for line, row in enumerate(ROWS, 1):
+                word(row[col], col + 2, line, 1, left, 440 + line * 70, right - left)
+        self.tsv.write_text("\n".join(tsv) + "\n", encoding="utf-8")
+        with mock.patch.object(reader, "skew_angle", return_value=0.0), \
+                mock.patch.object(reader.shallow_skew, "estimate", return_value=angle):
+            doc = self.extract()
+        self.assertEqual([block.kind for block in doc.blocks], ["text", "table", "text"])
+        self.assertEqual(doc.blocks[0].text, "סיכום תשלומים לשנה")
+        self.assertEqual(doc.blocks[2].text, "בברכה")
+        self.assertEqual([[cell.text for cell in row] for row in doc.blocks[1].cells], [list(row) for row in ROWS])
+
+    def test_widely_spaced_grade_rows_stay_in_a_shallow_tilt_table(self):
+        from heocr.pdf import reader
+
+        rows = [("לשון", "פטור", "93", "7"), ("חשבון", "טוב", "8", "108"),
+                ("מדעים", "מעולה", "91", "2504"), ("ספרות", "טוב", "104", "21"),
+                ("אנגלית", "מצוין", "95", "711")]
+        angle = .65
+        slope = math.tan(math.radians(angle))
+        tsv = [self.tsv.read_text(encoding="utf-8").splitlines()[0]]
+        for column, x in enumerate((2070, 1530, 950, 370)):
+            for number, row in enumerate(rows, 1):
+                top = round(400 + 105 * number + slope * (x + 60 - 1240))
+                tsv.append(f"5\t1\t{column + 1}\t1\t{number}\t1\t{x}\t{top}\t120\t{H}\t93.0\t{row[column]}")
+        self.tsv.write_text("\n".join(tsv) + "\n", encoding="utf-8")
+        with mock.patch.object(reader, "skew_angle", return_value=0.0), \
+                mock.patch.object(reader.shallow_skew, "estimate", return_value=angle):
+            doc = self.extract()
+        self.assertEqual([block.kind for block in doc.blocks], ["table"])
+        self.assertEqual([[cell.text for cell in row] for row in doc.blocks[0].cells], [list(row) for row in rows])
+
     def test_the_table_comes_back_in_rows_after_the_title(self) -> None:
         doc = self.extract()
         self.assertEqual([b.kind for b in doc.blocks], ["text", "table"])
@@ -323,6 +439,21 @@ class OcrRowsReaderTest(unittest.TestCase):
         self.assertIn("unruled_tables", doc.pages[0].flags)
         self.assertEqual(doc.text, "סיכום תשלומים לשנה\n" + "\n".join(" | ".join(row) for row in ROWS) + "\n")
         self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_a_table_stays_between_lines_from_one_ocr_paragraph(self):
+        source = self.tsv.read_text(encoding="utf-8").splitlines()
+        for x in (1800, 350):
+            with self.subTest(closing_left=x):
+                closing = f"5\t1\t1\t1\t2\t1\t{x}\t900\t120\t{H}\t95.0\tתודה"
+                self.tsv.write_text("\n".join(source[:4] + [closing] + source[4:]), encoding="utf-8")
+                doc = self.extract()
+                if x == 1800:
+                    self.assertEqual([block.kind for block in doc.blocks], ["text", "table", "text"])
+                    self.assertEqual(doc.blocks[0].text, "סיכום תשלומים לשנה")
+                    self.assertEqual(doc.blocks[2].text, "תודה")
+                else:
+                    self.assertEqual([block.kind for block in doc.blocks], ["text", "table"])
+                    self.assertEqual(doc.blocks[0].text, "סיכום תשלומים לשנה\nתודה")
 
     def test_detached_clause_numbers_rejoin_only_unique_lines_in_a_margin_track(self) -> None:
         header = self.tsv.read_text(encoding="utf-8").splitlines()[0]

@@ -64,6 +64,8 @@ SIDE_DRIFT = 0.1  # the two halves of one table have the same row pitch, give or
 SIDE_ANCHORS = 3  # rows at the start and the end of the larger part tried as the smaller part's first and last row
 SIDE_ROWS = 4  # rows each part of the page has, at least
 SIDE_MATCHING = 0.6  # parts are tables of their own when at most this share of the smaller part's rows has a counterpart in the other
+DIVIDER = 0.8  # a vertical rule this share of the text's height, with the text on both sides of it, stands between two page columns ...
+DIVIDER_MATCHING = 0.75  # ... when at most this share of their rows are level: those of a table in two columns all are
 SIDE_LABELLED = 1 / 3  # scans: ... and at least this share of each part's rows is a label with its amounts
 SIDE_GAP_TEXT = 1.0  # scans: a strip this wide is enough between two page columns with running text in each
 SIDE_TEXT_WORDS = 6  # a line of running text has this many words ...
@@ -186,6 +188,12 @@ def _top(row) -> float:
 
 def _bottom(row) -> float:
     return max(p.bbox[3] for p in row)
+
+
+def _source_row_gap(above, below, source_box) -> float:
+    bottom = max(source_box(w.bbox)[3] for piece in above for w in piece.words)
+    top = min(source_box(w.bbox)[1] for piece in below for w in piece.words)
+    return top - bottom
 
 
 def _across(piece: Piece, lean: float = 0.0) -> tuple[float, float]:
@@ -461,6 +469,20 @@ def _text_lines(part: list[Piece]) -> int:
     return sum(_is_text(p) and p.bbox[2] - p.bbox[0] >= SIDE_TEXT_WIDE * width for p in part)
 
 
+def _divided(pieces: list[Piece], height: float, vertical) -> list[list[Piece]] | None:
+    """The pieces on the two sides of a vertical rule between page columns, or None. ``vertical`` are (x, top, bottom), in pixels."""
+    top, bottom = min(p.bbox[1] for p in pieces), max(p.bbox[3] for p in pieces)
+    for x, _, _ in sorted(vertical, key=lambda rule: rule[1] - rule[2])[:3]:
+        parts = [(max(a, top), min(b, bottom)) for at, a, b in vertical if abs(at - x) <= height / 2]
+        if sum(max(0, b - a) for a, b in parts) < DIVIDER * (bottom - top) or sum(p.bbox[0] < x < p.bbox[2] for p in pieces) > SIDE_CROSSED * len(pieces):
+            continue
+        left, right = ([p for p in pieces if (p.bbox[0] + p.bbox[2] <= 2 * x) == side] for side in (True, False))
+        one, two = _heights(left), _heights(right)
+        if min(len(one), len(two)) >= max(SIDE_ROWS, 2 * MIN_ROWS) and _matching(*sorted((one, two), key=len), height, True) <= DIVIDER_MATCHING:
+            return [left, right]
+    return None
+
+
 def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = False, rtl: bool = True,
            by_text: bool = False) -> list[list[Piece]] | None:
     """The page's pieces as parts that are tables side by side, or None. A strip free of pieces (a few wide ones, such as a
@@ -612,12 +634,14 @@ def _add_period_names(tables, rows, boxes, rtl, height):
 
 
 def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False,
-               boxes=(), flat: bool = True, column_lists: list[list[Piece]] | None = None, rulings=None) -> list[TableRows]:
+               boxes=(), flat: bool = True, column_lists: list[list[Piece]] | None = None, rulings=None,
+               source_box=None) -> list[TableRows]:
     """Unruled tables in an OCR result whose ``scale`` is pixels per point. A line any of whose words
     falls in a table belongs to it whole: a table is returned only when every word of its lines is
     one of its cells' words. With ``cell_lines``, the next line of a cell is part of that cell, not a row of its own.
     ``boxes`` are the tick and digit boxes painted out of the page before it was read, in its pixels.
     ``rulings`` supplies image rules in points when needed to corroborate a short table body.
+    ``source_box`` recovers the original box of a word after shallow levelling.
     ``flat`` says that the page is no photo: its rows are level, and page columns whose rows are not hold no table across both."""
     if not lines:
         return []
@@ -684,6 +708,11 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
             short = not over or cell_lines and over == 1 and len(row) >= 3 and all(len(p.words) <= LONG_CELL_WORDS for p in row)
             cellish = len(row) >= 2 and short
             space = (_top(row) - _bottom(run[-1])) / height if run else 0.0
+            if source_box is not None and cellish and run and space > NEAR:
+                # Levelling can shrink each row's envelope and open a new gap
+                # between two rows of the same table. Keep the spacing evidence
+                # from the source scan while assigning cells in level geometry.
+                space = min(space, _source_row_gap(run[-1], row, source_box) / height)
             near = run and space <= NEAR
             if cellish and run and not near and not cell_lines and space <= NEAR_AMOUNTS and _label_and_amounts(row, rtl) and (
                     _label_and_amounts(run[-1], rtl) or len(run) == 1 and _names(run[0], row, boxes, rtl=rtl)):
@@ -705,6 +734,8 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
     tables = find(pieces)
     flat = flat and not cell_lines
     sides = _sides(pieces, height, flat=flat, rtl=rtl) if tables and (cell_lines or flat) else None
+    if sides is None and tables and flat and rulings is not None:
+        sides = _divided(pieces, height, [(rule.pos * scale, rule.start * scale, rule.end * scale) for rule in rulings()[1]])
     parts = [find(side) for side in sides] if sides else []
     if sum(bool(part) for part in parts) >= 2 or sides and flat:
         tables = [table for part in parts for table in part]

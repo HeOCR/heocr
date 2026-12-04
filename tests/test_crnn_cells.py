@@ -399,6 +399,22 @@ class CellReadingTest(unittest.TestCase):
                          [["שם", "תפקיד", "סכום"], ["ספק א", "מנהל", "100"], ["ספק ב", "עובד", "200"]])
         self.assertTrue(all("crnn_cell_read" not in c.flags for row in table.cells for c in row))
 
+    def test_a_mostly_latin_cell_stays_tesseracts_with_its_label(self) -> None:
+        Path(os.environ["FAKE_CELLS"]).write_text(json.dumps({str(k): "Flat 12 unit" if text == "מנהל" else text for k, text in TEXTS.items()}), encoding="utf-8")
+        with mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:
+            reader = constructor.return_value
+            many_from_one(reader)
+            reader.recognize.return_value = "Flat 17 unit"
+            reader.version = "onnxruntime test"
+            reader.sha256 = "0" * 64
+            doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, crnn_model="local.onnx", crnn_sha256="0" * 64)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        cell, = [c for row in table.cells for c in row if c.text == "Flat 12 unit"]
+        self.assertNotIn("crnn_cell_read", cell.flags)
+        self.assertIn("number_readers_differ", cell.flags)
+        self.assertIn(("12", "17", False), [(e["first"], e["second"], e["used"]) for e in table.checks["number_readings"]])
+        self.assertTrue(all(reading["model"] != "crnn" for reading in cell.readings or ()))
+
     def test_with_a_crnn_model_the_cells_are_read_by_it(self) -> None:
         with mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:
             reader = constructor.return_value

@@ -50,6 +50,30 @@ class BesideTest(unittest.TestCase):
         out = beside.in_items([*heads, *body])
         self.assertEqual(len({item.paragraph for item in out}), 7)
 
+    def test_headings_with_a_figure_are_headings(self):
+        heads, body = regulation([("תיקון תקנה 12",), None, ("תיקון תקנה 14",), None], note_right=1060)
+        out = texts(beside.in_items([*heads, *body]))
+        self.assertEqual(out, ["תיקון תקנה 12", *BODY[0], *BODY[1], "תיקון תקנה 14", *BODY[2], *BODY[3]])
+
+    def one_heading(self, section="3."):
+        rows = [line("שורה ראשונה של פתיח ארוך", 800, 100)] + [line("המשך של הפתיח הזה בעמוד", 800, 100 + 26 * k) for k in range(1, 8)]
+        rows += [line(f"{section} שורה ראשונה של הסעיף", 800, 330)] + [line("המשך של הסעיף הזה בעמוד", 800, 330 + 26 * k) for k in range(1, 6)]
+        return [line("תחילה", 1000, 330, "margin", height=16), *rows]
+
+    def test_one_heading_is_enough_beside_a_numbered_section(self):
+        out = texts(beside.in_items(self.one_heading()))
+        self.assertEqual(out[7:10], ["המשך של הפתיח הזה בעמוד", "תחילה", "3. שורה ראשונה של הסעיף"])
+
+    def test_one_heading_beside_anything_else_is_left_alone(self):
+        self.assertIsNone(beside.in_items(self.one_heading("לכן")))
+
+    def test_words_joined_by_the_number_check_do_not_stop_it(self):
+        """The check leaves the line one confidence for each word that Tesseract read."""
+        heads, body = regulation([("הגדרות",), ("תחולה",), None, ("ביטול",)])
+        body[3].confidences.append(80.0)
+        out = beside.in_items([*heads, *body])
+        self.assertEqual(texts(out)[:4], ["הגדרות", *BODY[0], "תחולה"])
+
     def test_headings_on_the_far_side_come_after(self):
         heads, body = regulation([("הגדרות",), ("תחולה",), None, ("ביטול",)], note_right=420)
         out = texts(beside.in_items([*heads, *body]))
@@ -81,6 +105,17 @@ class BesideTest(unittest.TestCase):
         right = [line("מילים של טור ימני בעמוד", 900, 100 + 26 * k, "r") for k in range(16)]
         left = [line("מילים של טור שמאלי כאן" if k % 4 else "שורה קצרה", 500, 100 + 26 * k, "l") for k in range(16)]
         self.assertIsNone(beside.in_items([*right, *left]))
+
+    def close_columns(self, shift):
+        """Two columns of a periodical with little space between them. In some lines of the right one the first word stands apart."""
+        right = [line("מלה ראשונה ואחריה עוד טקסט רץ", 1000, 100 + 30 * k, f"r{k // 5}", gaps={1: 40} if 3 <= k <= 6 else ()) for k in range(11)]
+        left = [line("בטור השני רץ טקסט אחר לגמרי", 640, 100 + shift + 30 * k, f"l{k // 5}") for k in range(11)]
+        return right + left
+
+    def test_two_columns_close_together_are_no_wide_column(self):
+        for shift in (0, 12):  # level with each other, and not
+            with self.subTest(shift):
+                self.assertIsNone(beside.in_items(self.close_columns(shift)))
 
     def test_rows_of_one_line_are_left_alone(self):
         """A plain table, or a form's fields: nothing wraps."""

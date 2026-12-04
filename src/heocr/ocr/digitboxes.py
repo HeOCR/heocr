@@ -190,11 +190,11 @@ def _combs(mask, dpi: float, slack: int) -> list[DigitBoxes]:
     return found
 
 
-def find_rows(image, dpi: float) -> list[DigitBoxes]:
+def find_rows(image, dpi: float, *, ink=None) -> list[DigitBoxes]:
     """The single rows of equal boxes, top to bottom: sharing their sides, apart, or open at the top."""
     import numpy as np
 
-    mask = _ink(image, dpi)
+    mask = _ink(image, dpi) if ink is None else ink
     if mask.mean() > 0.2:
         return []
     pt = dpi / 72
@@ -311,12 +311,12 @@ def _check_digit_holds(number: str) -> bool:
     return total % 10 == 0
 
 
-def read_rows(engines, image, dpi: float, stop=lambda: False) -> list[DigitBoxes]:
+def read_rows(engines, image, dpi: float, stop=lambda: False, *, ink=None) -> list[DigitBoxes]:
     """The rows of digit boxes with the number in each, where it is certain. ``engines``: gives the readers for one line of
     print; asked only when there is a row."""
     from PIL import Image
 
-    out, rows = [], find_rows(image, dpi)
+    out, rows = [], find_rows(image, dpi, ink=ink)
     engines = engines() if rows else ()
     for row in rows:
         if stop():
@@ -364,17 +364,18 @@ def without_rows(image, rows: list[DigitBoxes], dpi: float):
     return cleaned
 
 
-def put_back(result: OcrResult, rows: list[DigitBoxes], dpi: float) -> OcrResult:
+def put_back(result: OcrResult, rows: list[DigitBoxes], dpi: float, *, place=lambda box: box) -> OcrResult:
     """The reading with each certain number as a word at its place in its line, or as a line of its own."""
     lines = list(result.lines)
     for row in rows:
         if row.text is None:
             continue
-        x0, y0, x1, y1 = row.bbox
+        x0, y0, x1, y1 = place(row.bbox)
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         word = OcrWord(row.text, [float(v) for v in row.bbox], 90.0, inserted=True)
-        near = [(max(0.0, l.bbox[0] - x1, x0 - l.bbox[2]), i) for i, l in enumerate(lines)
-                if _whole(l) and l.bbox[1] - 0.25 * (y1 - y0) <= cy <= l.bbox[3] + 0.25 * (y1 - y0) and l.bbox[3] - l.bbox[1] <= 2 * (y1 - y0)]
+        near = [(max(0.0, a - x1, x0 - c), i) for i, line in enumerate(lines)
+                if _whole(line) for a, b, c, d in (place(line.bbox),)
+                if b - 0.25 * (y1 - y0) <= cy <= d + 0.25 * (y1 - y0) and d - b <= 2 * (y1 - y0)]
         near = [n for n in near if n[0] <= NEAR_PT * dpi / 72]
         if not near:
             lines.append(OcrLine(row.text, list(word.bbox), [90.0], words=[word]))
@@ -385,6 +386,7 @@ def put_back(result: OcrResult, rows: list[DigitBoxes], dpi: float) -> OcrResult
         at = next((k for k, w in enumerate(line.words)
                    if ((w.bbox[0] + w.bbox[2]) / 2 < cx if rtl else (w.bbox[0] + w.bbox[2]) / 2 > cx)), len(line.words))
         words = [*line.words[:at], word, *line.words[at:]]
+        x0, y0, x1, y1 = row.bbox
         lines[i] = replace(line, text=" ".join(w.text for w in words), words=words,
                            confidences=[*line.confidences[:at], 90.0, *line.confidences[at:]],
                            bbox=[min(line.bbox[0], x0), min(line.bbox[1], y0), max(line.bbox[2], x1), max(line.bbox[3], y1)])

@@ -23,7 +23,7 @@ from heocr import repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
-from heocr.ocr import beside, lone, orientation, rowsums
+from heocr.ocr import beside, lone, orientation, rowsums, shallow_skew
 from heocr.ocr import signs as mark_shapes
 from heocr.ocr.tesseract import Asking, OcrLine, OcrResult, OcrWord, ReadLater, Tesseract, forget_ahead, read_wanted
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
@@ -1635,32 +1635,57 @@ def _spread_halves(width: float, atoms: list[Atom], tables, rtl: bool):
     return gutter, [(half, *halves[half]) for half in order]
 
 
-def _place_tables(doc: Document, first: int, tables: list[Block], columns=()) -> None:
+def _place_tables(doc: Document, first: int, tables: list[Block], columns=(), *, bounds=lambda b: b.bbox) -> None:
     """Insert a page's table blocks among its line blocks, by their top edge. ``columns`` has for each table the column of the
     page it stands in, or None: such a table goes among the blocks of that column."""
     within = {id(table): column for table, column in zip(tables, columns) if column}
-    for table in sorted(tables, key=lambda t: t.bbox[1]):
+    for table in sorted(tables, key=lambda t: bounds(t)[1]):
+        table_box = bounds(table)
         if id(table) in within:
             x0, x1 = within[id(table)]
             local = [i for i, b in enumerate(doc.blocks[first:], first) if b.bbox and x0 <= (b.bbox[0] + b.bbox[2]) / 2 <= x1]
             if local:
-                doc.blocks.insert(next((i for i in local if doc.blocks[i].bbox[1] > table.bbox[1]), local[-1] + 1), table)
+                doc.blocks.insert(next((i for i in local if bounds(doc.blocks[i])[1] > table_box[1]), local[-1] + 1), table)
                 continue
         if "table_open_sides_inferred" in table.flags:
             # Put a form table with its own column, even if the preceding column runs lower.
-            local = [(i, b.bbox) for i, b in enumerate(doc.blocks[first:], first)
+            local = [(i, bounds(b)) for i, b in enumerate(doc.blocks[first:], first)
                      if b.bbox and _same_ocr_column(b.bbox, table.bbox)]
             if local:
-                at = next((i for i, box in local if box[1] >= table.bbox[3]), local[-1][0] + 1)
+                at = next((i for i, box in local if box[1] >= table_box[3]), local[-1][0] + 1)
                 doc.blocks.insert(at, table)
                 continue
         at = len(doc.blocks)
         for i in range(first, len(doc.blocks)):
             block = doc.blocks[i]
-            if block.bbox is not None and block.bbox[1] > table.bbox[1]:
+            if block.bbox is not None and bounds(block)[1] > table_box[1]:
                 at = i
                 break
         doc.blocks.insert(at, table)
+
+
+def _level_ocr_tables(tables, places):
+    """Table bounds in levelled image pixels, for grouping and placement."""
+    if not places.slope:
+        return []
+    return [places.envelope(word.bbox for row in table.rows for cell in row for piece in cell for word in piece.words)
+            for table in tables]
+
+
+def _place_ocr_row_tables(doc, first, blocks, tables, scale, points, level_tables):
+    columns = [table.column and tuple(v / scale for v in table.column) for table in tables]
+    if not points.slope:
+        _place_tables(doc, first, blocks, columns)
+        return
+
+    # The source envelope can start on either side of a tilted table. Level
+    # the ink boxes before taking the envelope, so sparse edge rows keep their
+    # place relative to nearby text. Leave the source boxes in the record.
+    level = {id(block): points.envelope(line.bbox for line in block.lines) if block.lines else points.box(block.bbox)
+             for block in doc.blocks[first:] if block.bbox is not None}
+    for block, box in zip(blocks, level_tables, strict=True):
+        level[id(block)] = [v / scale for v in box]
+    _place_tables(doc, first, blocks, columns, bounds=lambda block: level[id(block)])
 
 
 def _render(page, frame=None) -> tuple[object, float]:
@@ -2355,10 +2380,33 @@ def _page_number_pass(numbers, image, result, dpi: int) -> tuple[tuple[int, int]
     return (found, replaced), (english, small.size)
 
 
+def _split_ocr_table_paragraphs(lines, tables):
+    """Start a paragraph where a full table lies between two lines in the same column."""
+    bounds = [table.bbox for table in tables if not table.horizontal_rules]
+    if not bounds:
+        return lines
+    result = list(lines)
+    paragraph = None
+    for index, (before, line) in enumerate(pairwise(lines), 1):
+        if before.paragraph != line.paragraph:
+            paragraph = None
+        elif any(before.bbox[3] <= box[1] and box[3] <= line.bbox[1]
+                 and _same_ocr_column(before.bbox, box) and _same_ocr_column(line.bbox, box)
+                 for box in bounds):
+            paragraph = ("after-ocr-table", str(index))
+        if paragraph is not None:
+            result[index] = replace(line, paragraph=paragraph)
+    return result
+
+
 def _same_ocr_column(box, table) -> bool:
     """A paragraph and a form table share most of their narrower horizontal span."""
     overlap = min(box[2], table[2]) - max(box[0], table[0])
     return overlap >= 0.65 * min(box[2] - box[0], table[2] - table[0])
+
+
+def _table_between(previous, line, tables) -> bool:
+    return any(previous[1] < table[3] <= line[1] and _same_ocr_column(line, table) for table in tables)
 
 
 @dataclass
@@ -2412,7 +2460,7 @@ def _unsure_marks(lines) -> list[str]:
 def _ocr_blocks(
     doc: Document, index: int, engine, result, render_scale: float, *, offset=(0.0, 0.0), flags=(),
     min_confidence: float | None = None, form_tables=(), margin_page: tuple[int, int] | None = None,
-    line_records: _OcrLineRecords | None = None,
+    line_records: _OcrLineRecords | None = None, places=None, level_tables=(),
 ) -> int:
     """OCR lines into blocks, one per Tesseract paragraph, with boxes in page points. Returns characters.
 
@@ -2422,20 +2470,25 @@ def _ocr_blocks(
     dpi = round(render_scale * 72, 1)
     groups: list[list] = []
     for line in result.lines:
-        # With the grid masked, OCR may put the instructions above and below it in the same
-        # paragraph. Split at the bottom of that grid so its block can be inserted between them.
-        if (groups and groups[-1][-1].paragraph == line.paragraph
-                and not any(groups[-1][-1].bbox[1] * scale < table[3] <= line.bbox[1] * scale
-                            and _same_ocr_column([v * scale for v in line.bbox], table) for table in form_tables)):
-            groups[-1].append(line)
-        else:
-            groups.append([line])
+        # OCR may group text above and below a table in the same paragraph.
+        # Keep each side in its own block so the table can go between them.
+        if groups and groups[-1][-1].paragraph == line.paragraph:
+            previous = groups[-1][-1]
+            if (not (form_tables and _table_between([v * scale for v in previous.bbox], [v * scale for v in line.bbox], form_tables))
+                    and not (level_tables and _table_between(places.box(previous.bbox), places.box(line.bbox), level_tables))):
+                groups[-1].append(line)
+                continue
+        groups.append([line])
     read = 0
     if min_confidence is not None:
         groups = [g for g in groups if (block_ocr(engine, g)["mean_confidence"] or 0) >= min_confidence]
     attached = set()
     if margin_page is not None:
-        groups, attached = attach_margin_numbers(groups, margin_page)
+        if places is None:
+            groups, attached = attach_margin_numbers(groups, margin_page)
+        else:
+            with places.lines(result.lines):
+                groups, attached = attach_margin_numbers(groups, margin_page)
     def placed(box):
         return [offset[i % 2] + value * scale for i, value in enumerate(box)]
 
@@ -2456,12 +2509,16 @@ def _ocr_blocks(
     return read
 
 
-def _order_ocr_gaps(blocks, first, index, engine, scale, records) -> bool:
+def _order_ocr_gaps(blocks, first, index, engine, scale, records, *, places=None) -> bool:
     # The margin pass deliberately puts detached clause numbers beside their targets.
     if records.attached:
         return False
     body = blocks[first:]
-    ordered = order_across_disjoint_gaps(body)
+    if places is None:
+        ordered = order_across_disjoint_gaps(body)
+    else:
+        with places.boxes(obj for block in body for obj in (block, *block.lines)):
+            ordered = order_across_disjoint_gaps(body)
     if ordered is None:
         return False
     dpi = round(scale * 72, 1)
@@ -2639,14 +2696,17 @@ def _order_ocr_paragraphs(blocks: list[Block], first: int) -> bool:
     return changed
 
 
-def _order_ocr_bands(blocks: list[Block], first: int, image, scale: float) -> bool:
+def _order_ocr_bands(blocks: list[Block], first: int, image, scale: float, *, place=lambda box: box) -> bool:
     """Finish a set of columns before a clearly separated lower part of a scan.
 
     A separator must be a long printed rule through a gap between the OCR blocks, below
     substantial side-by-side prose. Retain engine order within either side of the rule.
     """
     body = blocks[first:]
-    if len(body) < 4 or all(a.bbox[1] <= b.bbox[1] for a, b in pairwise(body)):
+    if len(body) < 4:
+        return False
+    boxes = {id(block): place(block.bbox) for block in body}
+    if all(boxes[id(a)][1] <= boxes[id(b)][1] for a, b in pairwise(body)):
         return False
     width, height = (v / scale for v in image.size)
     horizontal, _ = image_rulings(image, scale)
@@ -2654,21 +2714,22 @@ def _order_ocr_bands(blocks: list[Block], first: int, image, scale: float) -> bo
     for rule in horizontal:
         if rule.end - rule.start < 0.70 * width or not 0.18 * height <= rule.pos <= 0.82 * height:
             continue
-        above = [b for b in body if b.bbox[3] <= rule.pos]
-        below = [b for b in body if b.bbox[1] >= rule.pos]
+        pos = place([rule.start, rule.pos, rule.end, rule.pos])[1]
+        above = [b for b in body if boxes[id(b)][3] <= pos]
+        below = [b for b in body if boxes[id(b)][1] >= pos]
         # A block that straddles the rule makes its reading relation ambiguous.
         if len(above) < 2 or len(below) < 2 or len(above) + len(below) != len(body):
             continue
         middle = (rule.start + rule.end) / 2
-        left = [b.bbox for b in above if len(b.lines) >= 3 and b.bbox[2] <= middle]
-        right = [b.bbox for b in above if len(b.lines) >= 3 and b.bbox[0] >= middle]
+        left = [boxes[id(b)] for b in above if len(b.lines) >= 3 and b.bbox[2] <= middle]
+        right = [boxes[id(b)] for b in above if len(b.lines) >= 3 and b.bbox[0] >= middle]
         if any(min(a[3], b[3]) - max(a[1], b[1]) >= 0.5 * min(a[3] - a[1], b[3] - b[1])
                for a in left for b in right):
-            cuts.append(rule.pos)
+            cuts.append(pos)
     if not cuts:
         return False
     cuts.sort()
-    ordered = sorted(body, key=lambda b: bisect_right(cuts, b.bbox[1]))
+    ordered = sorted(body, key=lambda b: bisect_right(cuts, boxes[id(b)][1]))
     if ordered == body:
         return False
     blocks[first:] = ordered
@@ -2706,7 +2767,6 @@ PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "re
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader"}
 BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
-LINE_READER_WITH = routes.model_for(routes.DEFAULT_DOMAIN)  # the Tesseract model the line reader was measured with
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
 
@@ -2722,19 +2782,27 @@ def _ordinary_reading(doc: Document) -> bool:
 
 
 @contextmanager
-def _own_line_reader(doc: Document, page_class):
-    """Let HeOCR's line reader (``heocr.models.LINE_READER``) read the lines of a page that is a scan of a modern document: an
-    image without a text layer, not a photo, laid out in the ordinary way and read with the default model. On every other page, in
-    images on pages with text, and where the caller gave a line model, nothing changes."""
+def _own_line_reader(doc: Document, page_class, signals):
+    """Let the line reader that goes with the page's Tesseract model (``heocr.models.LINE_READERS``) read the lines of a page that is an
+    image without a text layer, laid out in the ordinary way. A page that looks like a photo, or a scan with a text layer behind it
+    that heocr doesn't use, is read so only with the models of old, pointed and literary print: yellowed paper looks like a photo, the
+    reader was measured on such scans, and libraries put a text layer into them. On every other page, in images on pages with text, and where the caller
+    gave a line model, nothing changes."""
+    from heocr.models import LINE_READERS
+
     settings = doc._ocr_settings or {}
-    if (doc._crnn is not None or not settings.get("line_reader") or settings.get("model") == "auto" or doc._photo
-            or page_class != "T5" or not doc._rtl or not _ordinary_reading(doc)
-            or getattr(engine_for(doc), "lang", None) != LINE_READER_WITH or engine_for(doc).psm != 3):
+    engine = None  # asked for last: the routes that need no Tesseract don't look for one
+    if doc._crnn is None and settings.get("line_reader") and settings.get("model") != "auto" and doc._rtl and _ordinary_reading(doc):
+        engine = engine_for(doc)
+    model = LINE_READERS.get(getattr(engine, "lang", None))
+    named = model is not None and not model[0].bundled
+    if (model is None or engine.psm != 3 or doc._photo and not named
+            or not (page_class == "T5" or named and signals.get("image_coverage", 0.0) >= PAGE_IMAGE)):
         yield
         return
     from heocr.ocr.crnn import line_reader_for
 
-    doc._crnn = line_reader_for(doc)
+    doc._crnn = line_reader_for(doc, engine_for(doc).lang)
     try:
         yield
     finally:
@@ -2794,7 +2862,7 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
         rendered = _photo_in_pdf(page, signals)  # a phone scanning app's page: one photo and no text layer
         photo_in_pdf = rendered is not None
     doc._photo = (page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height)
-    with _own_line_reader(doc, page_class):
+    with _own_line_reader(doc, page_class, signals):
         _ocr_page_as_found(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
 
 
@@ -3311,20 +3379,28 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     if sure < max(PLAIN_REREAD_MIN, PLAIN_REREAD_TIMES * had):
         return False
     # Tesseract reads an unruled table, or one whose rules it cannot see, column by column: its cells go back in rows.
-    tables = table_rows(result.lines, scale, doc._rtl, flat=not doc._photo) if OCR_TABLE_ROWS else []
-    in_tables = {id(line) for table in tables for line in table.lines}
-    running = [line for line in result.lines if id(line) not in in_tables]
-    if _scrambled(running):
-        return False
+    angle = shallow_skew.estimate(image, result.lines) if not doc._photo else 0.0
+    places = shallow_skew.Layout(angle, image.width / 2)
+    with places.lines(result.lines):
+        tables = table_rows(result.lines, scale, doc._rtl, flat=not doc._photo,
+                            source_box=places.source_box if places.slope else None) if OCR_TABLE_ROWS else []
+        in_tables = {id(line) for table in tables for line in table.lines}
+        running = [line for line in result.lines if id(line) not in in_tables]
+        if _scrambled(running):
+            return False
     short, outside = short_for_ink(image.convert("L"), result)
+    running = _split_ocr_table_paragraphs(running, tables)
     del doc.blocks[first_block:]
     del doc.unread[first_unread:]
-    read = _ocr_blocks(doc, index, engine, OcrResult(running), scale, flags=["ocr_plain_reread"])
+    level_tables = _level_ocr_tables(tables, places)
+    read = _ocr_blocks(doc, index, engine, OcrResult(running), scale, flags=["ocr_plain_reread"],
+                       places=places, level_tables=level_tables)
     if tables:
         blocks, in_rows = _ocr_row_tables(doc, index, engine, tables, scale, image)
         for block in blocks:
             block.flags.append("ocr_plain_reread")
-        _place_tables(doc, first_block, blocks, [table.column and tuple(v / scale for v in table.column) for table in tables])
+        points = shallow_skew.Layout(angle, image.width / (2 * scale))
+        _place_ocr_row_tables(doc, first_block, blocks, tables, scale, points, level_tables)
         read += in_rows
     if _line_model_reads(doc):
         from heocr.ocr.crnn import read_page_lines
@@ -3480,8 +3556,14 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         reading_image, stamps = overprint.take_out(inked, scale * 72, grey=steps["under_stamps"] is True)
         if not stamps:
             reading_image = image  # not its colour version: a reading of this very image is used again
+    mark_ink = None
     if steps.get("digit_boxes") and not rectified:
-        digit_rows = digitboxes.read_rows(lambda: (number_engine_for(doc) or engine, engine), reading_image, scale * 72, lambda: time_up(doc))
+        # Both searches use local contrast on the same original image. At
+        # lower DPI the checkbox search may enlarge it before thresholding.
+        if steps.get("tick_boxes") and reading_image is image and scale * 72 >= tickboxes.LOOK_DPI:
+            mark_ink = tickboxes._ink(image, scale * 72)
+        digit_rows = digitboxes.read_rows(lambda: (number_engine_for(doc) or engine, engine), reading_image, scale * 72,
+                                        lambda: time_up(doc), ink=mark_ink)
         grids = [g for g in grids if not digitboxes.is_row(g.bbox, digit_rows, scale)]
     page_failed = False
     last_page = index + 1 >= min(doc.page_count or index + 1, doc._max_pages)
@@ -3532,7 +3614,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 signals["ocr_leader_rows"] = leader_rows
         page_image = digitboxes.without_rows(page_image, digit_rows, scale * 72)
         if steps.get("tick_boxes"):
-            ticks = tickboxes.find_boxes(image, scale * 72)
+            ticks = tickboxes.find_boxes(image, scale * 72, ink=mark_ink)
+            mark_ink = None
             if ticks:
                 page_image = tickboxes.without_boxes(page_image, ticks, scale * 72)
         # Bare paper outside a table can produce noise when Tesseract thresholds its texture.
@@ -3630,6 +3713,34 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if historical is not None:
             engine, result = historical
             signals["ocr_old_print"] = "phist_v2"
+    layout_angle = 0.0
+    if (len(result.lines) >= shallow_skew.MIN_LINES
+            and not (deskew or grids or rectified or learned_grids or doc._photo or camera_jpeg or page_failed or time_up(doc))):
+        layout_angle = shallow_skew.estimate(page_image, result.lines)
+        if not layout_angle and shallow_turn and abs(shallow_turn[1]) >= shallow_skew.MIN_ANGLE:
+            # OCR boxes can clip the descenders of a short amount. In that
+            # case use the page estimate only when both raster votes agree.
+            ink_angle = shallow_skew.estimate(page_image)
+            if abs(ink_angle - shallow_turn[1]) <= 0.20:
+                layout_angle = ink_angle
+    places = shallow_skew.Layout(layout_angle, image.width / 2)
+    points = shallow_skew.Layout(layout_angle, image.width / (2 * scale))
+
+    def row_rulings():
+        horizontal, vertical = image_rulings(image, scale)
+        if points.slope:
+            horizontal = [replace(rule, pos=points.box([rule.start, rule.pos, rule.end, rule.pos])[1])
+                          for rule in horizontal]
+        return horizontal, vertical
+
+    def unruled_rows(lines, column_lists=None):
+        if not OCR_TABLE_ROWS:
+            return []
+        with places.lines(lines):
+            return table_rows(lines, scale, doc._rtl, layout=layout, boxes=[places.box(box) for box in boxes], flat=not doc._photo,
+                              column_lists=column_lists, rulings=row_rulings,
+                              source_box=places.source_box if places.slope else None)
+
     first = len(doc.blocks)
     numbers = _ocr_number_engine(doc)
     number_words = None
@@ -3661,12 +3772,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         signals["ocr_word_order_lines"] = restored
     ltr_changes = ocr_layout.normalize_ltr(result.lines) if layout and doc._rtl else 0
     column_lists = []
-
-    def row_rulings():
-        return image_rulings(image, scale)
-
-    unruled = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes, flat=not doc._photo,
-                         column_lists=column_lists, rulings=row_rulings) if OCR_TABLE_ROWS else []
+    unruled = unruled_rows(result.lines, column_lists)
     taken = {id(line) for table in unruled for line in table.lines}
     if english_page is not None and numbers.lang == "eng":
         english, english_size = english_page
@@ -3736,14 +3842,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                      else is_photo(gray) and not in_flat_tones(gray))):
         spot_tables = [[v * scale for v in t.bbox] for t in grids]
         spot_tables += [[f(p[k] for p in c.mask) for f in (min, max) for k in (0, 1)] for c in rectified]
-        recovered = ocrspots.recover(engine, lambda: _second_model(doc), gray, result, spot_tables, stop=lambda: time_up(doc), whole=taken)
+        recovered = ocrspots.recover(engine, lambda: _second_model(doc), gray, result, spot_tables, stop=lambda: time_up(doc), whole=taken, places=places)
         spots_read, spots_unread = len(recovered.added), recovered.unread
         letters_added = sum(_letters_digits(text) for text in recovered.added)
         if spots_read:
             result = recovered.result
             flags = flags + ["ocr_short_text_recovered"]
-            tables = table_rows(result.lines, scale, doc._rtl, layout=layout, boxes=boxes, flat=not doc._photo,
-                                rulings=row_rulings) if OCR_TABLE_ROWS else []
+            tables = unruled_rows(result.lines)
             if sum(len(table.lines) for table in tables) >= sum(len(table.lines) for table in unruled):
                 unruled = tables
                 taken = {id(line) for table in unruled for line in table.lines}
@@ -3763,7 +3868,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if ruled_rows:
             ruled_lines = {id(line) for table in ruled_rows for line in table.lines}
             remaining = [line for line in result.lines if id(line) not in ruled_lines]
-            unruled = ruled_rows + table_rows(remaining, scale, doc._rtl, layout=layout, boxes=boxes, flat=True, rulings=row_rulings)
+            unruled = ruled_rows + unruled_rows(remaining)
             taken = {id(line) for table in unruled for line in table.lines}
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
@@ -3793,12 +3898,14 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if ltr_changes:
             signals["ocr_layout_ltr_runs"] = ltr_changes
         if not (unruled or grids or rectified):
-            columns = ocr_layout.column_order(result.lines, page_image.width)
+            with places.lines(result.lines):
+                columns = ocr_layout.column_order(result.lines, page_image.width)
             if columns is not None:
                 result = OcrResult(columns)
                 flags = flags + ["ocr_layout_rtl_columns"]
             elif settings.get("issuer_staggered_lanes"):
-                columns = ocr_layout.staggered_lanes(result.lines, page_image.width)
+                with places.lines(result.lines):
+                    columns = ocr_layout.staggered_lanes(result.lines, page_image.width)
                 if columns is not None:
                     result = OcrResult(columns)
                     flags = flags + ["ocr_layout_issuer_staggered_lanes"]
@@ -3820,14 +3927,15 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                        if i in fields else line for i, line in enumerate(running) if i not in values]
     untabled = OcrResult(place_column_lists(running, column_lists))
     if ticks and image is ticks_on:
-        untabled = tickboxes.put_back(untabled, tickboxes.outside(ticks, [t.bbox for t in grids], scale), scale * 72)
+        untabled = tickboxes.put_back(untabled, tickboxes.outside(ticks, [t.bbox for t in grids], scale), scale * 72, place=places.box)
     if image is ticks_on:
-        untabled = digitboxes.put_back(untabled, digit_rows, scale * 72)
+        untabled = digitboxes.put_back(untabled, digit_rows, scale * 72, place=places.box)
     if columns is None and doc._rtl and not (doc._photo or camera_jpeg or page_failed):
         items = beside.in_items(untabled.lines)
         if items is not None:
             columns, untabled = items, OcrResult(items, untabled.line_model_sha256)
             flags = flags + ["reading_order_ocr_items"]
+    untabled.lines = _split_ocr_table_paragraphs(untabled.lines, unruled)
     if doc._rtl and not (doc._photo or camera_jpeg or grids or rectified or page_failed):
         from heocr.ocr.signatories import order_signatories
 
@@ -3835,18 +3943,21 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if signatories is not None:
             untabled = OcrResult(signatories, untabled.line_model_sha256)
             flags = flags + ["reading_order_ocr_signatories"]
-    read = _ocr_blocks(doc, index, engine, untabled, scale,
-                       form_tables=form_tables, margin_page=margin_page, line_records=line_records)
-    if columns is None and _order_ocr_paragraphs(doc.blocks, first):
+    level_tables = _level_ocr_tables(unruled, places)
+    read = _ocr_blocks(doc, index, engine, untabled, scale, form_tables=form_tables, margin_page=margin_page,
+                       line_records=line_records, places=places, level_tables=level_tables)
+    with points.boxes(doc.blocks[first:]):
+        paragraphs_ordered = columns is None and _order_ocr_paragraphs(doc.blocks, first)
+    if paragraphs_ordered:
         flags = flags + ["reading_order_ocr_adjusted_unverified"]
     if columns is None and not (unruled or grids or rectified):
-        if _order_ocr_bands(doc.blocks, first, image, scale):
+        if _order_ocr_bands(doc.blocks, first, image, scale, place=points.box):
             flags = flags + ["reading_order_ocr_bands_unverified"]
-        elif record_lines and _order_ocr_gaps(doc.blocks, first, index, engine, scale, line_records):
+        elif record_lines and _order_ocr_gaps(doc.blocks, first, index, engine, scale, line_records, places=points):
             flags = flags + ["reading_order_ocr_disjoint_gaps_unverified"]
     if unruled:
         row_blocks, in_rows = _ocr_row_tables(doc, index, engine, unruled, scale, page_image)
-        _place_tables(doc, first, row_blocks, [table.column and tuple(v / scale for v in table.column) for table in unruled])
+        _place_ocr_row_tables(doc, first, row_blocks, unruled, scale, points, level_tables)
         read += in_rows
         if any(not table.horizontal_rules for table in unruled):
             flags = flags + ["unruled_tables"]
@@ -4033,9 +4144,11 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
     to_pt = 1 / scale
     blocks: list[Block] = []
     read = 0
-    by_model = {}
+    by_model, noted = {}, {}  # the pieces with the model's text, and what it read differently in pieces that keep Tesseract's
     if image is not None and _line_model_reads(doc):
-        by_model = crnn.read_row_tables(doc, image, tables)
+        found = crnn.read_row_tables(doc, image, tables)
+        by_model = {piece: entry for piece, entry in found.items() if entry[0] is not None}
+        noted = {piece: entry for piece, entry in found.items() if entry[0] is None}
     for table in tables:
         cells = [[Cell("\n".join(by_model.get(id(piece), (piece.text,))[0] for piece in cell),
                        colspan=table.spans.get((r, c), 1),
@@ -4047,7 +4160,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
             for c, cell in enumerate(row):
                 if any(id(piece) in by_model for piece in cell):
                     cells[r][c].flags.append("crnn_cell_read")
-                entries = [entry for piece in cell if (entry := by_model.get(id(piece), (None, None))[1])]
+                entries = [entry for piece in cell if (entry := (by_model.get(id(piece)) or noted.get(id(piece), (None, None)))[1])]
                 if entries:
                     cells[r][c].flags.append(crnn.NUMBER_FLAG)
                     differ += [{**entry, "bbox": [round(v * to_pt, 2) for v in entry["bbox"]], "row": r, "column": c} for entry in entries]
@@ -4067,7 +4180,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
             readings = [r for line in table.lines for r in line.number_readings if set(str(r["second"]).split()) & left[id(line)]
                         or r.get("used") is False and set(str(r["first"]).split()) & left[id(line)]]
             replaced = min(replaced, sum(r.get("used") is not False for r in readings))
-            readings += differ
+        readings += differ
         blocks.append(
             Block(
                 kind="table",
@@ -4322,8 +4435,9 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             entry = number_reading([(w.text, w.confidence) for line in result.lines for w in line.words],
                                                    text, whole, cell_bbox)
                             cell_numbers.append({**entry, "row": len(rows), "column": len(out_row)})
-                        text, cell_crnn = whole.text, True
-                        cell_flags.append("crnn_cell_read")
+                        if any(line.confidence is not None for line in reading) or whole.text != text:  # else every line of it stayed Tesseract's
+                            text, cell_crnn = whole.text, True
+                            cell_flags.append("crnn_cell_read")
                 if result is not None and not cell_crnn and any(line.word_order_restored for line in result.lines):
                     cell_flags.append("ocr_word_order")
                 psms[psm] += 1
