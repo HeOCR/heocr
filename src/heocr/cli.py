@@ -387,6 +387,9 @@ def _main(argv: list[str] | None = None) -> int:
                           if p.signals.get("ocr_hybrid") not in (None, "hosted")})
         print(f"heocr: used local OCR fallback on hybrid pages ({', '.join(reasons)})", file=sys.stderr)
     if not args.quiet:
+        route = (doc.options.get("ocr") or {}).get("model_route", {})
+        if suggestion := route.get("suggestion"):
+            print(f"heocr: {suggestion['message']}", file=sys.stderr)
         for page in doc.pages:
             count = page.signals.get("ocr_table_figures_unconfirmed")
             if count:

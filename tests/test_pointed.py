@@ -37,7 +37,7 @@ def raster(*images):
 
 
 def witness(*, wins):
-    ordinary = {"confidence": .7, "lexical": .7, "density": .1, "words": 40, "letters": 140}
+    ordinary = {"confidence": .7, "lexical": .7, "density": .1, "words": 40, "letters": 140, "lines": 8}
     specialist = ordinary | {"confidence": .85 if wins else .1, "density": .6, "lexical": .8 if wins else .1}
     return {"pair": [ordinary, specialist], "strips": [[ordinary, specialist]] * 2}
 
@@ -75,13 +75,14 @@ class PointedTest(TestCase):
         self.assertNotIn("suggestion", route)
         self.assertEqual(routes.fixed_record(doc, "heocr_pointed"), route)
 
-    def test_disabling_the_line_reader_still_allows_pointed_selection(self):
+    def test_disabling_the_line_reader_keeps_the_hint(self):
         page = invented_page(range(17))
         with (patch("heocr.models.resolve"), patch.object(routes, "_pointed_witness", return_value=witness(wins=True)),
               patch("heocr.ocr.crnn.line_reader_for") as line_reader, patch("heocr.pdf.reader._ocr_page_as_found")):
             doc = extract(raster(page, page), ocr_line_reader=False)
         line_reader.assert_not_called()
-        self.assertTrue(doc.options["ocr"]["model_route"]["automatic"])
+        self.assertEqual(doc.options["ocr"]["model_route"]["suggestion"]["model"], "pointed")
+        self.assertEqual(doc.options["ocr"]["model"], "heocr_modern_measured")
 
     def test_hint_when_witness_disagrees(self):
         page = invented_page(range(17))
@@ -105,17 +106,61 @@ class PointedTest(TestCase):
         page = invented_page(range(17))
         source = raster(page, page)
         strip = (.1, .2, .9, .8)
-        for marked, wins, hinted in ((4, False, False), (5, False, True), (4, True, False)):
-            with (self.subTest(marked=marked, wins=wins), patch("heocr.models.resolve"),
+        for marked, hinted in ((4, False), (5, True)):
+            with (self.subTest(marked=marked),
                   patch.object(probe, "sample", side_effect=[probe.Sample(6, 2, strip, 2),
                                                              probe.Sample(6, marked - 2, strip, marked - 2)]),
-                  patch.object(routes, "_pointed_witness", return_value=witness(wins=wins)) as prose,
+                  patch.object(routes, "_pointed_witness") as prose,
                   patch("heocr.pdf.reader._ocr_page")):
                 doc = extract(source)
-            prose.assert_called_once()
-            route = doc.options["ocr"]["model_route"]
-            self.assertEqual("suggestion" in route, hinted)
-            self.assertEqual(route.get("automatic", False), wins)
+            prose.assert_not_called()
+            self.assertEqual("suggestion" in doc.options["ocr"]["model_route"], hinted)
+
+    def test_missing_print_line_reader_only_hints_with_the_download(self):
+        page = invented_page(range(17))
+        with (patch("heocr.models.resolve"), patch("heocr.pdf.reader._ocr_page"),
+              patch.object(routes, "_pointed_witness", side_effect=ModelError("not installed"))):
+            doc = extract(raster(page, page))
+        route = doc.options["ocr"]["model_route"]
+        self.assertEqual(route["model"], "heocr_modern_measured")
+        self.assertEqual(route["unavailable"], PRINT_LINE_READER.name)
+        self.assertIn("heocr --download-model heocr_lines_print", route["suggestion"]["message"])
+
+    def test_unpointed_interior_outvotes_two_pointed_ends(self):
+        plain, pointed = invented_page([]), invented_page(range(17))
+        with patch("heocr.pdf.reader._ocr_page"), patch.object(routes, "_pointed_witness") as prose:
+            doc = extract(raster(pointed, *([plain] * 6), pointed))
+        prose.assert_not_called()
+        route = doc.options["ocr"]["model_route"]
+        self.assertEqual(route["model"], "heocr_modern_measured")
+
+    def test_witness_reads_both_strips_with_both_line_readers(self):
+        from heocr.contract import Document
+
+        page = invented_page(range(17))
+        sample = probe.Sample(9, 8, (.1, .2, .9, .8), 3)
+        models = ("heocr_modern_measured", "heocr_pointed")
+        doc = Document("0" * 64, 1, "tiff", "", _ocr_settings={"cmd": None, "lang": "heb"})
+        default, specialist = object(), object()
+
+        def strip(_doc, engine, reader, _image):
+            self.assertIs(reader, default if engine.lang == models[0] else specialist)
+            return [("שָׁלוֹם בַּיִת", [90., 92.])]
+
+        with (patch("heocr.ocr.crnn.line_reader_for", side_effect=[specialist, default]),
+              patch("heocr.ocr.Tesseract.find", side_effect=[SimpleNamespace(lang=m) for m in models]),
+              patch.object(probe, "read_strip", side_effect=strip) as read):
+            witness = routes._pointed_witness(doc, lambda _index, **_kw: page.copy(), [(0, sample), (1, sample)], models)
+        self.assertEqual(read.call_count, 4)
+        self.assertEqual(len(witness["strips"]), 2)
+        self.assertEqual([r["confidence"] for r in witness["pair"]], [.91, .91])
+
+    def test_witness_rejects_lost_lines_on_either_strip(self):
+        reading = witness(wins=True)
+        first, second = reading["strips"][0]
+        reading["strips"][0] = [first, second | {"lines": 7}]
+        evidence = {"marks": {probe.EDGE: {"checked": 18, "marked": 10}}, "witness": {probe.EDGE: reading}}
+        self.assertFalse(probe.choose(evidence, probe.POLICY))
 
     def test_hint_when_pointed_model_is_unavailable(self):
         page = invented_page(range(17))

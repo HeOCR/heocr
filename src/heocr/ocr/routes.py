@@ -171,10 +171,23 @@ def fixed_record(doc, model: str) -> dict:
 
 
 def _pointed_witness(doc, read_page, windows, models):
+    from heocr.contract import Document
+    from heocr.models import ModelError
     from heocr.ocr import Tesseract, pointed_probe as probe
+    from heocr.ocr.crnn import line_reader_for
 
+    work = Document(doc.sha256, 0, doc.format, doc.format_evidence,
+                    options={"crnn": {"word_confidence": True}}, _deadline=doc._deadline)
+    print_reader = line_reader_for(work, models[1])
+    if print_reader is None:
+        raise ModelError("pointed print line reader is unavailable")
+    modern_reader = line_reader_for(work, models[0])
+    if modern_reader is None:
+        return None
     settings = doc._ocr_settings
     engines = [Tesseract.find(settings["cmd"], lang=settings["lang"], model=model) for model in models]
+    for engine in engines:
+        engine.read_marks = doc.options.get("repairs", True)
     vocabulary = probe.dictionary()
     combined = [[], []]
     details = []
@@ -182,25 +195,21 @@ def _pointed_witness(doc, read_page, windows, models):
         if time_up(doc):
             return None
         with read_page(index, detail=True) as image, probe.crop(image, sample.strip) as strip:
-            readings = [engine.recognize(strip, psm=6) for engine in engines]
-        details.append([probe.features([r], vocabulary) for r in readings])
-        for results, reading in zip(combined, readings):
-            results.append(reading)
-    return {"pair": [probe.features(results, vocabulary) for results in combined], "strips": details}
+            readings = [probe.read_strip(work, engine, reader, strip)
+                        for engine, reader in zip(engines, (modern_reader, print_reader), strict=True)]
+        details.append([probe.features(lines, vocabulary) for lines in readings])
+        for results, reading in zip(combined, readings, strict=True):
+            results.extend(reading)
+    return {"pair": [probe.features(lines, vocabulary) for lines in combined], "strips": details}
 
 
-def detect_pointed(doc, page_count, read_page) -> None:
-    """Find sustained raster marks, then compare two small readings before switching."""
+def _pointed_samples(read_page, indexes):
     from PIL import Image
 
-    from heocr.models import ModelError, resolve
-    from heocr.ocr import OcrUnavailable, pointed_probe as probe
+    from heocr.ocr import pointed_probe as probe
 
-    settings = doc._ocr_settings
-    if not settings or not settings.pop("detect_pointed", False) or page_count < 2:
-        return
     samples = []
-    for index in probe.page_indexes(page_count):
+    for index in indexes:
         try:
             image = read_page(index)
             if image is not None:
@@ -208,6 +217,22 @@ def detect_pointed(doc, page_count, read_page) -> None:
                     samples.append((index, probe.sample(image)))
         except (OSError, ValueError, EOFError, Image.DecompressionBombError):
             continue  # the regular reader accounts for unreadable pages
+    return samples
+
+
+def detect_pointed(doc, page_count, read_page) -> None:
+    """Find sustained raster marks, then compare two small readings before switching."""
+    from PIL import Image
+
+    from heocr.models import PRINT_LINE_READER, ModelError, resolve
+    from heocr.ocr import OcrUnavailable, pointed_probe as probe
+    from heocr.pdf.reader import _ordinary_reading
+
+    settings = doc._ocr_settings
+    if not settings or not settings.pop("detect_pointed", False) or page_count < 2:
+        return
+    indexes = set(probe.page_indexes(page_count))
+    samples = _pointed_samples(read_page, sorted(indexes))
     checked = sum(sample.checked for _, sample in samples)
     if not checked:
         return
@@ -226,7 +251,27 @@ def detect_pointed(doc, page_count, read_page) -> None:
             "model": "pointed", "reason": "sustained_vowel_marks",
             "message": "This looks like pointed print. Use --ocr-model pointed to read it.",
         }
-    windows = sorted(((i, p) for i, p in samples if p.strip), key=lambda v: (-v[1].strip_marks, -v[1].marked, v[0]))[:2]
+    if not settings.get("line_reader") or settings["psm"] != 3 or not doc._rtl or not _ordinary_reading(doc):
+        record["reason"] = "pointed_line_reader_disabled"
+        return
+    # Check the intermediate pages too when the first pass finds marks. Three
+    # samples alone could let two pointed end pages outvote an unpointed body.
+    extra = {page_count // 4, 3 * page_count // 4} - indexes
+    if page_count > 3:
+        samples.extend(_pointed_samples(read_page, sorted(extra)))
+        indexes.update(extra)
+        checked = sum(sample.checked for _, sample in samples)
+        marked = sum(sample.marked for _, sample in samples)
+        record.update(marked_lines=marked, checked_lines=checked)
+    pointed_pages = [(i, p) for i, p in samples if p.checked >= probe.MIN_LINES
+                     and p.marked / p.checked >= probe.POLICY["marks"]]
+    record["sampled_pages"] = sorted(indexes)
+    record["pointed_pages"] = sorted(i for i, _ in pointed_pages)
+    if len(pointed_pages) * 2 <= len(indexes):
+        record["reason"] = "too_few_pointed_pages"
+        return
+    windows = sorted(((i, p) for i, p in pointed_pages if p.strip),
+                     key=lambda v: (-v[1].strip_marks, -v[1].marked, v[0]))[:2]
     if len(windows) < 2:
         record["reason"] = "too_few_pointed_pages"
         return
@@ -237,9 +282,16 @@ def detect_pointed(doc, page_count, read_page) -> None:
         resolve(specialist)
     except ModelError:
         record.update(reason="pointed_model_unavailable", unavailable=specialist)
+        if "suggestion" in record:
+            record["suggestion"]["message"] += " Install it with heocr --download-model pointed."
         return
     try:
         comparison = _pointed_witness(doc, read_page, windows, (settings["model"], specialist))
+    except ModelError:
+        record.update(reason="pointed_line_reader_unavailable", unavailable=PRINT_LINE_READER.name)
+        if "suggestion" in record:
+            record["suggestion"]["message"] += " Install its line reader with heocr --download-model heocr_lines_print."
+        return
     except (OcrUnavailable, OSError, ValueError, EOFError, Image.DecompressionBombError):
         comparison = None
     if comparison is None or time_up(doc):

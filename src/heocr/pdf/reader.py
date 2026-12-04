@@ -866,6 +866,13 @@ def read_pdf(body: bytes, doc: Document) -> None:
             doc._pdf_body = body
         pages = min(len(pdf), doc._max_pages)
         page_limit(doc, len(pdf))
+        verdict = document_is_rtl(pdf, pages)
+        doc._rtl = verdict if verdict is not None else _language_is_rtl(doc)
+        eth_fonts = eth_fonts_of(pdf, pages) if doc.options.get("repairs", True) else frozenset()
+        doc._shifted_fonts = shifted_fonts_of(pdf, pages) if doc.options.get("repairs", True) else {}
+        if doc._shifted_fonts:
+            doc._rtl = True  # its letters are Hebrew, though the layer shows none
+            doc.flags.append("font_cp1255_shifted")
         if (doc._ocr_settings or {}).get("detect_pointed"):
             from contextlib import closing
 
@@ -885,13 +892,6 @@ def read_pdf(body: bytes, doc: Document) -> None:
                     raise OSError("PDF page could not be sampled") from exc
 
             routes.detect_pointed(doc, pages, preview)
-        verdict = document_is_rtl(pdf, pages)
-        doc._rtl = verdict if verdict is not None else _language_is_rtl(doc)
-        eth_fonts = eth_fonts_of(pdf, pages) if doc.options.get("repairs", True) else frozenset()
-        doc._shifted_fonts = shifted_fonts_of(pdf, pages) if doc.options.get("repairs", True) else {}
-        if doc._shifted_fonts:
-            doc._rtl = True  # its letters are Hebrew, though the layer shows none
-            doc.flags.append("font_cp1255_shifted")
         font_maps = _learn_font_maps(doc, pdf) if doc.options.get("repairs", True) else {}
         for index in range(pages):
             if time_up(doc):

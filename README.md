@@ -68,15 +68,15 @@ A PDF page with a good text layer, and an office or web file, is read by heocr's
 
 ## Automatic OCR routing
 
-When no reader is named, heocr checks up to three pages of raster Hebrew for
-sustained vowel marks. It switches to the pointed reader if two strips from
-different pages confirm the choice. If the comparison cannot confirm it, a
-hint to try `--ocr-model pointed` requires at least two pages and five marked
-lines in the sample. The choice or hint appears in `options.ocr.model_route`. Turn both off with
+When no reader is named, heocr checks raster pages for sustained vowel marks.
+A majority of sampled pages must look pointed, and the installed pointed page
+model and print line reader must win a comparison with the normal reader on
+two strips. If the comparison cannot confirm the choice, a hint to try
+`--ocr-model pointed` requires at least two pages and five marked lines.
+The choice or hint appears in `options.ocr.model_route` and the command line
+prints the hint once, unless quiet mode is on. Turn both off with
 `--no-ocr-pointed` or `ocr_pointed=False`. Run `heocr --download-model pointed`
-to install the pointed page model and print line reader for offline use
-(36.3 MB total). If the page model is absent, HeOCR gives the hint. If only
-the line reader is absent, Tesseract reads the pointed print.
+to install the page model and line reader for offline use (36.3 MB total).
 
 The four-model router is experimental. Opt in with `--ocr-model auto`. Install
 the four measured models once, then use Automatic or a manual selector:

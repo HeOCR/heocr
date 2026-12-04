@@ -159,16 +159,33 @@ def dictionary() -> frozenset[str]:
         return frozenset(line.strip() for line in source if line.strip())
 
 
-def features(results, vocabulary):
+def read_strip(doc, engine, reader, image):
+    """Read the strip with the page reader's line crops, repairs and fallback."""
+    from heocr.ocr.crnn import read_page_lines
+    from heocr.pdf.reader import _ocr_blocks
+
+    doc.blocks.clear()
+    doc._crnn = reader
+    result = engine.recognize(image, psm=6)
+    _ocr_blocks(doc, 0, engine, result, 1.0)
+    lines = [line for block in doc.blocks for line in (block.lines or ())]
+    original = [line.text for line in lines]
+    read_page_lines(doc, doc.blocks, image, 1.0)
+    return [(line.text, [word["confidence"] for word in line.words] if line.words else
+             [confidence for _, confidence in line._words] if line.text == before else [])
+            for line, before in zip(lines, original, strict=True)]
+
+
+def features(lines, vocabulary):
     from heocr.ocr.routes import _plain, point_density
 
-    lines = [line for result in results for line in result.lines]
-    confidence = [c for line in lines for c in line.confidences if c >= 0]
-    text = ' '.join(line.text for line in lines)
+    confidence = [c for _, scores in lines for c in scores if c >= 0]
+    text = ' '.join(text for text, _ in lines)
     words = _HEBREW.findall(_plain(text))
     letters, density = point_density(text)
     return {'confidence': sum(confidence) / len(confidence) / 100 if confidence else 0.,
             'words': len(words), 'letters': letters, 'density': density,
+            'lines': sum(bool(_HEBREW.search(_plain(text))) for text, _ in lines),
             'lexical': sum(w in vocabulary for w in words) / len(words) if words else 0.}
 
 
@@ -188,8 +205,10 @@ def choose(evidence, policy):
         return False
     if pointed_print['letters'] < policy['coverage'] * ordinary['letters']:
         return False
-    if min(strip[1]['density'] for strip in comparison['strips']) < policy['each_density']:
-        return False
+    for first, second in comparison['strips']:
+        if (second['density'] < policy['each_density'] or second['lines'] < first['lines']
+                or second['letters'] < policy['coverage'] * first['letters']):
+            return False
     if pointed_print['lexical'] - ordinary['lexical'] < policy['minimum_lexical_gain']:
         return False
     advantage = sum(weight * (pointed_print[key] - ordinary[key])

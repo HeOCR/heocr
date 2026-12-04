@@ -180,6 +180,21 @@ class CliTest(unittest.TestCase):
                 self.assertNotIn("scripts/fetch_models.py", err.getvalue())
                 self.assertNotIn("PyPI", err.getvalue())
 
+    def test_pointed_hint_is_written_once_to_stderr(self) -> None:
+        from unittest import mock
+
+        import heocr.cli
+
+        doc = heocr.cli.extract(self.input, ocr=False)
+        hint = "This looks like pointed print. Install it with heocr --download-model pointed."
+        doc.options["ocr"] = {"model_route": {"suggestion": {"message": hint}}}
+        out, err = io.StringIO(), io.StringIO()
+        with (mock.patch.object(heocr.cli, "extract", return_value=doc),
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
+            self.assertEqual(main([str(self.input)]), 0)
+        self.assertEqual(err.getvalue().count(hint), 1)
+        self.assertNotIn(hint, out.getvalue())
+
     def test_no_model_warning_when_the_model_is_there(self) -> None:
         err = io.StringIO()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
