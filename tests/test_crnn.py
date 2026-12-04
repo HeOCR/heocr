@@ -109,6 +109,20 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(settle_unsure_words("שָׁלוֹם הביקר", {"הביקר"}, (("שלום", 95.0), ("הבוקר", 95.0))), "שָׁלוֹם הביקר")  # niqqud
         self.assertEqual(settle_unsure_words("מכתב רחב", {"רחב"}, (("מכתב", 95.0),)), "מכתב רחב")  # nothing stands there
 
+    def test_a_mostly_latin_line_stays_tesseracts_and_its_figures_are_recorded(self):
+        for more, engine in (([("שורה ראשונה", "שורה ראשונה")], "crnn"), ([], "tesseract")):
+            with self.subTest(engine):
+                block, _ = self.read_lines([*more, ("Flat on floor", "Flat 17 on floor"), ("Blood type B+", "Blood type B-")])
+                self.assertEqual([line.text for line in block.lines[len(more):]], ["Flat on floor", "Blood type B+"])
+                self.assertEqual([(entry["first"], entry["second"], entry["used"]) for entry in block.checks["number_readings"]], [("", "17", False)])
+                self.assertEqual(block.flags.count("number_readers_differ"), 1)
+                self.assertEqual(block.ocr["engine"], engine)
+                self.assertNotIn("crnn_low_confidence_lines", block.flags)
+        with patch("heocr.ocr.crnn.unwritable", return_value=False):  # the test's alphabet has no Latin letters
+            block, _ = self.read_lines([("Part K7-OO46 here", "Part K7-0046 here")])
+        self.assertEqual(block.text, "Part K7-0046 here")
+        self.assertEqual(block.flags, ["number_readers_differ"])
+
     def test_the_number_check_of_a_kept_line_stays(self):
         kept, gone = ({"first": first, "second": second, "first_confidence": 96.0, "second_confidence": 45.0, "model": "eng"}
                       for first, second in (("4", "17%"), ("8", "88")))
@@ -174,6 +188,28 @@ class CrnnTest(unittest.TestCase):
         doc._crnn = None
         plain, _ = _ocr_row_tables(doc, 0, engine, [table], 2.0, Image.new("L", (320, 100), 255))
         self.assertEqual([[cell.text for cell in row] for row in plain[0].cells], [["תפוח", "9197"], ["אגס ירוק", "12"], ["תות", ""]])
+
+    def test_a_mostly_latin_cell_of_an_unruled_table_stays_tesseracts_and_its_figures_are_recorded(self):
+        from heocr.pdf.ocrrows import Piece as CellPiece, TableRows
+        from heocr.pdf.reader import _ocr_row_tables
+
+        def piece(text, x, y):
+            words = [OcrWord(word, [x + 30 * k, y, x + 30 * k + 25, y + 14], 80.0) for k, word in enumerate(text.split())]
+            return CellPiece(OcrLine(text, [x, y, x + 100, y + 14], [80.0] * len(words), words=words), words)
+
+        rows = [[[piece("Flat 12 unit", 200, 10)], [piece("5", 20, 10)]], [[piece("Total +17 NIS", 200, 40)], [piece("6", 20, 40)]], [[piece("Same 8", 200, 70)], [piece("7", 20, 70)]]]
+        table = TableRows(rows, [cell[0].line for row in rows for cell in row])
+        reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבג0123456789+- FlatuniTolNISsme"))
+        for others in ("read", "kept"):
+            texts = ["Flat 17 unit", "5", "Total -17 NIS", "6", "Same 8", "7"]
+            reader.read_many.return_value = [None if others == "kept" and len(text) == 1 else LineReading(text, tuple((f, 0.97) for f in figures(text)), None, 0.9) for text in texts]
+            doc = SimpleNamespace(_crnn=reader, _deadline=None, _rtl=True, _photo=False, options={})
+            with self.subTest(others):
+                block = _ocr_row_tables(doc, 0, Mock(lang="heb", psm=3, version="t", route=None), [table], 2.0, Image.new("L", (320, 100), 255))[0][0]
+                self.assertEqual([row[0].text for row in block.cells], ["Flat 12 unit", "Total +17 NIS", "Same 8"])
+                self.assertEqual([(e["first"], e["second"], e["used"], e["row"]) for e in block.checks["number_readings"]], [("12", "17", False, 0), ("+17", "-17", False, 1)])
+                self.assertEqual([row[0].flags for row in block.cells], [["number_readers_differ"], ["number_readers_differ"], []])
+                self.assertIn("number_readers_differ", block.flags)
 
     def test_an_earlier_reading_of_a_number_goes_where_the_model_overwrote_it(self):
         from heocr.pdf.ocrrows import Piece as CellPiece, TableRows

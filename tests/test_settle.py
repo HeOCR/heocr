@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import unittest
 
-from heocr.ocr.settle import round_letters, settle, signed
+from heocr.ocr.crnn import LineReading, ordered_as
+from heocr.ocr.settle import latin_line, mostly_latin, round_letters, settle, signed, values
 
 
 class SettleTest(unittest.TestCase):
@@ -67,6 +68,65 @@ class SettleTest(unittest.TestCase):
                    ("הר: 6,974.61--", "הר: 6,974.61", "הר: 6,974.61+"), ("יתרה: 450.09ד", "יתרה: 450.09", "יתרה: 450.09+"), ("סעיף 5.2ד'", "סעיף 5.2ד'", "סעיף 5.2ד'"), ("-₪50", "₪50", "-₪50"), ("הפרש: +4,-4, +17.", "הפרש: +4, -4; +17.", "הפרש: +4,-4, +17."), ("+9,731.10,4%", "9,731.10+, 4%", "+9,731.10,4%"), ("23%,*5%,6.5", "23%, +5%, 6.5", "23%, +5%, 6.5"), ("הפרש: 4,-4,*17.", "הפרש: +4, -4, +17.", "הפרש: +4, -4, +17."), ("*972-4-5550152", "972-4-5550152+", "972-4-5550152+"), ("972-4-55501524", "972-4-5550152+", "972-4-5550152+"),
                    ("ניכוי: 458.7%, 443.1%", "ניכוי: 58.7%+, 43.1%+", "ניכוי: 58.7%+, 43.1%+"), ("I7 Oct Discount 4-258.36", "Oct Discount +258.36 17", "I7 Oct Discount +258.36"),
                    ("Pages 3-9, 6 - 2 — 8", "Pages 3-9, 6+ 2 =8.", "Pages 3-9, 6 + 2 = 8"), ("4 cm,6 - 2 — 8", "4 cm, 6+ 2 =8.", "4 cm, 6 + 2 = 8"), ("6 - 2 = 4", "6 - 2 = 4", "6 - 2 = 4"), ("6 4 2 = 8", "6 + 2 = 8", "6 + 2 = 8"))
+
+    def test_marks_seen_for_a_plus_and_numbers_tesseract_cut(self):
+        self.check(("<0.43", "0.43+", "0.43+"), ("י5", "5+", "5+"), ("<0.43", "<0.43", "<0.43"), ("<5", "+5", "+5"), ("ב5", "5+", "ב5+"), ("12 Oct Grant -1,207.00", "12 Oct Grant + ,207.00", "12 Oct Grant +1,207.00"),
+                   ("Pages 23-36,6 x 8 cm", "Pages 23-36, 6 x 8 cm", "Pages 23-36, 6 x 8 cm"), ("A4,70 gr", "A4, 70 gr", "A4, 70 gr"), ("1,234", "1, 234", "1,234"), ("3,5", "3, 5", "3,5"),
+                   ("מסך inch 27", "מסך 27 inch", "מסך 27 inch"), ("הנחה0%", "הנחה", "הנחה0%"))
+        self.assertEqual(signed("Grant + ,207.00"), ["+,207.00"])
+        self.assertEqual(signed("3,992.37-"), signed("-3,992.37"))
+        self.assertEqual(signed("19.3-,29+ 4.5%- 2020- 5-"), ["-19.3", "+29", "-4.5"])
+        self.assertEqual(signed("שוטף + 60"), ["+60"])
+        self.assertEqual(signed("5 + 4 = 9, התשפ\"ו -2026"), [])
+
+    def test_a_printed_four_stays(self):
+        self.check(("חדרים 4 מתוך 5", "חדרים + מתוך 5", "חדרים 4 מתוך 5"), ("דירה 4", "דירה +", "דירה 4"), ("5 4 9", "5 + 9", "5 + 9"), ("ב-20°C4", "ב-20°C", "ב-20°C"), ("20°C4", '20"C+', "+20°C"))
+        self.assertEqual(settle("* הערה", "+ הערה", [("+", 20.0)]), "* הערה")
+
+    def test_a_separator_that_changes_the_number_is_recorded(self):
+        self.assertEqual(values("1,500 1500 15.00 12.05.26 120526 4/7"), ["1500", "1500", "15.00", "120526", "4/7"])
+        for read, first, signs in (("יתרה 1500", "יתרה 15.00", ("15.00", "1500")), ("תיק 47", "תיק 4/7", ("4/7", "47")), ("יתרה 1500", "יתרה 1,500", ("", "")), ("יום 120526", "יום 12.05.26", ("", "")), ("at 18.00", "at 18:00", ("", "")),
+                                   ("הסכום 29.648.54", "הסכום 29,648.54", ("", ""))):
+            with self.subTest(read):
+                self.assertEqual(ordered_as(LineReading(read), first).signs, signs)
+
+    def test_latin_words_in_a_hebrew_line(self):
+        self.check(("סוג דם: -A, אם: -O, שפה: +C", "סוג דם: A+, אם: O-, שפה: C++", "סוג דם: A+, אם: O-, שפה: C++"), ("דירוג -AA, ויטמין", "דירוג ,+AA ויטמין", "דירוג AA+, ויטמין"),
+                   ("משתמש dana_k@ או R8D", "משתמש @dana_k או R&D", "משתמש @dana_k או R&D"), ("באתר www.gan.examplelcontact", "באתר www.gan.example/contact", "באתר www.gan.example/contact"),
+                   ("סימון H43", "סימון #43", "סימון #43"), ("סימון 443", "סימון #43", "סימון #43"), ("מלח: NaCI", "מלח: NaCl", "מלח: NaCl"), ("חלק K7-0046-X", "חלק K7-O046-X", "חלק K7-0046-X"),
+                   ("גיבוי: backup 08.zip", "גיבוי: backup_08.zip", "גיבוי: backup_08.zip"), ("סוללות B-Batteries ו A-4", "סוללות B-Batteries ו A-4", "סוללות B-Batteries ו A-4"),
+                   ("נייר A4 וציון A", "נייר A4 וציון A", "נייר A4 וציון A"), ("דואר m.bar32@gmail.co.il", "דואר m.bar3Z@gmail.co.il", "דואר m.bar32@gmail.co.il"))
+
+    def test_a_sharp_and_a_number_before_a_latin_word(self):
+        self.check(("שפת C", "שפת C#", "שפת C#"), ("שפת Cf", "שפת C#", "שפת C#"), ("סולם F4", "סולם F#", "סולם F#"), ("ב־Cf, וב־++C", "ב־#C, וב־++C", "ב־C#, וב־C++"), ("שפת CH", "שפת CH", "שפת CH"),
+                   ("החזר R8D ,12.5% מחוץ", "החזר 512.5% R&D מחוץ", "החזר 12.5%, R&D מחוץ"), ("הנחה B8B ,20% בגליל", "הנחה ,20% B&B בגליל", "הנחה 20%, B&B בגליל"),
+                   ("השנה: Q8A ,4.75% בסוף", "השנה: 4.75%, Q&A בסוף", "השנה: 4.75%, Q&A בסוף"), ("נייר A4 ,20% הנחה", "נייר A4 ,20% הנחה", "נייר A4 ,20% הנחה"),
+                   ("רישיון B-+E", "רישיון B+E", "רישיון B+E"), ("רישיון B4E", "רישיון B+E", "רישיון B+E"), ("ויטמין ב־B12", "ויטמין ב־B12", "ויטמין ב־B12"))
+
+    def test_a_digit_in_a_latin_word_is_never_lost_in_silence(self):
+        self.check(("נגן MP3", "נגן MP", "נגן MP3"), ("מנוע V8", "מנוע V", "מנוע V8"), ("תקן ISO9", "תקן ISO", "תקן ISO9"), ("מסך LG27", "מסך LG", "מסך LG27"), ("גז CO2", "גז CO", "גז CO2"),
+                   ("רשת WiFi6", "רשת WiFi", "רשת WiFi6"), ("מים H2O", "מים HO", "מים H2O"), ("שיווק B2B", "שיווק BB", "שיווק B2B"), ("סרט MP4", "סרט MPA", "סרט MP4"), ("נייר A4", "נייר A", "נייר A4"),
+                   ("מספר #B", "מספר #B", "מספר #B"), ("מלון C1ub", "מלון Club", "מלון Club"))
+        self.assertEqual(ordered_as(LineReading("מחלקת R8D"), "מחלקת R&D").signs, ("R&D", "R8D"))
+        self.assertEqual(ordered_as(LineReading("נגן MP3"), "נגן MP").signs, ("", ""))
+        self.assertEqual(ordered_as(LineReading("סך 0ך"), "סך סך").signs, ("", ""))
+        self.assertEqual(ordered_as(LineReading("הורים 1 ילדים"), "הורים | ילדים").signs, ("", ""))
+
+    def test_a_letter_with_a_number_is_no_grade(self):
+        self.check(("ויטמין B12", "ויטמין B+", "ויטמין B12"), ("בניין C3", "בניין C-", "בניין C3"), ("קבוצה A1", "קבוצה A+", "קבוצה A1"), ("ציון B4", "ציון B+", "ציון B+"), ("שפה C44", "שפה C++", "שפה C++"),
+                   ("בן: 0+", "בן: O+", "בן: O+"), ("ציון B", "ציון B-", "ציון B-"))
+        self.assertEqual(settle("מידה XL", "מידה XL-", [("מידה", 95.0), ("XL-", 40.0)]), "מידה XL")
+        self.assertEqual(settle("דף A4", "דף A+", [("דף", 95.0), ("A+", 40.0)]), "דף A4")
+        self.assertEqual(ordered_as(LineReading("דף A4"), "דף A+").signs, ("A+", "A4"))
+        self.assertEqual(ordered_as(LineReading("דף A4"), "דף A4").signs, ("", ""))
+
+    def test_a_mostly_latin_line_is_tesseracts(self):
+        for first, second, right in (("Blood type: B+", "Blood type: B-", True), ("A+", "A-", True), ("C++", "C44", True), ("Pages 4-6", "Pages 4-6", True), ("24°C", "24°C", False), ("K7-0046-X", "K7-0046-X", False),
+                                     ("x + 7 = 15", "x + 7 = 15", False), ("12.50", "12.50", False), ("גרסה Windows 11", "גרסה Windows 11", False), ("27 kg", "27 kg", False), ("SNN O17", "שלום לכם", False), ("SO", "50", False)):
+            with self.subTest(first):
+                self.assertEqual(mostly_latin(first, second), right)
+        self.assertEqual(latin_line("Part K7-OO46-X, body 98.6*F, B+", "Part K7-0046-X,body 98.6°F, B-"), "Part K7-OO46-X, body 98.6*F, B+")  # not the same words
+        self.assertEqual(latin_line("Part K7-OO46-X, body 98.6*F, B+", "Part K7-0046-X, body 98.6°F, B-"), "Part K7-0046-X, body 98.6°F, B+")
 
     def test_time_zones(self):
         self.check(("שעון: UTC42,UTC4+9,UTC-4.", "שעון: UTC+2, UTC+9, UTC-4.", "שעון: UTC+2, UTC+9, UTC-4."), ("(UTC-+1)", "(UTC+1)", "(UTC+1)"), ("GMT43:30", "GMT+3:30", "GMT+3:30"),

@@ -814,7 +814,7 @@ The CLI prints each `unread` entry on standard error, and `-q` silences them. It
 
 ## The line reader of scans
 
-heocr reads the lines of scans with a small line reader of its own, `heocr_lines_modern`, which is in the wheel. Tesseract lays out the page and finds the lines, the reader reads each one. Tesseract's text stays where the reader is unsure, sees nothing, or can't write what is printed.
+heocr reads the lines of scans with a small line reader of its own, `heocr_lines_modern`, which is in the wheel. Tesseract lays out the page and finds the lines, the reader reads each one. Tesseract's text stays where the reader is unsure, sees nothing, or can't write what is printed. Lines that are mostly in Latin letters stay Tesseract's too, except for product codes, mail addresses and temperatures in them. In Hebrew lines the reader gives the letters and digits, and signs such as +, #, &, @ and / come from Tesseract.
 
 It reads image files and PDF pages that have no text layer and are not photos, when the page is read with the default model (`heocr_modern_measured`) in the ordinary way. Photos, pages with a text layer and the images on them, `--ocr-model auto`, the profiles and the opt-in layouts are read as before.
 
