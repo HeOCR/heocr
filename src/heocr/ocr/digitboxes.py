@@ -190,11 +190,11 @@ def _combs(mask, dpi: float, slack: int) -> list[DigitBoxes]:
     return found
 
 
-def find_rows(image, dpi: float) -> list[DigitBoxes]:
+def find_rows(image, dpi: float, *, ink=None) -> list[DigitBoxes]:
     """The single rows of equal boxes, top to bottom: sharing their sides, apart, or open at the top."""
     import numpy as np
 
-    mask = _ink(image, dpi)
+    mask = _ink(image, dpi) if ink is None else ink
     if mask.mean() > 0.2:
         return []
     pt = dpi / 72
@@ -311,12 +311,12 @@ def _check_digit_holds(number: str) -> bool:
     return total % 10 == 0
 
 
-def read_rows(engines, image, dpi: float, stop=lambda: False) -> list[DigitBoxes]:
+def read_rows(engines, image, dpi: float, stop=lambda: False, *, ink=None) -> list[DigitBoxes]:
     """The rows of digit boxes with the number in each, where it is certain. ``engines``: gives the readers for one line of
     print; asked only when there is a row."""
     from PIL import Image
 
-    out, rows = [], find_rows(image, dpi)
+    out, rows = [], find_rows(image, dpi, ink=ink)
     engines = engines() if rows else ()
     for row in rows:
         if stop():
