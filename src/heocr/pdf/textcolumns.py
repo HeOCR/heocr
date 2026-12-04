@@ -60,6 +60,7 @@ SAME = 0.15  # line heights: two tops or middles this close are the same
 IN_STEP = 0.6  # share of the blocks that start together on both sides of a table
 IN_STEP_LIST = 0.34  # the same when one side isn't prose
 TAIL = 2  # lines above or below the columns that may belong to the text across the page
+FAR = 3.0  # line heights: a lone line this far above or below the columns is the page's (its number, a mark), not a column's
 MIN_RULED = 8  # rows next to a ruling across the gutter: fewer are a table's row
 RULE_NEAR = 2.0  # line heights
 MAX_ROWS = 400  # a drawing made of letters has more rows or pieces than a page of text
@@ -355,6 +356,12 @@ def _trim(table, first, last, gutter, height, rtl) -> tuple[int, int] | None:
 
     if not any(all(sides[k]) for k in range(first, last + 1)):
         return None
+    # A page's number or mark under the column read last (or over the one read first) is read at the same place either
+    # way. Counted as the column's, it would set the column's edge, and no line would seem to fill it.
+    while last > first and not sides[last][read_first] and table[last].top - table[last - 1].bottom > FAR * height:
+        last -= 1
+    while first < last and not sides[first][1 - read_first] and table[first + 1].top - table[first].bottom > FAR * height:
+        first += 1
     # Above: up to TAIL lines with nothing beside them. They are read first either way when they are over the column
     # read first; over the other one only a line apart from it (a title, a date) is.
     start = first
