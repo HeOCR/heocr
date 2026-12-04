@@ -6,6 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Digital pages in two columns are read column by column when a page number or mark stands far below or above one of them.** The mark used to widen the column, so its lines no longer looked like running text, and the page was read across both columns.
 - **Separate headed panels on scans read down each panel.** Widely separated tracks of short entries with their own references stay together.
 - **HeOCR can suggest the pointed OCR reader.** Scans with at least two pages and sustained vowel marks get the hint in the OCR record and on the command line. Use `--no-ocr-pointed` to turn it off.
 - **Printed signature captions stay with their signers on scans.** Two or three signers can be grouped even when the page contains a ruled table or the piece reader handles the scan.

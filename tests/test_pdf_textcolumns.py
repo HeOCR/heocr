@@ -105,6 +105,19 @@ class TextColumnsTest(unittest.TestCase):
             self.assertIn("reading_order_column_major_unverified", page.flags)
             self.assertNotIn("coverage_mismatch", page.flags)
 
+    def test_a_mark_far_below_the_last_column_is_not_part_of_it(self) -> None:
+        # The page's number stands under the left column and reaches further left than its text.
+        right, left = [story("ימין", 190)], [story("שמאל", 190)]
+        text = column(right, 500, 190, 700)[0] + column(left, 290, 190, 700)[0]
+        for mark, edge in (("דף 1234", 90), ("דף 1234", 285)):
+            with self.subTest(edge=edge):
+                self.assert_order(read([*text, TextLine(mark, edge, 60, 10)]), right, left, mark)
+
+    def test_a_mark_far_above_the_first_column_is_not_part_of_it(self) -> None:
+        right, left = [story("ימין", 190)], [story("שמאל", 190)]
+        text = column(right, 500, 190, 660)[0] + column(left, 290, 190, 660)[0]
+        self.assert_order(read([*text, TextLine("דף 1234", 570, 790, 10)]), "דף 1234", right, left)
+
     def test_three_columns(self) -> None:
         sets = [[story("אלף", 30), story("בית", 22)], [story("גימל", 17), story("דלת", 38)], [story("הא", 40), story("וו", 9)]]
         lines = []
