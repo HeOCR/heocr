@@ -227,7 +227,9 @@ def number_reading(words, text: str, reading: LineReading, bbox) -> dict:
         return {"first": reading.signs[0], "second": reading.signs[1], "first_confidence": None, "second_confidence": None,
                 "second_model": "crnn", "bbox": [round(v, 2) for v in bbox], "used": False}
     sure_first = [confidence for figure, confidence in tesseract_figures(words) if figure in only_first]
-    return {"first": " ".join(filter(None, [*only_first.elements(), reading.signs[0]])), "second": " ".join(filter(None, [*only_second.elements(), reading.signs[1]])),
+    named = [" ".join(filter(None, [*((only - Counter(sign.lstrip("+-") for sign in signs.split())).elements()), signs]))  # "-17", and not "17 -17"
+             for only, signs in zip((only_first, only_second), reading.signs)]
+    return {"first": named[0], "second": named[1],
             "first_confidence": round(min(sure_first), 1) if sure_first else None,
             "second_confidence": _share([confidence for figure, confidence in reading.figures if figure in only_second]),
             "second_model": "crnn", "bbox": [round(v, 2) for v in bbox], "used": True}

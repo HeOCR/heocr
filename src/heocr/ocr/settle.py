@@ -41,7 +41,7 @@ _SIGN_FIRST = re.compile(r"(?<![^\s(\"־-])(\+{1,2})([A-Za-z]{1,3})(?![\w+-])") 
 _NUMBER_AFTER = re.compile(r"(?P<word>[A-Za-z][A-Za-z0-9&+.-]*),?\s,(?P<number>\d(?:[\d.,]*\d)?%?)(?P<end>[.,;:]?)(?=\s|$)")  # "R8D ,12.5%,"
 _ONE_NUMBER = re.compile(r"[*+±(-]*(?:4[*+±-]+)?\d(?:[\d.,]*\d)?[%°]?[₪$€£]?[)*+±-]*4?")  # and not "+4,-4"
 _PLUS_AS_LETTER = re.compile(r"(?<=[\d%-])ד$|^[Hידן](?=-?\d)|^[<>](?=\d)")
-_AFTER = re.compile(r"(?<!\w)(?<!\d[.,])(?:(\d[\d.,]*\d|\d)(%?)\+(?![\w+])|(\d[\d.,]*[.,]\d+)(%?)-(?![\w-]))")  # "58.40+" is how "+58.40" looks in a Hebrew line
+_AFTER = re.compile(r"(?<!\w)(?<!\d[.,])(?:(\d[\d.,]*\d|\d)(%?|°[CF])\+(?![\w+])|(\d[\d.,]*[.,]\d+(?=%?-)|\d[\d.,]*(?=°))(%?|°[CF])-(?![\w-]))")  # "58.40+" is how "+58.40" looks in a Hebrew line
 _PLUS_SEEN = re.compile(r"(?<![\w.,*+-])(?:--|\+-|-\+)-?(?=\d)|(?:(?<=[.,]\d\d)|(?<=[.,]\d))(%?)(?:--|\+-|-\+)(?![\w+-])|(?<=\d[.,]\d)(\d*%?)ד(?![\w\"'׳״])")  # nobody prints these
 _VALUE = re.compile(r"\d(?:[\d.,:/]*\d)?")
 _YEAR = re.compile(r"-(?:1[89]|20)\d\d")  # the hyphen of "התשפ"ו-2026", where a reader has a space before it
