@@ -33,7 +33,7 @@ import re
 import statistics
 from dataclasses import dataclass, replace
 
-from heocr.pdf.lines import Atom, is_rtl, rows
+from heocr.pdf.lines import Atom, has_hebrew, is_rtl, rows
 from heocr.pdf.tables import Rule, Table
 
 COLUMN_MAJOR = "reading_order_column_major_unverified"
@@ -71,6 +71,7 @@ GAPPED = 0.34
 FIGURES = 0.25
 _LABELLED = re.compile(r"[^\W\d_]:\s")
 _WORD = re.compile(r"[^\W\d_]{2,}")
+_NOTE_NUMBER = re.compile(r"[.(\[]?(\d{1,3})[.)\]]?", re.ASCII)
 
 
 @dataclass
@@ -155,6 +156,9 @@ def _split(atoms, tables, rules, rtl, depth, *, separate_flows=False) -> list[Pa
             continue
         if not _columns_of_text(left, right, gutter, height, page_rtl, rules, depth, separate_flows=separate_flows):
             continue
+        # Citations can make Hebrew notes look English by letter count. Keep
+        # the geometry test above, and use the note sequence for traversal.
+        right_first = page_rtl or (rtl and has_hebrew(free) and _notes_continue_on_left(left, right, height))
         top = min(a.top for a in members)
         bottom = max(a.bottom for a in members)
         inner = {id(a) for a in members}
@@ -177,13 +181,13 @@ def _split(atoms, tables, rules, rtl, depth, *, separate_flows=False) -> list[Pa
                     owner = "below"
             groups[owner].atoms.append(a)
         out: list[Part] = []
-        for name in ("above", *(("right", "left") if page_rtl else ("left", "right")), "below"):
+        for name in ("above", *(("right", "left") if right_first else ("left", "right")), "below"):
             part = groups[name]
             if not any(not a.is_space for a in part.atoms):
                 if part.atoms and out:
                     out[-1].atoms.extend(part.atoms)
                 elif part.atoms:
-                    groups["right" if page_rtl else "left"].atoms.extend(part.atoms)
+                    groups["right" if right_first else "left"].atoms.extend(part.atoms)
                 if not part.tables:
                     continue
             inside = _split(part.atoms, part.tables, rules, rtl, depth + 1, separate_flows=separate_flows)
@@ -237,6 +241,26 @@ def _direction(atoms: list[Atom], rtl: bool) -> bool:
     if len(letters) >= 40 and not 0.3 < hebrew / len(letters) < 0.7:
         return hebrew * 2 > len(letters)
     return rtl
+
+
+def _notes_continue_on_left(left: list[Atom], right: list[Atom], height: float) -> bool:
+    """Check for a single note sequence starting in the right column."""
+    def numbers(atoms: list[Atom]) -> list[int]:
+        lines = _lines(atoms, height, False)
+        edge = max(line.x1 for line in lines)
+        out = []
+        for line in lines:
+            text, _, last = line.text.rpartition(" ")
+            match = _NOTE_NUMBER.fullmatch(last)
+            if match and edge - line.x1 <= 0.5 * height and _WORD.search(text):
+                out.append(int(match[1]))
+        return out
+
+    first, second = numbers(right), numbers(left)
+    if min(len(first), len(second)) < 2:
+        return False
+    order = first + second
+    return all(b == a + 1 for a, b in zip(order, order[1:]))
 
 
 def _page_rows(atoms: list[Atom], height: float, piece_gap: float) -> list[_Row]:

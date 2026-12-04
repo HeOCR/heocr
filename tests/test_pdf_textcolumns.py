@@ -1,5 +1,6 @@
 """Running text in columns whose lines don't share their baselines, or whose gutter is narrow."""
 
+import re
 import unittest
 from unittest import mock
 
@@ -82,6 +83,27 @@ class TextColumnsTest(unittest.TestCase):
         two = [("h", "The market"), story("Third", 16, ENGLISH), story("Fourth", 33, ENGLISH)]
         lines = column(one, 53, 235, 760, rtl=False)[0] + column(two, 305, 235, 760, rtl=False)[0]
         self.assert_order(read(lines), one, two)
+
+    def test_english_heavy_notes_follow_the_hebrew_document(self) -> None:
+        intro = column([story("פרק", 130)], 545, 490, 778)[0]
+
+        def notes(numbers, edge, top, gap):
+            entries = [f"{n}. ראו גם {story(f'Citation{n:02}', 16 + n % 3 * 5, ENGLISH)}" for n in numbers]
+            return column(entries, edge, 235, top, gap=gap)[0]
+
+        mixed = notes(range(6, 10), 545, 765, 6) + notes(range(10, 14), 295, 770, 9)
+        left = [story("AbstractLeft", 37, ENGLISH), story("AbstractContinuation", 18, ENGLISH)]
+        right = [story("AbstractRight", 25, ENGLISH), story("Conclusions", 32, ENGLISH)]
+        abstract = column(left, 53, 235, 770, rtl=False)[0] + column(right, 305, 235, 764, rtl=False)[0]
+        pdf = make_pdf([PdfPage(lines=lines) for lines in (intro, mixed, abstract)])
+        doc = heocr.extract(pdf, ocr=False)
+        mixed_text = "\n".join(b.text for b in doc.blocks if b.page == 1)
+        self.assertEqual(re.findall(r"Citation(\d+)", mixed_text), [f"{n:02}" for n in range(6, 14)])
+        abstract_text = " ".join(b.text for b in doc.blocks if b.page == 2)
+        self.assertEqual(abstract_text.split(), (said(left) + " " + said(right)).split())
+        for page in doc.pages[1:]:
+            self.assertIn("reading_order_column_major_unverified", page.flags)
+            self.assertNotIn("coverage_mismatch", page.flags)
 
     def test_three_columns(self) -> None:
         sets = [[story("אלף", 30), story("בית", 22)], [story("גימל", 17), story("דלת", 38)], [story("הא", 40), story("וו", 9)]]
