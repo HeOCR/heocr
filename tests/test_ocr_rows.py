@@ -13,6 +13,7 @@ from heocr.ocr.shallow_skew import Layout
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from heocr.pdf import ocrrows
 from heocr.pdf.ocrrows import table_rows
+from heocr.pdf.tables import Rule
 
 SCALE = 300 / 72  # pixels per point at 300 dpi
 H = 40  # a line's height in pixels
@@ -214,6 +215,29 @@ class OcrRowsTest(unittest.TestCase):
         self.assertEqual(len(ocrrows.page_columns([*notices, *self.two_page_columns(0), over], SCALE, rtl=True)), 1)
         marks = [self.running("4 | 0 | 5 | 7 | 6", left, right, top, f"t{left}") for left, right in ((1500, 2200), (720, 1440)) for top in (150, 210)]
         self.assertEqual(len(ocrrows.page_columns([*marks, *self.two_page_columns(0)], SCALE, rtl=True)), 1)
+
+    @staticmethod
+    def ruled(*vertical):
+        """The rulings of a page, (x, top, bottom) in its pixels."""
+        return lambda: ([], [Rule(x / SCALE, top / SCALE, bottom / SCALE) for x, top, bottom in vertical])
+
+    def test_a_rule_between_two_columns_of_a_dictionary(self) -> None:
+        """Headwords with short explanations. The rows that are level by chance look like a table over both columns."""
+        def column(left, tops, block):
+            return [line([("ערך", left + 340, left + 460), ("פירוש", left + 130, left + 330)], top, block) for top in tops]
+
+        tops = range(300, 1800, 100)
+        page = column(1300, tops, "1") + column(300, [top if k < 6 else top + 50 for k, top in enumerate(tops)], "2")
+        self.assertEqual([len(table.rows) for table in table_rows(page, SCALE, rtl=True, rulings=self.ruled())], [6])
+        self.assertEqual(table_rows(page, SCALE, rtl=True, rulings=self.ruled((1150, 290, 900), (1152, 910, 1850))), [])  # a scan has it in two parts
+        self.assertEqual(len(table_rows(page, SCALE, rtl=True, rulings=self.ruled((1150, 290, 900)))), 1)  # too short
+
+    def test_a_rule_inside_a_table_of_two_columns_leaves_it_whole(self) -> None:
+        tops = range(300, 1200, 70)
+        page = [line([(f"סעיף{k}", 1300, 1500)], top, "1") for k, top in enumerate(tops)] + [line([(f"{k}45", 900, 1000)], top, "2") for k, top in enumerate(tops)]
+        found = [table_rows(page, SCALE, rtl=True, rulings=rulings) for rulings in (self.ruled(), self.ruled((1150, 290, 1200)))]
+        self.assertEqual([[len(row) for row in table.rows] for table in found[0]], [[2] * len(tops)])
+        self.assertEqual([table.rows for table in found[1]], [table.rows for table in found[0]])
 
     def test_a_table_is_placed_in_its_page_column(self) -> None:
         from types import SimpleNamespace

@@ -106,6 +106,17 @@ class BesideTest(unittest.TestCase):
         left = [line("מילים של טור שמאלי כאן" if k % 4 else "שורה קצרה", 500, 100 + 26 * k, "l") for k in range(16)]
         self.assertIsNone(beside.in_items([*right, *left]))
 
+    def close_columns(self, shift):
+        """Two columns of a periodical with little space between them. In some lines of the right one the first word stands apart."""
+        right = [line("מלה ראשונה ואחריה עוד טקסט רץ", 1000, 100 + 30 * k, f"r{k // 5}", gaps={1: 40} if 3 <= k <= 6 else ()) for k in range(11)]
+        left = [line("בטור השני רץ טקסט אחר לגמרי", 640, 100 + shift + 30 * k, f"l{k // 5}") for k in range(11)]
+        return right + left
+
+    def test_two_columns_close_together_are_no_wide_column(self):
+        for shift in (0, 12):  # level with each other, and not
+            with self.subTest(shift):
+                self.assertIsNone(beside.in_items(self.close_columns(shift)))
+
     def test_rows_of_one_line_are_left_alone(self):
         """A plain table, or a form's fields: nothing wraps."""
         labels = [line(f"{n}. פריט מספר אחד ברשימה", 900, 100 + 40 * n, "r") for n in range(1, 9)]
