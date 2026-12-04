@@ -181,16 +181,22 @@ def call_failures(doc: "Document") -> int:
     return sum(getattr(e, "failures", 0) for e in engines.values())
 
 
+def layout_confidence(lines) -> tuple[int, float | None]:
+    """The word count and mean scored confidence of the original layout reading."""
+    confidences = [c for line in lines for c in line.confidences if c >= 0]
+    return sum(len(line.confidences) for line in lines), round(sum(confidences) / len(confidences), 2) if confidences else None
+
+
 def block_ocr(engine: Tesseract, lines) -> dict:
     """The ``ocr`` object of one block: engine, settings, and its own words and mean confidence."""
-    confidences = [c for line in lines for c in line.confidences if c >= 0]
+    words, confidence = layout_confidence(lines)
     return {
         "status": "unverified",
         "engine": "tesseract",
         "lang": engine.lang,
         "psm": engine.psm,
-        "words": sum(len(line.confidences) for line in lines),
-        "mean_confidence": round(sum(confidences) / len(confidences), 2) if confidences else None,
+        "words": words,
+        "mean_confidence": confidence,
         **({"model_route": dict(engine.route)} if getattr(engine, "route", None) else {}),
     }
 
