@@ -103,6 +103,15 @@ class SettleTest(unittest.TestCase):
                    ("השנה: Q8A ,4.75% בסוף", "השנה: 4.75%, Q&A בסוף", "השנה: 4.75%, Q&A בסוף"), ("נייר A4 ,20% הנחה", "נייר A4 ,20% הנחה", "נייר A4 ,20% הנחה"),
                    ("רישיון B-+E", "רישיון B+E", "רישיון B+E"), ("רישיון B4E", "רישיון B+E", "רישיון B+E"), ("ויטמין ב־B12", "ויטמין ב־B12", "ויטמין ב־B12"))
 
+    def test_a_digit_in_a_latin_word_is_never_lost_in_silence(self):
+        self.check(("נגן MP3", "נגן MP", "נגן MP3"), ("מנוע V8", "מנוע V", "מנוע V8"), ("תקן ISO9", "תקן ISO", "תקן ISO9"), ("מסך LG27", "מסך LG", "מסך LG27"), ("גז CO2", "גז CO", "גז CO2"),
+                   ("רשת WiFi6", "רשת WiFi", "רשת WiFi6"), ("מים H2O", "מים HO", "מים H2O"), ("שיווק B2B", "שיווק BB", "שיווק B2B"), ("סרט MP4", "סרט MPA", "סרט MP4"), ("נייר A4", "נייר A", "נייר A4"),
+                   ("מספר #B", "מספר #B", "מספר #B"), ("מלון C1ub", "מלון Club", "מלון Club"))
+        self.assertEqual(ordered_as(LineReading("מחלקת R8D"), "מחלקת R&D").signs, ("R&D", "R8D"))
+        self.assertEqual(ordered_as(LineReading("נגן MP3"), "נגן MP").signs, ("", ""))
+        self.assertEqual(ordered_as(LineReading("סך 0ך"), "סך סך").signs, ("", ""))
+        self.assertEqual(ordered_as(LineReading("הורים 1 ילדים"), "הורים | ילדים").signs, ("", ""))
+
     def test_a_letter_with_a_number_is_no_grade(self):
         self.check(("ויטמין B12", "ויטמין B+", "ויטמין B12"), ("בניין C3", "בניין C-", "בניין C3"), ("קבוצה A1", "קבוצה A+", "קבוצה A1"), ("ציון B4", "ציון B+", "ציון B+"), ("שפה C44", "שפה C++", "שפה C++"),
                    ("בן: 0+", "בן: O+", "בן: O+"), ("ציון B", "ציון B-", "ציון B-"))

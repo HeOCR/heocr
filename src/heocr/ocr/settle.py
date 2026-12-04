@@ -7,6 +7,7 @@ digits and Tesseract what stands around them. Each rule works only where the res
 from __future__ import annotations
 
 import re
+from collections import Counter
 from difflib import SequenceMatcher
 
 _HEBREW = re.compile("[א-ת]")
@@ -34,7 +35,7 @@ _CODE = re.compile(r"(?=(?:.*\d){2})[A-Za-z0-9][A-Za-z0-9./:-]*")
 _MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _MEASURE = re.compile(r"\d[\d.,]*\s*[°\"'*9]*[A-Za-z]{1,3}(?![A-Za-z])")  # "24°C", "8 kg"
 _GRADE = re.compile(r"[A-Za-z]{1,3}[+-]{1,2}|[+-]{1,2}[A-Za-z]{1,3}|[A-Za-z]#|#[A-Za-z]")
-_SIGN_FIRST = re.compile(r"(?<![^\s(\"־-])(\+{1,2}(?=[A-Za-z]{1,3}(?![\w+-]))|#(?=[A-Za-z](?![\w+-])))([A-Za-z]+)")  # a Hebrew line has "C++" as "++C"
+_SIGN_FIRST = re.compile(r"(?<![^\s(\"־-])(\+{1,2})([A-Za-z]{1,3})(?![\w+-])")  # a Hebrew line has "C++" as "++C"
 _NUMBER_AFTER = re.compile(r"(?P<word>[A-Za-z][A-Za-z0-9&+.-]*),?\s,(?P<number>\d[\d.,]*%?)(?=\s|$)")  # "R8D ,12.5%"
 _ONE_NUMBER = re.compile(r"[*+±(-]*(?:4[*+±-]+)?\d(?:[\d.,]*\d)?[%°]?[₪$€£]?[)*+±-]*4?")  # and not "+4,-4"
 _PLUS_AS_LETTER = re.compile(r"(?<=[\d%-])ד$|^[Hידן](?=-?\d)|^[<>](?=\d)")
@@ -264,7 +265,7 @@ def _latin(core: str, known: str, sure: float) -> str | None:
         return None
     if known.isalpha():  # "NaCI" is "NaCl", but "qroup" is no better than "group"
         alike = len(core) == len(known) and all(a == b or {a, b} <= set("Il1|") or {a, b} <= set("O0") for a, b in zip(core, known))
-        return known if alike or sure >= SURE and not core.isalpha() and _near(core, known) else None
+        return known if alike or sure >= SURE and not core.isalnum() and not re.search(r"\d", core) and _near(core, known) else None  # "MP3" keeps its digit
     if not _near(core, known):
         return None
     known = known.rstrip("_|~^")  # dirt after the word
@@ -527,6 +528,18 @@ def settle(text: str, first: str, words=()) -> str:
     if _HEBREW.search(first):
         out = [_SIGN_FIRST.sub(r"\2\1", word) for word in out]
     return samekh(" ".join(out) if out != text.split() else text, first)
+
+
+def digits_gone(before: str, after: str) -> tuple[list[str], list[str]]:
+    """The words with a digit that the model has and the settled line hasn't, and the words that stand there instead, where a digit is gone
+    with them. Hebrew words aren't counted: a nought in them is a samekh."""
+    if not Counter(re.findall(r"\d", before)) - Counter(re.findall(r"\d", after)):
+        return [], []
+    old, new = (Counter(_PREFIX.sub("", _core(word)) for word in text.split()) for text in (before, after))
+    if new["|"] > old["|"]:  # a bar between fields, seen as a 1
+        old["1"] = 0
+    gone = [word for word in (old - new).elements() if re.search(r"\d", word) and not _HEBREW.search(word)]
+    return gone, [word for word in (new - old).elements() if word and not _HEBREW.search(word)] if gone else []
 
 
 def values(text: str) -> list[str]:

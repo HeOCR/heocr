@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
-from heocr.ocr.settle import latin_line, mostly_latin, round_letters, settle, signed, values
+from heocr.ocr.settle import digits_gone, latin_line, mostly_latin, round_letters, settle, signed, values
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
@@ -130,10 +130,6 @@ def comparison_lost(first: str, second: str) -> bool:
     return bool(_COMPARISON.search(first)) and sorted(c for c in first if c in "<>≤≥") != sorted(c for c in second if c in "<>≤≥")
 
 
-_GRADE_IN = re.compile(r"(?<![\w+-])[A-Za-z]{1,3}\+{1,2}(?![\w+])")
-_LETTER_AND_FOUR = re.compile(r"(?<!\w)(?:[A-Za-z]{1,3}4{1,2}|4[A-Za-z]{1,3})(?!\w)")
-
-
 def _left_to_tesseract(first: str, reading: "LineReading") -> "LineReading | None":
     """The entry for a line that is mostly Latin and so keeps Tesseract's text but for codes, mail addresses and temperatures (``latin_line``): that text, and in
     ``signs`` the figures the two read differently. None for any other line."""
@@ -188,10 +184,9 @@ def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
     gone, new = list((seen - now).elements()), list((now - seen).elements())
     if sorted(re.sub(r"\D", "", number) for number in gone) == sorted(re.sub(r"\D", "", number) for number in new):  # "15.00" for the model's "1500"
         signs = signs[0] + new, signs[1] + gone
-    grades = Counter(_GRADE_IN.findall(text)) - Counter(_GRADE_IN.findall(reading.text))
-    codes = Counter(_LETTER_AND_FOUR.findall(reading.text)) - Counter(_LETTER_AND_FOUR.findall(text))
-    if grades and codes:  # "A+" for the model's "A4", which is a size of paper too
-        signs = signs[0] + list(grades.elements()), signs[1] + list(codes.elements())
+    gone, instead = digits_gone(reading.text, text)
+    if gone and not (signs[0] or signs[1]):  # "A+" for the model's "A4", which is a size of paper too: nothing else would tell
+        signs = instead, gone
     return reading._replace(text=text, signs=tuple(map(" ".join, signs)))
 
 
