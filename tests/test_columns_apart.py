@@ -8,7 +8,7 @@ from heocr.ocr.apart import columns_apart, rows_apart
 
 
 def block(*lines, kind="text"):
-    return SimpleNamespace(kind=kind, lines=[SimpleNamespace(text=text, bbox=[x0, y, x1, y + 8]) for text, x0, x1, y in lines])
+    return SimpleNamespace(kind=kind, lines=[SimpleNamespace(text=text, bbox=[x0, y, x1, y + 8], _words=()) for text, x0, x1, y in lines])
 
 
 def column(x0, x1, rows, text="כוס", pitch=14):
@@ -20,6 +20,12 @@ class ApartTest(unittest.TestCase):
         page = [column(430, 460, 6), column(300, 330, 6, "12"), column(150, 175, 6, "340")]
         self.assertEqual(rows_apart(page), 6)
         self.assertTrue(columns_apart(page))
+
+    def test_lines_a_line_model_emptied_still_stand_there(self):
+        page = [column(430, 460, 6), column(300, 330, 6, "12"), column(150, 175, 6, "340")]
+        for line in page[2].lines:
+            line.text, line._words = "", (("340", 41.0),)
+        self.assertEqual(rows_apart(page), 6)
 
     def test_what_was_read_in_rows_or_as_a_table_is_none(self):
         self.assertFalse(columns_apart([column(150, 460, 6, "כוס 12 340")]))
