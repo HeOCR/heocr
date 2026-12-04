@@ -150,7 +150,13 @@ class PointedTest(TestCase):
             self.assertEqual(doc._ocr_settings["model"], "heocr_pointed")
             doc.pages.append(Page(index, 175, 205, "T5", "ocr", {}, {}, []))
 
-        with (patch("heocr.models.resolve"), patch.object(routes, "_pointed_witness", return_value=witness(wins=True)),
+        def compare(_doc, render, windows, _models):
+            for index, _ in windows:
+                with render(index, detail=True) as image:
+                    self.assertLessEqual(max(abs(a - b) for a, b in zip(image.size, page.size)), 1)
+            return witness(wins=True)
+
+        with (patch("heocr.models.resolve"), patch.object(routes, "_pointed_witness", side_effect=compare),
               patch("heocr.pdf.reader._read_page", side_effect=read_page)):
             doc = extract(source.getvalue(), repairs=False, check_numbers=False)
         self.assertTrue(doc.options["ocr"]["model_route"]["automatic"])

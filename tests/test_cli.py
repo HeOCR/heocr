@@ -57,6 +57,17 @@ class CliTest(unittest.TestCase):
                 if expected is None:
                     self.assertEqual(ocr["lang"], "heb+eng")
 
+    def test_cli_turns_off_pointed_selection_and_hints(self) -> None:
+        from unittest import mock
+
+        import heocr.cli
+
+        doc = heocr.cli.extract(self.input, ocr=False)
+        with (mock.patch.object(heocr.cli, "extract", return_value=doc) as extract,
+              contextlib.redirect_stderr(io.StringIO())):
+            self.assertEqual(main([str(self.input), "--no-ocr-pointed", "-q"]), 0)
+        self.assertFalse(extract.call_args.kwargs["ocr_pointed"])
+
     def test_cli_profile_uses_its_required_page_model(self) -> None:
         from unittest import mock
 

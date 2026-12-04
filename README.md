@@ -74,7 +74,8 @@ different pages confirm the choice. If the comparison cannot confirm it, the
 ordinary reader reads the document and heocr suggests `--ocr-model pointed`.
 The choice or hint appears in `options.ocr.model_route`. Turn both off with
 `--no-ocr-pointed` or `ocr_pointed=False`. Install the pointed reader beforehand
-with `heocr --download-model heocr_pointed` for offline use.
+with `heocr --download-model heocr_pointed` for offline use (5.7 MB). If the
+model is absent, HeOCR gives the hint without downloading anything.
 
 Automatic routing is experimental. Opt in with `--ocr-model auto`. Install the
 four measured models once, then use Automatic or a manual selector:
