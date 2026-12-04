@@ -66,7 +66,7 @@ from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
 from heocr.pdf.ocrmargins import attach_margin_numbers
 from heocr.pdf.ocrorder import order_across_disjoint_gaps
-from heocr.pdf.ocrrows import TableRows, page_columns, place_column_lists, table_rows
+from heocr.pdf.ocrrows import TableRows, page_columns, place_column_lists, split_table_sidebar, table_rows
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
 from heocr.pdf.ocrpixel import recover_pixel_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
@@ -3338,15 +3338,23 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     place(level.rows())
     columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
     found_tables = [table_rows(column, scale, doc._rtl, cell_lines=True) if OCR_TABLE_ROWS else [] for column in columns]
+    sidebars = {}
+    for tables in found_tables:
+        for i, table in enumerate(tables):
+            if (split := split_table_sidebar(table, scale, doc._rtl)) is not None:
+                tables[i], sidebar = split
+                sidebars[id(tables[i])] = sidebar
     place(level.boxes)
     parts = []  # a table splits its page column: what is above it, the table, what is below
     for column, tables in zip(columns, found_tables):
         tables.sort(key=lambda t: t.bbox[1])
-        held = {id(line) for table in tables for line in table.lines}
+        held = {id(line) for table in tables for line in (*table.lines, *sidebars.get(id(table), ()))}
         rest = [[*line.bbox, line] for line in column if id(line) not in held]
         for table in tables:
             middle = (table.bbox[1] + table.bbox[3]) / 2
             parts += [[b for b in rest if b[1] + b[3] < 2 * middle], table]
+            if id(table) in sidebars:
+                parts.append([[*line.bbox, line] for line in sidebars[id(table)]])
             rest = [b for b in rest if b[1] + b[3] >= 2 * middle]
         parts.append(rest)
     ordered, number = [], 0

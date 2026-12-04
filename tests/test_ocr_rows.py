@@ -42,6 +42,28 @@ def column_major() -> list[OcrLine]:
 
 
 class OcrRowsTest(unittest.TestCase):
+    def test_piece_table_keeps_an_independently_spaced_sidebar_outside(self) -> None:
+        from heocr.pdf.ocrrows import Piece, TableRows, split_table_sidebar
+
+        texts = [("פריט", "כמות", "מחיר"), ("ספר", "4", "105"), ("מפתח", "5", "211"),
+                 ("ידית", "6", "413"), ("תיק", "7", "284"), ("לוח", "8", "702")]
+
+        def scanned(offsets):
+            core = [[line([(text, x, x + 80)], 250 + 60 * r, str(x))
+                     for text, x in zip(row, (2050, 1650, 1250), strict=True)] for r, row in enumerate(texts)]
+            aside = [line([("הערות", 710, 785), ("למחסן", 600, 685)], 250 + 60 * r + offset, "aside")
+                     for r, offset in enumerate(offsets)]
+            grid = [[[Piece(item, item.words)] for item in row] + [[Piece(aside[r], aside[r].words)] if r < len(aside) else []]
+                    for r, row in enumerate(core)]
+            return TableRows(grid, [item for row in core for item in row] + aside), aside
+
+        table, notes = scanned((0, 14, 18, 17))
+        fitted, sidebar = split_table_sidebar(table, SCALE, rtl=True)
+        self.assertEqual(sidebar, notes)
+        self.assertEqual([[cell[0].text for cell in row] for row in fitted.rows], [list(row) for row in texts])
+        aligned, _ = scanned((0, 0, 0, 0))
+        self.assertIsNone(split_table_sidebar(aligned, SCALE, rtl=True))
+
     def test_tilted_table_requires_text_above_and_in_its_column(self) -> None:
         from heocr.pdf import reader
 

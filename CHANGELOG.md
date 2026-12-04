@@ -9,6 +9,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 - **HeOCR can suggest the pointed OCR reader.** Scans with at least two pages and sustained vowel marks get the hint in the OCR record and on the command line. Use `--no-ocr-pointed` to turn it off.
 - **Printed signature captions stay with their signers on scans.** Two or three signers can be grouped even when the page contains a ruled table or the piece reader handles the scan.
 - **Scanned tables keep their section titles and nearby form fields outside the grid** when their position or alignment separates them from the data.
+- **Notes beside a scan table keep their own order** when their lines follow different baselines from the table's rows.
 
 ## 0.4.2
 
