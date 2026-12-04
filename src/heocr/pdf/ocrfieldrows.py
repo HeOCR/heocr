@@ -158,7 +158,8 @@ def detached_on_tracks(lines, scale, place, already):
     labels, filled, other_captions = [], [], []
 
     def caption(piece):
-        return _clean(piece.text).endswith(":") and any(ch.isalpha() for ch in piece.text)
+        label, colon, _ = _clean(piece.text).partition(":")
+        return bool(colon) and any(ch.isalpha() for ch in label)
 
     for i, line in enumerate(lines):
         height = boxes[i][3] - boxes[i][1]
@@ -170,6 +171,8 @@ def detached_on_tracks(lines, scale, place, already):
                 continue
             box = place(part.bbox)
             other_captions.append(box)
+            if not _clean(part.text).endswith(":"):
+                continue
             if value is not None and not caption(value):
                 filled.append((box, place(value.bbox)[2]))
             elif value is None and i not in claimed:

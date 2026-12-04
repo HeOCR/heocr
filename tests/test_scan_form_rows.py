@@ -35,6 +35,9 @@ class ScanFormRowsTest(unittest.TestCase):
                 line([("נכס:", 720, 820)], 470, "2"), line([("שובר:", 700, 820)], 556, "2"),
                 line([("67233", 590, 700)], 300, "3"), line([("12/10/2025", 520, 700)], 388, "3")]
         self.assertEqual(detached_on_tracks(late, SCALE, lambda box: box, {}), {})
+        late[2:4] = [line([("נכס:", 730, 820), ("קרקע", 646, 722)], 470, "2"),
+                     line([("שובר:", 700, 820), ("46150", 616, 692)], 556, "2")]
+        self.assertEqual(detached_on_tracks(late, SCALE, lambda box: box, {}), {})
 
     def test_detached_phone_and_date_match_their_own_labels(self):
         reading = [
