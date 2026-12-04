@@ -15,7 +15,7 @@ _HEBREW_WORD = re.compile("[א-ת\"'-]+")
 _SAME = str.maketrans({"״": '"', "׳": "'", "”": '"', "“": '"', "„": '"', "’": "'", "‘": "'", "־": "-", "–": "-", "—": "-",
                        "‎": None, "‏": None})
 _EDGE = ".,;:!?"
-_ROUND = re.compile(r"(?<![\w.,:/\-])[0oO](?=[א-ת\"'״׳]*[א-ת])|(?<=[א-ת])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת][\"'״׳])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת])[oO](?=[א-ת])")
+_ROUND = re.compile(r"(?<![\w.,:/\-])[0oO](?=[א-ת\"'״׳]*[א-ת])|(?<=[א-ת])[0oO](?![\w.,:/\-]*[\w%])|(?<=[א-ת][\"'״׳])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת])[oO](?=[א-ת])")
 _BARS = "ןו1lI|!"
 _NOUGHT = re.compile(r"[^\w]*0(?:[.,]0+)?[^\w]*")
 _SIGNS = "<>≤≥"
@@ -30,22 +30,24 @@ _SIGNS_OFF = str.maketrans("", "", _SIGN_MARKS)
 _PLUS = re.compile(r"\+[₪$€£]?[.,]?\d|\d[%°]?[₪$€£]?\+")
 _GLUED = re.compile(r"(?<=[\w%°₪+*-]),(?=[*+±-]?[A-Za-zא-ת]|[*+±-]+\d)|(?<=[%°₪CF]),(?=\d)")  # "+4,-4"
 _ONE_NUMBER = re.compile(r"[*+±(-]*(?:4[*+±-]+)?\d(?:[\d.,]*\d)?[%°]?[₪$€£]?[)*+±-]*4?")  # and not "+4,-4"
-_PLUS_AS_LETTER = re.compile(r"(?<=[\d%-])ד$|^H(?=-?\d)")
-_AFTER = re.compile(r"(?<!\w)(?<!\d[.,])(\d[\d.,]*\d|\d)\+(?![\w+])")  # "58.40+" is how "+58.40" looks in a Hebrew line
+_PLUS_AS_LETTER = re.compile(r"(?<=[\d%-])ד$|^[Hידן](?=-?\d)|^[<>](?=\d)")
+_AFTER = re.compile(r"(?<!\w)(?<!\d[.,])(?:(\d[\d.,]*\d|\d)(%?)\+(?![\w+])|(\d[\d.,]*[.,]\d+)(%?)-(?![\w-]))")  # "58.40+" is how "+58.40" looks in a Hebrew line
 _PLUS_SEEN = re.compile(r"(?<![\w.,*+-])(?:--|\+-|-\+)-?(?=\d)|(?:(?<=[.,]\d\d)|(?<=[.,]\d))(%?)(?:--|\+-|-\+)(?![\w+-])|(?<=\d[.,]\d)(\d*%?)ד(?![\w\"'׳״])")  # nobody prints these
+_YEAR = re.compile(r"-(?:1[89]|20)\d\d")  # the hyphen of "התשפ"ו-2026", where a reader has a space before it
+_APART = re.compile(r"(?<!\w)(?<!\d\s)\+\s+(?=[.,]?\d)")  # "+ 58.40", and no sum
 _ZONE = re.compile(r"(?<![A-Za-z])(UTC|GMT)\s?(H?[*+±\d:–-]*\d)")
 _OFFSET = re.compile(r"[+-]\d{1,2}(?::\d\d)?")
 _DEGREES = re.compile(r"(?<![\dA-Za-z*+±–-])(?<!\d[.,])([*+±–-]*)(\d+(?:\.\d+)?)°([CF])([*+±–-]*[4דH]?)(?![\w+-])")  # as the model writes a temperature
 _SUM = re.compile(r"(?<![\w+-])(?<!\d[.,])(\d[\d.,]*)(?:\s*\+\s*(\d[\d.,]*)\s*=\s*(\d[\d.,]*)|(?:\+|\s+\+\s|\+\s)\s*(\d[\d.,]*))")  # and not "20 +38"
 _FORMS = [re.compile(form) for form in (r"\d+", r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", r"\d+\.\d+", r"\d{1,2}([./-])\d{1,2}\1\d{2,4}", r"\d{1,2}:\d\d(?::\d\d)?", r"\d{1,2}(?:\.\d{1,2}){2,}",
                                         r"\d+(?:[/-]\d+)+", r"\d{1,2}[:.]\d\d-\d{1,2}[:.]\d\d")]
-_SIGNED = re.compile(r"(?<![\w.,)])[+-]\d[\d.,]*\d|(?<![\w.,)])[+-]\d")
+_SIGNED = re.compile(r"(?<![\w)])(?<!\d[.,])[+-][.,]?(?:\d[\d.,]*\d|\d)")
 _SEEN_ROUND = re.compile(r"(?:(?<=[א-ת])|(?<=[א-ת][\"'״׳]))[0oO](?=[\s,.;:)\]|!?]|$)|(?<!\w)[oO](?=[\"'״׳]?[א-ת])|(?<=[א-ת])[oO](?=[א-ת])")
 _ZERO = re.compile(r"(?:[א-ת]{1,4}-)?[+-]?0(?:[.,]\d+)?\W{0,2}")
 _PREFIX = re.compile(r"[א-ת]{1,4}-(?=[^א-ת]+$)")
 _NUMBER = re.compile(r"[<>≤≥±+-]?\d[\d.,:/]*%?")
 UNITS = frozenset("""bar mbar psi Pa hPa kPa MPa W kW MW Wh kWh MWh V kV mV A mA Ah mAh VA kVA Hz kHz MHz GHz rpm hp Nm N kN dB lux lm cd K °C C °F F
-    mm cm m km ft in mi m2 m3 m²  m³ km2 km/h m/s m/h m3/h m³/h l L ml mL dl dL cl cL g mg µg ug mcg kg t lb oz g/L mg/L µg/L ug/L mg/dL g/dL mmol/L µmol/L
+    mm cm m km ft in inch inches mi m2 m3 m²  m³ km2 km/h m/s m/h m3/h m³/h l L ml mL dl dL cl cL g mg µg ug mcg kg t lb oz g/L mg/L µg/L ug/L mg/dL g/dL mmol/L µmol/L
     umol/L nmol/L pmol/L mEq/L IU IU/L U/L mIU/L mIU/mL ng/mL pg/mL ng/dL fL pg ppm ppb pH uS/cm µS/cm mS/cm mmHg bpm kcal kJ cal s ms sec min h hr
     KB MB GB TB Mb Mbps Gbps kbps px dpi pt EUR USD GBP NIS ILS""".split())
 _THOUSANDS = re.compile(r"\d{1,3}(?:,\d{3})*,")
@@ -83,12 +85,15 @@ def _number_goes_on(left: str, right: str) -> bool:
     """Whether two pieces of Tesseract's may be one number: "12," and "345", or "3." and "5"."""
     if not (re.search(r"\d[.,:/]?$", left) and right[:1].isdigit()):
         return False
+    if left.endswith(",") and re.search(r"\d[/-]\d", left):  # "24-34, 4 x 6"
+        return False
     return not left.endswith(",") or bool(_THOUSANDS.fullmatch(left) and re.fullmatch(r"\d{3}\W*", right)) or len(re.sub(r"\D", "", right)) <= 2 and not _LATIN.search(left)
 
 
 def signed(text: str) -> list[str]:
     """The numbers of a line that have a plus or a minus before them."""
-    return _SIGNED.findall(_AFTER.sub(r"+\1", _plain(text).replace("−", "-")))
+    found = _SIGNED.findall(_AFTER.sub(lambda m: f" +{m[1]}{m[2]}" if m[1] else f" -{m[3]}{m[4]}", _APART.sub("+", _plain(text).replace("−", "-"))))
+    return [number for number in found if not _YEAR.fullmatch(number)]
 
 
 def round_letters(seen: str) -> str:
@@ -234,7 +239,7 @@ def _word(token: str, other: str, sure: float) -> str:
         return token
     if known.startswith(("+", "-")) and core == known[1:] + known[0] and known[1:2].isdigit():  # the same sign, and Tesseract has it before the number
         return _as_written(before + known + after, token)
-    if _PLUS.search(known) and (bare := _PLUS_AS_LETTER.sub("", core)) and not _LATIN.search(bare + known) and not _HEBREW.search(bare):
+    if _PLUS.search(known) and (bare := core if set(_SIGNS) & set(known) else _PLUS_AS_LETTER.sub("", core)) and not _LATIN.search(bare + known) and not _HEBREW.search(bare):
         # The model saw few plus signs in training: for one it writes a star, a minus, a 4, a ד, an H or nothing. So the sign is Tesseract's, however
         # sure it is, and the digits are the model's. Where it has one more and that is a 4 at either end, this is the plus. Where
         # the two have another number of digits, Tesseract's stay if it is sure of them.
@@ -353,7 +358,7 @@ def settle(text: str, first: str, words=()) -> str:
     ours = settled.split()
     apart = {_core(number) for sign, number in zip(ours, ours[1:]) if not sign.strip(_SIGN_MARKS + "–—")}  # "שוטף + 30"
     for i in range(len(known) - 2, -1, -1):  # "+ 58.40", and no sum
-        if known[i] == "+" and known[i + 1][:1].isdigit() and not (i and known[i - 1][-1:].isdigit()) and _core(known[i + 1]) not in apart:
+        if known[i] == "+" and re.match(r"[.,]?\d", known[i + 1]) and not (i and known[i - 1][-1:].isdigit()) and _core(known[i + 1]) not in apart:
             known[i:i + 2] = ["+" + known[i + 1]]
     words = _measures(ours, known)
     plus = {re.sub(r"\D", "", word) for word in known if _PLUS.search(word)}

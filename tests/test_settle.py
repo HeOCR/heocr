@@ -68,6 +68,16 @@ class SettleTest(unittest.TestCase):
                    ("ניכוי: 458.7%, 443.1%", "ניכוי: 58.7%+, 43.1%+", "ניכוי: 58.7%+, 43.1%+"), ("I7 Oct Discount 4-258.36", "Oct Discount +258.36 17", "I7 Oct Discount +258.36"),
                    ("Pages 3-9, 6 - 2 — 8", "Pages 3-9, 6+ 2 =8.", "Pages 3-9, 6 + 2 = 8"), ("4 cm,6 - 2 — 8", "4 cm, 6+ 2 =8.", "4 cm, 6 + 2 = 8"), ("6 - 2 = 4", "6 - 2 = 4", "6 - 2 = 4"), ("6 4 2 = 8", "6 + 2 = 8", "6 + 2 = 8"))
 
+    def test_marks_seen_for_a_plus_and_numbers_tesseract_cut(self):
+        self.check(("<0.43", "0.43+", "0.43+"), ("י5", "5+", "5+"), ("<0.43", "<0.43", "<0.43"), ("<5", "+5", "+5"), ("ב5", "5+", "ב5+"), ("12 Oct Grant -1,207.00", "12 Oct Grant + ,207.00", "12 Oct Grant +1,207.00"),
+                   ("Pages 23-36,6 x 8 cm", "Pages 23-36, 6 x 8 cm", "Pages 23-36, 6 x 8 cm"), ("A4,70 gr", "A4, 70 gr", "A4, 70 gr"), ("1,234", "1, 234", "1,234"), ("3,5", "3, 5", "3,5"),
+                   ("מסך inch 27", "מסך 27 inch", "מסך 27 inch"), ("הנחה0%", "הנחה", "הנחה0%"))
+        self.assertEqual(signed("Grant + ,207.00"), ["+,207.00"])
+        self.assertEqual(signed("3,992.37-"), signed("-3,992.37"))
+        self.assertEqual(signed("19.3-,29+ 4.5%- 2020- 5-"), ["-19.3", "+29", "-4.5"])
+        self.assertEqual(signed("שוטף + 60"), ["+60"])
+        self.assertEqual(signed("5 + 4 = 9, התשפ\"ו -2026"), [])
+
     def test_time_zones(self):
         self.check(("שעון: UTC42,UTC4+9,UTC-4.", "שעון: UTC+2, UTC+9, UTC-4.", "שעון: UTC+2, UTC+9, UTC-4."), ("(UTC-+1)", "(UTC+1)", "(UTC+1)"), ("GMT43:30", "GMT+3:30", "GMT+3:30"),
                    ("UTC-3", "UTC", "UTC-3"), ("UTC43", "UTC+7", "UTC43"), ("UTC42, UTC-1, UTC47", "UTC+2, UTC-I1, UTC+7", "UTC+2, UTC-1, UTC+7"), ("UTCH-9", "UTC+9", "UTC+9"))
