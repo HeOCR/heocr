@@ -2394,6 +2394,9 @@ class _OcrLineRecords:
     attached: set[int] = field(default_factory=set)
 
 
+_LateScanRows = tuple[list[tuple[Line, Line, bool]], dict[int, OcrLine]]
+
+
 def _ocr_block(index, engine, lines, group, dpi, flags, attached) -> Block:
     """Project the line readings and their aggregate checks onto one output block."""
     text = "\n".join(line.text for line in lines)
@@ -2870,7 +2873,7 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
         from heocr.pdf.ocrfieldrows import join_selected_rows
 
         blocks = doc.blocks[first_block:]
-        header = join_selected_rows(blocks, late_rows)
+        header = join_selected_rows(blocks, *late_rows)
         doc.blocks[first_block:] = blocks
         if header:
             doc.pages[-1].flags.append("reading_order_ocr_header_reference")
@@ -2940,7 +2943,7 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
 
 
 def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-                       rendered=None, *, turn=None, **options) -> list[tuple[Line, Line, bool]] | None:
+                       rendered=None, *, turn=None, **options) -> _LateScanRows | None:
     """Read the page, with a plain reread when mostly unread, and keep the selected reading's row proposals."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     late_rows = _ocr_page_once(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
@@ -3421,7 +3424,7 @@ def _flag_blocks_at(doc: Document, first: int, box, flag: str) -> None:
 
 def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                    rendered=None, *, camera_jpeg: bool = False, form_image=None, colour_image=None, hybrid_image=None,
-                   turn=None) -> list[tuple[Line, Line, bool]] | None:
+                   turn=None) -> _LateScanRows | None:
     """Read a page by OCR. ``rendered`` is (image, pixels per point) when the page is already an
     image (an image file, D4b); otherwise the PDF page is rendered. ``turn`` is the quarter turn the page is to be read
     in, as ``orientation.best_turn`` gives it; its reading may be missing (None).
@@ -4133,7 +4136,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if late_rows:
         records = {id(reading): line for block in doc.blocks[first_block:] for line in block.lines or ()
                    if (reading := line_records.by_line.get(id(line))) is not None}
-        return [(records[i], records[j], header) for i, j, header in late_rows if i in records and j in records]
+        pairs = [(records[i], records[j], header) for i, j, header in late_rows if i in records and j in records]
+        return (pairs, line_records.by_line) if pairs else None
     return None
 
 

@@ -1,12 +1,61 @@
 """Form values and column names read after the row they belong to."""
 import unittest
 
-from heocr.pdf.ocrfieldrows import detached, detached_on_tracks, header_reference
+from heocr.contract import Block, Line
+from heocr.ocr.tesseract import OcrLine
+from heocr.pdf.ocrfieldrows import detached, detached_on_tracks, header_reference, join_selected_rows
 from heocr.pdf.ocrrows import Piece, TableRows, table_rows
 from tests.test_ocr_rows import SCALE, line
 
 
 class ScanFormRowsTest(unittest.TestCase):
+    def test_partial_move_recounts_both_blocks_from_the_original_layout_words(self):
+        label = Line("מספר:", [180, 40, 280, 52])
+        value = Line("123", [90, 40, 130, 52])
+        other = Line("דוגמה נוספת", [90, 68, 130, 80])
+        host = Block("text", label.text, lines=[label],
+                     ocr={"engine": "crnn", "model_sha256": "a" * 64, "layout_words": 2, "layout_confidence": 91.0})
+        donor = Block("text", "123\nדוגמה נוספת", lines=[value, other], ocr={**host.ocr})
+        raw = {id(row): OcrLine(row.text, row.bbox, scores)
+               for row, scores in ((label, [91.0, -1]), (value, [55.0]), (other, [90.0, 70.0]))}
+        blocks = [host, donor]
+        join_selected_rows(blocks, [(label, value, False)], raw)
+        self.assertEqual([b.text for b in blocks], ["מספר: 123", "דוגמה נוספת"])
+        self.assertEqual((host.ocr["layout_words"], host.ocr["layout_confidence"]), (3, 73.0))
+        self.assertEqual((donor.ocr["layout_words"], donor.ocr["layout_confidence"]), (2, 80.0))
+
+    def test_moved_model_line_preserves_block_checks_and_layout_scores(self):
+        label = Line("סכום:", [180, 40, 280, 52])
+        value = Line("123", [90, 40, 130, 52])
+        host = Block("text", label.text, lines=[label],
+                     ocr={"engine": "tesseract", "words": 2, "mean_confidence": 87.0})
+        evidence = {"first": "129", "second": "123", "used": True, "second_model": "crnn", "bbox": value.bbox}
+        donor = Block("text", value.text, lines=[value], tool="crnn 1", flags=["number_readers_differ"],
+                      ocr={"engine": "crnn", "model_sha256": "b" * 64, "layout_words": 1, "layout_confidence": 57.0},
+                      checks={"number_readings": [evidence]})
+        raw = {id(label): OcrLine(label.text, label.bbox, [90.0, 84.0]), id(value): OcrLine(value.text, value.bbox, [57.0])}
+        blocks = [host, donor]
+        join_selected_rows(blocks, [(label, value, False)], raw)
+        self.assertEqual(blocks, [host])
+        self.assertEqual(host.checks, {"number_readings": [evidence]})
+        self.assertIn("number_readers_differ", host.flags)
+        self.assertEqual(host.tool, "crnn 1")
+        self.assertEqual(host.ocr, {"engine": "crnn", "model_sha256": "b" * 64, "layout_words": 3, "layout_confidence": 77.0})
+
+    def test_checked_multiline_donor_keeps_its_evidence(self):
+        label = Line("סכום:", [180, 40, 280, 52])
+        value = Line("123", [90, 40, 130, 52])
+        other = Line("יתרה 123", [90, 68, 160, 80])
+        ocr = {"engine": "tesseract", "words": 2, "mean_confidence": 87.0}
+        host = Block("text", label.text, lines=[label], ocr=dict(ocr))
+        checks = {"number_readings": [{"first": "128", "second": "123"}]}
+        donor = Block("text", "123\nיתרה 123", lines=[value, other], ocr=dict(ocr), checks=checks)
+        blocks = [host, donor]
+        raw = {id(row): OcrLine(row.text, row.bbox, [87.0]) for row in (label, value, other)}
+        join_selected_rows(blocks, [(label, value, False)], raw)
+        self.assertEqual(donor.checks, checks)
+        self.assertEqual([b.text for b in blocks], ["סכום:", "123\nיתרה 123"])
+
     def test_header_reference_needs_an_unambiguous_opening_row(self):
         issuer = line([("המועצה המקומית", 1800, 2260)], 160, "1")
         heading = line([("אישור מגורים", 1910, 2260)], 242, "2")

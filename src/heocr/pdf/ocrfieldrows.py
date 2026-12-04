@@ -5,6 +5,7 @@ import re
 from collections import Counter
 from datetime import date
 
+from heocr.ocr import layout_confidence
 from heocr.pdf.ocrrows import _pieces
 
 _LABEL = re.compile(r"(?P<kind>(?:מספר )?(?:ה?טלפון|נייד|פקס)|תאריך)(?: [א-ת׳״'\-]+){0,4}:?")
@@ -210,18 +211,52 @@ def detached_on_tracks(lines, scale, place, already):
     return out
 
 
-def join_selected_rows(blocks, pairs) -> bool:
+def _refresh_confidence(block, readings) -> None:
+    words, confidence = layout_confidence(readings)
+    if block.ocr["engine"] == "crnn":
+        if confidence is None:
+            block.ocr.pop("layout_words", None)
+            block.ocr.pop("layout_confidence", None)
+        else:
+            block.ocr.update(layout_words=words, layout_confidence=confidence)
+        return
+    block.ocr.update(words=words, mean_confidence=confidence)
+    for attribute, key, flag in (("numbers_replaced", "number_words_replaced", "numbers_from_second_reading"),
+                                 ("latin_runs_reread", "latin_runs_reread", "latin_from_second_reading")):
+        count = sum(getattr(reading, attribute) for reading in readings)
+        if count:
+            block.ocr[key] = count
+            if flag not in block.flags:
+                block.flags.append(flag)
+        else:
+            block.ocr.pop(key, None)
+            block.flags[:] = [current for current in block.flags if current != flag]
+
+
+def join_selected_rows(blocks, pairs, by_line) -> bool:
     """Join the already-read lines that survived page and table rereads. Return whether a header moved."""
     owners = {id(line): block for block in blocks for line in block.lines or ()}
+    sources = {key: [reading] for key, reading in by_line.items()}
     changed = {}
     header_moved = False
     for target, value, header in pairs:
         host, donor = owners.get(id(target)), owners.get(id(value))
         if host is None or donor is None or not target.text.strip() or not value.text.strip():
             continue
-        if donor is not host and (set(donor.checks or ()) - {"number_readings"}
-                                  or len(donor.lines) > 1 and (donor.checks or donor.repairs)):
+        if any(set(block.checks or ()) - {"number_readings"} for block in (host, donor)):
+            continue  # checks keyed by line index cannot be relocated as block-wide evidence
+        if donor is not host and (len(donor.lines) > 1 and (donor.checks or donor.repairs)):
             continue  # a partial move cannot safely split block-level evidence
+        if not all(id(line) in sources for block in (host, donor) for line in block.lines):
+            continue
+        host_engine, donor_engine = (block.ocr.get("engine") if block.ocr else None for block in (host, donor))
+        if {host_engine, donor_engine} - {"tesseract", "crnn"}:
+            continue
+        if host_engine == donor_engine == "crnn" and host.ocr.get("model_sha256") != donor.ocr.get("model_sha256"):
+            continue
+        promote = host_engine == "tesseract" and donor_engine == "crnn"
+        if promote and len(donor.lines) > 1:
+            continue  # the donor's aggregate does not say which of its lines used the model
 
         offset = len(target.text) + 1
 
@@ -238,8 +273,12 @@ def join_selected_rows(blocks, pairs) -> bool:
         target.bbox = [min(target.bbox[0], value.bbox[0]), min(target.bbox[1], value.bbox[1]),
                        max(target.bbox[2], value.bbox[2]), max(target.bbox[3], value.bbox[3])]
         target.flags = list(dict.fromkeys([*target.flags, *value.flags]))
+        target._form_grid_words += value._form_grid_words
+        sources[id(target)].extend(sources[id(value)])
         donor.lines = [line for line in donor.lines if line is not value]
         if not donor.lines:
+            if promote:
+                host.ocr, host.tool = dict(donor.ocr), donor.tool
             host.flags = list(dict.fromkeys([*host.flags, *donor.flags]))
             host.repairs = [*host.repairs, *donor.repairs]
             if donor.checks:
@@ -253,5 +292,6 @@ def join_selected_rows(blocks, pairs) -> bool:
         if block.lines:
             block.text = "\n".join(line.text for line in block.lines)
             block.bbox = [f(line.bbox[i] for line in block.lines) for i, f in enumerate((min, min, max, max))]
+            _refresh_confidence(block, [reading for line in block.lines for reading in sources[id(line)]])
     blocks[:] = [block for block in blocks if id(block) not in changed or block.lines]
     return header_moved

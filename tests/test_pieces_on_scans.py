@@ -12,6 +12,7 @@ import heocr
 from heocr.contract import Block, Cell, Line, Page, Unread
 from heocr.ocr import pieces
 from heocr.ocr.pieces import Piece
+from heocr.ocr.tesseract import OcrLine
 from heocr.pdf import reader
 from tests.test_photo_pieces import Reader
 
@@ -70,9 +71,14 @@ class PiecesOnScansTest(unittest.TestCase):
                 number = Line("123456", [90.0, 40.0, 130.0, 52.0],
                               number_boxes=[{"text": "123456", "start": 0, "end": 6, "bbox": [90.0, 40.0, 130.0, 52.0]}])
                 doc.blocks[-1].lines = [caption]
+                doc.blocks[-1].ocr.update(engine="tesseract", words=2, mean_confidence=70.0)
                 doc.blocks.append(Block("text", number.text, page=index, bbox=number.bbox, source="ocr", lines=[number],
-                                        ocr={"status": "unverified", "mean_confidence": 90.0}))
-                return [(caption, number, False)]
+                                        ocr={"status": "unverified", "engine": "tesseract", "words": 1, "mean_confidence": 95.0},
+                                        checks={"number_readings": [{"first": "123455", "second": "123456",
+                                                                     "first_confidence": 52.0, "second_confidence": 95.0}]}))
+                sources = {id(caption): OcrLine(caption.text, caption.bbox, [80.0, 60.0]),
+                           id(number): OcrLine(number.text, number.bbox, [95.0], numbers_replaced=1)}
+                return [(caption, number, False)], sources
             return read
 
         kept = self.extract(scan_read(False), Reader([]))
@@ -80,6 +86,11 @@ class PiecesOnScansTest(unittest.TestCase):
         self.assertEqual(line.text, "מספר חשבון: 123456")
         self.assertEqual(line.text[line.number_boxes[0]["start"]:line.number_boxes[0]["end"]], "123456")
         self.assertEqual(len(kept.blocks), 1)
+        self.assertEqual(kept.blocks[0].checks["number_readings"], [{"first": "123455", "second": "123456",
+                                                                  "first_confidence": 52.0, "second_confidence": 95.0}])
+        self.assertEqual(kept.blocks[0].ocr["words"], 3)
+        self.assertEqual(kept.blocks[0].ocr["mean_confidence"], 78.33)
+        self.assertEqual(kept.blocks[0].ocr["number_words_replaced"], 1)
         retried = self.extract(scan_read(True), Reader(list(READ)))
         self.assertEqual([line.text for block in retried.blocks for line in block.lines], READ)
         self.assertIn("ocr_pieces_for_misread_tables", retried.pages[0].flags)
