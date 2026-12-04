@@ -36,7 +36,7 @@ _MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _MEASURE = re.compile(r"\d[\d.,]*\s*[°\"'*9]*[A-Za-z]{1,3}(?![A-Za-z])")  # "24°C", "8 kg"
 _GRADE = re.compile(r"[A-Za-z]{1,3}[+-]{1,2}|[+-]{1,2}[A-Za-z]{1,3}|[A-Za-z]#|#[A-Za-z]")
 _SIGN_FIRST = re.compile(r"(?<![^\s(\"־-])(\+{1,2})([A-Za-z]{1,3})(?![\w+-])")  # a Hebrew line has "C++" as "++C"
-_NUMBER_AFTER = re.compile(r"(?P<word>[A-Za-z][A-Za-z0-9&+.-]*),?\s,(?P<number>\d[\d.,]*%?)(?=\s|$)")  # "R8D ,12.5%"
+_NUMBER_AFTER = re.compile(r"(?P<word>[A-Za-z][A-Za-z0-9&+.-]*),?\s,(?P<number>\d(?:[\d.,]*\d)?%?)(?P<end>[.,;:]?)(?=\s|$)")  # "R8D ,12.5%,"
 _ONE_NUMBER = re.compile(r"[*+±(-]*(?:4[*+±-]+)?\d(?:[\d.,]*\d)?[%°]?[₪$€£]?[)*+±-]*4?")  # and not "+4,-4"
 _PLUS_AS_LETTER = re.compile(r"(?<=[\d%-])ד$|^[Hידן](?=-?\d)|^[<>](?=\d)")
 _AFTER = re.compile(r"(?<!\w)(?<!\d[.,])(?:(\d[\d.,]*\d|\d)(%?)\+(?![\w+])|(\d[\d.,]*[.,]\d+)(%?)-(?![\w-]))")  # "58.40+" is how "+58.40" looks in a Hebrew line
@@ -50,6 +50,7 @@ _DEGREES = re.compile(r"(?<![\dA-Za-z*+±–-])(?<!\d[.,])([*+±–-]*)(\d+(?:\.
 _SUM = re.compile(r"(?<![\w+-])(?<!\d[.,])(\d[\d.,]*)(?:\s*\+\s*(\d[\d.,]*)\s*=\s*(\d[\d.,]*)|(?:\+|\s+\+\s|\+\s)\s*(\d[\d.,]*))")  # and not "20 +38"
 _FORMS = [re.compile(form) for form in (r"\d+", r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", r"\d+\.\d+", r"\d{1,2}([./-])\d{1,2}\1\d{2,4}", r"\d{1,2}:\d\d(?::\d\d)?", r"\d{1,2}(?:\.\d{1,2}){2,}",
                                         r"\d+(?:[/-]\d+)+", r"\d{1,2}[:.]\d\d-\d{1,2}[:.]\d\d")]
+_TIME = re.compile(r"\d{1,2}:[0-5]\d(?::[0-5]\d)?")
 _SIGNED = re.compile(r"(?<![\w)])(?<!\d[.,])[+-][.,]?(?:\d[\d.,]*\d|\d)")
 _SEEN_ROUND = re.compile(r"(?:(?<=[א-ת])|(?<=[א-ת][\"'״׳]))[0oO](?=[\s,.;:)\]|!?]|$)|(?<!\w)[oO](?=[\"'״׳]?[א-ת])|(?<=[א-ת])[oO](?=[א-ת])")
 _ZERO = re.compile(r"(?:[א-ת]{1,4}-)?[+-]?0(?:[.,]\d+)?\W{0,2}")
@@ -161,7 +162,7 @@ def _figure(core: str, known: str) -> str | None:
     if count[0] == count[1]:
         read = iter(re.sub(r"\D", "", digits))
         same = "".join(next(read) if c.isdigit() else c for c in number)
-        if same != digits and _right_form(same) and (not _right_form(digits) or len(same) > len(digits) or ":" in same and len(same) == len(digits)):
+        if same != digits and _right_form(same) and (not _right_form(digits) or len(same) > len(digits) or _TIME.fullmatch(same) and "%" not in core + known and len(same) == len(digits)):
             digits = same
     own = set(before + after) & set("+-±")
     if set(lead + tail) & set("+-±"):  # a sign has one place, and the model may have seen a plus as a star or a minus
@@ -315,10 +316,10 @@ def _number_first(text: str, first: str) -> str:
 
     def swap(match):
         digits = re.sub(r"\D", "", match["number"])
-        there = re.search(r"(\d[\d.,]*)%?[\s,]+(" + re.escape(match["word"][0]) + r"\S*)", first)
+        there = re.search(r"(\d[\d.,:]*)%?[\s,]+(" + re.escape(match["word"][0]) + r"\S*)", first)
         if not there or not re.sub(r"\D", "", there[1]).endswith(digits) or not _near(match["word"], there[2]):
             return match[0]
-        return f"{match['number'].rstrip(',')}, {match['word']}"
+        return f"{match['number']}, {match['word']}{match['end']}"
 
     return _NUMBER_AFTER.sub(swap, text)
 
