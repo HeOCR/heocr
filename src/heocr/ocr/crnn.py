@@ -434,8 +434,7 @@ class CrnnReader:
 
 def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
     """HeOCR's own line reader that goes with a Tesseract model (``heocr.models.LINE_READERS``), loaded once for the document; None
-    when it cannot run here. The document then has a flag if the reader is part of heocr's wheel; a reader that is a download of
-    its own is used only where it was downloaded."""
+    when it cannot run here. The document then has a flag, and the command line says how to get the reader of older print."""
     from heocr.models import LINE_READERS, ModelError, locate
 
     model, limit = LINE_READERS[tesseract_model]
@@ -450,8 +449,9 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
             doc.components[f"line_reader:{model.name}"] = f"sha256:{model.sha256}"
         except (ModelError, ValueError):  # its file, onnxruntime or numpy is missing
             doc._ocr_engines[key] = None
-            if model.bundled:
-                doc.flags.append("line_reader_unavailable")
+            flag = "line_reader_unavailable" if model.bundled else "print_line_reader_unavailable"
+            if flag not in doc.flags:
+                doc.flags.append(flag)
     return doc._ocr_engines[key]
 
 

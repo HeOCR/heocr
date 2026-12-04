@@ -25,7 +25,8 @@ asked for by name). Without the detector, photos are read the old way and the do
 flagged `line_reader_unavailable`.
 
 These notices document models that are not in the wheel. They are optional downloads
-(`heocr --download-model NAME`), pinned in `heocr/models.py`:
+(`heocr --download-model NAME`), pinned in `heocr/models.py`. A model of old, literary or pointed print brings
+`heocr_lines_print.onnx` with it:
 
 - `heocr_lines_print.onnx`: the line reader of old, pointed and literary print, HeOCR's own. Notice:
   `NOTICE.heocr_lines_print`. Credits: `CREDITS.heocr_lines_print.txt`.

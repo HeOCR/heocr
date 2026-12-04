@@ -1044,6 +1044,16 @@ class AutoRouteTest(unittest.TestCase):
                                           "model": "heocr_literature", "reason": "manual_override"})
         self.assertEqual(self.recognition_langs(), [("heocr_literature", "3")])
 
+    def test_a_kind_of_print_brings_its_line_reader(self) -> None:
+        for asked, files in (("old-print", ["heocr_phist_measured", "heocr_lines_print"]), ("modern-literature", ["heocr_literature", "heocr_lines_print"]),
+                             ("pointed", ["heocr_pointed", "heocr_lines_print"]), ("heocr_pointed", ["heocr_pointed", "heocr_lines_print"]),
+                             ("modern-documents", ["heocr_modern_measured"]), ("heocr_lines_print", ["heocr_lines_print"]), ("heocr_r7", ["heocr_r7"])):
+            err = io.StringIO()
+            with self.subTest(asked), mock.patch("heocr.models.download", side_effect=lambda name: Path(f"{name}.traineddata")) as download, contextlib.redirect_stderr(err):
+                self.assertEqual(main(["--download-model", asked]), 0)
+                self.assertEqual([call.args[0] for call in download.call_args_list], files)
+                self.assertEqual(err.getvalue().count("also fetching the line reader of this kind of print (heocr_lines_print, 31 MB)"), int(len(files) == 2))
+
     def test_cli_can_install_all_measured_models_explicitly(self) -> None:
         with mock.patch("heocr.models.download", side_effect=lambda name: Path(f"{name}.traineddata")) as download:
             with contextlib.redirect_stderr(io.StringIO()):

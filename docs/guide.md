@@ -109,7 +109,7 @@ or `heocr.extract("file.pdf", ocr_model="auto")`. Install the four local models 
 heocr --download-model auto
 ```
 
-The download is about 23 MB and checks each model's SHA-256 and size before saving
+The download is about 75 MB (the four models, the photo detector and the two [line readers](#the-line-reader-of-scans)) and checks each model's SHA-256 and size before saving
 it to the model cache. Extraction runs offline. The models use Apache-2.0.
 Each pinned release includes its own licence and attribution notices.
 
@@ -818,7 +818,7 @@ heocr reads the lines of scans with a small line reader of its own, `heocr_lines
 
 It reads image files and PDF pages that have no text layer and are not photos, when the page is read with the default model (`heocr_modern_measured`) in the ordinary way. Photos, pages with a text layer and the images on them, `--ocr-model auto`, the profiles and the opt-in layouts are read as before.
 
-**Old, pointed and literary print** has a line reader of its own, `heocr_lines_print`. It isn't in the wheel: run `heocr --download-model heocr_lines_print` once (31 MB). It then reads the lines whenever you name the kind of print with `--ocr-model old-print`, `modern-literature` or `pointed`, and the Tesseract model of that kind keeps the lines the reader is unsure of. It also reads pages that look like photos, because scans of yellowed paper do. Without the download these kinds are read as before.
+**Old, pointed and literary print** has a line reader of its own, `heocr_lines_print`. It isn't in the wheel. `heocr --download-model old-print` (or `modern-literature`, `pointed`) fetches the kind's Tesseract model and the reader with it (31 MB). If you have the model already, `heocr --download-model heocr_lines_print` fetches the reader alone. In Python: `for name in heocr.models.files_for("old-print"): heocr.models.download(name)`. It then reads the lines whenever you name the kind of print with `--ocr-model old-print`, `modern-literature` or `pointed`, and the Tesseract model of that kind keeps the lines the reader is unsure of. It also reads pages that look like photos, because scans of yellowed paper do. Without it Tesseract reads these kinds alone. The command line then says once how to get the reader, and the document is flagged `print_line_reader_unavailable`.
 
 - **To turn it off:** `--no-ocr-line-reader`, or `ocr_line_reader=False` in Python.
 - **Time:** on one core of an Apple M4 a page takes about 0.5 to 1 second longer (an official gazette page 3.9 → 4.7 seconds).

@@ -62,8 +62,9 @@ class LoadTest(unittest.TestCase):
             self.assertIsNone(line_reader_for(doc, "heocr_modern_measured"))
             self.assertIsNone(line_reader_for(doc, "heocr_modern_measured"))
             self.assertEqual(doc.flags, ["line_reader_unavailable"])
-            self.assertIsNone(line_reader_for(doc, "heocr_pointed"))  # a download of its own: nobody promised it
-        self.assertEqual(doc.flags, ["line_reader_unavailable"])
+            self.assertIsNone(line_reader_for(doc, "heocr_pointed"))
+            self.assertIsNone(line_reader_for(doc, "heocr_literature"))
+        self.assertEqual(doc.flags, ["line_reader_unavailable", "print_line_reader_unavailable"])
 
     def test_pointed_print_has_its_own_limit(self):
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")

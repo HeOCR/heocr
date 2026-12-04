@@ -158,6 +158,16 @@ def other_files() -> dict[str, ReleasedModel]:
     return {model.name: model for model in (PHOTO_DETECTOR, LINE_READER, PRINT_LINE_READER)}
 
 
+def files_for(name: str) -> tuple[str, ...]:
+    """The files to download for a model or a kind of print (``old-print``, ``modern-literature``, ``pointed``): the Tesseract model, and
+    the line reader that goes with it unless the wheel has it. In Python: ``for name in files_for("old-print"): download(name)``."""
+    from heocr.ocr.routes import candidates
+
+    model = candidates().get(name) or name
+    reader = LINE_READERS.get(model)
+    return (model,) if reader is None or reader[0].bundled else (model, reader[0].name)
+
+
 class ModelError(RuntimeError):
     """A model cannot be used: not found, not downloaded, or not the pinned file."""
 
