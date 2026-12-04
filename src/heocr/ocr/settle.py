@@ -26,10 +26,17 @@ _LEAD = re.compile(r"(?:[א-ת]{1,4}-)?[+\-±]?[₪$€£]?")
 _TAIL = re.compile(r"[%°]?[₪$€£]?[+-]?")
 _NO_SIGNS = str.maketrans("", "", "*+-±%₪$€£")
 _SIGN_MARKS = "*+-±"
-_PLUS = re.compile(r"\+\d|\d\+")
-_AFTER = re.compile(r"(?<![\w.,])(\d[\d.,]*\d|\d)\+(?![\w+])")  # "58.40+" is how "+58.40" looks in a Hebrew line
-_ZONE = re.compile(r"([A-Za-z]+)[+-](\d[\d:]*)")  # "UTC+3"
-_DEGREES = re.compile(r"""([*+±-]*)(\d+(?:\.\d+)?)([°"'*]+)([CF])([+±-]*)""")  # "7°C", and Tesseract's '7"C+' of "+7°C"
+_SIGNS_OFF = str.maketrans("", "", _SIGN_MARKS)
+_PLUS = re.compile(r"\+[₪$€£]?[.,]?\d|\d[%°]?[₪$€£]?\+")
+_GLUED = re.compile(r"(?<=[\w%°₪+*-]),(?=[*+±-]?[A-Za-zא-ת]|[*+±-]+\d)|(?<=[%°₪CF]),(?=\d)")  # "+4,-4"
+_ONE_NUMBER = re.compile(r"[*+±(-]*(?:4[*+±-]+)?\d(?:[\d.,]*\d)?[%°]?[₪$€£]?[)*+±-]*4?")  # and not "+4,-4"
+_PLUS_AS_LETTER = re.compile(r"(?<=[\d%-])ד$|^H(?=-?\d)")
+_AFTER = re.compile(r"(?<!\w)(?<!\d[.,])(\d[\d.,]*\d|\d)\+(?![\w+])")  # "58.40+" is how "+58.40" looks in a Hebrew line
+_PLUS_SEEN = re.compile(r"(?<![\w.,*+-])(?:--|\+-|-\+)-?(?=\d)|(?:(?<=[.,]\d\d)|(?<=[.,]\d))(%?)(?:--|\+-|-\+)(?![\w+-])|(?<=\d[.,]\d)(\d*%?)ד(?![\w\"'׳״])")  # nobody prints these
+_ZONE = re.compile(r"(?<![A-Za-z])(UTC|GMT)\s?(H?[*+±\d:–-]*\d)")
+_OFFSET = re.compile(r"[+-]\d{1,2}(?::\d\d)?")
+_DEGREES = re.compile(r"(?<![\dA-Za-z*+±–-])(?<!\d[.,])([*+±–-]*)(\d+(?:\.\d+)?)°([CF])([*+±–-]*[4דH]?)(?![\w+-])")  # as the model writes a temperature
+_SUM = re.compile(r"(?<![\w+-])(?<!\d[.,])(\d[\d.,]*)(?:\s*\+\s*(\d[\d.,]*)\s*=\s*(\d[\d.,]*)|(?:\+|\s+\+\s|\+\s)\s*(\d[\d.,]*))")  # and not "20 +38"
 _FORMS = [re.compile(form) for form in (r"\d+", r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", r"\d+\.\d+", r"\d{1,2}([./-])\d{1,2}\1\d{2,4}", r"\d{1,2}:\d\d(?::\d\d)?", r"\d{1,2}(?:\.\d{1,2}){2,}",
                                         r"\d+(?:[/-]\d+)+", r"\d{1,2}[:.]\d\d-\d{1,2}[:.]\d\d")]
 _SIGNED = re.compile(r"(?<![\w.,)])[+-]\d[\d.,]*\d|(?<![\w.,)])[+-]\d")
@@ -144,22 +151,61 @@ def _figure(core: str, known: str) -> str | None:
         before, after = before.translate(_NO_SIGNS), after.translate(_NO_SIGNS)
         if tail and own == set(tail) & set("+-±"):  # "17.05-" is how "-17.05" looks in a Hebrew line
             lead, tail = "".join(own) + lead, "".join(c for c in tail if c not in own)
+    mine = set() if set(lead + tail) & set("+-±") else own  # Tesseract can miss a sign too
     if lead:
-        after = after.translate(_NO_SIGNS)
-        before = "".join(c for c in before if c in "(\"'") + lead
+        after = after.translate(_NO_SIGNS) + "".join(c for c in after if c in mine)
+        before = "".join(c for c in before if c in "(\"'" or c in mine) + lead
     if tail:
-        after = tail + "".join(c for c in after if c in ")\"'")
+        after = tail + "".join(c for c in after if c in ")\"'" or c in mine)
     return before + digits + after
 
 
-def _temperature(core: str, known: str) -> str | None:
-    """A temperature with one sign before it. Tesseract is unsure of the whole word because of the degree sign, so its confidence says
-    nothing about the plus or minus. A plus that either of them has is one: the model takes it for a minus, and not the other way round."""
-    ours, theirs = _DEGREES.fullmatch(core), _DEGREES.fullmatch(known)
-    if not ours or not theirs or ours[2] != theirs[2] or ours[4] != theirs[4]:
-        return None
-    signs = ours[1] + ours[5] + theirs[1] + theirs[5]
-    return next((sign for sign in "±+-" if sign in signs), "") + ours[2] + "°" + ours[4]
+def _temperatures(text: str, first: str) -> str:
+    """Each temperature with one sign, before it. The model reads the number and the degree sign well and the plus badly. Tesseract reads the
+    sign well, and has a quote, a star or a 9 for the degree sign: '34"C+' or "349C+" is "+34°C". A plus that either has is one, and
+    so is a star, or a 4, a ד or an H after the letter."""
+    at = 0
+
+    def temperature(match):
+        nonlocal at
+        lead, number, letter, tail = match.groups()
+        prefix = "-" if lead.startswith("-") and _HEBREW.search(match.string[:match.start()][-1:]) else ""  # "ב-5°C"
+        signs = lead[len(prefix):] + tail
+        for digits in (number, number[1:] if number.startswith("4") else ""):  # "434°C" for "+34°C"
+            there = digits and re.compile(r"(?<!\d)(?<!\d[.,])([+±-]?)\s?" + r"\s?[.,:]?\s?".join(digits.replace(".", "")) + r"""(?:["'*°07-9]{0,2}[CFGc08]?|\s[0C])([+±-]?)(?!\d)""").search(first, at)
+            if there and (digits == number or "+" in there[1] + there[2]):
+                at, number = there.end(), digits
+                before = there[1] if not re.search(r"[\dא-ת]$", first[:there.start(1)]) else ""  # a hyphen after a prefix
+                signs += before + there[2]
+                break
+        sign = "±" if "±" in signs else "+" if set("+*4דH") & set(signs) else "-" if signs else ""
+        return f"{prefix}{sign}{number}°{letter}"
+
+    return _DEGREES.sub(temperature, text)
+
+
+def _zones(text: str, first: str) -> str:
+    """"UTC43" or "UTC--3" as Tesseract has it: "UTC+3"."""
+    theirs = [(name, offset) for name, offset in _ZONE.findall(first) if _OFFSET.fullmatch(offset)]
+
+    def zone(match):
+        for i, (name, offset) in enumerate(theirs):
+            if name == match[1] and re.sub(r"\D", "", match[2]) in (digits := re.sub(r"\D", "", offset), "4" + digits):
+                del theirs[:i + 1]
+                return name + offset
+        return match[0]
+
+    return _ZONE.sub(zone, text)
+
+
+def _sums(text: str, first: str) -> str:
+    """The plus and the equals sign between numbers that Tesseract has as a sum: "5 - 4 — 9" is "5 + 4 = 9"."""
+    for match in _SUM.finditer(first):
+        one, two, three = (number and re.escape(number.rstrip(".,")) for number in (match[1], match[2] or match[4], match[3]))
+        text = re.sub(rf"(?<!\d)(?<!\d[.,])({one}\s*)(?:[*–—-]|(?<=\s)4(?=\s))(\s*{two})(?![\d.,]*\d)", r"\1+\2", text)
+        if three:
+            text = re.sub(rf"(?<!\d)(?<!\d[.,])({one}\s*\+\s*{two}\s*)[–—-](\s*{three})(?![\d.,]*\d)", r"\1=\2", text)
+    return text
 
 
 def _as_written(new: str, token: str) -> str:
@@ -184,19 +230,32 @@ def _word(token: str, other: str, sure: float) -> str:
     new = None
     if not core or core == known:
         return token
-    if degrees := _temperature(core, known):
-        return token if degrees == core else _as_written(before + degrees + after, token)
+    if _DEGREES.search(core) or "°" in core and "°" not in known and _LATIN.search(core):  # settled already
+        return token
     if known.startswith(("+", "-")) and core == known[1:] + known[0] and known[1:2].isdigit():  # the same sign, and Tesseract has it before the number
         return _as_written(before + known + after, token)
-    if _PLUS.search(known) and not _LATIN.search(core + known) and not _HEBREW.search(core):
-        # The model saw few plus signs in training: for one it writes a star, a minus, a 4 or nothing. So the sign and how many digits
-        # there are come from Tesseract, however sure it is, and only the digits themselves from the model.
+    if _PLUS.search(known) and (bare := _PLUS_AS_LETTER.sub("", core)) and not _LATIN.search(bare + known) and not _HEBREW.search(bare):
+        # The model saw few plus signs in training: for one it writes a star, a minus, a 4, a ד, an H or nothing. So the sign is Tesseract's, however
+        # sure it is, and the digits are the model's. Where it has one more and that is a 4 at either end, this is the plus. Where
+        # the two have another number of digits, Tesseract's stay if it is sure of them.
+        core = bare
         if core[0] == known[0] == "(":
             before, core, known = before + "(", core[1:], known[1:]
         if core[-1:] == known[-1:] == ")":
             core, known, after = core[:-1], known[:-1], ")" + after
-        new = _figure(core, known) if len(re.sub(r"\D", "", core)) == len(re.sub(r"\D", "", known)) else known
-        return token if new is None or new == core else _as_written(before + new + after, token)
+        ours, theirs = (re.sub(r"\D", "", word) for word in (core, known))
+        if (less := _without_four(core, theirs)) is not None:
+            core = less
+            new = _figure(core, known) or known
+        elif ours and len(ours) != len(theirs) and not _ONE_NUMBER.fullmatch(core):
+            return token
+        elif len(ours) == len(theirs):
+            new = _figure(core, known)
+        elif not ours or sure >= SURE and _right_form(known.strip(_SIGN_MARKS + "%₪$€£()")):
+            new = known
+        elif len(set(ours) & set(theirs)) and abs(len(ours) - len(theirs)) < 3:
+            new = "+" + core.translate(_SIGNS_OFF)
+        return token if new is None or new == a.strip(_EDGE) else _as_written(before + new + after, token)
     if sure < SURE:
         return token
     if _digits_in_hebrew(core, known):
@@ -207,8 +266,6 @@ def _word(token: str, other: str, sure: float) -> str:
         new = known
     elif set(_SIGNS) & set(core) and set(_SIGNS) & set(known) and _SIGN.sub("", core) == _SIGN.sub("", known):  # heocr has set Tesseract's by its shape on the page
         new = known
-    elif (zone := _ZONE.fullmatch(known)) and core.startswith(zone[1]) and core.endswith(zone[2]):  # "UTC--4", "UTC43"
-        new = known
     elif set(known) & set("+±-") and known.strip(_SIGN_MARKS) == core.strip(_SIGN_MARKS) and re.search(r"\d", core) and _LATIN.search(core):  # "+7°C"
         new = known
     elif _LATIN.search(core) and re.search(r"\d", core) and _alnum(core) == _alnum(known) and len(known) >= len(core) and not _HEBREW.search(core + known):  # "UTC+3"
@@ -216,6 +273,22 @@ def _word(token: str, other: str, sure: float) -> str:
     elif re.search(r"\d", core) and re.search(r"\d", known):
         new = _figure(core, known)
     return token if new is None or new == core else _as_written(before + new + after, token)
+
+
+def _without_four(core: str, digits: str) -> str | None:
+    """The word without the 4 at one end that its number has more than ``digits``. A 4 before a comma, or after a sign, is a number of its own."""
+    ours = re.sub(r"\D", "", core)
+    if ours == "4" + digits and core[(at := core.index("4")) + 1:][:1] not in (",", "."):
+        return core[:at] + core[at + 1:]
+    if ours == digits + "4" and re.search(r"[\d%]$", core[:(at := core.rindex("4"))]):
+        return core[:at] + core[at + 1:]
+    return None
+
+
+def _same_plus(token: str, other: str) -> bool:
+    """Whether Tesseract has the number of ``token`` with a plus."""
+    ours, theirs = (re.sub(r"\D", "", word) for word in (token, other))
+    return bool(theirs and _PLUS.search(other)) and (ours == theirs or _without_four(_core(token), theirs) is not None)
 
 
 def _alnum(text: str) -> str:
@@ -273,8 +346,16 @@ def settle(text: str, first: str, words=()) -> str:
     if not text.strip() or not first.strip():
         return text
     sure = {_plain(word): confidence for word, confidence in words}
-    known = [word for word in _plain(first).split() if word]
-    words = _measures(text.split(), known)
+    plain = _plain(first)
+    apart = _GLUED.sub(", ", text) if ", " in plain and not _GLUED.search(plain) and plain.count(",") >= text.count(",") else text
+    settled = _sums(_zones(_temperatures(apart, plain), plain), plain)
+    known = [word for word in _SUM.sub(lambda m: f"{m[1]} + {m[2] or m[4]}" + (f" = {m[3]}" if m[3] else ""), plain).split() if word]
+    ours = settled.split()
+    apart = {_core(number) for sign, number in zip(ours, ours[1:]) if not sign.strip(_SIGN_MARKS + "–—")}  # "שוטף + 30"
+    for i in range(len(known) - 2, -1, -1):  # "+ 58.40", and no sum
+        if known[i] == "+" and known[i + 1][:1].isdigit() and not (i and known[i - 1][-1:].isdigit()) and _core(known[i + 1]) not in apart:
+            known[i:i + 2] = ["+" + known[i + 1]]
+    words = _measures(ours, known)
     plus = {re.sub(r"\D", "", word) for word in known if _PLUS.search(word)}
     for i in range(len(words) - 2, -1, -1):  # "* 54" for "+54"
         if plus and not words[i].strip(_SIGN_MARKS) and re.sub(r"\D", "", words[i + 1]) in plus:
@@ -284,7 +365,15 @@ def settle(text: str, first: str, words=()) -> str:
     def key(word: str) -> str:  # a word is the same whatever sign was seen on it
         return _core(word).strip(_SIGN_MARKS) or _core(word)
 
-    for kind, a0, a1, b0, b1 in SequenceMatcher(None, list(map(key, known)), list(map(key, words)), autojunk=False).get_opcodes():
+    def alike(one: str, two: str) -> bool:
+        return one == two or SequenceMatcher(None, one, two, autojunk=False).ratio() >= 0.5
+
+    keys = list(map(key, known)), list(map(key, words))
+    if len(known) == len(words) and sum(map(alike, *keys)) >= 0.8 * len(words):  # word for word: "+34, -34" and "344, -34"
+        pairs = [("replace", i, i + 1, i, i + 1) for i in range(len(words))]
+    else:
+        pairs = SequenceMatcher(None, *keys, autojunk=False).get_opcodes()
+    for kind, a0, a1, b0, b1 in pairs:
         theirs, ours = known[a0:a1], words[b0:b1]
         if kind == "delete" and theirs == ["|"] and out and b0 < len(words) and not out[-1].endswith(":"):  # after a label it is the field's frame
             out.append("|")
@@ -293,7 +382,7 @@ def settle(text: str, first: str, words=()) -> str:
         elif kind == "replace":
             i = 0
             for token in ours:
-                if theirs[i:i + 1] == ["+"] and (token == "4" or not token.strip(_SIGN_MARKS)) and len(ours) == len(theirs):
+                if theirs[i:i + 1] == ["+"] and (token == "4" or not token.strip(_SIGN_MARKS + "–—")) and len(ours) == len(theirs):
                     out.append("+")
                     i += 1
                     continue
@@ -311,8 +400,10 @@ def settle(text: str, first: str, words=()) -> str:
                         i += n
                         break
                 else:
-                    out.append(_word(token, theirs[i], sure.get(theirs[i], 100.0)) if i < len(theirs) and len(ours) == len(theirs) else token)
+                    other = theirs[i] if i < len(theirs) and len(ours) == len(theirs) else next((word for word in theirs if _same_plus(token, word)), None)
+                    out.append(token if other is None else _word(token, other, sure.get(other, 100.0)))
                     i += 1
         else:
             out.extend(_word(token, other, sure.get(other, 100.0)) for token, other in zip(ours, theirs)) if kind == "equal" else out.extend(ours)
+    out = [_PLUS_SEEN.sub(lambda m: (m[1] or m[2] or "") + "+", word) for word in out]
     return samekh(" ".join(out) if out != text.split() else text, first)
