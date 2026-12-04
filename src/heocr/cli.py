@@ -391,9 +391,10 @@ def _main(argv: list[str] | None = None) -> int:
                     key = block.page, entry["first"], entry["second"], tuple(entry["bbox"])
                     if key not in sign_checks:
                         sign_checks.add(key)
+                        mark = entry.get("printed_sign")
                         print(f"heocr: page {block.page + 1}: check the sign against the page. "
                               f"Tesseract read {entry['first']!r}, the line reader {entry['second']!r} "
-                              "(number_readers_differ)", file=sys.stderr)
+                              "(number_readers_differ)" + (f". The printed sign looks like {mark!r}." if mark else ""), file=sys.stderr)
         for page in doc.pages:
             count = page.signals.get("ocr_table_figures_unconfirmed")
             if count:

@@ -4407,7 +4407,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                         whole = LineReading("\n".join(line.text for line in reading if line.text.strip()),
                                             tuple(figure for line in reading for figure in line.figures),
                                             signs=tuple(" ".join(filter(None, side)) for side in zip(*(line.signs for line in reading))),
-                                            polarity=tuple(" ".join(filter(None, side)) for side in zip(*(line.polarity for line in reading))))
+                                            polarity=tuple(" ".join(filter(None, side)) for side in zip(*(line.polarity for line in reading))),
+                                            printed_sign=reading[0].printed_sign if len(reading) == 1 else None)
                         if number_disagrees(text, whole):
                             cell_flags.append(NUMBER_FLAG)
                             entry = number_reading([(w.text, w.confidence) for line in result.lines for w in line.words],

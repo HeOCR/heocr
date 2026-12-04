@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
-from heocr.ocr.polarity import reconcile
+from heocr.ocr.polarity import correct_printed_sign, reconcile
 from heocr.ocr.settle import digits_gone, latin_line, mostly_latin, pointed_words, round_letters, settle, signed, values
 
 SCHEMA = "heocr.crnn.line.v1"
@@ -165,12 +165,20 @@ class LineReading(NamedTuple):
     signs: tuple[str, str] = ("", "")  # Tesseract's numbers and the model's where only a sign or a separator differs
     raw: str | None = None  # the ordered model reading before settling signs
     polarity: tuple[str, str] = ("", "")  # the original fields where the signs disagree
+    printed_sign: str | None = None  # an unambiguous glyph from the image, when it changes the result
 
 
 def _with_polarity(first: str, reading: LineReading, text: str) -> LineReading:
     raw = reading.raw if reading.raw is not None else reading.text
     text, evidence = reconcile(first, raw, text)
     return reading._replace(text=text, raw=raw, polarity=evidence if any(evidence) else reading.polarity)
+
+
+def _with_printed_sign(reading: LineReading, image, box) -> LineReading:
+    if not any(reading.polarity) or any("±" in evidence for evidence in reading.polarity):
+        return reading
+    text, mark = correct_printed_sign(reading.text, image.crop(box))
+    return reading._replace(text=text, printed_sign=mark, words=None) if mark else reading
 
 
 def number_disagrees(first: str, reading: LineReading) -> bool:
@@ -246,7 +254,8 @@ def number_reading(words, text: str, reading: LineReading, bbox) -> dict:
                 "second": " ".join(filter(None, [b, *only_second.elements()])),
                 "first_confidence": None, "second_confidence": None, "second_model": "crnn",
                 "bbox": [round(v, 2) for v in bbox], "used": text != reading.text,
-                "sign_disagreement": True}
+                "sign_disagreement": True,
+                **({"printed_sign": reading.printed_sign} if reading.printed_sign else {})}
     if not only_first and not only_second:  # the digits are the same, and a plus or a minus isn't
         return {"first": reading.signs[0], "second": reading.signs[1], "first_confidence": None, "second_confidence": None,
                 "second_model": "crnn", "bbox": [round(v, 2) for v in bbox], "used": False}
@@ -578,8 +587,9 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
                   if stay.intersection(figures(f"{entry['first']} {entry['second']}"))]
         earlier = len(differ)
         differ += notes
-        for line, reading in zip(block.lines, readings, strict=True):
+        for line, reading, box in zip(block.lines, readings, boxes, strict=True):
             if reading is not None:
+                reading = _with_printed_sign(reading, image, box)
                 if number_disagrees(line.text, reading):
                     differ.append(number_reading(line._words, line.text, reading, line.bbox))
                 line.text = reading.text
@@ -627,7 +637,8 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
     gray = image.convert("L")
     paper = int(median(gray.resize((32, 32)).tobytes()))
     first = {i: line for line, i in read}
-    readings = reader.read_many([found.cut(gray, piece, found._near(pieces, i), paper)[0] for i, piece in enumerate(pieces)])
+    crops = [found.cut(gray, piece, found._near(pieces, i), paper)[0] for i, piece in enumerate(pieces)]
+    readings = reader.read_many(crops)
     out = []
     for i, (piece, reading) in enumerate(zip(pieces, readings)):
         line = first.get(i)
@@ -655,6 +666,7 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
                                                                before, reading, [v / scale for v in line.bbox]))
                 out.append((line, i))
                 continue
+        reading = _with_printed_sign(reading, crops[i], (0, 0, *crops[i].size))
         texts = reading.text.split()
         sure = (sum(line.confidences) / len(line.confidences) if line is not None and line.confidences
                 else 100 * (reading.confidence or 0.0))
@@ -714,6 +726,7 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
         reading = reading and ordered_as(reading, line.text, seen)
         reading = reading._replace(text=_settled_by(reader, reading, seen)) if reading and not _settles_words(reader) else reading
         if reading is not None and line.text.strip() and (latin := _left_to_tesseract(line.text, reading)):
+            latin = _with_printed_sign(latin, image, boxes[k])
             readings.append(latin)
             read_any = read_any or number_disagrees(line.text, latin) or latin.text != line.text
             continue
@@ -723,7 +736,7 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
             kept = _with_polarity(line.text, reading, line.text)
             reading = kept._replace(confidence=None) if any(kept.polarity) else None
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))
-                        if reading is None else reading)
+                        if reading is None else _with_printed_sign(reading, image, boxes[k]))
         read_any = read_any or (reading is not None and bool(line.text.strip()))
     return readings if read_any or not any(line.text.strip() for line in lines) else None
 

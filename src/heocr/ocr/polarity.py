@@ -22,6 +22,7 @@ _OFFSET = re.compile(r"\b(?:UTC|GMT)$")
 _PHONE = re.compile(r"(?<![\w+])0\d{1,2}-\d{6,8}(?!\d)")
 _DATE = re.compile(r"\d{1,2}([./])\d{1,2}\1\d{2,4}")
 _YEAR = re.compile(r"\b(?:ה)?תש[א-ת]*[\"״׳'][א-ת]+\s*[-−–—]*\s*$")
+_QUANTITY = re.compile(rf"\s*[+−-]?\s*(?P<value>[.,]?\d+(?:[.,]\d+)*(?:\s*{_UNIT})?)\s*[+−-]?\s*")
 
 
 class _Field(NamedTuple):
@@ -146,3 +147,71 @@ def reconcile(first: str, second: str, settled: str) -> tuple[str, tuple[str, st
     for start, end, sign in sorted(changes, reverse=True):
         settled = settled[:start] + sign + settled[end:]
     return settled, (" ".join(filter(None, old)), " ".join(filter(None, new)))
+
+
+def _cross(mask) -> bool:
+    """A plus has a central stroke across almost its full width and height."""
+    import numpy as np
+
+    height, width = mask.shape
+    rows = np.flatnonzero(mask.mean(axis=1) >= .75)
+    cols = np.flatnonzero(mask.mean(axis=0) >= .75)
+    if not (0.7 <= width / height <= 1.4 and 0 < len(rows) <= .3 * height and 0 < len(cols) <= .3 * width):
+        return False
+    if not (.33 <= rows.mean() / (height - 1) <= .67 and .33 <= cols.mean() / (width - 1) <= .67):
+        return False
+    across = mask.copy()
+    across[max(0, rows.min() - 1):rows.max() + 2, :] = False
+    across[:, max(0, cols.min() - 1):cols.max() + 2] = False
+    return across.mean() <= .08
+
+
+def printed_sign(crop) -> str | None:
+    """Read an isolated plus or minus at an edge of a single quantity's line box."""
+    import numpy as np
+
+    from heocr.ocr.signs import CONTRAST, _parts
+
+    gray = np.asarray(crop.convert("L"))
+    height, width = gray.shape
+    if height < 10 or not (height <= width <= 12 * height):
+        return None
+    paper, dark = np.percentile(gray, (90, 2))
+    if paper - dark < CONTRAST:
+        return None
+    ink = gray < (paper + dark) / 2
+    boxes = []
+    for part in _parts(ink):
+        if len(part) < 6:
+            continue
+        y, x = np.asarray(part).T
+        boxes.append((int(x.min()), int(y.min()), int(x.max() + 1), int(y.max() + 1), len(part)))
+    boxes.sort()
+    if len(boxes) < 2:
+        return None
+    found = []
+    for indices in ((0, 1), (-1, -2)):
+        x, y, right, bottom, area = boxes[indices[0]]
+        near = boxes[indices[1]]
+        w, h = right - x, bottom - y
+        # Do not inspect joined glyphs or cropped strokes. A second mark beside the same x-span can be the bar of ±.
+        if (not (0 < x < right < width and 0 < y < bottom < height and .16 * height <= w <= height)
+                or max(near[0] - right, x - near[2]) <= 0 or near[3] - near[1] < .43 * height):
+            continue
+        if .32 * height <= h <= .9 * height and _cross(ink[y:bottom, x:right]):
+            found.append("+")
+        elif h <= .44 * w and area >= .66 * w * h and .34 * height <= (y + bottom) / 2 <= .78 * height:
+            found.append("-")
+    return found[0] if len(found) == 1 else None
+
+
+def correct_printed_sign(text: str, crop) -> tuple[str, str | None]:
+    """Use a clear glyph only where the text describes one whole quantity."""
+    quantity = _QUANTITY.fullmatch(text.translate(_CONTROLS))
+    if not quantity or not (sign := printed_sign(crop)):
+        return text, None
+    value = text[slice(*quantity.span("value"))].rstrip()
+    current = text.strip()
+    if current.startswith(sign) or current.endswith(sign) or sign == "-" and (current.startswith("−") or current.endswith("−")):
+        return text, None
+    return sign + value, sign

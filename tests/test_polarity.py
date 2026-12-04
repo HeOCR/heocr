@@ -1,11 +1,30 @@
 import unittest
 
+from PIL import Image, ImageDraw
+
 from heocr.ocr.crnn import LineReading, number_reading, ordered_as
+from heocr.ocr.polarity import correct_printed_sign
 from heocr.ocr.settle import settle
 from tests.synth.sign_settlement import cases, check
 
 
 class PolarityTest(unittest.TestCase):
+    def test_visible_cross_corrects_a_quantity_and_a_real_minus_stays_negative(self):
+        crop = Image.new("L", (95, 38), 248)
+        draw = ImageDraw.Draw(crop)
+        draw.rectangle((30, 5, 34, 32), fill=35)  # the first digit
+        draw.rectangle((42, 5, 52, 32), fill=35)
+        draw.line((6, 19, 24, 19), fill=35, width=2)
+        self.assertEqual(correct_printed_sign("-17°C", crop), ("-17°C", None))
+        self.assertEqual(correct_printed_sign("+17°C", crop), ("-17°C", "-"))
+        self.assertEqual(correct_printed_sign("+17 widgets", crop), ("-17 widgets", "-"))
+        draw.line((15, 10, 15, 28), fill=35, width=2)
+        self.assertEqual(correct_printed_sign("-17°C", crop), ("+17°C", "+"))
+        self.assertEqual(correct_printed_sign("17°C-", crop), ("+17°C", "+"))
+        self.assertEqual(correct_printed_sign("Temperature -17°C", crop), ("Temperature -17°C", None))
+        draw.line((6, 32, 24, 32), fill=35, width=2)  # the separate bar of a tolerance
+        self.assertEqual(correct_printed_sign("-17°C", crop), ("-17°C", None))
+
     def test_generated_sign_agreement_ignores_confidence_unit_and_placement(self):
         for case in cases(1200):
             with self.subTest(case=case):

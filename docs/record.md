@@ -191,7 +191,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `number_possibly_missed` (experimental `ocr_flag_numbers`: on a scanned table cell where a second reading finds more numbers than the text holds; the cell's `readings` keep both, and its text is unchanged), `number_flags_capped` (a page had more regions of unread ink than are asked about), `number_flags_unavailable` (the document: no usable second model or a document time limit prevents the extra OCR);
   - `line_reader_unavailable` (document flag: a scan was read by Tesseract alone, because the file of the line reader is not installed)
   - `print_line_reader_unavailable` (document flag: old, literary or pointed print was read by Tesseract alone, because its line reader, a download, is not installed)
-  - `number_readers_differ` (with the line reader of scans or `crnn_model`, Tesseract and the line model disagree on a number in a line or a table cell. `checks.number_readings` records both readings. Entries with `sign_disagreement: true` identify disagreements about an explicit sign. The text keeps a lone sign and leaves conflicting polarities unsigned.);
+  - `number_readers_differ` (with the line reader of scans or `crnn_model`, Tesseract and the line model disagree on a number in a line or a table cell. `checks.number_readings` records both readings. Entries with `sign_disagreement: true` identify disagreements about an explicit sign. `printed_sign`, when present, gives the sign recovered from an isolated printed glyph. Otherwise the text keeps a lone sign and leaves conflicting polarities unsigned.);
   - `digit_groups_suspect`, `digit_groups_confirmed`.
 - **Repairs:**
   - `brackets_mirrored`, `brackets_kept_valid_as_read`, `rtl_brackets_unverified`;
