@@ -2361,9 +2361,10 @@ def _page_number_pass(numbers, image, result, dpi: int) -> tuple[tuple[int, int]
     return (found, replaced), (english, small.size)
 
 
-def _split_ocr_table_paragraphs(lines, tables):
+def _split_ocr_table_paragraphs(lines, tables, places, level_tables):
     """Start a paragraph where a full table lies between two lines in the same column."""
-    bounds = [table.bbox for table in tables if not table.horizontal_rules]
+    bounds = [level_tables[i] if level_tables else table.bbox
+              for i, table in enumerate(tables) if not table.horizontal_rules]
     if not bounds:
         return lines
     result = list(lines)
@@ -2371,10 +2372,11 @@ def _split_ocr_table_paragraphs(lines, tables):
     for index, (before, line) in enumerate(pairwise(lines), 1):
         if before.paragraph != line.paragraph:
             paragraph = None
-        elif any(before.bbox[3] <= box[1] and box[3] <= line.bbox[1]
-                 and _same_ocr_column(before.bbox, box) and _same_ocr_column(line.bbox, box)
-                 for box in bounds):
-            paragraph = ("after-ocr-table", str(index))
+        else:
+            above, below = places.box(before.bbox), places.box(line.bbox)
+            if any(above[3] <= box[1] and box[3] <= below[1]
+                   and _same_ocr_column(above, box) and _same_ocr_column(below, box) for box in bounds):
+                paragraph = ("after-ocr-table", str(index))
         if paragraph is not None:
             result[index] = replace(line, paragraph=paragraph)
     return result
@@ -2384,10 +2386,6 @@ def _same_ocr_column(box, table) -> bool:
     """A paragraph and a form table share most of their narrower horizontal span."""
     overlap = min(box[2], table[2]) - max(box[0], table[0])
     return overlap >= 0.65 * min(box[2] - box[0], table[2] - table[0])
-
-
-def _table_between(previous, line, tables) -> bool:
-    return any(previous[1] < table[3] <= line[1] and _same_ocr_column(line, table) for table in tables)
 
 
 @dataclass
@@ -2441,7 +2439,7 @@ def _unsure_marks(lines) -> list[str]:
 def _ocr_blocks(
     doc: Document, index: int, engine, result, render_scale: float, *, offset=(0.0, 0.0), flags=(),
     min_confidence: float | None = None, form_tables=(), margin_page: tuple[int, int] | None = None,
-    line_records: _OcrLineRecords | None = None, places=None, level_tables=(),
+    line_records: _OcrLineRecords | None = None, places=None,
 ) -> int:
     """OCR lines into blocks, one per Tesseract paragraph, with boxes in page points. Returns characters.
 
@@ -2451,15 +2449,13 @@ def _ocr_blocks(
     dpi = round(render_scale * 72, 1)
     groups: list[list] = []
     for line in result.lines:
-        # OCR may group text above and below a table in the same paragraph.
-        # Keep each side in its own block so the table can go between them.
-        if groups and groups[-1][-1].paragraph == line.paragraph:
-            previous = groups[-1][-1]
-            if (not (form_tables and _table_between([v * scale for v in previous.bbox], [v * scale for v in line.bbox], form_tables))
-                    and not (level_tables and _table_between(places.box(previous.bbox), places.box(line.bbox), level_tables))):
-                groups[-1].append(line)
-                continue
-        groups.append([line])
+        # Masked form grids can interrupt a single OCR paragraph.
+        if (groups and groups[-1][-1].paragraph == line.paragraph
+                and not any(groups[-1][-1].bbox[1] * scale < table[3] <= line.bbox[1] * scale
+                            and _same_ocr_column([v * scale for v in line.bbox], table) for table in form_tables)):
+            groups[-1].append(line)
+        else:
+            groups.append([line])
     read = 0
     if min_confidence is not None:
         groups = [g for g in groups if (block_ocr(engine, g)["mean_confidence"] or 0) >= min_confidence]
@@ -3370,12 +3366,12 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
         if _scrambled(running):
             return False
     short, outside = short_for_ink(image.convert("L"), result)
-    running = _split_ocr_table_paragraphs(running, tables)
+    level_tables = _level_ocr_tables(tables, places)
+    running = _split_ocr_table_paragraphs(running, tables, places, level_tables)
     del doc.blocks[first_block:]
     del doc.unread[first_unread:]
-    level_tables = _level_ocr_tables(tables, places)
     read = _ocr_blocks(doc, index, engine, OcrResult(running), scale, flags=["ocr_plain_reread"],
-                       places=places, level_tables=level_tables)
+                       places=places)
     if tables:
         blocks, in_rows = _ocr_row_tables(doc, index, engine, tables, scale, image)
         for block in blocks:
@@ -3916,7 +3912,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if items is not None:
             columns, untabled = items, OcrResult(items, untabled.line_model_sha256)
             flags = flags + ["reading_order_ocr_items"]
-    untabled.lines = _split_ocr_table_paragraphs(untabled.lines, unruled)
+    level_tables = _level_ocr_tables(unruled, places)
+    untabled.lines = _split_ocr_table_paragraphs(untabled.lines, unruled, places, level_tables)
     if doc._rtl and not (doc._photo or camera_jpeg or grids or rectified or page_failed):
         from heocr.ocr.signatories import order_signatories
 
@@ -3924,9 +3921,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if signatories is not None:
             untabled = OcrResult(signatories, untabled.line_model_sha256)
             flags = flags + ["reading_order_ocr_signatories"]
-    level_tables = _level_ocr_tables(unruled, places)
     read = _ocr_blocks(doc, index, engine, untabled, scale, form_tables=form_tables, margin_page=margin_page,
-                       line_records=line_records, places=places, level_tables=level_tables)
+                       line_records=line_records, places=places)
     with points.boxes(doc.blocks[first:]):
         paragraphs_ordered = columns is None and _order_ocr_paragraphs(doc.blocks, first)
     if paragraphs_ordered:
