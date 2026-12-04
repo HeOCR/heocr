@@ -11,6 +11,7 @@ import copy
 import ctypes
 from bisect import bisect_right
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from itertools import groupby, pairwise
 import math
 import re
@@ -2684,8 +2685,9 @@ PLAIN_REREAD_PIECE = 4  # words: a line this short may be a table cell
 PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by side, and the reading is a scrambled table
 PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
-                         "tick_boxes", "digit_boxes", "under_stamps"}
+                         "tick_boxes", "digit_boxes", "under_stamps", "line_reader"}
 BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
+LINE_READER_WITH = routes.model_for(routes.DEFAULT_DOMAIN)  # the Tesseract model the line reader was measured with
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
 
@@ -2700,8 +2702,28 @@ def _ordinary_reading(doc: Document) -> bool:
             and not any((doc._hybrid, doc._handwriting, doc._table_proposer)))
 
 
+@contextmanager
+def _own_line_reader(doc: Document, page_class):
+    """Let HeOCR's line reader (``heocr.models.LINE_READER``) read the lines of a page that is a scan of a modern document: a page
+    without a usable text layer, not a photo, laid out in the ordinary way and read with the default model. On every other page, in
+    images on pages with text, and where the caller gave a line model, nothing changes."""
+    settings = doc._ocr_settings or {}
+    if (doc._crnn is not None or not settings.get("line_reader") or settings.get("model") == "auto" or doc._photo
+            or page_class != "T5" or not doc._rtl or not _ordinary_reading(doc)
+            or getattr(engine_for(doc), "lang", None) != LINE_READER_WITH or engine_for(doc).psm != 3):
+        yield
+        return
+    from heocr.ocr.crnn import line_reader_for
+
+    doc._crnn = line_reader_for(doc)
+    try:
+        yield
+    finally:
+        doc._crnn = None
+
+
 def _line_model_reads(doc: Document) -> bool:
-    """Whether a line model the caller gave (``crnn_model``) reads the page's lines. A step that takes its text from
+    """Whether a line model, HeOCR's own or one the caller gave (``crnn_model``), reads the page's lines. A step that takes its text from
     Tesseract alone has to read its lines with that model too, or leave the page to the ordinary way."""
     return doc._crnn is not None
 
@@ -2746,14 +2768,22 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
 
 def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                    rendered=None, *, turn=None, **options) -> None:
-    """Read a page by OCR: a photo piece by piece, when that reads well (``heocr.ocr.pieces``); else the ordinary way."""
-    first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
-    pieces, sure = None, False
+    """Read a page by OCR: a photo piece by piece, when that reads well (``heocr.ocr.pieces``); else the ordinary way. The lines of
+    a scan are read by HeOCR's line reader."""
     photo_in_pdf = False
     if page is not None and rendered is None and page_class in OCR_CLASSES and _reads_photos(doc):
         rendered = _photo_in_pdf(page, signals)  # a phone scanning app's page: one photo and no text layer
         photo_in_pdf = rendered is not None
     doc._photo = (page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height)
+    with _own_line_reader(doc, page_class):
+        _ocr_page_as_found(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
+
+
+def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
+                       rendered, *, turn, **options) -> None:
+    """``_ocr_page_kept``, once it is known whether the page is a photo."""
+    first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
+    pieces, sure = None, False
     by_camera = doc._photo and _reads_photos(doc)
     if by_camera:
         again = bool(doc.options.get("check_numbers", "suspect"))

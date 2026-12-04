@@ -1,0 +1,73 @@
+"""HeOCR's line reader is the default on scans, and only there (``heocr.pdf.reader._own_line_reader``)."""
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+import heocr
+from heocr import models
+from heocr.contract import Document
+from heocr.ocr.crnn import line_reader_for
+from heocr.pdf import reader
+
+SCAN = {"cmd": None, "lang": "heb", "psm": 3, "model": "heocr_modern_measured", "photo_pieces": True, "line_reader": True}
+
+
+class WhereTest(unittest.TestCase):
+    def reads(self, *, settings=None, photo=False, page_class="T5", lang="heocr_modern_measured", psm=3, given=None, rtl=True):
+        """The line model while the page is read, and after it."""
+        doc = SimpleNamespace(_ocr_settings={**SCAN, **(settings or {})}, _crnn=given, _photo=photo, _rtl=rtl,
+                              _hybrid=None, _handwriting=None, _table_proposer=None)
+        with mock.patch.object(reader, "engine_for", return_value=SimpleNamespace(lang=lang, psm=psm)), \
+                mock.patch("heocr.ocr.crnn.line_reader_for", return_value="ours"):
+            with reader._own_line_reader(doc, page_class):
+                inside = doc._crnn
+        return inside, doc._crnn
+
+    def test_a_scan_of_a_modern_document(self):
+        self.assertEqual(self.reads(), ("ours", None))
+
+    def test_everything_else_is_left_as_it_was(self):
+        for case in ({"photo": True}, {"page_class": "T1"}, {"page_class": "T4"}, {"lang": "heb"}, {"lang": "heocr_pointed"}, {"psm": 4},
+                     {"rtl": False}, {"settings": {"line_reader": False}}, {"settings": {"model": "auto"}}, {"settings": {"layout": "v1"}}):
+            with self.subTest(case):
+                self.assertEqual(self.reads(**case), (None, None))
+
+    def test_the_callers_own_line_model_stays(self):
+        self.assertEqual(self.reads(given="theirs"), ("theirs", "theirs"))
+        self.assertEqual(self.reads(given="theirs", photo=True), ("theirs", "theirs"))
+
+    def test_the_model_is_put_away_when_reading_fails(self):
+        doc = SimpleNamespace(_ocr_settings=SCAN, _crnn=None, _photo=False, _rtl=True, _hybrid=None, _handwriting=None, _table_proposer=None)
+        with mock.patch.object(reader, "engine_for", return_value=SimpleNamespace(lang="heocr_modern_measured", psm=3)), \
+                mock.patch("heocr.ocr.crnn.line_reader_for", return_value="ours"), self.assertRaises(KeyError):
+            with reader._own_line_reader(doc, "T5"):
+                raise KeyError
+        self.assertIsNone(doc._crnn)
+
+
+class LoadTest(unittest.TestCase):
+    def test_without_the_file_the_document_says_so_once(self):
+        doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
+        with mock.patch.object(models, "locate", side_effect=models.ModelError("not here")):
+            self.assertIsNone(line_reader_for(doc))
+            self.assertIsNone(line_reader_for(doc))
+        self.assertEqual(doc.flags, ["line_reader_unavailable"])
+
+    def test_the_switch(self):
+        page = b"<p>\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d</p>"
+        self.assertNotIn("line_reader", heocr.extract(page).options["ocr"])
+        self.assertIs(heocr.extract(page, ocr_line_reader=False).options["ocr"]["line_reader"], False)
+        self.assertNotIn("line_reader", heocr.extract(page, ocr_line_reader=False)._ocr_settings)
+        with self.assertRaisesRegex(ValueError, "ocr_line_reader needs OCR"):
+            heocr.extract(page, ocr=False, ocr_line_reader=True)
+
+    def test_the_file_is_bundled_and_can_be_downloaded(self):
+        self.assertTrue(models.LINE_READER.bundled)
+        self.assertEqual(models.LINE_READER.suffix, ".onnx")
+        self.assertIs(models.other_files()[models.LINE_READER.name], models.LINE_READER)
+
+
+if __name__ == "__main__":
+    unittest.main()

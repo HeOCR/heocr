@@ -22,7 +22,7 @@ jobs:
   package:
     # D5a: the built package, not the source tree. Build the sdist and wheel, check their metadata,
     # install each into a fresh venv, and run the CLI on the synthetic fixtures (no OCR, no LibreOffice).
-    # It builds without the two bundled model files, which the release build (publish.yml) fetches: a CI run must not
+    # It builds without the three bundled model files, which the release build (publish.yml) fetches: a CI run must not
     # depend on a third-party download being up. The smoke script still checks that nothing but the pinned files could
     # ride along, and that their licences ship.
     strategy:

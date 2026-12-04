@@ -52,6 +52,9 @@ NUMBER_FLAG = "number_readers_differ"
 WIDE_GAP = 4 / 3  # line heights from one character to the next: two fields stand there, with a space between them
 _COMPARISON = re.compile(r"[<>≤≥]\s*[-−+]?[.\d]|\d%?\s*[<>≤≥]")
 _LOOK_ALIKE = str.maketrans({"I": "1", "l": "1", "|": "1", "O": "0", "o": "0"})
+_HEBREW_WORD = re.compile(r"[א-ת]{2,}")
+UNSURE_LETTER = 0.90  # a word whose least sure letter is under this may give way to Tesseract's
+SURE_WORD = 70.0  # Tesseract's confidence from which its word is taken there
 _LATIN_WORD = re.compile(r"[0-9A-Za-z][0-9A-Za-z.,:/\-]*")
 EMPTY_LINE_SURE = 60.0  # Tesseract's confidence in a line the model saw nothing in: of 777 such words on open scans 20 were printed
 NIQQUD_LINE = 3  # marks in Tesseract's line: fewer are specks, and the line counts as printed without niqqud
@@ -81,6 +84,36 @@ def settle_look_alikes(text: str, first: str) -> str:
                        for i, (a, b) in enumerate(zip(word, other)))
 
     return _LATIN_WORD.sub(settle, text)
+
+
+def _letters_apart(one: str, two: str) -> int:
+    """How many letters must be changed, added or taken out to get from one word to the other."""
+    row = list(range(len(two) + 1))
+    for i, a in enumerate(one, 1):
+        before, row[0] = row[0], i
+        for j, b in enumerate(two, 1):
+            before, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, before + (a != b))
+    return row[-1]
+
+
+def settle_unsure_words(text: str, unsure, words) -> str:
+    """The model's line with Tesseract's word in the place of a Hebrew word the model is ``unsure`` of. ``words`` are Tesseract's,
+    with confidences. On faint print and bad copies the model mixes up letters that look alike, where Tesseract, which knows
+    words, often has the right one. Only words that stand in the same place and differ in one or two letters, and only in a line
+    without niqqud, where a word is one run of letters."""
+    if not unsure or any(unicodedata.category(c) == "Mn" for c in text):
+        return text
+    other = [(match.group(), confidence) for word, confidence in words for match in _HEBREW_WORD.finditer(word)]
+    own = list(_HEBREW_WORD.finditer(text))
+    swaps = []
+    for kind, a0, a1, b0, b1 in SequenceMatcher(None, [word for word, _ in other], [match.group() for match in own], autojunk=False).get_opcodes():
+        if kind == "replace" and a1 - a0 == b1 - b0:
+            for (word, confidence), match in zip(other[a0:a1], own[b0:b1]):
+                if match.group() in unsure and confidence >= SURE_WORD and _letters_apart(word, match.group()) <= 2:
+                    swaps.append((match.span(), word))
+    for (start, end), word in reversed(swaps):
+        text = text[:start] + word + text[end:]
+    return text
 
 
 def unwritable(text: str, alphabet) -> bool:
@@ -113,6 +146,7 @@ class LineReading(NamedTuple):
     confidence: float | None = None  # 0-1, the mean over the frames that hold a character
     words: list[dict] | None = None  # with scores, when asked for: of ``scored``, the model's own text before any repair
     scored: str | None = None
+    unsure: frozenset[str] = frozenset()  # its Hebrew words with a letter under ``UNSURE_LETTER``
 
 
 def ordered_as(reading: LineReading, first: str) -> LineReading:
@@ -302,10 +336,11 @@ class CrnnReader:
         characters, sure = ctc_characters(tokens, self.alphabet, best, WIDE_GAP * self.height / STRIDE)
         # The model writes the line as it looks, left to right, and a figure stands the same way there as in the text.
         found = tuple((m.group(), min(sure[m.start():m.end()])) for m in _FIGURE.finditer(characters))
+        unsure = frozenset(m.group()[::-1] for m in _HEBREW_WORD.finditer(characters) if min(sure[m.start():m.end()]) < UNSURE_LETTER)
         visual, _ = ctc_characters(tokens, self.alphabet)
         scored, words = self._words(tokens, probabilities, visual, alternatives) if word_confidence else (None, None)
         return LineReading(samekh_in_words(self._logical(characters)[0]), found,
-                           samekh_in_words(logical_left_to_right(characters)), confidence, words, scored)
+                           samekh_in_words(logical_left_to_right(characters)), confidence, words, scored, unsure)
 
     def _words(self, tokens, probabilities, visual: str, alternatives: bool) -> tuple[str, list[dict]]:
         """The model's own text, before any repair, and its words with their scores."""
@@ -388,6 +423,21 @@ class CrnnReader:
         return results
 
 
+def line_reader_for(doc) -> CrnnReader | None:
+    """HeOCR's own line reader of scans, loaded once for the document; None, with a document flag, when it cannot run here."""
+    from heocr.models import LINE_READER, ModelError, locate
+
+    key = ("line_reader",)
+    if key not in doc._ocr_engines:
+        try:
+            doc._ocr_engines[key] = CrnnReader(locate(LINE_READER), LINE_READER.sha256)
+            doc.components[f"line_reader:{LINE_READER.name}"] = f"sha256:{LINE_READER.sha256}"
+        except (ModelError, ValueError):  # its file, onnxruntime or numpy is missing
+            doc._ocr_engines[key] = None
+            doc.flags.append("line_reader_unavailable")
+    return doc._ocr_engines[key]
+
+
 def read_page_lines(doc, blocks, image, scale: float) -> int:
     """Read the existing prose boxes in order. Return the change in character count."""
     from heocr.contract import time_up
@@ -412,6 +462,8 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         position += len(boxes)
         original = block.text
         readings = [reading and ordered_as(reading, line.text) for line, reading in zip(block.lines, readings, strict=True)]
+        readings = [reading and reading._replace(text=settle_unsure_words(reading.text, reading.unsure, line._words))
+                    for line, reading in zip(block.lines, readings, strict=True)]
         kept = [reading is not None and (line._inserted or unwritable(line.text, reader.alphabet)
                                            or comparison_lost(line.text, reading.text))
                 for line, reading in zip(block.lines, readings, strict=True)]

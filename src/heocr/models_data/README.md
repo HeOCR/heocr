@@ -2,15 +2,18 @@
 lines that stand or are upside down (`heocr/ocr/wayup.py`, which pins its sha256), Apache-2.0 like heocr.
 Notice: `NOTICE.orient-v1`. It is not fetched at build time.
 
-The release wheel bundles two more files here, and nothing else. The release build fetches them by their
+The release wheel bundles three more files here, and nothing else. The release build fetches them by their
 pinned revision (`scripts/fetch_models.py`), checks their size and sha256 against `heocr/models.py`, and
-the repository does not hold them. A GitHub install has neither file.
+the repository does not hold them. A GitHub install has none of them.
 
 - `heocr_modern_measured.traineddata`: the default recognizer for Hebrew OCR (HeOCR modern MEASURED, a
   Tesseract model). Licence: `LICENSE.heocr_modern_measured`. Notice: `NOTICE.heocr_modern_measured`.
 - `ppocrv5_mobile_det.onnx`: the text detector that reads photographed pages piece by piece, PaddlePaddle's
   PP-OCRv5_mobile_det in its own ONNX release. Licence: `LICENSE.ppocrv5_mobile_det`. Notice:
   `NOTICE.ppocrv5_mobile_det`.
+- `heocr_lines_modern.onnx`: the line reader of scans, HeOCR's own. Licence: `LICENSE.heocr_lines_modern`.
+  Notice: `NOTICE.heocr_lines_modern`. Credits for the texts of its training sheets:
+  `CREDITS.heocr_lines_modern.txt`.
 
 The cache (`$HEOCR_MODELS`, or the user's cache folder) is looked at first, then these files; the sha256
 of each is checked, and a wrong file in the cache does not hide a good one here.
@@ -18,7 +21,8 @@ of each is checked, and a wrong file in the cache does not hide a good one here.
 When the default recognizer is missing (an install without the file), heocr falls back to stock
 Tesseract and records `routed_model_unavailable` (or `bundled_model_unavailable` when the model was
 asked for by name). Without the detector, photos are read the old way and the document is flagged
-`photo_detector_unavailable`.
+`photo_detector_unavailable`. Without the line reader, Tesseract reads scans alone and the document is
+flagged `line_reader_unavailable`.
 
 These notices document models that are not in the wheel. They are optional downloads
 (`heocr --download-model NAME`), pinned in `heocr/models.py`:

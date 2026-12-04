@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Scans are read better: heocr has its own line reader for them, on by default.** Tesseract still finds the lines of the page; the new reader, which is in the wheel, reads them. Tesseract's text stays where the reader is unsure. Numbers the two read differently are flagged, with both readings in the record. Photos, PDFs with a text layer, old, pointed and literary print are read as before. `--no-ocr-line-reader` (`ocr_line_reader=False`) turns it off.
+
 - **A line model (`crnn_model`) now works with heocr's own layout on scans and photos.** Turned pages, the second plain reading, photos read piece by piece, misread tables and tables without rules no longer switch it off or pass it by. Tesseract finds the lines, the model reads them. Tesseract's text stays where the model is unsure or can't write what is printed, and where it sees nothing but Tesseract was sure of the line. Where the two read different figures, the record has both and a flag (`number_readers_differ`). Without a line model nothing changes.
 - **PDFs: a page of notes in a Hebrew document is read from the right column also when most of the notes are in English** (#369). The numbers of the notes decide: they go on from the right column to the left one.
 - **Scans of forms: a phone number or date stands beside its label** when Tesseract read it correctly but left it at the end of the page. And a list of amounts keeps its column names when one of them is a year or a period, such as "2025" or "רבעון 1".

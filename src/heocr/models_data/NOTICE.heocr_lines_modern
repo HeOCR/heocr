@@ -1,0 +1,31 @@
+heocr_lines_modern.onnx, HeOCR's line reader for scans of modern documents, bundled in the heocr wheel.
+sha256 e541e4b3c271e75876200eba6d406a6c955f9ed9206d99d72632ad549f9ebd18, 16,933,302 bytes.
+
+A neural network of 8.4 million parameters, stored in 16 bits, that reads one printed line of Hebrew, with
+numbers and English in it. HeOCR trained it from scratch in December 2026, and it continues no other model. The
+weights are licensed under the Apache License, Version 2.0 (LICENSE.heocr_lines_modern).
+
+It was trained on:
+- lines from the Rivok Labs line dataset (https://huggingface.co/datasets/Rivok/tesseract-heb-rivok-v2-lines,
+  revision 62ce5c18badf325f0d71f91579e506f4fb145f33), licensed CC BY-SA 4.0, credit Rivok Labs. The line images are
+  cut from public-domain scans on Wikimedia Commons; the line texts come from Hebrew Wikisource
+  (https://he.wikisource.org), CC BY-SA 4.0, with attribution to its contributors (page histories);
+- lines from HeOCR's Hebrew print line pairs (https://huggingface.co/datasets/HeOCR/hebrew-print-line-pairs, revision
+  c4376626813153a2b61ebbec8f60b3f14236a427), licensed CC BY-SA 4.0. The line images are cut from scans of printings
+  in the public domain in Israel, from the Internet Archive and its holding libraries and from Wikimedia Commons.
+  The texts are public-domain texts of Project Ben-Yehuda (https://benyehuda.org) and its volunteers, and texts of
+  Hebrew Wikisource, CC BY-SA 4.0, with attribution to its contributors. The method of pairing lines with text is
+  Rivok Labs';
+- lines from the plenary records of the Knesset and from official gazettes of the State of Israel (Reshumot), which
+  Israeli law excludes from copyright (section 6 of the Copyright Act, 2007);
+- lines from HeOCR's own printed sheets, photographed and scanned. The images are released under CC0 1.0. The printed
+  texts are mostly CC BY 4.0 (Hebrew Wikinews articles and open-access articles), with Unicode CLDR territory names
+  (Copyright (c) Unicode, Inc., Unicode License v3); their authors and sources are listed in
+  CREDITS.heocr_lines_modern.txt;
+- lines drawn by HeOCR's generators with open fonts, partly from HeOCR's collection of Project Ben-Yehuda's
+  public-domain texts (CC0). No font is distributed with the model.
+The lines were changed for training (cut again, resized, worn, blurred and tilted).
+
+heocr uses it to read the lines that Tesseract finds on scans (heocr.ocr.crnn). It is run on the CPU with onnxruntime.
+
+Neither Rivok Labs, Project Ben-Yehuda, Wikisource nor the Knesset endorses heocr.

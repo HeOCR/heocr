@@ -10,13 +10,13 @@ heocr needs Python 3.11 or later and, for OCR, [Tesseract](#tesseract) with its 
 pip install heocr
 ```
 
-The wheel includes two model files, so a first read needs no further download: the default Hebrew recognizer (Modern MEASURED, `heocr_modern_measured`) and the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`). Both are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. For the other models, run `heocr --download-model auto` once (`--download-model NAME` fetches one, also a packaged one).
+The wheel includes three model files, so a first read needs no further download: the default Hebrew recognizer (Modern MEASURED, `heocr_modern_measured`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`) and the [line reader of scans](#the-line-reader-of-scans) (`heocr_lines_modern`). They are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. For the other models, run `heocr --download-model auto` once (`--download-model NAME` fetches one, also a packaged one).
 
-An install from GitHub (`pip install git+https://github.com/HeOCR/heocr`) has neither file, because the repository does not hold them. The CLI then warns, uses installed stock Tesseract and records `routed_model_unavailable`; photos are read the ordinary way and flagged `photo_detector_unavailable`. `heocr --download-model heocr_modern_measured` and `heocr --download-model ppocrv5_mobile_det` add the two files.
+An install from GitHub (`pip install git+https://github.com/HeOCR/heocr`) has none of these files, because the repository does not hold them. The CLI then warns, uses installed stock Tesseract and records `routed_model_unavailable`; photos are read the ordinary way and flagged `photo_detector_unavailable`. `heocr --download-model` with `heocr_modern_measured`, `ppocrv5_mobile_det` and `heocr_lines_modern` adds the files one by one. With the recognizer but without the line reader, Tesseract reads scans alone, and the document is flagged `line_reader_unavailable`.
 
 The Python API has the same defaults as the command line. `heocr.extract()` reads with Modern MEASURED (`ocr_model="modern-documents"`, the file `heocr_modern_measured`) from `HEOCR_MODELS` or the user model cache, then the copy in the wheel. If that file is unavailable, it falls back to installed stock `heb` and records `routed_model_unavailable`. Use `--ocr-model heb` or `ocr_model="heb"` for explicit stock OCR. Before 0.4.0 the Python default was `heocr_modern_v1`; pass `ocr_model="heocr_modern_v1"` for it, after `heocr --download-model heocr_modern_v1`.
 
-To build a release wheel and source distribution from a clean checkout, fetch the two bundled files first. The script downloads them at their pinned revisions and stops if a size or SHA-256 differs; the files are git-ignored, never committed:
+To build a release wheel and source distribution from a clean checkout, fetch the three bundled files first. The script downloads them at their pinned revisions and stops if a size or SHA-256 differs; the files are git-ignored, never committed:
 
 ```sh
 python scripts/fetch_models.py             # or: --from /path/to/files, for local copies
@@ -810,6 +810,18 @@ heocr --help                         # every option
 ```
 
 The CLI prints each `unread` entry on standard error, and `-q` silences them. It exits with 1 only when the file cannot be opened or an option is invalid. A document read only in part, or not at all, exits with 0, and its `unread` entries say why.
+
+
+## The line reader of scans
+
+heocr reads the lines of scans with a small line reader of its own, `heocr_lines_modern`, which is in the wheel. Tesseract lays out the page and finds the lines, the reader reads each one. Tesseract's text stays where the reader is unsure, sees nothing, or can't write what is printed.
+
+It reads pages that have no usable text layer and are not photos, when the page is read with the default model (`heocr_modern_measured`) in the ordinary way. Photos, pages with a text layer and the images on them, old, pointed and literary print (`--ocr-model`), `--ocr-model auto`, the profiles and the opt-in layouts are read as before.
+
+- **To turn it off:** `--no-ocr-line-reader`, or `ocr_line_reader=False` in Python.
+- **In the record:** blocks it read have the engine `crnn`, and `producer` names the file with its SHA-256. Its flags are those of any line model, described below.
+- **Numbers:** where the two readings of a number differ, the output has the reader's. The block or cell is flagged `number_readers_differ`, and `checks.number_readings` has both. Check these numbers against the page.
+- **Words:** where the reader is unsure of a letter in a Hebrew word (under 90%) and Tesseract is at least 70% sure of a word that differs in one or two letters, Tesseract's word is taken.
 
 ## Experimental CPU line recognition
 
