@@ -4349,6 +4349,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                      **({"duplicate_lines_dropped": table.duplicates} if table.duplicates else {})},
                 checks={"number_readings": readings} if readings else None,
                 flags=["table_horizontal_rules" if table.horizontal_rules else "unruled_table", "ocr_unverified"]
+                + (["ocr_row_major_table"] if table.row_major else [])
                 + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
                 + (["wrapped_table_headings"] if table.header_rows else [])
                 + (["numbers_from_second_reading"] if replaced else [])
