@@ -1,9 +1,9 @@
 """Small things in a line that a line model gets wrong and Tesseract's reading of the same line tells (``settle``).
 
 A line model reads what it sees, sign by sign. It can take a round samekh for a zero, miss a space, a slash or the bar between
-two fields, and it doesn't know which way a number and its unit stand in a Hebrew line. Tesseract has read the same line, its
-words are known, and heocr has put them in order by their places. Each rule here takes one such thing over, and only where the
-rest of the word or words is the same in both readings."""
+two fields, turn a plus into a minus, and it doesn't know which way a number and its unit stand in a Hebrew line. Tesseract has
+read the same line, its words are known, and heocr has put them in order by their places. Near a figure the model gives the
+digits and Tesseract what stands around them. Each rule works only where the rest of the word or words is the same in both."""
 from __future__ import annotations
 
 import re
@@ -18,9 +18,19 @@ _EDGE = ".,;:!?"
 _ROUND = re.compile(r"(?<![\w.,:/\-])[0oO](?=[א-ת\"'״׳]*[א-ת])|(?<=[א-ת])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת][\"'״׳])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת])[oO](?=[א-ת])")
 _BARS = "ןו1lI|!"
 _NOUGHT = re.compile(r"[^\w]*0(?:[.,]0+)?[^\w]*")
-_TIME = re.compile(r"\d{1,2}:\d\d")
 _SIGNS = "<>≤≥"
 _SIGN = re.compile("[<>≤≥]")
+SURE = 60.0  # Tesseract's confidence in a word whose signs are taken
+_FIGURE = re.compile(r"(\D*)(\d(?:.*\d)?)(\D*)", re.S)
+_LEAD = re.compile(r"(?:[א-ת]{1,4}-)?[+\-±]?[₪$€£]?")
+_TAIL = re.compile(r"[%°]?[₪$€£]?[+-]?")
+_NO_SIGNS = str.maketrans("", "", "+-±%₪$€£")
+_FORMS = [re.compile(form) for form in (r"\d+", r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", r"\d+\.\d+", r"\d{1,2}([./-])\d{1,2}\1\d{2,4}", r"\d{1,2}:\d\d(?::\d\d)?", r"\d{1,2}(?:\.\d{1,2}){2,}",
+                                        r"\d+(?:[/-]\d+)+", r"\d{1,2}[:.]\d\d-\d{1,2}[:.]\d\d")]
+_SIGNED = re.compile(r"(?<![\w.,)])[+-]\d[\d.,]*\d|(?<![\w.,)])[+-]\d")
+_SEEN_ROUND = re.compile(r"(?:(?<=[א-ת])|(?<=[א-ת][\"'״׳]))[0oO](?=[\s,.;:)\]|!?]|$)|(?<!\w)[oO](?=[\"'״׳]?[א-ת])|(?<=[א-ת])[oO](?=[א-ת])")
+_ZERO = re.compile(r"(?:[א-ת]{1,4}-)?[+-]?0(?:[.,]\d+)?\W{0,2}")
+_PREFIX = re.compile(r"[א-ת]{1,4}-(?=[^א-ת]+$)")
 _NUMBER = re.compile(r"[<>≤≥±+-]?\d[\d.,:/]*%?")
 UNITS = frozenset("""bar mbar psi Pa hPa kPa MPa W kW MW Wh kWh MWh V kV mV A mA Ah mAh VA kVA Hz kHz MHz GHz rpm hp Nm N kN dB lux lm cd K °C C °F F
     mm cm m km ft in mi m2 m3 m²  m³ km2 km/h m/s m/h m3/h m³/h l L ml mL dl dL cl cL g mg µg ug mcg kg t lb oz g/L mg/L µg/L ug/L mg/dL g/dL mmol/L µmol/L
@@ -64,6 +74,17 @@ def _number_goes_on(left: str, right: str) -> bool:
     return not left.endswith(",") or bool(_THOUSANDS.fullmatch(left) and re.fullmatch(r"\d{3}\W*", right)) or len(re.sub(r"\D", "", right)) <= 2 and not _LATIN.search(left)
 
 
+def signed(text: str) -> list[str]:
+    """The numbers of a line that have a plus or a minus before them."""
+    return _SIGNED.findall(_plain(text).replace("−", "-"))
+
+
+def round_letters(seen: str) -> str:
+    """The same print as the model sees it, from left to right: a round letter that a Hebrew word begins with is a samekh, and so is a
+    Latin "o" beside Hebrew letters. Taken for a digit or a Latin letter, it also upsets the order of a number beside the word."""
+    return _SEEN_ROUND.sub("ס", seen)
+
+
 def _parts(token: str, words: list[str]) -> str | None:
     """Tesseract's words for what the model wrote as one, if a space really belongs there."""
     if _plain(token) != "".join(words):
@@ -93,48 +114,130 @@ def _digits_in_hebrew(core: str, known: str) -> bool:
     return all(core[i] in "0123456789oO" for i in other) and other[-1] < len(core) - 1 and len(_HEBREW.findall(core)) >= 3 and len(other) <= len(core) / 3
 
 
-def _word(token: str, other: str) -> str:
-    """The model's word, with a sign of Tesseract's where the two are the same but for it."""
+def _right_form(number: str) -> bool:
+    return any(form.fullmatch(number) for form in _FORMS)
+
+
+def _figure(core: str, known: str) -> str | None:
+    """The model's digits with the signs of Tesseract's: what stands before and after, and between them where Tesseract's has the form
+    of a number. None where the two are too different to be one figure."""
+    ours, theirs = _FIGURE.match(core), _FIGURE.match(known)
+    if not ours or not theirs:
+        return None
+    (before, digits, after), (lead, number, tail) = ours.groups(), theirs.groups()
+    count = [len(re.sub(r"\D", "", part)) for part in (digits, number)]
+    if abs(count[0] - count[1]) > 1 or _LATIN.search(core + known):
+        return None
+    lead, tail = lead if _LEAD.fullmatch(lead) else "", tail if count[0] == count[1] and _TAIL.fullmatch(tail) else ""  # brackets and quotes may be dirt
+    if count[0] == count[1]:
+        read = iter(re.sub(r"\D", "", digits))
+        same = "".join(next(read) if c.isdigit() else c for c in number)
+        if same != digits and _right_form(same) and (not _right_form(digits) or len(same) > len(digits) or ":" in same and len(same) == len(digits)):
+            digits = same
+    if lead:  # a sign has one place: one that Tesseract has before the number is not kept after it
+        after = after.translate(_NO_SIGNS)
+        before = "".join(c for c in before if c in "(\"'") + lead
+    if tail and not set(tail) & set(before) & set("+-"):  # "17.05-" is how "-17.05" looks in a Hebrew line
+        after = tail + "".join(c for c in after if c in ")\"'")
+    return before + digits + after
+
+
+def _as_written(new: str, token: str) -> str:
+    """``new`` with the model's own quotes and hyphens at both ends, as far as it is the same word."""
+    if len(_plain(token)) != len(token):
+        return new
+    old, start, end = _plain(token), 0, 0
+    while start < min(len(new), len(old)) and new[start] == old[start]:
+        start += 1
+    while end < min(len(new), len(old)) - start and new[-1 - end] == old[-1 - end]:
+        end += 1
+    return token[:start] + new[start:len(new) - end] + token[len(token) - end:]
+
+
+def _word(token: str, other: str, sure: float) -> str:
+    """The model's word, with what Tesseract's word tells where the two are nearly the same."""
     a, b = _plain(token), _plain(other)
     if a == b:
         return token
-    lead, tail = a[:len(a) - len(a.lstrip(_EDGE))], a[len(a.rstrip(_EDGE)):]
+    before, after = a[:len(a) - len(a.lstrip(_EDGE))], a[len(a.rstrip(_EDGE)):]
     core, known = a.strip(_EDGE), b.strip(_EDGE)
-    if not core or core == known:
+    new = None
+    if not core or core == known or sure < SURE:
         return token
     if _digits_in_hebrew(core, known):
-        return lead + known + tail
-    if "/" in known and known.replace("/", "") == core and re.search(r"[^\W\d]/[^\W\d]", known):
-        return lead + known + tail
-    if _TIME.fullmatch(known) and known.replace(":", ".") == core:
-        return lead + known + tail
-    if known[:1] == "+" and core[:1] == "*" and known[1:] == core[1:]:
-        return lead + known + tail
-    if set(_SIGNS) & set(core) and set(_SIGNS) & set(known) and _SIGN.sub("", core) == _SIGN.sub("", known):  # heocr has set Tesseract's by its shape on the page
-        return lead + known + tail
-    return token
+        new = known
+    elif "ס" in core and "0" in known and core.replace("ס", "0") == known.replace("ס", "0") and _ZERO.fullmatch(known):  # "ב-0", "0%"
+        new = known
+    elif "/" in known and known.replace("/", "") == core and re.search(r"[^\W\d]/[^\W\d]", known):
+        new = known
+    elif set(_SIGNS) & set(core) and set(_SIGNS) & set(known) and _SIGN.sub("", core) == _SIGN.sub("", known):  # heocr has set Tesseract's by its shape on the page
+        new = known
+    elif _LATIN.search(core) and len(core) == len(known) and all(x == y or y in "+-" for x, y in zip(core, known)):  # "UTC43"
+        new = known
+    elif _LATIN.search(core) and re.search(r"\d", core) and _alnum(core) == _alnum(known) and len(known) >= len(core) and not _HEBREW.search(core + known):  # "UTC+3"
+        new = known
+    elif re.search(r"\d", core) and re.search(r"\d", known):
+        new = _figure(core, known)
+    return token if new is None or new == core else _as_written(before + new + after, token)
 
 
-def _units_after_numbers(words: list[str], first: list[str]) -> list[str]:
-    """"1.4 bar" and "bar 1.4" look the same in a Hebrew line: a number and its unit stand as in Tesseract's line. A name or a code with
-    a number ("A3, 160", "iPhone 15") looks the same both ways too, and is left."""
-    known = [(_core(a), _core(b)) for a, b in zip(first, first[1:])]
-    i = 0
-    while i + 1 < len(words):
-        unit, number = _core(words[i]), _core(words[i + 1])
-        if unit in UNITS and _NUMBER.fullmatch(number) and (number, unit) in known:
-            end = _plain(words[i + 1])
-            words[i:i + 2] = [number, unit + end[len(end.rstrip(_EDGE)):]]
-            i += 1
-        i += 1
+def _alnum(text: str) -> str:
+    return "".join(c for c in text if c.isalnum())
+
+
+def _unit(token: str) -> bool:
+    parts = [part for part in re.split("[/*·]", token) if part]
+    return token in UNITS or bool(parts) and all(part in UNITS for part in parts)
+
+
+def _runs(tokens: list[str]) -> list[tuple[int, int]]:
+    """Where words without Hebrew letters stand side by side; the first may have a Hebrew prefix and a hyphen."""
+    out, start = [], None
+    for i, token in enumerate([*tokens, "א"]):
+        prefixed = _PREFIX.match(_plain(token))
+        if _HEBREW.search(token):
+            if start is not None and i - start > 1:
+                out.append((start, i))
+            start = i if prefixed else None
+        elif start is None:
+            start = i
+    return out
+
+
+def _measures(words: list[str], first: list[str]) -> list[str]:
+    """"32 GB RAM" and "GB RAM 32" look the same in a Hebrew line. Where Tesseract has a number and then its unit, the words stand as in
+    Tesseract's line. A name or a code beside a number ("A3, 160", "iPhone 15") is left."""
+    theirs = [first[a:b] for a, b in _runs(first)]
+    for a, b in reversed(_runs(words)):
+        ours = [_plain(word) for word in words[a:b]]
+        prefix = _PREFIX.match(ours[0])
+        own = words[a][:prefix.end()] if prefix else ""
+        ours[0] = ours[0][prefix.end():] if prefix else ours[0]
+        if ours[0][:1].isdigit() or not _LATIN.search(" ".join(ours)):
+            continue
+        for run in theirs:
+            run = [word.strip(_EDGE) for word in run]
+            run[0] = _PREFIX.sub("", run[0])
+            run = [word for word in run if word]
+            if len(run) < 2 or not _NUMBER.fullmatch(run[0]) or not _unit(run[1].strip("/")):
+                continue
+            core = ours[-1].rstrip(_EDGE)
+            if core == run[0] and _alnum(ours[0]) == _alnum(run[1]):  # the same words, the number at the other end
+                rest = [run[1] if "/" in run[1].strip("/") else ours[0], *ours[1:-1]]
+                rest[-1] += ours[-1][len(core):]
+                words[a:b] = [own + core, *rest]
+                break
     return words
 
 
-def settle(text: str, first: str) -> str:
-    """The model's line with the small things that Tesseract's line ``first`` settles."""
+def settle(text: str, first: str, words=()) -> str:
+    """The model's line with the small things that Tesseract's line ``first`` settles. ``words`` are Tesseract's, with confidences: one
+    it was unsure of settles nothing."""
     if not text.strip() or not first.strip():
         return text
-    words, known = text.split(), [word for word in _plain(first).split() if word]
+    sure = {_plain(word): confidence for word, confidence in words}
+    known = [word for word in _plain(first).split() if word]
+    words = _measures(text.split(), known)
     out = []
     for kind, a0, a1, b0, b1 in SequenceMatcher(None, [_core(word) for word in known], [_core(word) for word in words], autojunk=False).get_opcodes():
         theirs, ours = known[a0:a1], words[b0:b1]
@@ -157,9 +260,8 @@ def settle(text: str, first: str) -> str:
                         i += n
                         break
                 else:
-                    out.append(_word(token, theirs[i]) if i < len(theirs) and len(ours) == len(theirs) else token)
+                    out.append(_word(token, theirs[i], sure.get(theirs[i], 100.0)) if i < len(theirs) and len(ours) == len(theirs) else token)
                     i += 1
         else:
             out.extend(ours)
-    out = _units_after_numbers(out, known)
     return samekh(" ".join(out) if out != text.split() else text, first)

@@ -36,10 +36,6 @@ class WhereTest(unittest.TestCase):
             self.assertEqual(self.reads(lang=model, page_class="T3", signals={"image_coverage": 1.0}), (f"ours for {model}", None))
             self.assertEqual(self.reads(lang=model, page_class="T4", signals={"image_coverage": 0.4}), (None, None))
 
-    def test_a_pdf_page_is_a_scan_when_its_image_fills_it(self):
-        self.assertEqual(self.reads(signals={"image_coverage": 0.97})[0], self.reads()[0])
-        self.assertIsNone(self.reads(signals={"image_coverage": 0.6})[0])  # a chart alone on its page
-
     def test_everything_else_is_left_as_it_was(self):
         for case in ({"photo": True}, {"page_class": "T1"}, {"page_class": "T4"}, {"lang": "heb"}, {"lang": "heocr_modern_v1"}, {"psm": 4},
                      {"rtl": False}, {"settings": {"line_reader": False}}, {"settings": {"model": "auto"}}, {"settings": {"layout": "v1"}}):

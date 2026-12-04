@@ -2701,18 +2701,12 @@ def _ordinary_reading(doc: Document) -> bool:
             and not any((doc._hybrid, doc._handwriting, doc._table_proposer)))
 
 
-def _is_scan(page_class, signals) -> bool:
-    """Whether a page is a scan and nothing else: an image file, or a PDF page without a text layer that its images fill. A page that
-    only holds a chart or a drawing is none."""
-    return page_class == "T5" and signals.get("image_coverage", 1.0) >= PAGE_IMAGE
-
-
 @contextmanager
 def _own_line_reader(doc: Document, page_class, signals):
-    """Let the line reader that goes with the page's Tesseract model (``heocr.models.LINE_READERS``) read the lines of a page that is a
-    scan (``_is_scan``), laid out in the ordinary way. A page that looks like a photo, or a scan with a text layer behind it that heocr
-    doesn't use, is read so only with the models of old, pointed and literary print: yellowed paper looks like a photo, the reader was measured on
-    such scans, and libraries put a text layer into them. On every other page, in images on pages with text, and where the caller
+    """Let the line reader that goes with the page's Tesseract model (``heocr.models.LINE_READERS``) read the lines of a page that is an
+    image without a text layer, laid out in the ordinary way. A page that looks like a photo, or a scan with a text layer behind it
+    that heocr doesn't use, is read so only with the models of old, pointed and literary print: yellowed paper looks like a photo, the
+    reader was measured on such scans, and libraries put a text layer into them. On every other page, in images on pages with text, and where the caller
     gave a line model, nothing changes."""
     from heocr.models import LINE_READERS
 
@@ -2721,7 +2715,7 @@ def _own_line_reader(doc: Document, page_class, signals):
     model = LINE_READERS.get(getattr(engine, "lang", None))
     named = model is not None and not model[0].bundled
     if (model is None or engine.psm != 3 or not doc._rtl or not _ordinary_reading(doc) or doc._photo and not named
-            or not (_is_scan(page_class, signals) or named and signals.get("image_coverage", 0.0) >= PAGE_IMAGE)):
+            or not (page_class == "T5" or named and signals.get("image_coverage", 0.0) >= PAGE_IMAGE)):
         yield
         return
     from heocr.ocr.crnn import line_reader_for
@@ -4307,8 +4301,9 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     reading = reread_lines(doc, crop, result.lines)
                     if reading is not None and any(line.text.strip() for line in reading):
                         whole = LineReading("\n".join(line.text for line in reading if line.text.strip()),
-                                            tuple(figure for line in reading for figure in line.figures))
-                        if figures_differ(text, whole.text):
+                                            tuple(figure for line in reading for figure in line.figures),
+                                            signs=tuple(" ".join(filter(None, side)) for side in zip(*(line.signs for line in reading))))
+                        if figures_differ(text, whole.text) or any(whole.signs):
                             cell_flags.append(NUMBER_FLAG)
                             entry = number_reading([(w.text, w.confidence) for line in result.lines for w in line.words],
                                                    text, whole, cell_bbox)

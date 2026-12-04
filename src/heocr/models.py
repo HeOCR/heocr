@@ -65,11 +65,10 @@ LINE_READER = ReleasedModel(
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="9d25e1cbe2dcfea9a436e52e2617c31d744fcf8d", suffix=".onnx")
 
 # The line reader of old, pointed and literary print: a download, used when one of their Tesseract models is asked for and it is here.
-# NOT PUBLISHED YET: the address is a placeholder until it is.
 PRINT_LINE_READER = ReleasedModel(
     name="heocr_lines_print", sha256="6cfe4d23cc823aab4c2dee4de704555bbb4adbc3982cfe1793a8356ae4036ff8", size=30_638_224,
-    url="https://huggingface.co/HeOCR/heocr-lines-print/resolve/main/heocr_lines_print.onnx",
-    doi=None, licence="Apache-2.0", suffix=".onnx")
+    url="https://huggingface.co/HeOCR/heocr-lines-print/resolve/bc8d98f74892b8d7b8365a956a54cebb1ac99b0c/heocr_lines_print.onnx",
+    doi=None, licence="Apache-2.0", hf_revision="bc8d98f74892b8d7b8365a956a54cebb1ac99b0c", suffix=".onnx")
 
 MODELS: dict[str, ReleasedModel] = {
     model.name: model
