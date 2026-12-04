@@ -57,7 +57,8 @@ def _after(text: str, at: int) -> tuple[int, int] | None:
         return None
     start, end = mark.span(1)
     right = text[end:]
-    if right[:1].isalnum() or re.match(rf"\s*[{_CURRENCY}]?\s*[.,]?\d", right):
+    if (right[:1].isalnum() or re.match(rf"\s*[{_CURRENCY}]?\s*[.,]?\d", right)
+            or text[start:end] == "-" and right[:1] in {"–", "—"}):
         return None  # the sign belongs to the next field or separates the two
     return start, end
 
