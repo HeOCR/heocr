@@ -174,6 +174,17 @@ class ManyColumnsTest(unittest.TestCase):
                 cut = pieces.cut_apart(image, found)
                 self.assertEqual((len(cut), self.count(cut, columns, near)), (72, 72))
 
+    def test_formulas_that_end_at_one_place_make_no_column(self):
+        # One wide column, some of whose lines the detector left in pieces that all end at the same place.
+        image, found = Image.new("L", (1800, 1500), 240), []
+        pen = ImageDraw.Draw(image)
+        for row in range(24):
+            y = 100 + 55 * row
+            for x in range(80, 1680, 80):
+                pen.rectangle((x, y - 11, x + 62, y + 11), fill=30)
+            found += [Piece((880, y), 1610, 32, 0.0)] if row % 3 == 0 else [Piece((x + 191, y), 390, 32, 0.0) for x in (80, 480, 880, 1280)]
+        self.assertEqual(pieces._cut_beside(image, found), found)
+
     def test_a_line_of_one_column_is_never_cut(self):
         image, found = self.page([(60, 620), (680, 1340)], {}, near=0.6)
         self.assertEqual(pieces.cut_apart(image, found), found)

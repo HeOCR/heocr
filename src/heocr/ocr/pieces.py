@@ -49,6 +49,8 @@ CLOSE_STRAIGHT = 0.5  # ... this share of them
 CLOSE_MORE = 2  # ... and they have this many times as many lines as columns further apart that were found
 BESIDE_REACH = 18  # line heights up and down, whose lines say where the columns beside a piece end
 BESIDE_SPACE = 4  # line heights between two columns, at most, for a piece to have been joined over it
+WIDE = 0.15  # as many lines as the shorter column has may go further than that over the place where columns seem to meet
+PART = 1.3  # times as long as its column's lines is a part of a cut piece, at most
 GAP_SEEN = 0.3  # of that space must be bare of ink in the piece: a heading over both columns has at most a word's space there
 SAME_GAP = 1.5  # line heights: two places this near are the same space between two columns, and the one that more lines stand at is taken
 CLOSE_ROUNDS = 3  # of cutting joined lines, at most
@@ -338,7 +340,13 @@ def _cut_beside(image, pieces) -> list[Piece]:
         if box[2] - box[0] >= 1.3 * COLUMN_WIDTH * height and piece.height <= 1.6 * height:
             near = sorted((b for k, b in enumerate(stood) if k != i and abs(b[1] - box[1]) <= BESIDE_REACH * height and b[2] - b[0] > 2 * height),
                           key=lambda b: abs(b[1] - box[1]))
-            for left, right in _edges_near(box, near, height):
+            edges = sorted(_edges_near(box, near, height))
+            ends = [box[0], *(value for left, right, *_ in edges for value in (left, right)), box[2]]
+            # Each part has to be a line of its column. Broken-off words that happen to end at one place make no column.
+            if any(ends[2 * k + 1] - ends[2 * k] > PART * width or ends[2 * k + 3] - ends[2 * k + 2] > PART * other
+                   for k, (_, _, width, other) in enumerate(edges)):
+                edges = []
+            for left, right, *_ in edges:
                 gray = gray or image.convert("L")
                 y = (box[1] + box[3]) / 2
                 x = _gap_in(gray, piece, page_x(left, y), page_x(right, y))
@@ -349,9 +357,9 @@ def _cut_beside(image, pieces) -> list[Piece]:
     return out
 
 
-def _edges_near(box, near, height) -> list[tuple[float, float]]:
+def _edges_near(box, near, height) -> list[tuple[float, float, float, float]]:
     """Where, inside a piece's box, one column ends and the next begins, as the lines near it show: the left one's right edge and
-    the right one's left edge. The lines of one of the two stand in a straight edge there, those of the other may be ragged, and
+    the right one's left edge, and how long their lines are. The lines of one of the two stand in a straight edge there, those of the other may be ragged, and
     hardly any line goes over it."""
     found = []
     for side in (2, 0):  # the straight edge is the left column's right one, or the right column's left one
@@ -370,6 +378,10 @@ def _edges_near(box, near, height) -> list[tuple[float, float]]:
                     or min(long := [sorted(b[2] - b[0] for b in part)[3 * len(part) // 4] for part in (left, right)]) < COLUMN_WIDTH * height
                     or box[2] - box[0] < 1.2 * max(long)):  # no longer than a line of one column
                 continue
+            # Lines that go far over a whole column on either side are the page's own: its text stands in one wide column.
+            wide = sum(b[0] < edge - 2 * height and b[2] > edge + 2 * height and (edge - b[0] > PART * long[0] or b[2] - edge > PART * long[1]) for b in near)
+            if wide >= 2 and wide > WIDE * min(len(left), len(right)):
+                continue
             # Two lines joined reach to the outer edge of one of the columns, or nearly; a heading over both stands in the middle.
             outer = max(sorted(b[2] for b in right)[::-1][len(right) // 8] - box[2], 0.0), max(box[0] - sorted(b[0] for b in left)[len(left) // 8], 0.0)
             if min(outer) > 2 * height:
@@ -378,8 +390,8 @@ def _edges_near(box, near, height) -> list[tuple[float, float]]:
             edge = median([b[side] for b in own if abs(b[side] - edge) <= 2 * CLOSE_EDGE * height][:CLOSE_ROWS])
             reach = sorted((b[0] if side == 2 else -b[2]) for b in other[:2 * CLOSE_ROWS])[min(2 * CLOSE_ROWS, len(other)) // 5]
             a, b = (edge, reach) if side == 2 else (-reach, edge)
-            if -2 * CLOSE_OVER * height <= b - a <= BESIDE_SPACE * height and not any(abs(a - c) < 2 * height for c, _ in found):
-                found.append((a, b))
+            if -2 * CLOSE_OVER * height <= b - a <= BESIDE_SPACE * height and not any(abs(a - c) < 2 * height for c, *_ in found):
+                found.append((a, b, *long))
     return found
 
 
