@@ -1,13 +1,15 @@
 """Automatic pointed print and suggestions on invented documents."""
 from io import BytesIO
+from pathlib import Path
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
 from heocr import extract
-from heocr.contract import Document, Page
-from heocr.models import ModelError
+from heocr.contract import Page
+from heocr.models import PRINT_LINE_READER, ModelError
 from heocr.ocr import pointed_probe as probe
 from heocr.ocr import routes
 
@@ -41,30 +43,30 @@ def witness(*, wins):
 
 
 class PointedTest(TestCase):
-    def test_switch_precedes_full_page_ocr_and_removes_automatic_modern_crnn(self):
+    def test_switch_loads_the_installed_pointed_line_reader(self):
         page = invented_page(range(17))
+        model = Path("invented-print-reader.onnx")
 
-        def document(*args, **kwargs):
-            doc = Document(*args, **kwargs)
-            doc._crnn = object()
-            doc.options["crnn"] = {"engine": "crnn"}
-            return doc
+        def engine(doc):
+            return SimpleNamespace(lang=doc._ocr_settings["model"], psm=3)
 
         def read(doc, *_args, **_kwargs):
             self.assertEqual(doc._ocr_settings["model"], "heocr_pointed")
-            self.assertIsNone(doc._crnn)
-            self.assertNotIn("line_reader", doc._ocr_settings)
+            self.assertIs(doc._crnn, line_reader.return_value)
 
-        with (patch("heocr.api.Document", side_effect=document), patch("heocr.models.resolve") as resolve,
+        with (patch("heocr.models.resolve") as resolve, patch("heocr.models.locate", return_value=model) as locate,
               patch.object(routes, "_pointed_witness", return_value=witness(wins=True)) as prose,
-              patch("heocr.ocr.crnn.line_reader_for") as line_reader,
+              patch("heocr.ocr.crnn.CrnnReader") as line_reader,
+              patch("heocr.pdf.reader.engine_for", side_effect=engine),
               patch("heocr.pdf.reader._ocr_page_as_found", side_effect=read) as read_page):
             doc = extract(raster(page, page))
         resolve.assert_called_once_with("heocr_pointed")
-        line_reader.assert_not_called()
+        locate.assert_called_once_with(PRINT_LINE_READER)
+        line_reader.assert_called_once_with(model, PRINT_LINE_READER.sha256)
+        self.assertEqual(line_reader.return_value.min_confidence, 0.80)
         self.assertEqual(read_page.call_count, 2)
         self.assertEqual({index for index, _ in prose.call_args.args[2]}, {0, 1})
-        self.assertNotIn("crnn", doc.options)
+        self.assertEqual(doc.components[f"line_reader:{PRINT_LINE_READER.name}"], f"sha256:{PRINT_LINE_READER.sha256}")
         route = doc.options["ocr"]["model_route"]
         self.assertEqual(route["domain"], "pointed")
         self.assertTrue(route["automatic"])
@@ -72,6 +74,14 @@ class PointedTest(TestCase):
         self.assertIn("ocr_pointed=False", route["message"])
         self.assertNotIn("suggestion", route)
         self.assertEqual(routes.fixed_record(doc, "heocr_pointed"), route)
+
+    def test_disabling_the_line_reader_still_allows_pointed_selection(self):
+        page = invented_page(range(17))
+        with (patch("heocr.models.resolve"), patch.object(routes, "_pointed_witness", return_value=witness(wins=True)),
+              patch("heocr.ocr.crnn.line_reader_for") as line_reader, patch("heocr.pdf.reader._ocr_page_as_found")):
+            doc = extract(raster(page, page), ocr_line_reader=False)
+        line_reader.assert_not_called()
+        self.assertTrue(doc.options["ocr"]["model_route"]["automatic"])
 
     def test_hint_when_witness_disagrees(self):
         page = invented_page(range(17))
