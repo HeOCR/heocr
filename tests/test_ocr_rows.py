@@ -698,6 +698,25 @@ class CellLinesTest(unittest.TestCase):
         tables = table_rows(self.goods() + sums, SCALE, rtl=True, cell_lines=True)
         self.assertEqual(texts(tables[0]), self.GOODS)
 
+    def test_adjacent_form_fields_do_not_extend_the_table_grid(self) -> None:
+        fields = [piece(text, left, right, y)
+                  for y, name, value in ((100, "חשבון", "17329"), (190, "סניף", "027"),
+                                         (660, "יתרה", "4,230"), (750, "העברה", "21/09/2026"))
+                  for text, left, right in ((name + ":", 2000, 2300), (value, 1870, 1940))]
+        heading = piece("רכישות", 2000, 2300, 245)
+        rows = [("תיאור", "כמות", "סכום"), ("שולחן", "3", "1,140"),
+                ("כיסא", "16", "1,520"), ("מדף", "2", "1,220"), ("ארון", "1", "350")]
+        (table,) = table_rows([*fields, heading, *grid([[[x] for x in row] for row in rows], pitch=80)],
+                              SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(texts(table), [list(row) for row in rows])
+
+    def test_labels_with_colons_can_still_name_aligned_table_rows(self) -> None:
+        lines = self.goods()
+        lines[:0] = [piece(text, left, right, 210)
+                     for text, (left, right) in zip(("סך מלאי:", "5", "40", "200"), self.PLACES)]
+        (table,) = table_rows(lines, SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(texts(table), [["סך מלאי:", "5", "40", "200"], *self.GOODS])
+
     def test_a_label_that_goes_on_below_does_not_end_the_table(self) -> None:
         lines = self.goods(pitch=90)
         lines = [line for line in lines if line.bbox[1] < 450] + [piece("מעץ מלא", 1850, 2100, 480, "w")] + [

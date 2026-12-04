@@ -145,6 +145,7 @@ def _headings(rows, start, centres, extent, height, boxes, rtl):
     above = rows[start]
     parents = {}
     seen_rows = 0
+    title_above = False
     for row in reversed(rows[max(0, start - MAX_HEADER_LINES):start]):
         max_gap = ABOVE_DATA if not seen_rows else NEAR_HEADER
         if _top(above) - _bottom(row) > max_gap * height or any(
@@ -169,6 +170,13 @@ def _headings(rows, start, centres, extent, height, boxes, rtl):
             continue
         if parents:
             break
+        if seen_rows == 1 and len(row) == 1 and len(leaves) >= 3 and all(leaves):
+            name_height = median(p.bbox[3] - p.bbox[1] for p in above)
+            if (_bottom(row) - _top(row) >= 1.35 * name_height
+                    and _top(above) - _bottom(row) >= 1.4 * name_height):
+                # A larger, separated line over a complete row of names is the table's title.
+                title_above = True
+                break
         # A blank body cell can hide a column. Widely separated names on the
         # same baseline then land in one band, which is evidence against the cut.
         if any(len(cell) > 1 and max(p.bbox[0] for p in cell) - min(p.bbox[2] for p in cell) > height
@@ -178,7 +186,7 @@ def _headings(rows, start, centres, extent, height, boxes, rtl):
             cell[:0] = incoming[::-1] if rtl else incoming
         above = row
         seen_rows += 1
-    if not all(leaves) or not (parents or seen_rows >= 2 and any(len(cell) >= 2 for cell in leaves)):
+    if not all(leaves) or not (title_above or parents or seen_rows >= 2 and any(len(cell) >= 2 for cell in leaves)):
         return [], {}
     if not parents:
         return [leaves[::-1] if rtl else leaves], {}
