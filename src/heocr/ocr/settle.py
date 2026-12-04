@@ -24,7 +24,10 @@ SURE = 60.0  # Tesseract's confidence in a word whose signs are taken
 _FIGURE = re.compile(r"(\D*)(\d(?:.*\d)?)(\D*)", re.S)
 _LEAD = re.compile(r"(?:[א-ת]{1,4}-)?[+\-±]?[₪$€£]?")
 _TAIL = re.compile(r"[%°]?[₪$€£]?[+-]?")
-_NO_SIGNS = str.maketrans("", "", "+-±%₪$€£")
+_NO_SIGNS = str.maketrans("", "", "*+-±%₪$€£")
+_SIGN_MARKS = "*+-±"
+_ZONE = re.compile(r"([A-Za-z]+)[+-](\d[\d:]*)")  # "UTC+3"
+_DEGREES = re.compile(r"""([*+±-]*)(\d+(?:\.\d+)?)([°"'*]+)([CF])([+±-]*)""")  # "7°C", and Tesseract's '7"C+' of "+7°C"
 _FORMS = [re.compile(form) for form in (r"\d+", r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", r"\d+\.\d+", r"\d{1,2}([./-])\d{1,2}\1\d{2,4}", r"\d{1,2}:\d\d(?::\d\d)?", r"\d{1,2}(?:\.\d{1,2}){2,}",
                                         r"\d+(?:[/-]\d+)+", r"\d{1,2}[:.]\d\d-\d{1,2}[:.]\d\d")]
 _SIGNED = re.compile(r"(?<![\w.,)])[+-]\d[\d.,]*\d|(?<![\w.,)])[+-]\d")
@@ -125,6 +128,9 @@ def _figure(core: str, known: str) -> str | None:
     if not ours or not theirs:
         return None
     (before, digits, after), (lead, number, tail) = ours.groups(), theirs.groups()
+    extra, bare = re.sub(r"\D", "", digits), re.sub(r"\D", "", number)
+    if "+" in lead + tail and extra in ("4" + bare, bare + "4"):  # the model may see a plus as a 4
+        digits = number
     count = [len(re.sub(r"\D", "", part)) for part in (digits, number)]
     if abs(count[0] - count[1]) > 1 or _LATIN.search(core + known):
         return None
@@ -134,12 +140,27 @@ def _figure(core: str, known: str) -> str | None:
         same = "".join(next(read) if c.isdigit() else c for c in number)
         if same != digits and _right_form(same) and (not _right_form(digits) or len(same) > len(digits) or ":" in same and len(same) == len(digits)):
             digits = same
-    if lead:  # a sign has one place: one that Tesseract has before the number is not kept after it
+    own = set(before + after) & set("+-±")
+    if set(lead + tail) & set("+-±"):  # a sign has one place, and the model may have seen a plus as a star or a minus
+        before, after = before.translate(_NO_SIGNS), after.translate(_NO_SIGNS)
+        if tail and own == set(tail) & set("+-±"):  # "17.05-" is how "-17.05" looks in a Hebrew line
+            lead, tail = "".join(own) + lead, "".join(c for c in tail if c not in own)
+    if lead:
         after = after.translate(_NO_SIGNS)
         before = "".join(c for c in before if c in "(\"'") + lead
-    if tail and not set(tail) & set(before) & set("+-"):  # "17.05-" is how "-17.05" looks in a Hebrew line
+    if tail:
         after = tail + "".join(c for c in after if c in ")\"'")
     return before + digits + after
+
+
+def _temperature(core: str, known: str) -> str | None:
+    """A temperature with one sign before it. Tesseract is unsure of the whole word because of the degree sign, so its confidence says
+    nothing about the plus or minus. A plus that either of them has is one: the model takes it for a minus, and not the other way round."""
+    ours, theirs = _DEGREES.fullmatch(core), _DEGREES.fullmatch(known)
+    if not ours or not theirs or ours[2] != theirs[2] or ours[4] != theirs[4]:
+        return None
+    signs = ours[1] + ours[5] + theirs[1] + theirs[5]
+    return next((sign for sign in "±+-" if sign in signs), "") + ours[2] + "°" + ours[4]
 
 
 def _as_written(new: str, token: str) -> str:
@@ -162,7 +183,11 @@ def _word(token: str, other: str, sure: float) -> str:
     before, after = a[:len(a) - len(a.lstrip(_EDGE))], a[len(a.rstrip(_EDGE)):]
     core, known = a.strip(_EDGE), b.strip(_EDGE)
     new = None
-    if not core or core == known or sure < SURE:
+    if not core or core == known:
+        return token
+    if degrees := _temperature(core, known):
+        return token if degrees == core else _as_written(before + degrees + after, token)
+    if sure < SURE:
         return token
     if _digits_in_hebrew(core, known):
         new = known
@@ -172,7 +197,9 @@ def _word(token: str, other: str, sure: float) -> str:
         new = known
     elif set(_SIGNS) & set(core) and set(_SIGNS) & set(known) and _SIGN.sub("", core) == _SIGN.sub("", known):  # heocr has set Tesseract's by its shape on the page
         new = known
-    elif _LATIN.search(core) and len(core) == len(known) and all(x == y or y in "+-" for x, y in zip(core, known)):  # "UTC43"
+    elif (zone := _ZONE.fullmatch(known)) and core.startswith(zone[1]) and core.endswith(zone[2]):  # "UTC--4", "UTC43"
+        new = known
+    elif set(known) & set("+±-") and known.strip(_SIGN_MARKS) == core.strip(_SIGN_MARKS) and re.search(r"\d", core) and _LATIN.search(core):  # "+7°C"
         new = known
     elif _LATIN.search(core) and re.search(r"\d", core) and _alnum(core) == _alnum(known) and len(known) >= len(core) and not _HEBREW.search(core + known):  # "UTC+3"
         new = known
@@ -239,7 +266,11 @@ def settle(text: str, first: str, words=()) -> str:
     known = [word for word in _plain(first).split() if word]
     words = _measures(text.split(), known)
     out = []
-    for kind, a0, a1, b0, b1 in SequenceMatcher(None, [_core(word) for word in known], [_core(word) for word in words], autojunk=False).get_opcodes():
+
+    def key(word: str) -> str:  # a word is the same whatever sign was seen on it
+        return _core(word).strip(_SIGN_MARKS) or _core(word)
+
+    for kind, a0, a1, b0, b1 in SequenceMatcher(None, list(map(key, known)), list(map(key, words)), autojunk=False).get_opcodes():
         theirs, ours = known[a0:a1], words[b0:b1]
         if kind == "delete" and theirs == ["|"] and out and b0 < len(words) and not out[-1].endswith(":"):  # after a label it is the field's frame
             out.append("|")
@@ -263,5 +294,5 @@ def settle(text: str, first: str, words=()) -> str:
                     out.append(_word(token, theirs[i], sure.get(theirs[i], 100.0)) if i < len(theirs) and len(ours) == len(theirs) else token)
                     i += 1
         else:
-            out.extend(ours)
+            out.extend(_word(token, other, sure.get(other, 100.0)) for token, other in zip(ours, theirs)) if kind == "equal" else out.extend(ours)
     return samekh(" ".join(out) if out != text.split() else text, first)
