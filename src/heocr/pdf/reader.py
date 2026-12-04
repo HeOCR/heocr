@@ -3516,8 +3516,14 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         reading_image, stamps = overprint.take_out(inked, scale * 72, grey=steps["under_stamps"] is True)
         if not stamps:
             reading_image = image  # not its colour version: a reading of this very image is used again
+    mark_ink = None
     if steps.get("digit_boxes") and not rectified:
-        digit_rows = digitboxes.read_rows(lambda: (number_engine_for(doc) or engine, engine), reading_image, scale * 72, lambda: time_up(doc))
+        # Both searches use local contrast on the same original image. At
+        # lower DPI the checkbox search may enlarge it before thresholding.
+        if steps.get("tick_boxes") and reading_image is image and scale * 72 >= tickboxes.LOOK_DPI:
+            mark_ink = tickboxes._ink(image, scale * 72)
+        digit_rows = digitboxes.read_rows(lambda: (number_engine_for(doc) or engine, engine), reading_image, scale * 72,
+                                        lambda: time_up(doc), ink=mark_ink)
         grids = [g for g in grids if not digitboxes.is_row(g.bbox, digit_rows, scale)]
     page_failed = False
     last_page = index + 1 >= min(doc.page_count or index + 1, doc._max_pages)
@@ -3568,7 +3574,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 signals["ocr_leader_rows"] = leader_rows
         page_image = digitboxes.without_rows(page_image, digit_rows, scale * 72)
         if steps.get("tick_boxes"):
-            ticks = tickboxes.find_boxes(image, scale * 72)
+            ticks = tickboxes.find_boxes(image, scale * 72, ink=mark_ink)
+            mark_ink = None
             if ticks:
                 page_image = tickboxes.without_boxes(page_image, ticks, scale * 72)
         # Bare paper outside a table can produce noise when Tesseract thresholds its texture.

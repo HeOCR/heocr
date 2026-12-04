@@ -8,6 +8,7 @@ it is counted and reported, not guessed.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from itertools import groupby
 
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 
@@ -177,24 +178,32 @@ def _blobs(mask, factor: int):
             i = parent[i]
         return i
 
-    by_row: dict[int, list] = {}
-    for row, first, end in _runs(small, 1, small.shape[1], gap=0):
-        by_row.setdefault(row, []).append((first, end))
-    for row in range(small.shape[0]):
+    previous_row = -2
+    for row, runs in groupby(_runs(small, 1, small.shape[1], gap=0), key=lambda run: run[0]):
+        if row != previous_row + 1:
+            above = []
         here = []
-        for first, end in by_row.get(row, ()):
+        first_above = 0
+        for _, first, end in runs:
             label = len(parent)
             parent.append(label)
             boxes.append([first, row, end, row + 1])
-            for a, b, other in above:
-                if a <= end and first <= b:
-                    p, q = root(other), root(label)
-                    if p != q:
-                        parent[q] = p
-                        boxes[p] = [min(boxes[p][0], boxes[q][0]), min(boxes[p][1], boxes[q][1]),
-                                    max(boxes[p][2], boxes[q][2]), max(boxes[p][3], boxes[q][3])]
+            # Both rows' runs are in x order. Visit the same overlapping
+            # labels in the same order, including diagonal neighbours.
+            while first_above < len(above) and above[first_above][1] < first:
+                first_above += 1
+            for j in range(first_above, len(above)):
+                a, _, other = above[j]
+                if a > end:
+                    break
+                p, q = root(other), root(label)
+                if p != q:
+                    parent[q] = p
+                    boxes[p] = [min(boxes[p][0], boxes[q][0]), min(boxes[p][1], boxes[q][1]),
+                                max(boxes[p][2], boxes[q][2]), max(boxes[p][3], boxes[q][3])]
             here.append((first, end, label))
         above = here
+        previous_row = row
     return [[v * factor for v in boxes[i]] for i in range(len(parent)) if parent[i] == i]
 
 
@@ -257,8 +266,10 @@ def _is_box(mask, blobs, box, stroke: float, shape: str, dpi: float) -> str | No
     """Which kind of box a frame is, or None for a letter: "large", clearly taller than the letters beside it, "small", about
     their height but drawn thinner and standing alone, or "like", a square between the two: one when a sure box is like it."""
     side = min(box[2] - box[0], box[3] - box[1])
+    if not _beside_is_clear(mask, box, side):
+        return None
     letters = _letters_beside(mask, blobs, box, dpi)
-    if letters is None or not _beside_is_clear(mask, box, side) or _among_letters(blobs, box):
+    if letters is None or _among_letters(blobs, box):
         return None
     height, width = letters
     if side >= OVER_LETTERS[shape] * height:
@@ -273,6 +284,9 @@ def _circles(mask, blobs, shortest: int, longest: int, dpi: float):
     import numpy as np
 
     angles = np.linspace(0, 2 * np.pi, 72, endpoint=False)
+    horizontal, vertical = np.cos(angles), np.sin(angles)
+    shares = np.linspace(1.02, 0.7, 14)
+    outer = shares >= 0.84
     for x0, y0, x1, y1 in blobs:
         wide, tall = x1 - x0, y1 - y0
         if not (shortest * 0.95 <= min(wide, tall) and max(wide, tall) <= longest * 1.1 and max(wide, tall) <= MAX_RATIO * min(wide, tall)):
@@ -281,15 +295,11 @@ def _circles(mask, blobs, shortest: int, longest: int, dpi: float):
         rows, columns = np.nonzero(patch.any(axis=1))[0], np.nonzero(patch.any(axis=0))[0]
         y0, y1, x0, x1 = y0 + int(rows[0]), y0 + int(rows[-1]) + 1, x0 + int(columns[0]), x0 + int(columns[-1]) + 1
         cx, cy, rx, ry = (x0 + x1 - 1) / 2, (y0 + y1 - 1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
-        hit = np.zeros(len(angles), dtype=bool)
-        depth = np.zeros(len(angles))
-        for share in np.linspace(1.02, 0.7, 14):
-            xs = np.clip(np.round(cx + rx * share * np.cos(angles)).astype(int), 0, mask.shape[1] - 1)
-            ys = np.clip(np.round(cy + ry * share * np.sin(angles)).astype(int), 0, mask.shape[0] - 1)
-            on = mask[ys, xs]
-            if share >= 0.84:
-                hit |= on
-            depth += on
+        xs = np.clip(np.round(cx + (rx * shares)[:, None] * horizontal).astype(int), 0, mask.shape[1] - 1)
+        ys = np.clip(np.round(cy + (ry * shares)[:, None] * vertical).astype(int), 0, mask.shape[0] - 1)
+        samples = mask[ys, xs]
+        hit = samples[outer].any(axis=0)
+        depth = samples.sum(axis=0)
         side = min(x1 - x0, y1 - y0)
         stroke = float(np.median(depth)) * 0.32 / 13 * side / 2
         if hit.mean() >= EDGE_INK + 0.05 and stroke <= max(3.0, 0.2 * side):
@@ -334,15 +344,17 @@ def _number_boxes(frames) -> set:
     return {frame for frame, row in row_of.items() if len({round(f[0] / max(1, 0.5 * (f[2] - f[0]))) for f in row}) >= ROW_BOXES}
 
 
-def find_boxes(image, dpi: float) -> list[TickBox]:
+def find_boxes(image, dpi: float, *, ink=None) -> list[TickBox]:
     """The tick boxes of a page image that stands straight, top to bottom."""
+    import numpy as np
+
     if 50 <= dpi < LOOK_DPI:  # a frame's line is a pixel or two there: too few to tell it from a letter's stroke
         from PIL import Image
 
         grow = LOOK_DPI / dpi
         larger = image.convert("L").resize((round(image.width * grow), round(image.height * grow)), Image.Resampling.LANCZOS)
         return [replace(b, bbox=tuple(round(v / grow) for v in b.bbox)) for b in find_boxes(larger, LOOK_DPI)]
-    mask = _ink(image, dpi)
+    mask = _ink(image, dpi) if ink is None else ink
     if mask.mean() > MAX_INK_SHARE:
         return []
     shortest, longest = round(MIN_SIDE_PT * dpi / 72), round(MAX_SIDE_PT * dpi / 72)
@@ -351,8 +363,13 @@ def find_boxes(image, dpi: float) -> list[TickBox]:
     small: list[bool] = []
     like: list[TickBox] = []
     frames_of = (("square", list(_squares(mask, shortest, longest, dpi))), ("round", list(_circles(mask, blobs, shortest, longest, dpi))))
+    if not any(frames for _, frames in frames_of):
+        return []
     alone = [box for _, frames in frames_of for box, _ in frames if _stands_alone(mask, box, min(box[2] - box[0], box[3] - box[1]))]
     blobs = [b for b in blobs if not any(b[0] < x1 and x0 < b[2] and b[1] < y1 and y0 < b[3] for x0, y0, x1, y1 in alone)]
+    if not blobs:
+        return []  # a box needs nearby letters to establish its size
+    _, tops, _, bottoms = np.asarray(blobs).T
     written = _number_boxes([box for box, _ in frames_of[0][1]])
     for shape, frames in frames_of:
         for box, stroke in frames:
@@ -361,7 +378,8 @@ def find_boxes(image, dpi: float) -> list[TickBox]:
                 continue
             if any(x0 < b.bbox[2] and b.bbox[0] < x1 and y0 < b.bbox[3] and b.bbox[1] < y1 for b in found):
                 continue
-            kind = _is_box(mask, blobs, box, stroke, shape, dpi)
+            nearby = [blobs[i] for i in np.flatnonzero((tops < y1) & (bottoms > y0))]
+            kind = _is_box(mask, nearby, box, stroke, shape, dpi)
             if kind is None:
                 continue
             slack = max(2, round(0.012 * dpi))
