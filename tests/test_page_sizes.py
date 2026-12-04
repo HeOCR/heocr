@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 import heocr
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf import reader
-from heocr.pdf.pagesize import correct_sizes, plausible_dpi
+from heocr.pdf.pagesize import MAX_RENDER_SIDE, correct_sizes, plausible_dpi, render_scale
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 SHEET = 1654, 2339  # pixels of an A4 sheet at 200 dpi
@@ -137,10 +137,32 @@ class ReadingTest(unittest.TestCase):
         for size in ((119_000, 168_000), (200_000, 30), (595, 842)):
             with self.subTest(size=size):
                 page = mock.Mock(get_size=mock.Mock(return_value=size))
-                scale = reader._render_scale(page, 300 / 72)
+                scale = render_scale(page, 300 / 72)
                 self.assertLessEqual(size[0] * size[1] * scale ** 2, reader.MAX_RENDER_PIXELS * 1.001)
-                self.assertLessEqual(max(size) * scale, reader.MAX_RENDER_SIDE * 1.001)
+                self.assertLessEqual(max(size) * scale, MAX_RENDER_SIDE * 1.001)
         self.assertEqual(scale, 300 / 72)
+
+    def test_a_preview_can_request_a_smaller_side_limit(self):
+        page = mock.Mock(get_size=mock.Mock(return_value=(119_000, 168_000)))
+        self.assertAlmostEqual(render_scale(page, 2.0, max_side=920) * 168_000, 920)
+
+    def test_photo_probe_and_native_reread_share_the_render_cap(self):
+        import pypdfium2.raw as raw
+
+        width, height = 119_000, 168_000
+        photo = mock.Mock(type=raw.FPDF_PAGEOBJ_IMAGE)
+        photo.get_bounds.return_value = (0, 0, width, height)
+        photo.get_px_size.return_value = (30_000, 42_000)
+        page = mock.Mock()
+        page.get_size.return_value = (width, height)
+        page.get_objects.return_value = [photo]
+        page.render.return_value.to_pil.return_value = Image.new("RGB", (4, 4))
+        signals = {"images": 1, "image_coverage": 1.0}
+        with mock.patch.object(reader, "is_photo", return_value=True):
+            _, scale = reader._photo_in_pdf(page, signals)
+        cap = (reader.MAX_RENDER_PIXELS / (width * height)) ** 0.5
+        self.assertEqual(page.render.call_args_list, [mock.call(scale=cap), mock.call(scale=cap)])
+        self.assertEqual(scale, cap)
 
     def test_a_page_that_cannot_be_rendered_does_not_lose_the_others(self):
         render, calls = reader._render, []

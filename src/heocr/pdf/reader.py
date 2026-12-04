@@ -60,7 +60,7 @@ from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats,
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
 from heocr.pdf.lines import TALL_BOX_EM, TIGHT_BOX_EM, WRONG_SIZE_EM, Atom, PageLines, build_lines, has_hebrew, line_is_rtl, logical_text, paragraphs
-from heocr.pdf.pagesize import correct_sizes
+from heocr.pdf.pagesize import correct_sizes, render_scale as _render_scale
 from heocr.pdf.columns import UNRESOLVED, Segment, arrange, compact_table_hint
 from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
@@ -1724,17 +1724,6 @@ def _place_ocr_row_tables(doc, first, blocks, tables, scale, points, level_table
     for block, box in zip(blocks, level_tables, strict=True):
         level[id(block)] = [v / scale for v in box]
     _place_tables(doc, first, blocks, columns, bounds=lambda block: level[id(block)])
-
-
-MAX_RENDER_SIDE = 32_000  # Tesseract reads no image with a longer side
-
-
-def _render_scale(page, scale: float) -> float:
-    """``scale`` (pixels per point), or less where the page would pass ``MAX_RENDER_PIXELS`` or ``MAX_RENDER_SIDE``."""
-    width, height = page.get_size()
-    if width * height * scale * scale > MAX_RENDER_PIXELS:
-        scale = (MAX_RENDER_PIXELS / (width * height)) ** 0.5
-    return min(scale, MAX_RENDER_SIDE / max(width, height, 1e-6))
 
 
 def _render(page, frame=None) -> tuple[object, float]:

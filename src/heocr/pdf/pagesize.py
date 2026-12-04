@@ -13,6 +13,7 @@ import ctypes
 import math
 
 from heocr.images import ASSUMED_DPI, MAX_DPI
+from heocr.ocr.regions import MAX_RENDER_PIXELS
 
 LARGEST = 200 * 72.0  # points: the largest page the PDF format knows
 LARGE, LOW_DPI = 30 * 72.0, 40.0  # a page this large, with fewer dots of its picture to the inch, is no scan's size either ...
@@ -21,6 +22,15 @@ COVERS = 0.85  # of the page: its picture
 SHEET = 841.89  # points: the longer side of A4
 USUAL_DPI = (72, 75, 96, 100, 150, 200, 240, 300, 400, 600)
 NEAR = 0.04  # a picture whose longer side is an A4 sheet's at a usual resolution, give or take this much, has that resolution
+MAX_RENDER_SIDE = 32_000  # Tesseract reads no image with a longer side
+
+
+def render_scale(page, scale: float, *, max_side: int = MAX_RENDER_SIDE) -> float:
+    """Cap a PDF render's pixel area and longest side, in pixels per point."""
+    width, height = page.get_size()
+    if width * height * scale * scale > MAX_RENDER_PIXELS:
+        scale = (MAX_RENDER_PIXELS / (width * height)) ** 0.5
+    return min(scale, min(max_side, MAX_RENDER_SIDE) / max(width, height, 1e-6))
 
 
 def plausible_dpi(pixels: int) -> float:
