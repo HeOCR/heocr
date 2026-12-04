@@ -582,7 +582,7 @@ def extract(
         doc._time_limit, doc._deadline = float(time_limit), started + time_limit
     doc._ocr_settings = {"cmd": tesseract, "lang": ocr_lang, "psm": ocr_psm, "model": ocr_model} if ocr else None
     if (ocr and ocr_pointed and default_model and ocr_model == routes.model_for(routes.DEFAULT_DOMAIN)
-            and profile is None and ocr_router is None and ocr_capture_type is None
+            and profile is None and ocr_router is None and ocr_capture_type is None and ocr_line_reader is not True
             and all(option is None for option in (ocr_old_print_model, ocr_line_v6, crnn_model, handwriting, hybrid))):
         doc._ocr_settings["detect_pointed"] = True
     if ocr and _ocr_fallback_to_stock:

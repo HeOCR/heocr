@@ -256,6 +256,7 @@ def detect_pointed(doc, page_count, read_page) -> None:
                     "Turn this off with --no-ocr-pointed or ocr_pointed=False.",
         )
         settings["model"] = specialist
+        settings.pop("line_reader", None)
         doc.options["ocr"]["model"] = specialist
         # An automatically attached modern line reader must not replace this reading.
         doc._crnn = None

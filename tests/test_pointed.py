@@ -53,12 +53,15 @@ class PointedTest(TestCase):
         def read(doc, *_args, **_kwargs):
             self.assertEqual(doc._ocr_settings["model"], "heocr_pointed")
             self.assertIsNone(doc._crnn)
+            self.assertNotIn("line_reader", doc._ocr_settings)
 
         with (patch("heocr.api.Document", side_effect=document), patch("heocr.models.resolve") as resolve,
               patch.object(routes, "_pointed_witness", return_value=witness(wins=True)) as prose,
-              patch("heocr.pdf.reader._ocr_page", side_effect=read) as read_page):
+              patch("heocr.ocr.crnn.line_reader_for") as line_reader,
+              patch("heocr.pdf.reader._ocr_page_as_found", side_effect=read) as read_page):
             doc = extract(raster(page, page))
         resolve.assert_called_once_with("heocr_pointed")
+        line_reader.assert_not_called()
         self.assertEqual(read_page.call_count, 2)
         self.assertEqual({index for index, _ in prose.call_args.args[2]}, {0, 1})
         self.assertNotIn("crnn", doc.options)
@@ -118,7 +121,7 @@ class PointedTest(TestCase):
         page = invented_page(range(17))
         source = raster(page, page)
         for options in ({"ocr_pointed": False}, {"ocr_model": "old-print"}, {"ocr_model": "modern-documents"},
-                        {"ocr_model": "heocr_modern_measured"},
+                        {"ocr_model": "heocr_modern_measured"}, {"ocr_line_reader": True},
                         {"crnn_model": "invented.onnx", "crnn_sha256": "0" * 64}):
             with (self.subTest(options=options), patch("heocr.pdf.reader._ocr_page"),
                   patch("heocr.ocr.crnn.CrnnReader") as crnn, patch.object(probe, "sample") as sample,
