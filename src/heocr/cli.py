@@ -151,6 +151,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="read a page on its side or head, when it does not read well as it stands (default: on)")
     parser.add_argument("--ocr-photo-pieces", action=argparse.BooleanOptionalAction, default=None,
                         help="read a photographed page piece by piece, with the text detector (default: on)")
+    parser.add_argument("--ocr-line-reader", action=argparse.BooleanOptionalAction, default=None,
+                        help="read the lines of scans with HeOCR's line reader; Tesseract finds them (default: on)")
     parser.add_argument("--join-paragraphs", action=argparse.BooleanOptionalAction, default=True,
                         help="in text, Markdown and Word, join the printed lines of an OCR paragraph into one; --no-join-paragraphs "
                              "keeps every line as read (default: on)")
@@ -202,9 +204,9 @@ def _main(argv: list[str] | None = None) -> int:
             parser.error("phone specialist options cannot download a model")
         if args.ocr_hybrid_dry_run:
             parser.error("--ocr-hybrid-dry-run cannot download a model")
-        from heocr.models import PHOTO_DETECTOR, ModelError, download
+        from heocr.models import ModelError, download, other_files
 
-        names = (*candidates().values(), PHOTO_DETECTOR.name) if args.download_model == "auto" else (args.download_model,)
+        names = (*candidates().values(), *other_files()) if args.download_model == "auto" else (args.download_model,)
         try:
             for name in names:
                 path = download(name)
@@ -301,6 +303,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_recover_lines=args.ocr_recover_lines,
             ocr_try_turns=args.ocr_try_turns,
             ocr_photo_pieces=args.ocr_photo_pieces,
+            ocr_line_reader=args.ocr_line_reader,
             document_roles=args.document_roles,
             phone_model=args.phone_model,
             phone_model_sha256=args.phone_model_sha256,

@@ -122,6 +122,7 @@ def extract(
     ocr_recover_lines: bool = True,
     ocr_try_turns: bool | None = None,
     ocr_photo_pieces: bool | None = None,
+    ocr_line_reader: bool | None = None,
     document_roles: bool = False,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
@@ -244,6 +245,10 @@ def extract(
     A photographed page is read piece by piece: a text detector finds the text, the page's model reads each piece cut out
     straight, and their positions give the order and the tables. It needs the detector
     (``heocr --download-model ppocrv5_mobile_det``). ``ocr_photo_pieces=False`` reads photos as any other page.
+    The lines of scans of modern documents are read by HeOCR's line reader (``heocr.ocr.crnn``): Tesseract finds them, and
+    its text stays where the reader is unsure. That holds for pages without a usable text layer that are
+    no photos, read with the default model (not with ``auto``, which may choose another). It needs the reader (``heocr --download-model heocr_lines_modern``).
+    ``ocr_line_reader=False`` leaves the reading to Tesseract.
     ``join_paragraphs`` (on by default) makes the text, Markdown and Word views join the printed lines of an OCR
     paragraph into one paragraph (``heocr.paragraphs``); ``False`` keeps every line as Tesseract read it. The record
     is the same either way.
@@ -345,7 +350,7 @@ def extract(
         not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != DEFAULT_PSM or ocr_model != FIXED_PROFILE_MODEL
         or check_numbers != "suspect" or ocr_number_batch or ocr_line_batch or ocr_phone_geometry
         or ocr_retry_empty or ocr_straighten_photos or ocr_drop_leaders or ocr_tick_boxes
-        or ocr_digit_boxes or ocr_under_stamps or ocr_try_turns or ocr_photo_pieces
+        or ocr_digit_boxes or ocr_under_stamps or ocr_try_turns or ocr_photo_pieces or ocr_line_reader
         or any(value is not None for value in (crnn_model, handwriting, ocr_hybrid, ocr_old_print_model,
               ocr_line_v6, photo_preprocess, phone_model, phone_model_sha256, ocr_phone_max_edge))
     ):
@@ -368,6 +373,8 @@ def extract(
         raise ValueError("ocr_try_turns needs OCR")
     if ocr_photo_pieces and not ocr:
         raise ValueError("ocr_photo_pieces needs OCR")
+    if ocr_line_reader and not ocr:
+        raise ValueError("ocr_line_reader needs OCR")
     if ocr_router not in (None, "v2", "specialist"):
         raise ValueError("ocr_router must be 'v2' or 'specialist'")
     specialist_config = None
@@ -633,6 +640,10 @@ def extract(
             doc._ocr_settings["photo_pieces"] = True
         if ocr_photo_pieces is not None:
             doc.options["ocr"]["photo_pieces"] = ocr_photo_pieces
+        if ocr_line_reader is not False and crnn_model is None:
+            doc._ocr_settings["line_reader"] = True
+        if ocr_line_reader is not None:
+            doc.options["ocr"]["line_reader"] = ocr_line_reader
     if ocr_old_print_model is not None:
         from heocr.ocr.old_print import PHIST_V2_SHA256
 

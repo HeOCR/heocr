@@ -7,11 +7,12 @@ The registry includes HeOCR's releases and optional upstream components.
   the user supplies by path, or one downloaded on purpose with ``heocr --download-model NAME``
   (``download()``). The download is checked against the pinned sha256 and size before it is
   kept.
-- **Bundled files.** Two files ship inside the wheel (``heocr/models_data/``) and need no download:
-  the default recognizer ``heocr_modern_measured`` and the photo detector ``ppocrv5_mobile_det``.
+- **Bundled files.** Three files ship inside the wheel (``heocr/models_data/``) and need no download:
+  the default recognizer ``heocr_modern_measured``, the photo detector ``ppocrv5_mobile_det`` and the
+  line reader of scans ``heocr_lines_modern``.
   They are the ones flagged ``bundled``; every other model is a download. The release build fetches
-  the two files by their pins (``scripts/fetch_models.py``); they are never committed, so a source
-  install (for example from GitHub) has neither and falls back as documented.
+  them by their pins (``scripts/fetch_models.py``); they are never committed, so a source
+  install (for example from GitHub) has none of them and falls back as documented.
   ``ocr_model="heb"`` (or ``"stock"``) reads with stock Tesseract ``heb``.
 """
 
@@ -55,6 +56,13 @@ PHOTO_DETECTOR = ReleasedModel(
     name="ppocrv5_mobile_det", sha256="a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d", size=4_826_518,
     url="https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx",
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="e6f4fa85f00e168c862bc462aebca69eef9b3d3d", suffix=".onnx")
+
+# The line reader of scans of modern documents (heocr.ocr.crnn): HeOCR's own. Tesseract finds the lines, this model reads them.
+# Bundled in the release wheel, like the default recognizer.
+LINE_READER = ReleasedModel(
+    name="heocr_lines_modern", sha256="e541e4b3c271e75876200eba6d406a6c955f9ed9206d99d72632ad549f9ebd18", size=16_933_302,
+    url="https://huggingface.co/HeOCR/heocr-lines-modern/resolve/9d25e1cbe2dcfea9a436e52e2617c31d744fcf8d/heocr_lines_modern.onnx",
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="9d25e1cbe2dcfea9a436e52e2617c31d744fcf8d", suffix=".onnx")
 
 MODELS: dict[str, ReleasedModel] = {
     model.name: model
@@ -129,6 +137,11 @@ MODELS: dict[str, ReleasedModel] = {
 }
 
 _MAX_BYTES = 200_000_000
+
+
+def other_files() -> dict[str, ReleasedModel]:
+    """The files that are no Tesseract models but are downloaded and bundled like them, by name."""
+    return {model.name: model for model in (PHOTO_DETECTOR, LINE_READER)}
 
 
 class ModelError(RuntimeError):
@@ -211,9 +224,9 @@ def resolve(spec: str) -> tuple[Path, str, ReleasedModel | None]:
 
 def download(name: str, *, timeout: float = 120.0) -> Path:
     """Download a released model on purpose, check it against its pin, and keep it in the cache."""
-    model = PHOTO_DETECTOR if name == PHOTO_DETECTOR.name else MODELS.get(name)
+    model = other_files().get(name) or MODELS.get(name)
     if model is None:
-        raise ModelError(f"unknown model {name!r}; known: {', '.join(sorted([*MODELS, PHOTO_DETECTOR.name]))}")
+        raise ModelError(f"unknown model {name!r}; known: {', '.join(sorted([*MODELS, *other_files()]))}")
     target = cache_dir() / f"{name}{model.suffix}"
     if target.is_file() and sha256_of(target) == model.sha256:
         return target

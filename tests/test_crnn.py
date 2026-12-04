@@ -15,7 +15,7 @@ from heocr.ocr.orientation import page_stands
 from heocr.ocr.pieces import Piece
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, read_row_tables, samekh_in_words, settle_look_alikes, unwritable
+from heocr.ocr.crnn import CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, read_row_tables, samekh_in_words, settle_look_alikes, settle_unsure_words, unwritable
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -98,6 +98,16 @@ class CrnnTest(unittest.TestCase):
              "bbox": [10, 0, 90, 12], "used": True},
             {"first": "", "second": "3", "first_confidence": None, "second_confidence": 97.0, "second_model": "crnn",
              "bbox": [10, 40, 90, 52], "used": True}])
+
+    def test_an_unsure_word_gives_way_to_tesseracts(self):
+        words = (("הפעילות", 91.0), ("מתקיימת", 92.0), ("בשעות", 93.0), ("בבוקר.", 90.0))
+        read = "הפעילית מתקיימת בשעות הביקר."
+        self.assertEqual(settle_unsure_words(read, {"הפעילית", "הביקר"}, words), "הפעילות מתקיימת בשעות בבוקר.")
+        self.assertEqual(settle_unsure_words(read, {"הביקר"}, words), "הפעילית מתקיימת בשעות בבוקר.")   # the model is sure of the rest
+        self.assertEqual(settle_unsure_words(read, {"הפעילית"}, (("הפעילות", 60.0),) + words[1:]), read)  # Tesseract is not
+        self.assertEqual(settle_unsure_words("שלום לכם", {"שלום"}, (("חשבון", 95.0), ("לכם", 95.0))), "שלום לכם")  # another word
+        self.assertEqual(settle_unsure_words("שָׁלוֹם הביקר", {"הביקר"}, (("שלום", 95.0), ("הבוקר", 95.0))), "שָׁלוֹם הביקר")  # niqqud
+        self.assertEqual(settle_unsure_words("מכתב רחב", {"רחב"}, (("מכתב", 95.0),)), "מכתב רחב")  # nothing stands there
 
     def test_the_number_check_of_a_kept_line_stays(self):
         kept, gone = ({"first": first, "second": second, "first_confidence": 96.0, "second_confidence": 45.0, "model": "eng"}

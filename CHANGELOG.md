@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Scans are read better: heocr has its own line reader for them, on by default.** Tesseract still finds the lines of the page; the new reader, which is in the wheel, reads them. Tesseract's text stays where the reader is unsure. Numbers the two read differently are flagged, with both readings in the record. Photos, PDFs with a text layer, old, pointed and literary print are read as before. `--no-ocr-line-reader` (`ocr_line_reader=False`) turns it off. A page takes about 0.5 to 1 second longer.
+
 - **Scans: each signer stays with the office printed below their name.** In a two-column signature block, the names used to come out together, followed by both offices.
 - **Faint scans: a table put together from only some of its columns** (#370) is noticed and read again with the photo reader. 0.4.1 kept it, with the other columns as loose figures beside it.
 - **A line model (`crnn_model`) now works with heocr's own layout on scans and photos.** Turned pages, the second plain reading, photos read piece by piece, misread tables and tables without rules no longer switch it off or pass it by. Tesseract finds the lines, the model reads them. Tesseract's text stays where the model is unsure or can't write what is printed, and where it sees nothing but Tesseract was sure of the line. Where the two read different figures, the record has both and a flag (`number_readers_differ`). Without a line model nothing changes.

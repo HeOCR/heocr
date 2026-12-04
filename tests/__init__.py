@@ -16,7 +16,7 @@ from heocr import models
 # orient-v1.onnx, the notices) is there, as in every install. Tests of the packaged lookup patch
 # ``heocr.models.bundled_dir`` themselves; PACKAGED_DIR is the real folder, for the one test that checks what is in it.
 PACKAGED_DIR = models.bundled_dir()
-_FETCHED = {f"{m.name}{m.suffix}" for m in (*models.MODELS.values(), models.PHOTO_DETECTOR) if m.bundled}
+_FETCHED = {f"{m.name}{m.suffix}" for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.LINE_READER) if m.bundled}
 _NO_PACKAGED_FILES = tempfile.mkdtemp(prefix="heocr-no-fetched-files-")
 atexit.register(shutil.rmtree, _NO_PACKAGED_FILES, ignore_errors=True)
 for _file in PACKAGED_DIR.iterdir():
