@@ -6,26 +6,26 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
-- **Scans are read better: heocr has its own line reader for them, on by default.** Tesseract still finds the lines of the page; the new reader, which is in the wheel, reads them. Tesseract's text stays where the reader is unsure. Numbers the two read differently are flagged, with both readings in the record. Signs such as +, #, &, @ and / come from Tesseract, and so do lines that are mostly English. Photos, PDFs with a text layer, old, pointed and literary print are read as before. `--no-ocr-line-reader` (`ocr_line_reader=False`) turns it off. A page takes about 0.5 to 1 second longer.
+### Scans are read better
 
-- **Scans: each signer stays with the office printed below their name.** In a two-column signature block, the names used to come out together, followed by both offices.
-- **Faint scans: a table put together from only some of its columns** (#370) is noticed and read again with the photo reader. 0.4.1 kept it, with the other columns as loose figures beside it.
-- **A line model (`crnn_model`) now works with heocr's own layout on scans and photos.** Turned pages, the second plain reading, photos read piece by piece, misread tables and tables without rules no longer switch it off or pass it by. Tesseract finds the lines, the model reads them. Tesseract's text stays where the model is unsure or can't write what is printed, and where it sees nothing but Tesseract was sure of the line. Where the two read different figures, the record has both and a flag (`number_readers_differ`). Without a line model nothing changes.
-- **PDFs: a page of notes in a Hebrew document is read from the right column also when most of the notes are in English** (#369). The numbers of the notes decide: they go on from the right column to the left one.
-- **Scans of forms: a phone number or date stands beside its label** when Tesseract read it correctly but left it at the end of the page. And a list of amounts keeps its column names when one of them is a year or a period, such as "2025" or "רבעון 1".
-- **Scans: a list that runs down two or three columns is read down the columns.** An alphabetical or numbered list used to be taken for a table and read row by row.
-- **Scans: tables with only horizontal lines are tables with all their rows.** They came out in pieces, part table and part columns. Cells that go on over several lines stay whole. The table has the flag `table_horizontal_rules`, its page `ocr_horizontal_rule_tables`.
-- **Scanned tables keep each column heading together across line breaks** and read headings that span several columns before the individual column names (#364).
-- **Scans: a table stays between its caption and the text below it** when OCR grouped the two pieces of text into one paragraph.
-- **PDFs: text in two or three columns that a browser printed close together is read column by column** (#359). Where the PDF draws the columns one after another, a much narrower space between them is enough. They were read straight across.
-- **Scans with a table in each of two page columns,** as in official gazettes, no longer come out as one wide table over both. Where the rows of the two columns are not level with each other, or running text in both columns ends at the space between them, each column keeps its own table, and the table stands among the text of its column.
-- **Pages in two columns that stand close together are read column by column when they are read as photos.** In many periodicals hardly more than a thin rule stands between the columns. The photo reader looked for a space as wide as a line is high and read straight across both columns. Photos of such pages came out so, and scans on yellowed or unevenly dark paper, which heocr takes for photos. It now finds close columns by the straight edges where they meet, and cuts a line in two that the text detector had joined across both. It does so too where only a word's space stands between the columns, also on a page that is tilted a little, and where two articles stand one above the other, each with its own heading over both columns. The fault was there since 0.4.0.
-- **Scans: margin headings and amounts stand with the item they belong to.** In laws and regulations a short heading stands in the margin beside each section, and in price lists the amount stands beside the first line of a label that goes on over several lines. Tesseract reads such a narrow column in one go, or puts the amount into the middle of its label. heocr now puts each short entry with the item whose first line it is level with. Headings with a figure in them, such as "תיקון תקנה 12", count too, and beside a numbered section one heading on the page is enough. Pages put in order this way have the flag `reading_order_ocr_items`.
-- **Scans: a ruled line between two columns tells them apart.** In dictionaries and old books with such a line, the rows of the two columns that happen to be level were taken for a table over both.
-- **Slightly tilted scans:** When the text baselines show a tilt of at least half a degree, HeOCR uses their levelled positions to keep amounts and filled form values beside their labels without rotating the scan.
-- **The CRNN line reader no longer needs python-bidi:** heocr restores the reading order of its training labels and keeps niqqud on the printed letters.
+- The release wheel includes HeOCR's line reader for ordinary scans of modern documents. Tesseract finds the lines, reads mostly English lines and supplies many signs in Hebrew lines. Its text also stays where the line reader is unsure. If the two readers disagree about a number, the JSON record carries both readings so you can check the scan. Use `--no-ocr-line-reader` on the command line or `ocr_line_reader=False` in Python to use Tesseract alone (#372, #376).
+- A line model supplied with `crnn_model` now works with more of HeOCR's scan and photo layout paths, including turned pages and table rereads. The optional `--crnn-word-confidence` adds letter scores and uncertain words to the record (#349, #357).
 
-- **CRNN words can carry confidence in JSON.** Opt in with `--crnn-word-confidence` to get the least sure letter, its underlying scores and a possible alternate word on CRNN prose lines.
+### Reading order on official pages
+
+- Margin headings, list amounts, form dates and phone numbers stay beside their labels. Scanned signers stay with their offices. Slightly tilted scans use levelled positions to find which items belong together (#347, #367, #373, #378).
+- Scanned tables keep wrapped and spanning headings together, and tables with only horizontal rules keep their rows. A caption, its table and the text below it stay in order. A faint table that was read with only some of its columns can get a second reading (#364, #367, #370, #379).
+- Close columns are read one at a time, including on yellowed scans and in some PDFs printed by a browser. A vertical rule can separate two columns of print. In a Hebrew PDF, numbered notes can establish right-to-left column order even when the notes are mainly in English (#355, #359, #365, #369, #384).
+
+### Other fixes
+
+- Scanned form marks produce the same output with less repeated work (#380).
+- The CRNN line reader restores logical text order and keeps niqqud with its letters without a `python-bidi` dependency (#339).
+
+### Known limits
+
+- Review `#` and `&` inside Hebrew lines, especially beside numbers. Formulas, mathematical notation and file paths can still lose signs or come out in the wrong order.
+- Note marks and the vertical bars between fields can be mistaken for text or left out. Check the original when these marks or a figure matter.
 
 ## 0.4.1 (2026-12-03)
 
