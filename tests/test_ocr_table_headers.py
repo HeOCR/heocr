@@ -47,3 +47,15 @@ class WrappedTableHeaderTest(unittest.TestCase):
                  line(28, (40, "משך"), (85, "יתרה"), (180, "מנהל"), (310, "הוצאות")),
                  line(48, (40, "310"), (180, "9"), (310, "2980"))]
         self.assertFalse(table_rows(lines, 1, True, rulings=lambda: ([Rule(43, 24, 330), Rule(65, 24, 330)], [])))
+
+    def test_form_rows_with_amount_labels_are_not_wrapped_cells(self):
+        lines = [line(19, (65, "תאריך"), (185, "סימון"), (305, "ערך")),
+                 line(33, (65, "בדיקה"), (185, "רישום"), (305, "מאומת"), (425, "שדה"))]
+        for i in range(17):
+            lines.append(line(52 + 14 * i, (54, "נרשם"), (76, "14/06/2026"),
+                              (174, "נבדק"), (196, "[X]"), (284, "חיוב"), (305, f"{800 + i}.50"),
+                              (326, "₪"), (414, "פריט"), (436, f"{i + 1:02}")))
+        for top, bottom in ((47, 84), (63, 79)):
+            with self.subTest(top=top, bottom=bottom):
+                rules = [Rule(top, 30, 455), Rule(bottom, 30, 455)]
+                self.assertFalse(table_rows(lines, 1, True, rulings=lambda: (rules, [])))

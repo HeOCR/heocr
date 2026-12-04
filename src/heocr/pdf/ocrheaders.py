@@ -113,8 +113,10 @@ def _ruled_body(rows, start, horizontal, height):
         cells = _fit(continuation, centres, cuts, (a, b))
         if cells is None or any(len(p.words) > MAX_HEADER_WORDS for p in continuation):
             return None
-        if any(_amount(piece) for piece in continuation):
-            return None  # another row of figures needs its own boundary
+        # A continuation leaves most columns empty. A form row with labelled
+        # amounts and dates can fill the columns without any bare amount.
+        if sum(bool(cell) for cell in cells) > max(1, (len(cells) - 1) // 2) or any(_amount(p) for p in continuation):
+            return None
         for column, extra in zip(body, cells, strict=True):
             column.extend(extra)
     return centres, (a, b), [body]
@@ -154,6 +156,10 @@ def _headings(rows, start, centres, extent, height, boxes, rtl):
             break
         cells = _fit_names(row, centres, cuts, extent)
         if not cells:
+            break
+        # A preceding row of labelled figures can be a body row even when
+        # its values contain words such as a currency label or a date label.
+        if sum(any(ch.isdigit() for p in cell for ch in p.text) for cell in cells) >= 2:
             break
         linked = _parent_row(row, centres, cuts, leaves) if seen_rows and len(row) < len(centres) else []
         if linked and (not parents or all(index in parents for index, _ in linked)):
