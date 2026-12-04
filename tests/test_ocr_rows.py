@@ -396,6 +396,21 @@ class OcrRowsReaderTest(unittest.TestCase):
         self.assertEqual(doc.text, "סיכום תשלומים לשנה\n" + "\n".join(" | ".join(row) for row in ROWS) + "\n")
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    def test_a_table_stays_between_lines_from_one_ocr_paragraph(self):
+        source = self.tsv.read_text(encoding="utf-8").splitlines()
+        for x in (1800, 350):
+            with self.subTest(closing_left=x):
+                closing = f"5\t1\t1\t1\t2\t1\t{x}\t900\t120\t{H}\t95.0\tתודה"
+                self.tsv.write_text("\n".join(source[:4] + [closing] + source[4:]), encoding="utf-8")
+                doc = self.extract()
+                if x == 1800:
+                    self.assertEqual([block.kind for block in doc.blocks], ["text", "table", "text"])
+                    self.assertEqual(doc.blocks[0].text, "סיכום תשלומים לשנה")
+                    self.assertEqual(doc.blocks[2].text, "תודה")
+                else:
+                    self.assertEqual([block.kind for block in doc.blocks], ["text", "table"])
+                    self.assertEqual(doc.blocks[0].text, "סיכום תשלומים לשנה\nתודה")
+
     def test_detached_clause_numbers_rejoin_only_unique_lines_in_a_margin_track(self) -> None:
         header = self.tsv.read_text(encoding="utf-8").splitlines()[0]
         items = [
