@@ -206,7 +206,7 @@ def ctc_characters(tokens, alphabet: tuple[str, ...], sure=None, wide: float = m
     for frame, token in enumerate(tokens):
         probability = 1.0 if sure is None else float(sure[frame])
         if token and token != previous:
-            letter = alphabet[token - 1]
+            letter = alphabet[token - 1].replace("\u05ba", "\u05b9")  # the holam of a vav has a code of its own that nobody writes
             if last is not None and frame - last >= wide and letter != " " and letters[-1] != " ":
                 letters.append(" ")
                 certain.append(1.0)
@@ -426,18 +426,26 @@ class CrnnReader:
         return results
 
 
-def line_reader_for(doc) -> CrnnReader | None:
-    """HeOCR's own line reader of scans, loaded once for the document; None, with a document flag, when it cannot run here."""
-    from heocr.models import LINE_READER, ModelError, locate
+def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
+    """HeOCR's own line reader that goes with a Tesseract model (``heocr.models.LINE_READERS``), loaded once for the document; None
+    when it cannot run here. The document then has a flag if the reader is part of heocr's wheel; a reader that is a download of
+    its own is used only where it was downloaded."""
+    from heocr.models import LINE_READERS, ModelError, locate
 
-    key = ("line_reader",)
+    model, limit = LINE_READERS[tesseract_model]
+    key = ("line_reader", tesseract_model)
     if key not in doc._ocr_engines:
         try:
-            doc._ocr_engines[key] = CrnnReader(locate(LINE_READER), LINE_READER.sha256)
-            doc.components[f"line_reader:{LINE_READER.name}"] = f"sha256:{LINE_READER.sha256}"
+            reader = CrnnReader(locate(model), model.sha256)
+            if limit is not None:
+                reader.min_confidence = limit
+            reader.settles_words = model.bundled  # ``settle_unsure_words`` was chosen on modern documents
+            doc._ocr_engines[key] = reader
+            doc.components[f"line_reader:{model.name}"] = f"sha256:{model.sha256}"
         except (ModelError, ValueError):  # its file, onnxruntime or numpy is missing
             doc._ocr_engines[key] = None
-            doc.flags.append("line_reader_unavailable")
+            if model.bundled:
+                doc.flags.append("line_reader_unavailable")
     return doc._ocr_engines[key]
 
 
@@ -465,8 +473,9 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         position += len(boxes)
         original = block.text
         readings = [reading and ordered_as(reading, line.text) for line, reading in zip(block.lines, readings, strict=True)]
-        readings = [reading and reading._replace(text=settle_unsure_words(reading.text, reading.unsure, line._words))
-                    for line, reading in zip(block.lines, readings, strict=True)]
+        if getattr(reader, "settles_words", True):
+            readings = [reading and reading._replace(text=settle_unsure_words(reading.text, reading.unsure, line._words))
+                        for line, reading in zip(block.lines, readings, strict=True)]
         kept = [reading is not None and (line._inserted or unwritable(line.text, reader.alphabet)
                                            or comparison_lost(line.text, reading.text))
                 for line, reading in zip(block.lines, readings, strict=True)]

@@ -64,6 +64,13 @@ LINE_READER = ReleasedModel(
     url="https://huggingface.co/HeOCR/heocr-lines-modern/resolve/9d25e1cbe2dcfea9a436e52e2617c31d744fcf8d/heocr_lines_modern.onnx",
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="9d25e1cbe2dcfea9a436e52e2617c31d744fcf8d", suffix=".onnx")
 
+# The line reader of old, pointed and literary print: a download, used when one of their Tesseract models is asked for and it is here.
+# NOT PUBLISHED YET: the address is a placeholder until it is.
+PRINT_LINE_READER = ReleasedModel(
+    name="heocr_lines_print", sha256="6cfe4d23cc823aab4c2dee4de704555bbb4adbc3982cfe1793a8356ae4036ff8", size=30_638_224,
+    url="https://huggingface.co/HeOCR/heocr-lines-print/resolve/main/heocr_lines_print.onnx",
+    doi=None, licence="Apache-2.0", suffix=".onnx")
+
 MODELS: dict[str, ReleasedModel] = {
     model.name: model
     for model in (
@@ -136,12 +143,20 @@ MODELS: dict[str, ReleasedModel] = {
     )
 }
 
+
+# The line reader that goes with each Tesseract model, and the confidence under which Tesseract's line stays (None: the reader's own).
+LINE_READERS: dict[str, tuple[ReleasedModel, float | None]] = {
+    "heocr_modern_measured": (LINE_READER, None),
+    "heocr_phist_measured": (PRINT_LINE_READER, None),
+    "heocr_literature": (PRINT_LINE_READER, None),
+    "heocr_pointed": (PRINT_LINE_READER, 0.80),  # its own limit comes from unpointed lines; on pointed ones Tesseract is far behind the reader
+}
 _MAX_BYTES = 200_000_000
 
 
 def other_files() -> dict[str, ReleasedModel]:
     """The files that are no Tesseract models but are downloaded and bundled like them, by name."""
-    return {model.name: model for model in (PHOTO_DETECTOR, LINE_READER)}
+    return {model.name: model for model in (PHOTO_DETECTOR, LINE_READER, PRINT_LINE_READER)}
 
 
 class ModelError(RuntimeError):

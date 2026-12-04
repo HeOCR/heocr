@@ -2687,7 +2687,6 @@ PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "re
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader"}
 BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
-LINE_READER_WITH = routes.model_for(routes.DEFAULT_DOMAIN)  # the Tesseract model the line reader was measured with
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
 
@@ -2710,18 +2709,24 @@ def _is_scan(page_class, signals) -> bool:
 
 @contextmanager
 def _own_line_reader(doc: Document, page_class, signals):
-    """Let HeOCR's line reader (``heocr.models.LINE_READER``) read the lines of a page that is a scan of a modern document
-    (``_is_scan``), not a photo, laid out in the ordinary way and read with the default model. On every other page, in
-    images on pages with text, and where the caller gave a line model, nothing changes."""
+    """Let the line reader that goes with the page's Tesseract model (``heocr.models.LINE_READERS``) read the lines of a page that is a
+    scan (``_is_scan``), laid out in the ordinary way. A page that looks like a photo, or a scan with another program's OCR behind it,
+    is read so only with the models of old, pointed and literary print: yellowed paper looks like a photo, the reader was measured on
+    such scans, and libraries put a text layer into them. On every other page, in images on pages with text, and where the caller
+    gave a line model, nothing changes."""
+    from heocr.models import LINE_READERS
+
     settings = doc._ocr_settings or {}
-    if (doc._crnn is not None or not settings.get("line_reader") or settings.get("model") == "auto" or doc._photo
-            or not _is_scan(page_class, signals) or not doc._rtl or not _ordinary_reading(doc)
-            or getattr(engine_for(doc), "lang", None) != LINE_READER_WITH or engine_for(doc).psm != 3):
+    engine = None if doc._crnn is not None or not settings.get("line_reader") or settings.get("model") == "auto" else engine_for(doc)
+    model = LINE_READERS.get(getattr(engine, "lang", None))
+    named = model is not None and not model[0].bundled
+    if (model is None or engine.psm != 3 or not doc._rtl or not _ordinary_reading(doc) or doc._photo and not named
+            or not (_is_scan(page_class, signals) or named and page_class == "T4" and signals.get("image_coverage", 0.0) >= PAGE_IMAGE)):
         yield
         return
     from heocr.ocr.crnn import line_reader_for
 
-    doc._crnn = line_reader_for(doc)
+    doc._crnn = line_reader_for(doc, engine_for(doc).lang)
     try:
         yield
     finally:

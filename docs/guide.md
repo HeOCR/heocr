@@ -816,7 +816,9 @@ The CLI prints each `unread` entry on standard error, and `-q` silences them. It
 
 heocr reads the lines of scans with a small line reader of its own, `heocr_lines_modern`, which is in the wheel. Tesseract lays out the page and finds the lines, the reader reads each one. Tesseract's text stays where the reader is unsure, sees nothing, or can't write what is printed.
 
-It reads image files and PDF pages that are scans, with no text layer and an image that fills the page, and that are not photos, when the page is read with the default model (`heocr_modern_measured`) in the ordinary way. Photos, pages with a text layer and the images on them, old, pointed and literary print (`--ocr-model`), `--ocr-model auto`, the profiles and the opt-in layouts are read as before.
+It reads image files and PDF pages that are scans, with no text layer and an image that fills the page, and that are not photos, when the page is read with the default model (`heocr_modern_measured`) in the ordinary way. Photos, pages with a text layer and the images on them, `--ocr-model auto`, the profiles and the opt-in layouts are read as before.
+
+**Old, pointed and literary print** has a line reader of its own, `heocr_lines_print`. It isn't in the wheel: run `heocr --download-model heocr_lines_print` once (31 MB). It then reads the lines whenever you name the kind of print with `--ocr-model old-print`, `modern-literature` or `pointed`, and the Tesseract model of that kind keeps the lines the reader is unsure of. It also reads pages that look like photos, because scans of yellowed paper do. Without the download these kinds are read as before.
 
 - **To turn it off:** `--no-ocr-line-reader`, or `ocr_line_reader=False` in Python.
 - **Time:** on one core of an Apple M4 a page takes about 0.5 to 1 second longer (an official gazette page 3.9 → 4.7 seconds).
