@@ -547,6 +547,11 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             if reading is not None:
                 if figures_differ(line.text, reading.text) or any(reading.signs):
                     differ.append(number_reading(line._words, line.text, reading, line.bbox))
+                if line._scan_digits:
+                    from heocr.pdf.ocrretryfigures import corroborated
+
+                    line._scan_digits = corroborated(line._scan_digits, reading.text)
+                    line._scan_verified = True
                 line.text = reading.text
                 if reading.words is not None:  # the scores belong to the model's own text; words a repair changed lose theirs
                     line.words, line._word_source = reading.words, reading.scored

@@ -61,6 +61,8 @@ class Cell:
     # The cell's own grid box in its table block's page coordinates.
     bbox: list[float] | None = None
     number_boxes: list[dict[str, Any]] | None = None
+    _scan_box: list[float] | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"text": self.text}
@@ -92,7 +94,9 @@ class Line:
     _form_mark_reading: tuple[str, str] | None = field(default=None, repr=False, compare=False)
     _form_grid_words: tuple[tuple[str, list[float]], ...] = field(default=(), repr=False, compare=False)
     _words: tuple[tuple[str, float], ...] = field(default=(), repr=False, compare=False)  # Tesseract's, with confidences, for a line model
+    _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)
     _inserted: bool = field(default=False, repr=False, compare=False)  # one of them was put in by another step (``OcrWord.inserted``)
+    _scan_verified: bool = field(default=False, repr=False, compare=False, kw_only=True)
     number_boxes: list[dict[str, Any]] | None = None
     flags: list[str] = field(default_factory=list)
     words: list[dict[str, Any]] | None = field(default=None, kw_only=True)

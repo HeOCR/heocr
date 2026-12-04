@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Low-resolution scans keep corroborated short figures when a table is read again in pieces.** The retry can repair the layout without losing digits that the ordinary scan read saw in the same cell.
+
 - **PDFs: a scan with a page size that cannot be right is read.** A scan that says 1 dpi makes a page of 1,240 inches, and the whole document ended in an error. Such a page is now read at the resolution its picture plausibly has (flag `page_size_corrected`), also when it is far too small. A page that still can't be loaded or rendered is reported as unread (`pdf_page_unreadable`), and the other pages are read (#381).
 
 - **Old, pointed and literary print: a line reader of its own.** `heocr --download-model old-print` (or `modern-literature`, `pointed`) fetches the kind's model and the reader, 31 MB, once. The reader then reads the lines whenever you name the kind of print with `--ocr-model`. Without it Tesseract reads these kinds alone, as before, and a note says how to get it. Single pointed words in unpointed print, such as names, keep their niqqud.
