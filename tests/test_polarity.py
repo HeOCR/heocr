@@ -35,7 +35,7 @@ class PolarityTest(unittest.TestCase):
         ImageDraw.Draw(plus).line((15, 10, 15, 28), fill=35, width=2)
         first, second = "A: -28kg B: +17°C", "A: +28kg B: -17°C"
         self.assertEqual(word_signs(first, second, "A: 28kg B: 17°C", (("-28kg", minus), ("+17°C", plus)),
-                                    lambda crop: crop), ("A: -28kg B: +17°C", "- +"))
+                                    lambda crop: crop), ("A: 28kg B: +17°C", "+"))
         self.assertEqual(word_signs(first, second, "A: 28kg B: 17°C", (("-28kg", minus), ("28", plus)),
                                     lambda crop: crop), ("A: 28kg B: 17°C", None))
         self.assertEqual(word_signs("A: 170+", "A: 17°C-", "A: 17°C", (("170+", plus),), lambda crop: crop),

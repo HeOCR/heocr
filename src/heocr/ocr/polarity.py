@@ -261,7 +261,10 @@ def word_signs(first: str, second: str, text: str, words, crop_word) -> tuple[st
         # use the edge of its ink unless the sign is preceded by a known alphabetic prefix.
         inner = not (sa and sb) or bool(_OFFSET.search(word[:word_field.start].rstrip(_SIGNS + " ")))
         sign = printed_sign(crop_word(box), inner=inner, verify=bool(sa and sb))
-        if not sign or field.signs == {sign}:
+        # A mark in a word box can be a neighboring dash or the remaining stroke
+        # of a faint cross. A bare horizontal bar cannot reverse the reading here.
+        # A whole isolated quantity has its own tighter image check instead.
+        if sign != "+" or field.signs == {sign}:
             continue
         signs.append(sign)
         if field.marks:
