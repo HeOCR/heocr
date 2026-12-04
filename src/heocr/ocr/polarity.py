@@ -21,7 +21,7 @@ _MINUS = str.maketrans({"−": "-"})
 _OFFSET = re.compile(r"\b(?:UTC|GMT)$")
 _PHONE = re.compile(r"(?<![\w+])0\d{1,2}-\d{6,8}(?!\d)")
 _DATE = re.compile(r"\d{1,2}([./])\d{1,2}\1\d{2,4}")
-_YEAR = re.compile(r"(?:ה)?תש[א-ת\"״׳']+\s*[-−–—]*\s*$")
+_YEAR = re.compile(r"\b(?:ה)?תש[א-ת]*[\"״׳'][א-ת]+\s*[-−–—]*\s*$")
 
 
 class _Field(NamedTuple):
@@ -73,7 +73,7 @@ def _fields(text: str) -> list[_Field]:
         first = prefix[0] if prefix else start
         last = suffix[1] if suffix else _ATTACHED_UNIT.match(view, end).end()
         protected = (any(a <= start < b for a, b in phone) or bool(_DATE.fullmatch(number[0]))
-                     or bool(re.fullmatch(r"(?:18|19|20)\d\d", number[0]) and _YEAR.search(view[:start]))
+                     or bool(_YEAR.search(view[:start]))
                      or bool(view[start - 1:start].isalpha()))
         signs = frozenset(c for a, b in marks for c in view[a:b].translate(_MINUS) if c in _SIGNS)
         before = view[:first].rstrip()[-1:]
