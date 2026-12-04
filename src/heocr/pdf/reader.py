@@ -2426,6 +2426,25 @@ def _page_number_pass(numbers, image, result, dpi: int) -> tuple[tuple[int, int]
     return (found, replaced), (english, small.size)
 
 
+def _split_ocr_table_paragraphs(lines, tables):
+    """Start a paragraph where a full table lies between two lines in the same column."""
+    bounds = [table.bbox for table in tables if not table.horizontal_rules]
+    if not bounds:
+        return lines
+    result = list(lines)
+    paragraph = None
+    for index, (before, line) in enumerate(pairwise(lines), 1):
+        if before.paragraph != line.paragraph:
+            paragraph = None
+        elif any(before.bbox[3] <= box[1] and box[3] <= line.bbox[1]
+                 and _same_ocr_column(before.bbox, box) and _same_ocr_column(line.bbox, box)
+                 for box in bounds):
+            paragraph = ("after-ocr-table", str(index))
+        if paragraph is not None:
+            result[index] = replace(line, paragraph=paragraph)
+    return result
+
+
 def _same_ocr_column(box, table) -> bool:
     """A paragraph and a form table share most of their narrower horizontal span."""
     overlap = min(box[2], table[2]) - max(box[0], table[0])
@@ -3407,6 +3426,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
         if _scrambled(running):
             return False
     short, outside = short_for_ink(image.convert("L"), result)
+    running = _split_ocr_table_paragraphs(running, tables)
     del doc.blocks[first_block:]
     del doc.unread[first_unread:]
     level_tables = _level_ocr_tables(tables, places)
@@ -3951,6 +3971,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if items is not None:
             columns, untabled = items, OcrResult(items, untabled.line_model_sha256)
             flags = flags + ["reading_order_ocr_items"]
+    untabled.lines = _split_ocr_table_paragraphs(untabled.lines, unruled)
     if doc._rtl and not (doc._photo or camera_jpeg or grids or rectified or page_failed):
         from heocr.ocr.signatories import order_signatories
 
