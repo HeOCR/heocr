@@ -1,6 +1,7 @@
 import unittest
 
 from heocr.ocr.crnn import LineReading, number_reading, ordered_as
+from heocr.ocr.settle import settle
 from tests.synth.sign_settlement import cases, check
 
 
@@ -25,3 +26,16 @@ class PolarityTest(unittest.TestCase):
     def test_a_plus_in_an_equation_and_hyphens_inside_identifiers_stay_intact(self):
         for text in ("5 + 2 = 7", "עמודים 1-9", "Part K7-OO46 here", "טווח: +5 – −7"):
             self.assertFalse(any(ordered_as(LineReading(text), text).polarity))
+
+    def test_dashes_in_phone_numbers_dates_and_labels_are_not_signs(self):
+        pairs = (
+            ("04-5101184", "5101184 04-"),
+            ("תאריך לידה:—17/1/08", "תאריך לידה–-17/1/08"),
+            ('תקנות התשפ"ו-2026', 'תקנות התשפ"ו -2026'),
+            ("פרוטוקול מס' 7 – ועדת התרבות", "פרוטוקול מס' 7 - ועדת התרבות"),
+        )
+        for second, first in pairs:
+            with self.subTest(second=second, first=first):
+                result = ordered_as(LineReading(second), first)
+                self.assertEqual(result.text, settle(second, first))
+                self.assertFalse(any(result.polarity))

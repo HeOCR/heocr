@@ -19,6 +19,9 @@ _POST = re.compile(rf"(?:{_UNIT}\s*|\s+{_UNIT}\s*)({_MARKS})")
 _CONTROLS = str.maketrans(dict.fromkeys("\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069", " "))
 _MINUS = str.maketrans({"−": "-"})
 _OFFSET = re.compile(r"\b(?:UTC|GMT)$")
+_PHONE = re.compile(r"(?<![\w+])0\d{1,2}-\d{6,8}(?!\d)")
+_DATE = re.compile(r"\d{1,2}([./])\d{1,2}\1\d{2,4}")
+_YEAR = re.compile(r"(?:ה)?תש[א-ת\"״׳']+\s*[-−–—]*\s*$")
 
 
 class _Field(NamedTuple):
@@ -28,6 +31,8 @@ class _Field(NamedTuple):
     marks: tuple[tuple[int, int], ...]
     label: str
     signs: frozenset[str]
+    separators: tuple[bool, bool]
+    protected: bool
 
 
 def _before(text: str, at: int) -> tuple[int, int] | None:
@@ -59,6 +64,7 @@ def _after(text: str, at: int) -> tuple[int, int] | None:
 
 def _fields(text: str) -> list[_Field]:
     view = text.translate(_CONTROLS)
+    phone = [match.span() for match in _PHONE.finditer(view)]
     fields = []
     for number in _NUMBER.finditer(view):
         start, end = number.span()
@@ -66,8 +72,14 @@ def _fields(text: str) -> list[_Field]:
         marks = tuple(mark for mark in (prefix, suffix) if mark)
         first = prefix[0] if prefix else start
         last = suffix[1] if suffix else _ATTACHED_UNIT.match(view, end).end()
+        protected = (any(a <= start < b for a, b in phone) or bool(_DATE.fullmatch(number[0]))
+                     or bool(re.fullmatch(r"(?:18|19|20)\d\d", number[0]) and _YEAR.search(view[:start]))
+                     or bool(view[start - 1:start].isalpha()))
         signs = frozenset(c for a, b in marks for c in view[a:b].translate(_MINUS) if c in _SIGNS)
-        fields.append(_Field(re.sub(r"\D", "", number[0]), start, end, marks, text[first:last], signs))
+        before = view[:first].rstrip()[-1:]
+        after = view[last:].lstrip()[:1]
+        separators = before in {"–", "—"}, after in {"–", "—"}
+        fields.append(_Field(re.sub(r"\D", "", number[0]), start, end, marks, text[first:last], signs, separators, protected))
     return fields
 
 
@@ -84,6 +96,17 @@ def _onto(source: list[_Field], output: list[_Field]) -> dict[int, _Field]:
     return known
 
 
+def _signs(field: _Field | None, other: _Field | None) -> frozenset[str]:
+    if not field or field.protected:
+        return frozenset()
+    if field.signs == {"-"} and other and "−" not in field.label:
+        prefix = any(end <= field.start for _, end in field.marks)
+        suffix = any(start >= field.end for start, _ in field.marks)
+        if (prefix, suffix) == other.separators and not any(a and b for a, b in zip(field.separators, other.separators, strict=True)):
+            return frozenset()  # an ASCII dash where the other reader saw a typographic separator
+    return field.signs
+
+
 def reconcile(first: str, second: str, settled: str) -> tuple[str, tuple[str, str]]:
     """Return a line and evidence of polarity differences, in the order of the output fields.
 
@@ -96,8 +119,10 @@ def reconcile(first: str, second: str, settled: str) -> tuple[str, tuple[str, st
     one, two = (_onto(_fields(text), output) for text in (first, second))
     changes, old, new = [], [], []
     for i, field in enumerate(output):
+        if field.protected:
+            continue
         a, b = one.get(i), two.get(i)
-        signs_a, signs_b = a.signs if a else frozenset(), b.signs if b else frozenset()
+        signs_a, signs_b = _signs(a, b), _signs(b, a)
         if not (signs_a or signs_b):
             continue
         supported = signs_a & signs_b if signs_a and signs_b else signs_a | signs_b
