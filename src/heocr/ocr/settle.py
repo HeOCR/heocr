@@ -26,6 +26,8 @@ _LEAD = re.compile(r"(?:[א-ת]{1,4}-)?[+\-±]?[₪$€£]?")
 _TAIL = re.compile(r"[%°]?[₪$€£]?[+-]?")
 _NO_SIGNS = str.maketrans("", "", "*+-±%₪$€£")
 _SIGN_MARKS = "*+-±"
+_PLUS = re.compile(r"\+\d|\d\+")
+_AFTER = re.compile(r"(?<![\w.,])(\d[\d.,]*\d|\d)\+(?![\w+])")  # "58.40+" is how "+58.40" looks in a Hebrew line
 _ZONE = re.compile(r"([A-Za-z]+)[+-](\d[\d:]*)")  # "UTC+3"
 _DEGREES = re.compile(r"""([*+±-]*)(\d+(?:\.\d+)?)([°"'*]+)([CF])([+±-]*)""")  # "7°C", and Tesseract's '7"C+' of "+7°C"
 _FORMS = [re.compile(form) for form in (r"\d+", r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", r"\d+\.\d+", r"\d{1,2}([./-])\d{1,2}\1\d{2,4}", r"\d{1,2}:\d\d(?::\d\d)?", r"\d{1,2}(?:\.\d{1,2}){2,}",
@@ -79,7 +81,7 @@ def _number_goes_on(left: str, right: str) -> bool:
 
 def signed(text: str) -> list[str]:
     """The numbers of a line that have a plus or a minus before them."""
-    return _SIGNED.findall(_plain(text).replace("−", "-"))
+    return _SIGNED.findall(_AFTER.sub(r"+\1", _plain(text).replace("−", "-")))
 
 
 def round_letters(seen: str) -> str:
@@ -128,9 +130,6 @@ def _figure(core: str, known: str) -> str | None:
     if not ours or not theirs:
         return None
     (before, digits, after), (lead, number, tail) = ours.groups(), theirs.groups()
-    extra, bare = re.sub(r"\D", "", digits), re.sub(r"\D", "", number)
-    if "+" in lead + tail and extra in ("4" + bare, bare + "4"):  # the model may see a plus as a 4
-        digits = number
     count = [len(re.sub(r"\D", "", part)) for part in (digits, number)]
     if abs(count[0] - count[1]) > 1 or _LATIN.search(core + known):
         return None
@@ -187,6 +186,17 @@ def _word(token: str, other: str, sure: float) -> str:
         return token
     if degrees := _temperature(core, known):
         return token if degrees == core else _as_written(before + degrees + after, token)
+    if known.startswith(("+", "-")) and core == known[1:] + known[0] and known[1:2].isdigit():  # the same sign, and Tesseract has it before the number
+        return _as_written(before + known + after, token)
+    if _PLUS.search(known) and not _LATIN.search(core + known) and not _HEBREW.search(core):
+        # The model saw few plus signs in training: for one it writes a star, a minus, a 4 or nothing. So the sign and how many digits
+        # there are come from Tesseract, however sure it is, and only the digits themselves from the model.
+        if core[0] == known[0] == "(":
+            before, core, known = before + "(", core[1:], known[1:]
+        if core[-1:] == known[-1:] == ")":
+            core, known, after = core[:-1], known[:-1], ")" + after
+        new = _figure(core, known) if len(re.sub(r"\D", "", core)) == len(re.sub(r"\D", "", known)) else known
+        return token if new is None or new == core else _as_written(before + new + after, token)
     if sure < SURE:
         return token
     if _digits_in_hebrew(core, known):
@@ -265,6 +275,10 @@ def settle(text: str, first: str, words=()) -> str:
     sure = {_plain(word): confidence for word, confidence in words}
     known = [word for word in _plain(first).split() if word]
     words = _measures(text.split(), known)
+    plus = {re.sub(r"\D", "", word) for word in known if _PLUS.search(word)}
+    for i in range(len(words) - 2, -1, -1):  # "* 54" for "+54"
+        if plus and not words[i].strip(_SIGN_MARKS) and re.sub(r"\D", "", words[i + 1]) in plus:
+            words[i:i + 2] = [words[i] + words[i + 1]]
     out = []
 
     def key(word: str) -> str:  # a word is the same whatever sign was seen on it
@@ -274,9 +288,15 @@ def settle(text: str, first: str, words=()) -> str:
         theirs, ours = known[a0:a1], words[b0:b1]
         if kind == "delete" and theirs == ["|"] and out and b0 < len(words) and not out[-1].endswith(":"):  # after a label it is the field's frame
             out.append("|")
+        elif kind == "delete" and theirs == ["+"] and sure.get("+", 100.0) >= SURE and out and out[-1][-1:].isdigit() and words[b0:] and words[b0][:1].isdigit():  # "3 + 5"
+            out.append("+")
         elif kind == "replace":
             i = 0
             for token in ours:
+                if theirs[i:i + 1] == ["+"] and (token == "4" or not token.strip(_SIGN_MARKS)) and len(ours) == len(theirs):
+                    out.append("+")
+                    i += 1
+                    continue
                 if theirs[i:i + 1] == ["|"] and token in _BARS:
                     out.append("|")
                     i += 1
