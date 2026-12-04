@@ -886,6 +886,7 @@ def read_pdf(body: bytes, doc: Document) -> None:
         pages = min(len(pdf), doc._max_pages)
         page_limit(doc, len(pdf))
         corrected = correct_sizes(pdf, pages)
+        suggest_pointed = (doc._ocr_settings or {}).pop("detect_pointed", False)
         verdict = document_is_rtl(pdf, pages)
         doc._rtl = verdict if verdict is not None else _language_is_rtl(doc)
         eth_fonts = eth_fonts_of(pdf, pages) if doc.options.get("repairs", True) else frozenset()
@@ -923,6 +924,23 @@ def read_pdf(body: bytes, doc: Document) -> None:
             _report_page_text_losses(doc, record, first_unread)
         if doc.options.get("check_numbers"):
             _check_numbers(doc, pdf, doc.options["check_numbers"])
+        if suggest_pointed:
+            from contextlib import closing
+
+            from heocr.ocr import pointed_hint
+
+            def preview(index):
+                try:
+                    with closing(pdf[index]) as page:
+                        if not doc.options.get("force_ocr"):
+                            with closing(page.get_textpage()) as text:
+                                if text.count_chars():
+                                    return None
+                        return pointed_hint.preview_pdf(page, pointed_hint.EDGE)
+                except (pdfium.PdfiumError, MemoryError) as exc:
+                    raise OSError("PDF page could not be sampled") from exc
+
+            routes.detect_pointed(doc, pages, preview)
     finally:
         pdf.close()
     if doc.options.get("repairs", True):
@@ -3191,7 +3209,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         read = crnn.read_pieces(doc, image, pieces, read, scale)
         result = OcrResult([line for line, _ in read])
     first_block, first_unread = len(doc.blocks), len(doc.unread)
-    characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale)
+    characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width)
     if _line_model_reads(doc):
         crnn.mark_blocks(doc, doc.blocks[first_block:])
     if confirm:
@@ -3301,9 +3319,10 @@ def _bracket_boxes(gray, read, pieces) -> int:
     return bracketcells.settle(read, pieces, crop, bracket_boxes)
 
 
-def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float) -> tuple[int, bool]:
+def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, width: int) -> tuple[int, bool]:
     """The pieces' lines as blocks in reading order, tables in rows. Returns the characters and whether there are tables."""
     from heocr.ocr import pieces as found
+    from heocr.ocr.signatories import order_signatories
 
     level = found.Level(pieces)
     on_page = {id(item): item.bbox for line, _ in read for item in (line, *line.words)}
@@ -3360,9 +3379,13 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
             count = 0
             for in_rows, group in _row_runs(part):
                 joined = [_one_line(row, group[0][1] if in_rows else number) for row, number in group]
+                signers = order_signatories(joined, width, captions_only=True) if in_rows and doc._rtl else None
+                flags = ["ocr_photo_pieces", *(["ocr_rows"] if in_rows else [])]
+                if signers is not None:
+                    joined = signers
+                    flags.append("reading_order_ocr_signatories")
                 first = len(doc.blocks)
-                count += _ocr_blocks(doc, index, engine, OcrResult(joined), scale,
-                                     flags=["ocr_photo_pieces", *(["ocr_rows"] if in_rows else [])])
+                count += _ocr_blocks(doc, index, engine, OcrResult(joined), scale, flags=flags)
                 if in_rows:
                     rows = iter(joined)
                     for block in doc.blocks[first:]:
@@ -4025,10 +4048,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             flags = flags + ["reading_order_ocr_items"]
     level_tables = _level_ocr_tables(unruled, places)
     untabled.lines = _split_ocr_table_paragraphs(untabled.lines, unruled, places, level_tables)
-    if doc._rtl and not (doc._photo or camera_jpeg or grids or rectified or page_failed):
+    if doc._rtl and not (doc._photo or camera_jpeg or page_failed):
         from heocr.ocr.signatories import order_signatories
 
-        signatories = order_signatories(untabled.lines, page_image.width)
+        signatories = order_signatories(untabled.lines, page_image.width, captions_only=bool(grids or rectified))
         if signatories is not None:
             untabled = OcrResult(signatories, untabled.line_model_sha256)
             flags = flags + ["reading_order_ocr_signatories"]
