@@ -68,6 +68,13 @@ A PDF page with a good text layer, and an office or web file, is read by heocr's
 
 ## Automatic OCR routing
 
+When no model is named, heocr can suggest `--ocr-model pointed` for raster
+Hebrew with sustained vowel marks. The hint requires at least two pages and
+five marked lines in the sample. It appears in `options.ocr.model_route` and
+on the command line unless quiet mode is on. Use `--no-ocr-pointed` or
+`ocr_pointed=False` to skip the hint. Run `heocr --download-model pointed`
+to install the pointed page model and line reader.
+
 Automatic routing is experimental. Opt in with `--ocr-model auto`. Install the
 four measured models once, then use Automatic or a manual selector:
 

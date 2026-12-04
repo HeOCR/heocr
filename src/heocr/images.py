@@ -85,6 +85,7 @@ def read_image(body: bytes, doc: Document) -> None:
         doc.flags.append("image_frames_skipped")
     doc.page_count = frames
     pages = page_limit(doc, frames)
+    suggest_pointed = (doc._ocr_settings or {}).pop("detect_pointed", False)
     for index in range(pages):
         if time_up(doc):
             pages_left_unread(doc, index, pages)
@@ -158,3 +159,12 @@ def read_image(body: bytes, doc: Document) -> None:
             from heocr.pdf.checkboxes import append_checkmarks
 
             append_checkmarks(doc, index, options["form_image"], scale)
+
+    if suggest_pointed:
+        from heocr.ocr import routes
+
+        def preview(index):
+            image.seek(index)
+            return _oriented(image)
+
+        routes.detect_pointed(doc, pages, preview)

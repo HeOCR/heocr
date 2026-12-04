@@ -6,6 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **HeOCR can suggest the pointed OCR reader.** Scans with at least two pages and sustained vowel marks get the hint in the OCR record and on the command line. Use `--no-ocr-pointed` to turn it off.
 ## 0.4.2
 
 ### Scans are read better
