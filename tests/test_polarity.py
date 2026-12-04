@@ -3,7 +3,7 @@ import unittest
 from PIL import Image, ImageDraw
 
 from heocr.ocr.crnn import LineReading, number_reading, ordered_as
-from heocr.ocr.polarity import correct_printed_sign
+from heocr.ocr.polarity import correct_printed_sign, word_signs
 from heocr.ocr.settle import settle
 from tests.synth.sign_settlement import cases, check
 
@@ -24,6 +24,20 @@ class PolarityTest(unittest.TestCase):
         self.assertEqual(correct_printed_sign("Temperature -17°C", crop), ("Temperature -17°C", None))
         draw.line((6, 32, 24, 32), fill=35, width=2)  # the separate bar of a tolerance
         self.assertEqual(correct_printed_sign("-17°C", crop), ("-17°C", None))
+
+    def test_word_boxes_resolve_separate_disagreements_on_one_line(self):
+        plus, minus = (Image.new("L", (95, 38), 248) for _ in range(2))
+        for crop in (plus, minus):
+            draw = ImageDraw.Draw(crop)
+            draw.rectangle((30, 5, 34, 32), fill=35)
+            draw.rectangle((42, 5, 52, 32), fill=35)
+            draw.line((6, 19, 24, 19), fill=35, width=2)
+        ImageDraw.Draw(plus).line((15, 10, 15, 28), fill=35, width=2)
+        first, second = "A: -28kg B: +17°C", "A: +28kg B: -17°C"
+        self.assertEqual(word_signs(first, second, "A: 28kg B: 17°C", (("-28kg", minus), ("+17°C", plus)),
+                                    lambda crop: crop), ("A: -28kg B: +17°C", "- +"))
+        self.assertEqual(word_signs(first, second, "A: 28kg B: 17°C", (("-28kg", minus), ("28", plus)),
+                                    lambda crop: crop), ("A: 28kg B: 17°C", None))
 
     def test_generated_sign_agreement_ignores_confidence_unit_and_placement(self):
         for case in cases(1200):
@@ -49,6 +63,7 @@ class PolarityTest(unittest.TestCase):
     def test_dashes_in_phone_numbers_dates_and_labels_are_not_signs(self):
         pairs = (
             ("04-5101184", "5101184 04-"),
+            ("+972-4-5550152", "972 4 5550152+"),
             ("תאריך לידה:—17/1/08", "תאריך לידה–-17/1/08"),
             ('תקנות התשפ"ו-2026', 'תקנות התשפ"ו -2026'),
             ('תקנות התשנ״ו-31996', 'תקנות התשנ"ו -11996'),

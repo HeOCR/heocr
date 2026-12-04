@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
-from heocr.ocr.polarity import correct_printed_sign, reconcile
+from heocr.ocr.polarity import correct_printed_sign, reconcile, word_signs
 from heocr.ocr.settle import digits_gone, latin_line, mostly_latin, pointed_words, round_letters, settle, signed, values
 
 SCHEMA = "heocr.crnn.line.v1"
@@ -174,10 +174,15 @@ def _with_polarity(first: str, reading: LineReading, text: str) -> LineReading:
     return reading._replace(text=text, raw=raw, polarity=evidence if any(evidence) else reading.polarity)
 
 
-def _with_printed_sign(reading: LineReading, image, box) -> LineReading:
-    if not any(reading.polarity) or any("±" in evidence for evidence in reading.polarity):
+def _with_printed_sign(reading: LineReading, image, box, first="", words=(), scale=1.) -> LineReading:
+    if not any(reading.polarity):
         return reading
-    text, mark = correct_printed_sign(reading.text, image.crop(box))
+    def crop_word(word_box):
+        return image.crop(line_box(image, word_box, scale, .10, .12))
+
+    text, mark = word_signs(first, reading.raw or "", reading.text, words, crop_word) if words else (reading.text, None)
+    if mark is None and not any("±" in evidence for evidence in reading.polarity):
+        text, mark = correct_printed_sign(text, image.crop(box))
     return reading._replace(text=text, printed_sign=mark, words=None) if mark else reading
 
 
@@ -589,7 +594,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         differ += notes
         for line, reading, box in zip(block.lines, readings, boxes, strict=True):
             if reading is not None:
-                reading = _with_printed_sign(reading, image, box)
+                reading = _with_printed_sign(reading, image, box, line.text, line._word_boxes, scale)
                 if number_disagrees(line.text, reading):
                     differ.append(number_reading(line._words, line.text, reading, line.bbox))
                 line.text = reading.text

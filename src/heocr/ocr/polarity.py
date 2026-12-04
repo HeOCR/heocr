@@ -19,7 +19,7 @@ _POST = re.compile(rf"(?:{_UNIT}\s*|\s+{_UNIT}\s*)({_MARKS})")
 _CONTROLS = str.maketrans(dict.fromkeys("\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069", " "))
 _MINUS = str.maketrans({"−": "-"})
 _OFFSET = re.compile(r"\b(?:UTC|GMT)$")
-_PHONE = re.compile(r"(?<![\w+])0\d{1,2}-\d{6,8}(?!\d)")
+_PHONE = re.compile(r"(?<![\w+])(?:0\d{1,2}-\d{6,8}|\+\d{1,3}-\d{1,4}-\d{5,8}|\+\d{1,3}(?: \d{1,4}){2,4})(?!\d)")
 _DATE = re.compile(r"\d{1,2}([./])\d{1,2}\1\d{2,4}")
 _YEAR = re.compile(r"\b(?:ה)?תש[א-ת]*[\"״׳'][א-ת]+\s*[-−–—]*\s*$")
 _QUANTITY = re.compile(rf"\s*[+−-]?\s*(?P<value>[.,]?\d+(?:[.,]\d+)*(?:\s*{_UNIT})?)\s*[+−-]?\s*")
@@ -76,7 +76,7 @@ def _fields(text: str) -> list[_Field]:
         last = suffix[1] if suffix else _ATTACHED_UNIT.match(view, end).end()
         protected = (any(a <= start < b for a, b in phone) or bool(_DATE.fullmatch(number[0]))
                      or bool(_YEAR.search(view[:start]))
-                     or bool(view[start - 1:start].isalpha()))
+                     or (view[start - 1:start].isalpha() and not _OFFSET.search(view[:start])))
         signs = frozenset(c for a, b in marks for c in view[a:b].translate(_MINUS) if c in _SIGNS)
         before = view[:first].rstrip()[-1:]
         after = view[last:].lstrip()[:1]
@@ -166,8 +166,8 @@ def _cross(mask) -> bool:
     return across.mean() <= .08
 
 
-def printed_sign(crop) -> str | None:
-    """Read an isolated plus or minus at an edge of a single quantity's line box."""
+def printed_sign(crop, *, inner=False) -> str | None:
+    """Read an isolated plus or minus at the edge of a single quantity."""
     import numpy as np
 
     from heocr.ocr.signs import CONTRAST, _parts
@@ -190,13 +190,14 @@ def printed_sign(crop) -> str | None:
     if len(boxes) < 2:
         return None
     found = []
-    for indices in ((0, 1), (-1, -2)):
-        x, y, right, bottom, area = boxes[indices[0]]
-        near = boxes[indices[1]]
+    for i in range(len(boxes)) if inner else (0, len(boxes) - 1):
+        x, y, right, bottom, area = boxes[i]
+        neighbors = boxes[max(0, i - 1):i] + boxes[i + 1:i + 2]
         w, h = right - x, bottom - y
         # Do not inspect joined glyphs or cropped strokes. A second mark beside the same x-span can be the bar of ±.
         if (not (0 < x < right < width and 0 < y < bottom < height and .16 * height <= w <= height)
-                or max(near[0] - right, x - near[2]) <= 0 or near[3] - near[1] < .43 * height):
+                or any(max(near[0] - right, x - near[2]) <= 0 for near in neighbors)
+                or not any(b - t >= .43 * height for j, (_, t, _, b, _) in enumerate(boxes) if j != i)):
             continue
         if .32 * height <= h <= .9 * height and _cross(ink[y:bottom, x:right]):
             found.append("+")
@@ -215,3 +216,36 @@ def correct_printed_sign(text: str, crop) -> tuple[str, str | None]:
     if current.startswith(sign) or current.endswith(sign) or sign == "-" and (current.startswith("−") or current.endswith("−")):
         return text, None
     return sign + value, sign
+
+
+def word_signs(first: str, second: str, text: str, words, crop_word) -> tuple[str, str | None]:
+    """Settle signs from the image of a uniquely matched Tesseract word."""
+    fields = _fields(text)
+    one, two = (_onto(_fields(value), fields) for value in (first, second))
+    counts = Counter(field.key for field in fields)
+    boxes = {}
+    for word, box in words:
+        parts = _fields(word)
+        if len(parts) == 1 and not parts[0].protected:
+            boxes.setdefault(parts[0].key, []).append((word, box, parts[0]))
+    edits, signs = [], []
+    for i, field in enumerate(fields):
+        a, b = one.get(i), two.get(i)
+        sa, sb = _signs(a, b), _signs(b, a)
+        matched = boxes.get(field.key, ())
+        if field.protected or sa == sb or "±" in sa | sb or counts[field.key] != 1 or len(matched) != 1:
+            continue
+        word, box, word_field = matched[0]
+        if not word_field.signs and not _QUANTITY.fullmatch(word.translate(_CONTROLS)):
+            continue
+        sign = printed_sign(crop_word(box), inner=True)
+        if not sign or field.signs == {sign}:
+            continue
+        signs.append(sign)
+        if field.marks:
+            edits.extend((start, end, sign if j == 0 else "") for j, (start, end) in enumerate(field.marks))
+        else:
+            edits.append((field.start, field.start, sign))
+    for start, end, sign in sorted(edits, reverse=True):
+        text = text[:start] + sign + text[end:]
+    return text, " ".join(signs) or None

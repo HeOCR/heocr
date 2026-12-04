@@ -2474,6 +2474,7 @@ def _ocr_blocks(
         lines = [Line(line.text, placed(line.bbox),
                       number_boxes=numberflags.number_locations(line.text, line.words, placed) if locate_numbers else None,
                       _words=tuple((word.text, word.confidence) for word in line.words) if doc._crnn is not None else (),
+                      _word_boxes=tuple((word.text, placed(word.bbox)) for word in line.words) if doc._crnn is not None else (),
                       _inserted=any(word.inserted for word in line.words))
                  for line in group]
         block = _ocr_block(index, engine, lines, group, dpi, flags, attached)
