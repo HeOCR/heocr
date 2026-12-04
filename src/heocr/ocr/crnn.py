@@ -571,7 +571,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
     return difference
 
 
-def read_pieces(doc, image, pieces, read, scale: float) -> list:
+def read_pieces(doc, image, pieces, read, scale: float, *, crop=None) -> list:
     """The lines of a photo read piece by piece (``heocr.ocr.pieces``), with the model's text where it has one. Returns the pairs
     of line and piece as ``read`` has them; a piece Tesseract found no words in can come in. A line keeps Tesseract's text for
     the same reasons as on a page read whole. Each cut is the piece as photographed: the model saw bad photos in training, and
@@ -592,7 +592,11 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
     gray = image.convert("L")
     paper = int(median(gray.resize((32, 32)).tobytes()))
     first = {i: line for line, i in read}
-    readings = reader.read_many([found.cut(gray, piece, found._near(pieces, i), paper)[0] for i, piece in enumerate(pieces)])
+    if crop is None:
+        crops = [found.cut(gray, piece, found._near(pieces, i), paper)[0] for i, piece in enumerate(pieces)]
+    else:
+        crops = [crop(i) for i in range(len(pieces))]
+    readings = reader.read_many(crops)
     out = []
     for i, (piece, reading) in enumerate(zip(pieces, readings)):
         line = first.get(i)
@@ -635,12 +639,12 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
     return out
 
 
-def mark_blocks(doc, blocks) -> None:
+def mark_blocks(doc, blocks, *, layout_engine="tesseract") -> None:
     """Say in the blocks of a page read piece by piece whose reading their text is, as ``read_page_lines`` does."""
     for block in blocks:
         found = block.ocr or {}
         kept = {key: value for key, value in found.items() if key in ("dpi", "status")}
-        block.ocr = {**kept, "engine": "crnn", "layout_engine": "tesseract", "model_sha256": doc._crnn.sha256,
+        block.ocr = {**kept, "engine": "crnn", "layout_engine": layout_engine, "model_sha256": doc._crnn.sha256,
                      "layout_words": found.get("words", 0), "layout_confidence": found.get("mean_confidence")}
         block.tool = doc._crnn.version
 

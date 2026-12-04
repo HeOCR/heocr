@@ -2746,7 +2746,7 @@ PLAIN_REREAD_PIECE = 4  # words: a line this short may be a table cell
 PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by side, and the reading is a scrambled table
 PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
-                         "tick_boxes", "digit_boxes", "under_stamps", "line_reader"}
+                         "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "print_layout"}
 BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
@@ -2850,6 +2850,9 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
 def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                        rendered, *, turn, **options) -> None:
     """``_ocr_page_kept``, once it is known whether the page is a photo."""
+    if (doc._ocr_settings or {}).get("print_layout") and _ocr_print_pieces(
+            doc, index, page, width, height, page_class, signals, text, flags, rendered, turn):
+        return
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     pieces, sure = None, False
     by_camera = doc._photo and _reads_photos(doc)
@@ -3043,6 +3046,61 @@ def _letters_by_sureness(blocks) -> float:
                * min(1.0, max(0.0, ((_judged_by(block) or 0) - PIECES_HALF_SURE + 10) / 20)) for block in blocks)
 
 
+def _ocr_print_pieces(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn) -> bool:
+    """Read a named print scan with the print reader and the detector's reading order."""
+    from heocr.models import PRINT_LINE_READER
+    from heocr.ocr import crnn, pieces as found
+
+    full_image = signals.get("image_coverage", 1.0 if page_class == "T5" else 0.0) >= PAGE_IMAGE
+    if (doc._crnn is None or doc._crnn.sha256 != PRINT_LINE_READER.sha256 or not _ordinary_reading(doc)
+            or not doc._rtl or not full_image or time_up(doc)):
+        return False
+    detector = found.detector_for(doc)
+    engine = engine_for(doc)
+    if detector is None or engine is None or engine.psm != 3:
+        return False
+    image, scale = rendered if rendered is not None else _render(page)
+    size = image.width / scale, image.height / scale
+    if turn is not None:
+        image = turn[1]
+    pieces = detector.find(image)
+    if not pieces or not found.upright(pieces):
+        return False
+    from heocr.ocr.ink_padding import InkPadding
+
+    pieces = found.cut_apart(image, pieces)
+    padding = InkPadding(image, pieces)
+    try:
+        read = crnn.read_pieces(doc, image, pieces, [], scale, crop=padding.crop)
+    except ValueError:  # leave a failed line reader to the ordinary path
+        return False
+    if not read or time_up(doc):
+        return False
+    first_block, first_unread = len(doc.blocks), len(doc.unread)
+    count, tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale,
+                                     photo_order=True, layout_flag="ocr_print_pieces")
+    crnn.mark_blocks(doc, doc.blocks[first_block:], layout_engine="ppocrv5")
+    signals = {**signals, "render_dpi": round(scale * 72, 1), "ocr_pieces": len(pieces)}
+    flags = [*flags, "ocr_print_pieces"] + (["unruled_tables"] if tables else [])
+    unread = found.unread_share(pieces, read)
+    ink_short, outside = short_for_ink(image, OcrResult([line for line, _ in read]))
+    short = unread >= found.UNREAD_SHARE or ink_short
+    if short:
+        flags.append("ocr_short_for_ink")
+        doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index,
+                                 detail="The print layout left ink or detected text unread."))
+    if turn is not None:
+        signals["ocr_page_turn_degrees"] = turn[0]
+        flags.append("ocr_page_turned")
+        _unquarter_records(doc, first_block, first_unread, index, turn[0], size)
+    doc.pages.append(Page(index, width, height, page_class, "ocr", signals,
+                          {"chars_total": text.chars_total, "chars_read": 0, "chars_ocr": count,
+                           "pieces_unread_share": unread, "ink_outside_ocr_share": outside,
+                           "status": "partial" if short else "ocr"}, flags,
+                          ink_unread=ink_short and round(outside, 2) >= PLAIN_REREAD_INK))
+    return True
+
+
 def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn,
                       *, confirm: bool = False, drop: bool = False) -> tuple:
     """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so, and the turn the
@@ -3208,7 +3266,8 @@ def _bracket_boxes(gray, read, pieces) -> int:
     return bracketcells.settle(read, pieces, crop, bracket_boxes)
 
 
-def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float) -> tuple[int, bool]:
+def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, *,
+                      photo_order=False, layout_flag="ocr_photo_pieces") -> tuple[int, bool]:
     """The pieces' lines as blocks in reading order, tables in rows. Returns the characters and whether there are tables."""
     from heocr.ocr import pieces as found
 
@@ -3224,7 +3283,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
 
     lines = [line for line, _ in read]
     place(level.rows())
-    columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
+    columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not (doc._photo or photo_order) else [lines]
     found_tables = [table_rows(column, scale, doc._rtl, cell_lines=True) if OCR_TABLE_ROWS else [] for column in columns]
     place(level.boxes)
     parts = []  # a table splits its page column: what is above it, the table, what is below
@@ -3261,7 +3320,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
         if isinstance(part, TableRows):
             blocks, count = _ocr_row_tables(doc, index, engine, [part], scale)
             for block in blocks:
-                block.flags.append("ocr_photo_pieces")
+                block.flags.append(layout_flag)
             doc.blocks.extend(blocks)
         else:
             count = 0
@@ -3269,7 +3328,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                 joined = [_one_line(row, group[0][1] if in_rows else number) for row, number in group]
                 first = len(doc.blocks)
                 count += _ocr_blocks(doc, index, engine, OcrResult(joined), scale,
-                                     flags=["ocr_photo_pieces", *(["ocr_rows"] if in_rows else [])])
+                                     flags=[layout_flag, *(["ocr_rows"] if in_rows else [])])
                 if in_rows:
                     rows = iter(joined)
                     for block in doc.blocks[first:]:
