@@ -40,6 +40,22 @@ def column_major() -> list[OcrLine]:
 
 
 class OcrRowsTest(unittest.TestCase):
+    def test_tilted_table_requires_text_above_and_in_its_column(self) -> None:
+        from heocr.pdf import reader
+
+        places = Layout(.65, 1240)
+        tables = table_rows(column_major(), SCALE, rtl=True)
+        bounds = reader._level_ocr_tables(tables, places)
+        below = line([("תודה", 1400, 1540)], 655, "text")
+        caption = line([("סיכום", 1400, 1540)], 220, "text")
+        adjacent = line([("הערה", 500, 640)], 220, "text")
+        alongside = line([("הערה", 1400, 1540)], 320, "text")
+        self.assertNotEqual(reader._split_ocr_table_paragraphs([caption, below], tables, places, bounds)[1].paragraph,
+                            below.paragraph)
+        for previous in (adjacent, alongside):
+            self.assertEqual(reader._split_ocr_table_paragraphs([previous, below], tables, places, bounds),
+                             [previous, below])
+
     def test_one_alphabetical_sequence_continues_down_both_columns(self) -> None:
         right = ("אגוז", "בצל", "גזר", "דבש", "ורד", "חיטה")
         left = ("כרוב", "לימון", "מלח", "נענע", "פלפל", "תאנה")
