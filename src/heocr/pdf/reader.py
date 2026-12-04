@@ -3091,6 +3091,10 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         read = crnn.read_pieces(doc, image, pieces, read, scale)
         result = OcrResult([line for line, _ in read])
     first_block, first_unread = len(doc.blocks), len(doc.unread)
+    if doc._rtl and doc.options.get("repairs", True):
+        from heocr.ocr import bullets
+
+        bullets.restore(gray, result.lines, original_page=True)
     characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale)
     if _line_model_reads(doc):
         crnn.mark_blocks(doc, doc.blocks[first_block:])
