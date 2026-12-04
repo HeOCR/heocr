@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
-from heocr.ocr.settle import digits_gone, latin_line, mostly_latin, round_letters, settle, signed, values
+from heocr.ocr.settle import digits_gone, latin_line, mostly_latin, pointed_words, round_letters, settle, signed, values
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
@@ -190,6 +190,16 @@ def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
     return reading._replace(text=text, signs=tuple(map(" ".join, signs)))
 
 
+def _settles_words(reader) -> bool:
+    """Whether the model is the reader of modern scans (or the caller's own), for which ``settle_unsure_words`` was chosen."""
+    return getattr(reader, "settles_words", True)
+
+
+def _settled_by(reader, reading: LineReading, words) -> str:
+    """The line with Tesseract's words where its reader is unsure, or for older print with Tesseract's niqqud on single words."""
+    return settle_unsure_words(reading.text, reading.unsure, words) if _settles_words(reader) else pointed_words(reading.text, words)
+
+
 def _sureness(line) -> float:
     """Tesseract's average confidence in a line's words."""
     return sum(confidence for _, confidence in line._words) / len(line._words) if line._words else 0.0
@@ -232,7 +242,7 @@ def ctc_characters(tokens, alphabet: tuple[str, ...], sure=None, wide: float = m
     for frame, token in enumerate(tokens):
         probability = 1.0 if sure is None else float(sure[frame])
         if token and token != previous:
-            letter = alphabet[token - 1]
+            letter = alphabet[token - 1].replace("\u05ba", "\u05b9")  # the holam of a vav has a code of its own that nobody writes
             if last is not None and frame - last >= wide and letter != " " and letters[-1] != " ":
                 letters.append(" ")
                 certain.append(1.0)
@@ -453,18 +463,26 @@ class CrnnReader:
         return results
 
 
-def line_reader_for(doc) -> CrnnReader | None:
-    """HeOCR's own line reader of scans, loaded once for the document; None, with a document flag, when it cannot run here."""
-    from heocr.models import LINE_READER, ModelError, locate
+def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
+    """HeOCR's own line reader that goes with a Tesseract model (``heocr.models.LINE_READERS``), loaded once for the document; None
+    when it cannot run here. The document then has a flag, and the command line says how to get the reader of older print."""
+    from heocr.models import LINE_READERS, ModelError, locate
 
-    key = ("line_reader",)
+    model, limit = LINE_READERS[tesseract_model]
+    key = ("line_reader", tesseract_model)
     if key not in doc._ocr_engines:
         try:
-            doc._ocr_engines[key] = CrnnReader(locate(LINE_READER), LINE_READER.sha256)
-            doc.components[f"line_reader:{LINE_READER.name}"] = f"sha256:{LINE_READER.sha256}"
+            reader = CrnnReader(locate(model), model.sha256)
+            if limit is not None:
+                reader.min_confidence = limit
+            reader.settles_words = model.bundled  # ``settle_unsure_words`` was chosen on modern documents
+            doc._ocr_engines[key] = reader
+            doc.components[f"line_reader:{model.name}"] = f"sha256:{model.sha256}"
         except (ModelError, ValueError):  # its file, onnxruntime or numpy is missing
             doc._ocr_engines[key] = None
-            doc.flags.append("line_reader_unavailable")
+            flag = "line_reader_unavailable" if model.bundled else "print_line_reader_unavailable"
+            if flag not in doc.flags:
+                doc.flags.append(flag)
     return doc._ocr_engines[key]
 
 
@@ -492,8 +510,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         position += len(boxes)
         original = block.text
         readings = [reading and ordered_as(reading, line.text, line._words) for line, reading in zip(block.lines, readings, strict=True)]
-        readings = [reading and reading._replace(text=settle_unsure_words(reading.text, reading.unsure, line._words))
-                    for line, reading in zip(block.lines, readings, strict=True)]
+        readings = [reading and reading._replace(text=_settled_by(reader, reading, line._words)) for line, reading in zip(block.lines, readings, strict=True)]
         latin = [reading and _left_to_tesseract(line.text, reading) for line, reading in zip(block.lines, readings, strict=True)]
         readings = [entry if entry and entry.text != line.text else reading for entry, line, reading in zip(latin, block.lines, readings, strict=True)]
         latin = [entry and entry.text == line.text and entry for entry, line in zip(latin, block.lines, strict=True)]
@@ -581,7 +598,9 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
         line = first.get(i)
         before = line.text if line is not None else ""
         if reading is not None:
-            reading = ordered_as(reading, before, [(word.text, word.confidence) for word in line.words] if line is not None else ())
+            seen = [(word.text, word.confidence) for word in line.words] if line is not None else ()
+            reading = ordered_as(reading, before, seen)
+            reading = reading._replace(text=_settled_by(reader, reading, seen)) if not _settles_words(reader) else reading
         latin = _left_to_tesseract(before, reading) if line is not None and reading is not None else None
         if latin and latin.text != before:
             reading = latin
@@ -650,7 +669,9 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
     read_any = False
     for k, line in enumerate(lines):
         reading = found[k] if k in found else LineReading("")
-        reading = reading and ordered_as(reading, line.text, [(word.text, word.confidence) for word in line.words])
+        seen = [(word.text, word.confidence) for word in line.words]
+        reading = reading and ordered_as(reading, line.text, seen)
+        reading = reading._replace(text=_settled_by(reader, reading, seen)) if reading and not _settles_words(reader) else reading
         if reading is not None and line.text.strip() and (latin := _left_to_tesseract(line.text, reading)):
             readings.append(latin)
             read_any = read_any or latin.text != line.text or any(latin.signs)

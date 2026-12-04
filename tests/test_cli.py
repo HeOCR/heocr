@@ -137,6 +137,19 @@ class CliTest(unittest.TestCase):
         self.assertIn("heocr --download-model ppocrv5_mobile_det", err.getvalue())
         self.assertNotIn("download-model auto", err.getvalue())
 
+    def test_a_missing_line_reader_of_older_print_is_reported_once_with_the_way_to_get_it(self) -> None:
+        from unittest import mock
+
+        import heocr.cli
+
+        doc = heocr.extract(self.input, ocr=False)
+        doc.flags.append("print_line_reader_unavailable")
+        err = io.StringIO()
+        with mock.patch.object(heocr.cli, "extract", return_value=doc), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(main([str(self.input), "-q"]), 0)
+        self.assertEqual(err.getvalue().count("heocr --download-model heocr_lines_print"), 1)
+        self.assertIn("31 MB", err.getvalue())
+
     def test_a_missing_ocr_model_is_reported_even_when_quiet(self) -> None:
         # An install from the repository has no bundled models: stock Tesseract reads instead, and says so.
         from unittest import mock

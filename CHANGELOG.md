@@ -17,6 +17,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 - Scanned tables keep wrapped and spanning headings together, and tables with only horizontal rules keep their rows. A caption, its table and the text below it stay in order. Levelling a tilted scan preserves the spacing evidence that keeps table rows together. A faint table that was read with only some of its columns can get a second reading (#364, #367, #370, #379, #382).
 - Close columns are read one at a time, including on yellowed scans and in some PDFs printed by a browser. A vertical rule can separate two columns of print. In a Hebrew PDF, numbered notes can establish right-to-left column order even when the notes are mainly in English (#355, #359, #365, #369, #384).
 
+### Older and pointed print
+
+- Old, literary and pointed scans have a line reader of their own. For example, `heocr --download-model pointed` installs the pointed model and its shared line reader. Select the kind with `--ocr-model pointed`, `--ocr-model old-print` or `--ocr-model modern-literature`. If the line reader is missing, HeOCR reports it and reads with Tesseract. Single pointed words can keep the niqqud that Tesseract found (#374).
+
 ### Other fixes
 
 - Scanned form marks produce the same output with less repeated work (#380).
@@ -26,6 +30,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - Review `#` and `&` inside Hebrew lines, especially beside numbers. Formulas, mathematical notation and file paths can still lose signs or come out in the wrong order.
 - Note marks and the vertical bars between fields can be mistaken for text or left out. Check the original when these marks or a figure matter.
+- Scans set in a digital Rashi font can read worse with the older-print line reader. Use `--no-ocr-line-reader` to compare.
 
 ## 0.4.1 (2026-12-03)
 

@@ -91,7 +91,8 @@ def _parser() -> argparse.ArgumentParser:
         "--download-model",
         metavar="NAME",
         help="install a SHA-256-verified model in the local cache (the default recognizer and the photo detector are already in the release wheel). "
-        "Use auto to install all four measured models and the photo detector.",
+        "A model of old, literary or pointed print brings its line reader with it (31 MB), and the kind's name works too "
+        "(old-print, modern-literature, pointed). Use auto to install all four measured models, the photo detector and the line readers.",
     )
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
                         help="opt into experimental OCR routing for a declared capture")
@@ -204,15 +205,19 @@ def _main(argv: list[str] | None = None) -> int:
             parser.error("phone specialist options cannot download a model")
         if args.ocr_hybrid_dry_run:
             parser.error("--ocr-hybrid-dry-run cannot download a model")
-        from heocr.models import ModelError, download, other_files
+        from heocr.models import PRINT_LINE_READER, ModelError, download, files_for, other_files
 
-        names = (*candidates().values(), *other_files()) if args.download_model == "auto" else (args.download_model,)
+        names = (*candidates().values(), *other_files()) if args.download_model == "auto" else files_for(args.download_model)
         try:
             for name in names:
+                if name == PRINT_LINE_READER.name and args.download_model not in ("auto", name):
+                    print(f"heocr: also fetching the line reader of this kind of print ({name}, {PRINT_LINE_READER.size / 1e6:.0f} MB)", file=sys.stderr)
                 path = download(name)
                 print(f"heocr: {name} is ready ({path.name}, sha256 checked)", file=sys.stderr)
         except (ModelError, OSError) as exc:
             print(f"heocr: {exc}", file=sys.stderr)
+            if str(exc).startswith("unknown model"):
+                print(f"heocr: or a kind of print: {', '.join(candidates())}; or auto for all", file=sys.stderr)
             return 1
         return 0
     if args.file is None:
@@ -369,6 +374,9 @@ def _main(argv: list[str] | None = None) -> int:
         print("heocr: this page looks like a photo, but the photo reader's file (ppocrv5_mobile_det.onnx) is not installed, "
               "so it was read the ordinary way. Release wheels of heocr include it; otherwise run "
               "heocr --download-model ppocrv5_mobile_det once.", file=sys.stderr)
+    if "print_line_reader_unavailable" in doc.flags:
+        print("heocr: old, literary and pointed print is read better with its line reader, which is not installed. "
+              "Run heocr --download-model heocr_lines_print once (31 MB).", file=sys.stderr)
     if "ocr_old_print_model_unavailable" in doc.flags:
         print("heocr: warning: the local P-hist v2 model is missing or failed its pin. Using router v2.", file=sys.stderr)
     if "ocr_hybrid_local_fallback" in doc.flags:
