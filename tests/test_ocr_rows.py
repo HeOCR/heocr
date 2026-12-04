@@ -40,6 +40,22 @@ def column_major() -> list[OcrLine]:
 
 
 class OcrRowsTest(unittest.TestCase):
+    def test_tilted_table_requires_text_above_and_in_its_column(self) -> None:
+        from heocr.pdf import reader
+
+        places = Layout(.65, 1240)
+        tables = table_rows(column_major(), SCALE, rtl=True)
+        bounds = reader._level_ocr_tables(tables, places)
+        below = line([("תודה", 1400, 1540)], 655, "text")
+        caption = line([("סיכום", 1400, 1540)], 220, "text")
+        adjacent = line([("הערה", 500, 640)], 220, "text")
+        alongside = line([("הערה", 1400, 1540)], 320, "text")
+        self.assertNotEqual(reader._split_ocr_table_paragraphs([caption, below], tables, places, bounds)[1].paragraph,
+                            below.paragraph)
+        for previous in (adjacent, alongside):
+            self.assertEqual(reader._split_ocr_table_paragraphs([previous, below], tables, places, bounds),
+                             [previous, below])
+
     def test_one_alphabetical_sequence_continues_down_both_columns(self) -> None:
         right = ("אגוז", "בצל", "גזר", "דבש", "ורד", "חיטה")
         left = ("כרוב", "לימון", "מלח", "נענע", "פלפל", "תאנה")
@@ -408,6 +424,26 @@ class OcrRowsReaderTest(unittest.TestCase):
         self.assertEqual(doc.blocks[2].text, "בברכה")
         self.assertEqual([[cell.text for cell in row] for row in doc.blocks[1].cells], [list(row) for row in ROWS])
 
+    def test_widely_spaced_grade_rows_stay_in_a_shallow_tilt_table(self):
+        from heocr.pdf import reader
+
+        rows = [("לשון", "פטור", "93", "7"), ("חשבון", "טוב", "8", "108"),
+                ("מדעים", "מעולה", "91", "2504"), ("ספרות", "טוב", "104", "21"),
+                ("אנגלית", "מצוין", "95", "711")]
+        angle = .65
+        slope = math.tan(math.radians(angle))
+        tsv = [self.tsv.read_text(encoding="utf-8").splitlines()[0]]
+        for column, x in enumerate((2070, 1530, 950, 370)):
+            for number, row in enumerate(rows, 1):
+                top = round(400 + 105 * number + slope * (x + 60 - 1240))
+                tsv.append(f"5\t1\t{column + 1}\t1\t{number}\t1\t{x}\t{top}\t120\t{H}\t93.0\t{row[column]}")
+        self.tsv.write_text("\n".join(tsv) + "\n", encoding="utf-8")
+        with mock.patch.object(reader, "skew_angle", return_value=0.0), \
+                mock.patch.object(reader.shallow_skew, "estimate", return_value=angle):
+            doc = self.extract()
+        self.assertEqual([block.kind for block in doc.blocks], ["table"])
+        self.assertEqual([[cell.text for cell in row] for row in doc.blocks[0].cells], [list(row) for row in rows])
+
     def test_the_table_comes_back_in_rows_after_the_title(self) -> None:
         doc = self.extract()
         self.assertEqual([b.kind for b in doc.blocks], ["text", "table"])
@@ -499,6 +535,20 @@ class OcrRowsReaderTest(unittest.TestCase):
         self.assertNotIn("unruled_tables", doc.pages[0].flags)
         # Column by column: every cell of the first column comes before any of the second.
         self.assertLess(doc.text.index(ROWS[-1][0]), doc.text.index(ROWS[0][1]))
+
+    def test_a_reference_read_after_the_body_stays_on_the_scan_header(self) -> None:
+        lines = [self.tsv.read_text(encoding="utf-8").splitlines()[0]]
+        for n, (text, x, y, width) in enumerate([
+            ("מועצה מקומית לדוגמה", 1730, 150, 550), ("אישור מגורים", 1900, 244, 380),
+            ("האישור נמסר לבקשת המבקשת", 1400, 420, 880), ("12/08/2026", 176, 157, 180),
+            ("עמוד 1 מתוך 1", 175, 3230, 184),
+        ], 1):
+            lines.append(f"5\t1\t{n}\t1\t1\t1\t{x}\t{y}\t{width}\t{H}\t94.0\t{text}")
+        self.tsv.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        doc = self.extract()
+        self.assertEqual(doc.blocks[0].text, "מועצה מקומית לדוגמה 12/08/2026")
+        self.assertEqual(doc.blocks[1].text, "אישור מגורים")
+        self.assertEqual(doc.blocks[-1].text, "עמוד 1 מתוך 1")
 
     def test_a_late_paragraph_in_the_same_column_is_put_above_the_following_text(self) -> None:
         self.write_paragraphs([

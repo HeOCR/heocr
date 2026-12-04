@@ -64,6 +64,12 @@ LINE_READER = ReleasedModel(
     url="https://huggingface.co/HeOCR/heocr-lines-modern/resolve/9d25e1cbe2dcfea9a436e52e2617c31d744fcf8d/heocr_lines_modern.onnx",
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="9d25e1cbe2dcfea9a436e52e2617c31d744fcf8d", suffix=".onnx")
 
+# The line reader of old, pointed and literary print: a download, used when one of their Tesseract models is asked for and it is here.
+PRINT_LINE_READER = ReleasedModel(
+    name="heocr_lines_print", sha256="6cfe4d23cc823aab4c2dee4de704555bbb4adbc3982cfe1793a8356ae4036ff8", size=30_638_224,
+    url="https://huggingface.co/HeOCR/heocr-lines-print/resolve/bc8d98f74892b8d7b8365a956a54cebb1ac99b0c/heocr_lines_print.onnx",
+    doi=None, licence="Apache-2.0", hf_revision="bc8d98f74892b8d7b8365a956a54cebb1ac99b0c", suffix=".onnx")
+
 MODELS: dict[str, ReleasedModel] = {
     model.name: model
     for model in (
@@ -136,12 +142,30 @@ MODELS: dict[str, ReleasedModel] = {
     )
 }
 
+
+# The line reader that goes with each Tesseract model, and the confidence under which Tesseract's line stays (None: the reader's own).
+LINE_READERS: dict[str, tuple[ReleasedModel, float | None]] = {
+    "heocr_modern_measured": (LINE_READER, None),
+    "heocr_phist_measured": (PRINT_LINE_READER, None),
+    "heocr_literature": (PRINT_LINE_READER, None),
+    "heocr_pointed": (PRINT_LINE_READER, 0.80),  # its own limit comes from unpointed lines; on pointed ones Tesseract is far behind the reader
+}
 _MAX_BYTES = 200_000_000
 
 
 def other_files() -> dict[str, ReleasedModel]:
     """The files that are no Tesseract models but are downloaded and bundled like them, by name."""
-    return {model.name: model for model in (PHOTO_DETECTOR, LINE_READER)}
+    return {model.name: model for model in (PHOTO_DETECTOR, LINE_READER, PRINT_LINE_READER)}
+
+
+def files_for(name: str) -> tuple[str, ...]:
+    """The files to download for a model or a kind of print (``old-print``, ``modern-literature``, ``pointed``): the Tesseract model, and
+    the line reader that goes with it unless the wheel has it. In Python: ``for name in files_for("old-print"): download(name)``."""
+    from heocr.ocr.routes import candidates
+
+    model = candidates().get(name) or name
+    reader = LINE_READERS.get(model)
+    return (model,) if reader is None or reader[0].bundled else (model, reader[0].name)
 
 
 class ModelError(RuntimeError):

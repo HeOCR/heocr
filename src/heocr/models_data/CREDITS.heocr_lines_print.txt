@@ -1,0 +1,117 @@
+CREDITS for heocr_lines_print (o1): texts printed on HeOCR's own sheets, whose images are CC0 1.0.
+The lines were cut from photos and scans of the printed pages and changed for training.
+
+Hebrew Wikinews articles, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), credit Hebrew Wikinews contributors:
+  https://he.wikinews.org/?curid=1917
+  https://he.wikinews.org/?curid=1951
+  https://he.wikinews.org/?curid=2056
+  https://he.wikinews.org/?curid=2189
+  https://he.wikinews.org/?curid=2287
+  https://he.wikinews.org/?curid=2723
+  https://he.wikinews.org/?curid=3152
+  https://he.wikinews.org/?curid=3286
+  https://he.wikinews.org/?curid=3290
+  https://he.wikinews.org/?curid=3362
+  https://he.wikinews.org/?curid=3434
+  https://he.wikinews.org/?curid=3462
+  https://he.wikinews.org/?curid=3681
+  https://he.wikinews.org/?curid=3686
+  https://he.wikinews.org/?curid=3725
+  https://he.wikinews.org/?curid=3730
+  https://he.wikinews.org/?curid=3785
+  https://he.wikinews.org/?curid=3815
+  https://he.wikinews.org/?curid=3900
+  https://he.wikinews.org/?curid=3912
+  https://he.wikinews.org/?curid=3945
+  https://he.wikinews.org/?curid=3951
+  https://he.wikinews.org/?curid=4005
+  https://he.wikinews.org/?curid=4011
+  https://he.wikinews.org/?curid=4052
+  https://he.wikinews.org/?curid=4069
+  https://he.wikinews.org/?curid=4119
+  https://he.wikinews.org/?curid=4222
+  https://he.wikinews.org/?curid=4258
+  https://he.wikinews.org/?curid=4313
+  https://he.wikinews.org/?curid=4379
+  https://he.wikinews.org/?curid=4390
+  https://he.wikinews.org/?curid=4479
+  https://he.wikinews.org/?curid=4482
+  https://he.wikinews.org/?curid=4529
+  https://he.wikinews.org/?curid=4545
+  https://he.wikinews.org/?curid=4584
+  https://he.wikinews.org/?curid=4589
+  https://he.wikinews.org/?curid=4617
+  https://he.wikinews.org/?curid=4620
+  https://he.wikinews.org/?curid=4697
+  https://he.wikinews.org/?curid=4700
+  https://he.wikinews.org/?curid=4736
+  https://he.wikinews.org/?curid=4740
+  https://he.wikinews.org/?curid=4750
+  https://he.wikinews.org/?curid=4759
+  https://he.wikinews.org/?curid=4839
+  https://he.wikinews.org/?curid=4866
+  https://he.wikinews.org/?curid=4909
+  https://he.wikinews.org/?curid=5042
+  https://he.wikinews.org/?curid=5102
+  https://he.wikinews.org/?curid=5220
+  https://he.wikinews.org/?curid=5408
+  https://he.wikinews.org/?curid=5597
+  https://he.wikinews.org/?curid=5618
+  https://he.wikinews.org/?curid=5630
+  https://he.wikinews.org/?curid=5665
+  https://he.wikinews.org/?curid=5922
+  https://he.wikinews.org/?curid=5955
+  https://he.wikinews.org/?curid=6024
+  https://he.wikinews.org/?curid=6240
+  https://he.wikinews.org/?curid=6317
+  https://he.wikinews.org/?curid=6903
+  https://he.wikinews.org/?curid=6910
+  https://he.wikinews.org/?curid=6942
+  https://he.wikinews.org/?curid=7141
+  https://he.wikinews.org/?curid=7358
+  https://he.wikinews.org/?curid=8704
+
+Articles, CC BY 4.0 (licence as recorded by Crossref):
+  Pei-Ju Chen, Finlay J. Stewart, Kentaro Arikawa. The More, the Better? A Butterfly with 15 Kinds of Light Sensors in Its Eye. Frontiers for Young Minds. https://doi.org/10.3389/frym.2017.00070
+  Adrian Mercado, Suzanne Phelan. Can an Internet Program Help Mothers Lose Weight After Pregnancy?. Frontiers for Young Minds. https://doi.org/10.3389/frym.2018.00034
+  Bianke Loedolff, Shaun Peters. Functional Foods: Miniature Plants that Pack a Big Punch!. Frontiers for Young Minds. https://doi.org/10.3389/frym.2018.00052
+  Navid Reza Ghaffari, James Lafayette McGaugh. People Who Rarely Forget. Frontiers for Young Minds. https://doi.org/10.3389/frym.2018.00055
+  Oliver Otti, Peter Deines, Katrin Hammerschmidt, Klaus Reinhardt. Do Bacteria Change Their Language When They Enter the Body Through Wounds? Answers From Bedbug Experiments. Frontiers for Young Minds. https://doi.org/10.3389/frym.2019.00001
+  Patricia M. Glibert. Why Were the Water and Beaches in West Florida So Gross in Summer 2018? Red Tides!. Frontiers for Young Minds. https://doi.org/10.3389/frym.2019.00010
+  Rosario del Carmen Flores-Vallejo, Jorge Luis Folch-Mallol, Ashutosh Sharma, Alexandre Toshirrico Cardoso-Taketa, María Luisa Villarreal. Hidden Microbial Helpers Living Inside Plants: Getting to Know Endophytes and Some of Their Applications in Our Daily Lives. Frontiers for Young Minds. https://doi.org/10.3389/frym.2019.00011
+  Christine L. Mac Donald, Pratik Mukherjee, Esther Yuh. How to See Into the Brain Without Surgery!. Frontiers for Young Minds. https://doi.org/10.3389/frym.2019.00014
+  Karla T. Moeller, Dale F. DeNardo. The Gila Monster Egg Puzzle. Frontiers for Young Minds. https://doi.org/10.3389/frym.2019.00017
+  Ben Isbel. A Gym Workout for Your Brain: How Mindfulness Can Help Improve Mental Health. Frontiers for Young Minds. https://doi.org/10.3389/frym.2019.00034
+  Claire L. Slote, Ashley Luu, Niranjana Mariya George, Nicole Osier. Ways You Can Protect Your Genes From Mutations With a Healthy Lifestyle. Frontiers for Young Minds. https://doi.org/10.3389/frym.2019.00046
+  Brett M. Morris. TRAPPIST-1: A Dark Star With a Bright Future. Frontiers for Young Minds. https://doi.org/10.3389/frym.2019.00056
+  Alvaro Sagasti, Jeffrey P. Rasmussen. Teenage Mutant Zebrafish: Scales Transform the Skin as Fish Grow Into Adulthood. Frontiers for Young Minds. https://doi.org/10.3389/frym.2019.00064
+  Stephen R. Taylor. Catching Gravitational Waves With a Galaxy-Sized Net of Pulsars. Frontiers for Young Minds. https://doi.org/10.3389/frym.2019.00080
+  Jente Ottenburghs. Why Do Some Humans Have Neanderthal DNA?. Frontiers for Young Minds. https://doi.org/10.3389/frym.2019.00104
+  Sarah Heinrich, Joshua V. Ross, Phillip Cassey. Pangolins in Trouble. Frontiers for Young Minds. https://doi.org/10.3389/frym.2019.00107
+  Jonathan D. Davis. Measuring Distances to Galaxies. Frontiers for Young Minds. https://doi.org/10.3389/frym.2019.00142
+  Jennifer L. Campos, Maryam Pandi, John S. Butler. “Feeling” Ourselves Move: A Team Effort by Our Senses. Frontiers for Young Minds. https://doi.org/10.3389/frym.2020.00009
+  Maria Teresa Esposito. Imatinib, The Magic Bullet for Treatment of Blood Cancer. Frontiers for Young Minds. https://doi.org/10.3389/frym.2020.00017
+  Matthew D. Tietbohl, David Kamanda Ngugi, Michael L. Berumen. A Unique Bellyful: Extraordinary Gut Microbes Help Herbivorous Fish Eat Seaweeds. Frontiers for Young Minds. https://doi.org/10.3389/frym.2020.00058
+  Christopher J. Sedlacek, Andrew T. Giguere, Petra Pjevac. Is Too Much Fertilizer a Problem?. Frontiers for Young Minds. https://doi.org/10.3389/frym.2020.00063
+  Mojtaba Soltanlou, Christina Artemenko. Using Light to Understand How the Brain Works in the Classroom. Frontiers for Young Minds. https://doi.org/10.3389/frym.2020.00088
+  Brian Mathias, Christian Andrä, Katja M. Mayer, Leona Sureth, Andrea Klingebiel, Gesa Hartwigsen, Manuela Macedonia, Katharina von Kriegstein. How Can We Learn Foreign Language Vocabulary More Easily?. Frontiers for Young Minds. https://doi.org/10.3389/frym.2020.00089
+  Rajamani Selvam, Vinita Bharat. What Are Endocannabinoids? What Do They Do in the Brain?. Frontiers for Young Minds. https://doi.org/10.3389/frym.2020.00127
+  Irene Guzmán-Soto, Christopher D. McTiernan, Emilio I. Alarcon. Closing Wounds With Light?. Frontiers for Young Minds. https://doi.org/10.3389/frym.2020.539007
+  Giovanna Del Sordo, Emma Moyer, Dre Goode, Michael C. Hout. This Will Only Hurt for a Minute: How Our Brains Plan for Pain. Frontiers for Young Minds. https://doi.org/10.3389/frym.2020.539649
+  André Antunes. Out of This World: From the Bottom of the Red Sea to the Red Planet. Frontiers for Young Minds. https://doi.org/10.3389/frym.2020.545761
+  Jeneé A. Jagoda, Andrew J. Hoisington, Steven J. Schuldt. Star Light, Star Bright… Let’s Build a House on the Moon Tonight!. Frontiers for Young Minds. https://doi.org/10.3389/frym.2020.546032
+  Frank Ashwood, Elena I. Vanguelova, Sue Benham, Kevin R. Butt. Looking for Earthworms in Deadwood. Frontiers for Young Minds. https://doi.org/10.3389/frym.2020.547465
+  Elisabet Blok, Tonya White. Why Are Some Children More Easily Frustrated Than Others? Irritability and the Brain. Frontiers for Young Minds. https://doi.org/10.3389/frym.2020.558673
+  Chris D. Jones, Richard A. Betts. How Much CO2 Will We Have in the Air This Year?. Frontiers for Young Minds. https://doi.org/10.3389/frym.2021.546522
+  Erica Patterson, Emily Katheryn Brown, Christine Ruminski, Tamara Beth Miller. Electronics: The Enemy of Posture and How to Protect Yourself. Frontiers for Young Minds. https://doi.org/10.3389/frym.2021.553496
+  Anthony Adducci, Javier Monzón. How a Big City Reduced the Genetic Diversity of Coyotes. Frontiers for Young Minds. https://doi.org/10.3389/frym.2021.563171
+  Clarissa Akemi Kajiya Endo, Frode B. Vikebø, Natalia A. Yaragina, Solfrid Sætre Hjøllo, Leif Christian Stige. Cod’s Journey Back Home—From Birth to Nursery. Frontiers for Young Minds. https://doi.org/10.3389/frym.2021.622088
+  Nir Nesher, Tal Shomrat. How Does the Octopus Efficiently Control Its Flexible, Multi-Armed Body?. Frontiers for Young Minds. https://doi.org/10.3389/frym.2021.752728
+  Anatolii Evdokimov, Alina Enikeeva, Paean Luby, Arryn Robbins. How Scientists Use Webcams to Track Human Gaze. Frontiers for Young Minds. https://doi.org/10.3389/frym.2024.1259404
+  György Buzsáki. Brain Rhythms Form the Brain’s Internal Language. Frontiers for Young Minds. https://doi.org/10.3389/frym.2026.1685219
+  Erin M. Schuman. Cellular Proteins On-Demand: The Brain’s Production and Delivery System. Frontiers for Young Minds. https://doi.org/10.3389/frym.2026.1727230
+  Shmuel Raz, Aharon Raz, David Breitkopf. A Small Sensory Change, a Giant Leap In Biodiversity: a Receiver-First Evolution. Frontiers for Young Minds. https://doi.org/10.3389/frym.2026.1768170
+
+Territory names from Unicode CLDR 48: Copyright (c) Unicode, Inc. Unicode License v3 (https://www.unicode.org/license.txt).
+Place data from Natural Earth (public domain) and Wikidata names (CC0).
+Israeli statutory form wording and official gazette text: no copyright under section 6 of the Copyright Act, 2007.
