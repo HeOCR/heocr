@@ -208,3 +208,50 @@ def detached_on_tracks(lines, scale, place, already):
                and abs(value_right - boxes[j][2]) <= height for other, value_right in tracks):
             out[i] = j
     return out
+
+
+def join_selected_rows(blocks, pairs) -> bool:
+    """Join the already-read lines that survived page and table rereads. Return whether a header moved."""
+    owners = {id(line): block for block in blocks for line in block.lines or ()}
+    changed = {}
+    header_moved = False
+    for target, value, header in pairs:
+        host, donor = owners.get(id(target)), owners.get(id(value))
+        if host is None or donor is None or not target.text.strip() or not value.text.strip():
+            continue
+        if donor is not host and (set(donor.checks or ()) - {"number_readings"}
+                                  or len(donor.lines) > 1 and (donor.checks or donor.repairs)):
+            continue  # a partial move cannot safely split block-level evidence
+
+        offset = len(target.text) + 1
+
+        def extend(left, right):
+            return [*(left or ()), *({**item, "start": item["start"] + offset, "end": item["end"] + offset}
+                                   for item in right or ())] or None
+
+        target._align_words()
+        value._align_words()
+        target.text += " " + value.text
+        target.words = extend(target.words, value.words)
+        target._word_source = target.text
+        target.number_boxes = extend(target.number_boxes, value.number_boxes)
+        target.bbox = [min(target.bbox[0], value.bbox[0]), min(target.bbox[1], value.bbox[1]),
+                       max(target.bbox[2], value.bbox[2]), max(target.bbox[3], value.bbox[3])]
+        target.flags = list(dict.fromkeys([*target.flags, *value.flags]))
+        donor.lines = [line for line in donor.lines if line is not value]
+        if not donor.lines:
+            host.flags = list(dict.fromkeys([*host.flags, *donor.flags]))
+            host.repairs = [*host.repairs, *donor.repairs]
+            if donor.checks:
+                checks = host.checks or {}
+                host.checks = {**checks, "number_readings": [*(checks.get("number_readings") or ()),
+                                                             *donor.checks["number_readings"]]}
+        changed.update(((id(host), host), (id(donor), donor)))
+        header_moved |= header
+
+    for block in changed.values():
+        if block.lines:
+            block.text = "\n".join(line.text for line in block.lines)
+            block.bbox = [f(line.bbox[i] for line in block.lines) for i, f in enumerate((min, min, max, max))]
+    blocks[:] = [block for block in blocks if id(block) not in changed or block.lines]
+    return header_moved

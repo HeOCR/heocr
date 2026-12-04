@@ -61,6 +61,29 @@ class PiecesOnScansTest(unittest.TestCase):
                 self.assertEqual(len(doc.pages), 1)
                 self.assertEqual([u.reason for u in doc.unread], [])  # what the replaced reading reported goes with it
 
+    def test_proposed_field_row_is_joined_only_in_the_reading_that_survives(self):
+        def scan_read(check):
+            def read(doc, index, page, width, height, page_class, signals, page_text, flags, *args, **options):
+                reasons = ["table_cell_garbled"] if check else []
+                ordinary("מספר חשבון:", reasons)(doc, index, page, width, height, page_class, signals, page_text, flags)
+                caption = Line("מספר חשבון:", [180.0, 40.0, 280.0, 52.0])
+                number = Line("123456", [90.0, 40.0, 130.0, 52.0],
+                              number_boxes=[{"text": "123456", "start": 0, "end": 6, "bbox": [90.0, 40.0, 130.0, 52.0]}])
+                doc.blocks[-1].lines = [caption]
+                doc.blocks.append(Block("text", number.text, page=index, bbox=number.bbox, source="ocr", lines=[number],
+                                        ocr={"status": "unverified", "mean_confidence": 90.0}))
+                return [(caption, number, False)]
+            return read
+
+        kept = self.extract(scan_read(False), Reader([]))
+        (line,) = kept.blocks[0].lines
+        self.assertEqual(line.text, "מספר חשבון: 123456")
+        self.assertEqual(line.text[line.number_boxes[0]["start"]:line.number_boxes[0]["end"]], "123456")
+        self.assertEqual(len(kept.blocks), 1)
+        retried = self.extract(scan_read(True), Reader(list(READ)))
+        self.assertEqual([line.text for block in retried.blocks for line in block.lines], READ)
+        self.assertIn("ocr_pieces_for_misread_tables", retried.pages[0].flags)
+
     def test_a_table_made_of_some_of_its_columns_is_read_again(self):
         rows = [(name, str(12 + k), str(340 + k), str(900 + k)) for k, name in enumerate(("כוסות", "ספרים", "מדפים", "ערכות", "מנורות"))]
         centres = (1050, 750, 450, 150)
