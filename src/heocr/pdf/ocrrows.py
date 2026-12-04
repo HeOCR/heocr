@@ -35,6 +35,7 @@ rows:
 from __future__ import annotations
 
 import bisect
+from itertools import groupby
 import math
 import re
 import statistics
@@ -113,6 +114,7 @@ class TableRows:
     horizontal_rules: bool = False
     header_rows: int = 0
     spans: dict[tuple[int, int], int] = field(default_factory=dict)
+    leading_form_words: set[int] = field(default_factory=set)  # form rows cut from the start of this run
 
     @property
     def bbox(self) -> list[float]:
@@ -395,6 +397,61 @@ def _full(rows, i) -> bool:
     return 0 < i < len(rows) - 1 and min(len(rows[i - 1]), len(rows[i + 1])) >= max(3, usual - 1)
 
 
+def _field_row(row: list[Piece], rtl: bool) -> bool:
+    """A row of printed captions ending in colons, each followed by its value."""
+    pieces = iter(reversed(row) if rtl else row)
+
+    def caption(text):
+        return ":" in text and any(ch.isalpha() for ch in text.split(":", 1)[0])
+
+    for piece in pieces:
+        if not caption(piece.text):
+            return False
+        if not piece.text.split(":", 1)[1].strip():
+            value = next(pieces, None)
+            if value is None or caption(value.text):
+                return False
+    return len(row) >= 2
+
+
+def _table_runs(rows: list[list[Piece]], height: float, rtl: bool, lean: float = 0.0
+                ) -> list[tuple[int, int, list[list[Piece]]]]:
+    """Split at repeated form fields and keep the cut rows with the run that follows."""
+    def separate(fields, neighbours):
+        if len(neighbours) < MIN_ROWS:
+            return False
+        spans = [[_across(p, lean) for p in row] for row in neighbours]
+
+        def off_track(piece):
+            x0, x1 = _across(piece, lean)
+            return sum(any(min(abs(x0 - a), abs(x1 - b), abs(x0 + x1 - a - b) / 2) <= .65 * height for a, b in row)
+                       for row in spans) < 2
+
+        return sum(any(off_track(piece) for piece in row) for row in fields) >= 2
+
+    ranges = []
+    start = 0
+    leading = []
+    groups = [list(group) for _, group in groupby(range(len(rows)), key=lambda i: _field_row(rows[i], rtl))]
+    for n, indices in enumerate(groups):
+        a, b = indices[0], indices[-1] + 1
+        if b - a < 2 or not _field_row(rows[a], rtl):
+            continue
+        before = [rows[i] for i in groups[n - 1] if len(rows[i]) >= 2] if n else []
+        after = [rows[i] for i in groups[n + 1] if len(rows[i]) >= 2] if n + 1 < len(groups) else []
+        titled = (b + 1 < len(rows) and len(rows[b]) == 1 and len(after) >= MIN_ROWS and len(after[0]) >= 3
+                  and all(any(ch.isalpha() for ch in piece.text) and not any(ch.isdigit() for ch in piece.text)
+                          for piece in after[0]))
+        if titled or separate(rows[a:b], before[-MIN_ROWS:]) or separate(rows[a:b], after[:MIN_ROWS]):
+            if a > start:
+                ranges.append((start, a, leading))
+            start = b
+            leading = rows[a:b]
+    if start < len(rows):
+        ranges.append((start, len(rows), leading))
+    return ranges
+
+
 def _logical(rows: list[list[Piece]], height: float, width: float, lean: float = 0.0) -> list[list[list[list[Piece]]]]:
     """A run whose rows may include rows of a single piece, as runs of logical rows: a single piece joins the row above when it
     is the next line of one of its cells; one that does not ends the run, as it did before."""
@@ -675,15 +732,23 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
         def close():
             if not cell_lines:
                 # When the whole run is no table, it may be one without its column names, or its parts between the wide spaces.
-                for ends in ([0, len(run)], [0, *wide[:1], len(run)], [0, *wide, len(run)]):
-                    parts = [run[a:b] for a, b in zip(ends, ends[1:]) if b - a >= MIN_ROWS + (named and a == 0)]
-                    before = len(lists) if lists is not None else 0
-                    made = [table for part in parts
-                            if (table := _table([[row] for row in part], GUTTER_HEIGHTS * height, rtl, layout,
-                                                column_lists=lists)) is not None]
-                    if made or lists is not None and len(lists) > before:
-                        found_tables.extend(made)
-                        break
+                for start, end, leading in _table_runs(run, height, rtl):
+                    cuts = [i for i in wide if start < i < end]
+                    for ends in ([start, end], [start, *cuts[:1], end], [start, *cuts, end]):
+                        before = len(lists) if lists is not None else 0
+                        made = []
+                        for a, b in zip(ends, ends[1:]):
+                            if b - a < MIN_ROWS + (named and a == 0):
+                                continue
+                            table = _table([[row] for row in run[a:b]], GUTTER_HEIGHTS * height, rtl, layout,
+                                           column_lists=lists)
+                            if table is not None:
+                                if a == start:
+                                    table.leading_form_words = {id(w) for row in leading for p in row for w in p.words}
+                                made.append(table)
+                        if made or lists is not None and len(lists) > before:
+                            found_tables.extend(made)
+                            break
                 return
             core = [row for row in run if len(row) >= 2]
             if len(core) < MIN_ROWS:
@@ -692,7 +757,8 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
             for gutter in (GUTTER_HEIGHTS, GUTTER_NARROW):  # a narrower strip between columns, when the first leaves two pieces in one
                 width = gutter * height
                 lean = _leaning(core, width)
-                groups = [g for g in _logical(run, height, width, lean) if sum(len(r[0]) >= 2 for r in g) >= MIN_ROWS]
+                groups = [g for a, b, _ in _table_runs(run, height, rtl, lean)
+                          for g in _logical(run[a:b], height, width, lean) if sum(len(r[0]) >= 2 for r in g) >= MIN_ROWS]
                 built = [_table(g, width, rtl, layout, lean) for g in groups]
                 made = []
                 for g, t in zip(groups, built):
