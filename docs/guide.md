@@ -824,7 +824,7 @@ It reads image files and PDF pages that have no text layer and are not photos, w
 - **Time:** on one core of an Apple M4 the modern line reader added about 0.5 to 1 second per scan page in local timing (one gazette page took 4.7 seconds with it and 3.9 seconds with it off).
 - **In the record:** blocks it read have the engine `crnn`, and `producer` names the file with its SHA-256. Its flags are those of any line model, described below.
 - **Small things** that Tesseract's reading of the line tells are taken from it: a samekh read as a zero, spaces, slashes, the bar between two fields, "<" and ">". Near a number the reader gives the digits, and Tesseract gives the plus or minus, the percent and currency signs and the side of the unit. A number whose plus or minus the two read differently is flagged.
-- **Numbers:** where the two readings of a number differ, the output has the reader's. The block or cell is flagged `number_readers_differ`, and `checks.number_readings` has both. Check these numbers against the page.
+- **Numbers:** where the two readings of a number differ, the output has the reader's. The block or cell is flagged `number_readers_differ`, and `checks.number_readings` has both, with the sign if that's what differs. Check these numbers against the page.
 - **Words:** where the reader is unsure of a letter in a Hebrew word (under 90%) and Tesseract is at least 70% sure of a word that differs in one or two letters, Tesseract's word is taken. This holds for running text without niqqud, not for table cells.
 
 ## Experimental CPU line recognition

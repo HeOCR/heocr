@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from heocr.ocr.crnn import LineReading, ordered_as
+from heocr.ocr.crnn import LineReading, figures_differ, number_reading, ordered_as
 from heocr.ocr.settle import latin_line, mostly_latin, pointed_words, round_letters, settle, signed, values
 
 
@@ -119,6 +119,18 @@ class SettleTest(unittest.TestCase):
         self.assertEqual(settle("דף A4", "דף A+", [("דף", 95.0), ("A+", 40.0)]), "דף A4")
         self.assertEqual(ordered_as(LineReading("דף A4"), "דף A+").signs, ("A+", "A4"))
         self.assertEqual(ordered_as(LineReading("דף A4"), "דף A4").signs, ("", ""))
+
+    def test_a_temperatures_sign_is_in_the_note(self):
+        # A sign after the unit is how the line model sees the sign before a temperature. Only one of the two readings has it.
+        for first, second, text, notes in (("170", "17°C-", "-17°C", ("170", "-17")), ("17°C", "17°C-", "-17°C", ("", "-17")), ("17°C+", "-17°C", "+17°C", ("+17", "-17")),
+                                           ("+17°C", "17°C+", "+17°C", None), ("17°C-", "-17°C", "-17°C", None), ("5-9°C", "5-9°C", "5-9°C", None)):
+            with self.subTest(first=first, second=second):
+                reading = ordered_as(LineReading(second), first)
+                self.assertEqual(reading.text, text)
+                self.assertEqual(any(reading.signs) or figures_differ(first, reading.text), notes is not None)
+                if notes:
+                    entry = number_reading((), first, reading, (0, 0, 1, 1))
+                    self.assertEqual((entry["first"], entry["second"]), notes)
 
     def test_single_pointed_words_of_older_print(self):
         for read, first, right in (("שפינו קפלר, החוזה", "שפינו קֶפְּלֶר, החוזה", "שפינו קֶפְּלֶר, החוזה"), ('הוא "לידן" הנודע', 'הוא "לֵידָן" הנודע', 'הוא "לֵידָן" הנודע'),

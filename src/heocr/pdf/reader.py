@@ -55,7 +55,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     text_rows,
     unrotate_box,
 )
-from heocr.pdf import numberflags, ocrspots
+from heocr.pdf import numberflags, ocrretryfigures, ocrspots
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
@@ -66,6 +66,7 @@ from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
 from heocr.pdf.ocrmargins import attach_margin_numbers
 from heocr.pdf.ocrorder import order_across_disjoint_gaps
+from heocr.pdf.ocrpanels import TextPanels, headed_panels
 from heocr.pdf.ocrrows import TableRows, page_columns, place_column_lists, split_table_sidebar, table_rows
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
 from heocr.pdf.ocrpixel import recover_pixel_lines
@@ -2054,7 +2055,7 @@ def _number_words_ahead(numbers, image, result, dpi: int) -> None:
     read_wanted(numbers, lambda asking: _reread_number_words(asking, image, copy.deepcopy(result), dpi))
 
 
-def _reread_number_words(numbers, image, result, dpi: int, *, batch: bool = False) -> tuple[int, int]:
+def _reread_number_words(numbers, image, result, dpi: int, *, batch: bool = False, protect_short: bool = False) -> tuple[int, int]:
     """A second reading of the words of an OCR result that hold digits and no Hebrew letter, each on
     its own crop, by the number model (``eng``): stock ``heb`` misreads digits, drops the levels of a
     label ("1.1." as "1.") and splits amounts. A word is replaced when the second reading is itself
@@ -2133,6 +2134,10 @@ def _reread_number_words(numbers, image, result, dpi: int, *, batch: bool = Fals
             if word.text[-1] in ".:" and reading[-1].isdigit():
                 reading += word.text[-1]  # eng drops a label's closing stop more often than heb invents one
             reading = mark_shapes.keep([word], reading)
+            if (protect_short and word.confidence >= 55 and ocrretryfigures.SHORT.fullmatch(word.text)
+                    and ocrretryfigures.SHORT.fullmatch(reading) and len(reading) < len(word.text)
+                    and (word.text.startswith(reading) or word.text.endswith(reading))):
+                continue  # a tighter crop can lose the first or last digit
             if reading != word.text:
                 # Every replacement is logged with both readings (decision 0002), as a cell's are: a
                 # reviewer can audit it, a consumer can revert it.
@@ -2575,10 +2580,12 @@ def _ocr_blocks(
         return [offset[i % 2] + value * scale for i, value in enumerate(box)]
 
     locate_numbers = _number_flags_enabled(doc)
+    remember_figures = doc._crnn is not None and not doc._photo and dpi < ocrretryfigures.RETRY_DPI
     for group in groups:
         lines = [Line(line.text, placed(line.bbox),
                       number_boxes=numberflags.number_locations(line.text, line.words, placed) if locate_numbers else None,
                       _words=tuple((word.text, word.confidence) for word in line.words) if doc._crnn is not None else (),
+                      _scan_digits=ocrretryfigures.located(line.words, placed) if remember_figures else (),
                       _inserted=any(word.inserted for word in line.words))
                  for line in group]
         block = _ocr_block(index, engine, lines, group, dpi, flags, attached)
@@ -2618,6 +2625,8 @@ def _order_ocr_gaps(blocks, first, index, engine, scale, records, *, places=None
 
 
 def _move_number_boxes(record: Line | Cell, move) -> None:
+    if record._scan_digits:
+        record._scan_digits = tuple((text, confidence, move(box)) for text, confidence, box in record._scan_digits)
     if record.number_boxes:
         for item in record.number_boxes:
             item["bbox"] = move(item["bbox"])
@@ -2630,6 +2639,8 @@ def _move_table_cells(block: Block, move) -> None:
         for cell in row:
             if cell.bbox is not None:
                 cell.bbox = move(cell.bbox)
+            if cell._scan_box is not None:
+                cell._scan_box = move(cell._scan_box)
             _move_number_boxes(cell, move)
 
 
@@ -3038,7 +3049,20 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
     if (sure is not None and _sure_letters(doc.blocks[first_block:]) * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0])
             and rows_apart(doc.blocks[first_block:]) <= rows_apart(ordinary[0])
             and not _joins_tables(doc.blocks[first_block:], ordinary[0])):
-        doc.pages[-1].flags.append("ocr_pieces_for_misread_tables")
+        record = doc.pages[-1]
+        record.flags.append("ocr_pieces_for_misread_tables")
+        if doc.options.get("check_numbers", "suspect") and rendered[1] * 72 < ocrretryfigures.RETRY_DPI:
+            body = doc.blocks[first_block:]
+            changes, difference = ocrretryfigures.keep_figures(ordinary[0], body)
+            if changes:
+                record.coverage["chars_ocr"] += difference
+                record.signals["ocr_scan_figures_retained"] = changes
+                unconfirmed = _unconfirmed_figures(body)
+                if unconfirmed:
+                    record.signals["ocr_table_figures_unconfirmed"] = unconfirmed
+                else:
+                    record.signals.pop("ocr_table_figures_unconfirmed", None)
+                    record.flags[:] = [flag for flag in record.flags if flag != UNCONFIRMED]
         return
     del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
     doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = ordinary
@@ -3198,7 +3222,8 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if numbers is not None and numbers is not engine:
         if doc._deadline is None:
             _number_words_ahead(numbers, gray, result, dpi)
-        number_words = _reread_number_words(numbers, gray, result, dpi)
+        number_words = _reread_number_words(numbers, gray, result, dpi,
+                                            protect_short=confirm and not doc._photo and dpi < ocrretryfigures.RETRY_DPI)
         forget_ahead(numbers)
     if confirm:
         (lone.settle_lines if drop else lone.confirm_lines)(engine, gray, result.lines, lambda: number_model_for(doc))
@@ -3234,8 +3259,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
             if entry.get("second_model") == "crnn":
                 entry["bbox"] = [round(v, 2) for v in orientation.box_before_turn(entry["bbox"], turn[0], size)]
     flags = flags + ["ocr_photo_pieces"] + (["unruled_tables"] if has_tables else []) + (["ocr_short_for_ink"] if short else [])
-    unconfirmed = sum(UNCONFIRMED in item.flags for block in doc.blocks[first_block:] if UNCONFIRMED in block.flags
-                      for item in (block.lines or [cell for row in block.cells or () for cell in row]))
+    unconfirmed = _unconfirmed_figures(doc.blocks[first_block:])
     if unconfirmed:
         signals["ocr_table_figures_unconfirmed"] = unconfirmed
         flags.append(UNCONFIRMED)
@@ -3248,6 +3272,11 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                            "status": "partial" if short else "ocr"}, flags,
                           ink_unread=ink_short and round(outside, 2) >= PLAIN_REREAD_INK))
     return sure, turn
+
+
+def _unconfirmed_figures(blocks) -> int:
+    return sum(UNCONFIRMED in item.flags for block in blocks if UNCONFIRMED in block.flags
+               for item in (block.lines or [cell for row in block.cells or () for cell in row]))
 
 
 SHORT_FIGURE = re.compile(r"[.,:;|']{0,2}\d{1,2}[.,:;|']{0,2}")  # a cell with one or two digits, and loose marks at most
@@ -3338,6 +3367,8 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     place(level.rows())
     columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
     found_tables = [table_rows(column, scale, doc._rtl, cell_lines=True) if OCR_TABLE_ROWS else [] for column in columns]
+    panels = {id(table): panel for column, tables in zip(columns, found_tables)
+              for table in tables if (panel := headed_panels(table, column, doc._rtl)) is not None}
     sidebars = {}
     for tables in found_tables:
         for i, table in enumerate(tables):
@@ -3348,11 +3379,13 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     parts = []  # a table splits its page column: what is above it, the table, what is below
     for column, tables in zip(columns, found_tables):
         tables.sort(key=lambda t: t.bbox[1])
-        held = {id(line) for table in tables for line in (*table.lines, *sidebars.get(id(table), ()))}
+        held = {id(line) for table in tables
+                for line in (*(panels[id(table)].lines if id(table) in panels else table.lines), *sidebars.get(id(table), ()))}
         rest = [[*line.bbox, line] for line in column if id(line) not in held]
         for table in tables:
             middle = (table.bbox[1] + table.bbox[3]) / 2
-            parts += [[b for b in rest if b[1] + b[3] < 2 * middle], table]
+            part = panels[id(table)] if id(table) in panels else table
+            parts += [[b for b in rest if b[1] + b[3] < 2 * middle], part]
             if id(table) in sidebars:
                 parts.append([[*line.bbox, line] for line in sidebars[id(table)]])
             rest = [b for b in rest if b[1] + b[3] >= 2 * middle]
@@ -3363,7 +3396,9 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
             ordered.append(part)
             continue
         out = []
-        for block in found.in_order(part, doc._rtl, level.lean):
+        groups = ([[[line] for line in column] for column in part.columns] if isinstance(part, TextPanels)
+                  else found.in_order(part, doc._rtl, level.lean))
+        for block in groups:
             number, above = number + 1, None
             for row in block:
                 top, bottom = min(line.bbox[1] for line in row), max(line.bbox[3] for line in row)
@@ -3406,10 +3441,10 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                             block.flags.append(UNCONFIRMED)
                             block.checks = {**(block.checks or {}), "figures_unconfirmed": doubtful}
         characters += count
-    return characters, any(found_tables)
+    return characters, any(isinstance(part, TableRows) for part in parts)
 
 
-UNCONFIRMED = "table_figures_unconfirmed"  # a table, cell or row holds a figure that no second reading bore out
+UNCONFIRMED = ocrretryfigures.UNCONFIRMED  # a table, cell or row holds a figure that no second reading bore out
 
 
 PIECES_CELL_GAP = 1.5  # line heights: pieces of a row this far apart are cells, not words (a word space is about a third)
@@ -3999,12 +4034,18 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 signals["ocr_phone_geometry_line_sha256"] = corrected.line_model_sha256
             elif profile := doc.options["ocr"].get("profile"):
                 signals["ocr_phone_geometry_line_sha256"] = profile["line_model_sha256"]
+    with places.lines(result.lines):
+        panels = [panel for table in unruled if (panel := headed_panels(table, result.lines, doc._rtl)) is not None]
+    if panels:
+        panel_lines = {id(line) for panel in panels for line in panel.lines}
+        unruled = [table for table in unruled if all(id(line) not in panel_lines for line in table.lines)]
+        taken = {id(line) for table in unruled for line in table.lines}
     columns = None
     if layout and doc._rtl:
         ltr_changes += ocr_layout.normalize_ltr(line for line in result.lines if id(line) not in taken)
         if ltr_changes:
             signals["ocr_layout_ltr_runs"] = ltr_changes
-        if not (unruled or grids or rectified):
+        if not (unruled or grids or rectified or panels):
             with places.lines(result.lines):
                 columns = ocr_layout.column_order(result.lines, page_image.width)
             if columns is not None:
@@ -4044,6 +4085,18 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             running = [replace(_one_line([line, running[fields[i]]], i), paragraph=line.paragraph,
                                latin_runs_reread=line.latin_runs_reread + running[fields[i]].latin_runs_reread)
                        if i in fields else line for i, line in enumerate(running) if i not in values]
+    if panels:
+        for number, panel in enumerate(panels):
+            held = {id(line) for line in panel.lines}
+            top = min(line.bbox[1] for line in panel.lines)
+            rest = [line for line in running if id(line) not in held]
+            before = [line for line in rest if line.bbox[1] < top]
+            after = [line for line in rest if line.bbox[1] >= top]
+            body = [replace(line, paragraph=(f"panel:{number}:{side}:{line.paragraph[0]}", line.paragraph[1]))
+                    for side, column in enumerate(panel.columns) for line in column]
+            running = before + body + after
+        columns = running
+        flags = flags + ["reading_order_ocr_headed_panels"]
     untabled = OcrResult(place_column_lists(running, column_lists))
     if ticks and image is ticks_on:
         untabled = tickboxes.put_back(untabled, tickboxes.outside(ticks, [t.bbox for t in grids], scale), scale * 72, place=places.box)
@@ -4267,6 +4320,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
     from heocr.ocr import crnn
 
     to_pt = 1 / scale
+    remember_figures = doc._crnn is not None and not doc._photo and round(scale * 72) < ocrretryfigures.RETRY_DPI
     blocks: list[Block] = []
     read = 0
     by_model, noted = {}, {}  # the pieces with the model's text, and what it read differently in pieces that keep Tesseract's
@@ -4291,9 +4345,18 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                     differ += [{**entry, "bbox": [round(v * to_pt, 2) for v in entry["bbox"]], "row": r, "column": c} for entry in entries]
         for row, pieces in zip(cells, table.rows):
             for cell, held in zip(row, pieces):
-                if cell.flags and doc._photo:  # its place is named when it is emptied (``_drop_short_figures``)
-                    cell.bbox = [v * to_pt for v in (*(min(piece.bbox[k] for piece in held) for k in (0, 1)),
-                                                     *(max(piece.bbox[k] for piece in held) for k in (2, 3)))]
+                if held and (remember_figures or cell.flags and doc._photo):
+                    place = [v * to_pt for v in (*(min(piece.bbox[k] for piece in held) for k in (0, 1)),
+                                                  *(max(piece.bbox[k] for piece in held) for k in (2, 3)))]
+                    if cell.flags and doc._photo:  # its place is named if the figure is dropped
+                        cell.bbox = place
+                    if remember_figures:
+                        cell._scan_box = place
+                        if all(id(piece) in by_model for piece in held):
+                            digits = ocrretryfigures.located((word for piece in held for word in piece.words),
+                                                           lambda box: [v * to_pt for v in box])
+                            raw = [figure for piece in held for figure in by_model[id(piece)][2]]
+                            cell._scan_digits = ocrretryfigures.corroborated(digits, cell.text, raw)
         read += sum(1 for row in cells for cell in row for ch in cell.text if not ch.isspace())
         replaced = sum(line.numbers_replaced for line in table.lines)
         readings = [r for line in table.lines for r in line.number_readings]
@@ -4319,6 +4382,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                      **({"duplicate_lines_dropped": table.duplicates} if table.duplicates else {})},
                 checks={"number_readings": readings} if readings else None,
                 flags=["table_horizontal_rules" if table.horizontal_rules else "unruled_table", "ocr_unverified"]
+                + (["ocr_row_major_table"] if table.row_major else [])
                 + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
                 + (["wrapped_table_headings"] if table.header_rows else [])
                 + (["numbers_from_second_reading"] if replaced else [])
