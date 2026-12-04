@@ -113,6 +113,7 @@ class TableRows:
     horizontal_rules: bool = False
     header_rows: int = 0
     spans: dict[tuple[int, int], int] = field(default_factory=dict)
+    row_major: bool = False
 
     @property
     def bbox(self) -> list[float]:
@@ -633,6 +634,43 @@ def _add_period_names(tables, rows, boxes, rtl, height):
             claimed.update(lines)
 
 
+def _headed_rows(rows, height, rtl, width, boxes):
+    """Table structure when OCR already read across rows with stable numeric columns."""
+    tables = []
+    start = 0
+    while start + 3 < len(rows):
+        header, first = rows[start:start + 2]
+        size = len(header)
+        if (size < 3 or len(first) != size or len({id(p.line) for p in header}) != 1
+                or not _names(header, first, boxes, rtl=rtl)):
+            start += 1
+            continue
+        numeric = [_AMOUNT.fullmatch(piece.text.strip()) is not None for piece in first]
+        if sum(numeric) < 2 or (not all(numeric) and numeric.count(False) != 1):
+            start += 1
+            continue
+        end = start + 1
+        for row in rows[end:]:
+            if (len(row) != size or len({id(p.line) for p in row}) != 1
+                    or _top(row) - _bottom(rows[end - 1]) > NEAR_AMOUNTS * height
+                    or any(":" in piece.text or bool(_AMOUNT.fullmatch(piece.text.strip())) != number
+                           for piece, number in zip(row, numeric))):
+                break
+            end += 1
+        visual = rows[start:end]
+        if (end - start >= 4
+                and all(sum(len(p.words) for p in row) == len(row[0].line.words) for row in visual)
+                and not any(_top(header) <= (box[1] + box[3]) / 2 <= _bottom(visual[-1]) for box in boxes)):
+            table = _table([[row] for row in visual], width, rtl, layout=True)
+            if table is not None and all(len(row) == size and all(row) for row in table.rows):
+                table.row_major = True
+                tables.append(table)
+                start = end
+                continue
+        start += 1
+    return tables
+
+
 def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False,
                boxes=(), flat: bool = True, column_lists: list[list[Piece]] | None = None, rulings=None,
                source_box=None) -> list[TableRows]:
@@ -762,4 +800,10 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
         return out
     from heocr.pdf.ocrheaders import with_wrapped_headings
 
-    return with_wrapped_headings(out, lines, height, scale, rtl, boxes, rulings)
+    out = with_wrapped_headings(out, lines, height, scale, rtl, boxes, rulings)
+    if flat and not layout:
+        taken = {id(line) for table in out for line in table.lines}
+        taken.update(id(piece.line) for group in lists or () for piece in group)
+        out.extend(_headed_rows(_rows([p for p in pieces if id(p.line) not in taken]), height,
+                                rtl, GUTTER_HEIGHTS * height, boxes))
+    return out

@@ -20,6 +20,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 - **Detached short values on scans return to their form field or header.** A second field on the same tracks confirms a filled value. A date or reference beside the issuer belongs above the title.
 - **Scans: a list that runs down two or three columns is read down the columns.** An alphabetical or numbered list used to be taken for a table and read row by row.
 - **Scans: tables with only horizontal lines are tables with all their rows.** They came out in pieces, part table and part columns. Cells that go on over several lines stay whole. The table has the flag `table_horizontal_rules`, its page `ocr_horizontal_rule_tables`.
+- **Scans keep table structure when OCR already reads across each row.** A complete heading and repeated numeric columns can corroborate the grid even when the OCR lines are already in order.
 - **Tilted scans: levelling keeps widely spaced rows of an unruled table together.** It uses the original row gaps as well as the levelled ones.
 - **Scanned tables keep each column heading together across line breaks** and read headings that span several columns before the individual column names (#364).
 - **Scans: a table stays between its caption and the text below it** when OCR grouped the two pieces of text into one paragraph.
