@@ -42,15 +42,23 @@ COLUMN_ROWS = 3  # rows a column of running text has at least
 COLUMN_WIDTH = 8.0  # line heights: a narrower column is table cells or list numbers, read row by row
 CLOSE_OVER = 0.4  # line heights: columns may stand so close that the detector's boxes, which are larger than the text, overlap by twice this
 CLOSE_OUT = 0.12  # ... and a long line may reach over by this share of its length: a letter of the other column, or the rule between them
+OUT, TOUCHING = 0.2, 0.1  # a line that reaches into the space between two columns, or a little over it, by this share of its length is its own column's, when at most this share of the lines does
 CLOSE_ROWS = 6  # ... when each has this many lines ...
 CLOSE_EDGE = 0.7  # ... and where they meet, their lines end within this many line heights of one place ...
 CLOSE_STRAIGHT = 0.5  # ... this share of them
 CLOSE_MORE = 2  # ... and they have this many times as many lines as columns further apart that were found
+BESIDE_REACH = 18  # line heights up and down, whose lines say where the columns beside a piece end
+BESIDE_SPACE = 4  # line heights between two columns, at most, for a piece to have been joined over it
+GAP_SEEN = 0.3  # of that space must be bare of ink in the piece: a heading over both columns has at most a word's space there
+SAME_GAP = 1.5  # line heights: two places this near are the same space between two columns, and the one that more lines stand at is taken
 CLOSE_ROUNDS = 3  # of cutting joined lines, at most
 STRIP = 0.3  # line heights: a strip of bare paper between two columns is at least this wide: more than between two letters ...
 STRIP_LINES = 10  # ... and runs through this many lines
 STRIP_MISS = 3  # a line it does not run through counts as this many that it does
 STRIP_ALONE = 0.6  # no other place in those lines is bare in this share as many: letters of one width stand in a grid, with many strips
+FULL_ROWS, FULL_LINES = 12, 0.6  # rows a column has, and this share of them fills its width, for it to be no table's
+FILLED = 0.4  # of a column's height is lines
+WORD_SPACE = 1.0  # line heights between two pieces of one line, at most
 COLUMN_SINGLE = 0.7  # of a column's rows are one piece ...
 COLUMN_FILL = 0.6  # ... and its middle row is this long against its longest
 COLUMN_FULL, COLUMN_FULL_WIDTH = 0.33, 14.0  # or this share of its rows is nearly as long as the longest, and that is this many line heights long
@@ -59,6 +67,7 @@ BESIDE_MATCH = 0.6  # of the shorter column's rows stand level with one of the o
 BESIDE_WIDE = 7.0  # line heights: one of the two sides has lines about this long, at least; two narrow ones are a table's
 BESIDE_NEAR = 0.2  # line heights: rows this near are level
 CUT_SAME = 0.8  # of the narrower one's width: a column and the one below it lie under one another ...
+CUT_OVER = 0.2  # of the narrower one's width, at most, may two columns that stand side by side overlap
 CUT_GAP = 1.5  # ... at most this many line heights apart: they are one column that was cut across
 COLUMN_CROSSED = 0.05  # of the pieces may cross the empty strip between two columns
 _MEAN, _STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
@@ -316,28 +325,62 @@ def cut_apart(image, pieces) -> list[Piece]:
 
 
 def _cut_beside(image, pieces) -> list[Piece]:
+    """Pieces that reach over the space between two columns, cut there: the lines above and below tell where columns end and
+    begin. One piece can reach over several such spaces."""
     if len(pieces) < 4 * CLOSE_ROWS:
         return pieces
     boxes, height = Level(pieces).boxes, median(piece.height for piece in pieces)
+    leans = _leans(boxes, height)
+    stood, page_x = (boxes, lambda x, y: x) if leans is None else (_stood(boxes, leans), _leaning_again(boxes, leans))
     out, gray = [], None
-    for i, (piece, box) in enumerate(zip(pieces, boxes)):
-        parts = [piece]
+    for i, (piece, box) in enumerate(zip(pieces, stood)):
+        cuts = []
         if box[2] - box[0] >= 1.3 * COLUMN_WIDTH * height and piece.height <= 1.6 * height:
-            # The lines above and below that end or begin inside it: those of two columns do so at one place.
-            near = [b for k, b in enumerate(boxes) if k != i and abs(b[1] - box[1]) <= 18 * height
-                    and (box[0] + height < b[0] < box[2] - height) + (box[0] + height < b[2] < box[2] - height) == 1]
-            usual = median(b[2] - b[0] for b in near) if near else 0.0
-            near = sorted((b for b in near if b[2] - b[0] <= 1.2 * usual), key=lambda b: abs(b[1] - box[1]))[:4 * CLOSE_ROWS]
-            right, left = [b for b in near if b[2] >= box[2] - height], [b for b in near if b[2] < box[2] - height]
-            if (min(len(right), len(left)) >= CLOSE_ROWS and abs(near[0][1] - box[1]) <= 3.5 * height and _straight(right, left, height)
-                    and min(median(b[2] - b[0] for b in side) for side in (right, left)) >= COLUMN_WIDTH * height
-                    and abs(box[2] - median(b[2] for b in right)) <= 1.5 * height
-                    and -2 * CLOSE_OVER * height <= median(b[0] for b in right) - median(b[2] for b in left) <= 2 * height):
+            near = sorted((b for k, b in enumerate(stood) if k != i and abs(b[1] - box[1]) <= BESIDE_REACH * height and b[2] - b[0] > 2 * height),
+                          key=lambda b: abs(b[1] - box[1]))
+            for left, right in _edges_near(box, near, height):
                 gray = gray or image.convert("L")
-                x = _gap_in(gray, piece, median(b[2] for b in left), median(b[0] for b in right))
-                parts = [piece] if x is None else [_part(piece, -piece.width / 2, x), _part(piece, x, piece.width / 2)]
-        out += parts
+                y = (box[1] + box[3]) / 2
+                x = _gap_in(gray, piece, page_x(left, y), page_x(right, y))
+                if x is not None and x[1] >= max(0.12 * piece.height, GAP_SEEN * (right - left)):
+                    cuts.append(x[0])
+        places = [-piece.width / 2, *sorted(cuts), piece.width / 2]
+        out += [_part(piece, a, b) for a, b in zip(places, places[1:]) if b - a > 0.5 * height] if cuts else [piece]
     return out
+
+
+def _edges_near(box, near, height) -> list[tuple[float, float]]:
+    """Where, inside a piece's box, one column ends and the next begins, as the lines near it show: the left one's right edge and
+    the right one's left edge. The lines of one of the two stand in a straight edge there, those of the other may be ragged, and
+    hardly any line goes over it."""
+    found = []
+    for side in (2, 0):  # the straight edge is the left column's right one, or the right column's left one
+        ends = sorted(b[side] for b in near if box[0] + 2 * height < b[side] < box[2] - 2 * height)
+        while len(ends) >= CLOSE_ROWS:
+            at = max(ends, key=lambda x: sum(abs(x - other) <= CLOSE_EDGE * height for other in ends))
+            edge = median([x for x in ends if abs(x - at) <= CLOSE_EDGE * height])
+            ends = [x for x in ends if abs(x - at) > 3 * height]
+            left = [b for b in near if b[2] <= edge + height and b[2] >= edge - 12 * height]
+            right = [b for b in near if b[0] >= edge - height and b[0] <= edge + 12 * height]
+            over = sum(b[0] < edge - 2 * height and b[2] > edge + 2 * height for b in near)
+            if min(len(left), len(right)) < CLOSE_ROWS or over > 0.5 * min(len(left), len(right)):
+                continue
+            own, other = (left, right) if side == 2 else (right, left)
+            if (sum(abs(b[side] - edge) <= CLOSE_EDGE * height for b in own) < CLOSE_STRAIGHT * len(own)
+                    or min(long := [sorted(b[2] - b[0] for b in part)[3 * len(part) // 4] for part in (left, right)]) < COLUMN_WIDTH * height
+                    or box[2] - box[0] < 1.2 * max(long)):  # no longer than a line of one column
+                continue
+            # Two lines joined reach to the outer edge of one of the columns, or nearly; a heading over both stands in the middle.
+            outer = max(sorted(b[2] for b in right)[::-1][len(right) // 8] - box[2], 0.0), max(box[0] - sorted(b[0] for b in left)[len(left) // 8], 0.0)
+            if min(outer) > 2 * height:
+                continue
+            # A fold moves the columns a little: the nearest lines say where the edge is at this piece.
+            edge = median([b[side] for b in own if abs(b[side] - edge) <= 2 * CLOSE_EDGE * height][:CLOSE_ROWS])
+            reach = sorted((b[0] if side == 2 else -b[2]) for b in other[:2 * CLOSE_ROWS])[min(2 * CLOSE_ROWS, len(other)) // 5]
+            a, b = (edge, reach) if side == 2 else (-reach, edge)
+            if -2 * CLOSE_OVER * height <= b - a <= BESIDE_SPACE * height and not any(abs(a - c) < 2 * height for c, _ in found):
+                found.append((a, b))
+    return found
 
 
 def _cut_at_strip(image, pieces) -> list[Piece]:
@@ -418,8 +461,8 @@ def _gaps(gray, piece: Piece) -> list[tuple[float, float]]:
     return out
 
 
-def _gap_in(gray, piece: Piece, left: float, right: float) -> float | None:
-    """The middle, along the piece, of the widest gap in its ink about where the left column ends and the right one begins; a thin
+def _gap_in(gray, piece: Piece, left: float, right: float) -> tuple[float, float] | None:
+    """The middle, along the piece, and the width of the widest gap in its ink about where the left column ends and the right one begins; a thin
     rule may stand in the gap."""
     image, back = cut(gray, piece)
     if image.width < 4 * image.height:
@@ -448,7 +491,7 @@ def _gap_in(gray, piece: Piece, left: float, right: float) -> float | None:
     if not joined:
         return None
     a, b = max(joined, key=lambda gap: gap[1] - gap[0])
-    return (a + b) / 2 - image.width / 2
+    return (a + b) / 2 - image.width / 2, float(b - a)
 
 
 def _part(piece: Piece, start: float, end: float) -> Piece:
@@ -680,6 +723,62 @@ def _lean(pieces) -> float:
     return best if stacked(best) > LEAN_BETTER * stacked(0.0) else 0.0
 
 
+LEAN_STEPS = (0.05, 0.025, 0.0125, 0.006)  # a camera at an angle: the columns lean otherwise at the page's two sides; both are searched together
+LEAN_SIDES = 0.5  # ... up to this much either way
+
+
+def _leans(boxes, height) -> tuple[float, float, float, float] | None:
+    """How far the columns lean at the left and at the right of levelled boxes, in pixels sideways per pixel down, with the two
+    sides: what stacks the ends of the long pieces best. None where nothing is gained by it."""
+    import numpy as np
+
+    long = np.array([b[:4] for b in boxes if b[2] - b[0] > 4 * height], float)
+    if len(long) < 2 * COLUMN_ROWS:
+        return None
+    left, right = float(long[:, 0].min()), float(long[:, 2].max())
+    y = (long[:, 1] + long[:, 3]) / 2
+    y = y - y.mean()
+
+    def stacked(a, b):
+        total = 0
+        for side in (0, 2):
+            x = long[:, side]
+            place = (x + (a + (b - a) * (x - left) / (right - left)) * y) / height
+            total += sum(int((np.unique(np.floor(place + start), return_counts=True)[1] ** 2).sum()) for start in (0.0, 0.5))
+        return total
+
+    first = stacked(0.0, 0.0)
+    best, at = first, (0.0, 0.0)
+    grid = np.arange(-LEAN_SIDES, LEAN_SIDES + 1e-9, LEAN_STEPS[0]).tolist()
+    tried = ((a, b) for a in grid for b in grid)
+    for step in (*LEAN_STEPS[1:], None):
+        for a, b in tried:
+            score = stacked(a, b)
+            if score > best or score == best and abs(a) + abs(b) < abs(at[0]) + abs(at[1]):
+                best, at = score, (a, b)
+        if step is not None:
+            tried = [(at[0] + i * step, at[1] + j * step) for i in (-2, -1, 0, 1, 2) for j in (-2, -1, 0, 1, 2)]
+    return (*at, left, right) if best > LEAN_BETTER * first else None
+
+
+def _stood(boxes, leans):
+    """The boxes with the columns upright, as ``_leans`` found them to lean."""
+    a, b, left, right = leans
+    middle = sum(box[1] + box[3] for box in boxes) / (2 * len(boxes))
+
+    def moved(x, y):
+        return x + (a + (b - a) * (x - left) / (right - left)) * (y - middle)
+
+    return [[moved(box[0], (box[1] + box[3]) / 2), box[1], moved(box[2], (box[1] + box[3]) / 2), box[3], *box[4:]] for box in boxes]
+
+
+def _leaning_again(boxes, leans):
+    """``x(stood, y)``: the place on the page of a place among the boxes ``_stood`` made upright."""
+    a, b, left, right = leans
+    middle = sum(box[1] + box[3] for box in boxes) / (2 * len(boxes))
+    return lambda x, y: (x - (a - (b - a) * left / (right - left)) * (y - middle)) / (1 + (b - a) / (right - left) * (y - middle))
+
+
 def _rows(boxes):
     """Boxes ``(x0, y0, x1, y1, item)`` in rows, top to bottom, each right to left."""
     rows = []
@@ -743,12 +842,38 @@ def in_order(boxes, rtl: bool = True, lean: float = 0.0) -> list[list[list]]:
     height = median(b[3] - b[1] for b in boxes)
     if not rtl:
         boxes, lean = [[-b[2], b[1], -b[0], b[3], b[4]] for b in boxes], -lean
-    blocks = _blocks(boxes, height, 0)
-    if lean and (across := _across(blocks)) >= COLUMN_ROWS:
-        leaning = _blocks([[b[0] + lean * (b[1] + b[3]) / 2, b[1], b[2] + lean * (b[1] + b[3]) / 2, b[3], b[4]] for b in boxes], height, 0)
-        if _across(leaning) <= LEAN_ACROSS * across:
-            blocks = leaning
-    return [[[b[4] for b in row] for row in block] for block in _one_under_another(blocks, height)]
+    blocks = _one_under_another(_blocks(boxes, height, 0), height)
+    if (across := _across(blocks)) >= 2:  # one jump is from a column to the next
+        ways = [[[b[0] + lean * (b[1] + b[3]) / 2, b[1], b[2] + lean * (b[1] + b[3]) / 2, b[3], b[4]] for b in boxes]] if lean else []
+        if (leans := _leans(boxes, height)) is not None:
+            ways.append(_stood(boxes, leans))
+        for way in ways:
+            leaning = _one_under_another(_blocks(way, height, 0), height)
+            fewer = _across(leaning)
+            if any(len(block) >= COLUMN_ROWS and not _filled([b for row in block for b in row], height, COLUMN_ROWS) for block in leaning[1:]):
+                continue  # notes in a margin, taken for a column
+            if fewer <= LEAN_ACROSS * across or fewer <= across and len(leaning) < len(blocks):
+                blocks, across = leaning, fewer
+    return [[[b[4] for b in row] for row in block] for block in blocks]
+
+
+def running_columns(boxes, rtl: bool = True, lean: float = 0.0) -> list:
+    """The items of levelled boxes ``[x0, y0, x1, y1, item]`` that stand in columns of running text side by side: no table's
+    cells, though their rows may be level. Most lines of such a column reach from its one side to the other."""
+    if len(boxes) < 2 * FULL_ROWS:
+        return []
+    height, place = median(b[3] - b[1] for b in boxes), {id(b[4]): b for b in boxes}
+    full = []
+    for block in in_order(boxes, rtl, lean):
+        rows = [[place[id(item)] for item in row] for row in block]
+        widths = [max(b[2] for b in row) - min(b[0] for b in row) for row in rows]
+        longest = sorted(widths)[-1 - len(widths) // 10]
+        if (len(rows) >= FULL_ROWS and longest >= COLUMN_WIDTH * height and sum(w >= 0.85 * longest for w in widths) >= FULL_LINES * len(rows)
+                and sum(_whole(sorted(row, key=lambda b: -b[2]), height) for row in rows) >= COLUMN_SINGLE * len(rows)):
+            full.append((min(b[0] for row in rows for b in row), min(b[1] for row in rows for b in row),
+                         max(b[2] for row in rows for b in row), max(b[3] for row in rows for b in row), block))
+    return [item for i, a in enumerate(full) if any(k != i and min(a[3], b[3]) > max(a[1], b[1]) and min(a[2], b[2]) - max(a[0], b[0]) < 0.2 * (a[2] - a[0])
+                                                    for k, b in enumerate(full)) for row in a[4] for item in row]
 
 
 def _one_under_another(blocks, height):
@@ -767,12 +892,23 @@ def _one_under_another(blocks, height):
         return (min(a[2], b[2]) - max(a[0], b[0]) >= CUT_SAME * min(a[2] - a[0], b[2] - b[0])
                 and -height <= b[1] - a[3] <= CUT_GAP * height)
 
+    def side_by_side(right, left):
+        a, b = bounds(right), bounds(left)
+        return a[0] + a[2] > b[0] + b[2] and min(a[2], b[2]) - max(a[0], b[0]) <= CUT_OVER * min(a[2] - a[0], b[2] - b[0]) and a[1] < b[3] and b[1] < a[3]
+
+    def same_columns(upper, lower):
+        pairs = list(zip(upper, lower))
+        return (all(map(column, (*upper, *lower))) and all(side_by_side(a, b) for half in (upper, lower) for a, b in zip(half, half[1:]))
+                and all(goes_on(a, b) for a, b in pairs)
+                and not any(goes_on(a, b) for k, a in enumerate(upper) for m, b in enumerate(lower) if k != m))
+
     blocks, i = list(blocks), 0
     while i + 3 < len(blocks):
-        right, left, right_below, left_below = blocks[i:i + 4]
-        if (all(map(column, blocks[i:i + 4])) and goes_on(right, right_below) and goes_on(left, left_below)
-                and not goes_on(right, left_below) and not goes_on(left, right_below)):
-            blocks[i:i + 4] = [right + right_below, left + left_below]
+        for count in (3, 2):
+            upper, lower = blocks[i:i + count], blocks[i + count:i + 2 * count]
+            if len(lower) == count and same_columns(upper, lower):
+                blocks[i:i + 2 * count] = [a + b for a, b in zip(upper, lower)]
+                break
         else:
             i += 1
     return blocks
@@ -785,6 +921,18 @@ def _across(blocks) -> int:
     return sum(a[0] >= b[2] or b[0] >= a[2] for a, b in zip(pieces, pieces[1:]))
 
 
+def _filled(side, height, least: int = CLOSE_ROWS) -> bool:
+    """Whether lines fill a side from its top to its bottom, as they do in a column; notes in a margin stand here and there."""
+    rows = _rows(side)
+    return len(rows) >= least and len(rows) * height >= FILLED * (max(b[3] for b in side) - min(b[1] for b in side))
+
+
+def _whole(row, height) -> bool:
+    """Whether a row is one line of text: one piece, or several with no more than a word's space between them, as the detector
+    leaves the words of a line set wide. The cells of a table stand further apart."""
+    return all(a[0] - b[2] <= WORD_SPACE * height for a, b in zip(row, row[1:]))
+
+
 def _running(side, height, depth: int = 0) -> bool:
     """Whether a side of the page is running text: a column of it, or several side by side, as on the two pages of an open
     book. A column has rows of one piece each, long ones, that fill it. Rows of several pieces, or of short ones, are a
@@ -793,7 +941,7 @@ def _running(side, height, depth: int = 0) -> bool:
     widths = [max(b[2] for b in row) - min(b[0] for b in row) for row in rows]
     longest = sorted(widths)[-1 - len(widths) // 10] if widths else 0.0  # not a stray piece's reach
     if (len(rows) >= COLUMN_ROWS and median(widths) >= COLUMN_WIDTH * height
-            and sum(len(row) == 1 for row in rows) >= COLUMN_SINGLE * len(rows)
+            and sum(len(row) == 1 or len(rows) >= FULL_ROWS and _whole(row, height) for row in rows) >= COLUMN_SINGLE * len(rows)
             and (median(widths) >= COLUMN_FILL * longest
                  or longest >= COLUMN_FULL_WIDTH * height and sum(w >= 0.85 * longest for w in widths) >= max(COLUMN_ROWS, COLUMN_FULL * len(rows)))):
         return True
@@ -803,7 +951,26 @@ def _running(side, height, depth: int = 0) -> bool:
         right, left = [b for b in side if b[0] >= x], [b for b in side if b[2] <= x]
         if min(len(right), len(left)) >= COLUMN_ROWS and _running(right, height, depth + 1) and _running(left, height, depth + 1):
             return True
+    for x in _close_gutters(side, height):
+        right, left = [b for b in side if b[0] + b[2] >= 2 * x], [b for b in side if b[0] + b[2] < 2 * x]
+        if min(len(right), len(left)) >= CLOSE_ROWS and _straight(right, left, height, x) and _running(right, height, depth + 1) and _running(left, height, depth + 1):
+            return True
     return False
+
+
+def _close_gutters(side, height) -> list[float]:
+    """Where many lines end in a straight edge that hardly a line goes over: columns that stand closer than ``_gutters`` sees."""
+    ends, found = sorted(b[2] for b in side), []
+    while len(ends) >= CLOSE_ROWS and len(found) < 4:
+        at = max(ends, key=lambda x: sum(abs(x - other) <= CLOSE_EDGE * height for other in ends))
+        near = [x for x in ends if abs(x - at) <= CLOSE_EDGE * height]
+        if len(near) < CLOSE_ROWS:
+            break
+        x = median(near)
+        if sum(min(x - b[0], b[2] - x) > max(CLOSE_OVER * height, CLOSE_OUT * (b[2] - b[0])) for b in side) <= COLUMN_CROSSED * len(side):
+            found.append(x)
+        ends = [end for end in ends if abs(end - at) > 2 * height]
+    return found
 
 
 def _beside(right, left, height) -> bool:
@@ -823,7 +990,9 @@ def _straight(right, left, height, x=None) -> bool:
     """Whether two sides that nearly touch are columns all the same: the lines of both begin and end in straight edges where they
     meet. The words of one line that the detector took apart stand at other places from line to line. ``x``, where the page is cut,
     has to be there too: further to one side it would pass beside a heading that stands over both columns."""
-    edges = [b[0] for b in right], [b[2] for b in left]
+    edges = [min(b[0] for b in row) for row in _rows(right)], [max(b[2] for b in row) for row in _rows(left)]
+    if not (edges[0] and edges[1]):
+        return False
     if x is not None and abs(x - (median(edges[0]) + median(edges[1])) / 2) > CLOSE_EDGE * height:
         return False
     return all(sum(abs(x - median(side)) <= CLOSE_EDGE * height for x in side) >= CLOSE_STRAIGHT * len(side) for side in edges)
@@ -851,21 +1020,27 @@ def _blocks(boxes, height, depth):
         return (b[1] + b[3]) / 2
 
     if len(boxes) >= 2 * COLUMN_ROWS and depth < 12:
+        usual = 1.2 * sorted(b[2] - b[0] for b in boxes)[3 * len(boxes) // 4]  # a line longer than this is a heading over columns, or two lines joined
         # Columns a line's height apart; else those that stand closer, as in a periodical with a thin rule between them.
         # Short last lines leave wide spaces between those too: a few rows of wide columns don't stand against many close ones.
         for half, least in ((height / 2, COLUMN_ROWS), (-CLOSE_OVER * height, CLOSE_ROWS)):
             found, best = best, None
             for x in sorted({b[2] + half for b in boxes} | {b[0] - half for b in boxes}):
-                crossing = sorted(middle(b) for b in boxes if (b[0] < x + half - 1e-6 and b[2] > x - half + 1e-6 if half > 0 else
-                                                               min(x - b[0], b[2] - x) > max(-half, CLOSE_OUT * (b[2] - b[0]))))
+                touching = [b for b in boxes if b[0] < x + half - 1e-6 and b[2] > x - half + 1e-6]
+                out = OUT if half > 0 and len(touching) <= TOUCHING * len(boxes) else 0.0 if half > 0 else CLOSE_OUT
+                crossing = sorted(middle(b) for b in (touching if half > 0 else boxes)
+                                  if min(x - b[0], b[2] - x) > max(-half, out * (b[2] - b[0])) or half > 0 and (not out or b[2] - b[0] > usual))
                 cuts = [-math.inf, *crossing, math.inf]
                 for low, high in zip(cuts, cuts[1:]):
                     between = [b for b in boxes if low < middle(b) < high]
                     right, left = [b for b in between if b[0] + b[2] >= 2 * x], [b for b in between if b[0] + b[2] < 2 * x]
                     size = min(len(right), len(left)), len(between)
+                    if out and half > 0 and len(crossing) < len(touching) and not (_filled(right, height) and _filled(left, height)):
+                        continue
                     if (size[0] >= least and (best is None or size > best[0]) and _running(right, height) and _running(left, height)
-                            and (half > 0 or size[0] >= CLOSE_MORE * (found[0][0] if found else 0) and _straight(right, left, height, x))):
-                        best = size, low, high, right, left
+                            and (half > 0 or size[0] >= (found[0][0] * (1 if abs(x - found[5]) <= SAME_GAP * height else CLOSE_MORE) if found else 0)
+                                 and _straight(right, left, height, x))):
+                        best = size, low, high, right, left, x
             best = best or found
         for x in _gutters(boxes, height) if best is None else ():
             crossing = sorted(middle(b) for b in boxes if b[0] < x < b[2])
@@ -875,9 +1050,9 @@ def _blocks(boxes, height, depth):
                 right, left = [b for b in between if b[0] >= x], [b for b in between if b[2] <= x]
                 size = min(len(right), len(left)), len(between)
                 if (best is None or size > best[0]) and _beside(right, left, height):
-                    best = size, low, high, right, left
+                    best = size, low, high, right, left, x
     if best is None:
         return [_rows(boxes)]
-    _, low, high, right, left = best
+    _, low, high, right, left, _ = best
     parts = [b for b in boxes if middle(b) <= low], right, left, [b for b in boxes if middle(b) >= high]
     return [block for part in parts for block in _blocks(part, height, depth + 1)]

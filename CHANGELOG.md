@@ -6,6 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Photos of pages in columns come out in the right order more often,** above all photos taken at an angle and of folded or curled sheets. Columns may lean differently at the two sides of the sheet. A heading of three or more lines is no longer taken for a column, which had put the columns below it in the wrong order. Lines that the text detector joined over the space between two or three columns are cut there. And three columns side by side are no longer read as a table.
 - **HeOCR can suggest the pointed OCR reader.** Scans with at least two pages and sustained vowel marks get the hint in the OCR record and on the command line. Use `--no-ocr-pointed` to turn it off.
 - **Printed signature captions stay with their signers on scans.** Two or three signers can be grouped even when the page contains a ruled table or the piece reader handles the scan.
 - **A temperature whose sign only one of the two readers saw is in the record.** `checks.number_readings` has it with its sign (`-17`), so a plus read as a minus can be found.

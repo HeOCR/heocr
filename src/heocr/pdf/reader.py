@@ -3363,9 +3363,12 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
             line.bbox = [x0, y0, x1, y1]
 
     lines = [line for line, _ in read]
+    place(level.boxes)
+    running = {id(line) for line in found.running_columns([[*line.bbox, line] for line in lines], doc._rtl, level.lean)} if OCR_TABLE_ROWS else set()
     place(level.rows())
     columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
-    found_tables = [table_rows(column, scale, doc._rtl, cell_lines=True) if OCR_TABLE_ROWS else [] for column in columns]
+    found_tables = [table_rows([line for line in column if id(line) not in running], scale, doc._rtl, cell_lines=True) if OCR_TABLE_ROWS else []
+                    for column in columns]
     place(level.boxes)
     parts = []  # a table splits its page column: what is above it, the table, what is below
     for column, tables in zip(columns, found_tables):
