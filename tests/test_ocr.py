@@ -580,7 +580,7 @@ class OcrRouteTest(unittest.TestCase):
         self.assertEqual(doc.pages[0].coverage["status"], "read")
 
     def test_render_is_capped_and_the_dpi_recorded(self) -> None:
-        with mock.patch("heocr.pdf.reader.MAX_RENDER_PIXELS", 2_000_000):
+        with mock.patch("heocr.pdf.pagesize.MAX_RENDER_PIXELS", 2_000_000):
             doc = heocr.extract(make_pdf([PdfPage(images=FULL_PAGE)]), tesseract=FAKE)
         page = doc.pages[0]
         self.assertIn("render_dpi_reduced", page.flags)

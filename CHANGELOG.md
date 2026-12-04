@@ -26,6 +26,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 - Scanned form marks produce the same output with less repeated work (#380).
 - The CRNN line reader restores logical text order and keeps niqqud with its letters without a `python-bidi` dependency (#339).
 
+- HeOCR corrects implausible PDF scan sizes from the embedded image. A page it still cannot load or render is marked unread in the record, and the rest of the document is read (#381, #383).
+
 ### Known limits
 
 - Scan OCR can silently reverse the sign of a printed temperature. Check signed values against the original when the sign matters (#397).
