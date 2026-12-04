@@ -68,6 +68,7 @@ heocr = [
   "models_data/*.onnx",
   "models_data/LICENSE.*",
   "models_data/NOTICE.*",
+  "models_data/CREDITS.*",
   "models_data/MODEL_CARD.*.md",
   "models_data/README.md",
   "models_data/specialists.json",

@@ -9,12 +9,14 @@ https://github.com/RivoksLab/ocrmypdf-hebrew, licensed under the Apache License 
 heocr's own orientation classifier, heocr/models_data/orient-v1.onnx (part of every install, under the Apache License 2.0), is described in
 heocr/models_data/NOTICE.orient-v1.
 
-The release wheel bundles two more model files, each under the Apache License 2.0, with its licence and notice in heocr/models_data/:
+The release wheel bundles three more model files, each under the Apache License 2.0, with its licence and notice in heocr/models_data/:
 - heocr_modern_measured.traineddata, HeOCR modern MEASURED, the default Hebrew recognizer (a fine-tune of Rivok Labs' Tesseract model
   heb_rivok, itself derived from tessdata_best; see NOTICE.heocr_modern_measured);
 - ppocrv5_mobile_det.onnx, the text detector PP-OCRv5_mobile_det by the PaddleOCR team (PaddlePaddle), in PaddlePaddle's own ONNX release
-  (https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx), which heocr uses to read photographed pages. See NOTICE.ppocrv5_mobile_det.
-Both are fetched at pinned revisions and checked by sha256 when the wheel is built (see heocr.models). Installs from the source repository do not
+  (https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx), which heocr uses to read photographed pages. See NOTICE.ppocrv5_mobile_det;
+- heocr_lines_modern.onnx, HeOCR's line reader of scans, trained from scratch by HeOCR. See NOTICE.heocr_lines_modern and
+  CREDITS.heocr_lines_modern.txt.
+They are fetched at pinned revisions and checked by sha256 when the wheel is built (see heocr.models). Installs from the source repository do not
 contain them; heocr then falls back as documented.
 
 heocr runs, when they are installed, these separate programs, which it does not bundle:
