@@ -17,6 +17,7 @@ _SAME = str.maketrans({"״": '"', "׳": "'", "”": '"', "“": '"', "„": '"',
 _EDGE = ".,;:!?"
 _ROUND = re.compile(r"(?<![\w.,:/\-])[0oO](?=[א-ת\"'״׳]*[א-ת])|(?<=[א-ת])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת][\"'״׳])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת])[oO](?=[א-ת])")
 _BARS = "ןו1lI|!"
+_NOUGHT = re.compile(r"[^\w]*0(?:[.,]0+)?[^\w]*")
 _TIME = re.compile(r"\d{1,2}:\d\d")
 _SIGNS = "<>≤≥"
 _SIGN = re.compile("[<>≤≥]")
@@ -41,7 +42,8 @@ def samekh(text: str, first: str) -> str:
     must have the word with a samekh. Where Tesseract has a nought of its own that the model's line has not, this may be it, and
     nothing is touched."""
     known = {_core(word) for word in first.split()}
-    if "0" in known and "0" not in map(_core, text.split()):
+    noughts = [sum(bool(_NOUGHT.fullmatch(word)) for word in line.split()) for line in (first, text)]
+    if noughts[0] > noughts[1]:
         return text
 
     def word(token: str) -> str:
@@ -83,11 +85,12 @@ def _parts(token: str, words: list[str]) -> str | None:
 
 def _digits_in_hebrew(core: str, known: str) -> bool:
     """Whether the model has digits where Tesseract has letters of a Hebrew word that is the same otherwise: "תש1ם", "מ7מין". Short ones
-    are numbers with a letter: "ב7", and "4א" in the sections of a law."""
+    are numbers with a letter: "ב7", and "4א" in the sections of a law. At the end of a word a digit can be a number of its own
+    that lost its space: "חדר1"."""
     if len(core) != len(known) or not _HEBREW_WORD.fullmatch(known) or not _HEBREW.search(core):
         return False
     other = [i for i, (a, b) in enumerate(zip(core, known)) if a != b]
-    return all(core[i] in "0123456789oO" for i in other) and len(_HEBREW.findall(core)) >= 3 and len(other) <= len(core) / 3
+    return all(core[i] in "0123456789oO" for i in other) and other[-1] < len(core) - 1 and len(_HEBREW.findall(core)) >= 3 and len(other) <= len(core) / 3
 
 
 def _word(token: str, other: str) -> str:
