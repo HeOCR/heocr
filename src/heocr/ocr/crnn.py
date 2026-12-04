@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
-from heocr.ocr.settle import round_letters, settle, signed
+from heocr.ocr.settle import digits_gone, latin_line, mostly_latin, round_letters, settle, signed, values
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
@@ -130,6 +130,17 @@ def comparison_lost(first: str, second: str) -> bool:
     return bool(_COMPARISON.search(first)) and sorted(c for c in first if c in "<>≤≥") != sorted(c for c in second if c in "<>≤≥")
 
 
+def _left_to_tesseract(first: str, reading: "LineReading") -> "LineReading | None":
+    """The entry for a line that is mostly Latin and so keeps Tesseract's text but for codes, mail addresses and temperatures (``latin_line``): that text, and in
+    ``signs`` the figures the two read differently. None for any other line."""
+    if not mostly_latin(first, reading.text):
+        return None
+    text = latin_line(first, reading.text)
+    one, two = Counter(figures(text)), Counter(figures(reading.text))
+    signs = tuple(" ".join(filter(None, [*(a - b).elements(), sign])) for a, b, sign in ((one, two, reading.signs[0]), (two, one, reading.signs[1])))
+    return LineReading(text, signs=signs, confidence=None if text == first else reading.confidence)
+
+
 def figures_differ(first: str, second: str) -> bool:
     """Whether two readings of a line hold different figures, in whatever order."""
     return Counter(_FIGURE.findall(first)) != Counter(_FIGURE.findall(second))
@@ -148,7 +159,7 @@ class LineReading(NamedTuple):
     words: list[dict] | None = None  # with scores, when asked for: of ``scored``, the model's own text before any repair
     scored: str | None = None
     unsure: frozenset[str] = frozenset()  # its Hebrew words with a letter under ``UNSURE_LETTER``
-    signs: tuple[str, str] = ("", "")  # the numbers with a plus or a minus, Tesseract's and the model's, where these differ
+    signs: tuple[str, str] = ("", "")  # Tesseract's numbers and the model's where only a sign or a separator differs
 
 
 def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
@@ -166,7 +177,17 @@ def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
         if english or near(reading.left) > near(reading.text):
             reading = reading._replace(text=reading.left)
     signs = signed(first), signed(reading.text)
-    return reading._replace(text=settle(reading.text, first, words), signs=tuple(map(" ".join, signs)) if sorted(signs[0]) != sorted(signs[1]) else ("", ""))
+    if sorted(signs[0]) == sorted(signs[1]):
+        signs = [], []
+    text = settle(reading.text, first, words)
+    seen, now = Counter(values(reading.text)), Counter(values(text))
+    gone, new = list((seen - now).elements()), list((now - seen).elements())
+    if sorted(re.sub(r"\D", "", number) for number in gone) == sorted(re.sub(r"\D", "", number) for number in new):  # "15.00" for the model's "1500"
+        signs = signs[0] + new, signs[1] + gone
+    gone, instead = digits_gone(reading.text, text)
+    if gone and not (signs[0] or signs[1]):  # "A+" for the model's "A4", which is a size of paper too: nothing else would tell
+        signs = instead, gone
+    return reading._replace(text=text, signs=tuple(map(" ".join, signs)))
 
 
 def _sureness(line) -> float:
@@ -196,7 +217,7 @@ def number_reading(words, text: str, reading: LineReading, bbox) -> dict:
         return {"first": reading.signs[0], "second": reading.signs[1], "first_confidence": None, "second_confidence": None,
                 "second_model": "crnn", "bbox": [round(v, 2) for v in bbox], "used": False}
     sure_first = [confidence for figure, confidence in tesseract_figures(words) if figure in only_first]
-    return {"first": " ".join(only_first.elements()), "second": " ".join(only_second.elements()),
+    return {"first": " ".join(filter(None, [*only_first.elements(), reading.signs[0]])), "second": " ".join(filter(None, [*only_second.elements(), reading.signs[1]])),
             "first_confidence": round(min(sure_first), 1) if sure_first else None,
             "second_confidence": _share([confidence for figure, confidence in reading.figures if figure in only_second]),
             "second_model": "crnn", "bbox": [round(v, 2) for v in bbox], "used": True}
@@ -473,10 +494,17 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         readings = [reading and ordered_as(reading, line.text, line._words) for line, reading in zip(block.lines, readings, strict=True)]
         readings = [reading and reading._replace(text=settle_unsure_words(reading.text, reading.unsure, line._words))
                     for line, reading in zip(block.lines, readings, strict=True)]
+        latin = [reading and _left_to_tesseract(line.text, reading) for line, reading in zip(block.lines, readings, strict=True)]
+        readings = [entry if entry and entry.text != line.text else reading for entry, line, reading in zip(latin, block.lines, readings, strict=True)]
+        latin = [entry and entry.text == line.text and entry for entry, line in zip(latin, block.lines, strict=True)]
+        notes = [number_reading(line._words, line.text, reading, line.bbox) for line, reading in zip(block.lines, latin, strict=True) if reading and any(reading.signs)]
+        if notes and NUMBER_FLAG not in block.flags:
+            block.flags.append(NUMBER_FLAG)
+        readings = [None if line else reading for line, reading in zip(latin, readings, strict=True)]
         kept = [reading is not None and (line._inserted or unwritable(line.text, reader.alphabet)
                                            or comparison_lost(line.text, reading.text))
                 for line, reading in zip(block.lines, readings, strict=True)]
-        doubtful = any(reading is None for reading in readings)
+        doubtful = any(reading is None and not line for line, reading in zip(latin, readings, strict=True))
         if any(kept):  # Tesseract's line stays: the model has no character for what is printed there, or cannot see it
             block.flags.append("crnn_characters_missing")
             readings = [None if keep else reading for keep, reading in zip(kept, readings, strict=True)]
@@ -487,6 +515,8 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             readings = [None if nothing and _sureness(line) >= EMPTY_LINE_SURE else reading
                         for line, nothing, reading in zip(block.lines, empty, readings, strict=True)]
         if all(reading is None for reading in readings):
+            if notes:
+                block.checks = {**(block.checks or {}), "number_readings": [*((block.checks or {}).get("number_readings") or ()), *notes]}
             if doubtful:
                 block.flags.append("crnn_low_confidence")
             continue
@@ -495,6 +525,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         differ = [entry for entry in (block.checks or {}).get("number_readings") or ()
                   if stay.intersection(figures(f"{entry['first']} {entry['second']}"))]
         earlier = len(differ)
+        differ += notes
         for line, reading in zip(block.lines, readings, strict=True):
             if reading is not None:
                 if figures_differ(line.text, reading.text) or any(reading.signs):
@@ -518,7 +549,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             block.ocr |= {"layout_words": found.get("words", 0), "layout_confidence": found["mean_confidence"]}
         block.tool = reader.version
         block.checks = {"number_readings": differ} if differ else None
-        if len(differ) > earlier:
+        if len(differ) > earlier + len(notes) and NUMBER_FLAG not in block.flags:
             block.flags.append(NUMBER_FLAG)
     return difference
 
@@ -551,6 +582,14 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
         before = line.text if line is not None else ""
         if reading is not None:
             reading = ordered_as(reading, before, [(word.text, word.confidence) for word in line.words] if line is not None else ())
+        latin = _left_to_tesseract(before, reading) if line is not None and reading is not None else None
+        if latin and latin.text != before:
+            reading = latin
+        elif latin:
+            if any(latin.signs):
+                line.number_readings = [*(line.number_readings or ()), number_reading([(word.text, word.confidence) for word in line.words], before, latin, [v / scale for v in line.bbox])]
+            out.append((line, i))
+            continue
         if (reading is None or not reading.text.strip() or line is not None and any(word.inserted for word in line.words)
                 or unwritable(before, reader.alphabet) or comparison_lost(before, reading.text)):
             if line is not None:
@@ -612,6 +651,10 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
     for k, line in enumerate(lines):
         reading = found[k] if k in found else LineReading("")
         reading = reading and ordered_as(reading, line.text, [(word.text, word.confidence) for word in line.words])
+        if reading is not None and line.text.strip() and (latin := _left_to_tesseract(line.text, reading)):
+            readings.append(latin)
+            read_any = read_any or latin.text != line.text or any(latin.signs)
+            continue
         if reading is not None and line.text.strip() and (
                 any(word.inserted for word in line.words) or unwritable(line.text, reader.alphabet)
                 or comparison_lost(line.text, reading.text) or not reading.text.strip()):
@@ -622,10 +665,10 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
     return readings if read_any or not any(line.text.strip() for line in lines) else None
 
 
-def read_row_tables(doc, image, tables) -> dict[int, tuple[str, dict | None]]:
+def read_row_tables(doc, image, tables) -> dict[int, tuple[str | None, dict | None]]:
     """Read the cells of unruled tables (``heocr.pdf.ocrrows``) with the model: the text of each piece of a cell by the piece's
     id, with the entry for ``checks.number_readings`` where its figures differ from Tesseract's. A piece that keeps Tesseract's
-    text, for the same reasons as a line, is not in it."""
+    text, for the same reasons as a line, is not in it, or with None for a text if the two read other figures there."""
     from heocr.ocr.tesseract import OcrLine
 
     pieces = [piece for table in tables for row in table.rows for cell in row for piece in cell if piece.text.strip()]
@@ -634,9 +677,11 @@ def read_row_tables(doc, image, tables) -> dict[int, tuple[str, dict | None]]:
     readings = reread_lines(doc, image, [lines[k] for k in seen]) if seen else None
     out = {}
     for k, reading in zip(seen, readings or ()):
-        if reading.confidence is None:  # Tesseract's own text came back
-            continue
         line = lines[k]
+        if reading.confidence is None:  # Tesseract's own text came back
+            if any(reading.signs):
+                out[id(pieces[k])] = None, number_reading([(word.text, word.confidence) for word in line.words], line.text, reading, line.bbox)
+            continue
         entry = number_reading([(word.text, word.confidence) for word in line.words], line.text, reading, line.bbox) if figures_differ(line.text, reading.text) or any(reading.signs) else None
         out[id(pieces[k])] = reading.text, entry
     return out
