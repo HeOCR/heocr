@@ -27,6 +27,8 @@ flagged `line_reader_unavailable`.
 These notices document models that are not in the wheel. They are optional downloads
 (`heocr --download-model NAME`), pinned in `heocr/models.py`:
 
+- `heocr_lines_print.onnx`: the line reader of old, pointed and literary print, HeOCR's own. Notice:
+  `NOTICE.heocr_lines_print`. Credits: `CREDITS.heocr_lines_print.txt`.
 - `heocr_modern_v1.traineddata`: modern and office print. Notice: `NOTICE.heocr_modern_v1`.
 - `heocr_oldprint_v1.traineddata`: old and rabbinic print. Notices: `NOTICE.heocr_oldprint_v1`, and
   `NOTICE.heocr_oldprint_v1.r7`, since it continues R7.
