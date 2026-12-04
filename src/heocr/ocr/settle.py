@@ -11,6 +11,7 @@ from difflib import SequenceMatcher
 
 _HEBREW = re.compile("[א-ת]")
 _LATIN = re.compile("[A-Za-z]")
+_HEBREW_WORD = re.compile("[א-ת\"'-]+")
 _SAME = str.maketrans({"״": '"', "׳": "'", "”": '"', "“": '"', "„": '"', "’": "'", "‘": "'", "־": "-", "–": "-", "—": "-",
                        "‎": None, "‏": None})
 _EDGE = ".,;:!?"
@@ -37,8 +38,11 @@ def _core(token: str) -> str:
 
 def samekh(text: str, first: str) -> str:
     """A round letter read as "0" or "o" at the edge of a Hebrew word. Alone with one letter it can be a number ("ל0"): then Tesseract
-    must have the word with a samekh."""
+    must have the word with a samekh. Where Tesseract has a nought of its own that the model's line has not, this may be it, and
+    nothing is touched."""
     known = {_core(word) for word in first.split()}
+    if "0" in known and "0" not in map(_core, text.split()):
+        return text
 
     def word(token: str) -> str:
         if len(re.findall(r"\d", token)) > 1 or _LATIN.search(re.sub("[oO]", "", token)) or not _HEBREW.search(token):
@@ -77,6 +81,15 @@ def _parts(token: str, words: list[str]) -> str | None:
     return joined if " " in joined else None
 
 
+def _digits_in_hebrew(core: str, known: str) -> bool:
+    """Whether the model has digits where Tesseract has letters of a Hebrew word that is the same otherwise: "תש1ם", "מ7מין". Short ones
+    are numbers with a letter: "ב7", and "4א" in the sections of a law."""
+    if len(core) != len(known) or not _HEBREW_WORD.fullmatch(known) or not _HEBREW.search(core):
+        return False
+    other = [i for i, (a, b) in enumerate(zip(core, known)) if a != b]
+    return all(core[i] in "0123456789oO" for i in other) and len(_HEBREW.findall(core)) >= 3 and len(other) <= len(core) / 3
+
+
 def _word(token: str, other: str) -> str:
     """The model's word, with a sign of Tesseract's where the two are the same but for it."""
     a, b = _plain(token), _plain(other)
@@ -86,6 +99,8 @@ def _word(token: str, other: str) -> str:
     core, known = a.strip(_EDGE), b.strip(_EDGE)
     if not core or core == known:
         return token
+    if _digits_in_hebrew(core, known):
+        return lead + known + tail
     if "/" in known and known.replace("/", "") == core and re.search(r"[^\W\d]/[^\W\d]", known):
         return lead + known + tail
     if _TIME.fullmatch(known) and known.replace(":", ".") == core:
@@ -116,7 +131,6 @@ def settle(text: str, first: str) -> str:
     """The model's line with the small things that Tesseract's line ``first`` settles."""
     if not text.strip() or not first.strip():
         return text
-    text = samekh(text, first)
     words, known = text.split(), [word for word in _plain(first).split() if word]
     out = []
     for kind, a0, a1, b0, b1 in SequenceMatcher(None, [_core(word) for word in known], [_core(word) for word in words], autojunk=False).get_opcodes():
@@ -145,4 +159,4 @@ def settle(text: str, first: str) -> str:
         else:
             out.extend(ours)
     out = _units_after_numbers(out, known)
-    return " ".join(out) if out != text.split() else text
+    return samekh(" ".join(out) if out != text.split() else text, first)
