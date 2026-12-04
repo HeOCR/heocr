@@ -536,6 +536,20 @@ class OcrRowsReaderTest(unittest.TestCase):
         # Column by column: every cell of the first column comes before any of the second.
         self.assertLess(doc.text.index(ROWS[-1][0]), doc.text.index(ROWS[0][1]))
 
+    def test_a_reference_read_after_the_body_stays_on_the_scan_header(self) -> None:
+        lines = [self.tsv.read_text(encoding="utf-8").splitlines()[0]]
+        for n, (text, x, y, width) in enumerate([
+            ("מועצה מקומית לדוגמה", 1730, 150, 550), ("אישור מגורים", 1900, 244, 380),
+            ("האישור נמסר לבקשת המבקשת", 1400, 420, 880), ("12/08/2026", 176, 157, 180),
+            ("עמוד 1 מתוך 1", 175, 3230, 184),
+        ], 1):
+            lines.append(f"5\t1\t{n}\t1\t1\t1\t{x}\t{y}\t{width}\t{H}\t94.0\t{text}")
+        self.tsv.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        doc = self.extract()
+        self.assertEqual(doc.blocks[0].text, "מועצה מקומית לדוגמה 12/08/2026")
+        self.assertEqual(doc.blocks[1].text, "אישור מגורים")
+        self.assertEqual(doc.blocks[-1].text, "עמוד 1 מתוך 1")
+
     def test_a_late_paragraph_in_the_same_column_is_put_above_the_following_text(self) -> None:
         self.write_paragraphs([
             (1500, 590, "שורת פתיחה"), (1500, 700, "המשך הטקסט"), (1510, 430, "כותרת מקומית"),
