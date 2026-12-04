@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Scans of magazines and brochures:** When a visible panel and text gutters confirm separate columns, heocr reads down each column and keeps prose beside a picture out of tables.
+
 - **Scans are read better: heocr has its own line reader for them, on by default.** Tesseract still finds the lines of the page; the new reader, which is in the wheel, reads them. Tesseract's text stays where the reader is unsure. Numbers the two read differently are flagged, with both readings in the record. Signs such as +, #, &, @ and / come from Tesseract, and so do lines that are mostly English. Photos, PDFs with a text layer, old, pointed and literary print are read as before. `--no-ocr-line-reader` (`ocr_line_reader=False`) turns it off. A page takes about 0.5 to 1 second longer.
 
 - **Scans: each signer stays with the office printed below their name.** In a two-column signature block, the names used to come out together, followed by both offices.

@@ -23,7 +23,7 @@ from heocr import repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
-from heocr.ocr import beside, lone, orientation, rowsums, shallow_skew
+from heocr.ocr import beside, lone, magazine, orientation, rowsums, shallow_skew
 from heocr.ocr import signs as mark_shapes
 from heocr.ocr.tesseract import Asking, OcrLine, OcrResult, OcrWord, ReadLater, Tesseract, forget_ahead, read_wanted
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
@@ -3091,7 +3091,9 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         read = crnn.read_pieces(doc, image, pieces, read, scale)
         result = OcrResult([line for line, _ in read])
     first_block, first_unread = len(doc.blocks), len(doc.unread)
-    characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale)
+    characters, has_tables, editorial = _pieces_to_blocks(doc, index, engine, read, pieces, scale, gray)
+    if editorial:
+        flags = flags + [magazine.FLAG]
     if _line_model_reads(doc):
         crnn.mark_blocks(doc, doc.blocks[first_block:])
     if confirm:
@@ -3201,8 +3203,8 @@ def _bracket_boxes(gray, read, pieces) -> int:
     return bracketcells.settle(read, pieces, crop, bracket_boxes)
 
 
-def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float) -> tuple[int, bool]:
-    """The pieces' lines as blocks in reading order, tables in rows. Returns the characters and whether there are tables."""
+def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, gray) -> tuple[int, bool, bool]:
+    """Build blocks and report characters, whether there are tables, and whether editorial ordering changed."""
     from heocr.ocr import pieces as found
 
     level = found.Level(pieces)
@@ -3249,6 +3251,14 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     for line, _ in read:
         for item in (line, *line.words):
             item.bbox = on_page[id(item)]
+    if doc._rtl and magazine.has_editorial_line_count(lines) and not time_up(doc):
+        editorial = magazine.editorial_order(gray, lines)
+        tables = [table for group in found_tables for table in group]
+        if editorial is not None and editorial.accepts_tables(tables, page_boxes=on_page):
+            previous = [line for part in ordered if not isinstance(part, TableRows) for row, _ in part for line in row]
+            if tables or [id(line) for line in editorial.lines] != [id(line) for line in previous]:
+                count = _ocr_blocks(doc, index, engine, OcrResult(editorial.paragraphs()), scale, flags=["ocr_photo_pieces"])
+                return count, False, True
     characters = 0
     for part in ordered:
         if isinstance(part, TableRows):
@@ -3275,7 +3285,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                             block.flags.append(UNCONFIRMED)
                             block.checks = {**(block.checks or {}), "figures_unconfirmed": doubtful}
         characters += count
-    return characters, any(found_tables)
+    return characters, any(found_tables), False
 
 
 UNCONFIRMED = "table_figures_unconfirmed"  # a table, cell or row holds a figure that no second reading bore out
@@ -3865,6 +3875,17 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             elif profile := doc.options["ocr"].get("profile"):
                 signals["ocr_phone_geometry_line_sha256"] = profile["line_model_sha256"]
     columns = None
+    editorial_changed = False
+    if (page_class == "T5" and doc._rtl and not layout
+            and not (grids or rectified or learned_grids or ticks or digit_rows or page_failed or doc._form_grid_recovery)
+            and magazine.has_editorial_line_count(result.lines) and not time_up(doc)):
+        editorial = magazine.editorial_order(gray, result.lines)
+        if (editorial is not None and editorial.accepts_tables(unruled)
+                and (unruled or [id(line) for line in editorial.lines] != [id(line) for line in result.lines])):
+            columns = editorial.paragraphs()
+            result, unruled, taken = OcrResult(columns, result.line_model_sha256), [], set()
+            flags = flags + [magazine.FLAG]
+            editorial_changed = True
     if layout and doc._rtl:
         ltr_changes += ocr_layout.normalize_ltr(line for line in result.lines if id(line) not in taken)
         if ltr_changes:
@@ -3882,7 +3903,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                     result = OcrResult(columns)
                     flags = flags + ["ocr_layout_issuer_staggered_lanes"]
     form_tables = [t.bbox for t in grids] + [[v / scale for v in table.bbox] for table in ruled_rows]
-    margin_page = image.size if doc._rtl and not unruled and not (grids or rectified) else None
+    margin_page = image.size if doc._rtl and not editorial_changed and not unruled and not (grids or rectified) else None
     record_lines = page is not None and page_class == "T5" and margin_page is not None
     scan_marks = settings.get("form_scan_marks") and page_class == "T5" and not camera_jpeg
     form_grid = doc._form_grid_recovery and page_class == "T5"
