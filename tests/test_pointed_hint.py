@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-from heocr import extract
+from heocr import contract, extract
 from heocr.contract import Page
 from heocr.ocr import pointed_hint
 
@@ -85,6 +85,34 @@ class PointedHintTest(TestCase):
         route = doc.options['ocr']['model_route']
         self.assertEqual(route['model'], 'heocr_modern_measured')
         self.assertEqual(route['suggestion']['model'], 'pointed')
+
+    def test_pdf_stops_optional_previews_when_its_budget_expires(self):
+        page = invented_page(range(17))
+        source = BytesIO()
+        page.save(source, "PDF", save_all=True, append_images=[page, page], resolution=300)
+
+        for expire_before, expected_previews in ((True, 0), (False, 1)):
+            now = 0.0
+
+            def read(doc, index, *_):
+                nonlocal now
+                doc.pages.append(Page(index, 175, 205, "T5", "ocr", {}, {}, []))
+                if expire_before and index == 2:
+                    now = 1.0
+
+            def preview(*_):
+                nonlocal now
+                now = 1.0
+                return page.copy()
+
+            with (self.subTest(expire_before=expire_before),
+                  patch.object(contract, "_now", side_effect=lambda: now),
+                  patch.object(pointed_hint, "preview_pdf", side_effect=preview) as render,
+                  patch("heocr.pdf.reader._read_page", side_effect=read)):
+                doc = extract(source.getvalue(), time_limit=1, check_numbers=False)
+            self.assertEqual(len(doc.pages), 3)
+            self.assertEqual(render.call_count, expected_previews)
+            self.assertNotIn("suggestion", doc.options["ocr"]["model_route"])
 
     def test_many_pages_sample_the_beginning_middle_and_end(self):
         self.assertEqual(pointed_hint.page_indexes(10), (0, 5, 9))

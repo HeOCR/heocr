@@ -886,23 +886,7 @@ def read_pdf(body: bytes, doc: Document) -> None:
         pages = min(len(pdf), doc._max_pages)
         page_limit(doc, len(pdf))
         corrected = correct_sizes(pdf, pages)
-        if (doc._ocr_settings or {}).get("detect_pointed"):
-            from contextlib import closing
-
-            from heocr.ocr import pointed_hint
-
-            def preview(index):
-                try:
-                    with closing(pdf[index]) as page:
-                        if not doc.options.get("force_ocr"):
-                            with closing(page.get_textpage()) as text:
-                                if text.count_chars():
-                                    return None
-                        return pointed_hint.preview_pdf(page, pointed_hint.EDGE)
-                except (pdfium.PdfiumError, MemoryError) as exc:
-                    raise OSError("PDF page could not be sampled") from exc
-
-            routes.detect_pointed(doc, pages, preview)
+        suggest_pointed = (doc._ocr_settings or {}).pop("detect_pointed", False)
         verdict = document_is_rtl(pdf, pages)
         doc._rtl = verdict if verdict is not None else _language_is_rtl(doc)
         eth_fonts = eth_fonts_of(pdf, pages) if doc.options.get("repairs", True) else frozenset()
@@ -940,6 +924,23 @@ def read_pdf(body: bytes, doc: Document) -> None:
             _report_page_text_losses(doc, record, first_unread)
         if doc.options.get("check_numbers"):
             _check_numbers(doc, pdf, doc.options["check_numbers"])
+        if suggest_pointed:
+            from contextlib import closing
+
+            from heocr.ocr import pointed_hint
+
+            def preview(index):
+                try:
+                    with closing(pdf[index]) as page:
+                        if not doc.options.get("force_ocr"):
+                            with closing(page.get_textpage()) as text:
+                                if text.count_chars():
+                                    return None
+                        return pointed_hint.preview_pdf(page, pointed_hint.EDGE)
+                except (pdfium.PdfiumError, MemoryError) as exc:
+                    raise OSError("PDF page could not be sampled") from exc
+
+            routes.detect_pointed(doc, pages, preview)
     finally:
         pdf.close()
     if doc.options.get("repairs", True):

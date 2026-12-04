@@ -178,10 +178,12 @@ def detect_pointed(doc, page_count, read_page) -> None:
     from heocr.ocr import pointed_hint as hint
 
     settings = doc._ocr_settings
-    if not settings or not settings.pop("detect_pointed", False) or page_count < 2:
+    if not settings or page_count < 2:
         return
     totals = []
     for index in hint.page_indexes(page_count):
+        if time_up(doc):
+            return
         try:
             image = read_page(index)
             if image is not None:
@@ -191,7 +193,7 @@ def detect_pointed(doc, page_count, read_page) -> None:
             continue  # the regular reader accounts for unreadable pages
     checked = sum(count for _, count, _ in totals)
     marked = sum(count for _, _, count in totals)
-    if checked < hint.MIN_LINES or marked < 5 or marked / checked < hint.MIN_MARKED_SHARE:
+    if time_up(doc) or checked < hint.MIN_LINES or marked < 5 or marked / checked < hint.MIN_MARKED_SHARE:
         return
     record = manual_record(settings["model"])
     record.update(reason="default_model", suggestion={
