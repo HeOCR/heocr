@@ -4,7 +4,7 @@ from __future__ import annotations
 import unittest
 
 from heocr.ocr.crnn import LineReading, ordered_as
-from heocr.ocr.settle import round_letters, settle, signed, values
+from heocr.ocr.settle import latin_line, mostly_latin, round_letters, settle, signed, values
 
 
 class SettleTest(unittest.TestCase):
@@ -89,6 +89,21 @@ class SettleTest(unittest.TestCase):
                                    ("הסכום 29.648.54", "הסכום 29,648.54", ("", ""))):
             with self.subTest(read):
                 self.assertEqual(ordered_as(LineReading(read), first).signs, signs)
+
+    def test_latin_words_in_a_hebrew_line(self):
+        self.check(("סוג דם: -A, אם: -O, שפה: +C", "סוג דם: A+, אם: O-, שפה: C++", "סוג דם: A+, אם: O-, שפה: C++"), ("דירוג -AA, ויטמין", "דירוג ,+AA ויטמין", "דירוג AA+, ויטמין"),
+                   ("משתמש dana_k@ או R8D", "משתמש @dana_k או R&D", "משתמש @dana_k או R&D"), ("באתר www.gan.examplelcontact", "באתר www.gan.example/contact", "באתר www.gan.example/contact"),
+                   ("סימון H43", "סימון #43", "סימון #43"), ("סימון 443", "סימון #43", "סימון #43"), ("מלח: NaCI", "מלח: NaCl", "מלח: NaCl"), ("חלק K7-0046-X", "חלק K7-O046-X", "חלק K7-0046-X"),
+                   ("גיבוי: backup 08.zip", "גיבוי: backup_08.zip", "גיבוי: backup_08.zip"), ("סוללות B-Batteries ו A-4", "סוללות B-Batteries ו A-4", "סוללות B-Batteries ו A-4"),
+                   ("נייר A4 וציון A", "נייר A4 וציון A", "נייר A4 וציון A"), ("דואר m.bar32@gmail.co.il", "דואר m.bar3Z@gmail.co.il", "דואר m.bar32@gmail.co.il"))
+
+    def test_a_mostly_latin_line_is_tesseracts(self):
+        for first, second, right in (("Blood type: B+", "Blood type: B-", True), ("A+", "A-", True), ("C++", "C44", True), ("Pages 4-6", "Pages 4-6", True), ("24°C", "24°C", False), ("K7-0046-X", "K7-0046-X", False),
+                                     ("x + 7 = 15", "x + 7 = 15", False), ("12.50", "12.50", False), ("גרסה Windows 11", "גרסה Windows 11", False), ("27 kg", "27 kg", False), ("SNN O17", "שלום לכם", False), ("SO", "50", False)):
+            with self.subTest(first):
+                self.assertEqual(mostly_latin(first, second), right)
+        self.assertEqual(latin_line("Part K7-OO46-X, body 98.6*F, B+", "Part K7-0046-X,body 98.6°F, B-"), "Part K7-OO46-X, body 98.6*F, B+")  # not the same words
+        self.assertEqual(latin_line("Part K7-OO46-X, body 98.6*F, B+", "Part K7-0046-X, body 98.6°F, B-"), "Part K7-0046-X, body 98.6°F, B+")
 
     def test_time_zones(self):
         self.check(("שעון: UTC42,UTC4+9,UTC-4.", "שעון: UTC+2, UTC+9, UTC-4.", "שעון: UTC+2, UTC+9, UTC-4."), ("(UTC-+1)", "(UTC+1)", "(UTC+1)"), ("GMT43:30", "GMT+3:30", "GMT+3:30"),

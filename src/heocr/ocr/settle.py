@@ -29,6 +29,11 @@ _SIGN_MARKS = "*+-±"
 _SIGNS_OFF = str.maketrans("", "", _SIGN_MARKS)
 _PLUS = re.compile(r"\+[₪$€£]?[.,]?\d|\d[%°]?[₪$€£]?\+")
 _GLUED = re.compile(r"(?<=[\w%°₪+*-]),(?=[*+±-]?[A-Za-zא-ת]|[*+±-]+\d)|(?<=[%°₪CF]),(?=\d)")  # "+4,-4"
+_OTHER_SIGNS = frozenset("+±×÷=<>≤≥*#@&%°/\\|~^_§©™®€$£₪•")  # what the model saw too little of: letters, digits and plain punctuation are its part
+_CODE = re.compile(r"(?=(?:.*\d){2})[A-Za-z0-9][A-Za-z0-9./:-]*")
+_MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_MEASURE = re.compile(r"\d[\d.,]*\s*[°\"'*9]*[A-Za-z]{1,3}(?![A-Za-z])")  # "24°C", "8 kg"
+_GRADE = re.compile(r"[A-Za-z]{1,3}[+-]{1,2}|[+-]{1,2}[A-Za-z]{1,3}")
 _ONE_NUMBER = re.compile(r"[*+±(-]*(?:4[*+±-]+)?\d(?:[\d.,]*\d)?[%°]?[₪$€£]?[)*+±-]*4?")  # and not "+4,-4"
 _PLUS_AS_LETTER = re.compile(r"(?<=[\d%-])ד$|^[Hידן](?=-?\d)|^[<>](?=\d)")
 _AFTER = re.compile(r"(?<!\w)(?<!\d[.,])(?:(\d[\d.,]*\d|\d)(%?)\+(?![\w+])|(\d[\d.,]*[.,]\d+)(%?)-(?![\w-]))")  # "58.40+" is how "+58.40" looks in a Hebrew line
@@ -214,6 +219,74 @@ def _sums(text: str, first: str) -> str:
     return text
 
 
+def mostly_latin(first: str, second: str) -> bool:
+    """Whether a line is one for Tesseract: by both readings under a fifth of its letters are Hebrew. The model learned from Hebrew documents.
+    In English lines it earns nothing and loses signs. A code alone in its line ("K7-0045") isn't one, and "24°C" or "x + 7 = 15" holds no
+    Latin words."""
+    hebrew, words = len(_HEBREW.findall(first + second)), _MEASURE.sub(" ", first)
+    if not _LATIN.search(second) or not re.search("[A-Za-z]{2}", words) and not any(_GRADE.fullmatch(_core(word)) for word in words.split()) or hebrew >= 0.2 * (hebrew + len(_LATIN.findall(first + second))):
+        return False
+    return not (_CODE.fullmatch(_core(first.strip())) and _CODE.fullmatch(_core(second.strip())))
+
+
+def latin_line(first: str, second: str) -> str:
+    """Tesseract's text of a mostly Latin line, with three kinds of words from the model's, which reads them better: codes of letters and
+    digits, mail addresses and temperatures ("98.6*F")."""
+    theirs, ours = first.split(), second.split()
+    for kind, a0, a1, b0, b1 in SequenceMatcher(None, theirs, ours, autojunk=False).get_opcodes():
+        if kind != "replace" or a1 - a0 != b1 - b0:
+            continue
+        for i, word in zip(range(a0, a1), ours[b0:b1]):
+            known, core = theirs[i].strip(_EDGE + "()"), word.strip(_EDGE + "()")
+            code = _CODE.fullmatch(core) and _LATIN.search(core) and len(core) == len(known) and _CODE.fullmatch(known)
+            degrees = _DEGREES.fullmatch(core) and re.sub(r"[\D]", "", known).startswith(re.sub(r"\D", "", core))
+            mail = _MAIL.fullmatch(core) and "@" in known and _near(core, known)
+            if known and known != core and (code or degrees or mail):
+                theirs[i] = theirs[i].replace(known, core, 1)
+    return " ".join(theirs) if theirs != first.split() else first
+
+
+def _latin(core: str, known: str, sure: float) -> str | None:
+    """A word with Latin letters in a Hebrew line. A grade or a blood group with its sign ("A+", "C++") is Tesseract's. In a
+    code, an address or a path the letters and digits are the model's and every other sign is Tesseract's, at its place."""
+    if _GRADE.fullmatch(known) and (_LATIN.search(core) or len(core) <= 4):
+        return known if known[0] not in "+-" else known.lstrip("+-") + known[:len(known) - len(known.lstrip("+-"))]  # a Hebrew line has it as "+A"
+    if not _LATIN.search(core):
+        return None
+    if known.isalpha():  # "NaCI" is "NaCl", but "qroup" is no better than "group"
+        alike = len(core) == len(known) and all(a == b or {a, b} <= set("Il1|") or {a, b} <= set("O0") for a, b in zip(core, known))
+        return known if alike or sure >= SURE and not core.isalpha() and _near(core, known) else None
+    if not _near(core, known):
+        return None
+    known = known.rstrip("_|~^")  # dirt after the word
+    out = []
+    for kind, a0, a1, b0, b1 in SequenceMatcher(None, known, core, autojunk=False).get_opcodes():
+        theirs, ours = known[a0:a1], core[b0:b1]
+        if kind == "equal":
+            out.append(ours)
+        elif not set(theirs) & _OTHER_SIGNS:
+            out.append("".join(c for c in ours if c not in _OTHER_SIGNS) if sure >= SURE else ours)
+        elif len(theirs) == len(ours):
+            out.append("".join(t if t in _OTHER_SIGNS else o for t, o in zip(theirs, ours)))
+        else:
+            out.append(theirs)
+    return "".join(out)
+
+
+def _address(ours: list[str], theirs: list[str]) -> list[str] | None:
+    """Words that are one address, path or file name: the model has spaces where a sign stands ("backup 07.zip"), Tesseract has the signs."""
+    one, two = "".join(map(_plain, ours)), "".join(theirs)
+    if len(ours) <= len(theirs) or not _LATIN.search(two) or _HEBREW.search(one + two) or not re.search(r"[_@\\]|\.[a-z]{2}", two) or _alnum(one) != _alnum(two):
+        return None
+    words = " ".join(theirs).strip(_EDGE).split()
+    words[-1] += ours[-1][len(ours[-1].rstrip(_EDGE)):]
+    return words
+
+
+def _near(one: str, two: str) -> bool:
+    return SequenceMatcher(None, one.lower(), two.lower(), autojunk=False).ratio() >= 0.6
+
+
 def _as_written(new: str, token: str) -> str:
     """``new`` with the model's own quotes and hyphens at both ends, as far as it is the same word."""
     if len(_plain(token)) != len(token):
@@ -238,6 +311,12 @@ def _word(token: str, other: str, sure: float) -> str:
         return token
     if _DEGREES.search(core) or "°" in core and "°" not in known and _LATIN.search(core):  # settled already
         return token
+    if _LATIN.search(known) and not _HEBREW.search(core + known) and not _ZONE.search(core):
+        new = _latin(core, known, sure)
+        if new is not None:
+            return token if new == core else _as_written(before + new + after, token)
+    if known.startswith("#") and known[1:].isdigit() and core[1:] == known[1:]:  # "H42", "442"
+        return _as_written(before + known + after, token)
     if known.startswith(("+", "-")) and core == known[1:] + known[0] and known[1:2].isdigit():  # the same sign, and Tesseract has it before the number
         return _as_written(before + known + after, token)
     if _PLUS.search(known) and (bare := core if set(_SIGNS) & set(known) else _PLUS_AS_LETTER.sub("", core)) and not _LATIN.search(bare + known) and not _HEBREW.search(bare):
@@ -385,6 +464,8 @@ def settle(text: str, first: str, words=()) -> str:
             out.append("|")
         elif kind == "delete" and theirs == ["+"] and sure.get("+", 100.0) >= SURE and out and out[-1][-1:].isdigit() and words[b0:] and words[b0][:1].isdigit():  # "3 + 5"
             out.append("+")
+        elif kind == "replace" and (address := _address(ours, theirs)):
+            out.extend(address)
         elif kind == "replace":
             i = 0
             for at, token in enumerate(ours):
