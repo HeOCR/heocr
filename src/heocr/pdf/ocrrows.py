@@ -358,6 +358,43 @@ def _centre(row) -> float:
     return (_top(row) + _bottom(row)) / 2
 
 
+def split_table_sidebar(table: TableRows, scale: float, rtl: bool) -> tuple[TableRows, list[OcrLine]] | None:
+    """Refit a piece-read grid whose sparse trailing text follows its own baselines."""
+    if len(table.rows) < 4 or len(table.rows[0]) < 4 or table.duplicates:
+        return None
+    outer = [piece for row in table.rows for piece in row[-1]]
+    core = [piece for row in table.rows for cell in row[:-1] for piece in cell]
+    if (len(outer) < 3 or sum(not row[-1] for row in table.rows) < 2
+            or any(any(ch.isdigit() for ch in p.text) or len(p.words) < 2 for p in outer)):
+        return None
+    if sum(sum(any(_AMOUNT.fullmatch(p.text) for p in cell) for cell in column) >= .75 * (len(table.rows) - 1)
+           for column in list(zip(*table.rows, strict=True))[:-1]) < 2:
+        return None
+    outer.sort(key=lambda p: _centre([p]))
+    height = statistics.median(p.bbox[3] - p.bbox[1] for p in core)
+    edge = 2 if rtl else 0
+    if max(p.bbox[edge] for p in outer) - min(p.bbox[edge] for p in outer) > height:
+        return None
+    gap = (min(p.bbox[0] for p in core) - max(p.bbox[2] for p in outer) if rtl
+           else min(p.bbox[0] for p in outer) - max(p.bbox[2] for p in core))
+    if gap < 2 * height:
+        return None
+    grid_centres = [statistics.median(_centre([p]) for p in row)
+                    for row in _rows(core) if len(row) >= 3]
+    if (len(grid_centres) < 4 or abs(_centre(outer[:1]) - grid_centres[0]) > .6 * height
+            or sum(min(abs(_centre([p]) - y) for y in grid_centres) > .24 * height for p in outer[1:]) < 2):
+        return None
+    sidebar = {id(p.line) for p in outer}
+    if any(id(p.line) in sidebar for p in core):
+        return None
+    source = [line for line in table.lines if id(line) not in sidebar]
+    fitted = table_rows(source, scale, rtl, cell_lines=True)
+    if (len(fitted) != 1 or len(fitted[0].lines) != len(source)
+            or len(fitted[0].rows) < len(table.rows) or len(fitted[0].rows[0]) != len(table.rows[0]) - 1):
+        return None
+    return fitted[0], [p.line for p in outer]
+
+
 def _parts(run, width: float, rtl: bool, layout: bool, lean: float) -> list[TableRows]:
     """A run whose rows have no columns in common (a table with its sums below, at other places), as the longest tables it begins with."""
     out = []
