@@ -60,6 +60,7 @@ from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats,
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
 from heocr.pdf.lines import TALL_BOX_EM, TIGHT_BOX_EM, WRONG_SIZE_EM, Atom, PageLines, build_lines, has_hebrew, line_is_rtl, logical_text, paragraphs
+from heocr.pdf.pagesize import correct_sizes, render_scale as _render_scale
 from heocr.pdf.columns import UNRESOLVED, Segment, arrange, compact_table_hint
 from heocr.pdf.ocrlines import recover_photo_lines, retry_photo_dpi
 from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
@@ -357,6 +358,21 @@ def _on_letter(mark: Atom, letter: Atom) -> bool:
     return letter.x0 - 0.01 <= mark.cx <= letter.x1 + 0.01 and abs(letter.cy - mark.cy) <= 0.5 * max(letter.y1 - letter.y0, 1.0)
 
 
+def _text_of(pdf, index: int):
+    """A page and its text page, or None for a page pdfium can't load: it is reported when its turn to be read comes."""
+    from pypdfium2 import PdfiumError
+
+    try:
+        page = pdf[index]
+    except PdfiumError:
+        return None
+    try:
+        return page, page.get_textpage()
+    except PdfiumError:
+        page.close()
+        return None
+
+
 def document_is_rtl(pdf, limit: int | None = None) -> bool | None:
     """The document's direction, from its script: RTL when Hebrew is at least ``RTL_DOCUMENT_SHARE`` of its letters.
 
@@ -368,8 +384,9 @@ def document_is_rtl(pdf, limit: int | None = None) -> bool | None:
 
     hebrew = latin = 0
     for index in range(len(pdf) if limit is None else min(len(pdf), limit)):
-        page = pdf[index]
-        textpage = page.get_textpage()
+        if (opened := _text_of(pdf, index)) is None:
+            continue
+        page, textpage = opened
         try:
             for i in range(raw.FPDFText_CountChars(textpage)):
                 code = raw.FPDFText_GetUnicode(textpage, i)
@@ -405,8 +422,9 @@ def eth_fonts_of(pdf, limit: int | None = None) -> frozenset[str]:
     eth: dict[str, int] = {}
     nun: dict[str, int] = {}
     for index in range(len(pdf) if limit is None else min(len(pdf), limit)):
-        page = pdf[index]
-        textpage = page.get_textpage()
+        if (opened := _text_of(pdf, index)) is None:
+            continue
+        page, textpage = opened
         try:
             count = raw.FPDFText_CountChars(textpage)
             codes = [raw.FPDFText_GetUnicode(textpage, i) for i in range(count)]
@@ -440,8 +458,9 @@ def shifted_fonts_of(pdf, limit: int | None = None) -> dict[str, str]:
     other_words: dict[str, int] = {}
     hebrew: set[str] = set()
     for index in range(len(pdf) if limit is None else min(len(pdf), limit)):
-        page = pdf[index]
-        textpage = page.get_textpage()
+        if (opened := _text_of(pdf, index)) is None:
+            continue
+        page, textpage = opened
         try:
             count = raw.FPDFText_CountChars(textpage)
             current: list[int] = []
@@ -866,6 +885,7 @@ def read_pdf(body: bytes, doc: Document) -> None:
             doc._pdf_body = body
         pages = min(len(pdf), doc._max_pages)
         page_limit(doc, len(pdf))
+        corrected = correct_sizes(pdf, pages)
         verdict = document_is_rtl(pdf, pages)
         doc._rtl = verdict if verdict is not None else _language_is_rtl(doc)
         eth_fonts = eth_fonts_of(pdf, pages) if doc.options.get("repairs", True) else frozenset()
@@ -878,15 +898,23 @@ def read_pdf(body: bytes, doc: Document) -> None:
             if time_up(doc):
                 pages_left_unread(doc, index, pages)
                 break
-            page = pdf[index]
             failed = call_failures(doc)
-            first_unread = len(doc.unread)
+            first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
             try:
-                _read_page(doc, index, page, eth_fonts, font_maps, doc._shifted_fonts)
-            finally:
-                page.close()
+                page = pdf[index]
+                try:
+                    _read_page(doc, index, page, eth_fonts, font_maps, doc._shifted_fonts)
+                finally:
+                    page.close()
+            except (pdfium.PdfiumError, MemoryError) as exc:  # one page that cannot be loaded or rendered does not lose the others
+                del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+                _page_unreadable(doc, pdf, index, exc)
+                continue
             failed = call_failures(doc) - failed
             record = doc.pages[-1]
+            if index in corrected:
+                record.flags.append("page_size_corrected")
+                record.signals["page_size_corrected"] = corrected[index]
             if failed:
                 # A Tesseract call on this page failed or timed out (a second reading, a check, a cell):
                 # whatever it would have read is missing, and the page says so.
@@ -910,6 +938,21 @@ def read_pdf(body: bytes, doc: Document) -> None:
     mark_site_footer(doc)
 
 
+def _page_unreadable(doc: Document, pdf, index: int, exc: Exception) -> None:
+    """A page pdfium can't load or render: it is in the record, unread, with the reason."""
+    import pypdfium2 as pdfium
+
+    try:
+        width, height = pdf.get_page_size(index)
+    except pdfium.PdfiumError:
+        width = height = 0.0
+    doc.pages.append(Page(index, width, height, "empty", "none", {}, {"chars_total": 0, "chars_read": 0, "status": "unread"},
+                          ["pdf_page_unreadable", "pdf_page_no_text"]))
+    if "pdf_pages_without_text" not in doc.flags:
+        doc.flags.append("pdf_pages_without_text")
+    doc.unread.append(Unread(scope="page", reason="pdf_page_unreadable", page=index, detail=f"{type(exc).__name__}: {exc}"[:200]))
+
+
 def _report_page_text_losses(doc: Document, page: Page, first_unread: int) -> None:
     unmapped = page.signals.get("text_layer_unmapped_glyphs", 0)
     if unmapped and page.coverage.get("status") != "ocr":
@@ -929,11 +972,13 @@ def _report_page_text_losses(doc: Document, page: Page, first_unread: int) -> No
 def _learn_font_maps(doc: Document, pdf) -> dict[str, dict[str, str]]:
     """``font_private_use_by_ocr`` for one document; {} when there is nothing to learn or no OCR."""
     import pypdfium2.raw as raw
+    from pypdfium2 import PdfiumError
 
     candidates = []
     for index in range(min(len(pdf), doc._max_pages)):
-        page = pdf[index]
-        textpage = page.get_textpage()
+        if (opened := _text_of(pdf, index)) is None:
+            continue
+        page, textpage = opened
         try:
             count = raw.FPDFText_CountChars(textpage)
             codes = [raw.FPDFText_GetUnicode(textpage, i) for i in range(count)]
@@ -955,11 +1000,14 @@ def _learn_font_maps(doc: Document, pdf) -> dict[str, dict[str, str]]:
     font_letters: dict[str, Counter] = {}
     pages = []
     for index in range(min(len(pdf), doc._max_pages)):
-        page = pdf[index]
         try:
-            text = page_text(page, all_fonts=True)
-        finally:
-            page.close()
+            page = pdf[index]
+            try:
+                text = page_text(page, all_fonts=True)
+            finally:
+                page.close()
+        except PdfiumError:
+            continue
         for atom in text.atoms:
             if atom.font and "\u05d0" <= atom.text[:1] <= "\u05ea":
                 font_letters.setdefault(atom.font, Counter())[atom.text[:1]] += 1
@@ -979,7 +1027,10 @@ def _learn_font_maps(doc: Document, pdf) -> dict[str, dict[str, str]]:
         except OcrUnavailable:
             return []
 
-    maps = learn(pages, render, recognize, font_letters)
+    try:
+        maps = learn(pages, render, recognize, font_letters)
+    except PdfiumError:  # a page that cannot be rendered
+        return {}
     doc.font_maps = [fmap.record() for fmap in maps]
     for fmap in maps:
         for code, letter in fmap.letters.items():
@@ -993,6 +1044,8 @@ def _check_numbers(doc: Document, pdf, scope: str = "suspect") -> None:
     The second reading is in ``eng`` (``number_engine_for``): stock ``heb`` misreads digits too
     often to be a check. A table logs its cells' checks and repairs, as a paragraph logs its own.
     """
+    from pypdfium2 import PdfiumError
+
     from heocr.pdf.numbers import LINE_PSM, PAD_PT, compare, wanted
 
     # A target is (block, cell or None, line): a Line of a paragraph, or a cell's [text, bbox].
@@ -1023,11 +1076,15 @@ def _check_numbers(doc: Document, pdf, scope: str = "suspect") -> None:
             # The text is read, so nothing is unread: its numbers on this page and after are not checked.
             doc.flags += [f for f in ("numbers_not_checked", "time_limit_reached") if f not in doc.flags]
             break
-        page = pdf[index]
         try:
-            image, scale = _render(page, frame_of(page))
-        finally:
-            page.close()
+            page = pdf[index]
+            try:
+                image, scale = _render(page, frame_of(page))
+            finally:
+                page.close()
+        except PdfiumError:
+            doc.flags += [f for f in ("numbers_not_checked",) if f not in doc.flags]
+            continue
         for block, cell, line in items:
             text, box = (line[0], line[1]) if cell is not None else (line.text, line.bbox)
             crop = (
@@ -1679,10 +1736,7 @@ def _render(page, frame=None) -> tuple[object, float]:
     With ``frame`` for a page whose layer is sideways on screen (``Frame.sideways``), it is
     rendered unrotated, in the user frame its layer is read in, so layer boxes still meet it.
     """
-    width, height = page.get_size()
-    scale = RENDER_DPI / 72
-    if width * height * scale * scale > MAX_RENDER_PIXELS:
-        scale = (MAX_RENDER_PIXELS / (width * height)) ** 0.5
+    scale = _render_scale(page, RENDER_DPI / 72)
     rotation = (360 - frame.page_rotate) % 360 if frame is not None and frame.sideways else 0
     if rotation:
         return page.render(scale=scale, rotation=rotation).to_pil(), scale
@@ -3022,11 +3076,10 @@ def _photo_in_pdf(page, signals) -> tuple | None:
                 size = pixels[0] * pixels[1] / ((x1 - x0) * (y1 - y0))  # pixels per square point
     if not size:
         return None
-    width, height = page.get_size()
-    probe = page.render(scale=PHOTO_PDF_PROBE_DPI / 72).to_pil()
+    probe = page.render(scale=_render_scale(page, PHOTO_PDF_PROBE_DPI / 72)).to_pil()
     if not is_photo(probe):
         return None
-    scale = min(size ** 0.5, (MAX_RENDER_PIXELS / (width * height)) ** 0.5)
+    scale = _render_scale(page, size ** 0.5)
     image = page.render(scale=scale).to_pil().convert("L")  # an image file is read in grey levels
     if not is_photo(image):
         return None
