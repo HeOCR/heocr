@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from heocr.ocr.settle import settle
+from heocr.ocr.settle import round_letters, settle, signed
 
 
 class SettleTest(unittest.TestCase):
@@ -39,12 +39,33 @@ class SettleTest(unittest.TestCase):
         self.check(("mgdL", "mg/dL", "mg/dL"), ("<30", "30>", "30>"), ("20>", "<20", "<20"), ("17.45", "17:45", "17:45"), ("*39 02", "+39 02", "+39 02"),
                    ("/רמלה", "רמלה", "/רמלה"), ("3.75", "3,75", "3.75"))
 
+    def test_what_stands_around_a_figure_is_tesseracts(self):
+        self.check(("זיכוי: -61.30", "זיכוי: +61.30", "זיכוי: +61.30"), ("UTC-4", ".UTC+4\u200f", "UTC+4"), ("UTC44", "UTC+4", "UTC+4"), ("-17.40", "17.40-", "-17.40"), ("+-2,400.00", "-2,400.00", "-2,400.00"), ("12.50-", "-12.50", "-12.50"),
+                   ("הנחה 15", "הנחה 15%", "הנחה 15%"), ("הנחה 15%", "הנחה 15", "הנחה 15%"), ("מ40 ומעלה", "מ-40 ומעלה", "מ-40 ומעלה"), ("סכום: 47", "סכום: 41", "סכום: 47"),
+                   ("-47", "+41", "+47"), ("31.604.10", "31,604.10", "31,604.10"), ("14.5.1951", "14,5.1951", "14.5.1951"), ("קומה 3, 12", "קומה 3 12", "קומה 3, 12"))
+
+    def test_tesseract_settles_nothing_where_it_is_unsure(self):
+        self.assertEqual(settle("זיכוי: -61.30", "זיכוי: +61.30", [("זיכוי:", 95.0), ("+61.30", 41.0)]), "זיכוי: -61.30")
+
+    def test_a_nought_after_a_prefix_and_a_hyphen(self):
+        self.check(("נסגר ב־ס תקלות", "נסגר ב־0 תקלות", "נסגר ב־0 תקלות"), ("ירד ל־ס", "ירד ל־0", "ירד ל־0"), ("סעיף ס", "סעיף ס", "סעיף ס"))
+
+    def test_a_samekh_is_known_before_the_line_is_put_in_order(self):
+        self.assertEqual(round_letters("064 ףינo ,31 קנב"), "064 ףינס ,31 קנב")
+        self.assertEqual(round_letters("064 ףינ0 ,31 קנב"), "064 ףינס ,31 קנב")
+        self.assertEqual(round_letters("0ל דרי .0-ב"), "0ל דרי .0-ב")
+
+    def test_numbers_with_a_sign(self):
+        self.assertEqual(signed("+48.20 ו־5 עד 7-9, 03-5550123 −3"), ["+48.20", "-3"])
+
     def test_the_bar_between_two_fields(self):
         self.check(("שם: נועה טלפון: 12", "שם: נועה | טלפון: 12", "שם: נועה | טלפון: 12"), ("שם: נועה", "| שם: נועה |", "שם: נועה"), ("שפה: רגילה", "שפה: | רגילה", "שפה: רגילה"),
                    ("סניף: עומר ןמספר: 4", "סניף: עומר | מספר: 4", "סניף: עומר | מספר: 4"), ("סניף: עומר ן מספר: 4", "סניף: עומר | מספר: 4", "סניף: עומר | מספר: 4"), ("ומספר: 4", "ומספר: 4", "ומספר: 4"))
 
     def test_a_unit_follows_its_number(self):
         self.check(("לחץ: bar 1.6. מהירות", "לחץ: 1.6 .bar‏ מהירות", "לחץ: 1.6 bar. מהירות"), ("kW 2,200", "2,200 kW", "2,200 kW"),
+                   ("GB RAM 64 ו־GB 2.5 פנויים", "64\u200e GB RAM ו־2.5\u200e GB פנויים", "64 GB RAM ו־2.5 GB פנויים"),
+                   ("זרימה: Lmin 35. מתאם V /3 A 12.", "זרימה:\u200e 35 .L/min מתאם\u200e 12 .V/ 3A", "זרימה: 35 L/min. מתאם 12 V /3 A."),
                    ("נייר A3, 160 גרם", "נייר 160 A3, גרם", "נייר A3, 160 גרם"), ("טלפון Nova 15", "טלפון 15 Nova", "טלפון Nova 15"))
 
     def test_nothing_else_is_taken_over(self):
