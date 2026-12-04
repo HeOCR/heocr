@@ -670,10 +670,10 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
     return readings if read_any or not any(line.text.strip() for line in lines) else None
 
 
-def read_row_tables(doc, image, tables) -> dict[int, tuple[str, dict | None]]:
+def read_row_tables(doc, image, tables) -> dict[int, tuple[str | None, dict | None]]:
     """Read the cells of unruled tables (``heocr.pdf.ocrrows``) with the model: the text of each piece of a cell by the piece's
     id, with the entry for ``checks.number_readings`` where its figures differ from Tesseract's. A piece that keeps Tesseract's
-    text, for the same reasons as a line, is not in it."""
+    text, for the same reasons as a line, is not in it, or with None for a text if the two read other figures there."""
     from heocr.ocr.tesseract import OcrLine
 
     pieces = [piece for table in tables for row in table.rows for cell in row for piece in cell if piece.text.strip()]
@@ -682,9 +682,11 @@ def read_row_tables(doc, image, tables) -> dict[int, tuple[str, dict | None]]:
     readings = reread_lines(doc, image, [lines[k] for k in seen]) if seen else None
     out = {}
     for k, reading in zip(seen, readings or ()):
-        if reading.confidence is None:  # Tesseract's own text came back
-            continue
         line = lines[k]
+        if reading.confidence is None:  # Tesseract's own text came back
+            if any(reading.signs):
+                out[id(pieces[k])] = None, number_reading([(word.text, word.confidence) for word in line.words], line.text, reading, line.bbox)
+            continue
         entry = number_reading([(word.text, word.confidence) for word in line.words], line.text, reading, line.bbox) if figures_differ(line.text, reading.text) or any(reading.signs) else None
         out[id(pieces[k])] = reading.text, entry
     return out
