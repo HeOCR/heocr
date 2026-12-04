@@ -6,6 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Photos of pages in columns come out in the right order more often,** above all photos taken at an angle and of folded or curled sheets. Columns may lean differently at the two sides of the sheet. A heading of three or more lines is no longer taken for a column, which had put the columns below it in the wrong order. Lines that the text detector joined over the space between two or three columns are cut there. And three columns side by side are no longer read as a table.
 - **Digital pages in two columns are read column by column when a page number or mark stands far below or above one of them.** The mark used to widen the column, so its lines no longer looked like running text, and the page was read across both columns.
 - **Separate headed panels on scans read down each panel.** Widely separated tracks of short entries with their own references stay together.
 - **HeOCR can suggest the pointed OCR reader.** Scans with at least two pages and sustained vowel marks get the hint in the OCR record and on the command line. Use `--no-ocr-pointed` to turn it off.

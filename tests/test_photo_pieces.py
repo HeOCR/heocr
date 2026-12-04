@@ -126,6 +126,70 @@ class CutApartTest(unittest.TestCase):
         self.assertEqual(pieces.cut_apart(image, found), found)
 
 
+class ManyColumnsTest(unittest.TestCase):
+    """Lines joined over the space between columns on a sheet seen at an angle, whose columns lean otherwise at its two sides."""
+
+    def page(self, columns, joined, near=1.0, heading=()):
+        """``columns`` by where they begin and end at the bottom of the sheet; its top is ``near`` times as wide."""
+        image, found = Image.new("L", (1400, 1500), 240), []
+        pen = ImageDraw.Draw(image)
+        for row in range(24):
+            y = 100 + 55 * row
+            at = [[300 + (x - 300) * (near + (1 - near) * row / 23) for x in column] for column in columns]
+            for x0, x1 in at:
+                step = (x1 - x0 + 14) / 8
+                for k in range(8):
+                    pen.rectangle((x0 + k * step, y - 11, x0 + (k + 1) * step - 14, y + 11), fill=30)
+            spans, over = [], {first: last for first, last in joined.get(row, ())}
+            k = 0
+            while k < len(at):
+                last = over.get(k, k)
+                spans.append((at[k][0], at[last][1]))
+                k = last + 1
+            found += [Piece(((x0 + x1) / 2, y), x1 - x0 + 10, 32, 0.0) for x0, x1 in spans]
+        return image, found
+
+    def count(self, cut, columns, near):
+        """How many pieces lie in one column each."""
+        alone = 0
+        for piece in cut:
+            row = (piece.centre[1] - 100) / 55
+            at = [[300 + (x - 300) * (near + (1 - near) * row / 23) for x in column] for column in columns]
+            x0, _, x1, _ = piece.bbox()
+            alone += sum(x0 > a - 34 and x1 < b + 34 for a, b in at) == 1
+        return alone
+
+    def test_two_columns_seen_at_an_angle(self):
+        columns = [(60, 620), (680, 1340)]
+        image, found = self.page(columns, {5: [(0, 1)], 12: [(0, 1)], 18: [(0, 1)]}, near=0.6)
+        self.assertEqual(len(found), 45)
+        cut = pieces.cut_apart(image, found)
+        self.assertEqual((len(cut), self.count(cut, columns, 0.6)), (48, 48))
+
+    def test_three_columns_joined_in_twos_and_all_together(self):
+        columns = [(60, 440), (490, 870), (920, 1300)]
+        for near in (1.0, 0.8):
+            with self.subTest(near=near):
+                image, found = self.page(columns, {4: [(0, 1)], 9: [(1, 2)], 13: [(0, 2)], 19: [(0, 1)]}, near=near)
+                cut = pieces.cut_apart(image, found)
+                self.assertEqual((len(cut), self.count(cut, columns, near)), (72, 72))
+
+    def test_formulas_that_end_at_one_place_make_no_column(self):
+        # One wide column, some of whose lines the detector left in pieces that all end at the same place.
+        image, found = Image.new("L", (1800, 1500), 240), []
+        pen = ImageDraw.Draw(image)
+        for row in range(24):
+            y = 100 + 55 * row
+            for x in range(80, 1680, 80):
+                pen.rectangle((x, y - 11, x + 62, y + 11), fill=30)
+            found += [Piece((880, y), 1610, 32, 0.0)] if row % 3 == 0 else [Piece((x + 191, y), 390, 32, 0.0) for x in (80, 480, 880, 1280)]
+        self.assertEqual(pieces._cut_beside(image, found), found)
+
+    def test_a_line_of_one_column_is_never_cut(self):
+        image, found = self.page([(60, 620), (680, 1340)], {}, near=0.6)
+        self.assertEqual(pieces.cut_apart(image, found), found)
+
+
 class StripTest(unittest.TestCase):
     """Two columns with hardly more than a word's space between them, where the detector joined every line across both."""
 
@@ -271,6 +335,43 @@ class OrderTest(unittest.TestCase):
         parts = [[b[0], b[1] + 120 * (b[1] >= 320), b[2], b[3] + 120 * (b[1] >= 320), b[4]] for b in self.columns(2, rows=16)[0]]
         read = " ".join(self.names(boxes((370, [(100, 760, "head")])) + parts)).split()
         self.assertEqual(read, [*(f"a{k}" for k in range(8)), *(f"b{k}" for k in range(8)), "head", *(f"a{k}" for k in range(8, 16)), *(f"b{k}" for k in range(8, 16))])
+
+    def lines(self, columns, rows=range(20), lean=None, start=200, pitch=26):
+        """Full lines of columns, ``name`` + row, from the first column's to the last one's; ``lean(x, y)`` moves them sideways."""
+        lean = lean or (lambda x, y: x)
+        return [[lean(x0, y), y, lean(x1, y), y + 20, f"{name}{k}"] for name, x0, x1 in columns for k in rows for y in (start + pitch * k,)]
+
+    def read(self, boxes, **options):
+        return [item for block in pieces.in_order(boxes, **options) for row in block for item in row]
+
+    def test_a_heading_of_several_lines_is_no_column(self):
+        # One line of the right column reaches over the left one's edge, which used to cut both columns in two.
+        page = self.lines([("a", 520, 900), ("b", 100, 480)])
+        page[9][0] = 446
+        heading = [[250, 100 + 30 * k, 750, 122 + 30 * k, f"h{k}"] for k in range(3)]
+        self.assertEqual(self.read(heading + page), ["h0", "h1", "h2"] + [f"a{k}" for k in range(20)] + [f"b{k}" for k in range(20)])
+
+    def test_columns_that_lean_otherwise_at_the_two_sides(self):
+        page = self.lines([("a", 520, 900), ("b", 100, 480)], lean=lambda x, y: 150 + (x - 150) * (0.55 + 0.45 * (y - 200) / 500))
+        self.assertEqual(self.read(page), [f"a{k}" for k in range(20)] + [f"b{k}" for k in range(20)])
+
+    def test_words_set_wide_are_one_line_and_columns_may_stand_close(self):
+        page = []
+        for name, left in (("a", 720), ("b", 410), ("c", 100)):
+            for k in range(16):
+                cuts = [left, left + 60 + 7 * (k % 5), left + 150 + 9 * (k % 4), left + 288]
+                page += [[x0 + (8 if x0 != left else 0), 200 + 26 * k, x1 - (6 if x1 != left + 288 else 0), 220 + 26 * k, f"{name}{k}"]
+                         for x0, x1 in zip(cuts, cuts[1:])]
+        order = self.read(page)
+        self.assertEqual([item for k, item in enumerate(order) if not k or order[k - 1] != item], [f"{name}{k}" for name in "abc" for k in range(16)])
+
+    def test_full_columns_side_by_side_hold_no_table(self):
+        columns = [("a", 720, 1000), ("b", 410, 690), ("c", 100, 380)]
+        page = self.lines(columns, rows=range(14))
+        self.assertEqual(sorted(pieces.running_columns(page)), sorted(box[4] for box in page))
+        cells = [[x1 - (60 + 37 * ((k + n) % 6)), y0, x1, y1, item] for n, (x0, y0, x1, y1, item) in enumerate(page) for k in (n // 14,)]
+        self.assertEqual(pieces.running_columns(cells), [])
+        self.assertEqual(pieces.running_columns(self.lines(columns, rows=range(8))), [])
 
     def test_a_column_with_many_short_lines_is_still_a_column(self):
         # A newsletter: headings, last lines and a short list take up half of the left column's rows.
