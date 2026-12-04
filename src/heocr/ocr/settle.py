@@ -7,6 +7,7 @@ digits and Tesseract what stands around them. Each rule works only where the res
 from __future__ import annotations
 
 import re
+from collections import Counter
 from difflib import SequenceMatcher
 
 _HEBREW = re.compile("[א-ת]")
@@ -15,7 +16,7 @@ _HEBREW_WORD = re.compile("[א-ת\"'-]+")
 _SAME = str.maketrans({"״": '"', "׳": "'", "”": '"', "“": '"', "„": '"', "’": "'", "‘": "'", "־": "-", "–": "-", "—": "-",
                        "‎": None, "‏": None})
 _EDGE = ".,;:!?"
-_ROUND = re.compile(r"(?<![\w.,:/\-])[0oO](?=[א-ת\"'״׳]*[א-ת])|(?<=[א-ת])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת][\"'״׳])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת])[oO](?=[א-ת])")
+_ROUND = re.compile(r"(?<![\w.,:/\-])[0oO](?=[א-ת\"'״׳]*[א-ת])|(?<=[א-ת])[0oO](?![\w.,:/\-]*[\w%])|(?<=[א-ת][\"'״׳])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת])[oO](?=[א-ת])")
 _BARS = "ןו1lI|!"
 _NOUGHT = re.compile(r"[^\w]*0(?:[.,]0+)?[^\w]*")
 _SIGNS = "<>≤≥"
@@ -29,23 +30,33 @@ _SIGN_MARKS = "*+-±"
 _SIGNS_OFF = str.maketrans("", "", _SIGN_MARKS)
 _PLUS = re.compile(r"\+[₪$€£]?[.,]?\d|\d[%°]?[₪$€£]?\+")
 _GLUED = re.compile(r"(?<=[\w%°₪+*-]),(?=[*+±-]?[A-Za-zא-ת]|[*+±-]+\d)|(?<=[%°₪CF]),(?=\d)")  # "+4,-4"
+_OTHER_SIGNS = frozenset("+±×÷=<>≤≥*#@&%°/\\|~^_§©™®€$£₪•")  # what the model saw too little of: letters, digits and plain punctuation are its part
+_CODE = re.compile(r"(?=(?:.*\d){2})[A-Za-z0-9][A-Za-z0-9./:-]*")
+_MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_MEASURE = re.compile(r"\d[\d.,]*\s*[°\"'*9]*[A-Za-z]{1,3}(?![A-Za-z])")  # "24°C", "8 kg"
+_GRADE = re.compile(r"[A-Za-z]{1,3}[+-]{1,2}|[+-]{1,2}[A-Za-z]{1,3}|[A-Za-z]#|#[A-Za-z]")
+_SIGN_FIRST = re.compile(r"(?<![^\s(\"־-])(\+{1,2})([A-Za-z]{1,3})(?![\w+-])")  # a Hebrew line has "C++" as "++C"
+_NUMBER_AFTER = re.compile(r"(?P<word>[A-Za-z][A-Za-z0-9&+.-]*),?\s,(?P<number>\d[\d.,]*%?)(?=\s|$)")  # "R8D ,12.5%"
 _ONE_NUMBER = re.compile(r"[*+±(-]*(?:4[*+±-]+)?\d(?:[\d.,]*\d)?[%°]?[₪$€£]?[)*+±-]*4?")  # and not "+4,-4"
-_PLUS_AS_LETTER = re.compile(r"(?<=[\d%-])ד$|^H(?=-?\d)")
-_AFTER = re.compile(r"(?<!\w)(?<!\d[.,])(\d[\d.,]*\d|\d)\+(?![\w+])")  # "58.40+" is how "+58.40" looks in a Hebrew line
+_PLUS_AS_LETTER = re.compile(r"(?<=[\d%-])ד$|^[Hידן](?=-?\d)|^[<>](?=\d)")
+_AFTER = re.compile(r"(?<!\w)(?<!\d[.,])(?:(\d[\d.,]*\d|\d)(%?)\+(?![\w+])|(\d[\d.,]*[.,]\d+)(%?)-(?![\w-]))")  # "58.40+" is how "+58.40" looks in a Hebrew line
 _PLUS_SEEN = re.compile(r"(?<![\w.,*+-])(?:--|\+-|-\+)-?(?=\d)|(?:(?<=[.,]\d\d)|(?<=[.,]\d))(%?)(?:--|\+-|-\+)(?![\w+-])|(?<=\d[.,]\d)(\d*%?)ד(?![\w\"'׳״])")  # nobody prints these
+_VALUE = re.compile(r"\d(?:[\d.,:/]*\d)?")
+_YEAR = re.compile(r"-(?:1[89]|20)\d\d")  # the hyphen of "התשפ"ו-2026", where a reader has a space before it
+_APART = re.compile(r"(?<!\w)(?<!\d\s)\+\s+(?=[.,]?\d)")  # "+ 58.40", and no sum
 _ZONE = re.compile(r"(?<![A-Za-z])(UTC|GMT)\s?(H?[*+±\d:–-]*\d)")
 _OFFSET = re.compile(r"[+-]\d{1,2}(?::\d\d)?")
 _DEGREES = re.compile(r"(?<![\dA-Za-z*+±–-])(?<!\d[.,])([*+±–-]*)(\d+(?:\.\d+)?)°([CF])([*+±–-]*[4דH]?)(?![\w+-])")  # as the model writes a temperature
 _SUM = re.compile(r"(?<![\w+-])(?<!\d[.,])(\d[\d.,]*)(?:\s*\+\s*(\d[\d.,]*)\s*=\s*(\d[\d.,]*)|(?:\+|\s+\+\s|\+\s)\s*(\d[\d.,]*))")  # and not "20 +38"
 _FORMS = [re.compile(form) for form in (r"\d+", r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", r"\d+\.\d+", r"\d{1,2}([./-])\d{1,2}\1\d{2,4}", r"\d{1,2}:\d\d(?::\d\d)?", r"\d{1,2}(?:\.\d{1,2}){2,}",
                                         r"\d+(?:[/-]\d+)+", r"\d{1,2}[:.]\d\d-\d{1,2}[:.]\d\d")]
-_SIGNED = re.compile(r"(?<![\w.,)])[+-]\d[\d.,]*\d|(?<![\w.,)])[+-]\d")
+_SIGNED = re.compile(r"(?<![\w)])(?<!\d[.,])[+-][.,]?(?:\d[\d.,]*\d|\d)")
 _SEEN_ROUND = re.compile(r"(?:(?<=[א-ת])|(?<=[א-ת][\"'״׳]))[0oO](?=[\s,.;:)\]|!?]|$)|(?<!\w)[oO](?=[\"'״׳]?[א-ת])|(?<=[א-ת])[oO](?=[א-ת])")
 _ZERO = re.compile(r"(?:[א-ת]{1,4}-)?[+-]?0(?:[.,]\d+)?\W{0,2}")
 _PREFIX = re.compile(r"[א-ת]{1,4}-(?=[^א-ת]+$)")
 _NUMBER = re.compile(r"[<>≤≥±+-]?\d[\d.,:/]*%?")
 UNITS = frozenset("""bar mbar psi Pa hPa kPa MPa W kW MW Wh kWh MWh V kV mV A mA Ah mAh VA kVA Hz kHz MHz GHz rpm hp Nm N kN dB lux lm cd K °C C °F F
-    mm cm m km ft in mi m2 m3 m²  m³ km2 km/h m/s m/h m3/h m³/h l L ml mL dl dL cl cL g mg µg ug mcg kg t lb oz g/L mg/L µg/L ug/L mg/dL g/dL mmol/L µmol/L
+    mm cm m km ft in inch inches mi m2 m3 m²  m³ km2 km/h m/s m/h m3/h m³/h l L ml mL dl dL cl cL g mg µg ug mcg kg t lb oz g/L mg/L µg/L ug/L mg/dL g/dL mmol/L µmol/L
     umol/L nmol/L pmol/L mEq/L IU IU/L U/L mIU/L mIU/mL ng/mL pg/mL ng/dL fL pg ppm ppb pH uS/cm µS/cm mS/cm mmHg bpm kcal kJ cal s ms sec min h hr
     KB MB GB TB Mb Mbps Gbps kbps px dpi pt EUR USD GBP NIS ILS""".split())
 _THOUSANDS = re.compile(r"\d{1,3}(?:,\d{3})*,")
@@ -64,6 +75,7 @@ def samekh(text: str, first: str) -> str:
     must have the word with a samekh. Where Tesseract has a nought of its own that the model's line has not, this may be it, and
     nothing is touched."""
     known = {_core(word) for word in first.split()}
+    figures = {re.sub(r"\d", "0", word) for word in known if re.search(r"\d", word)}
     noughts = [sum(bool(_NOUGHT.fullmatch(word)) for word in line.split()) for line in (first, text)]
     if noughts[0] > noughts[1]:
         return text
@@ -72,6 +84,8 @@ def samekh(text: str, first: str) -> str:
         if len(re.findall(r"\d", token)) > 1 or _LATIN.search(re.sub("[oO]", "", token)) or not _HEBREW.search(token):
             return token
         new = _ROUND.sub("ס", token)
+        if len(_HEBREW.findall(token)) == 1 and re.sub(r"\d", "0", _core(token)) in figures:  # "דירה 0א", and Tesseract has a digit there too
+            return token
         if _core(whole := re.sub("[0oO]", "", token)) in known:  # a speck at a whole word
             return whole
         return new if new != token and (_core(new) in known or len(_HEBREW.findall(token)) >= 2 or _ROUND.match(token)) else token
@@ -83,12 +97,15 @@ def _number_goes_on(left: str, right: str) -> bool:
     """Whether two pieces of Tesseract's may be one number: "12," and "345", or "3." and "5"."""
     if not (re.search(r"\d[.,:/]?$", left) and right[:1].isdigit()):
         return False
+    if left.endswith(",") and re.search(r"\d[/-]\d", left):  # "24-34, 4 x 6"
+        return False
     return not left.endswith(",") or bool(_THOUSANDS.fullmatch(left) and re.fullmatch(r"\d{3}\W*", right)) or len(re.sub(r"\D", "", right)) <= 2 and not _LATIN.search(left)
 
 
 def signed(text: str) -> list[str]:
     """The numbers of a line that have a plus or a minus before them."""
-    return _SIGNED.findall(_AFTER.sub(r"+\1", _plain(text).replace("−", "-")))
+    found = _SIGNED.findall(_AFTER.sub(lambda m: f" +{m[1]}{m[2]}" if m[1] else f" -{m[3]}{m[4]}", _APART.sub("+", _plain(text).replace("−", "-"))))
+    return [number for number in found if not _YEAR.fullmatch(number)]
 
 
 def round_letters(seen: str) -> str:
@@ -176,7 +193,12 @@ def _temperatures(text: str, first: str) -> str:
             if there and (digits == number or "+" in there[1] + there[2]):
                 at, number = there.end(), digits
                 before = there[1] if not re.search(r"[\dא-ת]$", first[:there.start(1)]) else ""  # a hyphen after a prefix
-                signs += before + there[2]
+                theirs = before + there[2]
+                if "+" not in theirs:
+                    signs = signs.rstrip("4")  # a speck
+                if "-" in theirs and "+" not in signs:  # and the model has a star
+                    signs = ""
+                signs += theirs
                 break
         sign = "±" if "±" in signs else "+" if set("+*4דH") & set(signs) else "-" if signs else ""
         return f"{prefix}{sign}{number}°{letter}"
@@ -208,6 +230,99 @@ def _sums(text: str, first: str) -> str:
     return text
 
 
+def mostly_latin(first: str, second: str) -> bool:
+    """Whether a line is one for Tesseract: by both readings under a fifth of its letters are Hebrew. The model learned from Hebrew documents.
+    In English lines it earns nothing and loses signs. A code alone in its line ("K7-0045") isn't one, and "24°C", "2.3 bar" or "x + 7 = 15" holds
+    no Latin words."""
+    hebrew = len(_HEBREW.findall(first + second))
+    words = " ".join(word for word in _MEASURE.sub(" ", first).split() if not _unit(_core(word).strip("()")))  # "2.3 L/min", "760 mmHg"
+    if not _LATIN.search(second) or not re.search("[A-Za-z]{2}", words) and not any(_GRADE.fullmatch(_core(word)) for word in words.split()) or hebrew >= 0.2 * (hebrew + len(_LATIN.findall(first + second))):
+        return False
+    return not (_CODE.fullmatch(_core(first.strip())) and _CODE.fullmatch(_core(second.strip())))
+
+
+def latin_line(first: str, second: str) -> str:
+    """Tesseract's text of a mostly Latin line, with three kinds of words from the model's, which reads them better: codes of letters and
+    digits, mail addresses and temperatures ("98.6*F")."""
+    theirs, ours = first.split(), second.split()
+    for kind, a0, a1, b0, b1 in SequenceMatcher(None, theirs, ours, autojunk=False).get_opcodes():
+        if kind != "replace" or a1 - a0 != b1 - b0:
+            continue
+        for i, word in zip(range(a0, a1), ours[b0:b1]):
+            known, core = theirs[i].strip(_EDGE + "()"), word.strip(_EDGE + "()")
+            code = _CODE.fullmatch(core) and _LATIN.search(core) and len(core) == len(known) and _CODE.fullmatch(known)
+            degrees = _DEGREES.fullmatch(core) and re.sub(r"[\D]", "", known).startswith(re.sub(r"\D", "", core))
+            mail = _MAIL.fullmatch(core) and "@" in known and _near(core, known)
+            if known and known != core and (code or degrees or mail):
+                theirs[i] = theirs[i].replace(known, core, 1)
+    return " ".join(theirs) if theirs != first.split() else first
+
+
+def _latin(core: str, known: str, sure: float) -> str | None:
+    """A word with Latin letters in a Hebrew line. A grade or a blood group with its sign ("A+", "C++") is Tesseract's. In a
+    code, an address or a path the letters and digits are the model's and every other sign is Tesseract's, at its place."""
+    if _GRADE.fullmatch(known):
+        letters = known.strip("+-#")
+        if "#" in known:  # the model sees "C", "C4", "CH" or "Cf"
+            return letters + "#" if sure >= SURE and re.fullmatch(rf"{letters}[4fFHEt#]?|#{letters}", core) else None
+        same = core.strip("+-*") == letters or letters == "O" and core.strip("+-*") in ("0", "4O", "O4")
+        four = "+" in known and sure >= SURE and re.fullmatch(rf"4{{0,2}}{letters}[+*-]?4{{0,2}}[+*-]?|[+*-]{{1,2}}{letters}4?", core)  # "B4", "C44"
+        if not same and not four or core == letters and "+" not in known and sure < SURE:  # "B12" is no grade, and a speck makes no "D-"
+            return None
+        return known if known[0] not in "+-" else known.lstrip("+-") + known[:len(known) - len(known.lstrip("+-"))]  # a Hebrew line has it as "+A"
+    if not _LATIN.search(core):
+        return None
+    if known.isalpha():  # "NaCI" is "NaCl", but "qroup" is no better than "group"
+        alike = len(core) == len(known) and all(a == b or {a, b} <= set("Il1|") or {a, b} <= set("O0") for a, b in zip(core, known))
+        return known if alike or sure >= SURE and not core.isalnum() and not re.search(r"\d", core) and _near(core, known) else None  # "MP3" keeps its digit
+    if not _near(core, known):
+        return None
+    known = known.rstrip("_|~^")  # dirt after the word
+    if not re.search(r"\d", known) and re.sub("[^A-Za-z]", "", core) == re.sub("[^A-Za-z]", "", known) and not re.search("[^48]", re.sub(r"\D", "", core)):
+        return known  # "R8D" is "R&D", and "B-+E" is "B+E"
+    out = []
+    for kind, a0, a1, b0, b1 in SequenceMatcher(None, known, core, autojunk=False).get_opcodes():
+        theirs, ours = known[a0:a1], core[b0:b1]
+        if kind == "equal":
+            out.append(ours)
+        elif not set(theirs) & _OTHER_SIGNS:
+            out.append("".join(c for c in ours if c not in _OTHER_SIGNS) if sure >= SURE else ours)
+        elif len(theirs) == len(ours):
+            out.append("".join(t if t in _OTHER_SIGNS else o for t, o in zip(theirs, ours)))
+        else:  # the signs, and of Tesseract's letters those that the model has nothing for; never a digit of its own
+            out.append("".join(c for c in theirs if c in _OTHER_SIGNS or not (ours or c.isdigit())) + "".join(c for c in ours if c.isdigit()) if re.search(r"\d", theirs + ours) else theirs)
+    return "".join(out)
+
+
+def _address(ours: list[str], theirs: list[str]) -> list[str] | None:
+    """Words that are one address, path or file name: the model has spaces where a sign stands ("backup 07.zip"), Tesseract has the signs."""
+    one, two = "".join(map(_plain, ours)), "".join(theirs)
+    if len(ours) <= len(theirs) or not _LATIN.search(two) or _HEBREW.search(one + two) or not re.search(r"[_@\\]|\.[a-z]{2}", two) or _alnum(one) != _alnum(two):
+        return None
+    words = " ".join(theirs).strip(_EDGE).split()
+    words[-1] += ours[-1][len(ours[-1].rstrip(_EDGE)):]
+    return words
+
+
+def _near(one: str, two: str) -> bool:
+    return SequenceMatcher(None, one.lower(), two.lower(), autojunk=False).ratio() >= 0.6
+
+
+def _number_first(text: str, first: str) -> str:
+    """"12.5%, R&D" in its order. An "8" for the "&" makes one run of the number and the word, and they change places: "R8D ,12.5%"."""
+    if not _HEBREW.search(text):
+        return text
+
+    def swap(match):
+        digits = re.sub(r"\D", "", match["number"])
+        there = re.search(r"(\d[\d.,]*)%?[\s,]+(" + re.escape(match["word"][0]) + r"\S*)", first)
+        if not there or not re.sub(r"\D", "", there[1]).endswith(digits) or not _near(match["word"], there[2]):
+            return match[0]
+        return f"{match['number'].rstrip(',')}, {match['word']}"
+
+    return _NUMBER_AFTER.sub(swap, text)
+
+
 def _as_written(new: str, token: str) -> str:
     """``new`` with the model's own quotes and hyphens at both ends, as far as it is the same word."""
     if len(_plain(token)) != len(token):
@@ -232,9 +347,18 @@ def _word(token: str, other: str, sure: float) -> str:
         return token
     if _DEGREES.search(core) or "°" in core and "°" not in known and _LATIN.search(core):  # settled already
         return token
+    if (prefix := _PREFIX.match(core)) and known.startswith(prefix[0]) and _LATIN.search(known):  # "ב-C#"
+        rest = _word(core[prefix.end():], known[prefix.end():], sure)
+        return token if rest == core[prefix.end():] else _as_written(before + prefix[0] + rest + after, token)
+    if _LATIN.search(known) and not _HEBREW.search(core + known) and not _ZONE.search(core):
+        new = _latin(core, known, sure)
+        if new is not None:
+            return token if new == core else _as_written(before + new + after, token)
+    if known.startswith("#") and known[1:].isdigit() and core[1:] == known[1:]:  # "H42", "442"
+        return _as_written(before + known + after, token)
     if known.startswith(("+", "-")) and core == known[1:] + known[0] and known[1:2].isdigit():  # the same sign, and Tesseract has it before the number
         return _as_written(before + known + after, token)
-    if _PLUS.search(known) and (bare := _PLUS_AS_LETTER.sub("", core)) and not _LATIN.search(bare + known) and not _HEBREW.search(bare):
+    if _PLUS.search(known) and (bare := core if set(_SIGNS) & set(known) or core[0] == known[0] else _PLUS_AS_LETTER.sub("", core)) and not _LATIN.search(bare + known) and not _HEBREW.search(bare):
         # The model saw few plus signs in training: for one it writes a star, a minus, a 4, a ד, an H or nothing. So the sign is Tesseract's, however
         # sure it is, and the digits are the model's. Where it has one more and that is a 4 at either end, this is the plus. Where
         # the two have another number of digits, Tesseract's stay if it is sure of them.
@@ -348,12 +472,12 @@ def settle(text: str, first: str, words=()) -> str:
     sure = {_plain(word): confidence for word, confidence in words}
     plain = _plain(first)
     apart = _GLUED.sub(", ", text) if ", " in plain and not _GLUED.search(plain) and plain.count(",") >= text.count(",") else text
-    settled = _sums(_zones(_temperatures(apart, plain), plain), plain)
+    settled = _sums(_zones(_temperatures(_number_first(apart, plain), plain), plain), plain)
     known = [word for word in _SUM.sub(lambda m: f"{m[1]} + {m[2] or m[4]}" + (f" = {m[3]}" if m[3] else ""), plain).split() if word]
     ours = settled.split()
     apart = {_core(number) for sign, number in zip(ours, ours[1:]) if not sign.strip(_SIGN_MARKS + "–—")}  # "שוטף + 30"
     for i in range(len(known) - 2, -1, -1):  # "+ 58.40", and no sum
-        if known[i] == "+" and known[i + 1][:1].isdigit() and not (i and known[i - 1][-1:].isdigit()) and _core(known[i + 1]) not in apart:
+        if known[i] == "+" and re.match(r"[.,]?\d", known[i + 1]) and not (i and known[i - 1][-1:].isdigit()) and _core(known[i + 1]) not in apart:
             known[i:i + 2] = ["+" + known[i + 1]]
     words = _measures(ours, known)
     plus = {re.sub(r"\D", "", word) for word in known if _PLUS.search(word)}
@@ -379,10 +503,14 @@ def settle(text: str, first: str, words=()) -> str:
             out.append("|")
         elif kind == "delete" and theirs == ["+"] and sure.get("+", 100.0) >= SURE and out and out[-1][-1:].isdigit() and words[b0:] and words[b0][:1].isdigit():  # "3 + 5"
             out.append("+")
+        elif kind == "replace" and (address := _address(ours, theirs)):
+            out.extend(address)
         elif kind == "replace":
             i = 0
-            for token in ours:
-                if theirs[i:i + 1] == ["+"] and (token == "4" or not token.strip(_SIGN_MARKS + "–—")) and len(ours) == len(theirs):
+            for at, token in enumerate(ours):
+                beside = [bool(re.match(r"[₪$€£]?\d", word)) for word in (words[b0 + at - 1] if b0 + at else "", words[b0 + at + 1] if b0 + at + 1 < len(words) else "")]
+                if theirs[i:i + 1] == ["+"] and len(ours) == len(theirs) and (
+                        all(beside) if token == "4" else not token.strip(_SIGN_MARKS + "–—") and (any(beside) or sure.get("+", 100.0) >= SURE)):  # "5 4 9", and not "דירה 4"
                     out.append("+")
                     i += 1
                     continue
@@ -405,5 +533,29 @@ def settle(text: str, first: str, words=()) -> str:
                     i += 1
         else:
             out.extend(_word(token, other, sure.get(other, 100.0)) for token, other in zip(ours, theirs)) if kind == "equal" else out.extend(ours)
-    out = [_PLUS_SEEN.sub(lambda m: (m[1] or m[2] or "") + "+", word) for word in out]
+    if any(map(_PLUS_SEEN.search, out)):  # a minus of Tesseract's that no other word of the line has is this one's
+        others = {_core(word) for word in out if not _PLUS_SEEN.search(word)}
+        minus = [word for word in map(_core, known) if "-" in word and not _HEBREW.match(word) and word not in others]
+        out = [_PLUS_SEEN.sub(lambda m: (m[1] or m[2] or "") + ("-" if minus else "+"), word) for word in out]
+    if _HEBREW.search(first):
+        out = [_SIGN_FIRST.sub(r"\2\1", word) for word in out]
     return samekh(" ".join(out) if out != text.split() else text, first)
+
+
+def digits_gone(before: str, after: str) -> tuple[list[str], list[str]]:
+    """The words with a digit that the model has and the settled line hasn't, and the words that stand there instead, where a digit is gone
+    with them. Hebrew words aren't counted: a nought in them is a samekh."""
+    if not Counter(re.findall(r"\d", before)) - Counter(re.findall(r"\d", after)):
+        return [], []
+    old, new = (Counter(_PREFIX.sub("", _core(word)) for word in text.split()) for text in (before, after))
+    if new["|"] > old["|"]:  # a bar between fields, seen as a 1
+        old["1"] = 0
+    gone = [word for word in (old - new).elements() if re.search(r"\d", word) and not _HEBREW.search(word)]
+    return gone, [word for word in (new - old).elements() if word and not _HEBREW.search(word)] if gone else []
+
+
+def values(text: str) -> list[str]:
+    """The plain numbers of a line by what they say: "1500" and "15.00" are two, "1500" and "1,500" are one. Dates, times and numbers of no
+    proper form aren't in it."""
+    found = (number.replace(",", "") if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", number) else number for number in _VALUE.findall(_plain(text)))
+    return [number for number in found if re.fullmatch(r"\d+(?:[./]\d+)?", number)]

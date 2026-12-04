@@ -4095,9 +4095,11 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
     to_pt = 1 / scale
     blocks: list[Block] = []
     read = 0
-    by_model = {}
+    by_model, noted = {}, {}  # the pieces with the model's text, and what it read differently in pieces that keep Tesseract's
     if image is not None and _line_model_reads(doc):
-        by_model = crnn.read_row_tables(doc, image, tables)
+        found = crnn.read_row_tables(doc, image, tables)
+        by_model = {piece: entry for piece, entry in found.items() if entry[0] is not None}
+        noted = {piece: entry for piece, entry in found.items() if entry[0] is None}
     for table in tables:
         cells = [[Cell("\n".join(by_model.get(id(piece), (piece.text,))[0] for piece in cell),
                        colspan=table.spans.get((r, c), 1),
@@ -4109,7 +4111,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
             for c, cell in enumerate(row):
                 if any(id(piece) in by_model for piece in cell):
                     cells[r][c].flags.append("crnn_cell_read")
-                entries = [entry for piece in cell if (entry := by_model.get(id(piece), (None, None))[1])]
+                entries = [entry for piece in cell if (entry := (by_model.get(id(piece)) or noted.get(id(piece), (None, None)))[1])]
                 if entries:
                     cells[r][c].flags.append(crnn.NUMBER_FLAG)
                     differ += [{**entry, "bbox": [round(v * to_pt, 2) for v in entry["bbox"]], "row": r, "column": c} for entry in entries]
@@ -4129,7 +4131,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
             readings = [r for line in table.lines for r in line.number_readings if set(str(r["second"]).split()) & left[id(line)]
                         or r.get("used") is False and set(str(r["first"]).split()) & left[id(line)]]
             replaced = min(replaced, sum(r.get("used") is not False for r in readings))
-            readings += differ
+        readings += differ
         blocks.append(
             Block(
                 kind="table",
@@ -4384,8 +4386,9 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             entry = number_reading([(w.text, w.confidence) for line in result.lines for w in line.words],
                                                    text, whole, cell_bbox)
                             cell_numbers.append({**entry, "row": len(rows), "column": len(out_row)})
-                        text, cell_crnn = whole.text, True
-                        cell_flags.append("crnn_cell_read")
+                        if any(line.confidence is not None for line in reading) or whole.text != text:  # else every line of it stayed Tesseract's
+                            text, cell_crnn = whole.text, True
+                            cell_flags.append("crnn_cell_read")
                 if result is not None and not cell_crnn and any(line.word_order_restored for line in result.lines):
                     cell_flags.append("ocr_word_order")
                 psms[psm] += 1
