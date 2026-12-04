@@ -3348,6 +3348,24 @@ def _bracket_boxes(gray, read, pieces) -> int:
     return bracketcells.settle(read, pieces, crop, bracket_boxes)
 
 
+def _notes_beside(block, doc: Document):
+    """A photo's block of rows with the notes in its margin put together, each before or after the item it stands beside
+    (``heocr.ocr.beside``), and whether there were any. Read row by row, every line of a note came between two of the text."""
+    lines = [line for row in block for line in row]
+    items = beside.in_items(lines, doc._rtl) if doc._photo and doc._rtl and any(len(row) > 1 for row in block) else None
+    if items is None:
+        return block, False
+    rows: list[list] = []
+    for line in items:
+        last = rows[-1][-1] if rows else None
+        level = last is not None and abs(line.bbox[1] + line.bbox[3] - last.bbox[1] - last.bbox[3]) <= min(line.bbox[3] - line.bbox[1], last.bbox[3] - last.bbox[1])
+        if level and line.paragraph == last.paragraph:
+            rows[-1].append(line)  # an item's number and its first line
+        else:
+            rows.append([line])
+    return rows, True
+
+
 def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, width: int) -> tuple[int, bool]:
     """The pieces' lines as blocks in reading order, tables in rows. Returns the characters and whether there are tables."""
     from heocr.ocr import pieces as found
@@ -3393,7 +3411,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                 parts.append([[*line.bbox, line] for line in sidebars[id(table)]])
             rest = [b for b in rest if b[1] + b[3] >= 2 * middle]
         parts.append(rest)
-    ordered, number = [], 0
+    ordered, number, with_notes = [], 0, False
     for part in parts:
         if isinstance(part, TableRows):
             ordered.append(part)
@@ -3402,6 +3420,8 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
         groups = ([[[line] for line in column] for column in part.columns] if isinstance(part, TextPanels)
                   else found.in_order(part, doc._rtl, level.lean))
         for block in groups:
+            block, noted = _notes_beside(block, doc)
+            with_notes |= noted
             number, above = number + 1, None
             for row in block:
                 top, bottom = min(line.bbox[1] for line in row), max(line.bbox[3] for line in row)
@@ -3414,6 +3434,9 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     for line, _ in read:
         for item in (line, *line.words):
             item.bbox = on_page[id(item)]
+    for line in (line for part in ordered if not isinstance(part, TableRows) for row, _ in part for line in row):
+        if id(line) not in on_page:  # put together anew beside its item: where its words are
+            line.bbox = [f(word.bbox[k] for word in line.words) for k, f in ((0, min), (1, min), (2, max), (3, max))]
     characters = 0
     for part in ordered:
         if isinstance(part, TableRows):
@@ -3426,7 +3449,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
             for in_rows, group in _row_runs(part):
                 joined = [_one_line(row, group[0][1] if in_rows else number) for row, number in group]
                 signers = order_signatories(joined, width, captions_only=True) if in_rows and doc._rtl else None
-                flags = ["ocr_photo_pieces", *(["ocr_rows"] if in_rows else [])]
+                flags = ["ocr_photo_pieces", *(["ocr_rows"] if in_rows else []), *(["reading_order_ocr_items"] if with_notes else [])]
                 if signers is not None:
                     joined = signers
                     flags.append("reading_order_ocr_signatories")

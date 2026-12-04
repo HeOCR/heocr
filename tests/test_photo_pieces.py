@@ -537,6 +537,33 @@ class ReaderTest(unittest.TestCase):
         for got, want in zip(doc.blocks[0].lines[0].bbox, (150, 235, 1050, 265)):
             self.assertAlmostEqual(got, want * scale, delta=0.5)
 
+    def test_a_note_in_the_margin_stands_before_its_section_and_not_between_its_lines(self):
+        found, texts = [], []
+        sections = [("מועד ההגשה|של הטופס", 4), ("בדיקת הטופס|במשרד הרישום", 4), ("הודעה על|תוצאות הבדיקה", 4)]
+        y = 300
+        for number, (note, lines) in enumerate(sections, 1):
+            for k in range(lines):
+                words = [f"{name}{'אבגד'[number]}{'אבגד'[k]}" for name in ("מלל", "שורה", "כתוב", "נוסף", "המשך")]
+                found.append(Piece((470, y), 700 if k < lines - 1 else 690, 30, 0.0))
+                texts.append(" ".join(words))
+                if k < 2:
+                    found.append(Piece((1040, y), 220, 26, 0.0))
+                    texts.append(note.split("|")[k])
+                y += 44
+            y += 34
+        doc = self.extract(found, Reader(texts))
+        read = [line.text for block in doc.blocks for line in block.lines]
+        want = []
+        for number, (note, lines) in enumerate(sections, 1):
+            own = [t for t in texts if t.startswith(f"מלל{'אבגד'[number]}")]
+            want += [*note.split("|"), *own]
+        self.assertEqual(" ".join(read).split(), " ".join(want).split())
+        self.assertTrue(any("reading_order_ocr_items" in block.flags for block in doc.blocks))
+        scale = doc.pages[0].width / 1200
+        note = next(line for block in doc.blocks for line in block.lines if line.text.startswith("מועד"))
+        for got, value in zip(note.bbox, (930, 287, 1150, 313)):
+            self.assertAlmostEqual(got, value * scale, delta=4)
+
     CELLS = [Piece((x, 300 + 60 * row), 160, 30, 0.0) for row in range(5) for x in (1000, 600, 200)]
     ROWS = [("תפוז", "4", "120"), ("אגס", "7", "85"), ("שזיף", "3", "240"), ("ענב", "9", "65"), ("תות", "6", "310")]
 
