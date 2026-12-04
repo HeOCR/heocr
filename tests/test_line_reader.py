@@ -33,6 +33,7 @@ class WhereTest(unittest.TestCase):
             self.assertEqual(self.reads(lang=model), (f"ours for {model}", None))
             self.assertEqual(self.reads(lang=model, photo=True), (f"ours for {model}", None))
             self.assertEqual(self.reads(lang=model, page_class="T4", signals={"image_coverage": 1.0}), (f"ours for {model}", None))
+            self.assertEqual(self.reads(lang=model, page_class="T3", signals={"image_coverage": 1.0}), (f"ours for {model}", None))
             self.assertEqual(self.reads(lang=model, page_class="T4", signals={"image_coverage": 0.4}), (None, None))
 
     def test_a_pdf_page_is_a_scan_when_its_image_fills_it(self):

@@ -2710,8 +2710,8 @@ def _is_scan(page_class, signals) -> bool:
 @contextmanager
 def _own_line_reader(doc: Document, page_class, signals):
     """Let the line reader that goes with the page's Tesseract model (``heocr.models.LINE_READERS``) read the lines of a page that is a
-    scan (``_is_scan``), laid out in the ordinary way. A page that looks like a photo, or a scan with another program's OCR behind it,
-    is read so only with the models of old, pointed and literary print: yellowed paper looks like a photo, the reader was measured on
+    scan (``_is_scan``), laid out in the ordinary way. A page that looks like a photo, or a scan with a text layer behind it that heocr
+    doesn't use, is read so only with the models of old, pointed and literary print: yellowed paper looks like a photo, the reader was measured on
     such scans, and libraries put a text layer into them. On every other page, in images on pages with text, and where the caller
     gave a line model, nothing changes."""
     from heocr.models import LINE_READERS
@@ -2721,7 +2721,7 @@ def _own_line_reader(doc: Document, page_class, signals):
     model = LINE_READERS.get(getattr(engine, "lang", None))
     named = model is not None and not model[0].bundled
     if (model is None or engine.psm != 3 or not doc._rtl or not _ordinary_reading(doc) or doc._photo and not named
-            or not (_is_scan(page_class, signals) or named and page_class == "T4" and signals.get("image_coverage", 0.0) >= PAGE_IMAGE)):
+            or not (_is_scan(page_class, signals) or named and signals.get("image_coverage", 0.0) >= PAGE_IMAGE)):
         yield
         return
     from heocr.ocr.crnn import line_reader_for
