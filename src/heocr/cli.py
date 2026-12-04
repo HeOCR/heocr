@@ -94,7 +94,7 @@ def _parser() -> argparse.ArgumentParser:
         "Use auto to install all four measured models and the photo detector.",
     )
     parser.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
-                        help="skip the pointed-print suggestion")
+                        help="disable automatic pointed-print selection and hints")
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
                         help="opt into experimental OCR routing for a declared capture")
     parser.add_argument("--ocr-router", choices=("v2", "specialist"),

@@ -88,7 +88,7 @@ def read_image(body: bytes, doc: Document) -> None:
     if (doc._ocr_settings or {}).get("detect_pointed"):
         from heocr.ocr import routes
 
-        def preview(index):
+        def preview(index, *, detail=False):
             image.seek(index)
             return _oriented(image)
 

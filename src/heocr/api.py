@@ -157,7 +157,7 @@ def extract(
     ``ocr`` runs the OCR route on pages and regions that need it, through stock Tesseract
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
-    Set ``ocr_pointed=False`` to skip suggestions for raster pages with sustained vowel marks.
+    Set ``ocr_pointed=False`` to disable automatic pointed-print selection and hints.
     ``ocr_model`` requests HeOCR's modern-documents model, ``heocr_modern_measured``, by default: the command
     line's default. ``"modern"`` requests ``heocr_modern_v1`` (the earlier default), ``"oldprint"`` requests
     ``heocr_oldprint_v1``; both are downloads (``heocr --download-model NAME``), as is

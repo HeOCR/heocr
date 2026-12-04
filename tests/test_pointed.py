@@ -1,0 +1,159 @@
+"""Automatic pointed print and suggestions on invented documents."""
+from io import BytesIO
+from unittest import TestCase
+from unittest.mock import patch
+
+from PIL import Image, ImageDraw
+
+from heocr import extract
+from heocr.contract import Document, Page
+from heocr.models import ModelError
+from heocr.ocr import pointed_probe as probe
+from heocr.ocr import routes
+
+from tests.synth.pdf import PdfPage, lines_block, make_pdf
+
+
+def invented_page(vocalized_lines):
+    image = Image.new('L', (740, 860), 248)
+    draw = ImageDraw.Draw(image)
+    for line in range(17):
+        y = 24 + 47 * line
+        for column in range(22):
+            x = 32 + 29 * column
+            draw.rectangle((x, y, x + 17, y + 20), outline=20, width=3)
+            if line in vocalized_lines:
+                draw.rectangle((x + 6, y + 23, x + 10, y + 26), fill=20)
+    return image
+
+
+def raster(*images):
+    out = BytesIO()
+    images[0].save(out, 'TIFF', save_all=True, append_images=images[1:])
+    return out.getvalue()
+
+
+
+def witness(*, wins):
+    ordinary = {"confidence": .7, "lexical": .7, "density": .1, "words": 40, "letters": 140}
+    specialist = ordinary | {"confidence": .85 if wins else .1, "density": .6, "lexical": .8 if wins else .1}
+    return {"pair": [ordinary, specialist], "strips": [[ordinary, specialist]] * 2}
+
+
+class PointedTest(TestCase):
+    def test_switch_precedes_full_page_ocr_and_removes_automatic_modern_crnn(self):
+        page = invented_page(range(17))
+
+        def document(*args, **kwargs):
+            doc = Document(*args, **kwargs)
+            doc._crnn = object()
+            doc.options["crnn"] = {"engine": "crnn"}
+            return doc
+
+        def read(doc, *_args, **_kwargs):
+            self.assertEqual(doc._ocr_settings["model"], "heocr_pointed")
+            self.assertIsNone(doc._crnn)
+
+        with (patch("heocr.api.Document", side_effect=document), patch("heocr.models.resolve") as resolve,
+              patch.object(routes, "_pointed_witness", return_value=witness(wins=True)) as prose,
+              patch("heocr.pdf.reader._ocr_page", side_effect=read) as read_page):
+            doc = extract(raster(page, page))
+        resolve.assert_called_once_with("heocr_pointed")
+        self.assertEqual(read_page.call_count, 2)
+        self.assertEqual({index for index, _ in prose.call_args.args[2]}, {0, 1})
+        self.assertNotIn("crnn", doc.options)
+        route = doc.options["ocr"]["model_route"]
+        self.assertEqual(route["domain"], "pointed")
+        self.assertTrue(route["automatic"])
+        self.assertIn("--no-ocr-pointed", route["message"])
+        self.assertIn("ocr_pointed=False", route["message"])
+        self.assertNotIn("suggestion", route)
+        self.assertEqual(routes.fixed_record(doc, "heocr_pointed"), route)
+
+    def test_hint_when_witness_disagrees(self):
+        page = invented_page(range(17))
+        with (patch("heocr.models.resolve"), patch("heocr.pdf.reader._ocr_page"),
+              patch.object(routes, "_pointed_witness", return_value=witness(wins=False)) as prose):
+            doc = extract(raster(page, page))
+        prose.assert_called_once()
+        route = doc.options["ocr"]["model_route"]
+        self.assertEqual(route["model"], "heocr_modern_measured")
+        self.assertEqual(route["reason"], "pointed_probe_did_not_win")
+        self.assertIn("--ocr-model pointed", route["suggestion"]["message"])
+
+    def test_hint_when_pointed_model_is_unavailable(self):
+        page = invented_page(range(17))
+        with (patch("heocr.models.resolve", side_effect=ModelError("missing")),
+              patch("heocr.pdf.reader._ocr_page"), patch.object(routes, "_pointed_witness") as prose):
+            doc = extract(raster(page, page))
+        prose.assert_not_called()
+        route = doc.options["ocr"]["model_route"]
+        self.assertEqual(route["model"], "heocr_modern_measured")
+        self.assertEqual(route["unavailable"], "heocr_pointed")
+        self.assertEqual(route["suggestion"]["model"], "pointed")
+
+    def test_witness_waits_until_marks_pass(self):
+        for marks in ([], [5]):
+            page = invented_page(marks)
+            with (self.subTest(marks=marks), patch("heocr.models.resolve") as resolve,
+                  patch("heocr.pdf.reader._ocr_page"), patch.object(routes, "_pointed_witness") as prose):
+                doc = extract(raster(page, page))
+            resolve.assert_not_called()
+            prose.assert_not_called()
+            self.assertNotIn("suggestion", doc.options["ocr"]["model_route"])
+
+    def test_mixed_book_stays_with_the_default(self):
+        ordinary = invented_page([])
+        marked = invented_page(range(17))
+        comparison = witness(wins=True)
+        first, second = comparison["strips"]
+        comparison["strips"] = [first, [second[0], second[1] | {"density": .1}]]
+        with (patch("heocr.models.resolve"), patch("heocr.pdf.reader._ocr_page"),
+              patch.object(routes, "_pointed_witness", return_value=comparison)):
+            doc = extract(raster(ordinary, marked, ordinary))
+        self.assertEqual(doc.options["ocr"]["model"], "heocr_modern_measured")
+        self.assertNotIn("automatic", doc.options["ocr"]["model_route"])
+
+    def test_off_and_explicit_readers_skip_marks_and_witness(self):
+        page = invented_page(range(17))
+        source = raster(page, page)
+        for options in ({"ocr_pointed": False}, {"ocr_model": "old-print"}, {"ocr_model": "modern-documents"},
+                        {"ocr_model": "heocr_modern_measured"},
+                        {"crnn_model": "invented.onnx", "crnn_sha256": "0" * 64}):
+            with (self.subTest(options=options), patch("heocr.pdf.reader._ocr_page"),
+                  patch("heocr.ocr.crnn.CrnnReader") as crnn, patch.object(probe, "sample") as sample,
+                  patch.object(routes, "_pointed_witness") as prose):
+                doc = extract(source, **options)
+                if "crnn_model" in options:
+                    crnn.assert_called_once()
+                    self.assertIs(doc._crnn, crnn.return_value)
+            sample.assert_not_called()
+            prose.assert_not_called()
+            self.assertNotIn("suggestion", doc.options["ocr"]["model_route"])
+            self.assertNotIn("automatic", doc.options["ocr"]["model_route"])
+
+    def test_pdf_with_text_layer_skips_both_checks(self):
+        pdf = make_pdf([PdfPage(lines=lines_block(["בגינה צומחים פרחים", "החלון פונה מערבה"]))])
+        with patch.object(probe, "sample") as sample, patch.object(routes, "_pointed_witness") as prose:
+            doc = extract(pdf)
+        sample.assert_not_called()
+        prose.assert_not_called()
+        self.assertEqual(doc.text, extract(pdf, ocr_pointed=False).text)
+        self.assertIn("בגינה צומחים פרחים", doc.text)
+
+    def test_image_only_pdf_uses_same_rule(self):
+        source = BytesIO()
+        page = invented_page(range(17))
+        page.save(source, "PDF", save_all=True, append_images=[page], resolution=300)
+
+        def read_page(doc, index, *_):
+            self.assertEqual(doc._ocr_settings["model"], "heocr_pointed")
+            doc.pages.append(Page(index, 175, 205, "T5", "ocr", {}, {}, []))
+
+        with (patch("heocr.models.resolve"), patch.object(routes, "_pointed_witness", return_value=witness(wins=True)),
+              patch("heocr.pdf.reader._read_page", side_effect=read_page)):
+            doc = extract(source.getvalue(), repairs=False, check_numbers=False)
+        self.assertTrue(doc.options["ocr"]["model_route"]["automatic"])
+
+    def test_many_pages_sample_the_beginning_middle_and_end(self):
+        self.assertEqual(probe.page_indexes(10), (0, 5, 9))

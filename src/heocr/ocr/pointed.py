@@ -1,45 +1,11 @@
-"""A bounded raster hint for Hebrew print with sustained vowel marks."""
+"""Detect sustained niqqud in raster Hebrew print before OCR chooses its reader."""
 from __future__ import annotations
 
-EDGE = 920
-SAMPLE_LINES = 9
-MIN_LINES = 7
-MIN_MARKED_SHARE = .33
+
 WIDTH = 576
 LINE_HEIGHT = 48
 LINE_MARGIN = 6
 LINE_STEP = LINE_HEIGHT + 2 * LINE_MARGIN
-
-
-def page_indexes(count: int) -> tuple[int, ...]:
-    if count < 3:
-        return tuple(range(count))
-    return (0, count // 2, count - 1)
-
-
-def preview_pdf(page, edge):
-    """Decode a simple scanned page at preview size when its JPEG covers it exactly."""
-    from io import BytesIO
-    from itertools import islice
-    from PIL import Image
-    from pypdfium2 import PdfImage
-
-    if page.get_rotation() == 0:
-        objects = tuple(islice(page.get_objects(max_depth=2), 2))
-        if len(objects) == 1 and isinstance(image := objects[0], PdfImage):
-            matrix = image.get_matrix()
-            if (matrix.a > 0 and matrix.d > 0 and matrix.b == matrix.c == 0
-                    and all(abs(a - b) < .1 for a, b in zip(page.get_bbox(), image.get_bounds()))
-                    and image.get_filters() == ['DCTDecode']):
-                try:
-                    with Image.open(BytesIO(image.get_data())) as jpeg:
-                        scale = min(1.0, edge / max(jpeg.size))
-                        jpeg.draft('L', tuple(max(1, round(n * scale)) for n in jpeg.size))
-                        return jpeg.copy()
-                except (OSError, ValueError, Image.DecompressionBombError):
-                    pass
-    scale = min(2.0, edge / max(page.get_size()))
-    return page.render(scale=scale, grayscale=True).to_pil()
 
 
 def _line_bands(ink):
@@ -144,57 +110,3 @@ def _marked_line(pixels):
         if len(near):
             matched.add(int(near[np.argmin(distances[near])]))
     return len(matched) / len(letters) >= .18
-
-
-def _line_windows(ink):
-    """Use the strongest single column if the center of a double page is blank."""
-    import numpy as np
-
-    width = ink.shape[1]
-    pad = width // 24
-    columns = _columns(ink[:, pad:width-pad])
-    groups = []
-    for left, right in columns:
-        left, right = left + pad, right + pad
-        bands = []
-        for top, bottom in _line_bands(ink[:, left:right]):
-            columns_with_ink = np.flatnonzero(ink[top:bottom, left:right].sum(axis=0) >= 2)
-            if len(columns_with_ink) < 32 or columns_with_ink[-1] - columns_with_ink[0] < 74:
-                continue
-            if bottom - top < 5:
-                continue
-            bands.append((top, bottom, left + int(columns_with_ink[0]), left + int(columns_with_ink[-1]) + 1))
-        groups.append(bands)
-    return max(groups, key=len, default=[])
-
-
-def sample(image) -> tuple[int, int]:
-    import numpy as np
-    from PIL import Image, ImageFilter
-
-    gray = image.convert('L') if image.mode != 'L' else image.copy()
-    gray.thumbnail((EDGE, EDGE), Image.Resampling.BILINEAR)
-    width, height = gray.size
-    if min(width, height) < 100:
-        return 0, 0
-    pixels = np.asarray(gray, dtype=np.int16)
-    background = np.asarray(gray.filter(ImageFilter.BoxBlur(8)), dtype=np.int16)
-    bands = _line_windows((pixels < background - 18) & (pixels < 215))
-    if len(bands) < 3:
-        return 0, 0
-    n = min(SAMPLE_LINES, len(bands))
-    marked = 0
-    for index in range(n):
-        pos = index * (len(bands)-1) // (n-1)
-        top, bottom, left, right = bands[pos]
-        height_of_body = bottom - top
-        scale = LINE_HEIGHT / height_of_body
-        margin = max(1, round(LINE_MARGIN / scale))
-        left = max(0, left-3, right-round(WIDTH / scale))
-        y0, y1 = max(0, top-margin), min(height, bottom+margin)
-        raw = gray.crop((left, y0, right, y1))
-        size = (min(WIDTH, max(1, round(raw.width*scale))),
-                min(LINE_STEP, max(1, round(raw.height*scale))))
-        line = raw.resize(size, Image.Resampling.BILINEAR)
-        marked += _marked_line(np.asarray(line, dtype=np.uint8))
-    return n, marked

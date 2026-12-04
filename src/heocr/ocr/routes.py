@@ -164,44 +164,104 @@ def manual_record(model: str) -> dict:
 
 
 def fixed_record(doc, model: str) -> dict:
-    record = manual_record(model)
-    suggestion = doc.options.get("ocr", {}).get("model_route", {}).get("suggestion")
-    if suggestion:
-        record.update(reason="default_model", suggestion=suggestion)
-    return record
+    record = doc.options.get("ocr", {}).get("model_route", {})
+    if record.get("mode") == "marks" and (record.get("automatic") or record.get("suggestion")):
+        return dict(record)
+    return manual_record(model)
+
+
+def _pointed_witness(doc, read_page, windows, models):
+    from heocr.ocr import Tesseract, pointed_probe as probe
+
+    settings = doc._ocr_settings
+    engines = [Tesseract.find(settings["cmd"], lang=settings["lang"], model=model) for model in models]
+    vocabulary = probe.dictionary()
+    combined = [[], []]
+    details = []
+    for index, sample in sorted(windows):
+        if time_up(doc):
+            return None
+        with read_page(index, detail=True) as image, probe.crop(image, sample.strip) as strip:
+            readings = [engine.recognize(strip, psm=6) for engine in engines]
+        details.append([probe.features([r], vocabulary) for r in readings])
+        for results, reading in zip(combined, readings):
+            results.append(reading)
+    return {"pair": [probe.features(results, vocabulary) for results in combined], "strips": details}
 
 
 def detect_pointed(doc, page_count, read_page) -> None:
-    """Leave a suggestion when a bounded raster sample has sustained niqqud."""
+    """Find sustained raster marks, then compare two small readings before switching."""
     from PIL import Image
 
-    from heocr.ocr import pointed_hint as hint
+    from heocr.models import ModelError, resolve
+    from heocr.ocr import OcrUnavailable, pointed_probe as probe
 
     settings = doc._ocr_settings
     if not settings or not settings.pop("detect_pointed", False):
         return
-    totals = []
-    for index in hint.page_indexes(page_count):
+    samples = []
+    for index in probe.page_indexes(page_count):
         if time_up(doc):
             return
         try:
             image = read_page(index)
             if image is not None:
                 with image:
-                    totals.append((index, *hint.sample(image)))
+                    samples.append((index, probe.sample(image)))
         except (OSError, ValueError, EOFError, Image.DecompressionBombError):
             continue  # the regular reader accounts for unreadable pages
-    checked = sum(count for _, count, _ in totals)
-    marked = sum(count for _, _, count in totals)
-    if time_up(doc) or checked < hint.MIN_LINES or marked / checked < hint.MIN_MARKED_SHARE:
+    checked = sum(sample.checked for _, sample in samples)
+    if not checked or time_up(doc):
         return
-    record = manual_record(settings["model"])
-    record.update(reason="default_model", suggestion={
+    marked = sum(sample.marked for _, sample in samples)
+    record = {"mode": "marks", "domain": DEFAULT_DOMAIN, "model": settings["model"],
+              "reason": "sparse_vowel_marks", "sampled_pages": [index for index, _ in samples],
+              "marked_lines": marked, "checked_lines": checked}
+    doc.options["ocr"]["model_route"] = record
+    if checked < probe.MIN_LINES:
+        record["reason"] = "too_few_strips"
+        return
+    if marked / checked < probe.POLICY["marks"]:
+        return
+    record["suggestion"] = {
         "model": "pointed", "reason": "sustained_vowel_marks",
         "message": "This looks like pointed print. Use --ocr-model pointed to read it.",
-        "sampled_pages": [index for index, _, _ in totals], "marked_lines": marked, "checked_lines": checked,
-    })
-    doc.options["ocr"]["model_route"] = record
+    }
+    windows = sorted(((i, p) for i, p in samples if p.strip), key=lambda v: (-v[1].strip_marks, -v[1].marked, v[0]))[:2]
+    if len(windows) < 2:
+        record["reason"] = "too_few_pointed_pages"
+        return
+    specialist = model_for("pointed")
+    try:
+        resolve(specialist)
+    except ModelError:
+        record.update(reason="pointed_model_unavailable", unavailable=specialist)
+        return
+    try:
+        comparison = _pointed_witness(doc, read_page, windows, (settings["model"], specialist))
+    except (OcrUnavailable, OSError, ValueError, EOFError, Image.DecompressionBombError):
+        comparison = None
+    if comparison is None or time_up(doc):
+        record["reason"] = "pointed_probe_unavailable"
+        return
+    edge = probe.EDGE
+    evidence = {"marks": {edge: {"checked": checked, "marked": marked}}, "witness": {edge: comparison}}
+    record["probe_pages"] = sorted(index for index, _ in windows)
+    record["probe"] = [{key: round(value, 4) for key, value in reading.items()} for reading in comparison["pair"]]
+    if probe.choose(evidence, probe.POLICY):
+        record.pop("suggestion")
+        record.update(
+            domain="pointed", model=specialist, reason="pointed_probe_won", automatic=True,
+            message="Automatically chose the pointed reader because the vowel marks and sample OCR agreed. "
+                    "Turn this off with --no-ocr-pointed or ocr_pointed=False.",
+        )
+        settings["model"] = specialist
+        doc.options["ocr"]["model"] = specialist
+        # An automatically attached modern line reader must not replace this reading.
+        doc._crnn = None
+        doc.options.pop("crnn", None)
+    else:
+        record["reason"] = "pointed_probe_did_not_win"
 
 
 def finish(doc) -> None:
