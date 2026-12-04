@@ -122,7 +122,7 @@ class SettleTest(unittest.TestCase):
 
     def test_a_mostly_latin_line_is_tesseracts(self):
         for first, second, right in (("Blood type: B+", "Blood type: B-", True), ("A+", "A-", True), ("C++", "C44", True), ("Pages 4-6", "Pages 4-6", True), ("24°C", "24°C", False), ("K7-0046-X", "K7-0046-X", False),
-                                     ("x + 7 = 15", "x + 7 = 15", False), ("12.50", "12.50", False), ("גרסה Windows 11", "גרסה Windows 11", False), ("27 kg", "27 kg", False), ("SNN O17", "שלום לכם", False), ("SO", "50", False)):
+                                     ("x + 7 = 15", "x + 7 = 15", False), ("12.50", "12.50", False), ("גרסה Windows 11", "גרסה Windows 11", False), ("27 kg", "27 kg", False), ("2:3 bar", "2.3 bar", False), ("23 L/min", "2.3 L/min", False), ("760 mmHg", "760 mmHg", False), ("(2.3 mbar)", "(2.3 mbar)", False), ("2.3 bar max", "2.3 bar max", True), ("SNN O17", "שלום לכם", False), ("SO", "50", False)):
             with self.subTest(first):
                 self.assertEqual(mostly_latin(first, second), right)
         self.assertEqual(latin_line("Part K7-OO46-X, body 98.6*F, B+", "Part K7-0046-X,body 98.6°F, B-"), "Part K7-OO46-X, body 98.6*F, B+")  # not the same words
