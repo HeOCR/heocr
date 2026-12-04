@@ -16,6 +16,15 @@ def cell_text(table):
 
 
 class WrappedTableHeaderTest(unittest.TestCase):
+    def test_section_title_stays_outside_complete_column_names(self):
+        title = line(2, (200, "תשלומים"))
+        title.bbox[3] = title.words[0].bbox[3] = 18
+        headings = line(32, (50, "סכום"), (125, "כמות"), (200, "תיאור"))
+        body = [line(50 + i * 19, (50, str(410 + i)), (125, str(10 + i)), (200, str(90 + i))) for i in range(4)]
+        (table,) = table_rows([title, headings, *body], 1, True)
+        self.assertEqual(cell_text(table)[0], ["תיאור", "כמות", "סכום"])
+        self.assertNotIn(title, table.lines)
+
     def test_names_wrap_at_different_heights_above_a_ruled_row(self):
         lines = [line(5, (50, "משך")), line(19, (50, "הפעילות"), (125, "מספר")),
                  line(33, (50, "בשנים"), (125, "הימים"), (200, "תקציב")),

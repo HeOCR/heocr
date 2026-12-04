@@ -1728,20 +1728,50 @@ def _level_ocr_tables(tables, places):
             for table in tables]
 
 
-def _place_ocr_row_tables(doc, first, blocks, tables, scale, points, level_tables):
-    columns = [table.column and tuple(v / scale for v in table.column) for table in tables]
-    if not points.slope:
-        _place_tables(doc, first, blocks, columns)
-        return
+def _keep_leading_form_blocks(blocks, first, table, words, records, bounds) -> None:
+    """Keep the text from both tracks of a cut form run ahead of its table."""
+    at = next(i for i in range(first, len(blocks)) if blocks[i] is table)
+    top = bounds(table)[1]
 
+    def part_of_form(block):
+        if not block.lines or bounds(block)[3] > top:
+            return False
+        for line in block.lines:
+            reading = records.by_line.get(id(line))
+            if reading is None or not reading.words or any(id(word) not in words for word in reading.words):
+                return False
+        return True
+
+    earlier = [i for i in range(first, at) if part_of_form(blocks[i])]
+    if not earlier:
+        return
+    late = [block for block in blocks[at + 1:] if part_of_form(block)]
+    if late:
+        moved = {id(block) for block in late}
+        blocks[at + 1:] = [block for block in blocks[at + 1:] if id(block) not in moved]
+        blocks[earlier[-1] + 1:earlier[-1] + 1] = late
+
+
+def _place_ocr_row_tables(doc, first, blocks, tables, scale, points, level_tables, records=None):
+    columns = [table.column and tuple(v / scale for v in table.column) for table in tables]
     # The source envelope can start on either side of a tilted table. Level
     # the ink boxes before taking the envelope, so sparse edge rows keep their
     # place relative to nearby text. Leave the source boxes in the record.
-    level = {id(block): points.envelope(line.bbox for line in block.lines) if block.lines else points.box(block.bbox)
-             for block in doc.blocks[first:] if block.bbox is not None}
-    for block, box in zip(blocks, level_tables, strict=True):
-        level[id(block)] = [v / scale for v in box]
-    _place_tables(doc, first, blocks, columns, bounds=lambda block: level[id(block)])
+    level = {}
+    if points.slope:
+        level = {id(block): points.envelope(line.bbox for line in block.lines) if block.lines else points.box(block.bbox)
+                 for block in doc.blocks[first:] if block.bbox is not None}
+        for block, box in zip(blocks, level_tables, strict=True):
+            level[id(block)] = [v / scale for v in box]
+
+    def bounds(block):
+        return level.get(id(block), block.bbox)
+
+    _place_tables(doc, first, blocks, columns, bounds=bounds)
+    if records is not None:
+        for table, block in zip(tables, blocks, strict=True):
+            if table.leading_form_words:
+                _keep_leading_form_blocks(doc.blocks, first, block, table.leading_form_words, records, bounds)
 
 
 def _render(page, frame=None) -> tuple[object, float]:
@@ -3458,16 +3488,17 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     short, outside = short_for_ink(image.convert("L"), result)
     level_tables = _level_ocr_tables(tables, places)
     running = _split_ocr_table_paragraphs(running, tables, places, level_tables)
+    line_records = _OcrLineRecords() if any(table.leading_form_words for table in tables) else None
     del doc.blocks[first_block:]
     del doc.unread[first_unread:]
     read = _ocr_blocks(doc, index, engine, OcrResult(running), scale, flags=["ocr_plain_reread"],
-                       places=places)
+                       line_records=line_records, places=places)
     if tables:
         blocks, in_rows = _ocr_row_tables(doc, index, engine, tables, scale, image)
         for block in blocks:
             block.flags.append("ocr_plain_reread")
         points = shallow_skew.Layout(angle, image.width / (2 * scale))
-        _place_ocr_row_tables(doc, first_block, blocks, tables, scale, points, level_tables)
+        _place_ocr_row_tables(doc, first_block, blocks, tables, scale, points, level_tables, line_records)
         read += in_rows
     if _line_model_reads(doc):
         from heocr.ocr.crnn import read_page_lines
@@ -3982,7 +4013,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     record_lines = page is not None and page_class == "T5" and margin_page is not None
     scan_marks = settings.get("form_scan_marks") and page_class == "T5" and not camera_jpeg
     form_grid = doc._form_grid_recovery and page_class == "T5"
-    line_records = _OcrLineRecords() if record_lines or gated or scan_marks or form_grid else None
+    form_before_table = any(table.leading_form_words for table in unruled)
+    line_records = _OcrLineRecords() if record_lines or gated or scan_marks or form_grid or form_before_table else None
     running = [line for line in result.lines if id(line) not in taken]
     late_rows = []
     if doc._rtl and not (doc._photo or camera_jpeg):
@@ -4036,7 +4068,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             flags = flags + ["reading_order_ocr_disjoint_gaps_unverified"]
     if unruled:
         row_blocks, in_rows = _ocr_row_tables(doc, index, engine, unruled, scale, page_image)
-        _place_ocr_row_tables(doc, first, row_blocks, unruled, scale, points, level_tables)
+        _place_ocr_row_tables(doc, first, row_blocks, unruled, scale, points, level_tables, line_records)
         read += in_rows
         if any(not table.horizontal_rules for table in unruled):
             flags = flags + ["unruled_tables"]
