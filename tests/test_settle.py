@@ -4,7 +4,7 @@ from __future__ import annotations
 import unittest
 
 from heocr.ocr.crnn import LineReading, ordered_as
-from heocr.ocr.settle import latin_line, mostly_latin, round_letters, settle, signed, values
+from heocr.ocr.settle import latin_line, mostly_latin, pointed_words, round_letters, settle, signed, values
 
 
 class SettleTest(unittest.TestCase):
@@ -119,6 +119,13 @@ class SettleTest(unittest.TestCase):
         self.assertEqual(settle("דף A4", "דף A+", [("דף", 95.0), ("A+", 40.0)]), "דף A4")
         self.assertEqual(ordered_as(LineReading("דף A4"), "דף A+").signs, ("A+", "A4"))
         self.assertEqual(ordered_as(LineReading("דף A4"), "דף A4").signs, ("", ""))
+
+    def test_single_pointed_words_of_older_print(self):
+        for read, first, right in (("שפינו קפלר, החוזה", "שפינו קֶפְּלֶר, החוזה", "שפינו קֶפְּלֶר, החוזה"), ('הוא "לידן" הנודע', 'הוא "לֵידָן" הנודע', 'הוא "לֵידָן" הנודע'),
+                                   ("הוא בן־אדם.", "הוא בֶּן־אָדָם.", "הוא בֶּן־אָדָם."), ("לבית־ספר", "לְבֵית-סֵפֶר", "לְבֵית־סֵפֶר"),
+                                   ("כי לא ידע", "כי לֹא ידע", "כי לא ידע"), ("היתה פתוחה", "היתה פַּתוּהה", "היתה פתוחה"), ("שָׁלוֹם רב", "שָׁלֹום רב", "שָׁלוֹם רב"), ("שלום רב", "שלום רב", "שלום רב")):
+            with self.subTest(read):
+                self.assertEqual(pointed_words(read, [(word, 40.0) for word in first.split()]), right)
 
     def test_a_mostly_latin_line_is_tesseracts(self):
         for first, second, right in (("Blood type: B+", "Blood type: B-", True), ("A+", "A-", True), ("C++", "C44", True), ("Pages 4-6", "Pages 4-6", True), ("24°C", "24°C", False), ("K7-0046-X", "K7-0046-X", False),
