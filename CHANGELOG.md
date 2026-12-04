@@ -6,7 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
-- **HeOCR can choose the pointed OCR reader for scans.** Vowel marks and a comparison of two strips must agree. On 15 whole pages from five pointed books that switched, Hebrew letter error fell from 10.11% to 8.80% after removing vowel marks. Use `--no-ocr-pointed` to turn off the switch and hint.
+- **HeOCR can choose the pointed OCR reader for scans.** Vowel marks and a comparison of two strips must agree. On 15 whole pages from five pointed books that switched, Hebrew letter error fell from 9.60% to 8.80% after removing vowel marks. Use `--no-ocr-pointed` to turn off the switch and hint.
 - **Scans are read better: heocr has its own line reader for them, on by default.** Tesseract still finds the lines of the page; the new reader, which is in the wheel, reads them. Tesseract's text stays where the reader is unsure. Numbers the two read differently are flagged, with both readings in the record. Photos, PDFs with a text layer, old, pointed and literary print are read as before. `--no-ocr-line-reader` (`ocr_line_reader=False`) turns it off. A page takes about 0.5 to 1 second longer.
 
 - **Scans: each signer stays with the office printed below their name.** In a two-column signature block, the names used to come out together, followed by both offices.
