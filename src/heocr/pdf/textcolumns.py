@@ -31,15 +31,17 @@ from __future__ import annotations
 
 import re
 import statistics
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from heocr.pdf.lines import Atom, is_rtl, rows
+from heocr.pdf.lines import Atom, has_hebrew, is_rtl, rows
 from heocr.pdf.tables import Rule, Table
 
 COLUMN_MAJOR = "reading_order_column_major_unverified"
 PIECE_GAP = 0.6  # line heights: a wider gap may be part of a gutter
 MIN_GUTTER = 0.8  # line heights
 MIN_GUTTER_PT = 7.0
+FLOW_GAP = 0.12  # painted font sizes, when the two sides also form separate runs in the PDF
+FLOW_GAP_PT = 1.25
 MIN_LINES = 4  # on each side, when both are prose
 MIN_FULL = 12  # lines of each side from which columns without white in them are told from a table
 MIN_LIST = 3  # on the side that is not prose
@@ -69,6 +71,7 @@ GAPPED = 0.34
 FIGURES = 0.25
 _LABELLED = re.compile(r"[^\W\d_]:\s")
 _WORD = re.compile(r"[^\W\d_]{2,}")
+_NOTE_NUMBER = re.compile(r"[.(\[]?(\d{1,3})[.)\]]?", re.ASCII)
 
 
 @dataclass
@@ -103,19 +106,35 @@ class _Row:
 def column_parts(atoms: list[Atom], tables: list[Table], rules: list[Rule], rtl: bool) -> list[Part] | None:
     """The page cut at its text columns, in reading order; None when it has none."""
     parts = _split(atoms, tables, rules, rtl, 0)
-    return parts if parts is not None and any(p.column for p in parts) else None
+    if parts is not None and any(p.column for p in parts):
+        return parts
+    # Some browser-produced Type 3 fonts report loose boxes close to each glyph's
+    # outline. Prose spaces and line spacing then look like gaps between table cells.
+    letters = [atom for atom in atoms if atom.text.isalpha()]
+    tight = sum(bool(atom.column_em) for atom in letters)
+    measured = atoms
+    if tight >= 40 and tight * 2 >= len(letters):
+        measured = [replace(atom, type_size=atom.column_em) if atom.column_em else atom for atom in atoms]
+    parts = _split(measured, tables, rules, rtl, 0, separate_flows=True)
+    if not parts:
+        return None
+    originals = {id(view): atom for view, atom in zip(measured, atoms, strict=True) if view is not atom}
+    for part in parts:
+        part.atoms = [originals.get(id(atom), atom) for atom in part.atoms]
+    return parts
 
 
-def _split(atoms, tables, rules, rtl, depth) -> list[Part] | None:
+def _split(atoms, tables, rules, rtl, depth, *, separate_flows=False) -> list[Part] | None:
     valid = [a for a in atoms if a.x1 >= a.x0 and a.y1 >= a.y0 and a.height > 0]
     free = [a for a in valid if not a.is_space and not any(_inside(a, t) for t in tables)]
     if depth >= MAX_DEPTH or len(free) < 40:
         return None
     height = statistics.median(a.em for a in free)
-    table = _page_rows(free, height)
+    table = _page_rows(free, height, FLOW_GAP if separate_flows else PIECE_GAP)
     if not MIN_LIST < len(table) <= MAX_ROWS or sum(len(row.pieces) for row in table) > MAX_PIECES:
         return None
-    for first, last, gutter in _candidates(table, tables, rules, height):
+    minimum = max(FLOW_GAP_PT, FLOW_GAP * height) if separate_flows else max(MIN_GUTTER_PT, MIN_GUTTER * height)
+    for first, last, gutter in _candidates(table, tables, rules, height, minimum):
         trimmed = _trim(table, first, last, gutter, height, rtl)
         if trimmed is None:
             continue
@@ -128,11 +147,18 @@ def _split(atoms, tables, rules, rtl, depth) -> list[Part] | None:
             first += 1
         while foot is not None and last >= first and table[last].bottom > foot + 0.1:
             last -= 1
+        if separate_flows:
+            first, last = _flow_edges(table, first, last, middle, height)
         members = [a for row in table[first : last + 1] for a in row.atoms]
         left = [a for a in members if a.cx < middle]
         right = [a for a in members if a.cx >= middle]
-        if not _columns_of_text(left, right, gutter, height, page_rtl, rules, depth):
+        if separate_flows and (last - first + 1 < MIN_RULED or not _painted_separately(left, right)):
             continue
+        if not _columns_of_text(left, right, gutter, height, page_rtl, rules, depth, separate_flows=separate_flows):
+            continue
+        # Citations can make Hebrew notes look English by letter count. Keep
+        # the geometry test above, and use the note sequence for traversal.
+        right_first = page_rtl or (rtl and has_hebrew(free) and _notes_continue_on_left(left, right, height))
         top = min(a.top for a in members)
         bottom = max(a.bottom for a in members)
         inner = {id(a) for a in members}
@@ -155,16 +181,16 @@ def _split(atoms, tables, rules, rtl, depth) -> list[Part] | None:
                     owner = "below"
             groups[owner].atoms.append(a)
         out: list[Part] = []
-        for name in ("above", *(("right", "left") if page_rtl else ("left", "right")), "below"):
+        for name in ("above", *(("right", "left") if right_first else ("left", "right")), "below"):
             part = groups[name]
             if not any(not a.is_space for a in part.atoms):
                 if part.atoms and out:
                     out[-1].atoms.extend(part.atoms)
                 elif part.atoms:
-                    groups["right" if page_rtl else "left"].atoms.extend(part.atoms)
+                    groups["right" if right_first else "left"].atoms.extend(part.atoms)
                 if not part.tables:
                     continue
-            inside = _split(part.atoms, part.tables, rules, rtl, depth + 1)
+            inside = _split(part.atoms, part.tables, rules, rtl, depth + 1, separate_flows=separate_flows)
             for piece in inside or [part]:
                 piece.column = piece.column or part.column
                 out.append(piece)
@@ -177,6 +203,37 @@ def _inside(atom: Atom, table: Table) -> bool:
     return x0 <= atom.cx <= x1 and y0 <= atom.cy <= y1
 
 
+def _painted_separately(left: list[Atom], right: list[Atom]) -> bool:
+    """Browser columns usually paint one flow at a time, while table rows alternate."""
+    return bool(left and right) and (
+        max(a.index for a in left) < min(a.index for a in right)
+        or max(a.index for a in right) < min(a.index for a in left)
+    )
+
+
+def _flow_edges(table, first, last, middle, height):
+    """A shared title or footer can be painted in a separate row at either edge."""
+    if last - first < MIN_RULED:
+        return first, last
+    # Chromium can paint the small footer before the flex columns even though it
+    # is physically below them. A note at the end of its own column stays there.
+    bottom = table[last]
+    if (bottom.top - table[last - 1].bottom >= 0.25 * height
+            and statistics.median(a.em for a in bottom.atoms) <= 0.80 * height
+            and max(a.index for a in bottom.atoms) < min(a.index for row in table[first:last] for a in row.atoms)):
+        last -= 1
+    for low, high in ((first, last), (first + 1, last), (first, last - 1), (first + 1, last - 1)):
+        atoms = [a for row in table[low : high + 1] for a in row.atoms]
+        earliest, latest = min(a.index for a in atoms), max(a.index for a in atoms)
+        if low > first and max(a.index for a in table[first].atoms) >= earliest:
+            continue
+        if high < last and min(a.index for a in table[last].atoms) <= latest:
+            continue
+        if _painted_separately([a for a in atoms if a.cx < middle], [a for a in atoms if a.cx >= middle]):
+            return low, high
+    return first, last
+
+
 def _direction(atoms: list[Atom], rtl: bool) -> bool:
     """The columns' own direction: an English page of a Hebrew document is read from the left."""
     letters = [a.text for a in atoms if a.text[:1].isalpha()]
@@ -186,12 +243,32 @@ def _direction(atoms: list[Atom], rtl: bool) -> bool:
     return rtl
 
 
-def _page_rows(atoms: list[Atom], height: float) -> list[_Row]:
+def _notes_continue_on_left(left: list[Atom], right: list[Atom], height: float) -> bool:
+    """Check for a single note sequence starting in the right column."""
+    def numbers(atoms: list[Atom]) -> list[int]:
+        lines = _lines(atoms, height, False)
+        edge = max(line.x1 for line in lines)
+        out = []
+        for line in lines:
+            text, _, last = line.text.rpartition(" ")
+            match = _NOTE_NUMBER.fullmatch(last)
+            if match and edge - line.x1 <= 0.5 * height and _WORD.search(text):
+                out.append(int(match[1]))
+        return out
+
+    first, second = numbers(right), numbers(left)
+    if min(len(first), len(second)) < 2:
+        return False
+    order = first + second
+    return all(b == a + 1 for a, b in zip(order, order[1:]))
+
+
+def _page_rows(atoms: list[Atom], height: float, piece_gap: float) -> list[_Row]:
     out = []
     for row in rows(atoms, height):
         pieces: list[list[float]] = []
         for a in sorted(row, key=lambda a: a.x0):
-            if pieces and a.x0 - pieces[-1][1] <= PIECE_GAP * height:
+            if pieces and a.x0 - pieces[-1][1] <= piece_gap * height:
                 pieces[-1][1] = max(pieces[-1][1], a.x1)
             else:
                 pieces.append([a.x0, a.x1])
@@ -199,9 +276,9 @@ def _page_rows(atoms: list[Atom], height: float) -> list[_Row]:
     return out
 
 
-def _candidates(table: list[_Row], tables: list[Table], rules: list[Rule], height: float) -> list[tuple[int, int, tuple[float, float]]]:
+def _candidates(table: list[_Row], tables: list[Table], rules: list[Rule], height: float,
+                narrowest: float) -> list[tuple[int, int, tuple[float, float]]]:
     """(first row, last row, strip) of every vertical strip free of ink, the tallest first."""
-    narrowest = max(MIN_GUTTER_PT, MIN_GUTTER * height)
     found: list[tuple[int, int, tuple[float, float]]] = []
     for i, row in enumerate(table):
         for (_, a), (b, _) in zip(row.pieces, row.pieces[1:]):
@@ -429,7 +506,17 @@ def _blocks(side: _Side) -> list[tuple[float, float]]:
     return [(side.lines[i].y0, side.lines[j - 1].y1) for i, j in zip(edges, edges[1:])]
 
 
-def _columns_of_text(left, right, gutter, height, rtl, rules, depth) -> bool:
+def _paired_rows(a: _Side, b: _Side, left: list[Atom], right: list[Atom], height: float) -> bool:
+    """Single-line fields share their baselines and are drawn a row at a time."""
+    short, long = sorted((a.lines, b.lines), key=len)
+    if not all(any(abs(line.y0 - other.y0) <= SAME * height for other in long) for line in short):
+        return False
+    order = sorted([(atom.index, 0) for atom in left] + [(atom.index, 1) for atom in right])
+    switches = sum(x[1] != y[1] for x, y in zip(order, order[1:]))
+    return switches >= 2 * len(short) - 2
+
+
+def _columns_of_text(left, right, gutter, height, rtl, rules, depth, *, separate_flows=False) -> bool:
     if not left or not right:
         return False
     # A side that holds columns itself is judged by the one next to the gutter.
@@ -441,9 +528,11 @@ def _columns_of_text(left, right, gutter, height, rtl, rules, depth) -> bool:
     if any(len(rows(side, height)) < MIN_LIST for side in (left, right)):
         return False
     sides = []
+    nested = False
     for atoms, last in ((left, True), (right, False)):
-        parts = _split(atoms, [], rules, rtl, depth + 1)
+        parts = _split(atoms, [], rules, rtl, depth + 1, separate_flows=separate_flows)
         if parts:
+            nested = True
             columns = [p.atoms for p in parts if p.column]
             near = max if last else min
             atoms = near(columns, key=lambda g: sum(a.cx for a in g) / len(g))
@@ -452,9 +541,11 @@ def _columns_of_text(left, right, gutter, height, rtl, rules, depth) -> bool:
     a, b = sides
     if min(a.worded, b.worded) < WORDED or max(a.labelled, b.labelled) >= LABELLED:
         return False
-    if max(a.gapped, b.gapped) >= GAPPED or max(a.figures, b.figures) >= FIGURES:  # cells, amounts
+    # A separately painted prose column can have wider spaces when it is justified.
+    gapped = 0.60 if separate_flows else GAPPED
+    if max(a.gapped, b.gapped) >= gapped or max(a.figures, b.figures) >= FIGURES:  # cells, amounts
         return False
-    narrow = [a, b][widths.index(min(widths))] if share < NARROW else None
+    narrow = [a, b][widths.index(min(widths))] if share < NARROW and not (separate_flows and nested) else None
     top = min(a.lines[0].y0, b.lines[0].y0)
     for side in (a, b):
         if side is narrow or not side.prose:
@@ -465,6 +556,8 @@ def _columns_of_text(left, right, gutter, height, rtl, rules, depth) -> bool:
                 return False
     together, fewest = _in_step(a, b, height)
     if a.prose and b.prose:
+        if not (a.starts or b.starts) and (separate_flows or _paired_rows(a, b, left, right, height)):
+            return False
         if min(len(a.lines), len(b.lines)) >= MIN_FULL and not (a.blank or b.blank) and len(a.starts) + len(b.starts) - 2 * together >= 2:
             # Cells of a row are seldom equally long: a table leaves white below the shorter one. Columns set on one
             # grid of lines have none, and some of their paragraphs start together by chance.

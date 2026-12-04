@@ -1,5 +1,6 @@
 """Running text in columns whose lines don't share their baselines, or whose gutter is narrow."""
 
+import re
 import unittest
 from unittest import mock
 
@@ -82,6 +83,27 @@ class TextColumnsTest(unittest.TestCase):
         two = [("h", "The market"), story("Third", 16, ENGLISH), story("Fourth", 33, ENGLISH)]
         lines = column(one, 53, 235, 760, rtl=False)[0] + column(two, 305, 235, 760, rtl=False)[0]
         self.assert_order(read(lines), one, two)
+
+    def test_english_heavy_notes_follow_the_hebrew_document(self) -> None:
+        intro = column([story("פרק", 130)], 545, 490, 778)[0]
+
+        def notes(numbers, edge, top, gap):
+            entries = [f"{n}. ראו גם {story(f'Citation{n:02}', 16 + n % 3 * 5, ENGLISH)}" for n in numbers]
+            return column(entries, edge, 235, top, gap=gap)[0]
+
+        mixed = notes(range(6, 10), 545, 765, 6) + notes(range(10, 14), 295, 770, 9)
+        left = [story("AbstractLeft", 37, ENGLISH), story("AbstractContinuation", 18, ENGLISH)]
+        right = [story("AbstractRight", 25, ENGLISH), story("Conclusions", 32, ENGLISH)]
+        abstract = column(left, 53, 235, 770, rtl=False)[0] + column(right, 305, 235, 764, rtl=False)[0]
+        pdf = make_pdf([PdfPage(lines=lines) for lines in (intro, mixed, abstract)])
+        doc = heocr.extract(pdf, ocr=False)
+        mixed_text = "\n".join(b.text for b in doc.blocks if b.page == 1)
+        self.assertEqual(re.findall(r"Citation(\d+)", mixed_text), [f"{n:02}" for n in range(6, 14)])
+        abstract_text = " ".join(b.text for b in doc.blocks if b.page == 2)
+        self.assertEqual(abstract_text.split(), (said(left) + " " + said(right)).split())
+        for page in doc.pages[1:]:
+            self.assertIn("reading_order_column_major_unverified", page.flags)
+            self.assertNotIn("coverage_mismatch", page.flags)
 
     def test_three_columns(self) -> None:
         sets = [[story("אלף", 30), story("בית", 22)], [story("גימל", 17), story("דלת", 38)], [story("הא", 40), story("וו", 9)]]
@@ -237,6 +259,34 @@ class TallFontTablesTest(TallFontTest, TablesAreNotColumnsTest):
                 lines += [TextLine(t, 543 - c * (room + 10), y - 14.5 * i, 12.0) for i, t in enumerate(cell)]
             y -= 14.5 * max(map(len, cells))
         self.assertNotIn("reading_order_column_major_unverified", read(lines).pages[0].flags)
+
+class TightBoxColumnsTest(unittest.TestCase):
+    """A browser can report boxes close to the visible outlines of Type 3 glyphs."""
+
+    def test_separately_painted_columns_with_tight_boxes(self):
+        right = [story("ימין", 52), story("ראשון", 48), story("המשך", 36)]
+        left = [story("שמאל", 38), story("שני", 49), story("סוף", 52)]
+        for gutter in (4, 20):
+            with self.subTest(gutter=gutter):
+                title = "עלון השכונה"
+                room = (470 - gutter) / 2
+                lines = [TextLine(title, 400, 790, 17)]
+                lines += column(right, 545, room, 752, size=11, leading=15, gap=2)[0]
+                lines += column(left, 545 - room - gutter, room, 752, size=11, leading=15, gap=4)[0]
+                TextColumnsTest.assert_order(self, read(lines, font_box=(-55, 535)), title, right, left)
+
+    def test_painted_pairs_with_tight_boxes_stay_rows(self):
+        labels = [f"פרטי הבקשה {name}" for name in ("אלף", "בית", "גימל", "דלת", "הא", "ואו", "זין", "חית")]
+        values = [f"ממתינים לאישור {name}" for name in ("קרן", "דנה", "נועה", "רנה", "אלון", "אורן", "משה", "יוסף")]
+        lines = [TextLine(value, x, 730 - i * 15, 11)
+                 for i, pair in enumerate(zip(labels, values))
+                 for x, value in zip((525, 255), pair)]
+        doc = read(lines, font_box=(-55, 535))
+        self.assertNotIn("reading_order_column_major_unverified", doc.pages[0].flags)
+        (table,) = tables_of(doc)
+        self.assertEqual([[cell.text for cell in row] for row in table.cells],
+                         [list(pair) for pair in zip(labels, values)])
+
 
 if __name__ == "__main__":
     unittest.main()

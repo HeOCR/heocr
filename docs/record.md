@@ -141,6 +141,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
 - **Reading order:**
   - `reading_order_unresolved_columns`, `reading_order_row_major_unverified`, `reading_order_column_major_unverified`;
   - `reading_order_ocr_adjusted_unverified` (consecutive OCR paragraphs in the same visual column were put in vertical order);
+  - `reading_order_ocr_items` (short entries beside a wider column, such as margin headings or the amounts of a price list, were put with the item whose first line they are level with: before it on the side where reading begins, after it on the other side);
   - `reading_order_ocr_bands_unverified` (a long printed rule separates OCR regions, so the upper columns come before the lower region);
   - `reading_order_ocr_margin_numbers_unverified` (isolated RTL margin numbers were placed before the OCR lines they align with);
   - `reading_order_region_appended`, `reading_order_region_placed` (an image region's text, placed among the layer's blocks by its top edge), `reading_order_rotated_appended`;
@@ -178,7 +179,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `table_detector_ppdoclayout_plus` (the pinned PP-DocLayout_plus-L region detector ran on this page, including when it found no table);
   - `table_detector_heron_phone` (the opt-in region detector ran on this page, including when it found no table);
   - `table_native_lines_preserved` (a scan-form grid retained text corroborated by a native page read and an isolated crop; `ocr.native_lines_preserved` counts the added runs);
-  - `ruled_table`, `unruled_table` (on a text layer, or on an OCR page, whose Tesseract columns are given back in rows; its `ocr.duplicate_lines_dropped` counts a number read twice), `ocr_tables`;
+  - `ruled_table`, `unruled_table` (on a text layer, or on an OCR page, whose Tesseract columns are given back in rows; its `ocr.duplicate_lines_dropped` counts a number read twice), `table_horizontal_rules` (its rows are told by horizontal lines, on a scan; the page has `ocr_horizontal_rule_tables`), `ocr_tables`;
   - `table_open_sides_inferred` (a raster table's outer edges were inferred from its lower rule and internal dividers);
   - `ocr_grid_rectified` (the OCR route validated a perspective-corrected grid and returned its boxes in page coordinates);
   - `ocr_grid_cell_fallback` (isolated reads of a rectified grid failed validation, so the page was read without a grid mask);
@@ -187,6 +188,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `number_read_by_number_model`, `numbers_from_second_reading`;
   - `number_disagreement`, `numbers_unconfirmed`, `numbers_not_checked`, `numbers_read_with_main_model`;
   - `number_possibly_missed` (experimental `ocr_flag_numbers`: on a scanned table cell where a second reading finds more numbers than the text holds; the cell's `readings` keep both, and its text is unchanged), `number_flags_capped` (a page had more regions of unread ink than are asked about), `number_flags_unavailable` (the document: no usable second model or a document time limit prevents the extra OCR);
+  - `number_readers_differ` (with `crnn_model`: Tesseract and the line model read different figures in a line or a table cell; the text has the model's, and the block's `checks.number_readings` has both);
   - `digit_groups_suspect`, `digit_groups_confirmed`.
 - **Repairs:**
   - `brackets_mirrored`, `brackets_kept_valid_as_read`, `rtl_brackets_unverified`;
