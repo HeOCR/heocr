@@ -38,6 +38,7 @@ class RetryFiguresTest(unittest.TestCase):
         self.assertEqual(corroborated(figures, "87 18"), figures[:1])
         self.assertEqual(corroborated(figures, "16 87"), ())
         self.assertEqual(corroborated(figures, "87"), ())
+        self.assertEqual(corroborated(figures, "- 87 16"), ())
 
     def test_the_better_figure_keeps_the_rebuilt_layout_and_the_two_readings(self):
         earlier = Block("text", lines=[

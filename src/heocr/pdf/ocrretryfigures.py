@@ -11,13 +11,24 @@ UNCONFIRMED = "table_figures_unconfirmed"
 DIFFER = "number_readers_differ"
 
 
+def _short_positions(texts):
+    separators = {"+", "-", "−", "–", ".", ",", "/", "%", "₪"}
+    for i, text in enumerate(texts):
+        neighbours = texts[max(0, i - 1):i] + texts[i + 1:i + 2]
+        if SHORT.fullmatch(text) and not any(word.strip("\u200e\u200f") in separators for word in neighbours):
+            yield i
+
+
 def located(words, place):
-    return tuple((word.text, word.confidence, place(word.bbox)) for word in words if SHORT.fullmatch(word.text))
+    words = list(words)
+    return tuple((words[i].text, words[i].confidence, place(words[i].bbox))
+                 for i in _short_positions([word.text for word in words]))
 
 
 def corroborated(digits, text):
     """Keep a figure only where its slot in the ordinary line agrees in both reads."""
-    seen = [word for word in text.split() if SHORT.fullmatch(word)]
+    tokens = text.split()
+    seen = [tokens[i] for i in _short_positions(tokens)]
     if len(seen) != len(digits):
         return ()
     return tuple(item for item, word in zip(digits, seen) if item[0] == word and item[1] >= 50)
