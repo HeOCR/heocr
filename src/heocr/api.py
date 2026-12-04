@@ -123,6 +123,7 @@ def extract(
     ocr_try_turns: bool | None = None,
     ocr_photo_pieces: bool | None = None,
     ocr_line_reader: bool | None = None,
+    ocr_print_layout: bool = False,
     document_roles: bool = False,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
@@ -253,6 +254,8 @@ def extract(
     and the reader, in Python ``for name in heocr.models.files_for("old-print"): heocr.models.download(name)``. Without it Tesseract
     reads alone, and the document is flagged ``print_line_reader_unavailable``.
     ``ocr_line_reader=False`` leaves the reading to Tesseract.
+    ``ocr_print_layout=True`` tries the page detector with mark-aware line crops
+    when the caller names ``old-print`` or ``pointed`` and the print line reader is installed.
     ``join_paragraphs`` (on by default) makes the text, Markdown and Word views join the printed lines of an OCR
     paragraph into one paragraph (``heocr.paragraphs``); ``False`` keeps every line as Tesseract read it. The record
     is the same either way.
@@ -379,6 +382,8 @@ def extract(
         raise ValueError("ocr_photo_pieces needs OCR")
     if ocr_line_reader and not ocr:
         raise ValueError("ocr_line_reader needs OCR")
+    if ocr_print_layout and (not ocr or ocr_model not in ("heocr_phist_measured", "heocr_pointed")):
+        raise ValueError("ocr_print_layout needs OCR with a named old-print or pointed model")
     if ocr_router not in (None, "v2", "specialist"):
         raise ValueError("ocr_router must be 'v2' or 'specialist'")
     specialist_config = None
@@ -648,6 +653,9 @@ def extract(
             doc._ocr_settings["line_reader"] = True
         if ocr_line_reader is not None:
             doc.options["ocr"]["line_reader"] = ocr_line_reader
+        if ocr_print_layout:
+            doc._ocr_settings["print_layout"] = True
+            doc.options["ocr"]["print_layout"] = True
     if ocr_old_print_model is not None:
         from heocr.ocr.old_print import PHIST_V2_SHA256
 

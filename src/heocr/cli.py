@@ -154,6 +154,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="read a photographed page piece by piece, with the text detector (default: on)")
     parser.add_argument("--ocr-line-reader", action=argparse.BooleanOptionalAction, default=None,
                         help="read the lines of scans with HeOCR's line reader; Tesseract finds them (default: on)")
+    parser.add_argument("--ocr-print-layout", action="store_true",
+                        help="try detector layout and protect vowel marks with the named old-print or pointed reader")
     parser.add_argument("--join-paragraphs", action=argparse.BooleanOptionalAction, default=True,
                         help="in text, Markdown and Word, join the printed lines of an OCR paragraph into one; --no-join-paragraphs "
                              "keeps every line as read (default: on)")
@@ -309,6 +311,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_try_turns=args.ocr_try_turns,
             ocr_photo_pieces=args.ocr_photo_pieces,
             ocr_line_reader=args.ocr_line_reader,
+            ocr_print_layout=args.ocr_print_layout,
             document_roles=args.document_roles,
             phone_model=args.phone_model,
             phone_model_sha256=args.phone_model_sha256,
