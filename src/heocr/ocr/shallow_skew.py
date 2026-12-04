@@ -75,10 +75,17 @@ class Layout:
         self.center = center
 
     def box(self, box):
-        if not self.slope or box is None:
+        return self._shift(box, self.slope)
+
+    def source_box(self, box):
+        """Recover the source bounds of an already levelled box."""
+        return self._shift(box, -self.slope)
+
+    def _shift(self, box, slope):
+        if not slope or box is None:
             return box
         x0, y0, x1, y1 = box
-        dy = ((x0 + x1) / 2 - self.center) * self.slope
+        dy = ((x0 + x1) / 2 - self.center) * slope
         return [x0, y0 - dy, x1, y1 - dy]
 
     def envelope(self, boxes):
