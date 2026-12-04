@@ -6,11 +6,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import heocr
+from heocr.contract import Document
 from heocr.ocr.shallow_skew import Layout
-from heocr.ocr.tesseract import OcrLine, OcrWord
+from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf import ocrrows
 from heocr.pdf.ocrrows import table_rows
 from heocr.pdf.tables import Rule
@@ -123,6 +125,31 @@ class OcrRowsTest(unittest.TestCase):
         self.assertEqual(texts, [list(row) for row in ROWS])
         self.assertEqual(len(table.lines), len(lines))
         self.assertEqual(table.duplicates, 0)
+
+    def test_form_tracks_cut_from_a_table_stay_together_before_it(self) -> None:
+        from heocr.pdf import reader
+
+        right = [line([("תאריך: 21.09.2026", 2140, 2350)], 140, "right"),
+                 line([("אישור: התקבל", 2140, 2350)], 220, "right")]
+        left = [line([("מספר תיק: 873291", 1210, 1380)], 140, "left"),
+                line([("טלפון: 000-123-4567", 1210, 1380)], 220, "left")]
+        later = line([("הערות לתשלום", 2040, 2300)], 670, "later")
+        check = {"first": "873293", "second": "873291"}
+        left[0].number_readings.append(check)
+        source = [*right, later, *left, *column_major()]
+        tables = table_rows(source, SCALE, rtl=True)
+        self.assertEqual([texts(table) for table in tables], [[list(row) for row in ROWS]])
+        held = {id(item) for table in tables for item in table.lines}
+        remaining = [item for item in source if id(item) not in held]
+        doc = Document("", 0, "pdf", "invented OCR lines")
+        engine = SimpleNamespace(lang="heb", psm=3, version="scripted")
+        records = reader._OcrLineRecords()
+        reader._ocr_blocks(doc, 0, engine, OcrResult(remaining), SCALE, line_records=records)
+        right_block, later_block, left_block = doc.blocks
+        table_blocks, _ = reader._ocr_row_tables(doc, 0, engine, tables, SCALE)
+        reader._place_ocr_row_tables(doc, 0, table_blocks, tables, SCALE, Layout(0, 1250 / SCALE), [], records)
+        self.assertEqual(doc.blocks, [right_block, left_block, *table_blocks, later_block])
+        self.assertEqual(left_block.checks, {"number_readings": [check]})
 
     def test_left_to_right_document_reads_columns_left_first(self) -> None:
         table = table_rows(column_major(), SCALE, rtl=False)[0]
@@ -726,6 +753,25 @@ class CellLinesTest(unittest.TestCase):
                 for c, (text, x0, x1) in enumerate((("סכום", 1900, 2100), ("4,230", 1550, 1750)))]
         tables = table_rows(self.goods() + sums, SCALE, rtl=True, cell_lines=True)
         self.assertEqual(texts(tables[0]), self.GOODS)
+
+    def test_adjacent_form_fields_do_not_extend_the_table_grid(self) -> None:
+        fields = [piece(text, left, right, y)
+                  for y, name, value in ((100, "חשבון", "17329"), (190, "סניף", "027"),
+                                         (660, "יתרה", "4,230"), (750, "העברה", "21/09/2026"))
+                  for text, left, right in ((name + ":", 2000, 2300), (value, 1870, 1940))]
+        heading = piece("רכישות", 2000, 2300, 245)
+        rows = [("תיאור", "כמות", "סכום"), ("שולחן", "3", "1,140"),
+                ("כיסא", "16", "1,520"), ("מדף", "2", "1,220"), ("ארון", "1", "350")]
+        (table,) = table_rows([*fields, heading, *grid([[[x] for x in row] for row in rows], pitch=80)],
+                              SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(texts(table), [list(row) for row in rows])
+
+    def test_labels_with_colons_can_still_name_aligned_table_rows(self) -> None:
+        lines = self.goods()
+        lines[:0] = [piece(text, left, right, 210)
+                     for text, (left, right) in zip(("סך מלאי:", "5", "40", "200"), self.PLACES)]
+        (table,) = table_rows(lines, SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(texts(table), [["סך מלאי:", "5", "40", "200"], *self.GOODS])
 
     def test_a_label_that_goes_on_below_does_not_end_the_table(self) -> None:
         lines = self.goods(pitch=90)

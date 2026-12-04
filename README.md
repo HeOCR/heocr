@@ -17,7 +17,7 @@ The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face 
 pip install heocr
 ```
 
-With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs and the line reader that reads scans, so nothing more is downloaded. For the other models, run `heocr --download-model auto` once. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
+With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs and the line reader that reads scans, so nothing more is downloaded. The 0.4.2 wheel is about 24 MB. The modern line reader is on by default for ordinary scans. Use `--no-ocr-line-reader` or Python's `ocr_line_reader=False` to read with Tesseract alone. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
 
 ```python
 import heocr
@@ -52,13 +52,13 @@ heocr reads a photographed page piece by piece, with a small text detector that 
 
 ## What a default run uses
 
-heocr 0.4.1 from PyPI, with no options, reads page images with these parts. A result of "heocr 0.4.1" is a result of all of them together, not of one model.
+heocr 0.4.2 from PyPI reads page images with these parts by default.
 
 | Part | Photos of pages, also inside PDFs | Scans, and images in documents |
 | --- | --- | --- |
 | **Finding the text** | PP-OCRv5 mobile detector, by PaddlePaddle (`ppocrv5_mobile_det.onnx`, in the wheel) | Tesseract's page segmentation; heocr finds the short pieces it leaves out |
 | **Which way up** | heocr's own classifier (`orient-v1.onnx`, in the package); the four quarter turns if the page still reads badly | The four quarter turns, when a page reads badly |
-| **Reading the letters** | `heocr_modern_measured` (Modern MEASURED v1.0, in the wheel), run by your Tesseract; heocr first levels each line and evens out the light | The same |
+| **Reading the letters** | `heocr_modern_measured` (Modern MEASURED v1.0, in the wheel), run by your Tesseract; heocr first levels each line and evens out the light | Tesseract lays out the scan and reads it with Modern MEASURED; `heocr_lines_modern` rereads the lines it can handle |
 | **Numbers** | Doubtful ones are cut out and read again by the same recognizer and by Tesseract's `eng` model | Read a second time with Tesseract's `eng` model |
 | **Order of the text** | heocr's rules: columns from the right, an open book's right page first | Tesseract's order; heocr reads the two pages of a PDF spread one after the other |
 | **Tables** | heocr's rules: rows and columns from the places of the pieces | heocr finds ruled tables and reads them cell by cell; a page whose tables come out misread is read again as a photo is |
@@ -68,18 +68,32 @@ A PDF page with a good text layer, and an office or web file, is read by heocr's
 
 ## Automatic OCR routing
 
+When no model is named, heocr can suggest `--ocr-model pointed` for raster
+Hebrew with sustained vowel marks. The hint requires at least two pages and
+five marked lines in the sample. It appears in `options.ocr.model_route` and
+on the command line unless quiet mode is on. Use `--no-ocr-pointed` or
+`ocr_pointed=False` to skip the hint. Run `heocr --download-model pointed`
+to install the pointed page model and line reader.
+
 Automatic routing is experimental. Opt in with `--ocr-model auto`. Install the
 four measured models once, then use Automatic or a manual selector:
 
 ```sh
 heocr --download-model auto
 heocr scan.pdf --ocr-model auto
+heocr --download-model old-print
 heocr book.pdf --ocr-model old-print
 ```
 
 In Python, pass the same selector to `heocr.extract("scan.pdf", ocr_model="auto")`.
-The model setup downloads about 23 MB into the local model cache, checking the
-pinned release sizes and SHA-256 digests. Extraction runs offline.
+For a named print kind, use `heocr --download-model old-print`,
+`modern-literature` or `pointed` before selecting it. Each download brings
+the 5.7 MB Tesseract model and the shared 30.6 MB line reader, which is reused
+after the first download. `--download-model auto` fetches all four measured
+models and shared OCR files, up to about 75 MB with an empty cache. Downloads
+are checked against their pinned sizes and SHA-256 digests. Extraction runs
+offline. On an Apple M4 core the modern line reader adds about 0.5 to 1 second
+per scan page. See the [guide](docs/guide.md#the-line-reader-of-scans).
 
 | Manual selector | Hugging Face release | Zenodo DOI |
 | --- | --- | --- |

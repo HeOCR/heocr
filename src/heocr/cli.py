@@ -94,6 +94,8 @@ def _parser() -> argparse.ArgumentParser:
         "A model of old, literary or pointed print brings its line reader with it (31 MB), and the kind's name works too "
         "(old-print, modern-literature, pointed). Use auto to install all four measured models, the photo detector and the line readers.",
     )
+    parser.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
+                        help="skip the pointed-print suggestion")
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
                         help="opt into experimental OCR routing for a declared capture")
     parser.add_argument("--ocr-router", choices=("v2", "specialist"),
@@ -276,6 +278,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_psm=args.psm,
             tesseract=args.tesseract,
             ocr_model=ocr_model,
+            ocr_pointed=args.ocr_pointed,
             ocr_router=args.ocr_router,
             ocr_category=args.ocr_category,
             ocr_specialist_config=args.ocr_specialist_config,
@@ -384,6 +387,9 @@ def _main(argv: list[str] | None = None) -> int:
                           if p.signals.get("ocr_hybrid") not in (None, "hosted")})
         print(f"heocr: used local OCR fallback on hybrid pages ({', '.join(reasons)})", file=sys.stderr)
     if not args.quiet:
+        route = (doc.options.get("ocr") or {}).get("model_route", {})
+        if suggestion := route.get("suggestion"):
+            print(f"heocr: {suggestion['message']}", file=sys.stderr)
         for page in doc.pages:
             count = page.signals.get("ocr_table_figures_unconfirmed")
             if count:
