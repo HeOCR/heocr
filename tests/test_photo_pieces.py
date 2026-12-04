@@ -126,6 +126,43 @@ class CutApartTest(unittest.TestCase):
         self.assertEqual(pieces.cut_apart(image, found), found)
 
 
+class CurledSheetTest(unittest.TestCase):
+    """A table on a sheet that curls: its rows rise steeply at one side of the page only."""
+
+    @staticmethod
+    def rise(x, y):
+        """How far down the page a place has moved, and the slope of a row there."""
+        across, strength = (x - 100) / 1200, 1.0 - 0.5 * y / 1500
+        return -260 * strength * across ** 4, -260 * strength * 4 * across ** 3 / 1200
+
+    def table(self, rows=26, rise=None):
+        found, rise = [], rise or self.rise
+        for row in range(rows):
+            for x, width in ((1200, 170), (900, 150), (600, 150), (250, 200)):
+                y = 420 + 40 * row
+                moved, slope = rise(x, y)
+                found.append(Piece((x, y + moved), width, 26, math.atan(slope)))
+        return found
+
+    def test_the_rows_stand_level(self):
+        found = self.table()
+        level = pieces.Level(found)
+        self.assertGreater(len(level._tilt), 3)
+        for row in range(26):
+            middles = [(box[1] + box[3]) / 2 for box in level.boxes[4 * row:4 * row + 4]]
+            self.assertLess(max(middles) - min(middles), 13)
+
+    def test_a_flat_sheet_stays_as_it_was(self):
+        level = pieces.Level(self.table(rise=lambda x, y: (0.05 * (x - 700), 0.05)))
+        self.assertEqual(len(level._tilt), 3)
+
+    def test_a_slope_that_would_press_lines_together_is_refused(self):
+        with mock.patch.object(pieces, "_pressed", side_effect=lambda boxes, calls=[0]: calls.__setitem__(0, calls[0] + 1) or (0 if calls[0] % 2 == 0 else 50)):
+            self.assertEqual(len(pieces.Level(self.table())._tilt), 3)
+        stacked = [[0, 0, 100, 20], [10, 4, 90, 24], [0, 60, 100, 80], [200, 2, 300, 22]]
+        self.assertEqual(pieces._pressed(stacked), 1)
+
+
 class ManyColumnsTest(unittest.TestCase):
     """Lines joined over the space between columns on a sheet seen at an angle, whose columns lean otherwise at its two sides."""
 

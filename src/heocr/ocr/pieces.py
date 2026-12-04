@@ -602,6 +602,12 @@ LEVEL_EVEN = (0.3, 0.0, 3.0)  # how many long lines' weight says that the tilt i
 LEVEL_BETTER = 1.05  # ... and one is taken when it stacks the pieces in rows this many times as well as the first
 
 
+CURL_EVEN = (0.3, 0.03, 0.003)  # the same for a sheet that curls ...
+PRESSED = 0.02  # of the pieces may come to lie over one another, more than on the sheet taken as flat: else the slope is wrong
+CURL_PIECES = 30  # ... with this many long lines, at least ...
+CURL_BETTER = 1.1  # ... which is taken for one when that stacks the pieces in rows this many times as well
+
+
 class Level:
     """The page with its rows made level: a camera held at an angle tilts them by an amount that changes over the page.
     ``boxes`` are the pieces' boxes there, and ``lean`` is how far the columns lean (``_lean``)."""
@@ -611,7 +617,15 @@ class Level:
         tilts = _tilts(pieces)
         ways = [[self._box(piece, tilt) for piece in pieces] for tilt in tilts]
         # A few long lines set at a hair must not bend a flat table; a curled sheet is bent. The rows tell.
-        best = max(range(len(ways)), key=lambda k: _in_rows(ways[k]) * (1 if k else LEVEL_BETTER)) if len(ways) > 1 else 0
+        stacked = [_in_rows(way) for way in ways] if len(ways) > 1 else [1.0]
+        best = max(range(len(ways)), key=lambda k: stacked[k] * (1 if k else LEVEL_BETTER))
+        # A sheet that curls has a slope no even change describes: the rows have to say so more clearly.
+        for tilt in _curls(pieces) if len(ways) > 1 else ():
+            way = [self._box(piece, tilt) for piece in pieces]
+            if _pressed(way) > _pressed(ways[0]) + PRESSED * len(pieces):
+                continue
+            if (score := _in_rows(way)) > CURL_BETTER * stacked[best] or len(tilts) > len(LEVEL_EVEN) and score > stacked[best]:
+                tilts, ways, stacked, best = [*tilts, tilt], [*ways, way], [*stacked, score], len(ways)
         self.boxes = ways[best]
         self._pieces, self._tilt = pieces, tilts[best]
 
@@ -623,11 +637,11 @@ class Level:
 
     @staticmethod
     def _box(piece, plane):
-        a, b, c = plane
+        a, b, c, *curl = plane
         xs = [x for x, _ in piece.corners()]
         bend = [piece.offset(place * piece.width / 2) for place in (-0.8, -0.4, 0.0, 0.4, 0.8)]
         x, y = piece.centre[0], piece.centre[1] + sum(bend) / len(bend)
-        y -= a * x + b * x * x / 2 + c * x * y
+        y -= a * x + b * x * x / 2 + c * x * y + (_curled(x, y, *curl) if curl else 0.0)
         return [min(xs), y - piece.height / 2, max(xs), y + piece.height / 2]
 
 
@@ -656,6 +670,51 @@ def _tilts(pieces):
     return planes
 
 
+def _curled(x: float, y: float, middle, spread: float, curl) -> float:
+    """How far the rows have risen at a place, beyond what a slope that changes evenly explains: the sum of ``_curls`` along x."""
+    x, y = (x - middle[0]) / spread, (y - middle[1]) / spread
+    return spread * sum(v * t for v, t in zip(curl, (x ** 3 / 3, x * x * y / 2, x * y * y, x ** 4 / 4, x ** 3 * y / 3)))
+
+
+def _curls(pieces):
+    """What the long pieces say about the slope of the rows on a sheet that curls: a slope that also changes unevenly across and
+    down the page, as ``(a, b, c, middle, spread, curl)``; one answer for each ``CURL_EVEN``."""
+    import numpy as np
+
+    slope = np.tan([p.angle for p in pieces])
+    centres = np.array([p.centre for p in pieces], float)
+    long = np.array([p.width > 3 * p.height and abs(math.tan(p.angle)) < 0.6 for p in pieces])
+    if long.sum() < CURL_PIECES:
+        return []
+    middle, spread = centres.mean(0), max(1.0, np.abs(centres - centres.mean(0)).max())
+    x, y = ((centres - middle) / spread).T
+    design = np.stack([np.ones(len(pieces)), x, y, x * x, x * y, y * y, x ** 3, x * x * y], 1)
+    length = np.array([p.width for p in pieces]) * long
+    out = []
+    for lines in CURL_EVEN:
+        even = math.sqrt(lines * float(np.median(length[long])) / 0.01) * np.eye(design.shape[1])[1:]
+        weight = length
+        for _ in range(8):
+            root = np.sqrt(weight)
+            fit = np.linalg.lstsq(np.r_[design * root[:, None], even], np.r_[slope * root, np.zeros(len(even))], rcond=None)[0]
+            weight = length / np.maximum(np.abs(design @ fit - slope), 0.003)
+        b, c = (fit[1:3] / spread).tolist()
+        out.append((float(fit[0]) - b * middle[0] - c * middle[1], b, c, middle.tolist(), float(spread), fit[3:].tolist()))
+    return out
+
+
+def _pressed(boxes) -> int:
+    """How many boxes lie over one another at one height: lines that a levelling has pressed into one, which no page has."""
+    height = median(box[3] - box[1] for box in boxes)
+    ordered, found = sorted(boxes, key=lambda b: b[1] + b[3]), 0
+    for i, a in enumerate(ordered):
+        for b in ordered[i + 1:]:
+            if b[1] + b[3] - a[1] - a[3] > height:  # twice the distance of their middles
+                break
+            found += min(a[2], b[2]) - max(a[0], b[0]) > 0.5 * min(a[2] - a[0], b[2] - b[0])
+    return found
+
+
 def _in_rows(boxes) -> float:
     """How well boxes stand in rows: the pairs of them at one height, counted in strips half a line high at two offsets."""
     import numpy as np
@@ -676,7 +735,7 @@ def _by_rows(pieces, boxes, tilt):
     if len(pieces) < ROWS_PIECES:
         return tilt
     height = median(p.height for p in pieces)
-    a, b, c = tilt
+    a, b, c, *curl = tilt
     x = np.array([p.centre[0] for p in pieces], float)
     levelled = np.array([(box[1] + box[3]) / 2 for box in boxes])
     y = np.array([p.centre[1] for p in pieces], float)
@@ -702,7 +761,7 @@ def _by_rows(pieces, boxes, tilt):
                     moved, best = tried, score
         if best == before:
             step = step / 2
-    return tuple((np.array([a, b, c]) + moved).tolist()) if best > ROWS_BETTER * first else tilt
+    return (*(np.array([a, b, c]) + moved).tolist(), *curl) if best > ROWS_BETTER * first else tilt
 
 
 LEANS = 25  # sideways moves tried, per pixel down the page ...
