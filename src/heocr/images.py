@@ -85,6 +85,14 @@ def read_image(body: bytes, doc: Document) -> None:
         doc.flags.append("image_frames_skipped")
     doc.page_count = frames
     pages = page_limit(doc, frames)
+    if (doc._ocr_settings or {}).get("detect_pointed"):
+        from heocr.ocr import routes
+
+        def preview(index):
+            image.seek(index)
+            return _oriented(image)
+
+        routes.detect_pointed(doc, pages, preview)
     for index in range(pages):
         if time_up(doc):
             pages_left_unread(doc, index, pages)
