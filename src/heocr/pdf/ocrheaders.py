@@ -239,6 +239,8 @@ def with_wrapped_headings(tables, lines, height, scale, rtl, boxes, rulings):
             continue
         replacing = {id(table) for table in overlaps}
         tables = [table for table in tables if id(table) not in replacing]
-        tables.append(TableRows(candidate, held, header_rows=len(headers), spans=spans))
+        leading = overlaps[0].leading_form_words if len(overlaps) == 1 else set()
+        tables.append(TableRows(candidate, held, header_rows=len(headers), spans=spans,
+                               leading_form_words=leading if not leading & words else set()))
         added.update(line_ids)
     return tables
