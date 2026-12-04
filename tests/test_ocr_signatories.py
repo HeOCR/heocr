@@ -42,6 +42,23 @@ class SignatoriesTest(unittest.TestCase):
             with self.subTest(row=row.text, box=row.bbox):
                 self.assertIsNone(order_signatories([names, row], 1200))
 
+    def test_three_printed_signature_captions_confirm_the_columns(self):
+        names = line("ליה נווה אדם ורדי נטע צור", 1050, 580, gaps=((2, 145), (4, 145)))
+        roles = line("חתימת המשכיר חתימת השוכר חתימת העדה", 1050, 610, gaps=((2, 145), (4, 145)))
+        ordered = order_signatories([names, roles], 1200, captions_only=True)
+        self.assertEqual(texts(ordered), ["ליה נווה", "חתימת המשכיר", "אדם ורדי",
+                                          "חתימת השוכר", "נטע צור", "חתימת העדה"])
+        other = line("חתימת המשכיר חתימת השוכר כתובת למשלוח", 1050, 610, gaps=((2, 145), (4, 145)))
+        self.assertIsNone(order_signatories([names, other], 1200, captions_only=True))
+        lone = [line("ליה נווה", 1050, 580), line("חתימת המשכיר", 1050, 610)]
+        self.assertIsNone(order_signatories(lone, 1200, captions_only=True))
+
+    def test_printed_captions_allow_a_single_token_name_read(self):
+        names = line("ליהנווה אדם ורדי", 950, 580, gaps=((1, 190),))
+        roles = line("חתימת המשכירה חתימת השוכר", 950, 610, gaps=((2, 150),))
+        self.assertEqual(texts(order_signatories([names, roles], 1200, captions_only=True)),
+                         ["ליהנווה", "חתימת המשכירה", "אדם ורדי", "חתימת השוכר"])
+
     def test_scan_route_outputs_one_paragraph_per_signer(self):
         lines = [line("הוועדה סיימה את בדיקת הטפסים ומסרה הודעה", 950, 420), *signature_rows()]
         page = Image.new("L", (1200, 1500), 255)
