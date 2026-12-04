@@ -819,9 +819,10 @@ heocr reads the lines of scans with a small line reader of its own, `heocr_lines
 It reads pages that have no usable text layer and are not photos, when the page is read with the default model (`heocr_modern_measured`) in the ordinary way. Photos, pages with a text layer and the images on them, old, pointed and literary print (`--ocr-model`), `--ocr-model auto`, the profiles and the opt-in layouts are read as before.
 
 - **To turn it off:** `--no-ocr-line-reader`, or `ocr_line_reader=False` in Python.
+- **Time:** on one core of an Apple M4 a page takes about 0.5 to 1 second longer (an official gazette page 3.9 → 4.7 seconds).
 - **In the record:** blocks it read have the engine `crnn`, and `producer` names the file with its SHA-256. Its flags are those of any line model, described below.
 - **Numbers:** where the two readings of a number differ, the output has the reader's. The block or cell is flagged `number_readers_differ`, and `checks.number_readings` has both. Check these numbers against the page.
-- **Words:** where the reader is unsure of a letter in a Hebrew word (under 90%) and Tesseract is at least 70% sure of a word that differs in one or two letters, Tesseract's word is taken.
+- **Words:** where the reader is unsure of a letter in a Hebrew word (under 90%) and Tesseract is at least 70% sure of a word that differs in one or two letters, Tesseract's word is taken. This holds for running text without niqqud, not for table cells.
 
 ## Experimental CPU line recognition
 

@@ -4203,7 +4203,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     blocks: list[Block] = []
     read = 0
     if doc._deadline is None:
-        _cells_ahead(engine, None if doc._crnn is not None else numbers, image, scale, grids, text_scale, ticks)
+        _cells_ahead(engine, numbers, image, scale, grids, text_scale, ticks)
     for grid in grids:
         rows: list[list[Cell]] = []
         lines_all = []
