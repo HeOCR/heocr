@@ -342,8 +342,10 @@ def pointed_words(text: str, words) -> str:
     for kind, a0, a1, b0, _ in SequenceMatcher(None, list(map(letters, theirs)), list(map(letters, ours)), autojunk=False).get_opcodes():
         for i in range(a1 - a0 if kind == "equal" else 0):
             word, other = ours[b0 + i], theirs[a0 + i]
-            if marks(other) > 1 and word and not marks(word):
-                tokens[b0 + i] = _as_written(_plain(tokens[b0 + i]).replace(word, other, 1), tokens[b0 + i])
+            if marks(other) > 1 and word and not marks(word) and len(_plain(tokens[b0 + i])) == len(tokens[b0 + i]):
+                token, at = tokens[b0 + i], _plain(tokens[b0 + i]).index(word)  # the points go behind the model's own letters: its maqaf stays
+                points = iter(re.split(r"(?<=.)(?=[^\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7])", other))
+                tokens[b0 + i] = token[:at] + "".join(c + next(points)[1:] for c in token[at:at + len(word)]) + token[at + len(word):]
     return " ".join(tokens) if tokens != text.split() else text
 
 
