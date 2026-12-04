@@ -3779,6 +3779,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if items is not None:
             columns, untabled = items, OcrResult(items, untabled.line_model_sha256)
             flags = flags + ["reading_order_ocr_items"]
+    if doc._rtl and not (doc._photo or camera_jpeg or grids or rectified or page_failed):
+        from heocr.ocr.signatories import order_signatories
+
+        signatories = order_signatories(untabled.lines, page_image.width)
+        if signatories is not None:
+            untabled = OcrResult(signatories, untabled.line_model_sha256)
+            flags = flags + ["reading_order_ocr_signatories"]
     read = _ocr_blocks(doc, index, engine, untabled, scale,
                        form_tables=form_tables, margin_page=margin_page, line_records=line_records)
     if columns is None and _order_ocr_paragraphs(doc.blocks, first):
