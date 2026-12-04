@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
-from heocr.ocr.settle import digits_gone, latin_line, mostly_latin, round_letters, settle, signed, values
+from heocr.ocr.settle import digits_gone, latin_line, mostly_latin, pointed_words, round_letters, settle, signed, values
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
@@ -188,6 +188,16 @@ def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
     if gone and not (signs[0] or signs[1]):  # "A+" for the model's "A4", which is a size of paper too: nothing else would tell
         signs = instead, gone
     return reading._replace(text=text, signs=tuple(map(" ".join, signs)))
+
+
+def _settles_words(reader) -> bool:
+    """Whether the model is the reader of modern scans (or the caller's own), for which ``settle_unsure_words`` was chosen."""
+    return getattr(reader, "settles_words", True)
+
+
+def _settled_by(reader, reading: LineReading, words) -> str:
+    """The line with Tesseract's words where its reader is unsure, or for older print with Tesseract's niqqud on single words."""
+    return settle_unsure_words(reading.text, reading.unsure, words) if _settles_words(reader) else pointed_words(reading.text, words)
 
 
 def _sureness(line) -> float:
@@ -500,9 +510,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         position += len(boxes)
         original = block.text
         readings = [reading and ordered_as(reading, line.text, line._words) for line, reading in zip(block.lines, readings, strict=True)]
-        if getattr(reader, "settles_words", True):
-            readings = [reading and reading._replace(text=settle_unsure_words(reading.text, reading.unsure, line._words))
-                        for line, reading in zip(block.lines, readings, strict=True)]
+        readings = [reading and reading._replace(text=_settled_by(reader, reading, line._words)) for line, reading in zip(block.lines, readings, strict=True)]
         latin = [reading and _left_to_tesseract(line.text, reading) for line, reading in zip(block.lines, readings, strict=True)]
         readings = [entry if entry and entry.text != line.text else reading for entry, line, reading in zip(latin, block.lines, readings, strict=True)]
         latin = [entry and entry.text == line.text and entry for entry, line in zip(latin, block.lines, strict=True)]
@@ -590,7 +598,9 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
         line = first.get(i)
         before = line.text if line is not None else ""
         if reading is not None:
-            reading = ordered_as(reading, before, [(word.text, word.confidence) for word in line.words] if line is not None else ())
+            seen = [(word.text, word.confidence) for word in line.words] if line is not None else ()
+            reading = ordered_as(reading, before, seen)
+            reading = reading._replace(text=_settled_by(reader, reading, seen)) if not _settles_words(reader) else reading
         latin = _left_to_tesseract(before, reading) if line is not None and reading is not None else None
         if latin and latin.text != before:
             reading = latin
@@ -659,7 +669,9 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
     read_any = False
     for k, line in enumerate(lines):
         reading = found[k] if k in found else LineReading("")
-        reading = reading and ordered_as(reading, line.text, [(word.text, word.confidence) for word in line.words])
+        seen = [(word.text, word.confidence) for word in line.words]
+        reading = reading and ordered_as(reading, line.text, seen)
+        reading = reading._replace(text=_settled_by(reader, reading, seen)) if reading and not _settles_words(reader) else reading
         if reading is not None and line.text.strip() and (latin := _left_to_tesseract(line.text, reading)):
             readings.append(latin)
             read_any = read_any or latin.text != line.text or any(latin.signs)

@@ -6,7 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
-- **Old, pointed and literary print: a line reader of its own.** `heocr --download-model old-print` (or `modern-literature`, `pointed`) fetches the kind's model and the reader, 31 MB, once. The reader then reads the lines whenever you name the kind of print with `--ocr-model`. Without it Tesseract reads these kinds alone, as before, and a note says how to get it.
+- **Old, pointed and literary print: a line reader of its own.** `heocr --download-model old-print` (or `modern-literature`, `pointed`) fetches the kind's model and the reader, 31 MB, once. The reader then reads the lines whenever you name the kind of print with `--ocr-model`. Without it Tesseract reads these kinds alone, as before, and a note says how to get it. Single pointed words in unpointed print, such as names, keep their niqqud.
 
 - **Scans are read better: heocr has its own line reader for them, on by default.** Tesseract still finds the lines of the page; the new reader, which is in the wheel, reads them. Tesseract's text stays where the reader is unsure. Numbers the two read differently are flagged, with both readings in the record. Signs such as +, #, &, @ and / come from Tesseract, and so do lines that are mostly English. Photos and PDFs with a text layer are read as before. `--no-ocr-line-reader` (`ocr_line_reader=False`) turns it off. A page takes about 0.5 to 1 second longer.
 

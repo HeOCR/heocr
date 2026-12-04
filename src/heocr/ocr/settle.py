@@ -7,6 +7,7 @@ digits and Tesseract what stands around them. Each rule works only where the res
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from difflib import SequenceMatcher
 
@@ -16,6 +17,7 @@ _HEBREW_WORD = re.compile("[א-ת\"'-]+")
 _SAME = str.maketrans({"״": '"', "׳": "'", "”": '"', "“": '"', "„": '"', "’": "'", "‘": "'", "־": "-", "–": "-", "—": "-",
                        "‎": None, "‏": None})
 _EDGE = ".,;:!?"
+_AROUND = "()[]\"'-" + _EDGE
 _ROUND = re.compile(r"(?<![\w.,:/\-])[0oO](?=[א-ת\"'״׳]*[א-ת])|(?<=[א-ת])[0oO](?![\w.,:/\-]*[\w%])|(?<=[א-ת][\"'״׳])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת])[oO](?=[א-ת])")
 _BARS = "ןו1lI|!"
 _NOUGHT = re.compile(r"[^\w]*0(?:[.,]0+)?[^\w]*")
@@ -312,6 +314,28 @@ def _number_first(text: str, first: str) -> str:
         return f"{match['number'].rstrip(',')}, {match['word']}"
 
     return _NUMBER_AFTER.sub(swap, text)
+
+
+def pointed_words(text: str, words) -> str:
+    """The model's line with Tesseract's niqqud on single words that it has none for, as old books point names and rare words. Only where the
+    letters are the same and Tesseract has two marks or more: in unpointed old print a single mark is mostly a speck."""
+    def marks(word: str) -> int:
+        return sum(unicodedata.category(c) == "Mn" for c in word)
+
+    def letters(word: str) -> str:
+        return "".join(c for c in word if unicodedata.category(c) != "Mn")
+
+    theirs = [_core(word).strip(_AROUND) for word, _ in words]
+    if max(map(marks, theirs), default=0) < 2:
+        return text
+    tokens = text.split()
+    ours = [_core(token).strip(_AROUND) for token in tokens]
+    for kind, a0, a1, b0, _ in SequenceMatcher(None, list(map(letters, theirs)), list(map(letters, ours)), autojunk=False).get_opcodes():
+        for i in range(a1 - a0 if kind == "equal" else 0):
+            word, other = ours[b0 + i], theirs[a0 + i]
+            if marks(other) > 1 and word and not marks(word):
+                tokens[b0 + i] = _as_written(_plain(tokens[b0 + i]).replace(word, other, 1), tokens[b0 + i])
+    return " ".join(tokens) if tokens != text.split() else text
 
 
 def _as_written(new: str, token: str) -> str:
