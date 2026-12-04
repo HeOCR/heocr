@@ -52,6 +52,19 @@ class PolarityTest(unittest.TestCase):
         self.assertEqual(printed_sign(crop, inner=True), "+")
         self.assertIsNone(printed_sign(crop.crop((37, 0, 120, 34)), inner=True))
 
+    def test_a_faint_cross_cannot_settle_opposite_readings_as_minus(self):
+        crop = Image.new("L", (96, 38), 248)
+        draw = ImageDraw.Draw(crop)
+        draw.rectangle((30, 5, 34, 32), fill=35)
+        draw.rectangle((42, 5, 52, 32), fill=35)
+        draw.line((15, 10, 15, 28), fill=166, width=2)
+        draw.line((6, 19, 24, 19), fill=35, width=2)
+        self.assertEqual(printed_sign(crop), "-")
+        self.assertIsNone(printed_sign(crop, verify=True))
+        first, second = "Before +17°C after", "Before -17°C after"
+        self.assertEqual(word_signs(first, second, "Before 17°C after", (("+17°C", crop),), lambda image: image),
+                         ("Before 17°C after", None))
+
     def test_generated_sign_agreement_ignores_confidence_unit_and_placement(self):
         for case in cases(1200):
             with self.subTest(case=case):
@@ -69,6 +82,19 @@ class PolarityTest(unittest.TestCase):
         reading = ordered_as(LineReading("חשיפה: -17°C, +11°C"), "חשיפה: -11°C, +17°C")
         self.assertEqual(reading.text, "חשיפה: 17°C, 11°C")
         self.assertEqual(reading.polarity, ("+17°C -11°C", "-17°C +11°C"))
+
+    def test_explicit_opposites_stay_flagged_beside_words_or_spaced_units(self):
+        pairs = (
+            ("מדד+7°C, שאר 11°C.", "מדד-7°C, שאר 11°C."),
+            ("ערך: +7 ° C, שאר 11°C.", "ערך: 7 ° C-, שאר 11°C."),
+            ("ערך: 7 m / s+, שאר 11°C.", "ערך: -7 m / s, שאר 11°C."),
+        )
+        for first, second in pairs + tuple((b, a) for a, b in pairs):
+            with self.subTest(first=first, second=second):
+                reading = ordered_as(LineReading(second), first)
+                self.assertTrue(any(reading.polarity))
+                self.assertNotIn("+", reading.text)
+                self.assertNotIn("-", reading.text)
 
     def test_a_disagreeing_value_still_records_the_only_sign(self):
         reading = ordered_as(LineReading("17°C-", left="-17°C"), "170")

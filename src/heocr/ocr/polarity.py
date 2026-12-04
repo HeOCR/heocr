@@ -13,7 +13,7 @@ _NUMBER = re.compile(r"[.,]?\d+(?:[.,:/]\d+|\s+\.\d+|\.\s+\d+|,\s+\d{3}(?!\d))*"
 _CURRENCY = "₪$€£"
 _PRE = re.compile(rf"({_MARKS})\s*[{_CURRENCY}]?\s*$")
 # A minus in a unit is not a polarity. Units can contain letters, slashes and degree signs.
-_UNIT = rf"[°%‰{_CURRENCY}*\"']*[^\W\d_]*(?:/[^\W\d_]+)*"
+_UNIT = rf"(?:°\s*|[%‰{_CURRENCY}*\"'])*[^\W\d_]*(?:\s*/\s*[^\W\d_]+)*"
 _ATTACHED_UNIT = re.compile(_UNIT)
 _POST = re.compile(rf"(?:{_UNIT}\s*|\s+{_UNIT}\s*)({_MARKS})")
 _CONTROLS = str.maketrans(dict.fromkeys("\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069", " "))
@@ -34,6 +34,7 @@ class _Field(NamedTuple):
     signs: frozenset[str]
     separators: tuple[bool, bool]
     protected: bool
+    joined: bool
 
 
 def _before(text: str, at: int) -> tuple[int, int] | None:
@@ -42,9 +43,9 @@ def _before(text: str, at: int) -> tuple[int, int] | None:
         return None
     start, end = mark.span(1)
     left = text[:start].rstrip()
-    if start and text[start - 1].isalnum() and not _OFFSET.search(left):
-        # 5-9, item A-42, or 5--9 (one delimiter followed by an actual sign).
-        if end - start == 1 or not text[start - 1].isdigit():
+    if start and text[start - 1].isdigit():
+        # 5-9, or 5--9 (one delimiter followed by an actual sign).
+        if end - start == 1:
             return None
         start += 1
     elif left[-1:].isdigit() and text[end:at].isspace() and "±" not in text[start:end]:
@@ -74,14 +75,13 @@ def _fields(text: str) -> list[_Field]:
         marks = tuple(mark for mark in (prefix, suffix) if mark)
         first = prefix[0] if prefix else start
         last = suffix[1] if suffix else _ATTACHED_UNIT.match(view, end).end()
-        protected = (any(a <= start < b for a, b in phone) or bool(_DATE.fullmatch(number[0]))
-                     or bool(_YEAR.search(view[:start]))
-                     or (view[start - 1:start].isalpha() and not _OFFSET.search(view[:start])))
+        protected = any(a <= start < b for a, b in phone) or bool(_DATE.fullmatch(number[0])) or bool(_YEAR.search(view[:start]))
+        joined = view[first - 1:first].isalpha() and not _OFFSET.search(view[:first])
         signs = frozenset(c for a, b in marks for c in view[a:b].translate(_MINUS) if c in _SIGNS)
         before = view[:first].rstrip()[-1:]
         after = view[last:].lstrip()[:1]
         separators = before in {"–", "—"}, after in {"–", "—"}
-        fields.append(_Field(re.sub(r"\D", "", number[0]), start, end, marks, text[first:last], signs, separators, protected))
+        fields.append(_Field(re.sub(r"\D", "", number[0]), start, end, marks, text[first:last], signs, separators, protected, joined))
     return fields
 
 
@@ -101,6 +101,8 @@ def _onto(source: list[_Field], output: list[_Field]) -> dict[int, _Field]:
 def _signs(field: _Field | None, other: _Field | None) -> frozenset[str]:
     if not field or field.protected:
         return frozenset()
+    if field.joined and not (other and field.key == other.key and field.signs and other.signs and field.signs != other.signs):
+        return frozenset()  # a hyphen in an identifier or after a prefix is not usually a sign
     if field.signs == {"-"} and other and "−" not in field.label:
         prefix = any(end <= field.start for _, end in field.marks)
         suffix = any(start >= field.end for start, _ in field.marks)
@@ -166,11 +168,11 @@ def _cross(mask) -> bool:
     return across.mean() <= .08
 
 
-def printed_sign(crop, *, inner=False) -> str | None:
-    """Read an isolated plus or minus at the edge of a single quantity."""
+def printed_sign(crop, *, inner=False, verify=False) -> str | None:
+    """Read an isolated plus or minus without relying on the OCR scores."""
     import numpy as np
 
-    from heocr.ocr.signs import CONTRAST, _parts
+    from heocr.ocr.signs import CONTRAST
 
     gray = np.asarray(crop.convert("L"))
     height, width = gray.shape
@@ -179,7 +181,19 @@ def printed_sign(crop, *, inner=False) -> str | None:
     paper, dark = np.percentile(gray, (90, 2))
     if paper - dark < CONTRAST:
         return None
-    ink = gray < (paper + dark) / 2
+    mark = _sign_in_ink(gray < (paper + dark) / 2, inner)
+    # Faint vertical ink can make a plus look like a minus at one contrast level.
+    if mark and verify and mark != _sign_in_ink(gray < dark + (paper - dark) * .67, inner):
+        return None
+    return mark
+
+
+def _sign_in_ink(ink, inner: bool) -> str | None:
+    import numpy as np
+
+    from heocr.ocr.signs import _parts
+
+    height, width = ink.shape
     boxes = []
     for part in _parts(ink):
         if len(part) < 6:
@@ -189,15 +203,20 @@ def printed_sign(crop, *, inner=False) -> str | None:
     boxes.sort()
     if len(boxes) < 2:
         return None
+    tall = [i for i, (_, top, _, bottom, _) in enumerate(boxes) if bottom - top >= .43 * height]
+    if not tall:
+        return None
     found = []
-    for i in range(len(boxes)) if inner else (0, len(boxes) - 1):
+    for i in range(len(boxes)):
+        if not inner and tall[0] < i < tall[-1]:
+            continue
         x, y, right, bottom, area = boxes[i]
         neighbors = boxes[max(0, i - 1):i] + boxes[i + 1:i + 2]
         w, h = right - x, bottom - y
         # Do not inspect joined glyphs or cropped strokes. A second mark beside the same x-span can be the bar of ±.
         if (not (0 < x < right < width and 0 < y < bottom < height and .16 * height <= w <= height)
                 or any(max(near[0] - right, x - near[2]) <= 0 for near in neighbors)
-                or not any(b - t >= .43 * height for j, (_, t, _, b, _) in enumerate(boxes) if j != i)):
+                or tall == [i]):
             continue
         if .32 * height <= h <= .9 * height and _cross(ink[y:bottom, x:right]):
             found.append("+")
@@ -209,7 +228,7 @@ def printed_sign(crop, *, inner=False) -> str | None:
 def correct_printed_sign(text: str, crop) -> tuple[str, str | None]:
     """Use a clear glyph only where the text describes one whole quantity."""
     quantity = _QUANTITY.fullmatch(text.translate(_CONTROLS))
-    if not quantity or not (sign := printed_sign(crop)):
+    if not quantity or not (sign := printed_sign(crop, verify=True)):
         return text, None
     value = text[slice(*quantity.span("value"))].rstrip()
     current = text.strip()
@@ -226,7 +245,7 @@ def word_signs(first: str, second: str, text: str, words, crop_word) -> tuple[st
     boxes = {}
     for word, box in words:
         parts = _fields(word)
-        if len(parts) == 1 and not parts[0].protected:
+        if len(parts) == 1 and not parts[0].protected and not parts[0].joined:
             boxes.setdefault(parts[0].key, []).append((word, box, parts[0]))
     edits, signs = [], []
     for i, field in enumerate(fields):
@@ -238,7 +257,10 @@ def word_signs(first: str, second: str, text: str, words, crop_word) -> tuple[st
         word, box, word_field = matched[0]
         if not word_field.signs and not _QUANTITY.fullmatch(word.translate(_CONTROLS)):
             continue
-        sign = printed_sign(crop_word(box), inner=True)
+        # A word box can contain punctuation and other strokes. For opposite readings,
+        # use the edge of its ink unless the sign is preceded by a known alphabetic prefix.
+        inner = not (sa and sb) or bool(_OFFSET.search(word[:word_field.start].rstrip(_SIGNS + " ")))
+        sign = printed_sign(crop_word(box), inner=inner, verify=bool(sa and sb))
         if not sign or field.signs == {sign}:
             continue
         signs.append(sign)
