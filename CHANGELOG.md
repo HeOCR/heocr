@@ -17,6 +17,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 - **Scans of forms: a phone number or date stands beside its label** when Tesseract read it correctly but left it at the end of the page. And a list of amounts keeps its column names when one of them is a year or a period, such as "2025" or "רבעון 1".
 - **Scans: a list that runs down two or three columns is read down the columns.** An alphabetical or numbered list used to be taken for a table and read row by row.
 - **Scans: tables with only horizontal lines are tables with all their rows.** They came out in pieces, part table and part columns. Cells that go on over several lines stay whole. The table has the flag `table_horizontal_rules`, its page `ocr_horizontal_rule_tables`.
+- **Tilted scans: levelling keeps widely spaced rows of an unruled table together.** It uses the original row gaps as well as the levelled ones.
 - **Scanned tables keep each column heading together across line breaks** and read headings that span several columns before the individual column names (#364).
 - **Scans: a table stays between its caption and the text below it** when OCR grouped the two pieces of text into one paragraph.
 - **PDFs: text in two or three columns that a browser printed close together is read column by column** (#359). Where the PDF draws the columns one after another, a much narrower space between them is enough. They were read straight across.

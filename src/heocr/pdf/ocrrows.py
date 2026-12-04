@@ -190,6 +190,12 @@ def _bottom(row) -> float:
     return max(p.bbox[3] for p in row)
 
 
+def _source_row_gap(above, below, source_box) -> float:
+    bottom = max(source_box(w.bbox)[3] for piece in above for w in piece.words)
+    top = min(source_box(w.bbox)[1] for piece in below for w in piece.words)
+    return top - bottom
+
+
 def _across(piece: Piece, lean: float = 0.0) -> tuple[float, float]:
     """The piece's left and right edge, moved sideways by ``lean`` per unit down the page (columns of a tilted page lean)."""
     box = piece.bbox
@@ -628,12 +634,14 @@ def _add_period_names(tables, rows, boxes, rtl, height):
 
 
 def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = False, cell_lines: bool = False,
-               boxes=(), flat: bool = True, column_lists: list[list[Piece]] | None = None, rulings=None) -> list[TableRows]:
+               boxes=(), flat: bool = True, column_lists: list[list[Piece]] | None = None, rulings=None,
+               source_box=None) -> list[TableRows]:
     """Unruled tables in an OCR result whose ``scale`` is pixels per point. A line any of whose words
     falls in a table belongs to it whole: a table is returned only when every word of its lines is
     one of its cells' words. With ``cell_lines``, the next line of a cell is part of that cell, not a row of its own.
     ``boxes`` are the tick and digit boxes painted out of the page before it was read, in its pixels.
     ``rulings`` supplies image rules in points when needed to corroborate a short table body.
+    ``source_box`` recovers the original box of a word after shallow levelling.
     ``flat`` says that the page is no photo: its rows are level, and page columns whose rows are not hold no table across both."""
     if not lines:
         return []
@@ -700,6 +708,11 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
             short = not over or cell_lines and over == 1 and len(row) >= 3 and all(len(p.words) <= LONG_CELL_WORDS for p in row)
             cellish = len(row) >= 2 and short
             space = (_top(row) - _bottom(run[-1])) / height if run else 0.0
+            if source_box is not None and cellish and run and space > NEAR:
+                # Levelling can shrink each row's envelope and open a new gap
+                # between two rows of the same table. Keep the spacing evidence
+                # from the source scan while assigning cells in level geometry.
+                space = min(space, _source_row_gap(run[-1], row, source_box) / height)
             near = run and space <= NEAR
             if cellish and run and not near and not cell_lines and space <= NEAR_AMOUNTS and _label_and_amounts(row, rtl) and (
                     _label_and_amounts(run[-1], rtl) or len(run) == 1 and _names(run[0], row, boxes, rtl=rtl)):
