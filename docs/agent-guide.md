@@ -69,6 +69,8 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `render_dpi_reduced`, `deskewed`, `ocr_rest_blank` | OCR render resolution was reduced, image deskewed, or the non-table remainder found blank; check image and resulting text. |
 | `ocr_short_text_recovered`, `ocr_short_text_unread` | Short pieces of a scan's text that the page layout had left out were read by themselves, or look like text and could not be read; look at the boxes in `unread`. |
 | `dpi_assumed`, `image_downscaled` | Image DPI was assumed or the image downscaled; check OCR and coordinates. |
+| `page_size_corrected` | The PDF's stated page size could not be right; sizes and boxes are in a plausible one. Scale the boxes by `signals.page_size_corrected.stated_size` to draw them on the original. |
+| `pdf_page_unreadable` | The page could not be loaded or rendered and has no text; inspect `unread`. |
 | `page_rotated`, `text_sideways_on_screen`, `rotated_text_read`, `rotated_text_not_read`, `text_outside_page` | Rotation or text outside the displayed page affected reading; inspect the original and `unread`. |
 | `lone_surrogates_replaced` | Invalid Unicode surrogates were replaced; inspect the source text. |
 | `reading_order_invalid_geometry`, `reading_order_unresolved_columns`, `reading_order_row_major_unverified`, `reading_order_column_major_unverified` | Geometry or column order is uncertain; compare the order with the page. |
