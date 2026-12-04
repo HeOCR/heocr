@@ -14,6 +14,7 @@ from typing import NamedTuple
 
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
+from heocr.ocr.polarity import reconcile
 from heocr.ocr.settle import digits_gone, latin_line, mostly_latin, pointed_words, round_letters, settle, signed, values
 
 SCHEMA = "heocr.crnn.line.v1"
@@ -135,10 +136,12 @@ def _left_to_tesseract(first: str, reading: "LineReading") -> "LineReading | Non
     ``signs`` the figures the two read differently. None for any other line."""
     if not mostly_latin(first, reading.text):
         return None
-    text = latin_line(first, reading.text)
+    kept = _with_polarity(first, reading, latin_line(first, reading.text))
+    text = kept.text
     one, two = Counter(figures(text)), Counter(figures(reading.text))
-    signs = tuple(" ".join(filter(None, [*(a - b).elements(), sign])) for a, b, sign in ((one, two, reading.signs[0]), (two, one, reading.signs[1])))
-    return LineReading(text, signs=signs, confidence=None if text == first else reading.confidence)
+    signs = tuple(" ".join(filter(None, [*(a - b).elements(), sign])) for a, b, sign in ((one, two, kept.signs[0]), (two, one, kept.signs[1])))
+    return LineReading(text, signs=signs, confidence=None if text == first else reading.confidence,
+                       polarity=kept.polarity)
 
 
 def figures_differ(first: str, second: str) -> bool:
@@ -160,13 +163,25 @@ class LineReading(NamedTuple):
     scored: str | None = None
     unsure: frozenset[str] = frozenset()  # its Hebrew words with a letter under ``UNSURE_LETTER``
     signs: tuple[str, str] = ("", "")  # Tesseract's numbers and the model's where only a sign or a separator differs
+    raw: str | None = None  # the ordered model reading before settling signs
+    polarity: tuple[str, str] = ("", "")  # the original fields where the signs disagree
+
+
+def _with_polarity(first: str, reading: LineReading, text: str) -> LineReading:
+    raw = reading.raw if reading.raw is not None else reading.text
+    text, evidence = reconcile(first, raw, text)
+    return reading._replace(text=text, raw=raw, polarity=evidence if any(evidence) else reading.polarity)
+
+
+def number_disagrees(first: str, reading: LineReading) -> bool:
+    return bool(any(reading.signs) or any(reading.polarity) or figures_differ(first, reading.text))
 
 
 def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
     """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction, and
     with its look-alikes settled by it."""
     if not first.strip():
-        return reading
+        return _with_polarity(first, reading, reading.text)
     reading = reading._replace(text=settle_look_alikes(reading.text, first), left=reading.left and settle_look_alikes(reading.left, first))
 
     def near(text):
@@ -187,7 +202,7 @@ def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
     gone, instead = digits_gone(reading.text, text)
     if gone and not (signs[0] or signs[1]):  # "A+" for the model's "A4", which is a size of paper too: nothing else would tell
         signs = instead, gone
-    return reading._replace(text=text, signs=tuple(map(" ".join, signs)))
+    return _with_polarity(first, reading._replace(signs=tuple(map(" ".join, signs))), text)
 
 
 def _settles_words(reader) -> bool:
@@ -223,6 +238,15 @@ def number_reading(words, text: str, reading: LineReading, bbox) -> dict:
     differ are in it; a side with none has the empty string and no confidence. Confidences are 0-100, as Tesseract's are."""
     first, second = Counter(figures(text)), Counter(figures(reading.text))
     only_first, only_second = first - second, second - first
+    if any(reading.polarity):
+        a, b = reading.polarity
+        only_first -= Counter(figures(a))
+        only_second -= Counter(figures(b))
+        return {"first": " ".join(filter(None, [a, *only_first.elements()])),
+                "second": " ".join(filter(None, [b, *only_second.elements()])),
+                "first_confidence": None, "second_confidence": None, "second_model": "crnn",
+                "bbox": [round(v, 2) for v in bbox], "used": text != reading.text,
+                "sign_disagreement": True}
     if not only_first and not only_second:  # the digits are the same, and a plus or a minus isn't
         return {"first": reading.signs[0], "second": reading.signs[1], "first_confidence": None, "second_confidence": None,
                 "second_model": "crnn", "bbox": [round(v, 2) for v in bbox], "used": False}
@@ -514,7 +538,8 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         latin = [reading and _left_to_tesseract(line.text, reading) for line, reading in zip(block.lines, readings, strict=True)]
         readings = [entry if entry and entry.text != line.text else reading for entry, line, reading in zip(latin, block.lines, readings, strict=True)]
         latin = [entry and entry.text == line.text and entry for entry, line in zip(latin, block.lines, strict=True)]
-        notes = [number_reading(line._words, line.text, reading, line.bbox) for line, reading in zip(block.lines, latin, strict=True) if reading and any(reading.signs)]
+        notes = [number_reading(line._words, line.text, reading, line.bbox) for line, reading in zip(block.lines, latin, strict=True)
+                 if reading and number_disagrees(line.text, reading)]
         if notes and NUMBER_FLAG not in block.flags:
             block.flags.append(NUMBER_FLAG)
         readings = [None if line else reading for line, reading in zip(latin, readings, strict=True)]
@@ -524,7 +549,17 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         doubtful = any(reading is None and not line for line, reading in zip(latin, readings, strict=True))
         if any(kept):  # Tesseract's line stays: the model has no character for what is printed there, or cannot see it
             block.flags.append("crnn_characters_missing")
-            readings = [None if keep else reading for keep, reading in zip(kept, readings, strict=True)]
+            for i, (line, reading, keep) in enumerate(zip(block.lines, readings, kept, strict=True)):
+                if keep:
+                    kept_line = _with_polarity(line.text, reading, line.text)
+                    if kept_line.text != line.text:
+                        readings[i] = kept_line._replace(words=None)
+                    else:
+                        readings[i] = None
+                        if any(kept_line.polarity):
+                            notes.append(number_reading(line._words, line.text, kept_line, line.bbox))
+            if notes and NUMBER_FLAG not in block.flags:
+                block.flags.append(NUMBER_FLAG)
         empty = [reading is not None and not reading.text.strip() and bool(line.text.strip())
                  for line, reading in zip(block.lines, readings, strict=True)]
         if any(empty):  # a line Tesseract is sure of stays where the model saw nothing; what it was unsure of there is dirt
@@ -545,7 +580,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         differ += notes
         for line, reading in zip(block.lines, readings, strict=True):
             if reading is not None:
-                if figures_differ(line.text, reading.text) or any(reading.signs):
+                if number_disagrees(line.text, reading):
                     differ.append(number_reading(line._words, line.text, reading, line.bbox))
                 line.text = reading.text
                 if reading.words is not None:  # the scores belong to the model's own text; words a repair changed lose theirs
@@ -605,15 +640,21 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
         if latin and latin.text != before:
             reading = latin
         elif latin:
-            if any(latin.signs):
+            if number_disagrees(before, latin):
                 line.number_readings = [*(line.number_readings or ()), number_reading([(word.text, word.confidence) for word in line.words], before, latin, [v / scale for v in line.bbox])]
             out.append((line, i))
             continue
         if (reading is None or not reading.text.strip() or line is not None and any(word.inserted for word in line.words)
                 or unwritable(before, reader.alphabet) or comparison_lost(before, reading.text)):
-            if line is not None:
+            if line is None:
+                continue
+            reading = _with_polarity(before, reading, before) if reading else None
+            if reading is None or reading.text == before:
+                if reading and any(reading.polarity):
+                    line.number_readings.append(number_reading([(word.text, word.confidence) for word in line.words],
+                                                               before, reading, [v / scale for v in line.bbox]))
                 out.append((line, i))
-            continue
+                continue
         texts = reading.text.split()
         sure = (sum(line.confidences) / len(line.confidences) if line is not None and line.confidences
                 else 100 * (reading.confidence or 0.0))
@@ -627,7 +668,7 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
                 right -= (len(text) + 1) * unit
         new = OcrLine(" ".join(texts), piece.bbox(), [sure] * len(words), (str(i), "0"), words,
                       word_order_restored=line is not None and line.word_order_restored)
-        if figures_differ(before, new.text) or any(reading.signs):
+        if number_disagrees(before, reading):
             entry = number_reading([(word.text, word.confidence) for word in line.words] if line is not None else [],
                                    before, reading, [v / scale for v in new.bbox])
             new.number_readings = [entry]
@@ -674,12 +715,13 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
         reading = reading._replace(text=_settled_by(reader, reading, seen)) if reading and not _settles_words(reader) else reading
         if reading is not None and line.text.strip() and (latin := _left_to_tesseract(line.text, reading)):
             readings.append(latin)
-            read_any = read_any or latin.text != line.text or any(latin.signs)
+            read_any = read_any or number_disagrees(line.text, latin) or latin.text != line.text
             continue
         if reading is not None and line.text.strip() and (
                 any(word.inserted for word in line.words) or unwritable(line.text, reader.alphabet)
                 or comparison_lost(line.text, reading.text) or not reading.text.strip()):
-            reading = None
+            kept = _with_polarity(line.text, reading, line.text)
+            reading = kept._replace(confidence=None) if any(kept.polarity) else None
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))
                         if reading is None else reading)
         read_any = read_any or (reading is not None and bool(line.text.strip()))
@@ -699,10 +741,10 @@ def read_row_tables(doc, image, tables) -> dict[int, tuple[str | None, dict | No
     out = {}
     for k, reading in zip(seen, readings or ()):
         line = lines[k]
-        if reading.confidence is None:  # Tesseract's own text came back
-            if any(reading.signs):
+        if reading.confidence is None and reading.text == line.text:  # Tesseract's own text came back
+            if number_disagrees(line.text, reading):
                 out[id(pieces[k])] = None, number_reading([(word.text, word.confidence) for word in line.words], line.text, reading, line.bbox)
             continue
-        entry = number_reading([(word.text, word.confidence) for word in line.words], line.text, reading, line.bbox) if figures_differ(line.text, reading.text) or any(reading.signs) else None
+        entry = number_reading([(word.text, word.confidence) for word in line.words], line.text, reading, line.bbox) if number_disagrees(line.text, reading) else None
         out[id(pieces[k])] = reading.text, entry
     return out

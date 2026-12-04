@@ -123,6 +123,20 @@ class CliTest(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
         self.assertEqual(err.getvalue(), "")
 
+    def test_a_sign_disagreement_is_reported_with_both_readings(self) -> None:
+        from unittest import mock
+
+        import heocr.cli
+        from heocr.contract import Block
+
+        doc = heocr.cli.extract(self.input, ocr=False)
+        entry = {"first": "+17°C", "second": "17°C-", "bbox": [0, 0, 10, 10], "sign_disagreement": True}
+        doc.blocks = [Block("text", "17°C", page=0, bbox=[0, 0, 10, 10], checks={"number_readings": [entry]})]
+        err = io.StringIO()
+        with mock.patch.object(heocr.cli, "extract", return_value=doc), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(main([str(self.input), "--check-numbers", "off"]), 0)
+        self.assertIn("Tesseract read '+17°C', the line reader '17°C-'", err.getvalue())
+
     def test_a_missing_photo_detector_is_reported_with_the_way_to_get_it(self) -> None:
         from unittest import mock
 

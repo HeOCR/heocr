@@ -384,6 +384,16 @@ def _main(argv: list[str] | None = None) -> int:
                           if p.signals.get("ocr_hybrid") not in (None, "hosted")})
         print(f"heocr: used local OCR fallback on hybrid pages ({', '.join(reasons)})", file=sys.stderr)
     if not args.quiet:
+        sign_checks = set()
+        for block in doc.blocks:
+            for entry in (block.checks or {}).get("number_readings") or ():
+                if entry.get("sign_disagreement"):
+                    key = block.page, entry["first"], entry["second"], tuple(entry["bbox"])
+                    if key not in sign_checks:
+                        sign_checks.add(key)
+                        print(f"heocr: page {block.page + 1}: check the sign against the page. "
+                              f"Tesseract read {entry['first']!r}, the line reader {entry['second']!r} "
+                              "(number_readers_differ)", file=sys.stderr)
         for page in doc.pages:
             count = page.signals.get("ocr_table_figures_unconfirmed")
             if count:

@@ -4400,14 +4400,15 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     text = "\n".join(line.text for line in result.lines if line.text.strip())
                 cell_crnn = False
                 if doc._crnn is not None and result is not None and result.lines:
-                    from heocr.ocr.crnn import NUMBER_FLAG, LineReading, figures_differ, number_reading, reread_lines
+                    from heocr.ocr.crnn import NUMBER_FLAG, LineReading, number_disagrees, number_reading, reread_lines
 
                     reading = reread_lines(doc, crop, result.lines)
                     if reading is not None and any(line.text.strip() for line in reading):
                         whole = LineReading("\n".join(line.text for line in reading if line.text.strip()),
                                             tuple(figure for line in reading for figure in line.figures),
-                                            signs=tuple(" ".join(filter(None, side)) for side in zip(*(line.signs for line in reading))))
-                        if figures_differ(text, whole.text) or any(whole.signs):
+                                            signs=tuple(" ".join(filter(None, side)) for side in zip(*(line.signs for line in reading))),
+                                            polarity=tuple(" ".join(filter(None, side)) for side in zip(*(line.polarity for line in reading))))
+                        if number_disagrees(text, whole):
                             cell_flags.append(NUMBER_FLAG)
                             entry = number_reading([(w.text, w.confidence) for line in result.lines for w in line.words],
                                                    text, whole, cell_bbox)

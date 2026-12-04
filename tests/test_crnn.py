@@ -206,9 +206,10 @@ class CrnnTest(unittest.TestCase):
             doc = SimpleNamespace(_crnn=reader, _deadline=None, _rtl=True, _photo=False, options={})
             with self.subTest(others):
                 block = _ocr_row_tables(doc, 0, Mock(lang="heb", psm=3, version="t", route=None), [table], 2.0, Image.new("L", (320, 100), 255))[0][0]
-                self.assertEqual([row[0].text for row in block.cells], ["Flat 12 unit", "Total +17 NIS", "Same 8"])
-                self.assertEqual([(e["first"], e["second"], e["used"], e["row"]) for e in block.checks["number_readings"]], [("12", "17", False, 0), ("+17", "-17", False, 1)])
-                self.assertEqual([row[0].flags for row in block.cells], [["number_readers_differ"], ["number_readers_differ"], []])
+                self.assertEqual([row[0].text for row in block.cells], ["Flat 12 unit", "Total 17 NIS", "Same 8"])
+                self.assertEqual([(e["first"], e["second"], e["used"], e["row"]) for e in block.checks["number_readings"]], [("12", "17", False, 0), ("+17", "-17", True, 1)])
+                self.assertTrue(block.checks["number_readings"][1]["sign_disagreement"])
+                self.assertEqual([row[0].flags for row in block.cells], [["number_readers_differ"], ["crnn_cell_read", "number_readers_differ"], []])
                 self.assertIn("number_readers_differ", block.flags)
 
     def test_an_earlier_reading_of_a_number_goes_where_the_model_overwrote_it(self):
