@@ -23,12 +23,14 @@ WORDED = 0.5  # on the side where reading begins, more than this share of the en
 NARROW = 0.6  # of the wide column's line width
 LIGHT = 0.5  # of the wide column's letters
 SPARSE = 0.6  # of the wide column's rows: more, and it is a second column of text
-HEADINGS = 2  # entries are enough when they are headings: words without a figure ...
+HEADINGS = 2  # entries are enough when they are headings: words, on the side where reading begins or without a figure, ...
 HEADING_ROWS = 8  # ... beside this many rows
+ONE_HEADING_ROWS = 12  # beside this many one is enough, when a numbered section begins there
 MAIN_ROWS = 5
 HOLE = 2.5  # line heights: a wide column is one column, with a space this wide in hardly any of its lines ...
 SOLID = 0.85  # ... that is, in none of this share
 MOST_STARTS = 0.75  # of the wide column's rows begin an item, at most: else every place is level with one
+_SECTION = re.compile(r'[.]?[0-9]{1,3}[.]?$')
 _LABEL = re.compile(r'["״”]?(?:\(?[0-9]{1,3}(?:\.[0-9]{1,2})*[.)]|\([א-ת]{1,2}[0-9]?\))')
 
 
@@ -78,14 +80,18 @@ def _hole(row: _Row) -> float:
     return widest
 
 
+def _first(row: _Row, rtl: bool) -> str:
+    """The word the row begins with."""
+    return max(row.parts, key=lambda p: max(w.bbox[2] for w in p[1]) if rtl else -min(w.bbox[0] for w in p[1]))[1][0].text
+
+
 def _starts(rows: list[_Row], rtl: bool) -> list[bool]:
     """For each row of the wide column, whether an item begins there."""
     steps = sorted(b.middle - a.middle for a, b in zip(rows, rows[1:]))
     pitch = steps[len(steps) // 4]
     out = [True]
     for above, row in zip(rows, rows[1:]):
-        first = max(row.parts, key=lambda p: max(w.bbox[2] for w in p[1]) if rtl else -min(w.bbox[0] for w in p[1]))[1][0].text
-        out.append(row.middle - above.middle > NEXT_ITEM * pitch or bool(_LABEL.match(first)))
+        out.append(row.middle - above.middle > NEXT_ITEM * pitch or bool(_LABEL.match(_first(row, rtl))))
     return out
 
 
@@ -130,7 +136,7 @@ def _column(lines, x: float, low: float, high: float, height: float, rtl: bool):
                     side.append((index, words))
     right, left = (_rows(side, height) for side in sides)
     main, side, on_right = (left, right, True) if _letters(left) > _letters(right) else (right, left, False)
-    if len(main) < MAIN_ROWS or len(side) < HEADINGS or _letters(side) > LIGHT * _letters(main) or len(side) > SPARSE * len(main):
+    if len(main) < MAIN_ROWS or not side or _letters(side) > LIGHT * _letters(main) or len(side) > SPARSE * len(main):
         return None
     if median(_ink(row) for row in side) > NARROW * median(_ink(row) for row in main):
         return None
@@ -144,10 +150,14 @@ def _column(lines, x: float, low: float, high: float, height: float, rtl: bool):
     if on_right == rtl and sum(_has_word(rows) for rows, _, _ in counted) <= WORDED * len(counted):
         return None
     good = [at for _, at, on_item in counted if on_item]
-    headings = not any(ch.isdigit() for rows, _, _ in counted for row in rows for _, words in row.parts for w in words for ch in w.text)
-    if len(good) < (HEADINGS if headings and len(main) >= HEADING_ROWS else ENTRIES) or len(good) < ON_ITEMS * len(counted):
+    if not good or len(good) < ON_ITEMS * len(counted):
         return None
-    if sum(at + 1 < len(main) and not starts[at + 1] for at in set(good)) < WRAPPED:
+    near = on_right == rtl
+    headings = near or not any(ch.isdigit() for rows, _, _ in counted for row in rows for _, words in row.parts for w in words for ch in w.text)
+    if len(good) < (HEADINGS if headings and len(main) >= HEADING_ROWS else ENTRIES) and not (
+            near and len(main) >= ONE_HEADING_ROWS and all(_SECTION.match(_first(main[at], rtl)) for at in good)):
+        return None
+    if not near and sum(at + 1 < len(main) and not starts[at + 1] for at in set(good)) < WRAPPED:
         return None
     return len(good), _letters(side), main, starts, entries, on_right == rtl
 
@@ -187,7 +197,7 @@ def _pieces(line, kept: list[list]) -> list:
         places = [i for i, w in enumerate(line.words) if id(w) in chosen]
         ws = [line.words[i] for i in places]
         text = " ".join(w.text for w in ws)
-        out.append(replace(line, text=text, words=ws, confidences=[line.confidences[i] for i in places],
+        out.append(replace(line, text=text, words=ws, confidences=[w.confidence for w in ws],
                            bbox=[min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws), max(w.bbox[2] for w in ws), max(w.bbox[3] for w in ws)],
                            number_readings=[], numbers_replaced=0, latin_runs_reread=line.latin_runs_reread if not k else 0,
                            marks_turned=line.marks_turned if not k else Counter(), marks_unsure=line.marks_unsure if not k else 0))
@@ -201,8 +211,8 @@ def _pieces(line, kept: list[list]) -> list:
 
 def in_items(lines, rtl: bool = True, depth: int = 0):
     """The lines with each short entry beside its item, or None when the page has no such columns or is in that order already."""
-    plain = [line for line in lines if line.words and line.text == " ".join(w.text for w in line.words) and len(line.confidences) == len(line.words)]
-    if len(plain) != len(lines) or len(lines) < MAIN_ROWS + ENTRIES or depth > 5:
+    plain = [line for line in lines if line.words and line.text == " ".join(w.text for w in line.words)]
+    if len(plain) != len(lines) or len(lines) < MAIN_ROWS + 1 or depth > 5:
         return None
     height = median(line.bbox[3] - line.bbox[1] for line in lines)
     best = _best(lines, height, rtl) if height > 0 else None
