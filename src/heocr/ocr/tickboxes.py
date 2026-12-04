@@ -419,36 +419,39 @@ def _whole(line) -> bool:
     return bool(line.words) and line.text == " ".join(w.text for w in line.words) and len(line.confidences) == len(line.words)
 
 
-def _join_over(lines: list, box, dpi: float) -> None:
+def _join_over(lines: list, box, dpi: float, place) -> None:
     """Make one line of the two that end and begin at a box: with the box painted out, Tesseract can see two columns."""
     x0, y0, x1, y1 = box
     reach, tall = JOIN_PT * dpi / 72, y1 - y0
-    row = [i for i, line in enumerate(lines) if _whole(line) and line.bbox[3] - line.bbox[1] <= 2.5 * tall
-           and line.bbox[1] - 0.2 * tall <= (y0 + y1) / 2 <= line.bbox[3] + 0.2 * tall]
-    right = [i for i in row if -2 <= lines[i].bbox[0] - x1 <= reach]
-    left = [i for i in row if -2 <= x0 - lines[i].bbox[2] <= reach]
+    level = [place(line.bbox) for line in lines]
+    row = [i for i, line in enumerate(lines) if _whole(line) and level[i][3] - level[i][1] <= 2.5 * tall
+           and level[i][1] - 0.2 * tall <= (y0 + y1) / 2 <= level[i][3] + 0.2 * tall]
+    right = [i for i in row if -2 <= level[i][0] - x1 <= reach]
+    left = [i for i in row if -2 <= x0 - level[i][2] <= reach]
     if len(right) != 1 or len(left) != 1 or not _rtl(lines[right[0]]) or not _rtl(lines[left[0]]):
         return
     a, b = lines[right[0]], lines[left[0]]
-    if min(a.bbox[3], b.bbox[3]) - max(a.bbox[1], b.bbox[1]) < 0.5 * min(a.bbox[3] - a.bbox[1], b.bbox[3] - b.bbox[1]):
+    aa, bb = level[right[0]], level[left[0]]
+    if min(aa[3], bb[3]) - max(aa[1], bb[1]) < 0.5 * min(aa[3] - aa[1], bb[3] - bb[1]):
         return
     lines[right[0]] = replace(a, text=f"{a.text} {b.text}", words=[*a.words, *b.words], confidences=[*a.confidences, *b.confidences],
                               bbox=[min(a.bbox[0], b.bbox[0]), min(a.bbox[1], b.bbox[1]), max(a.bbox[2], b.bbox[2]), max(a.bbox[3], b.bbox[3])])
     del lines[left[0]]
 
 
-def put_back(result: OcrResult, boxes: list[TickBox], dpi: float) -> OcrResult:
+def put_back(result: OcrResult, boxes: list[TickBox], dpi: float, *, place=lambda box: box) -> OcrResult:
     """The reading with each clear box's sign as a word at its place in its line."""
     lines = list(result.lines)
     for box in boxes:
         if box.state is None:
             continue
-        x0, y0, x1, y1 = box.bbox
+        level = place(box.bbox)
+        x0, y0, x1, y1 = level
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-        _join_over(lines, box.bbox, dpi)
+        _join_over(lines, level, dpi, place)
         best = None
         for i, line in enumerate(lines):
-            a0, b0, a1, b1 = line.bbox
+            a0, b0, a1, b1 = place(line.bbox)
             if not (b0 - 0.3 * (y1 - y0) <= cy <= b1 + 0.3 * (y1 - y0)) or b1 - b0 > 3 * (y1 - y0):
                 continue
             away = max(0.0, a0 - x1, x0 - a1)
@@ -466,6 +469,7 @@ def put_back(result: OcrResult, boxes: list[TickBox], dpi: float) -> OcrResult:
         at = next((k for k, w in enumerate(line.words)
                    if ((w.bbox[0] + w.bbox[2]) / 2 < cx if rtl else (w.bbox[0] + w.bbox[2]) / 2 > cx)), len(line.words))
         words = [*line.words[:at], word, *line.words[at:]]
+        x0, y0, x1, y1 = box.bbox
         lines[best[1]] = replace(line, text=" ".join(w.text for w in words), words=words,
                                  confidences=[*line.confidences[:at], 100.0, *line.confidences[at:]],
                                  bbox=[min(line.bbox[0], x0), min(line.bbox[1], y0), max(line.bbox[2], x1), max(line.bbox[3], y1)])

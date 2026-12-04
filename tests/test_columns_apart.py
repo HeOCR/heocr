@@ -48,6 +48,23 @@ class ApartTest(unittest.TestCase):
         self.assertFalse(columns_apart([around, block(*[("12", 290, 320, 180 + 14 * k) for k in range(5)])]))  # below it
         self.assertFalse(columns_apart([table([150, 98, 460, 166], flags=()), middle]))  # ruling lines say what is in it
 
+    def test_only_a_spread_of_loose_cells_can_bridge_table_fragments(self):
+        def table(box, columns=3):
+            return Block(kind="table", bbox=box, flags=["unruled_table"],
+                         cells=[[Cell("12") for _ in range(columns)] for _ in range(3)])
+
+        upper = table([100, 40, 450, 90])
+        lower = table([106, 123, 440, 173])
+        loose = block(("טפסים", 395, 423, 101), ("17", 260, 272, 101), ("42", 125, 138, 101))
+        self.assertTrue(columns_apart([upper, loose, lower]))
+        self.assertFalse(columns_apart([upper, lower]))
+        self.assertFalse(columns_apart([upper, block(("כותרת ביניים", 275, 398, 101)), lower]))
+        self.assertFalse(columns_apart([upper, loose, table([106, 123, 440, 173], columns=4)]))
+        self.assertFalse(columns_apart([upper, loose, table([250, 123, 565, 173])]))
+        self.assertFalse(columns_apart([upper, loose, table([106, 168, 440, 218])]))
+        margin = block(("א", 398, 410, 101), ("ב", 374, 383, 101), ("ג", 343, 358, 101))
+        self.assertFalse(columns_apart([upper, margin, lower]))
+
     def test_a_form_in_two_columns_and_text_in_three(self):
         self.assertFalse(columns_apart([column(350, 460, 7, "שם: דנה"), column(100, 220, 7, "עיר: נחל")]))
         prose = "מילים רבות בשורה אחת של טור"

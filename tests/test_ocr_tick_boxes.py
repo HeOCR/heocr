@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw
 
 import heocr
 from heocr.ocr import tickboxes
+from heocr.ocr.shallow_skew import Layout
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.ocr.tickboxes import TickBox, find_boxes, put_back, without_boxes
 from heocr.paragraphs import _MARKER
@@ -197,6 +198,18 @@ class PutBackTest(unittest.TestCase):
     def test_two_pieces_either_side_of_a_box_are_one_line(self):
         out = put_back(OcrResult([line(("סוג:", 1060, 1130), ("חדש", 820, 985)), line(("ישן", 660, 745))]), self.BOXES, 300)
         self.assertEqual([l.text for l in out.lines], ["סוג: ☐ חדש ☒ ישן"])
+
+    def test_tilted_box_joins_the_same_row_with_source_coordinates(self):
+        option = line(("חדש", 995, 1070))
+        option.bbox = [995, 119.0, 1070, 151.0]
+        option.words[0].bbox = option.bbox[:]
+        tick = TickBox((745, 90, 780, 125), "☑", 0.2, "square")
+        reading = OcrResult([option])
+        self.assertEqual([row.text for row in put_back(reading, [tick], 300).lines], ["חדש", "☑"])
+        after = put_back(reading, [tick], 300, place=Layout(0.85, 900).box)
+        self.assertEqual([row.text for row in after.lines], ["חדש ☑"])
+        self.assertEqual(after.lines[0].words[-1].bbox, [745.0, 90.0, 780.0, 125.0])
+        self.assertEqual(after.lines[0].bbox, [745, 90, 1070, 151.0])
 
     def test_an_english_line_reads_left_to_right(self):
         out = put_back(OcrResult([line(("new", 820, 900), ("old", 1060, 1130))]), self.BOXES, 300)
