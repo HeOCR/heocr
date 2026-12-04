@@ -77,8 +77,8 @@ The choice or hint appears in `options.ocr.model_route`. Turn both off with
 with `heocr --download-model heocr_pointed` for offline use (5.7 MB). If the
 model is absent, HeOCR gives the hint without downloading anything.
 
-Automatic routing is experimental. Opt in with `--ocr-model auto`. Install the
-four measured models once, then use Automatic or a manual selector:
+The four-model router is experimental. Opt in with `--ocr-model auto`. Install
+the four measured models once, then use Automatic or a manual selector:
 
 ```sh
 heocr --download-model auto

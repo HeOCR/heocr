@@ -102,7 +102,11 @@ where it needs to read pixels. Add a route when the input calls for one.
 
 ### Automatic routing for the app
 
-Automatic routing is experimental and opt-in. Use `heocr file.pdf --ocr-model auto`
+With no selected reader, sustained vowel marks and agreement from two OCR strips
+can select the pointed reader. Use `--no-ocr-pointed` or `ocr_pointed=False`
+to turn off this switch and the accompanying hint.
+
+The four-model router is experimental. Use `heocr file.pdf --ocr-model auto`
 or `heocr.extract("file.pdf", ocr_model="auto")`. Install the four local models once:
 
 ```sh
