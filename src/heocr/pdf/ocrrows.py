@@ -116,6 +116,8 @@ class TableRows:
     spans: dict[tuple[int, int], int] = field(default_factory=dict)
     leading_form_words: set[int] = field(default_factory=set)  # form rows cut from the start of this run
     row_major: bool = False
+    closed: bool = False  # ruling lines close off each of its cells (``heocr.ocr.ruledcells``)
+    taken: set[int] = field(default_factory=set)  # of the lines found on the page, those in its cells
 
     @property
     def bbox(self) -> list[float]:

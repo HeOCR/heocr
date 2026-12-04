@@ -3183,7 +3183,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so, and the turn the
     page is to be read in from here on (``turn``, or the one found here). ``confirm``: look at every figure in its short lines
     again, and flag those in tables that are not borne out. ``drop``: a table cell of one or two digits that is not stays empty."""
-    from heocr.ocr import hardphoto, pieces as found, wayup
+    from heocr.ocr import hardphoto, pieces as found, ruledcells, wayup
 
     engine = engine_for(doc)
     if engine is None or engine.psm != 3 or not hasattr(engine, "recognize_batch"):
@@ -3208,6 +3208,9 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 flags = flags + ["ocr_page_turned"]
         if not pieces or not found.upright(pieces):
             return None, turn
+        ruled = ruledcells.find(image.convert("L"), pieces) if doc._photo and OCR_TABLE_ROWS else None
+        if ruled is not None:
+            pieces = ruledcells.cut_at_lines(ruled, pieces)
         pieces = found.cut_apart(image, pieces)
         read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc))
     except OcrUnavailable:
@@ -3234,7 +3237,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         read = crnn.read_pieces(doc, image, pieces, read, scale)
         result = OcrResult([line for line, _ in read])
     first_block, first_unread = len(doc.blocks), len(doc.unread)
-    characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width)
+    characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width, ruled)
     if _line_model_reads(doc):
         crnn.mark_blocks(doc, doc.blocks[first_block:])
     if confirm:
@@ -3366,8 +3369,34 @@ def _notes_beside(block, doc: Document):
     return rows, True
 
 
-def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, width: int) -> tuple[int, bool]:
-    """The pieces' lines as blocks in reading order, tables in rows. Returns the characters and whether there are tables."""
+def _closed_tables(ruled, read, pieces, rtl: bool) -> list[TableRows]:
+    """The tables of a photo whose cells ruling lines close off, with the levelled lines that lie in each cell."""
+    from heocr.ocr import pieces as found
+    from heocr.pdf.ocrrows import Piece
+
+    tables, taken = [], set()
+    for grid in ruled.grids:
+        held: dict[tuple[int, int], list] = {}
+        for line, i in read:
+            if id(line) not in taken and line.words and (place := ruled.place(grid, pieces[i])) is not None:
+                held.setdefault(place, []).append([*line.bbox, line])
+        if len({row for row, _ in held}) < 2 or len({column for _, column in held}) < 2:
+            continue  # a frame around some text
+        rows: list[list[list]] = [[[] for _ in range(grid.columns)] for _ in range(grid.rows)]
+        lines = []
+        for (row, column), boxes in held.items():
+            for parts in found._rows(boxes):
+                joined = [box[4] for box in (parts if rtl else parts[::-1])]
+                line = joined[0] if len(joined) == 1 else _one_line(joined, 0)
+                lines.append(line)
+                rows[row][grid.columns - 1 - column if rtl else column].append(Piece(line, line.words))
+        tables.append(TableRows(rows, lines, closed=True, taken={id(box[4]) for boxes in held.values() for box in boxes}))
+        taken |= tables[-1].taken
+    return tables
+
+
+def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, width: int, ruled=None) -> tuple[int, bool]:
+    """The pieces' lines as blocks in reading order, tables in rows. Returns the characters and whether there are unruled tables."""
     from heocr.ocr import pieces as found
     from heocr.ocr.signatories import order_signatories
 
@@ -3381,8 +3410,10 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                 word.bbox = [on_page[id(word)][0], y0, on_page[id(word)][2], y1]
             line.bbox = [x0, y0, x1, y1]
 
-    lines = [line for line, _ in read]
     place(level.boxes)
+    closed = _closed_tables(ruled, read, pieces, doc._rtl) if ruled is not None else []
+    in_cells = {number for table in closed for number in table.taken}
+    lines = [line for line, _ in read if id(line) not in in_cells]
     running = {id(line) for line in found.running_columns([[*line.bbox, line] for line in lines], doc._rtl, level.lean)} if OCR_TABLE_ROWS else set()
     place(level.rows())
     columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
@@ -3397,6 +3428,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                 tables[i], sidebar = split
                 sidebars[id(tables[i])] = sidebar
     place(level.boxes)
+    found_tables[0] += closed
     parts = []  # a table splits its page column: what is above it, the table, what is below
     for column, tables in zip(columns, found_tables):
         tables.sort(key=lambda t: t.bbox[1])
@@ -3467,7 +3499,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                             block.flags.append(UNCONFIRMED)
                             block.checks = {**(block.checks or {}), "figures_unconfirmed": doubtful}
         characters += count
-    return characters, any(isinstance(part, TableRows) for part in parts)
+    return characters, any(isinstance(part, TableRows) and not part.closed for part in parts)
 
 
 UNCONFIRMED = ocrretryfigures.UNCONFIRMED  # a table, cell or row holds a figure that no second reading bore out
@@ -4407,7 +4439,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                 ocr={**block_ocr(engine, table.lines), "dpi": round(scale * 72, 1), **({"number_words_replaced": replaced} if replaced else {}),
                      **({"duplicate_lines_dropped": table.duplicates} if table.duplicates else {})},
                 checks={"number_readings": readings} if readings else None,
-                flags=["table_horizontal_rules" if table.horizontal_rules else "unruled_table", "ocr_unverified"]
+                flags=["ruled_table" if table.closed else "table_horizontal_rules" if table.horizontal_rules else "unruled_table", "ocr_unverified"]
                 + (["ocr_row_major_table"] if table.row_major else [])
                 + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
                 + (["wrapped_table_headings"] if table.header_rows else [])
