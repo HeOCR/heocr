@@ -97,6 +97,14 @@ class SettleTest(unittest.TestCase):
                    ("גיבוי: backup 08.zip", "גיבוי: backup_08.zip", "גיבוי: backup_08.zip"), ("סוללות B-Batteries ו A-4", "סוללות B-Batteries ו A-4", "סוללות B-Batteries ו A-4"),
                    ("נייר A4 וציון A", "נייר A4 וציון A", "נייר A4 וציון A"), ("דואר m.bar32@gmail.co.il", "דואר m.bar3Z@gmail.co.il", "דואר m.bar32@gmail.co.il"))
 
+    def test_a_letter_with_a_number_is_no_grade(self):
+        self.check(("ויטמין B12", "ויטמין B+", "ויטמין B12"), ("בניין C3", "בניין C-", "בניין C3"), ("קבוצה A1", "קבוצה A+", "קבוצה A1"), ("ציון B4", "ציון B+", "ציון B+"), ("שפה C44", "שפה C++", "שפה C++"),
+                   ("בן: 0+", "בן: O+", "בן: O+"), ("ציון B", "ציון B-", "ציון B-"))
+        self.assertEqual(settle("מידה XL", "מידה XL-", [("מידה", 95.0), ("XL-", 40.0)]), "מידה XL")
+        self.assertEqual(settle("דף A4", "דף A+", [("דף", 95.0), ("A+", 40.0)]), "דף A4")
+        self.assertEqual(ordered_as(LineReading("דף A4"), "דף A+").signs, ("A+", "A4"))
+        self.assertEqual(ordered_as(LineReading("דף A4"), "דף A4").signs, ("", ""))
+
     def test_a_mostly_latin_line_is_tesseracts(self):
         for first, second, right in (("Blood type: B+", "Blood type: B-", True), ("A+", "A-", True), ("C++", "C44", True), ("Pages 4-6", "Pages 4-6", True), ("24°C", "24°C", False), ("K7-0046-X", "K7-0046-X", False),
                                      ("x + 7 = 15", "x + 7 = 15", False), ("12.50", "12.50", False), ("גרסה Windows 11", "גרסה Windows 11", False), ("27 kg", "27 kg", False), ("SNN O17", "שלום לכם", False), ("SO", "50", False)):

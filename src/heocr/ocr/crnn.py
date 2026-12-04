@@ -130,6 +130,10 @@ def comparison_lost(first: str, second: str) -> bool:
     return bool(_COMPARISON.search(first)) and sorted(c for c in first if c in "<>≤≥") != sorted(c for c in second if c in "<>≤≥")
 
 
+_GRADE_IN = re.compile(r"(?<![\w+-])[A-Za-z]{1,3}\+{1,2}(?![\w+])")
+_LETTER_AND_FOUR = re.compile(r"(?<!\w)(?:[A-Za-z]{1,3}4{1,2}|4[A-Za-z]{1,3})(?!\w)")
+
+
 def _left_to_tesseract(first: str, reading: "LineReading") -> "LineReading | None":
     """The entry for a line that is mostly Latin and so keeps Tesseract's text but for codes, mail addresses and temperatures (``latin_line``): that text, and in
     ``signs`` the figures the two read differently. None for any other line."""
@@ -184,6 +188,10 @@ def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
     gone, new = list((seen - now).elements()), list((now - seen).elements())
     if sorted(re.sub(r"\D", "", number) for number in gone) == sorted(re.sub(r"\D", "", number) for number in new):  # "15.00" for the model's "1500"
         signs = signs[0] + new, signs[1] + gone
+    grades = Counter(_GRADE_IN.findall(text)) - Counter(_GRADE_IN.findall(reading.text))
+    codes = Counter(_LETTER_AND_FOUR.findall(reading.text)) - Counter(_LETTER_AND_FOUR.findall(text))
+    if grades and codes:  # "A+" for the model's "A4", which is a size of paper too
+        signs = signs[0] + list(grades.elements()), signs[1] + list(codes.elements())
     return reading._replace(text=text, signs=tuple(map(" ".join, signs)))
 
 
@@ -495,10 +503,8 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         readings = [entry if entry and entry.text != line.text else reading for entry, line, reading in zip(latin, block.lines, readings, strict=True)]
         latin = [entry and entry.text == line.text and entry for entry, line in zip(latin, block.lines, strict=True)]
         notes = [number_reading(line._words, line.text, reading, line.bbox) for line, reading in zip(block.lines, latin, strict=True) if reading and any(reading.signs)]
-        if notes:
-            block.checks = {**(block.checks or {}), "number_readings": [*((block.checks or {}).get("number_readings") or ()), *notes]}
-            if NUMBER_FLAG not in block.flags:
-                block.flags.append(NUMBER_FLAG)
+        if notes and NUMBER_FLAG not in block.flags:
+            block.flags.append(NUMBER_FLAG)
         readings = [None if line else reading for line, reading in zip(latin, readings, strict=True)]
         kept = [reading is not None and (line._inserted or unwritable(line.text, reader.alphabet)
                                            or comparison_lost(line.text, reading.text))
@@ -514,6 +520,8 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             readings = [None if nothing and _sureness(line) >= EMPTY_LINE_SURE else reading
                         for line, nothing, reading in zip(block.lines, empty, readings, strict=True)]
         if all(reading is None for reading in readings):
+            if notes:
+                block.checks = {**(block.checks or {}), "number_readings": [*((block.checks or {}).get("number_readings") or ()), *notes]}
             if doubtful:
                 block.flags.append("crnn_low_confidence")
             continue
@@ -522,6 +530,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         differ = [entry for entry in (block.checks or {}).get("number_readings") or ()
                   if stay.intersection(figures(f"{entry['first']} {entry['second']}"))]
         earlier = len(differ)
+        differ += notes
         for line, reading in zip(block.lines, readings, strict=True):
             if reading is not None:
                 if figures_differ(line.text, reading.text) or any(reading.signs):
@@ -545,7 +554,7 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             block.ocr |= {"layout_words": found.get("words", 0), "layout_confidence": found["mean_confidence"]}
         block.tool = reader.version
         block.checks = {"number_readings": differ} if differ else None
-        if len(differ) > earlier and NUMBER_FLAG not in block.flags:
+        if len(differ) > earlier + len(notes) and NUMBER_FLAG not in block.flags:
             block.flags.append(NUMBER_FLAG)
     return difference
 

@@ -109,6 +109,20 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(settle_unsure_words("שָׁלוֹם הביקר", {"הביקר"}, (("שלום", 95.0), ("הבוקר", 95.0))), "שָׁלוֹם הביקר")  # niqqud
         self.assertEqual(settle_unsure_words("מכתב רחב", {"רחב"}, (("מכתב", 95.0),)), "מכתב רחב")  # nothing stands there
 
+    def test_a_mostly_latin_line_stays_tesseracts_and_its_figures_are_recorded(self):
+        for more, engine in (([("שורה ראשונה", "שורה ראשונה")], "crnn"), ([], "tesseract")):
+            with self.subTest(engine):
+                block, _ = self.read_lines([*more, ("Flat on floor", "Flat 17 on floor"), ("Blood type B+", "Blood type B-")])
+                self.assertEqual([line.text for line in block.lines[len(more):]], ["Flat on floor", "Blood type B+"])
+                self.assertEqual([(entry["first"], entry["second"], entry["used"]) for entry in block.checks["number_readings"]], [("", "17", False)])
+                self.assertEqual(block.flags.count("number_readers_differ"), 1)
+                self.assertEqual(block.ocr["engine"], engine)
+                self.assertNotIn("crnn_low_confidence_lines", block.flags)
+        with patch("heocr.ocr.crnn.unwritable", return_value=False):  # the test's alphabet has no Latin letters
+            block, _ = self.read_lines([("Part K7-OO46 here", "Part K7-0046 here")])
+        self.assertEqual(block.text, "Part K7-0046 here")
+        self.assertEqual(block.flags, ["number_readers_differ"])
+
     def test_the_number_check_of_a_kept_line_stays(self):
         kept, gone = ({"first": first, "second": second, "first_confidence": 96.0, "second_confidence": 45.0, "model": "eng"}
                       for first, second in (("4", "17%"), ("8", "88")))

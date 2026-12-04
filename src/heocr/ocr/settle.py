@@ -249,7 +249,12 @@ def latin_line(first: str, second: str) -> str:
 def _latin(core: str, known: str, sure: float) -> str | None:
     """A word with Latin letters in a Hebrew line. A grade or a blood group with its sign ("A+", "C++") is Tesseract's. In a
     code, an address or a path the letters and digits are the model's and every other sign is Tesseract's, at its place."""
-    if _GRADE.fullmatch(known) and (_LATIN.search(core) or len(core) <= 4):
+    if _GRADE.fullmatch(known):
+        letters = known.strip("+-")
+        same = core.strip("+-*") == letters or letters == "O" and core.strip("+-*") in ("0", "4O", "O4")
+        four = "+" in known and sure >= SURE and re.fullmatch(rf"4{{0,2}}{letters}[+*-]?4{{0,2}}[+*-]?|[+*-]{{1,2}}{letters}4?", core)  # "B4", "C44"
+        if not same and not four or core == letters and "+" not in known and sure < SURE:  # "B12" is no grade, and a speck makes no "D-"
+            return None
         return known if known[0] not in "+-" else known.lstrip("+-") + known[:len(known) - len(known.lstrip("+-"))]  # a Hebrew line has it as "+A"
     if not _LATIN.search(core):
         return None
