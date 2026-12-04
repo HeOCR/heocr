@@ -33,7 +33,9 @@ _OTHER_SIGNS = frozenset("+±×÷=<>≤≥*#@&%°/\\|~^_§©™®€$£₪•") 
 _CODE = re.compile(r"(?=(?:.*\d){2})[A-Za-z0-9][A-Za-z0-9./:-]*")
 _MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _MEASURE = re.compile(r"\d[\d.,]*\s*[°\"'*9]*[A-Za-z]{1,3}(?![A-Za-z])")  # "24°C", "8 kg"
-_GRADE = re.compile(r"[A-Za-z]{1,3}[+-]{1,2}|[+-]{1,2}[A-Za-z]{1,3}")
+_GRADE = re.compile(r"[A-Za-z]{1,3}[+-]{1,2}|[+-]{1,2}[A-Za-z]{1,3}|[A-Za-z]#|#[A-Za-z]")
+_SIGN_FIRST = re.compile(r"(?<![^\s(\"־-])(\+{1,2}(?=[A-Za-z]{1,3}(?![\w+-]))|#(?=[A-Za-z](?![\w+-])))([A-Za-z]+)")  # a Hebrew line has "C++" as "++C"
+_NUMBER_AFTER = re.compile(r"(?P<word>[A-Za-z][A-Za-z0-9&+.-]*),?\s,(?P<number>\d[\d.,]*%?)(?=\s|$)")  # "R8D ,12.5%"
 _ONE_NUMBER = re.compile(r"[*+±(-]*(?:4[*+±-]+)?\d(?:[\d.,]*\d)?[%°]?[₪$€£]?[)*+±-]*4?")  # and not "+4,-4"
 _PLUS_AS_LETTER = re.compile(r"(?<=[\d%-])ד$|^[Hידן](?=-?\d)|^[<>](?=\d)")
 _AFTER = re.compile(r"(?<!\w)(?<!\d[.,])(?:(\d[\d.,]*\d|\d)(%?)\+(?![\w+])|(\d[\d.,]*[.,]\d+)(%?)-(?![\w-]))")  # "58.40+" is how "+58.40" looks in a Hebrew line
@@ -250,7 +252,9 @@ def _latin(core: str, known: str, sure: float) -> str | None:
     """A word with Latin letters in a Hebrew line. A grade or a blood group with its sign ("A+", "C++") is Tesseract's. In a
     code, an address or a path the letters and digits are the model's and every other sign is Tesseract's, at its place."""
     if _GRADE.fullmatch(known):
-        letters = known.strip("+-")
+        letters = known.strip("+-#")
+        if "#" in known:  # the model sees "C", "C4", "CH" or "Cf"
+            return letters + "#" if sure >= SURE and re.fullmatch(rf"{letters}[4fFHEt#]?|#{letters}", core) else None
         same = core.strip("+-*") == letters or letters == "O" and core.strip("+-*") in ("0", "4O", "O4")
         four = "+" in known and sure >= SURE and re.fullmatch(rf"4{{0,2}}{letters}[+*-]?4{{0,2}}[+*-]?|[+*-]{{1,2}}{letters}4?", core)  # "B4", "C44"
         if not same and not four or core == letters and "+" not in known and sure < SURE:  # "B12" is no grade, and a speck makes no "D-"
@@ -264,6 +268,8 @@ def _latin(core: str, known: str, sure: float) -> str | None:
     if not _near(core, known):
         return None
     known = known.rstrip("_|~^")  # dirt after the word
+    if not re.search(r"\d", known) and re.sub("[^A-Za-z]", "", core) == re.sub("[^A-Za-z]", "", known) and not re.search("[^48]", re.sub(r"\D", "", core)):
+        return known  # "R8D" is "R&D", and "B-+E" is "B+E"
     out = []
     for kind, a0, a1, b0, b1 in SequenceMatcher(None, known, core, autojunk=False).get_opcodes():
         theirs, ours = known[a0:a1], core[b0:b1]
@@ -292,6 +298,21 @@ def _near(one: str, two: str) -> bool:
     return SequenceMatcher(None, one.lower(), two.lower(), autojunk=False).ratio() >= 0.6
 
 
+def _number_first(text: str, first: str) -> str:
+    """"12.5%, R&D" in its order. An "8" for the "&" makes one run of the number and the word, and they change places: "R8D ,12.5%"."""
+    if not _HEBREW.search(text):
+        return text
+
+    def swap(match):
+        digits = re.sub(r"\D", "", match["number"])
+        there = re.search(r"(\d[\d.,]*)%?[\s,]+(" + re.escape(match["word"][0]) + r"\S*)", first)
+        if not there or not re.sub(r"\D", "", there[1]).endswith(digits) or not _near(match["word"], there[2]):
+            return match[0]
+        return f"{match['number'].rstrip(',')}, {match['word']}"
+
+    return _NUMBER_AFTER.sub(swap, text)
+
+
 def _as_written(new: str, token: str) -> str:
     """``new`` with the model's own quotes and hyphens at both ends, as far as it is the same word."""
     if len(_plain(token)) != len(token):
@@ -316,6 +337,9 @@ def _word(token: str, other: str, sure: float) -> str:
         return token
     if _DEGREES.search(core) or "°" in core and "°" not in known and _LATIN.search(core):  # settled already
         return token
+    if (prefix := _PREFIX.match(core)) and known.startswith(prefix[0]) and _LATIN.search(known):  # "ב-C#"
+        rest = _word(core[prefix.end():], known[prefix.end():], sure)
+        return token if rest == core[prefix.end():] else _as_written(before + prefix[0] + rest + after, token)
     if _LATIN.search(known) and not _HEBREW.search(core + known) and not _ZONE.search(core):
         new = _latin(core, known, sure)
         if new is not None:
@@ -438,7 +462,7 @@ def settle(text: str, first: str, words=()) -> str:
     sure = {_plain(word): confidence for word, confidence in words}
     plain = _plain(first)
     apart = _GLUED.sub(", ", text) if ", " in plain and not _GLUED.search(plain) and plain.count(",") >= text.count(",") else text
-    settled = _sums(_zones(_temperatures(apart, plain), plain), plain)
+    settled = _sums(_zones(_temperatures(_number_first(apart, plain), plain), plain), plain)
     known = [word for word in _SUM.sub(lambda m: f"{m[1]} + {m[2] or m[4]}" + (f" = {m[3]}" if m[3] else ""), plain).split() if word]
     ours = settled.split()
     apart = {_core(number) for sign, number in zip(ours, ours[1:]) if not sign.strip(_SIGN_MARKS + "–—")}  # "שוטף + 30"
@@ -500,6 +524,8 @@ def settle(text: str, first: str, words=()) -> str:
         else:
             out.extend(_word(token, other, sure.get(other, 100.0)) for token, other in zip(ours, theirs)) if kind == "equal" else out.extend(ours)
     out = [_PLUS_SEEN.sub(lambda m: (m[1] or m[2] or "") + "+", word) for word in out]
+    if _HEBREW.search(first):
+        out = [_SIGN_FIRST.sub(r"\2\1", word) for word in out]
     return samekh(" ".join(out) if out != text.split() else text, first)
 
 
