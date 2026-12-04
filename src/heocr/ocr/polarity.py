@@ -156,7 +156,7 @@ def _cross(mask) -> bool:
     height, width = mask.shape
     rows = np.flatnonzero(mask.mean(axis=1) >= .75)
     cols = np.flatnonzero(mask.mean(axis=0) >= .75)
-    if not (0.7 <= width / height <= 1.4 and 0 < len(rows) <= .3 * height and 0 < len(cols) <= .3 * width):
+    if not (0.78 <= width / height <= 1.65 and 0 < len(rows) <= .3 * height and 0 < len(cols) <= .3 * width):
         return False
     if not (.33 <= rows.mean() / (height - 1) <= .67 and .33 <= cols.mean() / (width - 1) <= .67):
         return False
@@ -232,7 +232,11 @@ def word_signs(first: str, second: str, text: str, words, crop_word) -> tuple[st
     for i, field in enumerate(fields):
         a, b = one.get(i), two.get(i)
         sa, sb = _signs(a, b), _signs(b, a)
-        matched = boxes.get(field.key, ())
+        key = field.key
+        if key not in boxes and a and b and b.key == key and a.key.startswith(key) and 0 < len(a.key) - len(key) <= 2:
+            # A unit or degree mark can contribute an extra digit to Tesseract's word.
+            key = a.key
+        matched = boxes.get(key, ())
         if field.protected or sa == sb or "±" in sa | sb or counts[field.key] != 1 or len(matched) != 1:
             continue
         word, box, word_field = matched[0]

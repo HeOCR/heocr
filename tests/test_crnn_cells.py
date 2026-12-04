@@ -225,6 +225,14 @@ class ConfidenceGateTest(unittest.TestCase):
     def test_a_line_with_no_characters_is_empty_not_doubtful(self) -> None:
         self.assertEqual(self.read(-9.0, {"heocr.crnn.min_confidence": "0.99"}), "")
 
+    def test_settling_can_inspect_a_below_threshold_read_without_using_its_words(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            reader = reader_with(FakeSession(32, metadata={"heocr.crnn.min_confidence": "0.9"}, logit=1.1), directory)
+            reading, = reader.read_many([self.CROP], retain_signs=True)
+            self.assertTrue(reading.signs_only)
+            self.assertEqual(reading.text, "א")
+            self.assertIsNone(reader.recognize(self.CROP))
+
     def test_an_invalid_minimum_confidence_is_refused(self) -> None:
         for value in ("0", "1.5", "-1", "high", "nan"):
             with self.subTest(value=value):

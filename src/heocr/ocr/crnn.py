@@ -134,14 +134,14 @@ def comparison_lost(first: str, second: str) -> bool:
 def _left_to_tesseract(first: str, reading: "LineReading") -> "LineReading | None":
     """The entry for a line that is mostly Latin and so keeps Tesseract's text but for codes, mail addresses and temperatures (``latin_line``): that text, and in
     ``signs`` the figures the two read differently. None for any other line."""
-    if not mostly_latin(first, reading.text):
+    if reading.signs_only or not mostly_latin(first, reading.text):
         return None
     kept = _with_polarity(first, reading, latin_line(first, reading.text))
     text = kept.text
     one, two = Counter(figures(text)), Counter(figures(reading.text))
     signs = tuple(" ".join(filter(None, [*(a - b).elements(), sign])) for a, b, sign in ((one, two, kept.signs[0]), (two, one, kept.signs[1])))
     return LineReading(text, signs=signs, confidence=None if text == first else reading.confidence,
-                       polarity=kept.polarity)
+                       raw=kept.raw, polarity=kept.polarity)
 
 
 def figures_differ(first: str, second: str) -> bool:
@@ -166,6 +166,7 @@ class LineReading(NamedTuple):
     raw: str | None = None  # the ordered model reading before settling signs
     polarity: tuple[str, str] = ("", "")  # the original fields where the signs disagree
     printed_sign: str | None = None  # an unambiguous glyph from the image, when it changes the result
+    signs_only: bool = False  # the line was below the reader's text-confidence limit
 
 
 def _with_polarity(first: str, reading: LineReading, text: str) -> LineReading:
@@ -194,7 +195,7 @@ def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
     """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction, and
     with its look-alikes settled by it."""
     if not first.strip():
-        return _with_polarity(first, reading, reading.text)
+        return _with_polarity(first, reading, first if reading.signs_only else reading.text)
     reading = reading._replace(text=settle_look_alikes(reading.text, first), left=reading.left and settle_look_alikes(reading.left, first))
 
     def near(text):
@@ -204,6 +205,8 @@ def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
         english = re.search("[A-Za-z]{2}", reading.left) and not re.search("[א-ת]", reading.left + first)
         if english or near(reading.left) > near(reading.text):
             reading = reading._replace(text=reading.left)
+    if reading.signs_only:
+        return _with_polarity(first, reading, first)
     signs = signed(first), signed(reading.text)
     if sorted(signs[0]) == sorted(signs[1]):
         signs = [], []
@@ -218,6 +221,17 @@ def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
     return _with_polarity(first, reading._replace(signs=tuple(map(" ".join, signs))), text)
 
 
+def _for_settling(reader, crops, **options):
+    if isinstance(getattr(reader, "min_confidence", None), (int, float)):
+        options["retain_signs"] = True
+    return reader.read_many(crops, **options)
+
+
+def _settled_order(reading, first, words):
+    reading = reading and ordered_as(reading, first, words)
+    return reading if reading and (not reading.signs_only or any(reading.polarity)) else None
+
+
 def _settles_words(reader) -> bool:
     """Whether the model is the reader of modern scans (or the caller's own), for which ``settle_unsure_words`` was chosen."""
     return getattr(reader, "settles_words", True)
@@ -225,6 +239,8 @@ def _settles_words(reader) -> bool:
 
 def _settled_by(reader, reading: LineReading, words) -> str:
     """The line with Tesseract's words where its reader is unsure, or for older print with Tesseract's niqqud on single words."""
+    if reading.signs_only:
+        return reading.text
     return settle_unsure_words(reading.text, reading.unsure, words) if _settles_words(reader) else pointed_words(reading.text, words)
 
 
@@ -399,7 +415,7 @@ class CrnnReader:
         image = crop.convert("L").resize((width, self.height), Image.Resampling.BILINEAR)
         return width, (1.0 - self._np.asarray(image, dtype=self._np.float32) / 255.0)
 
-    def _read(self, frames, *, word_confidence=False, alternatives=True) -> LineReading | None:
+    def _read(self, frames, *, word_confidence=False, alternatives=True, retain_signs=False) -> LineReading | None:
         """One line's reading from its frames; None below the model's minimum confidence."""
         np = self._np
         tokens = frames.argmax(axis=-1)
@@ -408,10 +424,14 @@ class CrnnReader:
         best = probabilities.max(axis=-1)
         # The mean over the frames that emit a character; a line that emits none is empty.
         confidence = float(best[tokens != 0].mean()) if (tokens != 0).any() else None
-        if self.min_confidence is not None and confidence is not None and confidence < self.min_confidence:
+        signs_only = self.min_confidence is not None and confidence is not None and confidence < self.min_confidence
+        if signs_only and not retain_signs:
             return None
         characters, sure = ctc_characters(tokens, self.alphabet, best, WIDE_GAP * self.height / STRIDE)
         characters = round_letters(characters)
+        if signs_only:
+            return LineReading(samekh_in_words(self._logical(characters)[0]),
+                               left=samekh_in_words(logical_left_to_right(characters)), confidence=confidence, signs_only=True)
         # The model writes the line as it looks, left to right, and a figure stands the same way there as in the text.
         found = tuple((m.group(), min(sure[m.start():m.end()])) for m in _FIGURE.finditer(characters))
         unsure = frozenset(m.group()[::-1] for m in _HEBREW_WORD.finditer(characters) if min(sure[m.start():m.end()]) < UNSURE_LETTER)
@@ -466,7 +486,7 @@ class CrnnReader:
         readings = self.read_many(crops, word_confidence=word_confidence, alternatives=alternatives)
         return readings if word_confidence else [None if reading is None else reading.text for reading in readings]
 
-    def read_many(self, crops, *, word_confidence=False, alternatives=True) -> list[LineReading | None]:
+    def read_many(self, crops, *, word_confidence=False, alternatives=True, retain_signs=False) -> list[LineReading | None]:
         """Read many line crops: each line's text and figures, or None below the model's minimum confidence.
 
         Dynamic batches group at most BATCH_LINES crops of similar widths and
@@ -497,7 +517,7 @@ class CrnnReader:
                 raise ValueError("CRNN ONNX model returned incompatible line logits")
             for row, i in enumerate(group):
                 results[i] = self._read(logits[row, :tensors[i][0] // STRIDE],
-                                        word_confidence=word_confidence, alternatives=alternatives)
+                                        word_confidence=word_confidence, alternatives=alternatives, retain_signs=retain_signs)
         return results
 
 
@@ -541,13 +561,13 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
             continue
         work.append((block, boxes))
     options = {"word_confidence": True} if doc.options.get("crnn", {}).get("word_confidence") else {}
-    everything = reader.read_many([image.crop(box) for _, boxes in work for box in boxes], **options)  # one pass over the page's lines
+    everything = _for_settling(reader, [image.crop(box) for _, boxes in work for box in boxes], **options)
     position = 0
     for block, boxes in work:
         readings = everything[position:position + len(boxes)]
         position += len(boxes)
         original = block.text
-        readings = [reading and ordered_as(reading, line.text, line._words) for line, reading in zip(block.lines, readings, strict=True)]
+        readings = [_settled_order(reading, line.text, line._words) for line, reading in zip(block.lines, readings, strict=True)]
         readings = [reading and reading._replace(text=_settled_by(reader, reading, line._words)) for line, reading in zip(block.lines, readings, strict=True)]
         latin = [reading and _left_to_tesseract(line.text, reading) for line, reading in zip(block.lines, readings, strict=True)]
         readings = [entry if entry and entry.text != line.text else reading for entry, line, reading in zip(latin, block.lines, readings, strict=True)]
@@ -643,15 +663,15 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
     paper = int(median(gray.resize((32, 32)).tobytes()))
     first = {i: line for line, i in read}
     crops = [found.cut(gray, piece, found._near(pieces, i), paper)[0] for i, piece in enumerate(pieces)]
-    readings = reader.read_many(crops)
+    readings = _for_settling(reader, crops)
     out = []
     for i, (piece, reading) in enumerate(zip(pieces, readings)):
         line = first.get(i)
         before = line.text if line is not None else ""
         if reading is not None:
             seen = [(word.text, word.confidence) for word in line.words] if line is not None else ()
-            reading = ordered_as(reading, before, seen)
-            reading = reading._replace(text=_settled_by(reader, reading, seen)) if not _settles_words(reader) else reading
+            reading = _settled_order(reading, before, seen)
+            reading = reading._replace(text=_settled_by(reader, reading, seen)) if reading and not _settles_words(reader) else reading
         latin = _left_to_tesseract(before, reading) if line is not None and reading is not None else None
         if latin and latin.text != before:
             reading = latin
@@ -722,13 +742,13 @@ def reread_lines(doc, image, lines) -> list[LineReading] | None:
             return None
         boxes.append(box)
     to_read = [k for k, line in enumerate(lines) if line.text.strip()]
-    found = dict(zip(to_read, reader.read_many([image.crop(boxes[k]) for k in to_read])))
+    found = dict(zip(to_read, _for_settling(reader, [image.crop(boxes[k]) for k in to_read])))
     readings = []
     read_any = False
     for k, line in enumerate(lines):
         reading = found[k] if k in found else LineReading("")
         seen = [(word.text, word.confidence) for word in line.words]
-        reading = reading and ordered_as(reading, line.text, seen)
+        reading = _settled_order(reading, line.text, seen)
         reading = reading._replace(text=_settled_by(reader, reading, seen)) if reading and not _settles_words(reader) else reading
         if reading is not None and line.text.strip() and (latin := _left_to_tesseract(line.text, reading)):
             latin = _with_printed_sign(latin, image, boxes[k])

@@ -3,7 +3,7 @@ import unittest
 from PIL import Image, ImageDraw
 
 from heocr.ocr.crnn import LineReading, number_reading, ordered_as
-from heocr.ocr.polarity import correct_printed_sign, word_signs
+from heocr.ocr.polarity import correct_printed_sign, printed_sign, word_signs
 from heocr.ocr.settle import settle
 from tests.synth.sign_settlement import cases, check
 
@@ -38,11 +38,32 @@ class PolarityTest(unittest.TestCase):
                                     lambda crop: crop), ("A: -28kg B: +17°C", "- +"))
         self.assertEqual(word_signs(first, second, "A: 28kg B: 17°C", (("-28kg", minus), ("28", plus)),
                                     lambda crop: crop), ("A: 28kg B: 17°C", None))
+        self.assertEqual(word_signs("A: 170+", "A: 17°C-", "A: 17°C", (("170+", plus),), lambda crop: crop),
+                         ("A: +17°C", "+"))
+
+    def test_wide_plus_and_a_narrow_digit_four_are_distinguishable(self):
+        crop = Image.new("L", (120, 34), 248)
+        draw = ImageDraw.Draw(crop)
+        draw.line((8, 17, 31, 17), fill=35, width=3)
+        draw.line((19, 10, 19, 24), fill=35, width=3)
+        draw.line((40, 17, 55, 17), fill=35, width=2)
+        draw.line((49, 5, 49, 28), fill=35, width=2)
+        draw.rectangle((65, 5, 76, 28), fill=35)
+        self.assertEqual(printed_sign(crop, inner=True), "+")
+        self.assertIsNone(printed_sign(crop.crop((37, 0, 120, 34)), inner=True))
 
     def test_generated_sign_agreement_ignores_confidence_unit_and_placement(self):
         for case in cases(1200):
             with self.subTest(case=case):
                 check(case)
+
+    def test_below_threshold_words_stay_out_but_sign_disagreements_stay_in(self):
+        result = ordered_as(LineReading("Skewed -17 mm", confidence=.3, signs_only=True), "Actual +17 mm")
+        self.assertEqual(result.text, "Actual 17 mm")
+        self.assertEqual(result.polarity, ("+17", "-17"))
+        result = ordered_as(LineReading("Skewed 17 mm+", confidence=.3, signs_only=True), "Actual 17 mm")
+        self.assertEqual(result.text, "Actual +17 mm")
+        self.assertEqual(result.polarity, ("17", "17 mm+"))
 
     def test_signs_are_matched_to_values_even_when_their_order_differs(self):
         reading = ordered_as(LineReading("חשיפה: -17°C, +11°C"), "חשיפה: -11°C, +17°C")
