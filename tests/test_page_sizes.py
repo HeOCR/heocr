@@ -2,6 +2,7 @@
 pages, invented text only."""
 
 import unittest
+from io import BytesIO
 from unittest import mock
 
 import pypdfium2 as pdfium
@@ -109,6 +110,19 @@ class ReadingTest(unittest.TestCase):
             for value, right in zip(box, boxes[1]):
                 self.assertAlmostEqual(value, right, delta=1.5)
         self.assertIn("שורה ראשונה", "".join(b.text for b in doc.blocks if b.page == 4))
+
+    def test_a_page_of_no_size_and_image_files_of_no_resolution(self):
+        flat = make_pdf([PdfPage(width=0, height=0, rasters=[(0, 0, 595, 842, scan())]), page_at(200)])
+        doc, _ = self.extract(flat)
+        self.assertEqual(len(doc.pages), 2)
+        self.assertIn("שורה", "".join(b.text for b in doc.blocks if b.page == 1))
+        for dpi in (0, 1, 10_000):
+            with self.subTest(dpi=dpi):
+                body = BytesIO()
+                scan().save(body, "TIFF", dpi=(dpi, dpi))
+                doc, _ = self.extract(body.getvalue())
+                self.assertIn("dpi_assumed", doc.pages[0].flags)
+                self.assertIn("שורה", doc.text)
 
     def test_a_large_page_with_text_and_a_picture_is_rendered_within_bounds(self):
         page = PdfPage(width=119_000, height=168_000, rasters=[(10_000, 10_000, 90_000, 60_000, scan((1600, 1100)))],
