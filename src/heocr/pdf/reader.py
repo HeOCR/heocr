@@ -22,7 +22,7 @@ from heocr import repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
-from heocr.ocr import beside, lone, orientation, rowsums
+from heocr.ocr import beside, lone, margin_heads, orientation, rowsums
 from heocr.ocr import signs as mark_shapes
 from heocr.ocr.tesseract import Asking, OcrLine, OcrResult, OcrWord, ReadLater, Tesseract, forget_ahead, read_wanted
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
@@ -3786,6 +3786,15 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if signatories is not None:
             untabled = OcrResult(signatories, untabled.line_model_sha256)
             flags = flags + ["reading_order_ocr_signatories"]
+        elif columns is None and not unruled:
+            separated, cuts = margin_heads.split(untabled.lines)
+            if cuts:
+                items = beside.in_items(separated)
+                untabled = OcrResult(separated if items is None else items, untabled.line_model_sha256)
+                flags = flags + ["ocr_margin_headings_split"]
+                if items is not None:
+                    columns = items
+                    flags = flags + ["reading_order_ocr_items"]
     read = _ocr_blocks(doc, index, engine, untabled, scale,
                        form_tables=form_tables, margin_page=margin_page, line_records=line_records)
     if columns is None and _order_ocr_paragraphs(doc.blocks, first):

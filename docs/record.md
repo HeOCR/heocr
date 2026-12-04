@@ -143,6 +143,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `reading_order_ocr_adjusted_unverified` (consecutive OCR paragraphs in the same visual column were put in vertical order);
   - `reading_order_ocr_items` (short entries beside a wider column, such as margin headings or the amounts of a price list, were put with the item whose first line they are level with: before it on the side where reading begins, after it on the other side);
   - `reading_order_ocr_signatories` (two signers who stand side by side: each name was put with the office printed below it);
+  - `ocr_margin_headings_split` (the OCR word boxes supported separating a short margin heading from the body at the gutter).
   - `reading_order_ocr_bands_unverified` (a long printed rule separates OCR regions, so the upper columns come before the lower region);
   - `reading_order_ocr_margin_numbers_unverified` (isolated RTL margin numbers were placed before the OCR lines they align with);
   - `reading_order_region_appended`, `reading_order_region_placed` (an image region's text, placed among the layer's blocks by its top edge), `reading_order_rotated_appended`;
