@@ -15,18 +15,22 @@ SCAN = {"cmd": None, "lang": "heb", "psm": 3, "model": "heocr_modern_measured", 
 
 
 class WhereTest(unittest.TestCase):
-    def reads(self, *, settings=None, photo=False, page_class="T5", lang="heocr_modern_measured", psm=3, given=None, rtl=True):
+    def reads(self, *, settings=None, photo=False, page_class="T5", signals=None, lang="heocr_modern_measured", psm=3, given=None, rtl=True):
         """The line model while the page is read, and after it."""
         doc = SimpleNamespace(_ocr_settings={**SCAN, **(settings or {})}, _crnn=given, _photo=photo, _rtl=rtl,
                               _hybrid=None, _handwriting=None, _table_proposer=None)
         with mock.patch.object(reader, "engine_for", return_value=SimpleNamespace(lang=lang, psm=psm)), \
                 mock.patch("heocr.ocr.crnn.line_reader_for", return_value="ours"):
-            with reader._own_line_reader(doc, page_class):
+            with reader._own_line_reader(doc, page_class, signals or {}):
                 inside = doc._crnn
         return inside, doc._crnn
 
     def test_a_scan_of_a_modern_document(self):
         self.assertEqual(self.reads(), ("ours", None))
+
+    def test_a_pdf_page_is_a_scan_when_its_image_fills_it(self):
+        self.assertEqual(self.reads(signals={"image_coverage": 0.97})[0], self.reads()[0])
+        self.assertIsNone(self.reads(signals={"image_coverage": 0.6})[0])  # a chart alone on its page
 
     def test_everything_else_is_left_as_it_was(self):
         for case in ({"photo": True}, {"page_class": "T1"}, {"page_class": "T4"}, {"lang": "heb"}, {"lang": "heocr_pointed"}, {"psm": 4},
@@ -42,7 +46,7 @@ class WhereTest(unittest.TestCase):
         doc = SimpleNamespace(_ocr_settings=SCAN, _crnn=None, _photo=False, _rtl=True, _hybrid=None, _handwriting=None, _table_proposer=None)
         with mock.patch.object(reader, "engine_for", return_value=SimpleNamespace(lang="heocr_modern_measured", psm=3)), \
                 mock.patch("heocr.ocr.crnn.line_reader_for", return_value="ours"), self.assertRaises(KeyError):
-            with reader._own_line_reader(doc, "T5"):
+            with reader._own_line_reader(doc, "T5", {}):
                 raise KeyError
         self.assertIsNone(doc._crnn)
 

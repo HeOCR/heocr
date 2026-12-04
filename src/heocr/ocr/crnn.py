@@ -14,6 +14,7 @@ from typing import NamedTuple
 
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
+from heocr.ocr.settle import settle
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
@@ -155,13 +156,15 @@ def ordered_as(reading: LineReading, first: str) -> LineReading:
     if not first.strip():
         return reading
     reading = reading._replace(text=settle_look_alikes(reading.text, first), left=reading.left and settle_look_alikes(reading.left, first))
-    if reading.left is None or reading.left == reading.text:
-        return reading
 
     def near(text):
         return SequenceMatcher(None, first, text, autojunk=False).ratio()
 
-    return reading._replace(text=reading.left) if near(reading.left) > near(reading.text) else reading
+    if reading.left is not None and reading.left != reading.text:
+        english = re.search("[A-Za-z]{2}", reading.left) and not re.search("[א-ת]", reading.left + first)
+        if english or near(reading.left) > near(reading.text):
+            reading = reading._replace(text=reading.left)
+    return reading._replace(text=settle(reading.text, first))
 
 
 def _sureness(line) -> float:

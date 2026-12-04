@@ -2702,14 +2702,20 @@ def _ordinary_reading(doc: Document) -> bool:
             and not any((doc._hybrid, doc._handwriting, doc._table_proposer)))
 
 
+def _is_scan(page_class, signals) -> bool:
+    """Whether a page is a scan and nothing else: an image file, or a PDF page without a text layer that its images fill. A page that
+    only holds a chart or a drawing is none."""
+    return page_class == "T5" and signals.get("image_coverage", 1.0) >= PAGE_IMAGE
+
+
 @contextmanager
-def _own_line_reader(doc: Document, page_class):
-    """Let HeOCR's line reader (``heocr.models.LINE_READER``) read the lines of a page that is a scan of a modern document: a page
-    without a usable text layer, not a photo, laid out in the ordinary way and read with the default model. On every other page, in
+def _own_line_reader(doc: Document, page_class, signals):
+    """Let HeOCR's line reader (``heocr.models.LINE_READER``) read the lines of a page that is a scan of a modern document
+    (``_is_scan``), not a photo, laid out in the ordinary way and read with the default model. On every other page, in
     images on pages with text, and where the caller gave a line model, nothing changes."""
     settings = doc._ocr_settings or {}
     if (doc._crnn is not None or not settings.get("line_reader") or settings.get("model") == "auto" or doc._photo
-            or page_class != "T5" or not doc._rtl or not _ordinary_reading(doc)
+            or not _is_scan(page_class, signals) or not doc._rtl or not _ordinary_reading(doc)
             or getattr(engine_for(doc), "lang", None) != LINE_READER_WITH or engine_for(doc).psm != 3):
         yield
         return
@@ -2775,7 +2781,7 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
         rendered = _photo_in_pdf(page, signals)  # a phone scanning app's page: one photo and no text layer
         photo_in_pdf = rendered is not None
     doc._photo = (page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height)
-    with _own_line_reader(doc, page_class):
+    with _own_line_reader(doc, page_class, signals):
         _ocr_page_as_found(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
 
 
@@ -4319,7 +4325,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 checked = bool(text.strip()) and numbers is not None and any(ch.isdigit() for ch in text)
                 if checked:
                     text, readings, second = _second_number_reading(numbers, crop, dpi, psm, first, cell_flags, checks)
-                    if readings and not cell_crnn:
+                    if readings:
                         text = _with_marks(result, text)
                 if half is not None:
                     taken = _take_half_reading(half, text, second, numbers, crop, dpi)
@@ -4329,7 +4335,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                         readings = [r for r in (readings or [first, second]) if r is not None] + [half]
                         if not text.strip():
                             empty -= 1
-                        text = half["text"] if cell_crnn else _with_marks(result, half["text"])
+                        text = _with_marks(result, half["text"])
                         second = None  # settled: the half-resolution reading is confirmed by its own evidence
                 # A third reading that agrees with the cell's text confirms it.
                 confirmed = half is not None and half["text"] == text.strip()
