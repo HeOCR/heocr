@@ -56,7 +56,10 @@ def preview_pdf(page, edge):
                         return jpeg.copy()
                 except (OSError, ValueError, Image.DecompressionBombError):
                     pass
-    scale = min(2.0, edge / max(page.get_size()))
+    width, height = page.get_size()
+    if min(width, height) <= 0:
+        return None  # the PDF reader recovers the page's visible box
+    scale = min(2.0, edge / max(width, height))
     return page.render(scale=scale, grayscale=True).to_pil()
 
 

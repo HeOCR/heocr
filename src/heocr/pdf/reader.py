@@ -871,14 +871,17 @@ def read_pdf(body: bytes, doc: Document) -> None:
             from heocr.ocr import pointed_probe
 
             def preview(index, *, detail=False):
-                with closing(pdf[index]) as page:
-                    if detail:
-                        return _render(page)[0]
-                    if not doc.options.get("force_ocr"):
-                        with closing(page.get_textpage()) as text:
-                            if text.count_chars():
-                                return None
-                    return pointed_probe.preview_pdf(page, pointed_probe.EDGE)
+                try:
+                    with closing(pdf[index]) as page:
+                        if detail:
+                            return _render(page)[0]
+                        if not doc.options.get("force_ocr"):
+                            with closing(page.get_textpage()) as text:
+                                if text.count_chars():
+                                    return None
+                        return pointed_probe.preview_pdf(page, pointed_probe.EDGE)
+                except pdfium.PdfiumError as exc:
+                    raise OSError("PDF page could not be sampled") from exc
 
             routes.detect_pointed(doc, pages, preview)
         verdict = document_is_rtl(pdf, pages)

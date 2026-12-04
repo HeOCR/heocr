@@ -201,8 +201,6 @@ def detect_pointed(doc, page_count, read_page) -> None:
         return
     samples = []
     for index in probe.page_indexes(page_count):
-        if time_up(doc):
-            return
         try:
             image = read_page(index)
             if image is not None:
@@ -211,7 +209,7 @@ def detect_pointed(doc, page_count, read_page) -> None:
         except (OSError, ValueError, EOFError, Image.DecompressionBombError):
             continue  # the regular reader accounts for unreadable pages
     checked = sum(sample.checked for _, sample in samples)
-    if not checked or time_up(doc):
+    if not checked:
         return
     marked = sum(sample.marked for _, sample in samples)
     record = {"mode": "marks", "domain": DEFAULT_DOMAIN, "model": settings["model"],
@@ -230,6 +228,8 @@ def detect_pointed(doc, page_count, read_page) -> None:
     windows = sorted(((i, p) for i, p in samples if p.strip), key=lambda v: (-v[1].strip_marks, -v[1].marked, v[0]))[:2]
     if len(windows) < 2:
         record["reason"] = "too_few_pointed_pages"
+        return
+    if time_up(doc):
         return
     specialist = model_for("pointed")
     try:
