@@ -6,6 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **PDFs: a scan with a page size that cannot be right is read.** A scan that says 1 dpi makes a page of 1,240 inches, and the whole document ended in an error. Such a page is now read at the resolution its picture plausibly has (flag `page_size_corrected`), also when it is far too small. A page that still can't be loaded or rendered is reported as unread (`pdf_page_unreadable`), and the other pages are read (#381).
 - **Scans are read better: heocr has its own line reader for them, on by default.** Tesseract still finds the lines of the page; the new reader, which is in the wheel, reads them. Tesseract's text stays where the reader is unsure. Numbers the two read differently are flagged, with both readings in the record. Signs such as +, #, &, @ and / come from Tesseract, and so do lines that are mostly English. Photos, PDFs with a text layer, old, pointed and literary print are read as before. `--no-ocr-line-reader` (`ocr_line_reader=False`) turns it off. A page takes about 0.5 to 1 second longer.
 
 - **Scans: each signer stays with the office printed below their name.** In a two-column signature block, the names used to come out together, followed by both offices.

@@ -153,7 +153,8 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `text_layer_ignored`, `text_layer_visual_order`, `text_sideways_on_screen`;
   - `text_layer_whitespace_draws_ink` (several standalone Type 3 objects decode as spaces but paint visible glyphs, so the damaged text layer takes the T3 route);
   - `rotated_text_read`, `rotated_text_not_read`, `text_outside_page`, `page_rotated`;
-  - `possible_spread`, `spread_split`.
+  - `possible_spread`, `spread_split`;
+  - `page_size_corrected` (the PDF states a page size that cannot be right, such as 1,240 inches for a scan that says 1 dpi, and one picture covers the page: `width`, `height` and all boxes are those of the page at the resolution its picture plausibly has. The page signal of the same name has the `stated_size` in points and that `dpi`).
 - **OCR:**
   - `ocr_unverified`, `ocr_short_for_ink`, `ocr_empty_with_ink`, `render_dpi_reduced`, `deskewed`;
   - `ocr_found_no_text` (a page that OCR read and got no text from; `unread` has an entry with the same name);
@@ -237,6 +238,7 @@ Reasons are an open list. Those in use:
 | `table_figure_unconfirmed` | A table cell on a photo with one or two digits that no second reading bore out: the cell is empty, and the entry has its place and what was read |
 | `text_layer_unmapped_glyphs` | The PDF text layer has glyphs without recoverable Unicode and whole-page OCR did not supply a complete reading. The page signal of the same name counts them. Text read from the layer shows U+FFFD in place of an unresolved glyph. |
 | `pdf_outlined_heading_unread` | A row of filled, letter-like PDF outlines above body text may be a missing heading. The unread entry locates the row in the page frame. The page is partial, and `outlined_headings_unread` counts the rows. |
+| `pdf_page_unreadable` | A PDF page that can't be loaded or rendered: it has no text, the detail says why, and the other pages are read. The page flag has the same name |
 | `pdf_page_no_text` | A PDF page produced no text and has no more specific page diagnostic. Every PDF page without text gets a page flag of this name. The document flag `pdf_pages_without_text` summarizes their presence. |
 | `rotated_text_not_read` | Characters drawn at an angle other than vertical |
 | `text_outside_page` | Characters drawn outside the page's visible box |
