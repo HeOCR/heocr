@@ -78,6 +78,32 @@ def _component_labels(ink):
     return labels, np.asarray(stats)
 
 
+def without_mark_pieces(detections: list[pieces.Piece]) -> list[pieces.Piece]:
+    """Let a line crop read mark-sized pieces over its interior with its letters.
+
+    A short piece stays separate near a line end or outside the narrow band
+    around that line, including pieces in the margin.
+    """
+    parents = [piece for piece in detections if piece.width >= 8 * piece.height]
+
+    def over_line(mark):
+        for parent in parents:
+            height = parent.height
+            if mark.height > 0.39 * height or mark.width > 1.35 * height:
+                continue
+            x = mark.centre[0] - parent.centre[0]
+            y = mark.centre[1] - parent.centre[1]
+            c, s = math.cos(parent.angle), math.sin(parent.angle)
+            along = x * c + y * s
+            away = y * c - x * s - parent.offset(along)
+            if (abs(along) <= (parent.width - mark.width) / 2 - 0.45 * height
+                    and 0.24 * height < abs(away) <= 0.70 * height):
+                return True
+        return False
+
+    return [piece for piece in detections if not over_line(piece)]
+
+
 class InkPadding:
     """A page's cuts, where detached ink just outside a piece justifies a wider crop."""
 

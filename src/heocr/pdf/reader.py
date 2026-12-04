@@ -3066,9 +3066,11 @@ def _ocr_print_pieces(doc, index, page, width, height, page_class, signals, text
     pieces = detector.find(image)
     if not pieces or not found.upright(pieces):
         return False
-    from heocr.ocr.ink_padding import InkPadding
+    from heocr.ocr.ink_padding import InkPadding, without_mark_pieces
 
     pieces = found.cut_apart(image, pieces)
+    if (doc._ocr_settings or {}).get("model") == "heocr_pointed":
+        pieces = without_mark_pieces(pieces)
     padding = InkPadding(image, pieces)
     try:
         read = crnn.read_pieces(doc, image, pieces, [], scale, crop=padding.crop)

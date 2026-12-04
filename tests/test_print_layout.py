@@ -10,12 +10,21 @@ import heocr
 from heocr.contract import Document
 from heocr.models import PRINT_LINE_READER
 from heocr.ocr import crnn, pieces
-from heocr.ocr.ink_padding import InkPadding
+from heocr.ocr.ink_padding import InkPadding, without_mark_pieces
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from heocr.pdf import reader
 
 
 class PaddingTest(unittest.TestCase):
+    def test_mark_piece_in_the_line_stays_with_its_letters(self):
+        line = pieces.Piece((100, 50), 176, 20, 0.0)
+        mark = pieces.Piece((64, 61), 10, 5, 0.0)
+        verse_number = pieces.Piece((184, 58), 11, 6, 0.0)
+        page_number = pieces.Piece((100, 18), 12, 6, 0.0)
+        heading = pieces.Piece((80, 36), 64, 16, 0.0)
+        named = [line, mark, verse_number, page_number, heading]
+        self.assertEqual(without_mark_pieces(named), [line, verse_number, page_number, heading])
+
     def test_detached_points_can_expand_a_cut_without_taking_the_neighbour(self):
         image = Image.new("L", (200, 120), 255)
         draw = ImageDraw.Draw(image)
@@ -54,10 +63,11 @@ class PrintLayoutTest(unittest.TestCase):
     def test_the_existing_photo_order_receives_lines_read_from_guarded_crops(self):
         doc = self.document()
         image = Image.new("L", (120, 60), 255)
-        piece = pieces.Piece((60, 22), 80, 12, 0.0)
-        box = [20, 16, 100, 28]
+        piece = pieces.Piece((60, 22), 96, 12, 0.0)
+        mark = pieces.Piece((68, 29), 6, 4, 0.0)
+        box = [12, 16, 108, 28]
         line = OcrLine("שלום", box, [94.0], ("1", "0"), [OcrWord("שלום", box, 94.0)])
-        detector = SimpleNamespace(find=lambda image: [piece])
+        detector = SimpleNamespace(find=lambda image: [piece, mark])
         with patch.object(pieces, "detector_for", return_value=detector), \
                 patch.object(reader, "engine_for", return_value=SimpleNamespace(psm=3)), \
                 patch.object(crnn, "read_pieces", return_value=[(line, 0)]) as read, \
@@ -65,6 +75,7 @@ class PrintLayoutTest(unittest.TestCase):
             chosen = reader._ocr_print_pieces(doc, 1, None, 120, 60, "T5", {}, reader.PageText(), [],
                                               (image, 1.0), None)
         self.assertTrue(chosen)
+        self.assertEqual(read.call_args.args[2], [piece])
         self.assertEqual(read.call_args.kwargs["crop"](0).mode, "L")
         self.assertTrue(blocks.call_args.kwargs["photo_order"])
         self.assertIn("ocr_print_pieces", doc.pages[0].flags)
