@@ -18,6 +18,7 @@ RULE = 5.0  # text line heights: connected dark pixels that reach this far are r
 SMALLEST = (0.7, 1.0)  # line heights: a cell is at least this high and this wide
 SOLID = 0.8  # of its hull: how much of it a cell fills; the paper around a table has the table as a hole
 HOLDS = 0.75  # of the pieces among a table's cells lie in them
+ACROSS = 0.6  # of the pieces that stand in a table's rows lie in it: with fewer, it is some of a table's columns only
 FULL = 0.6  # as many cells as rows times columns would give: with fewer, more than some merged ones are missing
 REACH = 40.0  # line heights from a piece without a cell of its own to the cells around it, at most
 CELLS = 4  # a table has at least this many
@@ -50,19 +51,20 @@ class Cells:
         label = self.at(*piece.centre)
         if label in grid.places:
             return grid.places[label]
-        c, s = math.cos(piece.angle), math.sin(piece.angle)
-
-        def reached(dx, dy):  # the first cell of the table that way
-            step = 2 / self.scale
-            for k in range(1, int(REACH * piece.height / step) + 1):
-                found = self.at(piece.centre[0] + k * step * dx, piece.centre[1] + k * step * dy)
-                if found in grid.places:
-                    return grid.places[found]
-            return None
-
-        beside, over = ([place for place in (reached(dx, dy), reached(-dx, -dy)) if place] for dx, dy in ((c, s), (-s, c)))
+        beside, over = self._beside(grid, piece), self._beside(grid, piece, math.pi / 2)
         # A cell over several rows or columns is named by the first of them, so the later one says more.
         return (max(row for row, _ in beside), max(column for _, column in over)) if beside and over and len(beside) + len(over) >= 3 else None
+
+    def _beside(self, grid: Grid, piece, turned: float = 0.0) -> list[tuple[int, int]]:
+        """The table's nearest cells on the two sides of a piece, or above and below it."""
+        c, s, step, found = math.cos(piece.angle + turned), math.sin(piece.angle + turned), 2 / self.scale, []
+        for way in (step, -step):
+            for k in range(1, int(REACH * piece.height / step) + 1):
+                label = self.at(piece.centre[0] + k * way * c, piece.centre[1] + k * way * s)
+                if label in grid.places:
+                    found.append(grid.places[label])
+                    break
+        return found
 
 
 def find(gray, pieces) -> Cells | None:
@@ -88,7 +90,15 @@ def _holds_its_text(cells: Cells, grid: Grid, pieces) -> bool:
         return False  # gaps in many lines have let cells run together
     left, top, right, bottom = (f(piece.centre[k] for piece in inside) for f, k in ((min, 0), (min, 1), (max, 0), (max, 1)))
     among = sum(left <= piece.centre[0] <= right and top <= piece.centre[1] <= bottom for piece in pieces)
-    return len(inside) >= HOLDS * among
+    if len(inside) < HOLDS * among:
+        return False
+    held = beside = 0
+    for piece in cut_at_lines(Cells(cells.labels, cells.scale, [grid]), pieces):
+        if cells.place(grid, piece) is not None:
+            held += 1
+        elif cells._beside(grid, piece):
+            beside += 1
+    return held >= ACROSS * (held + beside)  # else its rows go on beside it, in columns whose lines were missed
 
 
 def _find(gray, pieces, line: float, darker: float, blur: float, wider: int) -> tuple[Cells | None, int]:

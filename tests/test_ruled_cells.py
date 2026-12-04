@@ -101,6 +101,17 @@ class RuledCellsTest(unittest.TestCase):
         image, pieces, _ = drawn(gaps=[(r, c) for r in range(3) for c in (0, 1, 2)])
         self.assertIsNone(ruledcells.find(image, pieces))
 
+    def test_some_columns_of_a_wider_table_are_no_table(self):
+        # Two columns are closed off, and the same rows go on beside them: read alone, the two would tear the rows apart.
+        image, pieces, _ = drawn(columns=COLUMNS[:3])
+        more = [Piece((x, piece.centre[1]), 130, 24, 0.0) for x in (800, 960, 1120) for piece in pieces if piece.centre[0] < 420]
+        pen = ImageDraw.Draw(image)
+        for piece in more:
+            words(pen, (piece.centre[0] - 65, piece.centre[1]), (piece.centre[0] + 65, piece.centre[1]))
+        self.assertIsNotNone(ruledcells.find(image, pieces))
+        self.assertIsNotNone(ruledcells.find(image, pieces + more[:8]))  # a note beside a table
+        self.assertIsNone(ruledcells.find(image, pieces + more))
+
     def test_a_page_without_a_table(self):
         image = Image.new("L", (1300, 1000), 235)
         pen = ImageDraw.Draw(image)
