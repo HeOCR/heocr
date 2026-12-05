@@ -4228,6 +4228,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             running, column_lists = ordered, []
             columns = running
             flags = flags + ["reading_order_network"]
+            signals["reading_order_network_sure"] = dict(ordernet.LAST)
     untabled = OcrResult(place_column_lists(running, column_lists))
     if ticks and image is ticks_on:
         untabled = tickboxes.put_back(untabled, tickboxes.outside(ticks, [t.bbox for t in grids], scale), scale * 72, place=places.box)

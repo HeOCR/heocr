@@ -60,7 +60,10 @@ def parts(atoms, tables: list[Table], rtl: bool, path: str) -> list[Part] | None
         piece.number = number  # a row of the text layer says nothing about what belongs together
         piece.atoms = [a for w in piece.words for a in w.atoms]
         piece.text = logical_text(piece.atoms, rtl)[0]
-    order = ordernet.best_order(*ordernet.scores(pieces, unit, path))
+    before, after = ordernet.scores(pieces, unit, path)
+    order = ordernet.best_order(before, after)
+    ordernet.LAST.clear()
+    ordernet.LAST.update(ordernet.sureness(before, order))
     runs: list[list] = [[pieces[order[0]]]]
     for k in order[1:]:
         piece, last = pieces[k], runs[-1][-1]

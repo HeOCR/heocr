@@ -99,6 +99,18 @@ def scores(pieces, height, path: str):
     return before.astype(float), after.astype(float)
 
 
+LAST: dict = {}  # how sure the network was of the last order it gave (``sureness``)
+
+
+def sureness(before, order) -> dict:
+    """How sure the network is of an order: of each piece and the next, the chance it gives that they stand so; the mean and
+    the least of these."""
+    import numpy as np
+
+    p = 1 / (1 + np.exp(-np.clip(np.array([before[a, b] for a, b in zip(order, order[1:])]), -30, 30)))
+    return {"mean": round(float(p.mean()), 4), "least": round(float(p.min()), 4), "pieces": len(order)} if len(p) else {}
+
+
 def best_order(before, after, rounds: int = 60) -> list[int]:
     """The order with the highest sum of "before" over all pairs and of "directly after" over neighbours: from the pieces' own sums
     on, neighbouring runs of pieces change places as long as that gains something."""
@@ -144,7 +156,10 @@ def in_order(lines, path: str):
     pieces, height = cut(lines)
     if not 3 <= len(pieces) <= MOST:
         return None
-    order = best_order(*scores(pieces, height, path))
+    before, after = scores(pieces, height, path)
+    order = best_order(before, after)
+    LAST.clear()
+    LAST.update(sureness(before, order))
     runs: list[list] = []  # pieces of one line that follow one another are one line again
     for k in order:
         piece = pieces[k]
@@ -197,7 +212,11 @@ def groups(boxes, path: str, lean: float = 0.0):
     pieces = [_Level([b[0] + lean * (b[1] + b[3]) / 2, b[1], b[2] + lean * (b[1] + b[3]) / 2, b[3], b[4]], k) for k, b in enumerate(boxes)]
     height = median(p.y1 - p.y0 for p in pieces)
     blocks, last = [], None
-    for k in best_order(*scores(pieces, height, path)):
+    before, after = scores(pieces, height, path)
+    order = best_order(before, after)
+    LAST.clear()
+    LAST.update(sureness(before, order))
+    for k in order:
         piece = pieces[k]
         if last is not None and abs(piece.y0 + piece.y1 - last.y0 - last.y1) < 2 * ROW * height and 0 <= last.x0 - piece.x1 + 0.5 * height <= (WORD + 0.5) * height:
             blocks[-1][-1].append(piece.line)
