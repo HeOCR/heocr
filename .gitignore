@@ -9,4 +9,5 @@ src/heocr/models_data/*.traineddata
 
 src/heocr/models_data/*.onnx
 !src/heocr/models_data/orient-v1.onnx
+!src/heocr/models_data/order.onnx
 src/heocr/models_data/*.part

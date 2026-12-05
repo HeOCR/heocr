@@ -8,6 +8,8 @@ https://github.com/RivoksLab/ocrmypdf-hebrew, licensed under the Apache License 
 
 heocr's own orientation classifier, heocr/models_data/orient-v1.onnx (part of every install, under the Apache License 2.0), is described in
 heocr/models_data/NOTICE.orient-v1.
+heocr's own reading order network, heocr/models_data/order.onnx (part of every install, under the Apache License 2.0), is described in
+heocr/models_data/NOTICE.order; its training code is in research/reading_order_v1.
 
 The release wheel bundles four more model files, under the Apache License 2.0 or (uvdoc_flat_int8) the MIT License, each with its licence and notice in heocr/models_data/:
 - heocr_modern_measured.traineddata, HeOCR modern MEASURED, the default Hebrew recognizer (a fine-tune of Rivok Labs' Tesseract model
