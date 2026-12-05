@@ -84,6 +84,26 @@ def _marks(text: str) -> list[float]:
             sum("a" <= c.lower() <= "z" for c in s) / n, s[1:2] in ".)" and n > 1]
 
 
+CHARACTERS = " אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789.,:;-\"'()[]?!/%₪*=+&abcdefghijklmnopqrstuvwxyz"
+CODE = {c: i + 3 for i, c in enumerate(CHARACTERS)}
+SAME = str.maketrans({"״": '"', "׳": "'", "־": "-", "—": "-", "–": "-", "”": '"', "“": '"', "„": '"', "’": "'"})
+SEEN = 48  # characters of a piece's end and of its beginning that the text part reads
+
+
+def _codes(texts):
+    """The last and the first characters of each text as numbers, as the network's text part learned them."""
+    import numpy as np
+
+    other = len(CHARACTERS) + 3
+    ends, starts = np.zeros((len(texts), SEEN), np.int64), np.zeros((len(texts), SEEN), np.int64)
+    for k, text in enumerate(texts):
+        codes = [CODE.get(c, other) for c in text.lower().translate(SAME)]
+        tail, head = codes[-SEEN:], codes[:SEEN]
+        ends[k, SEEN - len(tail):] = tail
+        starts[k, :len(head)] = head
+    return ends, starts
+
+
 def scores(pieces, height, path: str):
     import numpy as np
 
@@ -95,6 +115,8 @@ def scores(pieces, height, path: str):
     given = {"box": np.array(boxes, np.float32), "H": np.array([height], np.float32),
              "line": np.array([p.number for p in pieces], np.int64), "tf": np.array([_marks(p.text) for p in pieces], np.float32)}
     wanted = {item.name for item in session.get_inputs()}
+    if "ea" in wanted:
+        given["ea"], given["eb"] = _codes([p.text for p in pieces])
     before, after = session.run(None, {key: value for key, value in given.items() if key in wanted})
     return before.astype(float), after.astype(float)
 
