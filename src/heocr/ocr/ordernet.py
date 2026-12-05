@@ -88,7 +88,11 @@ def scores(pieces, height, path: str):
     import numpy as np
 
     session = _session(path)
-    given = {"box": np.array([[p.x0, p.y0, p.x1, p.y1] for p in pieces], np.float32), "H": np.array([height], np.float32),
+    letters = [c for p in pieces for c in p.text if c.isalpha()]
+    # The network learned from Hebrew pages. An English page is one in the mirror: its first column is the left one.
+    mirrored = sum("א" <= c <= "ת" for c in letters) * 2 < len(letters)
+    boxes = [[-p.x1, p.y0, -p.x0, p.y1] if mirrored else [p.x0, p.y0, p.x1, p.y1] for p in pieces]
+    given = {"box": np.array(boxes, np.float32), "H": np.array([height], np.float32),
              "line": np.array([p.number for p in pieces], np.int64), "tf": np.array([_marks(p.text) for p in pieces], np.float32)}
     wanted = {item.name for item in session.get_inputs()}
     before, after = session.run(None, {key: value for key, value in given.items() if key in wanted})
