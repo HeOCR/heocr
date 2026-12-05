@@ -704,11 +704,13 @@ class BundledAndRoutesTest(unittest.TestCase):
 
         wheel.writestr("heocr/models_data/orient-v1.onnx", (PACKAGED_DIR / "orient-v1.onnx").read_bytes() if body is None else body)
         wheel.writestr("heocr/models_data/NOTICE.orient-v1", b"a notice")
+        wheel.writestr("heocr/models_data/order.onnx", (PACKAGED_DIR / "order.onnx").read_bytes())
+        wheel.writestr("heocr/models_data/NOTICE.order", b"a notice")
 
     def add_own_model_tar(self, sdist) -> None:
         from tests import PACKAGED_DIR
 
-        for name in ("orient-v1.onnx", "NOTICE.orient-v1"):
+        for name in ("orient-v1.onnx", "NOTICE.orient-v1", "order.onnx", "NOTICE.order"):
             sdist.add(PACKAGED_DIR / name, arcname=f"heocr-0.0/src/heocr/models_data/{name}")
 
     def test_the_repositorys_own_model_is_checked_in_the_wheel_and_the_sdist(self) -> None:

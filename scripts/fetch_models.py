@@ -30,10 +30,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from heocr.models import LINE_READER, MODELS, PHOTO_DETECTOR, SHEET_FLATTENER  # noqa: E402
+from heocr.ocr.ordernet import SHA256 as ORDER_SHA256  # noqa: E402
 from heocr.ocr.wayup import SHA256 as ORIENT_SHA256  # noqa: E402
 
-# HeOCR's own small model lives in the repository and is in every install: it is not fetched, but it is checked.
+# HeOCR's own small models live in the repository and are in every install: they are not fetched, but they are checked.
 ORIENT = "orient-v1.onnx"
+OWN = {ORIENT: (ORIENT_SHA256, "NOTICE.orient-v1"), "order.onnx": (ORDER_SHA256, "NOTICE.order")}
 
 TARGET = ROOT / "src" / "heocr" / "models_data"
 
@@ -50,7 +52,7 @@ def _check(body: bytes, model) -> None:
 
 def _only_the_bundled(names: list[str]) -> None:
     """Nothing but the bundled files may ride in models_data (a stale file left in the tree would)."""
-    allowed = {f"{m.name}{m.suffix}" for m in bundled_models().values()} | {ORIENT}
+    allowed = {f"{m.name}{m.suffix}" for m in bundled_models().values()} | set(OWN)
     for name in names:
         parts = name.split("/")
         if len(parts) >= 2 and parts[-2] == "models_data" and parts[-1].endswith((".traineddata", ".onnx", ".part")) \
@@ -59,19 +61,20 @@ def _only_the_bundled(names: list[str]) -> None:
 
 
 def _check_orient(names: list[str], read) -> None:
-    """The repository's own file is in the artifact once, with its pinned hash and its notice."""
-    for member, check in ((ORIENT, lambda body: hashlib.sha256(body).hexdigest() == ORIENT_SHA256),
-                          ("NOTICE.orient-v1", lambda body: len(body) > 0)):
-        found = [n for n in names if n.split("/")[-2:-1] == ["models_data"] and n.endswith("/" + member)]
-        if len(found) != 1:
-            raise SystemExit(f"fetch_models: expected exactly one models_data/{member}")
-        if not check(read(found[0])):
-            raise SystemExit(f"fetch_models: models_data/{member} is not the pinned file" if member == ORIENT
-                             else f"fetch_models: models_data/{member} is empty")
+    """The repository's own files are in the artifact once each, with their pinned hashes and their notices."""
+    for model, (sha256, notice) in OWN.items():
+        for member, check in ((model, lambda body, sha256=sha256: hashlib.sha256(body).hexdigest() == sha256),
+                              (notice, lambda body: len(body) > 0)):
+            found = [n for n in names if n.split("/")[-2:-1] == ["models_data"] and n.endswith("/" + member)]
+            if len(found) != 1:
+                raise SystemExit(f"fetch_models: expected exactly one models_data/{member}")
+            if not check(read(found[0])):
+                raise SystemExit(f"fetch_models: models_data/{member} is not the pinned file" if member == model
+                                 else f"fetch_models: models_data/{member} is empty")
 
 
 def _own_model_line() -> str:
-    return f"fetch_models: contains {ORIENT} (sha256 {ORIENT_SHA256}) and its notice"
+    return "fetch_models: contains " + " and ".join(f"{name} (sha256 {sha256})" for name, (sha256, _) in OWN.items()) + " and their notices"
 
 
 def _check_wheel(path: Path, models) -> None:

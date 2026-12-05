@@ -60,14 +60,17 @@ def check_models(require: bool) -> str:
 
     folder = Path(heocr.__file__).resolve().parent / "models_data"
     bundled = [m for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.SHEET_FLATTENER, models.LINE_READER) if m.bundled]
+    from heocr.ocr.ordernet import SHA256 as order_sha256
     from heocr.ocr.wayup import SHA256 as orient_sha256
 
-    orient = folder / "orient-v1.onnx"  # HeOCR's own model: in every install, not fetched
-    if not orient.is_file() or models.sha256_of(orient) != orient_sha256:
-        fail("orient-v1.onnx is missing from the installed package or is not the pinned file")
-    if not (folder / "NOTICE.orient-v1").is_file():
-        fail("NOTICE.orient-v1 does not ship with the package")
-    names = {f"{m.name}{m.suffix}" for m in bundled} | {orient.name}
+    own = {"orient-v1.onnx": (orient_sha256, "NOTICE.orient-v1"), "order.onnx": (order_sha256, "NOTICE.order")}  # HeOCR's own models: in every install, not fetched
+    for name, (sha256, notice) in own.items():
+        path = folder / name
+        if not path.is_file() or models.sha256_of(path) != sha256:
+            fail(f"{name} is missing from the installed package or is not the pinned file")
+        if not (folder / notice).is_file():
+            fail(f"{notice} does not ship with the package")
+    names = {f"{m.name}{m.suffix}" for m in bundled} | set(own)
     for stray in sorted(p.name for p in folder.iterdir() if p.suffix in (".traineddata", ".onnx", ".part") and p.name not in names):
         fail(f"{stray} is in models_data but is not a bundled file")
     present = []
@@ -88,7 +91,7 @@ def check_models(require: bool) -> str:
         for model in present:
             if models.locate(model).parent != folder:
                 fail(f"{model.name} was not found in the package with an empty model cache")
-    return f"{len(present)} of {len(bundled)} fetched model files, and orient-v1.onnx"
+    return f"{len(present)} of {len(bundled)} fetched model files, and orient-v1.onnx and order.onnx"
 
 
 def main() -> None:
