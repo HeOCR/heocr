@@ -2954,7 +2954,8 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
     if page is not None and rendered is None and page_class in OCR_CLASSES and _reads_photos(doc):
         rendered = _photo_in_pdf(page, signals)  # a phone scanning app's page: one photo and no text layer
         photo_in_pdf = rendered is not None
-    doc._photo = (page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height)
+    doc._photo = ((page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height)
+                  and not _ruled_straight(rendered, signals, flags))
     with _own_line_reader(doc, page_class, signals):
         _ocr_page_as_found(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
 
@@ -3016,6 +3017,17 @@ def _misread_tables(blocks, unread) -> bool:
     return misread >= MISREAD_CELLS_MIN or 0 < misread >= MISREAD_CELLS_SHARE * filled
 
 
+SCAN_CELLS_WHOLE = 0.97  # of rows times columns: as many closed cells has a scan's table whose cells the pieces are put into
+RULED_KEPT = 0.9  # of the filled cells of tables drawn with lines, as many has a reading that may take the place of another
+
+
+def _ruled_cells(blocks) -> int:
+    """How many filled cells stand in rows of tables drawn with lines. The lines say which words are a cell and which cells a row.
+    A reading without them takes cells of several lines apart, which is worse than a few misread cells."""
+    return sum(filled for block in blocks if block.kind == "table" and "unruled_table" not in block.flags
+               for row in block.cells or () if (filled := sum(bool(cell.text.strip()) for cell in row)) >= 2)
+
+
 def _joins_tables(blocks, others) -> bool:
     """Whether a table of ``blocks`` goes over two tables that stand beside each other in the other reading of the page: the
     columns of a page, each with a table of its own, would be one table with two unrelated rows in each of its rows."""
@@ -3048,7 +3060,8 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
     sure, _ = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn, confirm=True)
     if (sure is not None and _sure_letters(doc.blocks[first_block:]) * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0])
             and rows_apart(doc.blocks[first_block:]) <= rows_apart(ordinary[0])
-            and not _joins_tables(doc.blocks[first_block:], ordinary[0])):
+            and not _joins_tables(doc.blocks[first_block:], ordinary[0])
+            and _ruled_cells(doc.blocks[first_block:]) >= RULED_KEPT * _ruled_cells(ordinary[0])):
         record = doc.pages[-1]
         record.flags.append("ocr_pieces_for_misread_tables")
         if doc.options.get("check_numbers", "suspect") and rendered[1] * 72 < ocrretryfigures.RETRY_DPI:
@@ -3125,6 +3138,19 @@ def _taken_by_camera(image, signals, flags, width, height) -> bool:
     if signals.get("image_format") == "jpeg" and "dpi_assumed" in flags:
         return True
     return is_photo(image) and not (_scanned(signals, flags, width, height) and in_flat_tones(image))
+
+
+STRAIGHT_ROWS, STRAIGHT_WIDTH = 3, 0.3  # a grid has this many rows and this share of the page's width to speak for a flat page
+
+
+def _ruled_straight(rendered, signals, flags) -> bool:
+    """Whether the page has a table whose lines run exactly level and upright and close: no camera held by hand sees it so. Tinted
+    cells and pictures make the paper of a scan as uneven as a photo's."""
+    if signals.get("image_format") == "jpeg" and "dpi_assumed" in flags:
+        return False
+    image, scale = rendered
+    return any(len(table.rows) >= STRAIGHT_ROWS and max(len(row) for row in table.rows) >= 2
+               and (table.bbox[2] - table.bbox[0]) * scale >= STRAIGHT_WIDTH * image.width for table in tables_in(image, scale))
 
 
 PHOTO_PDF_PROBE_DPI = 40  # a page is looked at this small to tell whether its one image is a photo
@@ -3209,7 +3235,11 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 flags = flags + ["ocr_page_turned"]
         if not pieces or not found.upright(pieces):
             return None, turn
-        ruled = ruledcells.find(image.convert("L"), pieces) if doc._photo and OCR_TABLE_ROWS else None
+        ruled = ruledcells.find(image.convert("L"), pieces) if OCR_TABLE_ROWS else None
+        if ruled is not None and not doc._photo:
+            # The ordinary reading of a scan has its own grid. Where a pale line has gaps, cells run together here.
+            ruled.grids = [grid for grid in ruled.grids if len(grid.places) >= SCAN_CELLS_WHOLE * grid.rows * grid.columns]
+            ruled = ruled if ruled.grids else None
         if ruled is not None:
             pieces = ruledcells.cut_at_lines(ruled, pieces)
         pieces = found.cut_apart(image, pieces)
