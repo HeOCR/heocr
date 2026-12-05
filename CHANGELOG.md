@@ -7,6 +7,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 ## Unreleased
 
 - **Faint or thin print in pieces keeps its lines.** Pages that heocr reads piece by piece, such as photos and old books given as JPEG files without a resolution, could lose lines whose thin strokes Tesseract broke into specks: it found no line in the piece and gave no text. Such a piece is now read once more as a single line, at twice the resolution, and kept when it gives three words or more. When Tesseract's page layout cuts a page into rows that stand upright across the printed lines, the reading by pieces is taken instead, also when Tesseract is unsure of its words.
+- **Scanned tables: a plus is no longer read as a minus without a word.** In a ruled table on a faint scan, the line reader could read "+2.25" as "-2.25" in an eye prescription. When a cell's readings disagree on the sign, heocr now looks at the mark on the page: a plus has ink above and below its bar. If the mark doesn't tell, the cell keeps its reading, and the record lists it with all its readings (`table_cell_sign_unconfirmed`). A figure the line reader read differently from both other readers ("1.157" against "1.75") is not changed, but the cell is flagged as unconfirmed and the record lists all three readings. New cell flags: `table_cell_sign_checked`, `table_cell_figures_differ`.
 
 ## 0.4.3
 

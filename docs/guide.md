@@ -990,7 +990,7 @@ A digit group is repaired only when the second reading confirms one of its two r
 
 Each replacement is in the block's `checks.number_readings`, with both readings, their confidences and the model, and the block is flagged `numbers_from_second_reading`. A reading that was not used is logged with `used: false`.
 
-In scanned tables, each number cell keeps every model's reading in `readings`. A cell whose readings differ, neither confident, is flagged `table_cell_unconfirmed`. Cells that read as no number in a column of numbers, or as noise, are flagged too, and listed in `unread`.
+In scanned tables, each number cell keeps every model's reading in `readings`. A cell whose readings differ, neither confident, is flagged `table_cell_unconfirmed`. When the readings of a cell with one figure disagree on its plus or minus, the mark on the page decides (`table_cell_sign_checked`); if its shape is unclear, the cell is flagged `table_cell_sign_unconfirmed` and listed in `unread` with the readings. When the line reader's figure differs from two readings that agree on another figure, or three readings hold three figures, the cell keeps its text and is flagged `table_cell_figures_differ` and `table_cell_unconfirmed`, with the readings in `unread`. Cells that read as no number in a column of numbers, or as noise, are flagged too, and listed in `unread`.
 
 Without the `eng` model, heb reads the numbers alone, and the document is flagged `numbers_read_with_main_model`.
 

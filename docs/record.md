@@ -187,6 +187,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `table_open_sides_inferred` (a raster table's outer edges were inferred from its lower rule and internal dividers);
   - `ocr_grid_rectified` (the OCR route validated a perspective-corrected grid and returned its boxes in page coordinates);
   - `ocr_grid_cell_fallback` (isolated reads of a rectified grid failed validation, so the page was read without a grid mask);
+  - `table_cell_sign_checked` (the readings of a one-figure cell disagreed on its plus or minus, and the mark's shape on the scan decided it), `table_cell_sign_unconfirmed` (they disagreed and the shape did not tell: the text keeps its reading, the readings are in the cell and in `unread`), `table_cell_figures_differ` (the line reader's figure differs from two readings that agree on another, or three readings hold three figures: nothing is chosen, the cell is also `table_cell_unconfirmed` and named in `unread` with its readings);
   - `table_cells_ink_unread`, `table_cell_unconfirmed`, `table_cell_garbled`, `table_cell_not_a_number`, `faint_ink_read`, `number_read_at_half_resolution`, `merged_above`, `span_capped`.
 - **Numbers:**
   - `number_read_by_number_model`, `numbers_from_second_reading`;
@@ -233,7 +234,8 @@ Reasons are an open list. Those in use:
 | `image_not_read`, `image_too_small`, `image_too_large`, `image_blank`, `image_no_text_found`, `image_ocr_low_confidence`, `image_format_not_supported` | Embedded images and image files |
 | `number_possibly_missed` | Experimental `ocr_flag_numbers`: a second read of ink outside recognized words finds a possible missed number. Each word gets a `part_line` entry with its own `page` and `bbox` in the record's page frame. The primary text stays intact. The command line reports these entries on stderr and Markdown omits them. |
 | `table_row_ink_unread` | A table row with ink in its cells that OCR read none of |
-| `table_cell_unconfirmed` | A scanned table cell whose two readings disagree, neither confident; both readings are in the cell |
+| `table_cell_unconfirmed` | A scanned table cell whose two readings disagree, neither confident, or whose figure the readings disagree on (`table_cell_figures_differ`); the readings are in the cell |
+| `table_cell_sign_unconfirmed` | A scanned table cell of one figure whose readings disagree on its plus or minus, where the mark's shape does not tell; the detail names the readings |
 | `checkbox_state_unsure` | A printed tick box found with `ocr_tick_boxes` whose state is not clear: the text has no sign for it |
 | `digit_boxes_unsure` | A number written one digit to a box, found with `ocr_digit_boxes`, whose readings do not agree: the text has only what OCR made of the boxes |
 | `table_cell_garbled` | A scanned table cell OCR read as letters and marks no cell holds (a final letter inside a word, ₪ against a letter, digits fused with letters) |
