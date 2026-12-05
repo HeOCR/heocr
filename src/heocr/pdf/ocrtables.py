@@ -30,7 +30,7 @@ from __future__ import annotations
 import re
 
 from heocr.ocr.regions import INK_LEVEL, MIN_INK_PIXELS, MIN_INK_SHARE, has_ink, paper_level
-from heocr.pdf.tables import Rule, Table, _merge, find_tables
+from heocr.pdf.tables import OPEN_SIDE, SNAP, Rule, Table, _merge, find_tables
 
 MIN_RULE_PT = 40.0  # a ruling is at least this long (text strokes and underlined words are shorter)
 CELL_INSET_PT = 2.0  # crop this far inside the cell's rulings
@@ -145,8 +145,25 @@ def _open_sided_rows(horizontal: list[Rule], vertical: list[Rule], tables: list[
         tables.append(Table(box, [row], ["table_open_sides_inferred"], xs))
 
 
+GREY, GREY_SHARE = (40, 215), 0.005  # a black and white scan has hardly any pixel between these levels
+THICKER_PX = 3  # each ink pixel reaches to its neighbours: the thin lines of a black and white scan have holes and steps
+
+
 def tables_in(image, scale: float) -> list[Table]:
-    """Ruled tables in a rendered image, with space for a ruling in both directions."""
+    """Ruled tables in a rendered image, with space for a ruling in both directions. A black and white scan breaks fine lines
+    every few pixels: where it shows no table, the search is made again with ink that reaches one pixel further."""
+    from PIL import ImageFilter
+
+    found = _tables_at(image, scale)
+    if not found:
+        gray = image.convert("L")
+        levels = gray.histogram()
+        if sum(levels[GREY[0]:GREY[1]]) <= GREY_SHARE * sum(levels):
+            found = _tables_at(gray.filter(ImageFilter.MinFilter(THICKER_PX)), scale)
+    return found
+
+
+def _tables_at(image, scale: float) -> list[Table]:
     # Long strokes can extend beyond their intersections, for example around text or at
     # a photo edge. Their enclosed patch must itself be large enough to support the rulings.
     # A run covers one more pixel than the distance between its first and last pixel centres.
@@ -156,8 +173,50 @@ def tables_in(image, scale: float) -> list[Table]:
         table for table in find_tables(horizontal, vertical, require_closed=True)
         if table.rows and min(table.bbox[2] - table.bbox[0], table.bbox[3] - table.bbox[1]) >= min_extent
     ]
+    tables = [_with_open_sides(table, horizontal, vertical) or table for table in tables]
     _open_sided_rows(horizontal, vertical, tables, min_extent)
     return [table for table in tables if not _grid_continues(table, horizontal, vertical, min_extent)]
+
+
+OPEN_TRACKS = 3  # rulings that run past a grid's outer line, at least, for the cells beyond it to be the table's
+OPEN_ROW = 1.2  # times the tallest row of the grid is a row above or below it that has no closing line, at most
+OPEN_SHARE = 0.8  # of the rulings across the grid, and of those that run past it, as many end at one place
+
+
+def _with_open_sides(table: Table, horizontal: list[Rule], vertical: list[Rule]) -> Table | None:
+    """The table with the outer column or row that has no closing line of its own: nearly all rulings across the grid run
+    past its outer line there, and end together."""
+    left, top, right, bottom = table.bbox
+
+    def ends(rules, start, end, cross_start, cross_end):
+        """Where the rulings end beyond the grid at its one side and at its other."""
+        tracks = [rule for rule in rules if cross_start - SNAP <= rule.pos <= cross_end + SNAP
+                  and rule.start <= start + OPEN_END_PT and rule.end >= end - OPEN_END_PT]
+        out = []
+        for places, outer, sign in (([r.start for r in tracks], start, -1), ([r.end for r in tracks], end, 1)):
+            past = sorted(x for x in places if sign * (x - outer) >= OPEN_SIDE)
+            middle = past[len(past) // 2] if past else outer
+            together = sum(abs(x - middle) <= SNAP for x in past)
+            out.append(middle if together >= max(OPEN_TRACKS, OPEN_SHARE * len(tracks)) else None)
+        return out
+
+    x0, x1 = ends(horizontal, left, right, top, bottom)
+    y0, y1 = ends(vertical, top, bottom, left, right)
+    # No line divides what is above or below: only one row's height can be one row.
+    tallest = max(cell["box"][3] - cell["box"][1] for row in table.rows for cell in row if cell["box"])
+    y0 = y0 if y0 is not None and top - y0 <= OPEN_ROW * tallest else None
+    y1 = y1 if y1 is not None and y1 - bottom <= OPEN_ROW * tallest else None
+    if x0 is x1 is y0 is y1 is None:
+        return None
+    box = [left if x0 is None else x0, top if y0 is None else y0, right if x1 is None else x1, bottom if y1 is None else y1]
+    added_v = [Rule(x, box[1], box[3]) for x in (x0, x1) if x is not None]
+    added_h = [Rule(y, box[0], box[2]) for y in (y0, y1) if y is not None]
+    within = [found for found in find_tables(_merge(horizontal + added_h), _merge(vertical + added_v), require_closed=True)
+              if found.rows and all(abs(a - b) <= OPEN_END_PT for a, b in zip(found.bbox, box))]
+    if len(within) != 1:
+        return None
+    within[0].flags.append("table_open_sides_closed")
+    return within[0]
 
 
 def _grid_continues(table: Table, horizontal: list[Rule], vertical: list[Rule], min_extent: float) -> bool:

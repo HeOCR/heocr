@@ -995,6 +995,47 @@ class ImageRulingsTest(unittest.TestCase):
         self.assertEqual([len(row) for row in table.rows], [3, 3])
         self.assertEqual(table.xs, [20, 34, 167, 300])
 
+    def open_grid(self, *, uneven=False, deep=False):
+        """Five columns by eight rows, without a closing line at the right and with a first row cut off at the top."""
+        from PIL import Image, ImageDraw
+
+        image = Image.new("L", (400, 400), 255)
+        draw = ImageDraw.Draw(image)
+        top = 20 if deep else 70
+        for k in range(8):
+            draw.line((20, 100 + 30 * k, (330 + 6 * k) if uneven else 360, 100 + 30 * k), fill=0)
+        for x in (20, 90, 160, 230, 300):
+            draw.line((x, top, x, 310), fill=0)
+        return image
+
+    def test_an_outer_column_and_row_without_a_closing_line_belong_to_the_table(self) -> None:
+        from heocr.pdf.ocrtables import tables_in
+
+        (table,) = tables_in(self.open_grid(), 1)
+        self.assertEqual([round(v, -1) for v in table.bbox], [20, 70, 360, 310])
+        self.assertEqual([len(row) for row in table.rows], [5] * 8)
+        self.assertIn("table_open_sides_closed", table.flags)
+
+    def test_the_broken_lines_of_a_black_and_white_scan_make_a_table(self) -> None:
+        from PIL import ImageDraw
+
+        from heocr.pdf.ocrtables import tables_in
+
+        for paper, found in ((255, 1), (210, 0)):  # on a grey page a line with holes may be anything
+            image = self.open_grid().point(lambda v: paper if v else 0)
+            draw = ImageDraw.Draw(image)
+            for x in range(14, 400, 12):
+                draw.line((x, 0, x, 399), fill=paper)
+            for y in range(6, 400, 12):
+                draw.line((0, y, 399, y), fill=paper)
+            self.assertEqual(len(tables_in(image, 1)), found)
+
+    def test_rulings_that_end_at_different_places_or_leave_room_for_rows_close_nothing(self) -> None:
+        from heocr.pdf.ocrtables import tables_in
+
+        self.assertEqual(tables_in(self.open_grid(uneven=True), 1), [])
+        self.assertEqual(tables_in(self.open_grid(deep=True), 1), [])
+
     def test_long_strokes_crossing_in_a_tiny_area_do_not_make_a_table(self) -> None:
         from PIL import Image, ImageDraw
 
