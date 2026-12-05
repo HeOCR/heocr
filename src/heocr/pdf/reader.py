@@ -1478,7 +1478,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         from heocr.ocr import ordernet
         if ordernet.PATH and doc._rtl:
             from heocr.pdf import netparts
-            cut = netparts.parts(atoms, usable, doc._rtl, ordernet.PATH)
+            cut = (column_parts(atoms, usable, rules[0], doc._rtl) if netparts.RULES_FIRST else None) or netparts.parts(atoms, usable, doc._rtl, ordernet.PATH)
         else:
             cut = column_parts(atoms, usable, rules[0], doc._rtl)
         if cut and crossed and "table_rejected_crosses_text" not in table_flags:

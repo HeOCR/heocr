@@ -10,6 +10,8 @@ from heocr.pdf.lines import logical_text, rows
 from heocr.pdf.tables import Table
 from heocr.pdf.textcolumns import Part
 
+import os
+RULES_FIRST = os.environ.get('RULES_FIRST') == '1'
 WORD = 0.18  # of the type size: a wider gap divides words
 LEVEL = 0.5  # of the usual distance between the middles of one row's letters: columns often stand a little off each other
 INK = 0.8  # of the type size is as high as a line's letters are on a scan
