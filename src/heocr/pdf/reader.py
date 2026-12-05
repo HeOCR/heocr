@@ -3006,7 +3006,8 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
             pieces = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
             del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
     late_rows = _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
-    if pieces is not None and _letters_by_sureness(pieces[0]) * PIECES_AGAINST >= _letters_by_sureness(doc.blocks[first_block:]):
+    if pieces is not None and (_letters_by_sureness(pieces[0]) * PIECES_AGAINST >= _letters_by_sureness(doc.blocks[first_block:])
+                               or _on_end(doc.blocks[first_block:]) >= ON_END > _on_end(pieces[0])):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
     if sure is not False:  # it was read as a photo first
         _photo_unsure(doc, index, first_block, first_page)
@@ -3130,10 +3131,10 @@ def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_clas
     return late_rows
 
 
-PIECES_MIN_CONFIDENCE = 60.0  # a photo read piece by piece is kept when its words average this much; else it is read as any page
-PIECES_SURE = 85.0  # words averaging less: the page is read the ordinary way too ...
+PIECES_SURE = 85.0  # a photo read piece by piece whose words average less is read the ordinary way too ...
 PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters, ...
-PIECES_HALF_SURE = 70.0  # ... a block's letters counting by how surely its words were read
+PIECES_HALF_SURE = 70.0  # ... a block's letters counting by how surely its words were read, ...
+ON_END = 0.5  # ... or when this share of its letters stand in lines on end and fewer of the pieces' do
 PIECES_ON_SCANS_AGAINST = 1.25  # a page the ordinary reading misread tables of, read piece by piece: that reading stays unless the ordinary has this many times its sure letters
 MISREAD_CELLS = ("table_cell_garbled", "table_cell_not_a_number")  # the ordinary reading's own entries for table cells it knows it misread
 MISREAD_CELLS_MIN, MISREAD_CELLS_SHARE = 4, 0.08  # a page with this many of them, or this share of its filled cells, is read piece by piece
@@ -3229,6 +3230,14 @@ def _sure_letters(blocks) -> int:
                for block in blocks if (_judged_by(block) or 0) >= PLAIN_REREAD_SURE)
 
 
+def _on_end(blocks) -> float:
+    """The share of the letters read that stand in lines taller than they are long. Hebrew is not set on end: faint or thin
+    type that Tesseract's page layout breaks into specks comes out as rows standing across the printed lines."""
+    lines = [line for block in blocks for line in block.lines or () if line.bbox]
+    total = sum(_letters_digits(line.text) for line in lines)
+    return sum(_letters_digits(line.text) for line in lines if line.bbox[3] - line.bbox[1] > line.bbox[2] - line.bbox[0]) / total if total else 0.0
+
+
 def _letters_by_sureness(blocks) -> float:
     """``_sure_letters`` without its step: a block averaging ``PIECES_HALF_SURE`` counts half, and 10 more or less count all or
     nothing. A photo can be one or two large blocks, and one of them just under a limit would count for nothing."""
@@ -3294,7 +3303,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     except OcrUnavailable:
         return None, turn
     result = OcrResult([line for line, _ in read])
-    if not result.words or (result.mean_confidence or 0) < PIECES_MIN_CONFIDENCE:
+    if not result.words:  # a reading Tesseract is unsure of is still weighed against the ordinary one, which can be worse
         return None, turn
     gray = image.convert("L")
     boxes = _bracket_boxes(gray, read, pieces)
