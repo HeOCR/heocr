@@ -12,7 +12,7 @@ and how v1 may change is in [contract-v1.md](contract-v1.md).
 | `schema` | `"heocr_document.v1"` |
 | `producer` | `name` (`heocr`), `version`, and `components`: every external tool and model used, with its version or hash |
 | `document` | `sha256`, `bytes`, `format` (decided from the content), `format_evidence`, and `page_count` when known. **Never a file name or path.** |
-| `options` | The options the record was made with: `repairs`, `ocr`, `convert`, `max_pages`, `check_numbers`, and `time_limit` when one is set |
+| `options` | The options the record was made with: `repairs`, `ocr`, `convert`, `max_pages`, `check_numbers`, `reading_order` (`by`: `network` with the order network's `model_sha256`, or `rules`), and `time_limit` when one is set |
 | `pages` | One entry per page, slide or image frame, in order (below) |
 | `blocks` | The text, in reading order (below) |
 | `unread` | What was not read, and why (below) |
@@ -140,6 +140,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
 
 - **Reading order:**
   - `reading_order_unresolved_columns`, `reading_order_row_major_unverified`, `reading_order_column_major_unverified`;
+  - `reading_order_network` (the order network put the page's lines or parts in order, `heocr.ocr.ordernet`; `signals.reading_order_network_sure` has how sure it was: the mean and the `least` chance it gave to one of its steps, and the number of pieces. Below a `least` of 0.3 the rules' order stays, and the flag is not set);
   - `reading_order_ocr_adjusted_unverified` (consecutive OCR paragraphs in the same visual column were put in vertical order);
   - `reading_order_ocr_items` (short entries beside a wider column, such as margin headings or the amounts of a price list, were put with the item whose first line they are level with: before it on the side where reading begins, after it on the other side);
   - `reading_order_ocr_signatories` (two signers who stand side by side: each name was put with the office printed below it);

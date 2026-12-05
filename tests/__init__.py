@@ -28,6 +28,12 @@ models.bundled_dir = lambda: Path(_NO_PACKAGED_FILES)
 _NO_CACHED_FILES = tempfile.mkdtemp(prefix="heocr-no-cached-files-")
 atexit.register(shutil.rmtree, _NO_CACHED_FILES, ignore_errors=True)
 os.environ["HEOCR_MODELS"] = _NO_CACHED_FILES
+# The bundled order network orders pages unless asked not to. The suite's tests of reading order test heocr's rules, so the
+# network is off for them; tests/test_ordernet.py switches it on.
+from heocr.ocr import ordernet  # noqa: E402
+
+ORDER_MODEL = ordernet.PATH
+ordernet.PATH = ""
 
 try:
     import jsonschema

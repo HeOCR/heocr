@@ -94,6 +94,8 @@ def _parser() -> argparse.ArgumentParser:
         "A model of old, literary or pointed print brings its line reader with it (31 MB), and the kind's name works too "
         "(old-print, modern-literature, pointed). Use auto to install all four measured models, the photo detector and the line readers.",
     )
+    parser.add_argument("--reading-order", choices=("network", "rules"), default="network",
+                        help="how the lines of a page are put in order: by the bundled order network (default) or by heocr's rules alone")
     parser.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
                         help="skip the pointed-print suggestion")
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
@@ -279,6 +281,7 @@ def _main(argv: list[str] | None = None) -> int:
             tesseract=args.tesseract,
             ocr_model=ocr_model,
             ocr_pointed=args.ocr_pointed,
+            reading_order=args.reading_order,
             ocr_router=args.ocr_router,
             ocr_category=args.ocr_category,
             ocr_specialist_config=args.ocr_specialist_config,

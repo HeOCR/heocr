@@ -91,6 +91,7 @@ def extract(
     tesseract: str | Sequence[str] | None = None,
     ocr_model: str | None = DEFAULT_MODEL,
     ocr_pointed: bool = True,
+    reading_order: str = "network",
     ocr_router: str | None = None,
     ocr_category: str | None = None,
     ocr_specialist_config: str | os.PathLike[str] | None = None,
@@ -159,6 +160,8 @@ def extract(
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
     Set ``ocr_pointed=False`` to skip suggestions for raster pages with sustained vowel marks.
+    ``reading_order`` is ``"network"`` by default: a small network bundled in the wheel orders a page's lines and pieces
+    (``heocr.ocr.ordernet``). ``"rules"`` orders them by heocr's rules alone, as before 0.4.3.
     ``ocr_model`` requests HeOCR's modern-documents model, ``heocr_modern_measured``, by default: the command
     line's default. ``"modern"`` requests ``heocr_modern_v1`` (the earlier default), ``"oldprint"`` requests
     ``heocr_oldprint_v1``; both are downloads (``heocr --download-model NAME``), as is
@@ -557,6 +560,13 @@ def extract(
         doc.options["ocr"]["hybrid"] = hybrid.record
     if force_ocr:
         doc.options["force_ocr"] = True
+    if reading_order not in ("network", "rules"):
+        raise ValueError('reading_order must be "network" or "rules"')
+    if reading_order == "network":
+        from heocr.ocr import ordernet
+
+        doc._order = ordernet.PATH if ordernet.available() else ""
+    doc.options["reading_order"] = {"by": "network", "model_sha256": ordernet.sha256()} if doc._order else {"by": "rules"}
     if crnn_model is not None:
         from heocr.ocr.crnn import CrnnReader
 
