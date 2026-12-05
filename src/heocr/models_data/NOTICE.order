@@ -2,7 +2,7 @@ HeOCR reading order v1 (order.onnx)
 Copyright (c) 2026 HeOCR maintainers
 
 This model (order.onnx, sha256
-a8231201f6d76c41234bbe2bffa14f0e68606334712100131118f6e55322b8a7, 2,511,762 bytes) and its training and inference code (research/reading_order_v1) are licensed under the Apache License, Version 2.0. See LICENSE.
+23b2ce2cf41075262239af1542a4dbacb6a2c5356cde52d91bce05a064b6b4ad, 2,511,762 bytes) and its training and inference code (research/reading_order_v1) are licensed under the Apache License, Version 2.0. See LICENSE.
 
 The network was trained from scratch; it has no base model. It sees the boxes of a page's lines or pieces and, for each piece,
 thirteen numbers about its text (its length, how many words, whether it ends in a full stop, a comma, a colon or a hyphen, whether

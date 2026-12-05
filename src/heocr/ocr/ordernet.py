@@ -261,7 +261,7 @@ def groups(boxes, path: str, lean: float = 0.0):
     return blocks
 
 
-SHA256 = "a8231201f6d76c41234bbe2bffa14f0e68606334712100131118f6e55322b8a7"  # order.onnx as pinned in the repository
+SHA256 = "23b2ce2cf41075262239af1542a4dbacb6a2c5356cde52d91bce05a064b6b4ad"  # order.onnx as pinned in the repository
 PATH = os.environ.get("HEOCR_ORDER", str(Path(__file__).resolve().parent.parent / "models_data" / "order.onnx"))
 
 
