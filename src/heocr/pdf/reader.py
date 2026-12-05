@@ -4809,6 +4809,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     if doc._rtl and ocr_layout.normalize_ltr(result.lines):
                         cell_flags.append("ocr_layout_ltr_runs")
                     text = "\n".join(line.text for line in result.lines if line.text.strip())
+                tesseract_text = text
                 cell_crnn = False
                 if doc._crnn is not None and result is not None and result.lines:
                     from heocr.ocr.crnn import NUMBER_FLAG, LineReading, figures_differ, number_reading, reread_lines
@@ -4871,6 +4872,24 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                         doc.unread.append(Unread(scope="block", reason="table_cell_unconfirmed", page=index,
                                                  bbox=cell_bbox.copy(),
                                                  detail=f"row {len(rows)}, column {len(out_row)}: two readings differ and neither is confident"))
+                if text.strip():
+                    own = {"model": engine.lang, "text": tesseract_text, "confidence": result.mean_confidence if result is not None else None}
+                    others = [r for r in (own, first if cell_crnn else None, second) if r is not None]
+                    figure_readings = _cell_figure(text, others, cell_flags, cell_crnn and not any(f.startswith("number_read_") for f in cell_flags))
+                    if figure_readings and "table_cell_unconfirmed" not in cell_flags:
+                        cell_flags.append("table_cell_unconfirmed")
+                        named = " or ".join(dict.fromkeys(f"'{r['text'].strip()}'" for r in figure_readings))
+                        doc.unread.append(Unread(scope="block", reason="table_cell_unconfirmed", page=index, bbox=cell_bbox.copy(),
+                                                 detail=f"row {len(rows)}, column {len(out_row)}: the readings disagree on the figure: {named}"))
+                    readings = readings or figure_readings
+                    text, sign_readings = _cell_sign(text, others, crop, cell_flags, cell_crnn)
+                    if sign_readings is not None:
+                        readings = readings or sign_readings
+                        if "table_cell_sign_unconfirmed" in cell_flags:
+                            named = " or ".join(dict.fromkeys(f"'{r['text'].strip()}'" for r in sign_readings))
+                            doc.unread.append(Unread(scope="block", reason="table_cell_sign_unconfirmed", page=index,
+                                                     bbox=cell_bbox.copy(),
+                                                     detail=f"row {len(rows)}, column {len(out_row)}: the readings disagree on the sign: {named}"))
                 if text.strip() and _GARBLED_CELL.search(text) and not any(f.startswith("number_read_") for f in cell_flags):
                     # Letters and marks no table cell holds (letters and commas for an amount, ₪ fused with
                     # letters): a misreading, flagged on the cell itself, whatever the other cells' readings.
@@ -5045,6 +5064,59 @@ _LINE_FOLD = str.maketrans({"־": "-", "׳": "'", "״": '"', "“": '"', "”": 
 
 def _line_fold(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).translate(_LINE_FOLD).split())
+
+
+def _cell_figure(text: str, readings: list[dict], cell_flags: list[str], by_line_reader: bool) -> list[dict] | None:
+    """A cell of one figure whose figure is in doubt, named and not chosen: the line reader's figure against two readings
+    that agree on another one ("1.157" against "1.75" twice), or three readings with three figures
+    (``table_cell_figures_differ``). The text stays: Tesseract and the number model read the same crop with the same
+    engine, and agree on wrong digits too ("2.19" twice for "2.75"). Returns the readings when the figure is in doubt."""
+    from heocr.ocr.plusminus import figure_sign
+
+    own = figure_sign(text)
+    if own is None:
+        return None
+    found = [(reading, figure_sign(reading["text"])) for reading in readings if reading["text"].strip()]
+    figures = [parsed[1] for _, parsed in found if parsed is not None]
+    if len(figures) < 3:
+        return None
+    others = Counter(figure for figure in figures if figure != own[1])
+    if not others:
+        return None
+    outvoted = by_line_reader and others.most_common(1)[0][1] >= 2
+    if outvoted or len(set(figures)) == len(figures):
+        cell_flags.append("table_cell_figures_differ")
+        return [reading for reading, parsed in found if parsed is not None]
+    return None
+
+
+def _cell_sign(text: str, readings: list[dict], crop, cell_flags: list[str], by_line_reader: bool = False) -> tuple[str, list[dict] | None]:
+    """A cell of one figure whose readings disagree on its plus or minus: the sign the ink shows (``table_cell_sign_checked``),
+    or, when the ink doesn't tell, the cell's text as it is and ``table_cell_sign_unconfirmed`` (``heocr.ocr.plusminus``).
+
+    The readings are Tesseract's, the line reader's and the number model's, those the cell has. A reading that has the
+    figure and no sign disagrees with one that has a sign. A sign that only the line reader gives, ``by_line_reader``, with
+    no other reading of the figure to confirm it, is looked at too. Returns the text and, when the sign was in question,
+    the readings."""
+    from heocr.ocr.plusminus import figure_sign, sign_shape, with_sign
+
+    own = figure_sign(text)
+    if own is None:
+        return text, None
+    parsed = [(reading, figure_sign(reading["text"])) for reading in readings if reading["text"].strip()]
+    signs = {sign for _, found in parsed if found is not None for sign in (found[0],)} | {own[0]}
+    alone = by_line_reader and own[0] and not any(found is not None and found[0] == own[0]
+                                                  for reading, found in parsed if reading["model"] != "crnn")
+    if len(signs) < 2 and not alone:
+        return text, None
+    kept = [reading for reading, found in parsed if found is not None] or None
+    shape = sign_shape(crop)
+    if shape is None:
+        cell_flags.append("table_cell_sign_unconfirmed")
+        return text, kept
+    side = own[2] or next((found[2] for _, found in parsed if found is not None and found[2]), "")
+    cell_flags.append("table_cell_sign_checked")
+    return with_sign(text, shape, side), kept
 
 
 def _unconfirmed(first: dict, second: dict) -> bool:
