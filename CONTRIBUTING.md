@@ -42,7 +42,7 @@ python -m venv .venv && .venv/bin/pip install -e ".[test]"
 
 ## Release candidate checks
 
-Run the [local regression harness](docs/release-regress.md) alongside the opt-in suite before each release candidate. Keep its bundle and reports private. Reproduce defects in issues and PRs with invented fixtures.
+Releases follow [docs/releasing.md](docs/releasing.md). Run the [local regression harness](docs/release-regress.md) alongside the opt-in suite before each release candidate. Keep its bundle and reports private. Reproduce defects in issues and PRs with invented fixtures.
 
 ## Pull requests
 
