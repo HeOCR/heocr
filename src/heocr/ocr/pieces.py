@@ -868,7 +868,7 @@ def read(engine, image, pieces, dpi: int, prepare=None, cut=cut, around=None):
     """The pieces' texts as Tesseract lines in the page's own pixels, read in batches, and the index of each one's piece.
     A piece with no text is left out. ``engine`` has Tesseract's ``recognize_batch``; another reader can stand in for it.
     ``prepare(image, piece)`` makes a cut ready for it."""
-    from heocr.ocr.tesseract import OcrLine, OcrWord
+    from heocr.ocr.tesseract import OcrLine, OcrUnavailable, OcrWord
 
     gray = image.convert("L")
     paper = int(median(gray.resize((32, 32)).tobytes()))
@@ -884,11 +884,14 @@ def read(engine, image, pieces, dpi: int, prepare=None, cut=cut, around=None):
     # line, it reads it, at a higher resolution, where it does not take the specks of small type for dirt. A cut of the grain of
     # a desk or a picture gives a word or two so: such a reading is left.
     empty = [i for i, result in results.items() if not any(line.words for line in result.lines)]
-    for start in range(0, len(empty), BATCH):
-        chosen = empty[start:start + BATCH]
-        for i, result in zip(chosen, engine.recognize_batch([cuts[i][0] for i in chosen], RAW_DPI * dpi, psm=13)):
-            if sum(len(line.words) for line in result.lines) >= RAW_WORDS:
-                results[i] = result
+    try:
+        for start in range(0, len(empty), BATCH):
+            chosen = empty[start:start + BATCH]
+            for i, result in zip(chosen, engine.recognize_batch([cuts[i][0] for i in chosen], RAW_DPI * dpi, psm=13)):
+                if sum(len(line.words) for line in result.lines) >= RAW_WORDS:
+                    results[i] = result
+    except OcrUnavailable:
+        pass  # the first readings stand
     lines = []
     for i, result in sorted(results.items()):
         words = [word for line in result.lines for word in line.words]
