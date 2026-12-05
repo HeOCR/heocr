@@ -10,7 +10,23 @@ from pathlib import Path
 
 SIZE = 488, 712  # pixels: the photo as the network sees it
 THREADS = 4
-BENT = 6.5  # degrees between the steepest rises and falls of the sheet's lines: a flatter one is read as it lies
+AROUND = 4, 3  # rows and columns of the grid added on each side: about a tenth of the sheet
+EDGE = 4  # steps of the grid that tell how an edge goes on
+BENT = 7.5  # degrees between the steepest rises and falls of the sheet's lines: a flatter one is read as it lies
+SURER = 1.01  # times as much sure text as the photo as it lies: the reading of the flat sheet takes its place
+
+
+def around(grid):
+    """The grid with ``AROUND`` more rows and columns on each side, going on as its edges do: the network's sheet may end a
+    little inside the real one, and text at the edge would be cut off."""
+    import numpy as np
+
+    for axis, more in enumerate(AROUND):
+        grid = np.moveaxis(grid, axis, 0)
+        steps = np.arange(1, more + 1).reshape(-1, *[1] * (grid.ndim - 1))
+        before, after = (grid[0] - grid[EDGE]) / EDGE, (grid[-1] - grid[-1 - EDGE]) / EDGE
+        grid = np.moveaxis(np.concatenate([(grid[0] + steps * before)[::-1], grid, grid[-1] + steps * after]), 0, axis)
+    return grid
 
 
 def bend(grid) -> float:
@@ -46,6 +62,11 @@ class Sheet:
         points = [self.back(x0 + (x1 - x0) * k / 8, y) for k in range(9) for y in (y0, y1)]
         xs, ys = zip(*points)
         return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def sure_text(lines) -> float:
+    """How much was read, and how surely: the letters and digits of all words, each counted by its confidence."""
+    return sum(sum(ch.isalnum() for ch in word.text) * word.confidence / 100 for line in lines for word in line.words)
 
 
 def flattener_for(doc) -> Flattener | None:
@@ -96,11 +117,14 @@ class Flattener:
         if bend(grid) < BENT:
             return None
         rows, columns = grid.shape[:2]
-        across = [round(k * image.width / (columns - 1)) for k in range(columns)]
-        down = [round(k * image.height / (rows - 1)) for k in range(rows)]
+        size = round(image.width * (1 + 2 * AROUND[1] / (columns - 1))), round(image.height * (1 + 2 * AROUND[0] / (rows - 1)))
+        grid = around(grid)
+        rows, columns = grid.shape[:2]
+        across = [round(k * size[0] / (columns - 1)) for k in range(columns)]
+        down = [round(k * size[1] / (rows - 1)) for k in range(rows)]
         mesh = [((across[j], down[i], across[j + 1], down[i + 1]),
                  [float(v) for a, b in ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)) for v in grid[a, b]])
                 for i in range(rows - 1) for j in range(columns - 1)]
         paper = image.convert("L").resize((32, 32)).getextrema()[1]
-        return Sheet(image.transform(image.size, Image.Transform.MESH, mesh, Image.Resampling.BICUBIC,
+        return Sheet(image.transform(size, Image.Transform.MESH, mesh, Image.Resampling.BICUBIC,
                                      fillcolor=paper if image.mode == "L" else (paper,) * 3), grid)

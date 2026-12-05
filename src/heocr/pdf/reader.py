@@ -3239,20 +3239,30 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 flags = flags + ["ocr_page_turned"]
         if not pieces or not found.upright(pieces):
             return None, turn
+        def reading(image, pieces):
+            ruled = ruledcells.find(image.convert("L"), pieces) if OCR_TABLE_ROWS else None
+            if ruled is not None and not doc._photo:
+                # The ordinary reading of a scan has its own grid. Where a pale line has gaps, cells run together here.
+                ruled.grids = [grid for grid in ruled.grids if len(grid.places) >= SCAN_CELLS_WHOLE * grid.rows * grid.columns]
+                ruled = ruled if ruled.grids else None
+            if ruled is not None:
+                pieces = ruledcells.cut_at_lines(ruled, pieces)
+            pieces = found.cut_apart(image, pieces)
+            return ruled, pieces, hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc))
+
+        ruled, pieces, read = reading(image, pieces)
         sheet = None
-        if doc._photo and (flattener := flatsheet.flattener_for(doc)) is not None and (sheet := flattener.flat(image)) is not None:
-            image, pieces = sheet.image, detector.find(sheet.image)
-            if not pieces:
-                return None, turn
-        ruled = ruledcells.find(image.convert("L"), pieces) if OCR_TABLE_ROWS else None
-        if ruled is not None and not doc._photo:
-            # The ordinary reading of a scan has its own grid. Where a pale line has gaps, cells run together here.
-            ruled.grids = [grid for grid in ruled.grids if len(grid.places) >= SCAN_CELLS_WHOLE * grid.rows * grid.columns]
-            ruled = ruled if ruled.grids else None
-        if ruled is not None:
-            pieces = ruledcells.cut_at_lines(ruled, pieces)
-        pieces = found.cut_apart(image, pieces)
-        read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc))
+        if doc._photo and not time_up(doc) and (flattener := flatsheet.flattener_for(doc)) is not None and (flat := flattener.flat(image)) is not None:
+            # A sheet that bends is read flat too, and the surer reading stays: where its lines were found as it lies, that is often it.
+            flat_pieces, other = detector.find(flat.image), None
+            if flat_pieces and not time_up(doc):
+                try:
+                    other = reading(flat.image, flat_pieces)
+                except OcrUnavailable:
+                    pass  # the first reading stands
+            if other is not None and flatsheet.sure_text(line for line, _ in other[2]) > flatsheet.SURER * flatsheet.sure_text(line for line, _ in read):
+                sheet, image = flat, flat.image
+                ruled, pieces, read = other
     except OcrUnavailable:
         return None, turn
     result = OcrResult([line for line, _ in read])
