@@ -11,6 +11,7 @@ from heocr.pdf.tables import Table
 from heocr.pdf.textcolumns import Part
 
 WORD = 0.18  # of the type size: a wider gap divides words
+LEVEL = 0.5  # of the usual distance between the middles of one row's letters: columns often stand a little off each other
 INK = 0.8  # of the type size is as high as a line's letters are on a scan
 LONG = 4  # rows: a run of pieces this long is a part of its own; shorter ones beside each other are cells or short notes
 UP = 0.7  # line heights: the next piece is in another column when it stands this much higher
@@ -45,7 +46,7 @@ def parts(atoms, tables: list[Table], rtl: bool, path: str) -> list[Part] | None
         return None
     height = statistics.median(a.em for a in ink)
     lines = []
-    for row in rows(ink, height):
+    for row in rows(ink, height * LEVEL):
         words = _words(row, rtl)
         lines.append(SimpleNamespace(words=words, bbox=[f(w.bbox[k] for w in words) for k, f in ((0, min), (1, min), (2, max), (3, max))]))
     if len(lines) < ordernet_MIN or len(lines) > 400:
