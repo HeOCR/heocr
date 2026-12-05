@@ -189,5 +189,52 @@ class CellFigureTest(unittest.TestCase):
                 self.assertEqual(flags, [])
 
 
+def unsigned(extra) -> Image.Image:
+    """An unsigned "2.25" (digits 36 px tall from y=36, ending near x=130) with ``extra`` drawn beside it."""
+    image = cell("", ruled=False)
+    draw = ImageDraw.Draw(image)
+    extra(draw, image)
+    return image
+
+
+class NoSignAddedTest(unittest.TestCase):
+    """The ink may add a sign to an unsigned figure when another reading has one; marks that are not a sign must not
+    become a minus."""
+
+    CASES = {
+        "underline": lambda d, im: d.rectangle((30, 76, 130, 79), fill=0),
+        "short underline under one digit": lambda d, im: d.rectangle((100, 76, 122, 79), fill=0),
+        "dot leader at the baseline": lambda d, im: [d.rectangle((x, 68, x + 3, 71), fill=0) for x in range(140, 240, 10)],
+        "dot leader at mid height": lambda d, im: [d.rectangle((x, 52, x + 3, 55), fill=0) for x in range(140, 240, 10)],
+        "dash leader at mid height": lambda d, im: [d.rectangle((x, 52, x + 14, 55), fill=0) for x in range(140, 240, 22)],
+        "spaced dashes at mid height": lambda d, im: [d.rectangle((x, 52, x + 14, 55), fill=0) for x in (140, 185, 230)],
+        "ruling stub from the cell's edge": lambda d, im: d.rectangle((150, 52, im.width - 1, 55), fill=0),
+        "vertical ruling stub beside": lambda d, im: d.rectangle((145, 40, 148, 70), fill=0),
+        "ruling stub at the digits' top": lambda d, im: d.rectangle((140, 36, 165, 38), fill=0),
+        "long ruling at mid height": lambda d, im: d.rectangle((140, 52, 250, 55), fill=0),
+    }
+
+    def test_marks_beside_an_unsigned_figure_are_no_sign(self):
+        for name, extra in self.CASES.items():
+            with self.subTest(name=name):
+                self.assertIsNone(sign_shape(unsigned(extra)))
+
+    def test_the_cell_keeps_its_unsigned_text(self):
+        from heocr.pdf.reader import _cell_sign
+
+        for name, extra in self.CASES.items():
+            with self.subTest(name=name):
+                flags = []
+                text, _ = _cell_sign("2.25", readings("2.25", "2.25", "-2.25"), unsigned(extra), flags)
+                self.assertEqual((text, flags), ("2.25", ["table_cell_sign_unconfirmed"]))
+
+    def test_a_real_minus_is_still_added(self):
+        from heocr.pdf.reader import _cell_sign
+
+        flags = []
+        text, _ = _cell_sign("2.25", readings("2.25", "2.25", "-2.25"), cell("-", "lead"), flags)
+        self.assertEqual((text, flags), ("-2.25", ["table_cell_sign_checked"]))
+
+
 if __name__ == "__main__":
     unittest.main()

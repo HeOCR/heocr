@@ -6,7 +6,8 @@ or soft scan they can disagree on the sign of a figure: in an eye prescription t
 reading wins the cell. The mark itself is looked at:
 
 - the figure's digits are the marks of about the same height that stand in one row;
-- the sign is a smaller mark beside them, at their middle, no farther than a digit's height away;
+- the sign is a smaller mark beside them, at their middle, no farther than a digit's height away, and the only such mark
+  on its side (a run of dashes or dots is a leader, not a sign);
 - a minus is a bar, at most half as tall as it is wide; a plus is about as tall as wide, with ink across its middle
   column from top to bottom.
 
@@ -66,7 +67,8 @@ def sign_shape(image) -> str | None:
     height, width = ink.shape
     marks = [c for c in _components(ink) if c[4] >= MIN_INK and c[0] > 0 and c[1] > 0 and c[2] < height and c[3] < width]
     if marks:  # a ruling inside the crop is far taller, or far wider, than any letter
-        usual = float(np.median([c[2] - c[0] for c in marks]))
+        tallest = max(c[2] - c[0] for c in marks)  # dots and dashes of a leader don't set the letters' height
+        usual = float(np.median([c[2] - c[0] for c in marks if c[2] - c[0] >= 0.25 * tallest]))
         marks = [c for c in marks if c[2] - c[0] <= 1.6 * usual and c[3] - c[1] <= 3 * usual]
     if len(marks) < 2:
         return None
@@ -76,22 +78,23 @@ def sign_shape(image) -> str | None:
     top, bottom = min(c[0] for c in digits), max(c[2] for c in digits)
     left, right = min(c[1] for c in digits), max(c[3] for c in digits)
     middle = (top + bottom) / 2
-    near = []
+    near, beside = [], {"lead": 0, "trail": 0}
     for y0, x0, y1, x1, _ in marks:
         tall, wide = y1 - y0, x1 - x0
         if tall >= 0.8 * digit or wide < 0.25 * digit or wide > 1.2 * digit or abs((y0 + y1) / 2 - middle) > 0.3 * digit:
             continue
         if x1 <= left + 1:
-            gap = left - x1
+            gap, side = left - x1, "lead"
         elif x0 >= right - 1:
-            gap = x0 - right
+            gap, side = x0 - right, "trail"
         else:
             continue
+        beside[side] += 1
         if gap <= 1.2 * digit:
-            near.append((y0, x0, y1, x1))
-    if len(near) != 1:
+            near.append((y0, x0, y1, x1, side))
+    if len(near) != 1 or beside[near[0][4]] > 1:  # a sign stands alone; a run of dashes is a leader
         return None
-    y0, x0, y1, x1 = near[0]
+    y0, x0, y1, x1, _ = near[0]
     tall, wide = y1 - y0, x1 - x0
     if tall <= 0.5 * wide:
         return "-"
