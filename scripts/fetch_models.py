@@ -29,7 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from heocr.models import LINE_READER, MODELS, PHOTO_DETECTOR  # noqa: E402
+from heocr.models import LINE_READER, MODELS, PHOTO_DETECTOR, SHEET_FLATTENER  # noqa: E402
 from heocr.ocr.wayup import SHA256 as ORIENT_SHA256  # noqa: E402
 
 # HeOCR's own small model lives in the repository and is in every install: it is not fetched, but it is checked.
@@ -39,8 +39,8 @@ TARGET = ROOT / "src" / "heocr" / "models_data"
 
 
 def bundled_models() -> dict:
-    """The files the wheel holds, by name: the models flagged bundled, the photo detector and the line reader."""
-    return {m.name: m for m in (*MODELS.values(), PHOTO_DETECTOR, LINE_READER) if m.bundled}
+    """The files the wheel holds, by name: the models flagged bundled, the photo detector, the flattener and the line reader."""
+    return {m.name: m for m in (*MODELS.values(), PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER) if m.bundled}
 
 
 def _check(body: bytes, model) -> None:

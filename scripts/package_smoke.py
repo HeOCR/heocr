@@ -59,7 +59,7 @@ def check_models(require: bool) -> str:
     from heocr import models
 
     folder = Path(heocr.__file__).resolve().parent / "models_data"
-    bundled = [m for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.LINE_READER) if m.bundled]
+    bundled = [m for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.SHEET_FLATTENER, models.LINE_READER) if m.bundled]
     from heocr.ocr.wayup import SHA256 as orient_sha256
 
     orient = folder / "orient-v1.onnx"  # HeOCR's own model: in every install, not fetched

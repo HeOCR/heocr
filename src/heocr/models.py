@@ -61,8 +61,8 @@ PHOTO_DETECTOR = ReleasedModel(
 # Bundled in the release wheel, like the detector.
 SHEET_FLATTENER = ReleasedModel(
     name="uvdoc_flat_int8", sha256="a09e0eb4b4f1c046408b9c92c059c9c56cf6f15ab1ea454593b42ad86f558803", size=7_966_657,
-    url="https://huggingface.co/HeOCR/heocr-uvdoc-int8/resolve/REVISION/uvdoc_flat_int8.onnx",
-    doi=None, licence="MIT", bundled=True, hf_revision="REVISION", suffix=".onnx")
+    url="https://huggingface.co/HeOCR/heocr-uvdoc-int8/resolve/38c989780fa2738c9797c0b43f47287e4bd7638d/uvdoc_flat_int8.onnx",
+    doi=None, licence="MIT", bundled=True, hf_revision="38c989780fa2738c9797c0b43f47287e4bd7638d", suffix=".onnx")
 
 # The line reader of scans of modern documents (heocr.ocr.crnn): HeOCR's own. Tesseract finds the lines, this model reads them.
 # Bundled in the release wheel, like the default recognizer.
