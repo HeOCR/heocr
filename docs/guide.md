@@ -10,7 +10,7 @@ heocr needs Python 3.11 or later and, for OCR, [Tesseract](#tesseract) with its 
 pip install heocr
 ```
 
-The 0.4.2 wheel is about 24 MB and includes three model files, so a first read needs no further model download: the default Hebrew recognizer (Modern MEASURED, `heocr_modern_measured`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`) and the [line reader of scans](#the-line-reader-of-scans) (`heocr_lines_modern`). They are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. For the other models, run `heocr --download-model auto` once (`--download-model NAME` also accepts a packaged model or a named print kind).
+The 0.4.3 wheel is about 31 MB and includes four model files, so a first read needs no further model download: the default Hebrew recognizer (Modern MEASURED, `heocr_modern_measured`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`), the network that flattens photographed sheets (UVDoc, `uvdoc_flat_int8`) and the [line reader of scans](#the-line-reader-of-scans) (`heocr_lines_modern`). They are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. For the other models, run `heocr --download-model auto` once (`--download-model NAME` also accepts a packaged model or a named print kind).
 
 An install from GitHub (`pip install git+https://github.com/HeOCR/heocr`) has none of these files, because the repository does not hold them. The CLI then warns, uses installed stock Tesseract and records `routed_model_unavailable`; photos are read the ordinary way and flagged `photo_detector_unavailable`. `heocr --download-model` with `heocr_modern_measured`, `ppocrv5_mobile_det` and `heocr_lines_modern` adds the files one by one. With the recognizer but without the line reader, Tesseract reads scans alone, and the document is flagged `line_reader_unavailable`.
 
@@ -814,7 +814,7 @@ The CLI prints each `unread` entry on standard error, and `-q` silences them. It
 
 ## The line reader of scans
 
-heocr 0.4.2 reads ordinary scans by default with its own line reader, `heocr_lines_modern` (16.9 MB, included in the wheel). Tesseract lays out the page and finds the lines, the reader reads each one. Tesseract's text stays where the reader is unsure, sees nothing, or can't write what is printed. Lines that are mostly in Latin letters stay Tesseract's too, except for product codes, mail addresses and temperatures in them. In Hebrew lines the reader gives the letters and digits, and signs such as +, #, &, @ and / come from Tesseract.
+heocr 0.4.3 reads ordinary scans by default with its own line reader, `heocr_lines_modern` (16.9 MB, included in the wheel). Tesseract lays out the page and finds the lines, the reader reads each one. Tesseract's text stays where the reader is unsure, sees nothing, or can't write what is printed. Lines that are mostly in Latin letters stay Tesseract's too, except for product codes, mail addresses and temperatures in them. In Hebrew lines the reader gives the letters and digits, and signs such as +, #, &, @ and / come from Tesseract.
 
 It reads image files and PDF pages that have no text layer and are not photos, when the page is read with the default model (`heocr_modern_measured`) in the ordinary way. Photos, pages with a text layer and the images on them, `--ocr-model auto`, the profiles and the opt-in layouts are read as before.
 
@@ -870,6 +870,19 @@ batch of 1. heocr then reads the lines of a page together: sorted by width, at m
 times the narrowest, the shorter ones padded at the end with blank paper (value 0 after `1 - pixel/255`). The model
 must not depend on the padding beyond that (a line read among padded neighbours should read as it does alone, up to
 small differences). A model with a fixed batch of 1 reads one line per run, as before.
+
+## The order network (off by default)
+
+heocr puts a page's lines in order with its own rules. The package also holds a small network, `order.onnx`
+(2.5 MB, `heocr.ocr.ordernet`), that can do it instead. Turn it on with `--reading-order network` on the command
+line, or `reading_order="network"` in Python. It is off by default. On our test pages it did not yet beat the rules
+clearly enough.
+
+The network sees the boxes of all the lines on the page at once, plus a few numbers about each line's text, such as
+its length and its last mark. It never sees the words. It cuts lines that run on over the gap between two columns,
+and decides which piece comes first. It works on scans and on pages with a text layer. Photos keep the photo
+route's order. Where it is unsure, the rules' order stays. Pages it ordered carry the flag `reading_order_network`,
+and `options.reading_order` names the model's SHA-256. Its licence and training sources are in `NOTICE.order`.
 
 ## Experimental handwriting OCR
 

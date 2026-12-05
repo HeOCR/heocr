@@ -4,26 +4,46 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
-## Unreleased
+## 0.4.3
 
-- **A small network can order the lines of scans and of pages with a text layer (`--reading-order network`).** It sees all of a page's lines at once, cuts those that run on over the space between two columns, and puts the pieces in order: columns, headings over them, margin notes, boxes beside the text. It holds no text and adds 2.5 MB to the wheel and a few hundredths of a second to a page. Where it is unsure, heocr's rules order the page as before; photos keep the photo route's order. It is off by default: `reading_order="network"` (`--reading-order network`) turns it on. The record names it in `options.reading_order`, and its pages have the flag `reading_order_network`.
-- **Photos of curled and steeply seen sheets are read flat too.** On such sheets the text detector joined or missed lines, up to whole paragraphs. A small network ([UVDoc](https://github.com/tanguymagne/UVDoc), MIT licence) now tells how the sheet lies; a bent one is also read flat, and the surer reading stays. Its file is in the release wheel and adds about 8 MB. Boxes stay those on the photo. New page flag `ocr_sheet_flattened`.
-- **Scans keep the rows and cells of tables drawn with lines in four more cases.** When the cells had been misread one by one, the page is read piece by piece and the pieces go into the cells. Before, that reading could take the table apart. Tables without a closing line at one side are found, and so are those whose fine lines a black and white scan has broken up. Pages with tinted cells or pictures are no longer taken for photos when they have a straight closed grid on paper with one even tone.
-- **Photos: tables with ruling lines are read cell by cell.** Each cell is found as a patch of paper that its lines close off, also on a sheet that leans, folds or curls. Cells of several lines stay whole; they used to be read straight across the table. The table has the flag `ruled_table`. Where too many of its lines are broken or too faint, or only some of its columns are closed off, a table is read as before.
-- **Photos: tables whose rows stand apart by white space only keep the lines of their cells together.** This is for cells of several lines, with no ruling lines or horizontal ones only; they used to be read straight across the table. It has the flag `unruled_table`.
-- **Photos: rows of a label and its amounts stay rows of their own** when a column of notes beside them is mostly empty.
-- **Photos of curled sheets: the rows of tables are kept together.** The rows of such a sheet rise steeply at one side only, which heocr took for an even slope.
-- **Photos: a note in the margin of a regulation stands before its section,** and no longer line by line between the lines of the text, as already on scans.
-- **Photos of pages in columns come out in the right order more often,** above all photos taken at an angle and of folded or curled sheets. Columns may lean differently at the two sides of the sheet. A heading of three or more lines is no longer taken for a column, which had put the columns below it in the wrong order. Lines that the text detector joined over the space between two or three columns are cut there. And three columns side by side are no longer read as a table.
-- **Digital pages in two columns are read column by column when a page number or mark stands far below or above one of them.** The mark used to widen the column, so its lines no longer looked like running text, and the page was read across both columns.
-- **Separate headed panels on scans read down each panel.** Widely separated tracks of short entries with their own references stay together.
-- **HeOCR can suggest the pointed OCR reader.** Scans with at least two pages and sustained vowel marks get the hint in the OCR record and on the command line. Use `--no-ocr-pointed` to turn it off.
-- **Printed signature captions stay with their signers on scans.** Two or three signers can be grouped even when the page contains a ruled table or the piece reader handles the scan.
-- **A temperature whose sign only one of the two readers saw is in the record.** `checks.number_readings` has it with its sign (`-17`), so a plus read as a minus can be found.
-- **Scanned tables keep their section titles and nearby form fields outside the grid** when their position or alignment separates them from the data.
-- **Notes beside a scan table keep their own order** when their lines follow different baselines from the table's rows.
-- **Scans keep table structure when OCR already reads across each row.** A complete heading and repeated numeric columns can corroborate the grid even when the OCR lines are already in order.
-- **Low-resolution scans keep corroborated short figures when a table is read again in pieces.** The retry can repair the layout without losing digits that the ordinary scan read saw in the same cell.
+### Photos are read better
+
+- **Bent sheets are read flat.** On a curled or steeply photographed sheet, the text detector joined or missed lines, sometimes whole paragraphs. A small network ([UVDoc](https://github.com/tanguymagne/UVDoc), MIT licence) now works out how the sheet lies. A bent sheet is read both as it lies and flattened, and the surer reading is kept. Boxes stay those on the photo. The file is in the wheel and adds about 8 MB. New page flag: `ocr_sheet_flattened`.
+- **Tables with ruling lines are read cell by cell**, also on a sheet that leans, folds or curls. A cell of several lines stays whole instead of being read straight across the table (flag `ruled_table`). A table with too many broken or faint lines is read as before.
+- **Tables whose rows are set apart only by white space** keep the lines of each cell together (flag `unruled_table`).
+- **Rows stay rows:** a label keeps its amounts when a column of notes beside them is mostly empty, and the rows of a table on a curled sheet stay together.
+- **Columns come out in the right order more often,** above all on photos taken at an angle and on folded or curled sheets. A heading of three or more lines is no longer taken for a column. Lines that the detector joined across a column gap are cut there. Three columns side by side are no longer read as a table.
+- **A margin note in a regulation stands before its section**, as on scans, instead of line by line inside the text.
+
+### Scans are read better
+
+- **Tables drawn with lines keep their rows and cells in four more cases:** a table whose cells were misread one by one, a table with no closing line on one side, a table whose fine lines a black-and-white scan broke up, and a page with tinted cells or pictures that has a straight, closed grid.
+- **Tables keep what belongs around them:** section titles and nearby form fields outside the grid, notes beside the table in their own order, and the grid itself when the OCR lines already run across each row.
+- **Short figures survive a second reading.** When a table on a low-resolution scan is read again in pieces, figures that the first reading confirmed are kept.
+- **Headed panels are read down each panel**, and signature captions stay with their signers, also on pages with a ruled table.
+- **heocr can suggest the pointed reader.** A scan of two or more pages with vowel marks throughout gets the hint in the record and on the command line. Use `--no-ocr-pointed` to turn it off.
+
+### Digital pages
+
+- **Two columns are read one column at a time when a page number or mark stands far above or below one of them.** The mark used to make the column look wider, and the page was read across both columns.
+
+### Reading order: a network you can turn on
+
+- **The package holds a small network that orders the lines of scans and of pages with a text layer.** It is off by default. Turn it on with `--reading-order network` (or `reading_order="network"`). It sees all the lines of a page at once, cuts those that run across two columns, and orders columns, headings, margin notes and boxes. It sees no words and adds 2.5 MB. Where it is unsure, the rules' order stays. Photos keep the photo route's order. On our test pages it did not yet beat the rules clearly enough to be on by default. The record names the model in `options.reading_order`, and pages it ordered carry `reading_order_network`. See [the guide](docs/guide.md#the-order-network-off-by-default).
+
+### In the record
+
+- **A temperature whose sign only one of the two readers saw** is in `checks.number_readings` with its sign (`-17`), so a plus read as a minus can be found.
+
+### Size
+
+- The wheel is about 31 MB (0.4.2: about 24 MB), because the flattening network and the order network are in it.
+
+### Known limits
+
+- **On a page in two columns with a centred title over them, the title may come after the first lines.** This happens on poems printed in two halves side by side and on pages that compare two versions. It will be fixed in the next version.
+- **In a ruled table on a faint scan, a plus sign can be read as a minus, or a figure can lose its point.** For example, "+2.25" can be read as "-2.25", or "+1.75" as "1.157", in an eye prescription. The page then carries a warning that a table cell is unconfirmed, but the warning doesn't name the sign. Check signed figures against the original.
+- **A small image without its own resolution is read as if scanned at 300 dpi and is not enlarged,** so very small letters can be lost. Enlarge the image first, or read the original PDF.
 
 ## 0.4.2
 

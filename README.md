@@ -17,7 +17,7 @@ The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face 
 pip install heocr
 ```
 
-With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs and the line reader that reads scans, so nothing more is downloaded. The 0.4.2 wheel is about 24 MB. The modern line reader is on by default for ordinary scans. Use `--no-ocr-line-reader` or Python's `ocr_line_reader=False` to read with Tesseract alone. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
+With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs, the network that flattens photographed sheets and the line reader that reads scans, so nothing more is downloaded. The 0.4.3 wheel is about 31 MB. The modern line reader is on by default for ordinary scans. Use `--no-ocr-line-reader` or Python's `ocr_line_reader=False` to read with Tesseract alone. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
 
 ```python
 import heocr
@@ -52,15 +52,16 @@ heocr reads a photographed page piece by piece, with a small text detector that 
 
 ## What a default run uses
 
-heocr 0.4.2 from PyPI reads page images with these parts by default.
+heocr 0.4.3 from PyPI reads page images with these parts by default.
 
 | Part | Photos of pages, also inside PDFs | Scans, and images in documents |
 | --- | --- | --- |
 | **Finding the text** | PP-OCRv5 mobile detector, by PaddlePaddle (`ppocrv5_mobile_det.onnx`, in the wheel) | Tesseract's page segmentation; heocr finds the short pieces it leaves out |
+| **Bent sheets** | UVDoc (`uvdoc_flat_int8.onnx`, in the wheel) tells how a curled or steeply seen sheet lies; it is also read flat, and the surer reading stays | — |
 | **Which way up** | heocr's own classifier (`orient-v1.onnx`, in the package); the four quarter turns if the page still reads badly | The four quarter turns, when a page reads badly |
 | **Reading the letters** | `heocr_modern_measured` (Modern MEASURED v1.0, in the wheel), run by your Tesseract; heocr first levels each line and evens out the light | Tesseract lays out the scan and reads it with Modern MEASURED; `heocr_lines_modern` rereads the lines it can handle |
 | **Numbers** | Doubtful ones are cut out and read again by the same recognizer and by Tesseract's `eng` model | Read a second time with Tesseract's `eng` model |
-| **Order of the text** | heocr's rules: columns from the right, an open book's right page first | Tesseract's order; heocr reads the two pages of a PDF spread one after the other |
+| **Order of the text** | heocr's rules: columns from the right, an open book's right page first | Tesseract's order and heocr's rules; heocr reads the two pages of a PDF spread one after the other. A small order network (`order.onnx`, in the package) is off by default: `--reading-order network` |
 | **Tables** | heocr's rules: rows and columns from the places of the pieces | heocr finds ruled tables and reads them cell by cell; a page whose tables come out misread is read again as a photo is |
 | **Signs and boxes** | heocr sets "<", ">" and brackets by their shape on the page, and reads "[X]" and "[ ]" | The same signs; tick boxes, numbers written one digit to a box, and print under coloured stamps |
 
