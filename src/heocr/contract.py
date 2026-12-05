@@ -311,6 +311,7 @@ class Document:
     _ocr_engines: dict = field(default_factory=dict, repr=False, compare=False)  # ocr_model="auto": model -> engine
     _ocr_numbers: bool | str = field(default=True, repr=False, compare=False)  # whether the numbers of OCR pages are read a second time ("scans": not a photo's)
     _photo: bool = field(default=False, repr=False, compare=False)  # the page being read is a photo
+    _order: str = field(default="", repr=False, compare=False)  # the order network's model file; empty: the rules order the page alone
     _route: Any = field(default=None, repr=False, compare=False)  # ocr_model="auto": the probe's state, then its decision
     _hybrid: Any = field(default=None, repr=False, compare=False)  # optional hosted page reader
     _crnn: Any = field(default=None, repr=False, compare=False)  # optional CPU line recognizer

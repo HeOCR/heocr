@@ -1483,7 +1483,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
             if by_network:
                 from heocr.pdf import netparts
 
-                cut = netparts.parts(atoms, usable, doc._rtl, ordernet.PATH)
+                cut = netparts.parts(atoms, usable, doc._rtl, doc._order)
             else:
                 cut = column_parts(atoms, usable, rules[0], doc._rtl)
             if cut and crossed and "table_rejected_crosses_text" not in found_flags:
@@ -1513,7 +1513,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags = read_parts(False)
     # The order network reorders the page; the rules read each part it gives.
-    if ordernet.PATH and doc._rtl and "reading_order_network_off" not in flags:
+    if doc._order and doc._rtl:
         del doc.blocks[first_block:], doc.unread[first_unread:]
         in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags = read_parts(True)
         if ordernet.LAST:
@@ -3523,7 +3523,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     from heocr.ocr import ordernet
 
     def net_groups(part):
-        return ordernet.groups(part, ordernet.PATH, level.lean) if ordernet.PATH and doc._rtl else None
+        return ordernet.groups(part, doc._order, level.lean) if doc._order and doc._rtl else None
 
     ordered, number, with_notes = [], 0, False
     for part in parts:
@@ -3534,7 +3534,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
         groups = ([[[line] for line in column] for column in part.columns] if isinstance(part, TextPanels)
                   else net_groups(part) or found.in_order(part, doc._rtl, level.lean))
         for block in groups:
-            block, noted = _notes_beside(block, doc) if not ordernet.PATH else (block, False)
+            block, noted = _notes_beside(block, doc) if not doc._order else (block, False)
             with_notes |= noted
             number, above = number + 1, None
             for row in block:
@@ -4238,9 +4238,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         columns = running
         flags = flags + ["reading_order_ocr_headed_panels"]
     from heocr.ocr import ordernet
-    if ordernet.PATH and doc._rtl and not (doc._photo or camera_jpeg or page_failed or panels):
+    if doc._order and doc._rtl and not (doc._photo or camera_jpeg or page_failed or panels):
         with places.lines(running):
-            ordered = ordernet.in_order(running, ordernet.PATH)
+            ordered = ordernet.in_order(running, doc._order)
         if ordered is not None:
             running, column_lists = ordered, []
             columns = running

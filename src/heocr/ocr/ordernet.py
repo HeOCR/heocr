@@ -230,3 +230,20 @@ def groups(boxes, path: str, lean: float = 0.0):
 
 
 PATH = os.environ.get("HEOCR_ORDER", str(Path(__file__).resolve().parent.parent / "models_data" / "order.onnx"))
+
+
+def available() -> bool:
+    """Whether the model file and onnxruntime are there."""
+    try:
+        import numpy  # noqa: F401
+        import onnxruntime  # noqa: F401
+    except ImportError:
+        return False
+    return Path(PATH).is_file()
+
+
+@lru_cache(maxsize=1)
+def sha256() -> str:
+    import hashlib
+
+    return hashlib.sha256(Path(PATH).read_bytes()).hexdigest()
