@@ -42,6 +42,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 ### Known limits
 
 - **On a page in two columns with a centred title over them, the title may come after the first lines.** This happens on poems printed in two halves side by side and on pages that compare two versions. It will be fixed in the next version.
+- **A signed figure with a decimal point on a scan can lose its point,** for example "+1.75" read as "1.157" in an eye prescription. The page carries a warning when this happens. Check signed figures against the original.
 - **A small image without its own resolution is read as if scanned at 300 dpi and is not enlarged,** so very small letters can be lost. Enlarge the image first, or read the original PDF.
 
 ## 0.4.2
