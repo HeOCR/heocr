@@ -213,6 +213,19 @@ class PiecesOnScansTest(unittest.TestCase):
         (table,) = doc.blocks
         self.assertEqual([[cell.text for cell in row] for row in table.cells], cells)
 
+    def test_a_table_with_lines_between_its_rows_only_gives_way_to_the_pieces(self):
+        cells = [["שם", "עיר", "רחוב"], ["גלית", "רמלה", "הדקל"], ["אורן", "עכו", "הזית"], ["נועה", "לוד", "התמר"]]
+        read, image = self.ruled([[text[::-1] for text in row] for row in cells], drawn=False)
+
+        def rows_only(doc, *rest, **options):
+            read(doc, *rest, **options)
+            doc.blocks[-1].flags.append("table_horizontal_rules")
+
+        doc = self.extract(rows_only, Reader([text for row in cells for text in row]), image)
+        self.assertIn("ocr_pieces_for_misread_tables", doc.pages[0].flags)
+        (table,) = [block for block in doc.blocks if block.kind == "table"]
+        self.assertEqual([[cell.text for cell in row] for row in table.cells], cells)
+
     def test_a_tinted_page_with_a_straight_closed_grid_is_no_photo(self):
         image = Image.new("L", (1200, 1600), 255)
         pen = ImageDraw.Draw(image)

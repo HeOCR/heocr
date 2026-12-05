@@ -3022,9 +3022,9 @@ RULED_KEPT = 0.9  # of the filled cells of tables drawn with lines, as many has 
 
 
 def _ruled_cells(blocks) -> int:
-    """How many filled cells stand in rows of tables drawn with lines. The lines say which words are a cell and which cells a row.
-    A reading without them takes cells of several lines apart, which is worse than a few misread cells."""
-    return sum(filled for block in blocks if block.kind == "table" and "unruled_table" not in block.flags
+    """How many filled cells stand in rows of tables whose lines close off each cell. They say which words are a cell and which
+    cells a row. A reading without them takes cells of several lines apart, which is worse than a few misread cells."""
+    return sum(filled for block in blocks if block.kind == "table" and not {"unruled_table", "table_horizontal_rules"} & set(block.flags)
                for row in block.cells or () if (filled := sum(bool(cell.text.strip()) for cell in row)) >= 2)
 
 
