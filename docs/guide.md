@@ -871,12 +871,12 @@ times the narrowest, the shorter ones padded at the end with blank paper (value 
 must not depend on the padding beyond that (a line read among padded neighbours should read as it does alone, up to
 small differences). A model with a fixed batch of 1 reads one line per run, as before.
 
-## The order network (off by default)
+## The order network
 
 heocr puts a page's lines in order with its own rules. The package also holds a small network, `order.onnx`
-(2.5 MB, `heocr.ocr.ordernet`), that can do it instead. Turn it on with `--reading-order network` on the command
-line, or `reading_order="network"` in Python. It is off by default. On our test pages it did not yet beat the rules
-clearly enough.
+(2.5 MB, `heocr.ocr.ordernet`), that does it by default: on our held-out pages it orders them better than the rules.
+To leave the order to the rules, use `--reading-order rules` on the command line, or `reading_order="rules"` in
+Python.
 
 The network sees the boxes of all the lines on the page at once, plus a few numbers about each line's text, such as
 its length and its last mark. It never sees the words. It cuts lines that run on over the gap between two columns,

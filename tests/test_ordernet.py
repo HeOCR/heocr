@@ -69,9 +69,15 @@ class OrderNetworkTest(unittest.TestCase):
         self.assertEqual(len(doc.options["reading_order"]["model_sha256"]), 64)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
-    def test_the_rules_order_by_default(self):
-        pdf, _, _ = self.two_columns()
+    def test_the_network_orders_by_default(self):
+        pdf, right, left = self.two_columns()
         doc = heocr.extract(pdf, ocr=False)
+        self.assertEqual(doc.options["reading_order"]["by"], "network")
+        self.assertEqual(doc.text.split(), " ".join(right + left).split())
+
+    def test_the_rules_order_when_asked(self):
+        pdf, _, _ = self.two_columns()
+        doc = heocr.extract(pdf, ocr=False, reading_order="rules")
         self.assertEqual(doc.options["reading_order"], {"by": "rules"})
         self.assertNotIn("reading_order_network", doc.pages[0].flags)
         with self.assertRaises(ValueError):

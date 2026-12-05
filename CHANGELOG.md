@@ -4,6 +4,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+- **The order network puts a page's lines in order by default.** The small network in the package (`order.onnx`), off by default until now, orders the lines and pieces of scans and of pages with a text layer; where it is unsure, heocr's rules still do. `--reading-order rules` (or `reading_order="rules"`) leaves the order to the rules as before.
+
 ## 0.4.4
 
 - **Scanned tables: a plus is no longer read as a minus without a word.** In a ruled table on a faint scan, the line reader could read "+2.25" as "-2.25" in an eye prescription. When a cell's readings disagree on the sign, heocr now looks at the mark on the page: a plus has ink above and below its bar. If the mark doesn't tell, the cell keeps its reading, and the record lists it with all its readings (`table_cell_sign_unconfirmed`). A figure the line reader read differently from both other readers ("1.157" against "1.75") is not changed, but the cell is flagged as unconfirmed and the record lists all three readings. New cell flags: `table_cell_sign_checked`, `table_cell_figures_differ`.
@@ -42,7 +46,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ### Reading order: a network you can turn on
 
-- **The package holds a small network that orders the lines of scans and of pages with a text layer.** It is off by default. Turn it on with `--reading-order network` (or `reading_order="network"`). It sees all the lines of a page at once, cuts those that run across two columns, and orders columns, headings, margin notes and boxes. It sees no words and adds 2.5 MB. Where it is unsure, the rules' order stays. Photos keep the photo route's order. On our test pages it did not yet beat the rules clearly enough to be on by default. The record names the model in `options.reading_order`, and pages it ordered carry `reading_order_network`. See [the guide](docs/guide.md#the-order-network-off-by-default).
+- **The package holds a small network that orders the lines of scans and of pages with a text layer.** It is off by default. Turn it on with `--reading-order network` (or `reading_order="network"`). It sees all the lines of a page at once, cuts those that run across two columns, and orders columns, headings, margin notes and boxes. It sees no words and adds 2.5 MB. Where it is unsure, the rules' order stays. Photos keep the photo route's order. On our test pages it did not yet beat the rules clearly enough to be on by default. The record names the model in `options.reading_order`, and pages it ordered carry `reading_order_network`. See [the guide](docs/guide.md#the-order-network).
 
 ### In the record
 
