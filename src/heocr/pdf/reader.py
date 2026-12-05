@@ -1475,7 +1475,12 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     for half, atoms, region_tables in parts:
         # Running text in columns is cut at its gutters first, whatever the heights of its lines.
         usable, crossed = usable_tables(region_tables, atoms)
-        cut = column_parts(atoms, usable, rules[0], doc._rtl)
+        from heocr.ocr import ordernet
+        if ordernet.PATH and doc._rtl:
+            from heocr.pdf import netparts
+            cut = netparts.parts(atoms, usable, doc._rtl, ordernet.PATH)
+        else:
+            cut = column_parts(atoms, usable, rules[0], doc._rtl)
         if cut and crossed and "table_rejected_crosses_text" not in table_flags:
             table_flags.append("table_rejected_crosses_text")
         pieces += [(half, part, None) for part in cut] if cut else [(half, Part(atoms, region_tables), built if half is None else None)]
