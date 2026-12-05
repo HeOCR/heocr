@@ -7,6 +7,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 ## Unreleased
 
 - **Photos: tables with ruling lines are read cell by cell.** Each cell is found as a patch of paper that its lines close off, also on a sheet that leans, folds or curls. Cells of several lines stay whole; they used to be read straight across the table. The table has the flag `ruled_table`. Where too many of its lines are broken or too faint, or only some of its columns are closed off, a table is read as before.
+- **Photos: tables whose rows stand apart by white space only keep the lines of their cells together.** This is for cells of several lines, with no ruling lines or horizontal ones only; they used to be read straight across the table. It has the flag `unruled_table`.
+- **Photos: rows of a label and its amounts stay rows of their own** when a column of notes beside them is mostly empty.
 - **Photos of curled sheets: the rows of tables are kept together.** The rows of such a sheet rise steeply at one side only, which heocr took for an even slope.
 - **Photos: a note in the margin of a regulation stands before its section,** and no longer line by line between the lines of the text, as already on scans.
 - **Photos of pages in columns come out in the right order more often,** above all photos taken at an angle and of folded or curled sheets. Columns may lean differently at the two sides of the sheet. A heading of three or more lines is no longer taken for a column, which had put the columns below it in the wrong order. Lines that the text detector joined over the space between two or three columns are cut there. And three columns side by side are no longer read as a table.

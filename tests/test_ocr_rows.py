@@ -757,6 +757,19 @@ class CellLinesTest(unittest.TestCase):
         tables = table_rows(grid(rows, pitch=70), SCALE, rtl=True, cell_lines=True)
         self.assertEqual(sum(len(t.rows) for t in tables), 8)
 
+    def test_a_label_with_its_amounts_is_a_row_beside_an_empty_column_of_notes(self) -> None:
+        # Four rows stand closer together than the others, as in the groups of a balance sheet.
+        names = "אבגדהוזחט"
+        heights = [300, 380, 430, 480, 530, 610, 690, 770, 850]
+        pieces = []
+        for r, (name, y) in enumerate(zip(names, heights)):
+            row = [f"סעיף {name}", "" if 2 <= r <= 4 else str(r + 3), f"{r + 1}1,400", f"{r + 1}0,750"]
+            for c, (text, (x0, x1)) in enumerate(zip(row, [(1700, 2000), (1400, 1450), (900, 1100), (400, 600)])):
+                if text:
+                    pieces.append(piece(text, x0, x1, y, f"{r}{c}"))
+        tables = table_rows(pieces, SCALE, rtl=True, cell_lines=True)
+        self.assertEqual([row[0] for table in tables for row in texts(table)], [f"סעיף {name}" for name in names])
+
     def test_a_heading_far_below_a_row_is_a_row_not_a_line(self) -> None:
         rows = self.ROWS[:3] + [[["סיכום"], [], []]] + self.ROWS[3:]
         tables = table_rows(grid(rows), SCALE, rtl=True, cell_lines=True)

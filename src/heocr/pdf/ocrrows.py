@@ -492,9 +492,10 @@ def _table_runs(rows: list[list[Piece]], height: float, rtl: bool, lean: float =
     return ranges
 
 
-def _logical(rows: list[list[Piece]], height: float, width: float, lean: float = 0.0) -> list[list[list[list[Piece]]]]:
+def _logical(rows: list[list[Piece]], height: float, width: float, lean: float = 0.0, rtl: bool = True) -> list[list[list[list[Piece]]]]:
     """A run whose rows may include rows of a single piece, as runs of logical rows: a single piece joins the row above when it
-    is the next line of one of its cells; one that does not ends the run, as it did before."""
+    is the next line of one of its cells; one that does not ends the run, as it did before. A label with its own amounts is a row,
+    also when a column of notes is empty beside it."""
     core = [row for row in rows if len(row) >= 2]
     gutters = _gutters(core, width, lean) if len(core) >= MIN_ROWS else []
     cut = _line_gap(rows, height) if gutters else 0.0
@@ -509,7 +510,7 @@ def _logical(rows: list[list[Piece]], height: float, width: float, lean: float =
     for i, row in enumerate(rows):
         above = runs[-1][-1] if runs[-1] else None
         follows = (cut and above is not None and _centre(row) - _centre(rows[i - 1]) < cut and fits(row)
-                   and bands(row) <= bands(rows[i - 1]) and len(above) < LINES_IN_CELL
+                   and bands(row) <= bands(rows[i - 1]) and len(above) < LINES_IN_CELL and not _label_and_amounts(row, rtl)
                    and (len(bands(row)) < len(gutters) + 1 or len(bands(rows[i - 1])) < len(gutters) + 1))
         if follows:
             above.append(row)
@@ -835,7 +836,7 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
                 width = gutter * height
                 lean = _leaning(core, width)
                 groups = [g for a, b, _ in _table_runs(run, height, rtl, lean)
-                          for g in _logical(run[a:b], height, width, lean) if sum(len(r[0]) >= 2 for r in g) >= MIN_ROWS]
+                          for g in _logical(run[a:b], height, width, lean, rtl) if sum(len(r[0]) >= 2 for r in g) >= MIN_ROWS]
                 built = [_table(g, width, rtl, layout, lean) for g in groups]
                 made = []
                 for g, t in zip(groups, built):
