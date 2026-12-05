@@ -43,6 +43,7 @@ def _size(atom) -> float:
 
 def parts(atoms, tables: list[Table], rtl: bool, path: str) -> list[Part] | None:
     """The page in parts when it is read in more than one run from top to bottom; None when it is not."""
+    ordernet.LAST.clear()
     ink = [a for a in atoms if not a.is_space and a.x1 >= a.x0 and a.height > 0]
     if len(ink) < 40:
         return None

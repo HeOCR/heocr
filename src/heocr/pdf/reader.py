@@ -1466,43 +1466,60 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         signals = {**signals, "spread_gutter": [round(gutter[0], 2), round(gutter[1], 2)]}
     else:
         parts = [(None, text.atoms, tables)]
-    in_tables = in_lines = line_ink = 0
-    body_flags: list[str] = []
-    selection_safe = True
-    unruled = False
-    all_tables: list[Block] = []
-    pieces: list[tuple[str | None, Part, PageLines | None]] = []
-    for half, atoms, region_tables in parts:
-        # Running text in columns is cut at its gutters first, whatever the heights of its lines.
-        usable, crossed = usable_tables(region_tables, atoms)
-        from heocr.ocr import ordernet
-        if ordernet.PATH and doc._rtl:
-            from heocr.pdf import netparts
-            cut = (column_parts(atoms, usable, rules[0], doc._rtl) if netparts.RULES_FIRST else None) or netparts.parts(atoms, usable, doc._rtl, ordernet.PATH)
-        else:
-            cut = column_parts(atoms, usable, rules[0], doc._rtl)
-        if cut and crossed and "table_rejected_crosses_text" not in table_flags:
-            table_flags.append("table_rejected_crosses_text")
-        pieces += [(half, part, None) for part in cut] if cut else [(half, Part(atoms, region_tables), built if half is None else None)]
-    for half, part, lines_built in pieces:
-        first = len(doc.blocks)
-        region = _read_region(doc, index, part.atoms, part.tables, lines_built, repairs_on, height)
-        if part.column:
-            region["selection_safe"] = False
-            if COLUMN_MAJOR not in body_flags:
-                body_flags.append(COLUMN_MAJOR)
-        if half is not None:
-            for block in doc.blocks[first:]:
-                block.half = half
-        in_tables += region["in_tables"]
-        in_lines += region["in_lines"]
-        line_ink += region["line_ink"]
-        body_flags += [f for f in region["flags"] if f not in body_flags]
-        selection_safe = selection_safe and region["selection_safe"]
-        unruled = unruled or region["unruled"]
-        all_tables += region["tables"]
-        if region["rejected"] and "table_rejected_crosses_text" not in table_flags:
-            table_flags.append("table_rejected_crosses_text")
+    from heocr.ocr import ordernet
+
+    def read_parts(by_network: bool):
+        """The page's parts read in order: by the rules, or as the order network cuts the page."""
+        in_tables = in_lines = line_ink = 0
+        body_flags: list[str] = []
+        selection_safe = True
+        unruled = False
+        all_tables: list[Block] = []
+        found_flags: list[str] = []
+        pieces: list[tuple[str | None, Part, PageLines | None]] = []
+        for half, atoms, region_tables in parts:
+            # Running text in columns is cut at its gutters first, whatever the heights of its lines.
+            usable, crossed = usable_tables(region_tables, atoms)
+            if by_network:
+                from heocr.pdf import netparts
+
+                cut = netparts.parts(atoms, usable, doc._rtl, ordernet.PATH)
+            else:
+                cut = column_parts(atoms, usable, rules[0], doc._rtl)
+            if cut and crossed and "table_rejected_crosses_text" not in found_flags:
+                found_flags.append("table_rejected_crosses_text")
+            pieces += [(half, part, None) for part in cut] if cut else [(half, Part(atoms, region_tables), built if half is None else None)]
+        for half, part, lines_built in pieces:
+            first = len(doc.blocks)
+            region = _read_region(doc, index, part.atoms, part.tables, lines_built, repairs_on, height)
+            if part.column:
+                region["selection_safe"] = False
+                if COLUMN_MAJOR not in body_flags:
+                    body_flags.append(COLUMN_MAJOR)
+            if half is not None:
+                for block in doc.blocks[first:]:
+                    block.half = half
+            in_tables += region["in_tables"]
+            in_lines += region["in_lines"]
+            line_ink += region["line_ink"]
+            body_flags += [f for f in region["flags"] if f not in body_flags]
+            selection_safe = selection_safe and region["selection_safe"]
+            unruled = unruled or region["unruled"]
+            all_tables += region["tables"]
+            if region["rejected"] and "table_rejected_crosses_text" not in found_flags:
+                found_flags.append("table_rejected_crosses_text")
+        return in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags
+
+    first_block, first_unread = len(doc.blocks), len(doc.unread)
+    in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags = read_parts(False)
+    # The order network reorders the page; the rules read each part it gives.
+    if ordernet.PATH and doc._rtl and "reading_order_network_off" not in flags:
+        del doc.blocks[first_block:], doc.unread[first_unread:]
+        in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags = read_parts(True)
+        if ordernet.LAST:
+            signals = {**signals, "reading_order_network_sure": dict(ordernet.LAST)}
+            body_flags = body_flags + ["reading_order_network"]
+    table_flags += [f for f in found_flags if f not in table_flags]
     t_blocks = all_tables
     read = in_lines + in_tables
     if rotated_blocks:
