@@ -1,0 +1,159 @@
+"""The reading order of a page's lines, by a small network that sees all of them at once.
+
+Lines that run on over the space between two columns are cut there first. The network then says of every two pieces which is read
+first and which follows directly, and the order that agrees best with all of that is taken.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from dataclasses import replace
+from functools import lru_cache
+from statistics import median
+
+GAP, WIDE, SUPPORT = 0.5, 2.5, 2  # line heights: a space is a cut when it goes on as white in this many rows around, or is very wide
+MOST = 400  # pieces
+AFTER = 2.0  # weight of "follows directly" beside "is read before"
+
+
+@lru_cache(maxsize=2)
+def _session(path: str):
+    import onnxruntime as ort
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    return ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
+
+
+class _Piece:
+    def __init__(self, line, number, words):
+        self.line, self.number, self.words = line, number, words
+        self.x0, self.y0 = min(w.bbox[0] for w in words), min(w.bbox[1] for w in words)
+        self.x1, self.y1 = max(w.bbox[2] for w in words), max(w.bbox[3] for w in words)
+        self.text = " ".join(w.text for w in words)
+
+
+def cut(lines):
+    """The lines in pieces, and the usual line height."""
+    height = median(line.bbox[3] - line.bbox[1] for line in lines)
+    words = sorted(((w.bbox, k) for k, line in enumerate(lines) for w in line.words), key=lambda w: w[0][1])
+
+    def white(low, high, y):
+        found = 0
+        for way in (1, -1):
+            rows: dict[int, list] = {}
+            for box, _ in words:
+                off = way * ((box[1] + box[3]) / 2 - y)
+                if 0.5 * height < off < 3.4 * height:
+                    rows.setdefault(round(off / (1.25 * height)), []).append(box)
+            for key in sorted(rows)[:2]:
+                row = rows[key]
+                found += (not any(b[0] < high - 0.1 * height and b[2] > low + 0.1 * height for b in row)
+                          and any(b[2] <= low + 0.2 * height for b in row) and any(b[0] >= high - 0.2 * height for b in row))
+        return found
+
+    pieces = []
+    for number, line in enumerate(lines):
+        current = []
+        for word in line.words:
+            if current:
+                a, b = current[-1].bbox, word.bbox
+                low, high = (b[2], a[0]) if a[0] >= b[2] else (a[2], b[0])
+                if high - low > WIDE * height or high - low > GAP * height and white(low, high, (a[1] + a[3]) / 2) >= SUPPORT:
+                    pieces.append(_Piece(line, number, current))
+                    current = []
+            current.append(word)
+        if current:
+            pieces.append(_Piece(line, number, current))
+    return pieces, height
+
+
+def _marks(text: str) -> list[float]:
+    s = text.strip()
+    n = max(1, len(s))
+    last, first = s[-1:], s[:1]
+    return [min(n, 120) / 60, len(s.split()) / 10, last in ".!?", last in ",;", last == ":", last in "-–", first.isdigit(),
+            first in "•■●*-–▪", first in "([", sum(c.isdigit() for c in s) / n, sum("א" <= c <= "ת" for c in s) / n,
+            sum("a" <= c.lower() <= "z" for c in s) / n, s[1:2] in ".)" and n > 1]
+
+
+def scores(pieces, height, path: str):
+    import numpy as np
+
+    session = _session(path)
+    given = {"box": np.array([[p.x0, p.y0, p.x1, p.y1] for p in pieces], np.float32), "H": np.array([height], np.float32),
+             "line": np.array([p.number for p in pieces], np.int64), "tf": np.array([_marks(p.text) for p in pieces], np.float32)}
+    wanted = {item.name for item in session.get_inputs()}
+    before, after = session.run(None, {key: value for key, value in given.items() if key in wanted})
+    return before.astype(float), after.astype(float)
+
+
+def best_order(before, after, rounds: int = 60) -> list[int]:
+    """The order with the highest sum of "before" over all pairs and of "directly after" over neighbours: from the pieces' own sums
+    on, neighbouring runs of pieces change places as long as that gains something."""
+    import numpy as np
+
+    n = len(before)
+    p = np.clip(before, -8, 8)
+    np.fill_diagonal(p, 0)
+    off = np.where(np.eye(n, dtype=bool), -1e9, after)
+    follows = (np.maximum(after - np.logaddexp.reduce(off, 1, keepdims=True), -8) + np.maximum(after - np.logaddexp.reduce(off, 0, keepdims=True), -8)) / 2
+    order = list(np.argsort(-(1 / (1 + np.exp(-p))).sum(1), kind="stable"))
+    for _ in range(rounds):
+        placed, chain = p[np.ix_(order, order)], follows[np.ix_(order, order)]
+        total = np.zeros((n + 1, n + 1))
+        total[1:, 1:] = placed.cumsum(0).cumsum(1)
+        best = (1e-3, 0, 0, 0)
+        for b in range(1, n):  # the runs [a, b) and [b, c) change places
+            a, c = np.broadcast_arrays(np.arange(b)[:, None], np.arange(b + 1, n + 1)[None])
+            gain = -2 * (total[b, c] - total[a, c] - total[b, b] + total[a, b])
+
+            def link(i, j, there):
+                return np.where(there, chain[np.clip(i, 0, n - 1), np.clip(j, 0, n - 1)], 0)
+
+            old = link(a - 1, a, a > 0) + chain[b - 1, b] + link(c - 1, c, c < n)
+            new = link(a - 1, np.full_like(a, b), a > 0) + chain[c - 1, a] + link(np.full_like(a, b - 1), c, c < n)
+            gain = gain + AFTER * (new - old)
+            k = int(gain.argmax())
+            if gain.flat[k] > best[0]:
+                i, j = np.unravel_index(k, gain.shape)
+                best = (gain.flat[k], int(i), b, int(j) + b + 1)
+        _, a, b, c = best
+        if not c:
+            break
+        order = order[:a] + order[b:c] + order[a:b] + order[c:]
+    return [int(k) for k in order]
+
+
+def in_order(lines, path: str):
+    """The lines in reading order, cut where they run on over a space between columns; None when they stay as they are."""
+    lines_ = [line for line in lines if line.words]
+    if len(lines_) < 3 or len(lines_) != len(lines):
+        return None
+    pieces, height = cut(lines)
+    if not 3 <= len(pieces) <= MOST:
+        return None
+    order = best_order(*scores(pieces, height, path))
+    runs: list[list] = []  # pieces of one line that follow one another are one line again
+    for k in order:
+        piece = pieces[k]
+        if runs and runs[-1][-1].number == piece.number and pieces.index(runs[-1][-1]) == k - 1:
+            runs[-1].append(piece)
+        else:
+            runs.append([piece])
+    out, paragraph, last = [], 0, None
+    for run in runs:
+        line, whole = run[0].line, len(run) == sum(p.number == run[0].number for p in pieces)
+        if last is None or last[0].paragraph != line.paragraph or not whole or not last[1] or run[0].number != last[2] + 1:
+            paragraph += 1
+        last = (line, whole, run[0].number)
+        words = [word for piece in run for word in piece.words]
+        box = [f(w.bbox[k] for w in words) for k, f in ((0, min), (1, min), (2, max), (3, max))]
+        out.append(replace(line, paragraph=("order", str(paragraph))) if whole else
+                   replace(line, text=" ".join(w.text for w in words), words=words, confidences=[w.confidence for w in words], bbox=box,
+                           paragraph=("order", str(paragraph)), numbers_replaced=line.numbers_replaced if run[0] is pieces[order[0]] else 0))
+    return out
+
+
+PATH = os.environ.get("HEOCR_ORDER", str(Path(__file__).resolve().parent.parent / "models_data" / "order.onnx"))

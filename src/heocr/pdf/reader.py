@@ -4210,6 +4210,14 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             running = before + body + after
         columns = running
         flags = flags + ["reading_order_ocr_headed_panels"]
+    from heocr.ocr import ordernet
+    if ordernet.PATH and doc._rtl and not (doc._photo or camera_jpeg or page_failed or panels):
+        with places.lines(running):
+            ordered = ordernet.in_order(running, ordernet.PATH)
+        if ordered is not None:
+            running, column_lists = ordered, []
+            columns = running
+            flags = flags + ["reading_order_network"]
     untabled = OcrResult(place_column_lists(running, column_lists))
     if ticks and image is ticks_on:
         untabled = tickboxes.put_back(untabled, tickboxes.outside(ticks, [t.bbox for t in grids], scale), scale * 72, place=places.box)
