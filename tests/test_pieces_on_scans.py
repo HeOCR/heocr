@@ -239,6 +239,9 @@ class PiecesOnScansTest(unittest.TestCase):
             pen.line((100, y, 1000, y), width=3)
         self.assertTrue(reader._ruled_straight((image, 200 / 72), signals, flags))
         self.assertFalse(reader._ruled_straight((image, 200 / 72), {"image_format": "jpeg"}, ["dpi_assumed"]))
+        shade = Image.linear_gradient("L").resize(image.size).point(lambda v: 150 + v // 3)  # a photo held straight: its light falls off
+        photo = Image.composite(shade, image, image.point(lambda v: 255 if v == 255 else 0))
+        self.assertFalse(reader._ruled_straight((photo, 200 / 72), signals, flags))
 
     def test_a_page_that_reads_well_is_not_touched(self):
         engine = Reader([])
