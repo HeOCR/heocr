@@ -45,6 +45,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     has_ink,
     ink_outside,
     in_flat_tones,
+    one_even_tone,
     is_photo,
     mask_layer_text,
     paper_level,
@@ -3144,12 +3145,13 @@ STRAIGHT_ROWS, STRAIGHT_WIDTH = 3, 0.3  # a grid has this many rows and this sha
 
 
 def _ruled_straight(rendered, signals, flags) -> bool:
-    """Whether the page has a table whose lines run exactly level and upright and close: no camera held by hand sees it so. Tinted
-    cells and pictures make the paper of a scan as uneven as a photo's."""
+    """Whether the page has a table whose lines run exactly level and upright and close, on paper with one even tone. Tinted cells
+    and pictures make the paper of a scan as uneven as a photo's. A camera held straight can see straight lines too, but not such
+    paper."""
     if signals.get("image_format") == "jpeg" and "dpi_assumed" in flags:
         return False
     image, scale = rendered
-    return any(len(table.rows) >= STRAIGHT_ROWS and max(len(row) for row in table.rows) >= 2
+    return one_even_tone(image) and any(len(table.rows) >= STRAIGHT_ROWS and max(len(row) for row in table.rows) >= 2
                and (table.bbox[2] - table.bbox[0]) * scale >= STRAIGHT_WIDTH * image.width for table in tables_in(image, scale))
 
 

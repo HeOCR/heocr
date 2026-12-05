@@ -224,6 +224,16 @@ def in_flat_tones(image) -> bool:
     return held >= TONES_SHARE * len(levels)
 
 
+EVEN_WIDTH, EVEN_SHARE = 2, 0.35  # a third of the page in one tone this wide: no light on a photographed sheet is so even
+
+
+def one_even_tone(image) -> bool:
+    """Whether a good part of the paper has one tone, whatever tints and pictures the rest has. Light on a photographed sheet
+    changes by degrees all over it."""
+    levels = _paper_levels(image)
+    return max(sum(low <= level <= low + EVEN_WIDTH for level in levels) for low in set(levels)) >= EVEN_SHARE * len(levels)
+
+
 PHOTO_SKEW_MAX_DEG = 44.0  # a photo's turn is searched this far either way; nearer 45 a quarter turn looks the same
 PHOTO_SKEW_WIDTH_PX = 800  # the turn is measured on a copy this wide
 PHOTO_INK_RADIUS_PX = 6  # on that copy: ink is darker than the mean of this neighbourhood ...
