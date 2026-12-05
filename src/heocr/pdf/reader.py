@@ -3252,7 +3252,8 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
 
         ruled, pieces, read = reading(image, pieces)
         sheet = None
-        if doc._photo and not time_up(doc) and (flattener := flatsheet.flattener_for(doc)) is not None and (flat := flattener.flat(image)) is not None:
+        if (doc._photo and not time_up(doc) and flatsheet.may_bend(pieces) and (flattener := flatsheet.flattener_for(doc)) is not None
+                and (flat := flattener.flat(image)) is not None):
             # A sheet that bends is read flat too, and the surer reading stays: where its lines were found as it lies, that is often it.
             flat_pieces, other = detector.find(flat.image), None
             if flat_pieces and not time_up(doc):

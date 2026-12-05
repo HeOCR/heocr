@@ -13,6 +13,7 @@ THREADS = 4
 AROUND = 4, 3  # rows and columns of the grid added on each side: about a tenth of the sheet
 EDGE = 4  # steps of the grid that tell how an edge goes on
 BENT = 7.5  # degrees between the steepest rises and falls of the sheet's lines: a flatter one is read as it lies
+SPREAD = 3.0  # degrees between the directions of the long lines found as the sheet lies: with less, the network is not asked
 SURER = 1.01  # times as much sure text as the photo as it lies: the reading of the flat sheet takes its place
 
 
@@ -62,6 +63,19 @@ class Sheet:
         points = [self.back(x0 + (x1 - x0) * k / 8, y) for k in range(9) for y in (y0, y1)]
         xs, ys = zip(*points)
         return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def may_bend(pieces) -> bool:
+    """Whether the lines found on the photo run in directions far enough apart for the sheet to bend: a cheap look first."""
+    import math
+
+    import numpy as np
+
+    angles = [math.degrees(piece.angle) for piece in pieces if piece.width > 4 * piece.height]
+    if len(angles) < 3:
+        return False
+    low, high = np.percentile(angles, (5, 95))
+    return float(high - low) >= SPREAD
 
 
 def sure_text(lines) -> float:

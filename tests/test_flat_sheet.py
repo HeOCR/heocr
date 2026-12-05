@@ -93,6 +93,12 @@ class FlatSheetTest(unittest.TestCase):
         for place in (lambda u, v: (0.1 + 0.8 * u, 0.1 + 0.8 * v), lambda u, v: (0.1 + 0.7 * u + 0.05 * v, 0.1 + 0.7 * v + 0.12 * u)):
             self.assertIsNone(flattener(self.SIZE, place).flat(Image.new("L", self.SIZE, 240)))
 
+    def test_the_network_is_asked_only_when_the_lines_found_run_in_different_directions(self):
+        level = [Piece((500, 100 + 50 * k), 800, 30, 0.01 * (k % 2)) for k in range(8)]
+        self.assertFalse(flatsheet.may_bend(level))
+        self.assertFalse(flatsheet.may_bend(level[:2] + [Piece((500, 600), 40, 30, 0.5)]))  # short pieces say nothing
+        self.assertTrue(flatsheet.may_bend([Piece((500, 100 + 50 * k), 800, 30, 0.02 * k) for k in range(8)]))
+
     def test_without_the_model_the_photo_is_read_as_it_is(self):
         doc = mock.Mock(_ocr_engines={}, flags=[], components={})
         with mock.patch("heocr.models.locate", side_effect=flatsheet_error()):
@@ -122,7 +128,8 @@ class FlatPhotoTest(photo.ReaderTest):
             lines = lies if len(seen) == 1 else flat
             return [Piece((image.width / 2, 400 + 60 * k), 900, 30, 0.0) for k in range(len(lines))]
 
-        with mock.patch.object(photo, "FLATTENER", flattener(self.SIZE)):
+        # The lines' directions are made up here: the cheap look (``may_bend``) has its own test.
+        with mock.patch.object(photo, "FLATTENER", flattener(self.SIZE)), mock.patch.object(flatsheet, "may_bend", return_value=True):
             return self.extract(found, photo.Reader([*lies, *flat])), seen
 
     def test_the_surer_reading_of_the_flat_sheet_stays_and_its_boxes_lie_on_the_photo(self):
@@ -139,6 +146,19 @@ class FlatPhotoTest(photo.ReaderTest):
         for k, line in enumerate(lines):
             for got, want in zip(line.bbox, sheet.box_back([middle - 450, 385 + 60 * k, middle + 450, 415 + 60 * k])):
                 self.assertAlmostEqual(got, want * scale, delta=1.0)
+
+    def test_a_photo_whose_lines_run_level_is_read_once(self):
+        seen = []
+
+        def found(image):
+            seen.append(image.size)
+            return [Piece((600, 400 + 60 * k), 900, 30, 0.0) for k in range(3)]
+
+        flat = flattener(self.SIZE)
+        with mock.patch.object(photo, "FLATTENER", flat), mock.patch.object(flat, "grid", side_effect=AssertionError("asked")):
+            doc = self.extract(found, photo.Reader(self.TEXTS))
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn("ocr_sheet_flattened", doc.pages[0].flags)
 
     def test_the_photo_as_it_lies_stays_when_the_flat_sheet_reads_no_better(self):
         for flat in (self.TEXTS, self.TEXTS[:2], []):
