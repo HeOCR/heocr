@@ -34,6 +34,11 @@ class _Piece:
         self.text = " ".join(w.text for w in words)
 
 
+def _leads(text: str) -> bool:
+    """Dots that lead from an entry to its page number."""
+    return len(text) >= 2 and (set(text) <= set(".…·_ ") or text.startswith("..") or text.endswith(".."))
+
+
 def cut(lines):
     """The lines in pieces, and the usual line height."""
     height = median(line.bbox[3] - line.bbox[1] for line in lines)
@@ -60,7 +65,8 @@ def cut(lines):
             if current:
                 a, b = current[-1].bbox, word.bbox
                 low, high = (b[2], a[0]) if a[0] >= b[2] else (a[2], b[0])
-                if high - low > WIDE * height or high - low > GAP * height and white(low, high, (a[1] + a[3]) / 2) >= SUPPORT:
+                if (high - low > WIDE * height or high - low > GAP * height and white(low, high, (a[1] + a[3]) / 2) >= SUPPORT) and not (
+                        _leads(current[-1].text) or _leads(word.text)):
                     pieces.append(_Piece(line, number, current))
                     current = []
             current.append(word)
@@ -138,10 +144,22 @@ def in_order(lines, path: str):
     runs: list[list] = []  # pieces of one line that follow one another are one line again
     for k in order:
         piece = pieces[k]
-        if runs and runs[-1][-1].number == piece.number and pieces.index(runs[-1][-1]) == k - 1:
-            runs[-1].append(piece)
+        if runs and runs[-1][-1][1].number == piece.number:
+            runs[-1].append((k, piece))
         else:
-            runs.append([piece])
+            runs.append([(k, piece)])
+    parts = []
+    for run in runs:
+        run.sort(key=lambda item: item[0])
+        part = [run[0]]
+        for item in run[1:]:
+            if item[0] == part[-1][0] + 1:
+                part.append(item)
+            else:
+                parts.append([piece for _, piece in part])
+                part = [item]
+        parts.append([piece for _, piece in part])
+    runs = parts
     out, paragraph, last = [], 0, None
     for run in runs:
         line, whole = run[0].line, len(run) == sum(p.number == run[0].number for p in pieces)
