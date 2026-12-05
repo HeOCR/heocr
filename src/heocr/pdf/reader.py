@@ -3498,6 +3498,11 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                 parts.append([[*line.bbox, line] for line in sidebars[id(table)]])
             rest = [b for b in rest if b[1] + b[3] >= 2 * middle]
         parts.append(rest)
+    from heocr.ocr import ordernet
+
+    def net_groups(part):
+        return ordernet.groups(part, ordernet.PATH, level.lean) if ordernet.PATH and doc._rtl else None
+
     ordered, number, with_notes = [], 0, False
     for part in parts:
         if isinstance(part, TableRows):
@@ -3505,9 +3510,9 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
             continue
         out = []
         groups = ([[[line] for line in column] for column in part.columns] if isinstance(part, TextPanels)
-                  else found.in_order(part, doc._rtl, level.lean))
+                  else net_groups(part) or found.in_order(part, doc._rtl, level.lean))
         for block in groups:
-            block, noted = _notes_beside(block, doc)
+            block, noted = _notes_beside(block, doc) if not ordernet.PATH else (block, False)
             with_notes |= noted
             number, above = number + 1, None
             for row in block:

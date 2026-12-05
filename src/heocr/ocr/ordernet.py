@@ -156,4 +156,36 @@ def in_order(lines, path: str):
     return out
 
 
+ROW, WORD = 0.5, 1.2  # line heights: pieces this level and this near are one line
+NEXT = 3.0  # ... and a line this far below goes on a block
+
+
+class _Level:
+    """A piece as the photo route has it: a line with a box on the levelled page."""
+
+    def __init__(self, box, number):
+        self.x0, self.y0, self.x1, self.y1 = box[:4]
+        self.line, self.number, self.text = box[4], number, box[4].text
+
+
+def groups(boxes, path: str, lean: float = 0.0):
+    """Levelled boxes ``[x0, y0, x1, y1, line]`` in reading order, as blocks of rows of lines (``pieces.in_order``); None for too few."""
+    if not 3 <= len(boxes) <= MOST:
+        return None
+    pieces = [_Level([b[0] + lean * (b[1] + b[3]) / 2, b[1], b[2] + lean * (b[1] + b[3]) / 2, b[3], b[4]], k) for k, b in enumerate(boxes)]
+    height = median(p.y1 - p.y0 for p in pieces)
+    blocks, last = [], None
+    for k in best_order(*scores(pieces, height, path)):
+        piece = pieces[k]
+        if last is not None and abs(piece.y0 + piece.y1 - last.y0 - last.y1) < 2 * ROW * height and 0 <= last.x0 - piece.x1 + 0.5 * height <= (WORD + 0.5) * height:
+            blocks[-1][-1].append(piece.line)
+        elif (last is not None and 0 < (piece.y0 + piece.y1 - last.y0 - last.y1) / 2 < NEXT * height
+              and min(piece.x1, last.x1) > max(piece.x0, last.x0)):
+            blocks[-1].append([piece.line])
+        else:
+            blocks.append([[piece.line]])
+        last = piece
+    return blocks
+
+
 PATH = os.environ.get("HEOCR_ORDER", str(Path(__file__).resolve().parent.parent / "models_data" / "order.onnx"))
