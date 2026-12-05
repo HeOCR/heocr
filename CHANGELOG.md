@@ -39,6 +39,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - The wheel is about 31 MB (0.4.2: about 24 MB), because the flattening network and the order network are in it.
 
+### Known limits
+
+- **On a page in two columns with a centred title over them, the title may come after the first lines.** This happens on poems printed in two halves side by side and on pages that compare two versions. It will be fixed in the next version.
+- **A small image without its own resolution is read as if scanned at 300 dpi and is not enlarged,** so very small letters can be lost. Enlarge the image first, or read the original PDF.
+
 ## 0.4.2
 
 ### Scans are read better
