@@ -1085,6 +1085,18 @@ def _straight(right, left, height, x=None) -> bool:
     return all(sum(abs(x - median(side)) <= CLOSE_EDGE * height for x in side) >= CLOSE_STRAIGHT * len(side) for side in edges)
 
 
+def _over_gap(right, left, height) -> bool:
+    """Whether a short line taken for one column's goes on over the space between the two, further than that column's lines
+    end there: a heading over both, centred, that the detector drew a little off the middle."""
+    for side, sign in ((right, -1), (left, 1)):
+        long = [b for b in side if b[2] - b[0] >= COLUMN_WIDTH * height]
+        if long:
+            edge = sign * max(sign * b[1 + sign] for b in long)
+            if any(b[2] - b[0] < COLUMN_WIDTH * height and sign * (b[1 + sign] - edge) > CLOSE_EDGE * height for b in side):
+                return True
+    return False
+
+
 def _gutters(side, height) -> list[float]:
     """The middles of the side's empty strips, a line high or wider, that hardly a piece crosses; the widest first."""
     few = COLUMN_CROSSED * len(side)
@@ -1125,6 +1137,7 @@ def _blocks(boxes, height, depth):
                     if out and half > 0 and len(crossing) < len(touching) and not (_filled(right, height) and _filled(left, height)):
                         continue
                     if (size[0] >= least and (best is None or size > best[0]) and _running(right, height) and _running(left, height)
+                            and not _over_gap(right, left, height)
                             and (half > 0 or size[0] >= (found[0][0] * (1 if abs(x - found[5]) <= SAME_GAP * height else CLOSE_MORE) if found else 0)
                                  and _straight(right, left, height, x))):
                         best = size, low, high, right, left, x

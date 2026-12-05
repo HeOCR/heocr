@@ -388,6 +388,24 @@ class OrderTest(unittest.TestCase):
         heading = [[250, 100 + 30 * k, 750, 122 + 30 * k, f"h{k}"] for k in range(3)]
         self.assertEqual(self.read(heading + page), ["h0", "h1", "h2"] + [f"a{k}" for k in range(20)] + [f"b{k}" for k in range(20)])
 
+    def test_a_centred_title_over_a_poem_in_two_halves_comes_first(self):
+        # heocr#406: the detector drew the title a little off the middle, so it reached over the space between the halves less
+        # than a fifth of its length on one side, and was read after the right half as the left one's first line.
+        right = [(1081, 1798), (1140, 1800), (1131, 1799), (1108, 1799), (1188, 1801), (1116, 1800), (1103, 1796)]
+        left = [(326, 978), (304, 977), (300, 975), (266, 975), (300, 975), (316, 973), (342, 976)]
+        page = [[846, 205, 1107, 264, "title"]]
+        for k, ((r0, r1), (l0, l1)) in enumerate(zip(right, left)):
+            page += [[r0, 332 + 93 * k, r1, 390 + 93 * k, f"r{k}"], [l0, 335 + 93 * k, l1, 394 + 93 * k, f"l{k}"]]
+        page.append([1671, 498, 1807, 556, "r1+"])  # the end of the second line, on a line of its own
+        page.sort(key=lambda b: b[1])
+        self.assertEqual(self.read(page), ["title", "r0", "r1", "r1+", *[f"r{k}" for k in range(2, 7)], *[f"l{k}" for k in range(7)]])
+
+    def test_a_short_last_line_beside_the_space_stays_in_its_column(self):
+        # The left half's last line is short and ends at the space between the halves, as its lines do: no title.
+        page = self.lines([("a", 520, 900), ("b", 100, 480)], rows=range(8))
+        page[-1][0] = 330
+        self.assertEqual(self.read(page), [f"a{k}" for k in range(8)] + [f"b{k}" for k in range(8)])
+
     def test_columns_that_lean_otherwise_at_the_two_sides(self):
         page = self.lines([("a", 520, 900), ("b", 100, 480)], lean=lambda x, y: 150 + (x - 150) * (0.55 + 0.45 * (y - 200) / 500))
         self.assertEqual(self.read(page), [f"a{k}" for k in range(20)] + [f"b{k}" for k in range(20)])
