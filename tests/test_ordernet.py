@@ -62,16 +62,16 @@ class OrderNetworkTest(unittest.TestCase):
 
     def test_a_page_in_two_columns_is_read_column_by_column(self):
         pdf, right, left = self.two_columns()
-        doc = heocr.extract(pdf, ocr=False)
+        doc = heocr.extract(pdf, ocr=False, reading_order="network")
         said = " ".join(right + left).split()
         self.assertEqual(doc.text.split(), said)
         self.assertEqual(doc.options["reading_order"]["by"], "network")
         self.assertEqual(len(doc.options["reading_order"]["model_sha256"]), 64)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
-    def test_the_rules_alone_can_be_asked_for(self):
+    def test_the_rules_order_by_default(self):
         pdf, _, _ = self.two_columns()
-        doc = heocr.extract(pdf, ocr=False, reading_order="rules")
+        doc = heocr.extract(pdf, ocr=False)
         self.assertEqual(doc.options["reading_order"], {"by": "rules"})
         self.assertNotIn("reading_order_network", doc.pages[0].flags)
         with self.assertRaises(ValueError):

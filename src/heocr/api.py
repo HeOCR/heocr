@@ -91,7 +91,7 @@ def extract(
     tesseract: str | Sequence[str] | None = None,
     ocr_model: str | None = DEFAULT_MODEL,
     ocr_pointed: bool = True,
-    reading_order: str = "network",
+    reading_order: str = "rules",
     ocr_router: str | None = None,
     ocr_category: str | None = None,
     ocr_specialist_config: str | os.PathLike[str] | None = None,
@@ -160,8 +160,8 @@ def extract(
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
     Set ``ocr_pointed=False`` to skip suggestions for raster pages with sustained vowel marks.
-    ``reading_order`` is ``"network"`` by default: a small network bundled in the wheel orders a page's lines and pieces
-    (``heocr.ocr.ordernet``). ``"rules"`` orders them by heocr's rules alone, as before 0.4.3.
+    ``reading_order`` is ``"rules"`` by default: heocr's rules order a page's lines. ``"network"`` lets a small
+    network bundled in the wheel order a page's lines and pieces (``heocr.ocr.ordernet``).
     ``ocr_model`` requests HeOCR's modern-documents model, ``heocr_modern_measured``, by default: the command
     line's default. ``"modern"`` requests ``heocr_modern_v1`` (the earlier default), ``"oldprint"`` requests
     ``heocr_oldprint_v1``; both are downloads (``heocr --download-model NAME``), as is
