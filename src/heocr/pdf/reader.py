@@ -2686,9 +2686,11 @@ def _kept_photo_reading(doc: Document, engine, image, dpi: int):
 def _unquarter_records(doc: Document, first_block: int, first_unread: int, index: int, degrees: int, size) -> None:
     """Boxes a page recorded after a quarter or half turn (blocks, lines, cells, number boxes, unread entries), back in
     the coordinates it had before (``size`` points)."""
-    def before(box):
-        return orientation.box_before_turn(box, degrees, size)
+    _move_records(doc, first_block, first_unread, index, lambda box: orientation.box_before_turn(box, degrees, size))
 
+
+def _move_records(doc: Document, first_block: int, first_unread: int, index: int, before) -> None:
+    """The boxes a page recorded, each moved by ``before``."""
     for block in doc.blocks[first_block:]:
         if block.page != index:
             continue
@@ -3212,7 +3214,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so, and the turn the
     page is to be read in from here on (``turn``, or the one found here). ``confirm``: look at every figure in its short lines
     again, and flag those in tables that are not borne out. ``drop``: a table cell of one or two digits that is not stays empty."""
-    from heocr.ocr import hardphoto, pieces as found, ruledcells, wayup
+    from heocr.ocr import flatsheet, hardphoto, pieces as found, ruledcells, wayup
 
     engine = engine_for(doc)
     if engine is None or engine.psm != 3 or not hasattr(engine, "recognize_batch"):
@@ -3237,6 +3239,11 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 flags = flags + ["ocr_page_turned"]
         if not pieces or not found.upright(pieces):
             return None, turn
+        sheet = None
+        if doc._photo and (flattener := flatsheet.flattener_for(doc)) is not None and (sheet := flattener.flat(image)) is not None:
+            image, pieces = sheet.image, detector.find(sheet.image)
+            if not pieces:
+                return None, turn
         ruled = ruledcells.find(image.convert("L"), pieces) if OCR_TABLE_ROWS else None
         if ruled is not None and not doc._photo:
             # The ordinary reading of a scan has its own grid. Where a pale line has gaps, cells run together here.
@@ -3288,12 +3295,18 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     restored = sum(line.word_order_restored for line in result.lines)
     if restored:
         signals["ocr_word_order_lines"] = restored
+    if sheet is not None:
+        flags = flags + ["ocr_sheet_flattened"]
+
+        def from_flat(box):
+            return [v / scale for v in sheet.box_back([v * scale for v in box])]
+
+        _move_records(doc, first_block, first_unread, index, from_flat)
+        _move_crnn_numbers(doc.blocks[first_block:], from_flat)
     if turn is not None:
         signals["ocr_page_turn_degrees"] = turn[0]
         _unquarter_records(doc, first_block, first_unread, index, turn[0], size)
-        for entry in (entry for block in doc.blocks[first_block:] for entry in (block.checks or {}).get("number_readings") or ()):
-            if entry.get("second_model") == "crnn":
-                entry["bbox"] = [round(v, 2) for v in orientation.box_before_turn(entry["bbox"], turn[0], size)]
+        _move_crnn_numbers(doc.blocks[first_block:], lambda box: orientation.box_before_turn(box, turn[0], size))
     flags = flags + ["ocr_photo_pieces"] + (["unruled_tables"] if has_tables else []) + (["ocr_short_for_ink"] if short else [])
     unconfirmed = _unconfirmed_figures(doc.blocks[first_block:])
     if unconfirmed:
@@ -3308,6 +3321,12 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                            "status": "partial" if short else "ocr"}, flags,
                           ink_unread=ink_short and round(outside, 2) >= PLAIN_REREAD_INK))
     return sure, turn
+
+
+def _move_crnn_numbers(blocks, move) -> None:
+    for entry in (entry for block in blocks for entry in (block.checks or {}).get("number_readings") or ()):
+        if entry.get("second_model") == "crnn":
+            entry["bbox"] = [round(v, 2) for v in move(entry["bbox"])]
 
 
 def _unconfirmed_figures(blocks) -> int:

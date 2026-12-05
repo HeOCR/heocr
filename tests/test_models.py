@@ -806,8 +806,8 @@ class BundledAndRoutesTest(unittest.TestCase):
     def test_the_bundled_files_are_the_default_recognizer_and_the_photo_detector(self) -> None:
         with mock.patch.dict(models.MODELS, clear=False):
             models.MODELS.pop("heocr_test")
-            bundled = {m.name for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.LINE_READER) if m.bundled}
-        self.assertEqual(bundled, {"heocr_modern_measured", "ppocrv5_mobile_det", "heocr_lines_modern"})
+            bundled = {m.name for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.SHEET_FLATTENER, models.LINE_READER) if m.bundled}
+        self.assertEqual(bundled, {"heocr_modern_measured", "ppocrv5_mobile_det", "uvdoc_flat_int8", "heocr_lines_modern"})
         self.assertEqual(models.PHOTO_DETECTOR.suffix, ".onnx")
         for old in ("heocr_modern_v1", "heocr_oldprint_v1"):
             self.assertFalse(models.MODELS[old].bundled, old)
@@ -1065,4 +1065,4 @@ class AutoRouteTest(unittest.TestCase):
         with mock.patch("heocr.models.download", side_effect=lambda name: Path(f"{name}.traineddata")) as download:
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(main(["--download-model", "auto"]), 0)
-        self.assertEqual(download.call_args_list, [mock.call(name) for name in (*routes.candidates().values(), "ppocrv5_mobile_det", "heocr_lines_modern", "heocr_lines_print")])
+        self.assertEqual(download.call_args_list, [mock.call(name) for name in (*routes.candidates().values(), "ppocrv5_mobile_det", "uvdoc_flat_int8", "heocr_lines_modern", "heocr_lines_print")])

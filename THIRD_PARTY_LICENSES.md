@@ -96,12 +96,13 @@ heocr runs these when they are installed. It never bundles them. See NOTICE.
 
 ## Model files inside the wheel
 
-The release wheel holds two more model files besides HeOCR's own `orient-v1.onnx` above, which every install has. They are fetched at pinned revisions and checked by size and sha256 when the wheel is built; the repository does not hold them, so an install from GitHub has neither. Each has its licence and notice next to it in `heocr/models_data/`. These facts are from the models' own Hugging Face pages; where a page gives no copyright line, none is written here.
+The release wheel holds three more model files by others or with parts by others besides HeOCR's own `orient-v1.onnx` above, which every install has. They are fetched at pinned revisions and checked by size and sha256 when the wheel is built; the repository does not hold them, so an install from GitHub has none of them. Each has its licence and notice next to it in `heocr/models_data/`. These facts are from the models' own Hugging Face pages; where a page gives no copyright line, none is written here.
 
 | File | By | Licence | Source |
 |---|---|---|---|
 | `heocr_modern_measured.traineddata` (default recognizer) | HeOCR, a fine-tune of Rivok Labs' `heb_rivok`, itself derived from the Tesseract `tessdata_best` Hebrew model | Apache-2.0; its notice credits the training data licences | [HeOCR/heocr-modern-measured](https://huggingface.co/HeOCR/heocr-modern-measured) at revision `4641f621ca4a212c5acf1d007f72b716bc2ca10f`; [LICENSE](src/heocr/models_data/LICENSE.heocr_modern_measured), [NOTICE](src/heocr/models_data/NOTICE.heocr_modern_measured) |
 | `ppocrv5_mobile_det.onnx` (photo text detector) | PP-OCRv5_mobile_det, by the PaddleOCR team (PaddlePaddle), in PaddlePaddle's own ONNX release, unchanged | Apache-2.0 | [PaddlePaddle/PP-OCRv5_mobile_det_onnx](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx) at revision `e6f4fa85f00e168c862bc462aebca69eef9b3d3d`; [LICENSE](src/heocr/models_data/LICENSE.ppocrv5_mobile_det), [NOTICE](src/heocr/models_data/NOTICE.ppocrv5_mobile_det) |
+| `uvdoc_flat_int8.onnx` (flattener of photographed sheets) | UVDoc, by Tanguy Magne and others; written as ONNX and packed as int8 by HeOCR | MIT | [tanguymagne/UVDoc](https://github.com/tanguymagne/UVDoc) at commit `4c9b82b537057aff2526e6dd118a847cdd072e82`; [LICENSE](src/heocr/models_data/LICENSE.uvdoc_flat_int8), [NOTICE](src/heocr/models_data/NOTICE.uvdoc_flat_int8) |
 
 ## Optional OCR models
 

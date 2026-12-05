@@ -1,8 +1,8 @@
-"""Fill heocr/models_data/ with the three bundled files (D6), before a wheel is built.
+"""Fill heocr/models_data/ with the four bundled files (D6), before a wheel is built.
 
 The bundled files are the models flagged ``bundled`` in heocr.models: the default recognizer
-(heocr_modern_measured.traineddata), the photo detector (ppocrv5_mobile_det.onnx) and the line reader
-of scans (heocr_lines_modern.onnx).
+(heocr_modern_measured.traineddata), the photo detector (ppocrv5_mobile_det.onnx), the
+flattener of photographed sheets (uvdoc_flat_int8.onnx) and the line reader of scans (heocr_lines_modern.onnx).
 
     python scripts/fetch_models.py                      # from each file's pinned release URL
     python scripts/fetch_models.py --from DIR           # from local files named <name><suffix> in DIR

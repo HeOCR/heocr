@@ -1,0 +1,26 @@
+uvdoc_flat_int8.onnx (UVDoc, weights packed as int8), bundled in the heocr wheel.
+sha256 a09e0eb4b4f1c046408b9c92c059c9c56cf6f15ab1ea454593b42ad86f558803, 7,966,657 bytes.
+
+This file is made from the weights of UVDoc, published with the paper "UVDoc:
+Neural Grid-based Document Unwarping" (SIGGRAPH Asia 2023), from
+https://github.com/tanguymagne/UVDoc at commit
+4c9b82b537057aff2526e6dd118a847cdd072e82 (file model/best_model.pkl, sha256
+7e90861b8a516eb4bc51f84bd889cb77275743d2d1d3ca8091951ec9f2b7da23).
+
+HeOCR changed the form of the file and trained nothing:
+- the network is written as ONNX, for photos of 488 x 712 pixels, with the 2D
+  grid as its only output;
+- the larger weights are stored as int8, one scale per channel, and turned back
+  into floating point when the file is loaded.
+
+UVDoc is copyright (c) 2023 Tanguy MAGNE and licensed under the MIT License. The
+licence text is in LICENSE.uvdoc_flat_int8. Its authors trained it on two data
+sets that are published under the MIT License too: Doc3D
+(https://github.com/cvlab-stonybrook/doc3D-dataset; its page pictures come from
+Yes! Magazine under a Creative Commons licence, CVF Open Access papers and books
+of Project Gutenberg) and UVDoc (https://github.com/tanguymagne/UVDoc-Dataset).
+
+heocr uses it to tell how a photographed sheet lies, so that it can be made flat
+before it is read (heocr.ocr.flatsheet). It is run on the CPU with onnxruntime.
+
+The authors of UVDoc do not endorse heocr.
