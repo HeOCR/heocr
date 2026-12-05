@@ -3096,6 +3096,7 @@ MISREAD_CELLS = ("table_cell_garbled", "table_cell_not_a_number")  # the ordinar
 MISREAD_CELLS_MIN, MISREAD_CELLS_SHARE = 4, 0.08  # a page with this many of them, or this share of its filled cells, is read piece by piece
 PHOTO_UNSURE = 70.0  # a photo whose words average less carries a warning
 PIECES_PARAGRAPH = 0.8  # line heights of space between two lines start a new block
+BANDED_RUNNING = 1 / 3  # of a table whose rows stand apart by white space, at most, is in columns of running text
 
 
 def _reads_photos(doc: Document) -> bool:
@@ -3395,6 +3396,20 @@ def _closed_tables(ruled, read, pieces, rtl: bool) -> list[TableRows]:
     return tables
 
 
+def _meet(a, b) -> bool:
+    return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
+
+
+def _banded_tables(lines, lean: float, rtl: bool) -> list[TableRows]:
+    """The tables of a photo whose rows are bands of text with white between them, with the lines that lie in each cell."""
+    from heocr.ocr import bandedcells
+    from heocr.pdf.ocrrows import Piece
+
+    return [TableRows([[[Piece(box[4], box[5] if len(box) > 5 else box[4].words) for box in cell] for cell in (row[::-1] if rtl else row)] for row in table.rows],
+                      list({id(box[4]): box[4] for box in table.boxes}.values()), taken={id(box[4]) for box in table.boxes})
+            for table in bandedcells.find([[*line.bbox, line] for line in lines if line.words], lean)]
+
+
 def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, width: int, ruled=None) -> tuple[int, bool]:
     """The pieces' lines as blocks in reading order, tables in rows. Returns the characters and whether there are unruled tables."""
     from heocr.ocr import pieces as found
@@ -3414,6 +3429,16 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     closed = _closed_tables(ruled, read, pieces, doc._rtl) if ruled is not None else []
     in_cells = {number for table in closed for number in table.taken}
     lines = [line for line, _ in read if id(line) not in in_cells]
+    if doc._photo and OCR_TABLE_ROWS:
+        columns = {id(line) for line in found.running_columns([[*line.bbox, line] for line in lines], doc._rtl, level.lean)}
+        place(level.rows())
+        banded = _banded_tables(lines, level.lean, doc._rtl)
+        place(level.boxes)
+        closed += [table for table in banded if len(table.taken & columns) <= BANDED_RUNNING * len(table.taken)
+                   and not any(_meet(table.bbox, other.bbox) for other in closed)
+                   and not (len(table.rows[0]) == 2 and doc._rtl and beside.in_items(table.lines) is not None)]  # notes in a margin
+        in_cells = {number for table in closed for number in table.taken}
+        lines = [line for line in lines if id(line) not in in_cells]
     running = {id(line) for line in found.running_columns([[*line.bbox, line] for line in lines], doc._rtl, level.lean)} if OCR_TABLE_ROWS else set()
     place(level.rows())
     columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
