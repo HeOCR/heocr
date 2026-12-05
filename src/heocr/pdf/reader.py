@@ -3523,7 +3523,8 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     from heocr.ocr import ordernet
 
     def net_groups(part):
-        return ordernet.groups(part, doc._order, level.lean) if doc._order and doc._rtl else None
+        # A photo's pieces are levelled and cut by the photo route, whose own order is still better there.
+        return ordernet.groups(part, doc._order, level.lean) if doc._order and doc._rtl and not doc._photo else None
 
     ordered, number, with_notes = [], 0, False
     for part in parts:
@@ -3534,7 +3535,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
         groups = ([[[line] for line in column] for column in part.columns] if isinstance(part, TextPanels)
                   else net_groups(part) or found.in_order(part, doc._rtl, level.lean))
         for block in groups:
-            block, noted = _notes_beside(block, doc) if not doc._order else (block, False)
+            block, noted = _notes_beside(block, doc) if not (doc._order and not doc._photo) else (block, False)
             with_notes |= noted
             number, above = number + 1, None
             for row in block:
