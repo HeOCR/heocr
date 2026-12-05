@@ -1016,6 +1016,19 @@ class ImageRulingsTest(unittest.TestCase):
         self.assertEqual([len(row) for row in table.rows], [5] * 8)
         self.assertIn("table_open_sides_closed", table.flags)
 
+    def test_a_dark_box_with_white_letters_is_no_table(self) -> None:
+        from PIL import Image, ImageDraw
+
+        from heocr.pdf.ocrtables import tables_in
+
+        image = Image.new("L", (400, 300), 255)
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((40, 60, 340, 240), fill=70)
+        for y in (90, 130, 170, 210):
+            for x in range(60, 340, 70):
+                draw.rectangle((x, y, x + 40, y + 14), fill=255)
+        self.assertEqual(tables_in(image, 1), [])
+
     def test_the_broken_lines_of_a_black_and_white_scan_make_a_table(self) -> None:
         from PIL import ImageDraw
 

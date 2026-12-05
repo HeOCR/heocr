@@ -175,12 +175,20 @@ def _tables_at(image, scale: float) -> list[Table]:
     ]
     tables = [_with_open_sides(table, horizontal, vertical) or table for table in tables]
     _open_sided_rows(horizontal, vertical, tables, min_extent)
-    return [table for table in tables if not _grid_continues(table, horizontal, vertical, min_extent)]
+    return [table for table in tables if not _grid_continues(table, horizontal, vertical, min_extent) and _on_paper(image, table.bbox, scale)]
 
 
 OPEN_TRACKS = 3  # rulings that run past a grid's outer line, at least, for the cells beyond it to be the table's
 OPEN_ROW = 1.2  # times the tallest row of the grid is a row above or below it that has no closing line, at most
 OPEN_SHARE = 0.8  # of the rulings across the grid, and of those that run past it, as many end at one place
+
+
+MOST_INK = 0.6  # of a table's area, at most, is ink: a dark box with white letters looks like a grid of thick lines
+
+
+def _on_paper(image, box, scale: float) -> bool:
+    levels = image.crop([round(v * scale) for v in box]).convert("L").histogram()
+    return sum(levels[:INK_LEVEL]) <= MOST_INK * sum(levels)
 
 
 def _with_open_sides(table: Table, horizontal: list[Rule], vertical: list[Rule]) -> Table | None:
