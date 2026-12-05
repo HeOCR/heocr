@@ -11,7 +11,7 @@ The fixtures are the synthetic ones of the test suite (invented text only). The 
 - **its licence files** (LICENSE and NOTICE) ship with it;
 - **the ``heocr`` entry point** reads a synthetic DOCX, PDF, HTML, XLSX and PPTX, and JSON output is a valid ``heocr_document.v1`` record;
 - **every runtime dependency's licence** is on the allow-list;
-- **the bundled model files** (the default recognizer, the photo detector and the line reader, heocr.models) match their pins, nothing
+- **the bundled model files** (the default recognizer, the photo detector, the flattener of photographed sheets and the line reader, heocr.models) match their pins, nothing
   else of that kind rides along, and each file's licence and notice ship with the package. Without ``--require-models``
   the files may be absent (a build from the source tree has none); with it, which the release build uses,
   both must be there, and a clean model cache must not stop them from being found.
@@ -59,7 +59,7 @@ def check_models(require: bool) -> str:
     from heocr import models
 
     folder = Path(heocr.__file__).resolve().parent / "models_data"
-    bundled = [m for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.LINE_READER) if m.bundled]
+    bundled = [m for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.SHEET_FLATTENER, models.LINE_READER) if m.bundled]
     from heocr.ocr.wayup import SHA256 as orient_sha256
 
     orient = folder / "orient-v1.onnx"  # HeOCR's own model: in every install, not fetched

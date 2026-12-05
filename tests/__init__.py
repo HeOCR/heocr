@@ -10,13 +10,13 @@ from pathlib import Path
 
 from heocr import models
 
-# The release wheel holds two fetched model files in heocr/models_data/, and a developer's checkout may too (the
+# The release wheel holds the fetched model files in heocr/models_data/, and a developer's checkout may too (the
 # build fetches them; they are git-ignored). No test may depend on whether they are there: while the suite runs, the
-# packaged folder is a copy of the real one without those two. Everything else in it (the repository's own
+# packaged folder is a copy of the real one without them. Everything else in it (the repository's own
 # orient-v1.onnx, the notices) is there, as in every install. Tests of the packaged lookup patch
 # ``heocr.models.bundled_dir`` themselves; PACKAGED_DIR is the real folder, for the one test that checks what is in it.
 PACKAGED_DIR = models.bundled_dir()
-_FETCHED = {f"{m.name}{m.suffix}" for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.LINE_READER) if m.bundled}
+_FETCHED = {f"{m.name}{m.suffix}" for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.SHEET_FLATTENER, models.LINE_READER) if m.bundled}
 _NO_PACKAGED_FILES = tempfile.mkdtemp(prefix="heocr-no-fetched-files-")
 atexit.register(shutil.rmtree, _NO_PACKAGED_FILES, ignore_errors=True)
 for _file in PACKAGED_DIR.iterdir():

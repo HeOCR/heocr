@@ -7,9 +7,9 @@ The registry includes HeOCR's releases and optional upstream components.
   the user supplies by path, or one downloaded on purpose with ``heocr --download-model NAME``
   (``download()``). The download is checked against the pinned sha256 and size before it is
   kept.
-- **Bundled files.** Three files ship inside the wheel (``heocr/models_data/``) and need no download:
-  the default recognizer ``heocr_modern_measured``, the photo detector ``ppocrv5_mobile_det`` and the
-  line reader of scans ``heocr_lines_modern``.
+- **Bundled files.** Four files ship inside the wheel (``heocr/models_data/``) and need no download:
+  the default recognizer ``heocr_modern_measured``, the photo detector ``ppocrv5_mobile_det``, the
+  network that flattens photographed sheets ``uvdoc_flat_int8`` and the line reader of scans ``heocr_lines_modern``.
   They are the ones flagged ``bundled``; every other model is a download. The release build fetches
   them by their pins (``scripts/fetch_models.py``); they are never committed, so a source
   install (for example from GitHub) has none of them and falls back as documented.
@@ -56,6 +56,13 @@ PHOTO_DETECTOR = ReleasedModel(
     name="ppocrv5_mobile_det", sha256="a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d", size=4_826_518,
     url="https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx",
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="e6f4fa85f00e168c862bc462aebca69eef9b3d3d", suffix=".onnx")
+
+# The network that tells how a photographed sheet lies (heocr.ocr.flatsheet): UVDoc, with its weights packed as int8.
+# Bundled in the release wheel, like the detector.
+SHEET_FLATTENER = ReleasedModel(
+    name="uvdoc_flat_int8", sha256="a09e0eb4b4f1c046408b9c92c059c9c56cf6f15ab1ea454593b42ad86f558803", size=7_966_657,
+    url="https://huggingface.co/HeOCR/heocr-uvdoc-int8/resolve/38c989780fa2738c9797c0b43f47287e4bd7638d/uvdoc_flat_int8.onnx",
+    doi=None, licence="MIT", bundled=True, hf_revision="38c989780fa2738c9797c0b43f47287e4bd7638d", suffix=".onnx")
 
 # The line reader of scans of modern documents (heocr.ocr.crnn): HeOCR's own. Tesseract finds the lines, this model reads them.
 # Bundled in the release wheel, like the default recognizer.
@@ -155,7 +162,7 @@ _MAX_BYTES = 200_000_000
 
 def other_files() -> dict[str, ReleasedModel]:
     """The files that are no Tesseract models but are downloaded and bundled like them, by name."""
-    return {model.name: model for model in (PHOTO_DETECTOR, LINE_READER, PRINT_LINE_READER)}
+    return {model.name: model for model in (PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER)}
 
 
 def files_for(name: str) -> tuple[str, ...]:

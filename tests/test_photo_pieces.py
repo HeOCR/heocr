@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 import heocr
 from heocr import models
 from heocr.contract import Block
-from heocr.ocr import pieces, wayup
+from heocr.ocr import flatsheet, pieces, wayup
 from heocr.ocr.pieces import Piece
 from heocr.ocr.regions import is_photo
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
@@ -479,6 +479,9 @@ class PhotoTest(unittest.TestCase):
 WORDS = ["שורה", "ראשונה", "כאן"]
 
 
+FLATTENER = None  # the sheets of these tests are flat
+
+
 class Reader:
     """Stands in for Tesseract: reads every cut as its next text."""
 
@@ -518,7 +521,8 @@ class ReaderTest(unittest.TestCase):
         self.detector = mock.Mock()
         self.detector.find.side_effect = found if callable(found) else lambda image: found
         with mock.patch.object(reader, "engine_for", return_value=engine), mock.patch.object(reader, "number_engine_for", return_value=None), \
-                mock.patch.object(pieces, "detector_for", return_value=self.detector if found is not None else None):
+                mock.patch.object(pieces, "detector_for", return_value=self.detector if found is not None else None), \
+                mock.patch.object(flatsheet, "flattener_for", return_value=FLATTENER):
             doc = heocr.extract(body.getvalue(), **{"check_numbers": False, **options})
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         return doc
