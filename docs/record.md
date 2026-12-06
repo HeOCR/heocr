@@ -19,6 +19,8 @@ and how v1 may change is in [contract-v1.md](contract-v1.md).
 | `flags` | Flags for the whole document |
 | `font_maps` | Learned code → letter maps for broken PDF fonts (T3), when any |
 
+For renamed HeOCR models, `producer.components` includes the versioned name beside the former name with the same value. For example, `tesseract:heocr-tess-modern-v1.0.traineddata` and `tesseract:heocr_modern_measured.traineddata` hold the same SHA-256. The route's `model` field still uses the Tesseract language name.
+
 ## Pages
 
 Each page has:

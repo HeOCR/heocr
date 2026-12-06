@@ -13,6 +13,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **Forms under someone else's OCR layer get their tables.** A scanned PDF that already carries an OCR text layer has its rulings in the image, not in the PDF's drawing, so heocr found no table on it and gave a form's questions, answers and comments as loose lines. When such a page has no drawn table, heocr now looks for ruled grids in the page image, faint ones too, and fills their cells from the text layer. The page is flagged `ocr_layer_image_tables`. Some forms draw a light-grey frame but cell lines barely darker than the paper; inside such a frame, and only there, heocr now looks for those near-white lines as well, on scans as on these pages.
 
+- **HeOCR models have versioned names.** Use IDs such as `heocr-tess-oldprint-v1.1` and `heocr-reader-print-v1.0`. The old IDs work with a deprecation notice in 0.4.6 and 0.4.7. Existing downloaded weights still work. Record components carry both names for the same weights.
+
 ## 0.4.5
 
 - **The order network puts a page's lines in order by default.** The small network in the package (`order.onnx`), off by default until now, orders the lines and pieces of scans; where it is unsure, heocr's rules still do. Pages with a text layer keep the rules' order: on them the network could join two columns line by line. `--reading-order rules` (or `reading_order="rules"`) leaves the order to the rules as before. On forms with fields side by side, each field now comes on its own line with its value, one column of fields after the other, where the rules often put two fields on one line.

@@ -349,8 +349,12 @@ def extract(
         else:  # (the phone-specialist profile takes it below, on the photos it applies to; anything else reads as without it)
             _ocr_fallback_to_stock = True  # the default model: stock Tesseract reads when its file is missing
     if isinstance(ocr_model, str):
+        from heocr.models import internal_model_name, warn_model_alias
+
         requested_model = ocr_model
-        ocr_model = routes.ROUTES.get(ocr_model, MODEL_ALIASES.get(ocr_model, ocr_model))
+        if not default_model:
+            warn_model_alias(requested_model)
+        ocr_model = internal_model_name(routes.ROUTES.get(ocr_model, MODEL_ALIASES.get(ocr_model, ocr_model)))
         if ocr and ocr_lang != DEFAULT_LANG and not default_model:
             from heocr.models import MODELS
 

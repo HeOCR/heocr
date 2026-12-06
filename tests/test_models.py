@@ -67,6 +67,35 @@ class ModelRouteTest(unittest.TestCase):
                 self.assertNotIn(self.tmp.name, payload)
                 self.assertEqual(doc.to_dict()["options"]["ocr"]["model"], model.name)
 
+    def test_versioned_model_name_and_legacy_alias_read_the_same_scan(self) -> None:
+        name = "heocr_modern_measured"
+        public_id = "heocr-tess-modern-v1.0"
+        self.cache.mkdir(exist_ok=True)
+        old = self.cache / f"{name}.traineddata"
+        old.write_bytes(b"invented measured file")
+        pin = replace(models.MODELS[name], sha256=models.sha256_of(old), size=old.stat().st_size)
+        with mock.patch.dict(models.MODELS, {name: pin}):
+            with self.assertWarnsRegex(DeprecationWarning, public_id):
+                legacy = heocr.extract(SCAN, tesseract=FAKE, ocr_model=name)
+            with mock.patch("heocr.models.urllib.request.urlopen") as network:
+                self.assertEqual(models.download(public_id), old)
+            network.assert_not_called()
+            body = old.read_bytes()
+            old.unlink()
+            with mock.patch("heocr.models.urllib.request.urlopen", return_value=io.BytesIO(body)):
+                renamed = models.download(public_id)
+            self.assertEqual(renamed.name, f"{public_id}.traineddata")
+            current = heocr.extract(SCAN, tesseract=FAKE, ocr_model=public_id)
+            self.assertEqual(models.resolve(str(renamed)), (renamed, name, pin))
+            renamed.write_bytes(b"wrong bytes")
+            with self.assertRaises(models.ModelError):
+                models.resolve(str(renamed))
+        self.assertEqual(current.text, legacy.text)
+        components = current.to_dict()["producer"]["components"]
+        self.assertEqual(components[f"tesseract:{name}.traineddata"], f"sha256:{pin.sha256}")
+        self.assertEqual(components[f"tesseract:{public_id}.traineddata"], f"sha256:{pin.sha256}")
+        self.assertEqual(heocr.validate(current.to_dict()), [])
+
     def test_released_name_must_be_downloaded_first(self) -> None:
         doc = heocr.extract(SCAN, tesseract=FAKE, ocr_model="heocr_r8b")
         self.assertEqual(doc.unread[0].reason, "ocr_route_unavailable")
@@ -1164,7 +1193,7 @@ class AutoRouteTest(unittest.TestCase):
             with self.subTest(asked), mock.patch("heocr.models.download", side_effect=lambda name: Path(f"{name}.traineddata")) as download, contextlib.redirect_stderr(err):
                 self.assertEqual(main(["--download-model", asked]), 0)
                 self.assertEqual([call.args[0] for call in download.call_args_list], files)
-                self.assertEqual(err.getvalue().count("also fetching the line reader of this kind of print (heocr_lines_print, 31 MB)"), int(len(files) == 2))
+                self.assertEqual(err.getvalue().count("also fetching the line reader of this kind of print (heocr-reader-print-v1.0, 31 MB)"), int(len(files) == 2))
 
     def test_cli_can_install_all_measured_models_explicitly(self) -> None:
         with mock.patch("heocr.models.download", side_effect=lambda name: Path(f"{name}.traineddata")) as download:

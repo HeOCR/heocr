@@ -3301,7 +3301,9 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     engine.hebrew_page = True
     try:
         if turn is None and (doc._ocr_settings or {}).get("try_turns"):
-            degrees, image, pieces = found.stand(engine, image, pieces, detector.find, wayup.vote)
+            degrees, image, pieces = found.stand(
+                engine, image, pieces, detector.find, lambda cuts: wayup.vote(cuts, components=doc.components)
+            )
             if degrees:
                 turn = degrees, image, None
                 flags = flags + ["ocr_page_turned"]
