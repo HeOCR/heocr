@@ -19,6 +19,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **HeOCR models have versioned names.** Use IDs such as `heocr-tess-oldprint-v1.1` and `heocr-reader-print-v1.0`. The old IDs work with a deprecation notice in 0.4.6 and 0.4.7. Existing downloaded weights still work. Record components carry both names for the same weights.
 
+- **An empty cell says whether it is blank.** In a table found in the image of a page under someone's OCR layer, an empty cell is now flagged `empty_no_ink` when the image is blank there, and `layer_empty_with_ink` when the image has ink the layer has no text for, such as a tick, a stamp, handwriting or text the OCR missed (the table is flagged `table_cell_ink_unread`). A row with an empty answer stays in the table, and a printed 0 is a value. Scanned tables already tell these apart (`ocr_empty_with_ink`).
+
 ## 0.4.5
 
 - **The order network puts a page's lines in order by default.** The small network in the package (`order.onnx`), off by default until now, orders the lines and pieces of scans; where it is unsure, heocr's rules still do. Pages with a text layer keep the rules' order: on them the network could join two columns line by line. `--reading-order rules` (or `reading_order="rules"`) leaves the order to the rules as before. On forms with fields side by side, each field now comes on its own line with its value, one column of fields after the other, where the rules often put two fields on one line.
