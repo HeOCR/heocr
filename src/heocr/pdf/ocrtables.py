@@ -287,9 +287,44 @@ def _grid_continues(table: Table, horizontal: list[Rule], vertical: list[Rule], 
 
 
 def cell_crop(image, box, scale: float):
-    """The cell's image inside its rulings, or None when the cell is too small to read."""
+    """The cell's image inside its rulings, or None when the cell is too small to read. A ruling that still crosses
+    the crop (a cell box a few points off its lines, a skewed scan, a learned cell) is painted out first: it is not the
+    cell's ink, and read as text it fills an empty cell with "____" or "|||"."""
     window = cell_window(image.size, box, scale)
-    return image.crop(window) if window else None
+    return without_rulings(image.crop(window)) if window else None
+
+
+RULE_SPAN = 0.8  # of the crop's width (height), at least, a row (column) of pixels is dark across to be a ruling
+RULE_DELTA = 15  # grey levels below the paper that a ruling's pixels reach, at least: light form rulings too
+RULE_REACH = 1  # pixels on each side of a ruling's rows (columns) painted with it: its anti-aliased edge
+RULE_MOST = 0.25  # of the crop's rows (columns), at most, are rulings: more is a filled cell (white text on a dark fill)
+
+
+def without_rulings(crop):
+    """The crop with every row and column of pixels that is dark nearly all across painted in the paper's grey. Text
+    never is: its letters leave gaps; an underline under a whole cell of text goes too, which OCR is better without."""
+    gray = crop.convert("L")
+    w, h = gray.size
+    if w < 4 or h < 4:
+        return crop
+    level = paper_level(gray)
+    binary = gray.point(lambda v: 0 if v < level - RULE_DELTA else 255)
+    data = binary.tobytes()
+    rows = [y for y in range(h) if data[y * w:(y + 1) * w].count(0) >= RULE_SPAN * w]
+    turned = binary.transpose(method=_TRANSPOSE).tobytes()
+    cols = [x for x in range(w) if turned[x * h:(x + 1) * h].count(0) >= RULE_SPAN * h]
+    if not rows and not cols or len(rows) > RULE_MOST * h or len(cols) > RULE_MOST * w:
+        return crop
+    from PIL import ImageDraw
+
+    out = crop.copy()
+    draw = ImageDraw.Draw(out)
+    fill = level if out.mode == "L" else (level, level, level, 255)[:len(out.getbands())]
+    for y in rows:
+        draw.rectangle([0, y - RULE_REACH, w - 1, y + RULE_REACH], fill=fill)
+    for x in cols:
+        draw.rectangle([x - RULE_REACH, 0, x + RULE_REACH, h - 1], fill=fill)
+    return out
 
 
 def cell_window(size, box, scale: float):

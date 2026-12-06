@@ -15,6 +15,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **HeOCR models have versioned names.** Use IDs such as `heocr-tess-oldprint-v1.1` and `heocr-reader-print-v1.0`. The old IDs work with a deprecation notice in 0.4.6 and 0.4.7. Existing downloaded weights still work. Record components carry both names for the same weights.
 
+- **A ruling is no longer read as a cell's text.** On scans, a table cell whose box was a few points off its lines (a skewed page, or a table found by the learned model) could hold part of a ruling, and an empty cell then came back as a run of "____" or "|||". Before a cell is checked for ink and read, any row or column of pixels that is dark nearly all across it is now painted out: text never is, since its letters leave gaps. A cell filled with a dark colour is left as it is.
+
 ## 0.4.5
 
 - **The order network puts a page's lines in order by default.** The small network in the package (`order.onnx`), off by default until now, orders the lines and pieces of scans; where it is unsure, heocr's rules still do. Pages with a text layer keep the rules' order: on them the network could join two columns line by line. `--reading-order rules` (or `reading_order="rules"`) leaves the order to the rules as before. On forms with fields side by side, each field now comes on its own line with its value, one column of fields after the other, where the rules often put two fields on one line.
