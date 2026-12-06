@@ -65,6 +65,33 @@ class InspectionRegressionTest(unittest.TestCase):
                 x0, y0, x1, y1 = entry.bbox
                 self.assertTrue(40 <= x0 < x1 <= 555 and 130 <= y0 < y1 <= 330)
 
+    def test_searchable_header_does_not_hide_sparse_body_ink(self):
+        from PIL import Image, ImageDraw
+
+        from heocr.ocr.regions import has_ink
+        from tests.synth.pdf import PdfPage, TextLine, make_pdf
+
+        image = Image.new("L", (1545, 1020), 255)
+        draw = ImageDraw.Draw(image)
+        for x in (1200, 1211, 1222, 1233):
+            draw.rectangle((x, 460, x + 4, 471), fill=0)
+        self.assertFalse(has_ink(image))
+        pdf = make_pdf([PdfPage(
+            lines=[TextLine("דוח דוגמה סינתטי", 550, 798), TextLine("עמוד 1 מתוך 1", 550, 42)],
+            rasters=[(40, 502, 515, 340, image)],
+        )])
+
+        def recognize(im, *, dpi, psm=None):
+            self.assertFalse(has_ink(im))
+            band, = text_bands(im)
+            return OcrResult([OcrLine("בדקו", band, [94])])
+
+        with mock.patch.object(Tesseract, "recognize", side_effect=recognize):
+            doc = heocr.extract(pdf, tesseract=test_ocr.FAKE, ocr_model="heb", check_numbers=False)
+        self.assertIn("בדקו", doc.text)
+        self.assertEqual(doc.pages[0].coverage["image_regions_ocr"], 1)
+        self.assertEqual(doc.pages[0].coverage.get("image_regions_text_in_layer", 0), 0)
+
     def test_near_empty_mixed_page_adds_no_text(self):
         doc = heocr.extract(mixed_body(blank=True), tesseract=test_ocr.FAKE, ocr_model="heb")
         self.assertEqual(doc.text.splitlines(), ["דוח דוגמה סינתטי", "עמוד 1 מתוך 1"])
