@@ -33,6 +33,27 @@ class OcrLayerTablesTest(unittest.TestCase):
             self.assertAlmostEqual(actual, wanted, delta=1.5)  # the question cell's grid box, for joins and exports
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    def test_a_blank_cell_a_cell_of_unread_ink_and_a_zero_are_three_things(self) -> None:
+        # The layer has no text for row 3's answer (12), though the image has ink there: a mark its OCR missed.
+        missed = [list(row) for row in ROWS]
+        missed[2][1] = None
+        doc = heocr.extract(layered(form(), rows=missed), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual((table.cells[2][1].text, table.cells[2][1].flags), ("", ["layer_empty_with_ink"]))
+        self.assertEqual((table.cells[3][1].text, table.cells[3][1].flags), ("", ["empty_no_ink"]))  # a blank answer
+        self.assertEqual((table.cells[4][1].text, table.cells[4][1].flags), ("0", []))  # a printed 0 is a value
+        self.assertEqual(table.cells[0][2].flags, ["empty_no_ink"])  # a blank comment
+        self.assertIn("table_cell_ink_unread", table.flags)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_vector_tables_do_not_carry_the_ink_flags(self) -> None:
+        from tests.test_table_continuations import fragment
+
+        doc = heocr.extract(make_pdf([fragment(400, [("2", "", "סגול"), ("", "צל", "ירוק")])]), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual(table.cells[1][1].text, "")
+        self.assertTrue(all(not c.flags for row in table.cells for c in row))
+
     def test_a_dark_ruled_form_under_an_ocr_layer_is_a_table_too(self) -> None:
         doc = heocr.extract(layered(form(ruling=0)), ocr=False)
         self.assertEqual(len([b for b in doc.blocks if b.kind == "table"]), 1)
