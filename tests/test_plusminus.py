@@ -151,6 +151,9 @@ class CellSignTest(unittest.TestCase):
         first = [OcrWord("-7.25", [0, 0, 80, 20], 92)]
         self.assertEqual(keep(first, "7.25"), "-7.25")
         self.assertEqual(keep(first, "47.25"), "-7.25")
+        # On a newsletter's list the sign-shaped mark beside an integer is a bullet.
+        separator = [OcrWord("10-", [0, 0, 80, 20], 92)]
+        self.assertEqual(keep(separator, "10"), "10")
 
     def test_a_sign_the_ink_does_not_show_is_named_not_chosen(self):
         from heocr.pdf.reader import _cell_sign
