@@ -4,6 +4,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+- **Forms ruled in light grey get their tables on scans.** heocr found a scanned table's rulings only where they are darker than mid-grey, so a form ruled in light grey (question / answer / comment tables, often printed with 0.85–0.9 grey lines) came out as loose lines of text, with no table, and its answers were not next to their questions. When no table is found, heocr now looks once more for rulings a little darker than the page's own paper. It does so only on a page that is mostly clean paper at that level, so a photo's shading isn't taken for rulings, and with the same checks as dark rulings: a closed grid on paper. Empty answers stay empty and a printed 0 stays 0.
+
 ## 0.4.5
 
 - **The order network puts a page's lines in order by default.** The small network in the package (`order.onnx`), off by default until now, orders the lines and pieces of scans; where it is unsure, heocr's rules still do. Pages with a text layer keep the rules' order: on them the network could join two columns line by line. `--reading-order rules` (or `reading_order="rules"`) leaves the order to the rules as before. On forms with fields side by side, each field now comes on its own line with its value, one column of fields after the other, where the rules often put two fields on one line.
