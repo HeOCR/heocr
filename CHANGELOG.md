@@ -4,6 +4,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+- **Scanned report tables keep their header rows and cell text again.** Since 0.4.3, a table drawn with lines on a scan kept its own reading even where that reading lost text: lines that only frame whole blocks of a report, and tables whose cells left ink unread. Such a table now gives way to the reading by pieces, as in 0.4.2, when its cells look misread. Other tables drawn with lines keep their cells.
+
 ## 0.4.4
 
 - **Scanned tables: a plus is no longer read as a minus without a word.** In a ruled table on a faint scan, the line reader could read "+2.25" as "-2.25" in an eye prescription. When a cell's readings disagree on the sign, heocr now looks at the mark on the page: a plus has ink above and below its bar. If the mark doesn't tell, the cell keeps its reading, and the record lists it with all its readings (`table_cell_sign_unconfirmed`). A figure the line reader read differently from both other readers ("1.157" against "1.75") is not changed, but the cell is flagged as unconfirmed and the record lists all three readings. New cell flags: `table_cell_sign_checked`, `table_cell_figures_differ`.

@@ -3053,10 +3053,16 @@ SCAN_CELLS_WHOLE = 0.97  # of rows times columns: as many closed cells has a sca
 RULED_KEPT = 0.9  # of the filled cells of tables drawn with lines, as many has a reading that may take the place of another
 
 
+FRAME_LINES = 12  # lines in one cell, more than this: the lines drawn frame blocks of text, they don't close off a table's cells
+NOT_CELLS = {"unruled_table", "table_horizontal_rules", "table_cells_ink_unread"}
+
+
 def _ruled_cells(blocks) -> int:
     """How many filled cells stand in rows of tables whose lines close off each cell. They say which words are a cell and which
-    cells a row. A reading without them takes cells of several lines apart, which is worse than a few misread cells."""
-    return sum(filled for block in blocks if block.kind == "table" and not {"unruled_table", "table_horizontal_rules"} & set(block.flags)
+    cells a row. A reading without them takes cells of several lines apart, which is worse than a few misread cells. A table
+    whose cells left ink unread doesn't count, as its own reading lost text, nor lines that only frame blocks of many lines."""
+    return sum(filled for block in blocks if block.kind == "table" and not NOT_CELLS & set(block.flags)
+               and all(cell.text.count("\n") < FRAME_LINES for row in block.cells or () for cell in row)
                for row in block.cells or () if (filled := sum(bool(cell.text.strip()) for cell in row)) >= 2)
 
 

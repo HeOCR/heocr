@@ -174,7 +174,7 @@ class PiecesOnScansTest(unittest.TestCase):
         (table,) = [block for block in result.blocks if block.kind == "table"]
         self.assertEqual([tuple(cell.text for cell in row) for row in table.cells], rows)
 
-    def ruled(self, cells, *, drawn):
+    def ruled(self, cells, *, drawn, table_flags=()):
         """An ordinary reading with a table drawn with lines and some misread cells, and its page with or without those lines."""
         image = Image.new("L", (1200, 1600), 255)
         pen = ImageDraw.Draw(image)
@@ -189,7 +189,7 @@ class PiecesOnScansTest(unittest.TestCase):
             pen.rectangle((piece.centre[0] - 80, piece.centre[1] - 12, piece.centre[0] + 80, piece.centre[1] + 12), fill=0)
 
         def read(doc, index, page, width, height, page_class, signals, page_text, flags, *rest, **options):
-            doc.blocks.append(Block(kind="table", page=index, bbox=[36.0, 72.0, 360.0, 187.2], source="ocr", flags=["ocr_unverified"],
+            doc.blocks.append(Block(kind="table", page=index, bbox=[36.0, 72.0, 360.0, 187.2], source="ocr", flags=["ocr_unverified", *table_flags],
                                     cells=[[Cell(text) for text in row] for row in cells], ocr={"status": "unverified", "mean_confidence": 70.0}))
             doc.unread += [Unread(scope="block", reason="table_cell_garbled", page=index)] * 4
             doc.pages.append(Page(index, width, height, page_class, "ocr", dict(signals), {"chars_total": 0, "chars_read": 60}, list(flags)))
@@ -225,6 +225,20 @@ class PiecesOnScansTest(unittest.TestCase):
         self.assertIn("ocr_pieces_for_misread_tables", doc.pages[0].flags)
         (table,) = [block for block in doc.blocks if block.kind == "table"]
         self.assertEqual([[cell.text for cell in row] for row in table.cells], cells)
+
+    def test_a_table_that_left_ink_unread_in_its_cells_gives_way_to_the_pieces(self):
+        cells = [["שם", "עיר", "רחוב"], ["גלית", "רמלה", "הדקל"], ["אורן", "עכו", "הזית"], ["נועה", "לוד", "התמר"]]
+        read, image = self.ruled([[text if k else "" for k, text in enumerate(row)] for row in cells], drawn=False,
+                                 table_flags=["ruled_table", "table_cells_ink_unread"])
+        doc = self.extract(read, Reader([text for row in cells for text in row]), image)
+        self.assertIn("ocr_pieces_for_misread_tables", doc.pages[0].flags)
+
+    def test_lines_that_only_frame_blocks_of_text_give_way_to_the_pieces(self):
+        cells = [["שם", "עיר", "רחוב"], ["גלית", "רמלה", "הדקל"], ["אורן", "עכו", "הזית"], ["נועה", "לוד", "התמר"]]
+        tall = [[text + "\n" * reader.FRAME_LINES for text in row] for row in cells]  # cells of many lines: the lines are a frame
+        read, image = self.ruled(tall, drawn=False, table_flags=["ruled_table"])
+        doc = self.extract(read, Reader([text for row in cells for text in row]), image)
+        self.assertIn("ocr_pieces_for_misread_tables", doc.pages[0].flags)
 
     def test_a_tinted_page_with_a_straight_closed_grid_is_no_photo(self):
         image = Image.new("L", (1200, 1600), 255)
