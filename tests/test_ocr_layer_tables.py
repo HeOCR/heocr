@@ -46,6 +46,16 @@ class OcrLayerTablesTest(unittest.TestCase):
         self.assertIn("table_cell_ink_unread", table.flags)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    def test_an_omitted_zero_is_unread_ink_with_its_cell_box(self) -> None:
+        missed = [list(row) for row in ROWS]
+        missed[4][1] = None
+        doc = heocr.extract(layered(form(), rows=missed), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        answer = table.cells[4][1]
+        self.assertEqual((answer.text, answer.flags), ("", ["layer_empty_with_ink"]))
+        for actual, wanted in zip(answer.bbox, [XS[1], TOP + 4 * ROW, XS[2], TOP + 5 * ROW], strict=True):
+            self.assertAlmostEqual(actual, wanted, delta=1.5)
+
     def test_vector_tables_do_not_carry_the_ink_flags(self) -> None:
         from tests.test_table_continuations import fragment
 
