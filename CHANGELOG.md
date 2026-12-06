@@ -6,7 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
-- **The order network puts a page's lines in order by default.** The small network in the package (`order.onnx`), off by default until now, orders the lines and pieces of scans and of pages with a text layer; where it is unsure, heocr's rules still do. `--reading-order rules` (or `reading_order="rules"`) leaves the order to the rules as before.
+- **The order network puts a page's lines in order by default.** The small network in the package (`order.onnx`), off by default until now, orders the lines and pieces of scans and of pages with a text layer; where it is unsure, heocr's rules still do. `--reading-order rules` (or `reading_order="rules"`) leaves the order to the rules as before. On forms with fields side by side, each field now comes on its own line with its value, one column of fields after the other, where the rules often put two fields on one line.
 
 ## 0.4.4
 
