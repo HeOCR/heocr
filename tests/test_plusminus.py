@@ -8,7 +8,7 @@ import unittest
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from heocr.ocr.plusminus import figure_sign, sign_shape, with_sign
+from heocr.ocr.plusminus import figure_sign, logical_order, number_value, sign_shape, with_sign
 
 
 def cell(sign: str = "", side: str = "trail", digits: int = 3, height: int = 36, soft: float = 0.0, faint: bool = False,
@@ -99,12 +99,19 @@ class FigureSignTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(figure_sign(text))
 
-    def test_the_sign_is_written_where_the_cell_had_one(self):
-        self.assertEqual(with_sign("-2.25", "+", "trail"), "+2.25")
-        self.assertEqual(with_sign("2.25-", "+", "lead"), "2.25+")
-        self.assertEqual(with_sign("2.25", "+", "trail"), "2.25+")
-        self.assertEqual(with_sign("2.25", "-", ""), "-2.25")
-        self.assertEqual(with_sign("עין", "+", "lead"), "עין")
+    def test_write_the_sign_before_the_value(self):
+        self.assertEqual(with_sign("-2.25", "+"), "+2.25")
+        self.assertEqual(with_sign("2.25-", "+"), "+2.25")
+        self.assertEqual(with_sign("2.25", "-"), "-2.25")
+        self.assertEqual(with_sign("עין", "+"), "עין")
+        self.assertEqual(number_value("2.25%-"), {"sign": "-", "digits": "2.25", "unit": "%"})
+
+    def test_reordering_is_local_to_a_signed_number(self):
+        text = "ערך 2.25+ ושינוי 3.50− ועבור A+ ו-12-15 ובתרגיל 8- 3"
+        expected = "ערך +2.25 ושינוי −3.50 ועבור A+ ו-12-15 ובתרגיל 8- 3"
+        self.assertEqual(logical_order(text, rtl=True), expected)
+        self.assertEqual(logical_order(expected, rtl=True), expected)
+        self.assertEqual(logical_order(text, rtl=False), text)
 
 
 def readings(*texts):
@@ -123,6 +130,16 @@ class CellSignTest(unittest.TestCase):
         self.assertEqual(text, "+2.25")
         self.assertEqual(flags, ["table_cell_sign_checked"])
         self.assertEqual([r["text"] for r in kept], ["2.25", "-2.25", "2.20+"])
+
+    def test_the_sign_is_not_certified_after_the_value_changes(self):
+        from heocr.pdf.reader import _cell_sign
+
+        flags = []
+        raw = readings("+12.75", "412.75", "+412.75")
+        text, kept = _cell_sign("+412.75", raw, cell("+"), flags)
+        self.assertEqual(text, "+412.75")
+        self.assertEqual(flags, ["table_cell_sign_unconfirmed"])
+        self.assertEqual(kept, raw)
 
     def test_a_sign_the_ink_does_not_show_is_named_not_chosen(self):
         from heocr.pdf.reader import _cell_sign
