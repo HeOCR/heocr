@@ -970,6 +970,37 @@ class AutoRouteTest(unittest.TestCase):
         self.assertNotIn(("heocr_phist_measured", "7"), self.recognition_langs())
         self.assertNotIn(("heocr_literature", "7"), self.recognition_langs())
 
+    def test_auto_attaches_the_final_readers_once_per_scan(self) -> None:
+        image = Path(__file__).parent / "fixtures" / "auto-reader-pointed.png"
+        pins = self.measured_models()
+        for model, env in (
+            ("heocr_pointed", self.line_reads(pointed="דָּג קָטָן שָׂחָה בַּנָּהָר")),
+            ("heocr_modern_measured", self.line_reads(old="60", literature="70")),
+        ):
+            with self.subTest(model), mock.patch.dict(models.MODELS, pins), mock.patch.dict(os.environ, env), \
+                    mock.patch("heocr.ocr.crnn.line_reader_for", return_value=object()) as load, \
+                    mock.patch("heocr.ocr.crnn.read_page_lines", return_value=0) as read:
+                doc = heocr.extract(image, tesseract=FAKE, ocr_model="auto", ocr_line_reader=True,
+                                    check_numbers=False, ocr_photo_pieces=False)
+                self.assertEqual(doc.options["ocr"]["model_route"]["model"], model)
+                load.assert_called_once_with(doc, model)
+                read.assert_called_once()
+                self.assertNotIn("ocr_line_reader_refused", doc.pages[0].signals)
+                self.assertIsNone(doc._crnn)
+
+    def test_auto_records_the_reason_if_the_selected_reader_is_missing(self) -> None:
+        image = Path(__file__).parent / "fixtures" / "auto-reader-pointed.png"
+        pins = self.measured_models()
+        env = self.line_reads(pointed="דָּג קָטָן שָׂחָה בַּנָּהָר")
+        with mock.patch.dict(models.MODELS, pins), mock.patch.dict(os.environ, env), \
+                mock.patch("heocr.ocr.crnn.line_reader_for", return_value=None), \
+                mock.patch("heocr.ocr.crnn.read_page_lines") as read:
+            doc = heocr.extract(image, tesseract=FAKE, ocr_model="auto", ocr_line_reader=True,
+                                check_numbers=False, ocr_photo_pieces=False)
+        read.assert_not_called()
+        self.assertEqual(doc.pages[0].signals["ocr_line_reader_refused"],
+                         {"model": "heocr_pointed", "reason": "line_reader_unavailable"})
+
     def test_density_counts_attached_vowels_and_meteg_once(self) -> None:
         self.assertEqual(routes.point_density("־ ְ א בּ שׁ גָֽ"), (4, 0.25))
         self.assertEqual(routes.point_density("123 ־"), (0, 0.0))

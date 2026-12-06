@@ -18,7 +18,7 @@ class WhereTest(unittest.TestCase):
     def reads(self, *, settings=None, photo=False, page_class="T5", signals=None, lang="heocr_modern_measured", psm=3, given=None, rtl=True):
         """The line model while the page is read, and after it."""
         doc = SimpleNamespace(_ocr_settings={**SCAN, **(settings or {})}, _crnn=given, _photo=photo, _rtl=rtl,
-                              _hybrid=None, _handwriting=None, _table_proposer=None)
+                              _hybrid=None, _handwriting=None, _table_proposer=None, options={})
         with mock.patch.object(reader, "engine_for", return_value=SimpleNamespace(lang=lang, psm=psm)), \
                 mock.patch("heocr.ocr.crnn.line_reader_for", side_effect=lambda doc, model: f"ours for {model}"):
             with reader._own_line_reader(doc, page_class, signals or {}):
@@ -47,7 +47,7 @@ class WhereTest(unittest.TestCase):
         self.assertEqual(self.reads(given="theirs", photo=True), ("theirs", "theirs"))
 
     def test_the_model_is_put_away_when_reading_fails(self):
-        doc = SimpleNamespace(_ocr_settings=SCAN, _crnn=None, _photo=False, _rtl=True, _hybrid=None, _handwriting=None, _table_proposer=None)
+        doc = SimpleNamespace(_ocr_settings=SCAN, _crnn=None, _photo=False, _rtl=True, _hybrid=None, _handwriting=None, _table_proposer=None, options={})
         with mock.patch.object(reader, "engine_for", return_value=SimpleNamespace(lang="heocr_modern_measured", psm=3)), \
                 mock.patch("heocr.ocr.crnn.line_reader_for", return_value="ours"), self.assertRaises(KeyError):
             with reader._own_line_reader(doc, "T5", {}):

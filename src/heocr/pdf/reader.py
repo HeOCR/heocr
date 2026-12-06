@@ -2889,30 +2889,63 @@ def _ordinary_reading(doc: Document) -> bool:
 
 @contextmanager
 def _own_line_reader(doc: Document, page_class, signals):
-    """Let the line reader that goes with the page's Tesseract model (``heocr.models.LINE_READERS``) read the lines of a page that is an
-    image without a text layer, laid out in the ordinary way. A page that looks like a photo, or a scan with a text layer behind it
-    that heocr doesn't use, is read so only with the models of old, pointed and literary print: yellowed paper looks like a photo, the
-    reader was measured on such scans, and libraries put a text layer into them. On every other page, in images on pages with text, and where the caller
-    gave a line model, nothing changes."""
+    """Use the line reader of this page's effective Tesseract model.
+
+    For automatic routing, the caller activates it once the page's probe has
+    chosen its engine. A provisional OCR result never selects the line reader
+    for the final reading.
+    """
     from heocr.models import LINE_READERS
 
     settings = doc._ocr_settings or {}
-    engine = None  # asked for last: the routes that need no Tesseract don't look for one
-    if doc._crnn is None and settings.get("line_reader") and settings.get("model") != "auto" and doc._rtl and _ordinary_reading(doc):
-        engine = engine_for(doc)
-    model = LINE_READERS.get(getattr(engine, "lang", None))
-    named = model is not None and not model[0].bundled
-    if (model is None or engine.psm != 3 or doc._photo and not named
-            or not (page_class == "T5" or named and signals.get("image_coverage", 0.0) >= PAGE_IMAGE)):
-        yield
-        return
-    from heocr.ocr.crnn import line_reader_for
+    original = doc._crnn
+    automatic = settings.get("model") == "auto"
+    explicit = (doc.options.get("ocr") or {}).get("line_reader") is True
+    eligible = original is None and settings.get("line_reader") and doc._rtl and _ordinary_reading(doc)
+    selected_lang = None
 
-    doc._crnn = line_reader_for(doc, engine_for(doc).lang)
+    def select(engine, page_signals):
+        nonlocal selected_lang
+        lang = getattr(engine, "lang", None)
+        model = LINE_READERS.get(lang)
+        named = model is not None and not model[0].bundled
+        if original is not None:
+            reason = "custom_line_reader"
+        elif not eligible:
+            reason = "ineligible_ocr_settings"
+        elif engine is None:
+            reason = "ocr_engine_unavailable"
+        elif model is None:
+            reason = "no_matching_line_reader"
+        elif engine.psm != 3:
+            reason = "ineligible_psm"
+        elif (doc._photo and not named
+              or not (page_class == "T5" or named and page_signals.get("image_coverage", 0.0) >= PAGE_IMAGE)):
+            reason = "ineligible_page"
+        else:
+            if lang != selected_lang:
+                from heocr.ocr.crnn import line_reader_for
+
+                doc._crnn = line_reader_for(doc, lang)
+                selected_lang = lang
+            reason = None if doc._crnn is not None else "line_reader_unavailable"
+        if reason:
+            if reason != "line_reader_unavailable":
+                doc._crnn, selected_lang = original, None
+            if explicit or automatic and settings.get("line_reader"):
+                page_signals["ocr_line_reader_refused"] = {"model": lang, "reason": reason}
+        else:
+            page_signals.pop("ocr_line_reader_refused", None)
+
     try:
-        yield
+        if automatic:
+            yield select if settings.get("line_reader") or explicit else None
+        else:
+            if eligible or explicit:
+                select(engine_for(doc) if eligible else None, signals)
+            yield None
     finally:
-        doc._crnn = None
+        doc._crnn = original
 
 
 def _line_model_reads(doc: Document) -> bool:
@@ -2969,26 +3002,30 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
         photo_in_pdf = rendered is not None
     doc._photo = ((page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height)
                   and not _ruled_straight(rendered, signals, flags))
-    with _own_line_reader(doc, page_class, signals):
-        _ocr_page_as_found(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
+    with _own_line_reader(doc, page_class, signals) as select_line_reader:
+        _ocr_page_as_found(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn,
+                           select_line_reader=select_line_reader, **options)
 
 
 def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-                       rendered, *, turn, **options) -> None:
+                       rendered, *, turn, select_line_reader=None, **options) -> None:
     """``_ocr_page_kept``, once it is known whether the page is a photo."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     pieces, sure = None, False
     by_camera = doc._photo and _reads_photos(doc)
     if by_camera:
         again = bool(doc.options.get("check_numbers", "suspect"))
-        sure, turn = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn, confirm=again, drop=again)
+        samples = doc._route["pages"] if routes.pending(doc) else None
+        sure, turn = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn,
+                                       confirm=again, drop=again, select_line_reader=select_line_reader)
         if sure is not None and (sure >= PIECES_SURE or time_up(doc)):
             _photo_unsure(doc, index, first_block, first_page)
             return
         if sure is not None:  # doubtful: the page is read the ordinary way too, and the fuller reading stays
             pieces = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
             del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
-    late_rows = _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
+    late_rows = _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn,
+                                   select_line_reader=select_line_reader, **options)
     if pieces is not None and (sure >= PIECES_MIN_CONFIDENCE
                                and _letters_by_sureness(pieces[0]) * PIECES_AGAINST >= _letters_by_sureness(doc.blocks[first_block:])
                                or _on_end(doc.blocks[first_block:]) >= ON_END > _on_end(pieces[0])):
@@ -2997,7 +3034,7 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
         _photo_unsure(doc, index, first_block, first_page)
     elif not by_camera and page_class in OCR_CLASSES:
         _read_misread_tables_by_pieces(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn,
-                                       (first_block, first_unread, first_page))
+                                       (first_block, first_unread, first_page), select_line_reader=select_line_reader)
     if late_rows:
         from heocr.pdf.ocrfieldrows import join_selected_rows
 
@@ -3053,7 +3090,7 @@ def _joins_tables(blocks, others) -> bool:
 
 
 def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-                                   rendered, turn, first: tuple[int, int, int]) -> None:
+                                   rendered, turn, first: tuple[int, int, int], *, select_line_reader=None) -> None:
     """A page whose table cells the ordinary reading flags as misread, or whose unruled table it read column by column, is read
     piece by piece too, and that reading replaces it unless the ordinary one has clearly more sure letters. A page that reads
     well is never touched. Figures in its tables that no second reading bears out are flagged: they look as sure as the rest."""
@@ -3072,7 +3109,8 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
             return
         if rendered[1] * 72 < RENDER_DPI:
             flags = flags + ["render_dpi_reduced"]
-    sure, _ = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn, confirm=True)
+    sure, _ = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn, confirm=True,
+                                select_line_reader=select_line_reader)
     if (sure is not None and sure >= PIECES_MIN_CONFIDENCE
             and _sure_letters(doc.blocks[first_block:]) * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0])
             and rows_apart(doc.blocks[first_block:]) <= rows_apart(ordinary[0])
@@ -3232,7 +3270,7 @@ def _letters_by_sureness(blocks) -> float:
 
 
 def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn,
-                      *, confirm: bool = False, drop: bool = False) -> tuple:
+                      *, confirm: bool = False, drop: bool = False, select_line_reader=None) -> tuple:
     """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so, and the turn the
     page is to be read in from here on (``turn``, or the one found here). ``confirm``: look at every figure in its short lines
     again, and flag those in tables that are not borne out. ``drop``: a table cell of one or two digits that is not stays empty."""
@@ -3291,6 +3329,20 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     result = OcrResult([line for line, _ in read])
     if not result.words:  # a reading Tesseract is unsure of is still kept aside: the ordinary one can be worse yet
         return None, turn
+    if select_line_reader is not None and routes.pending(doc):
+        last_page = index + 1 >= min(doc.page_count or index + 1, doc._max_pages)
+        if routes.observe(doc, image, result, dpi, last_page=last_page):
+            engine = engine_for(doc)
+            if engine is None:
+                return None, turn
+            engine.hebrew_page = True
+            try:
+                read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc))
+            except OcrUnavailable:
+                return None, turn
+            result = OcrResult([line for line, _ in read])
+            if not result.words:
+                return None, turn
     gray = image.convert("L")
     boxes = _bracket_boxes(gray, read, pieces)
     numbers = _ocr_number_engine(doc)
@@ -3304,6 +3356,9 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if confirm:
         (lone.settle_lines if drop else lone.confirm_lines)(engine, gray, result.lines, lambda: number_model_for(doc))
     sure = result.mean_confidence
+    if select_line_reader is not None:
+        signals = dict(signals)
+        select_line_reader(engine, signals)
     if _line_model_reads(doc):
         from heocr.ocr import crnn
 
@@ -3747,7 +3802,7 @@ def _flag_blocks_at(doc: Document, first: int, box, flag: str) -> None:
 
 def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                    rendered=None, *, camera_jpeg: bool = False, form_image=None, colour_image=None, hybrid_image=None,
-                   turn=None) -> _LateScanRows | None:
+                   turn=None, select_line_reader=None, route_probed=False) -> _LateScanRows | None:
     """Read a page by OCR. ``rendered`` is (image, pixels per point) when the page is already an
     image (an image file, D4b); otherwise the PDF page is rendered. ``turn`` is the quarter turn the page is to be read
     in, as ``orientation.best_turn`` gives it; its reading may be missing (None).
@@ -3777,6 +3832,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         rendered = image, scale
     engine = engine_for(doc)
     if engine is None:
+        if select_line_reader is not None:
+            signals = dict(signals)
+            select_line_reader(None, signals)
         reason = unavailable_reason(doc)
         doc.pages.append(
             Page(index, width, height, page_class, "none", signals,
@@ -3884,7 +3942,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     last_page = index + 1 >= min(doc.page_count or index + 1, doc._max_pages)
     dpi = round(scale * 72)
     probe = None
-    probed = bool(rectified) and routes.pending(doc)
+    probed = not route_probed and bool(rectified) and routes.pending(doc)
     if probed:
         # The unmasked reading can choose the model and serve as fallback.
         try:
@@ -3899,6 +3957,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             if switched:
                 probe = None
         if rectified:
+            if select_line_reader is not None:
+                select_line_reader(engine, signals)
             numbers = _ocr_number_engine(doc)
             accepted, blocks, chars = [], [], 0
             for candidate in rectified:
@@ -3975,7 +4035,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                     break
             if result is None:
                 result = engine.recognize(page_image, dpi=dpi)
-        if not probed and routes.pending(doc):
+        if not (probed or route_probed) and routes.pending(doc):
             switched = routes.observe(doc, page_image, result, dpi, last_page=last_page)
             engine = engine_for(doc)
             if switched:
@@ -3995,12 +4055,16 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         doc.unread.append(Unread(scope="page", reason="ocr_failed", page=index, detail=str(exc)))
         flags = flags + ["ocr_failed"]
         if rectified_read is None and not learned_grids:
+            if select_line_reader is not None:
+                select_line_reader(None, signals)
             doc.pages.append(Page(index, width, height, page_class, "none", signals,
                                   {"chars_total": text.chars_total, "chars_read": 0, "status": "unread"}, flags))
             return
         # Keep isolated table reads even if the page-level read failed.
         result = OcrResult([])
         page_failed = True
+    if select_line_reader is not None:
+        select_line_reader(engine, signals)
     historical = None
     settings = doc._ocr_settings or {}
     layout = settings.get("layout") == "v1"
