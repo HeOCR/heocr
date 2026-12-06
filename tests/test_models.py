@@ -620,9 +620,22 @@ class ModelRouteTest(unittest.TestCase):
                 self.assertNotIn("routed_model_unavailable", doc.flags)
                 self.assertNotIn("bundled_model_unavailable", doc.flags)
 
+    def literature_scan(self) -> Path:
+        """Redraw the short lines from the invented literature-scan case."""
+        from PIL import Image, ImageDraw
+
+        image = Image.new("L", (1400, 1250), 255)
+        pen = ImageDraw.Draw(image)
+        for y, start in ((130, 610), (210, 240), (290, 340), (370, 310), (450, 290)):
+            for x in range(start, 1200, 40):
+                pen.rectangle((x, y, x + 22, y + 28), fill=30)
+        path = Path(self.tmp.name) / "literature.png"
+        image.save(path, dpi=(300, 300))
+        return path
+
     def test_another_language_list_reads_with_stock_and_records_the_switch(self) -> None:
         (self.tessdata / "eng.traineddata").write_bytes(b"fake eng model")
-        image = Path(__file__).parent / "fixtures" / "multilingual-options.png"
+        image = self.literature_scan()
         doc = heocr.extract(image, tesseract=FAKE, ocr_lang="heb+eng")
         opts = doc.to_dict()["options"]["ocr"]
         self.assertEqual(opts["lang"], "heb+eng")
@@ -641,7 +654,7 @@ class ModelRouteTest(unittest.TestCase):
         self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["options"]["ocr"]["model_route"], opts["model_route"])
 
     def test_explicit_hebrew_model_rejects_a_mixed_language_list(self) -> None:
-        image = Path(__file__).parent / "fixtures" / "multilingual-options.png"
+        image = self.literature_scan()
         for model in ("auto", "modern", "modern-literature"):
             with self.subTest(model=model), self.assertRaisesRegex(ValueError, "requires ocr_lang='heb'"):
                 heocr.extract(image, tesseract=FAKE, ocr_lang="heb+eng", ocr_model=model)
