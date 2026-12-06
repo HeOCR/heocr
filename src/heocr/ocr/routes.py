@@ -205,6 +205,11 @@ def detect_pointed(doc, page_count, read_page) -> None:
     doc.options["ocr"]["model_route"] = record
 
 
+def model_switch(requested: str, engine) -> dict:
+    return {"requested": requested, "effective": engine.lang if engine is not None else None,
+            "switch_reason": "model_unavailable"}
+
+
 def finish(doc) -> None:
     """Write the document-level decision, including documents read without OCR."""
     model = (doc._ocr_settings or {}).get("model")
@@ -215,13 +220,15 @@ def finish(doc) -> None:
         _, route = current(doc)
         previous = doc.options["ocr"].get("model_route", {})
         if previous.get("domain") == route["domain"]:
-            route.update({key: previous[key] for key in ("model", "unavailable") if key in previous})
+            for key in ("model", "unavailable", "requested", "effective", "switch_reason"):
+                if key in previous:
+                    route[key] = previous[key]
         doc.options["ocr"]["model_route"] = route
     elif model in ROUTES.values() and model is not None:
         route = fixed_record(doc, model)
         if "routed_model_unavailable" in doc.flags:
             engine = doc._ocr_engine
-            route.update(model=engine.lang if engine is not None else None, unavailable=model)
+            route.update(model=engine.lang if engine is not None else None, unavailable=model, **model_switch(model, engine))
         elif doc._ocr_error and doc._ocr_engine is None:
             route.update(model=None, unavailable=model)
         doc.options["ocr"]["model_route"] = route

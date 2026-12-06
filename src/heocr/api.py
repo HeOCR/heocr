@@ -349,7 +349,16 @@ def extract(
         else:  # (the phone-specialist profile takes it below, on the photos it applies to; anything else reads as without it)
             _ocr_fallback_to_stock = True  # the default model: stock Tesseract reads when its file is missing
     if isinstance(ocr_model, str):
+        requested_model = ocr_model
         ocr_model = routes.ROUTES.get(ocr_model, MODEL_ALIASES.get(ocr_model, ocr_model))
+        if ocr and ocr_lang != DEFAULT_LANG and not default_model:
+            from heocr.models import MODELS
+
+            if ocr_model == "auto" or ocr_model in MODELS:
+                raise ValueError(
+                    f"ocr_model={requested_model!r} requires ocr_lang='heb'. "
+                    f"To use ocr_lang={ocr_lang!r}, omit ocr_model or choose 'stock'."
+                )
     fast_mix_profile = profile if profile in FAST_MIX_PROFILES else None
     fast_mix = fast_mix_profile is not None
     if (ocr_phone_latin_edges or ocr_oblique_rivok or ocr_issuer_staggered_lanes or ocr_footer_order) and not fast_mix:
@@ -450,8 +459,8 @@ def extract(
             raise ValueError("ocr_line_v6 needs Rivok Full page OCR without CRNN or handwriting")
         if Path(ocr_line_v6).suffix != ".traineddata":
             raise ValueError("ocr_line_v6 needs a local .traineddata file")
-    if ocr_model in STOCK_MODELS or (ocr_model in ("auto", FIXED_PROFILE_MODEL) and ocr_lang != DEFAULT_LANG):
-        ocr_model = None  # stock Tesseract: asked for, or a Hebrew model with a language list it would replace
+    if ocr_model in STOCK_MODELS:
+        ocr_model = None  # the caller explicitly asked for stock Tesseract
     body = _source_bytes(source)
 
     if force_ocr and not ocr:
@@ -555,6 +564,12 @@ def extract(
             else False,
         },
     )
+    if ocr and default_model and ocr_lang != DEFAULT_LANG:
+        doc.options["ocr"]["model_route"] = {
+            "mode": "fixed", "model": ocr_lang,
+            "requested": routes.model_for(routes.DEFAULT_DOMAIN), "effective": ocr_lang,
+            "reason": "language_requires_stock",
+        }
     if ocr and not (ocr_numbers or fast_mix or profile is not None and ocr_capture_type in PHOTO_CAPTURES):
         doc._ocr_numbers = doc.options["ocr"]["reread_numbers"] = "scans"
     if hybrid is not None:

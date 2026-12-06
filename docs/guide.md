@@ -135,6 +135,13 @@ and SHA-256. If the fallback model is missing, Automatic can use installed
 Tesseract Hebrew and records `routed_model_unavailable`. Missing probe models also
 appear in the decision. Manual choices use the selected pinned model directly.
 
+For a language list such as `--ocr-lang heb+eng`, omit `--ocr-model` or use
+`--ocr-model stock` to read with installed Tesseract languages. An explicit
+Automatic or named Hebrew model requires `--ocr-lang heb`. When the language
+list overrides the default, the record gives `requested`, `effective` and
+`reason=language_requires_stock`. Substitutions for missing models give
+`switch_reason=model_unavailable` alongside the original routing reason.
+
 Evaluation can run `python scripts/route_accuracy.py DEV.json --output DEV-results.json`
 from the repository with a local manifest of the form
 `{"split":"dev","rows":[{"id":"page-1","path":"pages/1.png","sha256":"<file sha256>","domain":"pointed"}]}`.
