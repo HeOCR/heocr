@@ -7,6 +7,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 ## Unreleased
 
 - **Forms ruled in light grey get their tables on scans.** heocr found a scanned table's rulings only where they are darker than mid-grey, so a form ruled in light grey (question / answer / comment tables, often printed with 0.85–0.9 grey lines) came out as loose lines of text, with no table, and its answers were not next to their questions. When no table is found, heocr now looks once more for rulings a little darker than the page's own paper. It does so only on a page that is mostly clean paper at that level, so a photo's shading isn't taken for rulings, and with the same checks as dark rulings: a closed grid on paper. Empty answers stay empty and a printed 0 stays 0.
+- **A table that runs on to the next page without repeating its header is joined.** With `--join-tables`, the two parts of a form's question / answer / comment table, split by a page break, were kept apart because the second part had no header row. They are now linked when each part is the only table at its page edge, with nothing between it and the edge, and they have the same columns at the same places, and the second part's first row is not a header of its own (a row of labels with no number). The link says how it was made: `basis` is `header` or `columns` in `checks.table_continuation`. A new heading above the second part, other columns, or a new header row still keep the parts apart.
 
 ## 0.4.5
 
