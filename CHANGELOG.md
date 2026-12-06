@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **A ruling is no longer read as a cell's text.** On scans, a table cell whose box was a few points off its lines (a skewed page, or a table found by the learned model) could hold part of a ruling, and an empty cell then came back as a run of "____" or "|||". Before a cell is checked for ink and read, any row or column of pixels that is dark nearly all across it is now painted out: text never is, since its letters leave gaps. A cell filled with a dark colour is left as it is.
+
 - **Forms ruled in light grey get their tables on scans.** heocr found a scanned table's rulings only where they are darker than mid-grey, so a form ruled in light grey (question / answer / comment tables, often printed with 0.85–0.9 grey lines) came out as loose lines of text, with no table, and its answers were not next to their questions. When no table is found, heocr now looks once more for rulings a little darker than the page's own paper. It does so only on a page that is mostly clean paper at that level, so a photo's shading isn't taken for rulings, and with the same checks as dark rulings: a closed grid on paper. Empty answers stay empty and a printed 0 stays 0.
 
 ## 0.4.5
