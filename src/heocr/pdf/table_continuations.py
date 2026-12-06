@@ -1,4 +1,5 @@
-"""Link adjacent physical table fragments with corroborated repeated headers."""
+"""Link adjacent physical table fragments: by a corroborated repeated header, or, for a table that runs on without one
+(a form's question / answer / comment table), by the same columns at the same places."""
 
 from collections import defaultdict
 import unicodedata
@@ -42,15 +43,45 @@ def _edge(blocks: list[Block], page: Page, *, bottom: bool) -> Block | None:
     return table
 
 
-def _compatible(earlier: Block, later: Block, left: Page, right: Page) -> bool:
+COLUMN_SLACK = .025  # of the page width: a column edge of one part lies this close to the other's
+
+
+def _edges(row: list, width: float) -> list[float] | None:
+    """A row's column edges as shares of the page width, when every cell is one column wide and has a box."""
+    if not row or any(cell.colspan != 1 or cell.bbox is None for cell in row):
+        return None
+    xs = sorted({round(v, 1) for cell in row for v in (cell.bbox[0], cell.bbox[2])})
+    return [x / width for x in xs]
+
+
+def _header_like(row: list) -> bool:
+    """A row that could open a table of its own: every cell holds a label, none a number."""
+    return bool(row) and all(cell.text.strip() and not any(ch.isdigit() for ch in cell.text) for cell in row)
+
+
+def _same_columns(earlier: Block, later: Block, left: Page, right: Page) -> bool:
+    """The later part goes on with the earlier one's columns, and its first row is not a new header."""
+    if _header_like(later.cells[0]):
+        return False
+    last, first = _edges(earlier.cells[-1], left.width), _edges(later.cells[0], right.width)
+    return (last is not None and first is not None and len(last) == len(first)
+            and all(abs(a - b) <= COLUMN_SLACK for a, b in zip(last, first)))
+
+
+def _compatible(earlier: Block, later: Block, left: Page, right: Page) -> str | None:
+    """How the two parts are one table: "header" (a repeated header) or "columns" (no header, the same columns)."""
     if earlier.direction != later.direction or earlier.source != later.source:
-        return False
+        return None
     if abs(left.width - right.width) > .04 * max(left.width, right.width):
-        return False
+        return None
     if any(abs(earlier.bbox[i] / left.width - later.bbox[i] / right.width) > .025 for i in (0, 2)):
-        return False
+        return None
     first = _header(earlier)
-    return first is not None and first == _header(later)
+    if first is not None and first == _header(later):
+        return "header"
+    if earlier.cells and later.cells and _same_columns(earlier, later, left, right):
+        return "columns"
+    return None
 
 
 def mark(doc: Document) -> None:
@@ -69,19 +100,21 @@ def mark(doc: Document) -> None:
         left, right = pages[index], pages[index + 1]
         earlier = _edge(blocks[index], left, bottom=True)
         later = _edge(blocks[index + 1], right, bottom=False)
-        if earlier is None or later is None or not _compatible(earlier, later, left, right):
+        basis = None if earlier is None or later is None else _compatible(earlier, later, left, right)
+        if basis is None:
             continue
         if id(earlier) in groups:
-            group, part = groups[id(earlier)]
+            group, part, _ = groups[id(earlier)]
         else:
             group, part = f"table-p{index + 1}", 0
-            groups[id(earlier)] = (group, part)
-        groups[id(later)] = (group, part + 1)
+            groups[id(earlier)] = (group, part, None)
+        groups[id(later)] = (group, part + 1, basis)
     for block in doc.blocks:
         if id(block) not in groups:
             continue
-        group, part = groups[id(block)]
-        block.checks = {**(block.checks or {}), "table_continuation": {
-            "group": group, "part": part, "repeated_header_rows": int(part > 0),
-        }}
+        group, part, basis = groups[id(block)]
+        link = {"group": group, "part": part, "repeated_header_rows": int(basis == "header")}
+        if basis is not None:
+            link["basis"] = basis
+        block.checks = {**(block.checks or {}), "table_continuation": link}
         block.flags = [*block.flags, "table_continuation"]

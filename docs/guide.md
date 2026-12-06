@@ -458,11 +458,14 @@ padding changes.
 ### Tables continuing across pages
 
 Use `--join-tables` (Python `join_tables=True`) to export adjacent fragments
-of a supported table as one CSV or XLSX sheet. The join requires a repeated
-header, matching logical width and side bounds, and continuity at the page
-edges. The first header stays in the logical export. JSON retains each
-physical table, including the repeated header, with its group and part in
-`checks.table_continuation`. The ordinary text view preserves the physical
+of a supported table as one CSV or XLSX sheet. The join requires matching
+side bounds, continuity at the page edges (each part is the only table at its
+edge, with no text between it and the edge), and either a repeated header or,
+for a table that runs on without one, the same columns at the same places
+with a first row that is not a header of its own. The first header stays in
+the logical export. JSON retains each physical table, including a repeated
+header, with its group, part, `repeated_header_rows` and `basis` (`header` or
+`columns`) in `checks.table_continuation`. The ordinary text view preserves the physical
 page reading.
 
 ### Learned tables extra

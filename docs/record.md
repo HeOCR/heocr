@@ -119,8 +119,8 @@ the same columns.
   blocks read as one table), rows are in reading order, and each box stays where its cell is printed.
 
 **Pages.** A cell has no page field of its own: it is on its table block's `page`. A table that runs over several
-pages stays **one block per page**, each with its own `page` and its cells' boxes on that page; repeated headers
-link them in `checks.table_continuation`. On a split spread (`half`), boxes are in the coordinates of the whole
+pages stays **one block per page**, each with its own `page` and its cells' boxes on that page; a repeated header,
+or the same columns at the page edges, links them in `checks.table_continuation` (`basis` says which). On a split spread (`half`), boxes are in the coordinates of the whole
 page. The joined view that `join_tables` gives the CSV and XLSX exports has no single page, so its cells carry no
 boxes: take positions from the record's blocks. CSV and XLSX hold no positions.
 
