@@ -3,7 +3,6 @@ Tesseract). Invented text only."""
 
 import unittest
 from io import BytesIO
-from pathlib import Path
 from unittest import mock
 
 from PIL import Image, ImageDraw
@@ -304,9 +303,15 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(skipped.bbox, list(first))
 
     def test_signed_numbers_in_an_invented_raster(self):
-        fixture = Path(__file__).parent / "fixtures" / "signed-number-body.png"
-        with Image.open(fixture) as source:
-            image = source.copy()
+        # The drafted body carries a positive and a negative amount on one line.
+        image = Image.new("L", (1400, 1250), 255)
+        pen = ImageDraw.Draw(image)
+        for box in ((950, 400, 1020, 440), (800, 400, 850, 440),
+                    (670, 400, 730, 440), (590, 400, 640, 440)):
+            word_ink(pen, box)
+        pen.line((850, 420, 865, 420), fill=0, width=3)
+        pen.line((858, 413, 858, 427), fill=0, width=3)
+        pen.line((640, 420, 656, 420), fill=0, width=3)
         main = engine("heb", lambda crop: result(
             ("סכום", (950, 400, 1020, 440), 95), ("2.25+", (800, 400, 850, 440), 95),
             ("ושינוי", (670, 400, 730, 440), 95), ("3.50−", (590, 400, 640, 440), 95),
@@ -322,8 +327,17 @@ class RecordTest(unittest.TestCase):
         from heocr.pdf.ocrtables import tables_in
         from heocr.pdf.reader import _ocr_tables
 
-        with Image.open(Path(__file__).parent / "fixtures" / "signed-number-faint-table.png") as source:
-            image = source.convert("L")
+        # Redraw the invented faint table's three columns, five rows and wider label column.
+        image = Image.new("L", (1400, 1250), 255)
+        pen = ImageDraw.Draw(image)
+        xs, ys = (136, 506, 841, 1270), (260, 390, 520, 650, 780, 910)
+        for y in ys:
+            pen.line((xs[0], y, xs[-1], y), fill=90, width=4)
+        for x in xs:
+            pen.line((x, ys[0], x, ys[-1]), fill=90, width=4)
+        for top in ys[:-1]:
+            for left in xs[:-1]:
+                word_ink(pen, (left + 70, top + 50, left + 245, top + 85))
         doc = Document("0" * 64, 0, "png", "test")
         doc._rtl = True
         doc._ocr_settings = {"flag_numbers": True}
