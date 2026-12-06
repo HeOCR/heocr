@@ -147,7 +147,7 @@ class CliTest(unittest.TestCase):
         err = io.StringIO()
         with mock.patch.object(heocr.cli, "extract", return_value=doc), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             self.assertEqual(main([str(self.input), "-q"]), 0)
-        self.assertEqual(err.getvalue().count("heocr --download-model heocr_lines_print"), 1)
+        self.assertEqual(err.getvalue().count("heocr --download-model heocr-reader-print-v1.0"), 1)
         self.assertIn("31 MB", err.getvalue())
 
     def test_a_missing_ocr_model_is_reported_even_when_quiet(self) -> None:
