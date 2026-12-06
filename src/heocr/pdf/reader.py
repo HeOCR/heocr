@@ -5256,13 +5256,12 @@ def _flag_numbers_outside(doc: Document, index: int, numbers, engine, gray, cove
     """Add one located flag per number word read in the ink outside each prior word."""
     height = numberflags.line_height(words_px, scale)
     rest = numberflags.paint_out(gray, covered_px, max(2, round(0.12 * height)))
-    found_regions, capped = numberflags.regions(rest, height)
-    if doc._deadline is not None and critical:
-        def near_number(box):
-            middle = (box[1] + box[3]) / 2
-            return any(line[1] - height <= middle <= line[3] + height for line in critical)
+    def away_from_number(box):
+        middle = (box[1] + box[3]) / 2
+        return not any(line[1] - height <= middle <= line[3] + height for line in critical)
 
-        found_regions.sort(key=lambda box: not near_number(box))
+    priority = away_from_number if doc._deadline is not None and critical else None
+    found_regions, capped = numberflags.regions(rest, height, priority=priority)
     for box in found_regions:
         bounded = _bounded_number_flagger(doc, numbers)
         if bounded is not None:
