@@ -78,13 +78,13 @@ def checked_reading(text: str, other: str) -> str:
     """Keep a witnessed sign when another reading agrees on the unsigned value."""
     original, reread = number_value(text), number_value(other)
     if original and reread and original["sign"] and not reread["sign"]:
+        # A trailing sign on a bare integer can be punctuation. A reader
+        # that drops it may have corrected the reading.
+        if text.strip().endswith(("+", "-", "−")) and not (original["unit"] or _DECIMAL.search(original["digits"])):
+            return other
         if (original["digits"], original["unit"]) == (reread["digits"], reread["unit"]):
-            # An unadorned trailing dash can be a separator or a list mark.
-            # Keep that evidence without turning it into a leading minus.
-            if text.strip().endswith(("-", "−")) and not (original["unit"] or _DECIMAL.search(original["digits"])):
-                return text
             return with_sign(other, original["sign"])
-        return text  # a reading of different digits cannot verify or remove the sign
+        return text  # a reading of different digits cannot verify or remove a sign
     return other
 
 
