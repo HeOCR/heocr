@@ -394,8 +394,16 @@ def repair_ocr_ellipses(doc: Document) -> None:
         block.repairs += record(OCR_HEBREW_ELLIPSIS, changes)
 
 
+def ocr_sign_order(text: str) -> tuple[str, Counter]:
+    from heocr.ocr.plusminus import logical_order
+
+    updated = logical_order(text, rtl=True)
+    pairs = zip(text.split(), updated.split(), strict=True) if updated != text else ()
+    return updated, Counter((old, new) for old, new in pairs if old != new)
+
+
 def repair_ocr_sign_order(doc: Document) -> None:
-    from heocr.ocr.plusminus import logical_order, number_value
+    from heocr.ocr.plusminus import number_value
 
     for block in doc.blocks:
         if block.source != "ocr":
@@ -404,11 +412,12 @@ def repair_ocr_sign_order(doc: Document) -> None:
         changes: Counter = Counter()
 
         def repair(text: str, boxes=None, *, log: bool = True) -> str:
-            updated = logical_order(text, rtl)
-            if updated != text:
+            if not rtl:
+                return text
+            updated, edits = ocr_sign_order(text)
+            if edits:
                 if log:
-                    pairs = zip(text.split(), updated.split(), strict=True)
-                    changes.update((old, new) for old, new in pairs if old != new)
+                    changes.update(edits)
                 for box in boxes or ():
                     if text[box["start"]:box["end"]] == box["text"]:
                         box["text"] = updated[box["start"]:box["end"]]
