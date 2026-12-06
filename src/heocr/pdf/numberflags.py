@@ -156,7 +156,7 @@ def paint_out(gray, boxes_px: list, pad: int):
     return rest
 
 
-def regions(rest, height: float) -> tuple[list[tuple[int, int, int, int]], bool]:
+def regions(rest, height: float, *, priority=None) -> tuple[list[tuple[int, int, int, int]], bool]:
     """Boxes of ink shaped like a word or a few words in an image with everything read painted out, those with
     the most ink first, and whether more than ``MAX_REGIONS`` were found. Ink closer than about a word space on
     one line is one region. Rules (thinner or taller than text), specks and large pictures are left out."""
@@ -219,7 +219,12 @@ def regions(rest, height: float) -> tuple[list[tuple[int, int, int, int]], bool]
         if dark < max(12, 0.03 * height * height):
             continue
         kept.append((dark, (x0, y0, x1, y1)))
-    kept.sort(key=lambda item: (-item[0], item[1][1], item[1][0]))
+    def order(item):
+        ink, box = item
+        tier = priority(box) if priority is not None else 0
+        return tier, -ink, box[1], box[0]
+
+    kept.sort(key=order)
     return [box for _, box in kept[:MAX_REGIONS]], len(kept) > MAX_REGIONS
 
 

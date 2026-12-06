@@ -295,7 +295,7 @@ class RecordTest(unittest.TestCase):
         doc._deadline = 10
         gray = Image.new("L", (600, 400), 255)
         first, critical = (75, 30, 120, 75), (75, 220, 120, 265)
-        with mock.patch("heocr.pdf.numberflags.regions", return_value=([first, critical], False)), \
+        with mock.patch("heocr.pdf.numberflags.regions", side_effect=lambda *_, priority: (sorted([first, critical], key=priority), False)), \
              mock.patch("heocr.contract._now", side_effect=[0, 10]):
             _flag_numbers_outside(doc, 0, self.number_engine("12"), self.page_engine(), gray,
                                   [], [], 1, [critical])
