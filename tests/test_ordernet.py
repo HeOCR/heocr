@@ -60,18 +60,25 @@ class OrderNetworkTest(unittest.TestCase):
         lines = column(right, 545, 235, 760)[0] + column(left, 290, 235, 760)[0]
         return make_pdf([PdfPage(lines=lines)]), right, left
 
-    def test_a_page_in_two_columns_is_read_column_by_column(self):
+    def test_a_page_with_a_text_layer_keeps_the_rules_order(self):
+        # The network joined two columns line by line on text-layer pages, so it orders OCR pages only.
         pdf, right, left = self.two_columns()
+        rules = heocr.extract(pdf, ocr=False, reading_order="rules")
         doc = heocr.extract(pdf, ocr=False, reading_order="network")
-        said = " ".join(right + left).split()
-        self.assertEqual(doc.text.split(), said)
-        self.assertEqual(doc.options["reading_order"]["by"], "network")
-        self.assertEqual(len(doc.options["reading_order"]["model_sha256"]), 64)
+        self.assertEqual(doc.text, rules.text)
+        self.assertEqual(doc.text.split(), " ".join(right + left).split())
+        self.assertNotIn("reading_order_network", doc.pages[0].flags)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
-    def test_the_rules_order_by_default(self):
+    def test_the_network_orders_by_default(self):
         pdf, _, _ = self.two_columns()
         doc = heocr.extract(pdf, ocr=False)
+        self.assertEqual(doc.options["reading_order"]["by"], "network")
+        self.assertEqual(len(doc.options["reading_order"]["model_sha256"]), 64)
+
+    def test_the_rules_order_when_asked(self):
+        pdf, _, _ = self.two_columns()
+        doc = heocr.extract(pdf, ocr=False, reading_order="rules")
         self.assertEqual(doc.options["reading_order"], {"by": "rules"})
         self.assertNotIn("reading_order_network", doc.pages[0].flags)
         with self.assertRaises(ValueError):

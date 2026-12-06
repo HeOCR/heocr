@@ -1467,10 +1467,9 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         signals = {**signals, "spread_gutter": [round(gutter[0], 2), round(gutter[1], 2)]}
     else:
         parts = [(None, text.atoms, tables)]
-    from heocr.ocr import ordernet
 
-    def read_parts(by_network: bool):
-        """The page's parts read in order: by the rules, or as the order network cuts the page."""
+    def read_parts():
+        """The page's parts read in order by the rules."""
         in_tables = in_lines = line_ink = 0
         body_flags: list[str] = []
         selection_safe = True
@@ -1481,16 +1480,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         for half, atoms, region_tables in parts:
             # Running text in columns is cut at its gutters first, whatever the heights of its lines.
             usable, crossed = usable_tables(region_tables, atoms)
-            if by_network:
-                from heocr.pdf import netparts
-
-                cut = netparts.parts(atoms, usable, doc._rtl, doc._order)
-                if cut is None:
-                    cut = column_parts(atoms, usable, rules[0], doc._rtl)
-                elif len(cut) == 1:
-                    cut = None  # one part: the page as it is, read by the rules' lines
-            else:
-                cut = column_parts(atoms, usable, rules[0], doc._rtl)
+            cut = column_parts(atoms, usable, rules[0], doc._rtl)
             if cut and crossed and "table_rejected_crosses_text" not in found_flags:
                 found_flags.append("table_rejected_crosses_text")
             pieces += [(half, part, None) for part in cut] if cut else [(half, Part(atoms, region_tables), built if half is None else None)]
@@ -1515,16 +1505,9 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                 found_flags.append("table_rejected_crosses_text")
         return in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags
 
-    first_block, first_unread = len(doc.blocks), len(doc.unread)
-    in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags = read_parts(False)
-    # The order network reorders the page; the rules read each part it gives.
-    if doc._order and doc._rtl:
-        del doc.blocks[first_block:], doc.unread[first_unread:]
-        in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags = read_parts(True)
-        if ordernet.LAST:
-            signals = {**signals, "reading_order_network_sure": dict(ordernet.LAST)}
-            if ordernet.LAST.get("least", 1.0) >= ordernet.UNSURE:
-                body_flags = body_flags + ["reading_order_network"]
+    in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags = read_parts()
+    # A page with a text layer keeps the rules' order: the order network joined two columns line by line on such
+    # pages. It orders pages read by OCR only.
     table_flags += [f for f in found_flags if f not in table_flags]
     t_blocks = all_tables
     read = in_lines + in_tables
