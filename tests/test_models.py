@@ -970,8 +970,22 @@ class AutoRouteTest(unittest.TestCase):
         self.assertNotIn(("heocr_phist_measured", "7"), self.recognition_langs())
         self.assertNotIn(("heocr_literature", "7"), self.recognition_langs())
 
+    def pointed_scan(self) -> bytes:
+        """Redraw the outside retest's invented layout with ink and vowel dots."""
+        from PIL import Image, ImageDraw
+
+        image = Image.new("L", (1400, 1250), 255)
+        pen = ImageDraw.Draw(image)
+        for y in (130, 225, 320, 415, 510):
+            for x in range(360, 1200, 44):
+                pen.rectangle((x, y, x + 23, y + 30), fill=25)
+                pen.ellipse((x + 9, y + 37, x + 13, y + 41), fill=25)
+        buffer = io.BytesIO()
+        image.save(buffer, "PNG", dpi=(300, 300))
+        return buffer.getvalue()
+
     def test_auto_attaches_the_final_readers_once_per_scan(self) -> None:
-        image = Path(__file__).parent / "fixtures" / "auto-reader-pointed.png"
+        image = self.pointed_scan()
         pins = self.measured_models()
         for model, env in (
             ("heocr_pointed", self.line_reads(pointed="דָּג קָטָן שָׂחָה בַּנָּהָר")),
@@ -989,7 +1003,7 @@ class AutoRouteTest(unittest.TestCase):
                 self.assertIsNone(doc._crnn)
 
     def test_auto_records_the_reason_if_the_selected_reader_is_missing(self) -> None:
-        image = Path(__file__).parent / "fixtures" / "auto-reader-pointed.png"
+        image = self.pointed_scan()
         pins = self.measured_models()
         env = self.line_reads(pointed="דָּג קָטָן שָׂחָה בַּנָּהָר")
         with mock.patch.dict(models.MODELS, pins), mock.patch.dict(os.environ, env), \
