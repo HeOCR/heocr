@@ -5,10 +5,10 @@ The bundled files are the models flagged ``bundled`` in heocr.models: the defaul
 flattener of photographed sheets (uvdoc_flat_int8.onnx) and the line reader of scans (heocr_lines_modern.onnx).
 
     python scripts/fetch_models.py                      # from each file's pinned release URL
-    python scripts/fetch_models.py --from DIR           # from local files named <name><suffix> in DIR
+    python scripts/fetch_models.py --from DIR           # from versioned or legacy files in DIR
     python scripts/fetch_models.py --check-wheel WHEEL  # verify the built wheel without downloading
     python scripts/fetch_models.py --check-sdist TARBALL  # the same for the source distribution
-    # Add --model heocr_modern_measured to stage or verify just one file.
+    # Add --model heocr-tess-modern-v1.0 to stage or verify just one file.
 
 Every file is checked against its pin in heocr.models (sha256 and size) before it is kept, and the
 script fails when one differs; nothing unpinned is ever copied. The files are not committed to the
@@ -29,7 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from heocr.models import LINE_READER, MODELS, PHOTO_DETECTOR, SHEET_FLATTENER  # noqa: E402
+from heocr.models import LINE_READER, MODELS, PHOTO_DETECTOR, SHEET_FLATTENER, internal_model_name  # noqa: E402
 from heocr.ocr.ordernet import SHA256 as ORDER_SHA256  # noqa: E402
 from heocr.ocr.wayup import SHA256 as ORIENT_SHA256  # noqa: E402
 
@@ -115,7 +115,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--check-wheel", type=Path, help="verify the pins of the bundled files in a built wheel")
     mode.add_argument("--check-sdist", type=Path, help="verify the pins of the bundled files in a source distribution")
     bundled = bundled_models()
-    parser.add_argument("--model", choices=tuple(bundled), action="append", help="select files, default all bundled files")
+    parser.add_argument("--model", type=internal_model_name, choices=tuple(bundled), action="append",
+                        help="select files by model ID, default all bundled files")
     args = parser.parse_args(argv)
     models = [bundled[name] for name in (args.model or bundled)]
     if args.check_wheel is not None:
@@ -135,7 +136,8 @@ def main(argv: list[str] | None = None) -> int:
         target = TARGET / f"{model.name}{model.suffix}"
         part = target.with_name(target.name + ".part")
         if args.source:
-            shutil.copyfile(args.source / f"{model.name}{model.suffix}", part)
+            versioned = args.source / f"{model.public_id}{model.suffix}"
+            shutil.copyfile(versioned if versioned.is_file() else args.source / target.name, part)
         else:
             with urllib.request.urlopen(model.url, timeout=120) as response, part.open("wb") as out:  # noqa: S310 (pinned https URL)
                 shutil.copyfileobj(response, out)
