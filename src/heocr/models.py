@@ -327,12 +327,12 @@ def download(name: str, *, timeout: float = 120.0) -> Path:
     model = other_files().get(key) or MODELS.get(key)
     if model is None:
         raise ModelError(f"unknown model {name!r}; known: {', '.join(sorted(map(public_model_id, [*MODELS, *other_files()])))}")
-    target = cache_dir() / f"{model.public_id}{model.suffix}"
-    # Existing caches and release wheels are usable offline without a second copy of the same bytes.
-    try:
-        return locate(model)
-    except ModelError:
-        pass
+    cache = cache_dir()
+    target = cache / f"{model.public_id}{model.suffix}"
+    # An older cache entry remains usable without a second copy of the same bytes.
+    for cached in (target, cache / f"{model.name}{model.suffix}"):
+        if cached.is_file() and sha256_of(cached) == model.sha256:
+            return cached
     target.parent.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
     size = 0

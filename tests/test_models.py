@@ -80,7 +80,11 @@ class ModelRouteTest(unittest.TestCase):
             with mock.patch("heocr.models.urllib.request.urlopen") as network:
                 self.assertEqual(models.download(public_id), old)
             network.assert_not_called()
-            renamed = old.rename(self.cache / f"{public_id}.traineddata")
+            body = old.read_bytes()
+            old.unlink()
+            with mock.patch("heocr.models.urllib.request.urlopen", return_value=io.BytesIO(body)):
+                renamed = models.download(public_id)
+            self.assertEqual(renamed.name, f"{public_id}.traineddata")
             current = heocr.extract(SCAN, tesseract=FAKE, ocr_model=public_id)
             self.assertEqual(models.resolve(str(renamed)), (renamed, name, pin))
             renamed.write_bytes(b"wrong bytes")
