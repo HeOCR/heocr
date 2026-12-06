@@ -4,11 +4,18 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
-## Unreleased
+## 0.4.4
 
-- **Faint or thin print in pieces keeps its lines.** Pages that heocr reads piece by piece, such as photos and old books given as JPEG files without a resolution, could lose lines whose thin strokes Tesseract broke into specks: it found no line in the piece and gave no text. Such a piece is now read once more as a single line, at twice the resolution, and kept when it gives three words or more. When Tesseract's page layout cuts a page into rows that stand upright across the printed lines, the reading by pieces is taken instead, also when Tesseract is unsure of its words.
 - **Scanned tables: a plus is no longer read as a minus without a word.** In a ruled table on a faint scan, the line reader could read "+2.25" as "-2.25" in an eye prescription. When a cell's readings disagree on the sign, heocr now looks at the mark on the page: a plus has ink above and below its bar. If the mark doesn't tell, the cell keeps its reading, and the record lists it with all its readings (`table_cell_sign_unconfirmed`). A figure the line reader read differently from both other readers ("1.157" against "1.75") is not changed, but the cell is flagged as unconfirmed and the record lists all three readings. New cell flags: `table_cell_sign_checked`, `table_cell_figures_differ`.
 - **A centred title over a poem in two halves comes first again.** Since 0.4.3, on such a page, a short title that the detector drew a little off the middle could be read as the first line of the left half, after the whole right half. A short line that reaches over the space between two columns, further than that column's lines end, is now taken for a heading over both.
+- **Faint or thin print in pieces keeps its lines.** Pages that heocr reads piece by piece, such as photos and old books given as JPEG files without a resolution, could lose lines whose thin strokes Tesseract broke into specks: it found no line in the piece and gave no text. Such a piece is now read once more as a single line, at twice the resolution, and kept when it gives three words or more. When Tesseract's page layout cuts a page into rows that stand upright across the printed lines, the reading by pieces is taken instead, also when Tesseract is unsure of its words.
+- **Otherwise, reading is level with 0.4.3.** The [benchmark page](https://heocr.org/en/benchmarks.html) has 0.4.4's figures on every set. On real documents as simulated scans (wide-modern v1), 0.4.4 makes 42 more character errors than 0.4.3 in about 740,000 characters, less than a hundredth of a point.
+
+### Known limits
+
+- **A figure the line reader misread in a ruled table is flagged, not corrected.** For example, "+1.75" can be read as "1.157" in an eye prescription; the cell is then flagged `table_cell_figures_differ` and the record lists all readings. Check signed figures against the original.
+- **A temperature sign can reverse silently in a scan** outside a table ([#397](https://github.com/HeOCR/heocr/issues/397)).
+- **A small image without its own resolution is read as if scanned at 300 dpi and is not enlarged,** so very small letters can be lost. Enlarge the image first, or read the original PDF.
 
 ## 0.4.3
 
