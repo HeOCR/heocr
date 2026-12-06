@@ -26,6 +26,7 @@ from heocr.ocr.regions import INK_LEVEL
 from heocr.ocr.tesseract import OcrLine, OcrResult
 
 FLAG = "number_possibly_missed"
+SKIPPED = "number_check_not_run"
 MIN_CONFIDENCE = 60.0  # a number the second reading gives with less confidence raises no flag
 MAX_REGIONS = 24  # regions read per page, those with the most ink first
 LINE_HEIGHT_PT = 11.0  # a line's height when the page gave no word to measure one by
@@ -76,6 +77,16 @@ def number_locations(text, words, box_in_page):
         if mapped is not None and mapped[0] < mapped[2] and mapped[1] < mapped[3]:
             evidence.append({"text": numeric, "start": start, "end": start + len(numeric), "bbox": mapped})
     return evidence if index == len(words) else []
+
+
+def priority(text: str) -> int:
+    """Order optional checks by evidence of a critical number in the first read."""
+    from heocr.ocr.plusminus import number_value
+
+    for word in text.split():
+        if (value := number_value(word.strip("()[],:;"))) and (value["sign"] or value["unit"]):
+            return 0
+    return 1 if re.search(r"\d", text) or not text.strip() else 2
 
 
 def _digits(text: str) -> str:
@@ -145,7 +156,7 @@ def paint_out(gray, boxes_px: list, pad: int):
     return rest
 
 
-def regions(rest, height: float) -> tuple[list[tuple[int, int, int, int]], bool]:
+def regions(rest, height: float, *, priority=None) -> tuple[list[tuple[int, int, int, int]], bool]:
     """Boxes of ink shaped like a word or a few words in an image with everything read painted out, those with
     the most ink first, and whether more than ``MAX_REGIONS`` were found. Ink closer than about a word space on
     one line is one region. Rules (thinner or taller than text), specks and large pictures are left out."""
@@ -208,7 +219,12 @@ def regions(rest, height: float) -> tuple[list[tuple[int, int, int, int]], bool]
         if dark < max(12, 0.03 * height * height):
             continue
         kept.append((dark, (x0, y0, x1, y1)))
-    kept.sort(key=lambda item: (-item[0], item[1][1], item[1][0]))
+    def order(item):
+        ink, box = item
+        tier = priority(box) if priority is not None else 0
+        return tier, -ink, box[1], box[0]
+
+    kept.sort(key=order)
     return [box for _, box in kept[:MAX_REGIONS]], len(kept) > MAX_REGIONS
 
 

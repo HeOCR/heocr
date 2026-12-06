@@ -277,14 +277,99 @@ class RecordTest(unittest.TestCase):
         self.assertIn("number_flags_unavailable", doc.flags)
         self.assertEqual(self.flags_of(doc), [])
 
-    def test_a_document_deadline_keeps_extra_reads_out_of_the_ocr_budget(self):
+    def test_a_document_deadline_allows_number_checks_with_budget(self):
         numbers = self.number_engine()
         plain = self.extract(self.page_engine(), numbers, time_limit=60, check_numbers=False)
         flagged = self.extract(self.page_engine(), numbers, time_limit=60, check_numbers=False,
                                ocr_flag_numbers=True)
         self.assertEqual(plain.text, flagged.text)
-        self.assertEqual(numbers.recognize.call_count, 0)
-        self.assertIn("number_flags_unavailable", flagged.flags)
+        self.assertEqual(numbers.recognize.call_count, 1)
+        self.assertEqual(len(self.flags_of(flagged)), 1)
+
+    def test_budget_reports_located_checks_skipped_after_the_critical_line(self):
+        from heocr.pdf.reader import _flag_numbers_outside
+        from heocr.contract import Document
+
+        doc = Document("0" * 64, 0, "png", "test")
+        doc._deadline = 10
+        gray = Image.new("L", (600, 400), 255)
+        first, critical = (75, 30, 120, 75), (75, 220, 120, 265)
+        with mock.patch("heocr.pdf.numberflags.regions", side_effect=lambda *_, priority: (sorted([first, critical], key=priority), False)), \
+             mock.patch("heocr.contract._now", side_effect=[0, 10]):
+            _flag_numbers_outside(doc, 0, self.number_engine("12"), self.page_engine(), gray,
+                                  [], [], 1, [critical])
+        (skipped,) = doc.unread
+        self.assertEqual(skipped.reason, "number_check_not_run")
+        self.assertEqual(skipped.bbox, list(first))
+
+    def test_signed_numbers_in_an_invented_raster(self):
+        # The drafted body carries a positive and a negative amount on one line.
+        image = Image.new("L", (1400, 1250), 255)
+        pen = ImageDraw.Draw(image)
+        for box in ((950, 400, 1020, 440), (800, 400, 850, 440),
+                    (670, 400, 730, 440), (590, 400, 640, 440)):
+            word_ink(pen, box)
+        pen.line((850, 420, 865, 420), fill=0, width=3)
+        pen.line((858, 413, 858, 427), fill=0, width=3)
+        pen.line((640, 420, 656, 420), fill=0, width=3)
+        main = engine("heb", lambda crop: result(
+            ("סכום", (950, 400, 1020, 440), 95), ("2.25+", (800, 400, 850, 440), 95),
+            ("ושינוי", (670, 400, 730, 440), 95), ("3.50−", (590, 400, 640, 440), 95),
+        ))
+        doc = self.extract(main, None, image, check_numbers=False, ocr_photo_pieces=False)
+        self.assertIn("+2.25", doc.text)
+        self.assertIn("−3.50", doc.text)
+        self.assertNotIn("2.25+", doc.text)
+        self.assertTrue(any(r["rule"] == "ocr_sign_order" for b in doc.blocks for r in b.repairs))
+
+    def test_invented_faint_table_records_raw_and_normalized_numbers(self):
+        from heocr.contract import Document
+        from heocr.pdf.ocrtables import tables_in
+        from heocr.pdf.reader import _ocr_tables
+
+        # Redraw the invented faint table's three columns, five rows and wider label column.
+        image = Image.new("L", (1400, 1250), 255)
+        pen = ImageDraw.Draw(image)
+        xs, ys = (136, 506, 841, 1270), (260, 390, 520, 650, 780, 910)
+        for y in ys:
+            pen.line((xs[0], y, xs[-1], y), fill=90, width=4)
+        for x in xs:
+            pen.line((x, ys[0], x, ys[-1]), fill=90, width=4)
+        for top in ys[:-1]:
+            for left in xs[:-1]:
+                word_ink(pen, (left + 70, top + 50, left + 245, top + 85))
+        doc = Document("0" * 64, 0, "png", "test")
+        doc._rtl = True
+        doc._ocr_settings = {"flag_numbers": True}
+        doc._deadline = 60
+        scale = 300 / 72
+        grids = tables_in(image, scale)
+        self.assertTrue(grids)
+        def first_read(crop):
+            # The rightmost column is wider and does not contain the amount.
+            text = "תיאור" if crop.width > 400 else "2.25+"
+            return result((text, (5, 5, 70, 45), 95))
+
+        main = engine("heb", first_read)
+        second = self.number_engine("1,250")
+        def budget(*_):
+            return second if second.recognize.call_count == 0 else None
+
+        with mock.patch("heocr.pdf.reader.number_engine_for", return_value=second), \
+             mock.patch("heocr.pdf.reader._bounded_number_flagger", side_effect=budget):
+            doc.blocks, _ = _ocr_tables(doc, 0, main, image, scale, grids)
+        from heocr.repairs import repair_ocr_sign_order
+
+        repair_ocr_sign_order(doc)
+        cells = [cell for block in doc.blocks for row in block.cells for cell in row if cell.text]
+        self.assertIn("number_check_not_run", cells[0].flags)
+        numeric = [cell for cell in cells if cell.normalized_number]
+        self.assertTrue(numeric)
+        self.assertNotIn("number_check_not_run", numeric[0].flags)
+        self.assertEqual(numeric[0].text, "+2.25")
+        self.assertEqual(numeric[0].readings[0]["text"], "2.25+")
+        self.assertEqual(numeric[0].normalized_number, {"sign": "+", "digits": "2.25", "unit": ""})
+        self.assertEqual(second.recognize.call_count, 1)
 
     def test_a_table_cell_read_without_its_number_is_flagged_and_keeps_its_text(self):
         xs, ys = (100, 400, 700, 900), (100, 200, 300)

@@ -135,6 +135,15 @@
         "rowspan": {"type": "integer", "minimum": 1, "maximum": 1000},
         "flags": {"$ref": "#/$defs/flags"},
         "readings": {"type": "array", "items": {"$ref": "#/$defs/reading"}},
+        "normalized_number": {
+          "type": "object",
+          "required": ["sign", "digits", "unit"],
+          "properties": {
+            "sign": {"enum": ["+", "-"]},
+            "digits": {"type": "string", "minLength": 1},
+            "unit": {"type": "string"}
+          }
+        },
         "bbox": {"$ref": "#/$defs/box"},
         "number_boxes": {"type": "array", "items": {"$ref": "#/$defs/number_box"}}
       }

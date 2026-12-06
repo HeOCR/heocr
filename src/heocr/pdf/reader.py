@@ -20,7 +20,7 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 
 from heocr import repairs
-from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_up
+from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_left, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
 from heocr.ocr import beside, lone, orientation, rowsums, shallow_skew
@@ -4481,13 +4481,14 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 if reading := line_records.by_line.get(id(line)):
                     line._form_grid_words = tuple((word.text, word.bbox) for word in reading.words)
     flagger = None if page_failed or rectified else _number_flagger(doc, engine)
-    if flagger is not None and not time_up(doc):  # the clock is read only when the option is on
+    if flagger is not None:
         # Words, not lines: a line's box would hide a number dropped from between its words. Tables are left to
         # their cells.
         words = [box for line in [*result.lines, *entries] for box in ([w.bbox for w in line.words] or [line.bbox])]
         tables_px = [[v * scale for v in block.bbox] for block in doc.blocks[first:] if block.kind == "table" and block.bbox]
         tables_px += [[v * scale for v in grid.bbox] for grid in [*grids, *learned_grids]]
-        if _flag_numbers_outside(doc, index, flagger, engine, gray, words + tables_px, words, scale):
+        critical = [line.bbox for line in result.lines if numberflags.priority(line.text) == 0]
+        if _flag_numbers_outside(doc, index, flagger, engine, gray, words + tables_px, words, scale, critical):
             flags = flags + ["number_flags_capped"]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
@@ -4781,6 +4782,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     ``offset`` (points) places an image that is a crop of the page (an image region, T6).
     ``text_scale`` enables tight, padded text crops inside rectified cells.
     """
+    from heocr.ocr.plusminus import checked_reading, number_value
+
     ox, oy = offset
     layout = (doc._ocr_settings or {}).get("layout") == "v1"
     locate_numbers = _number_flags_enabled(doc)
@@ -4790,6 +4793,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     read = 0
     if doc._deadline is None:
         _cells_ahead(engine, numbers, image, scale, grids, text_scale, ticks)
+    pending_checks = []
     for grid in grids:
         rows: list[list[Cell]] = []
         lines_all = []
@@ -4904,15 +4908,16 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     if readings:
                         text = _with_marks(result, text)
                 if half is not None:
-                    taken = _take_half_reading(half, text, second, numbers, crop, dpi)
+                    half_text = checked_reading(text, half["text"])
+                    taken = half_text != text and _take_half_reading(half, text, second, numbers, crop, dpi)
                     if taken:
                         checks["read_by_number_model"] += 1
                         cell_flags[:] = [f for f in cell_flags if f not in ("number_disagreement", "ocr_empty_with_ink")] + ["number_read_at_half_resolution"]
                         readings = [r for r in (readings or [first, second]) if r is not None] + [half]
                         if not text.strip():
                             empty -= 1
-                        text = _with_marks(result, half["text"])
-                        second = None  # settled: the half-resolution reading is confirmed by its own evidence
+                        text = _with_marks(result, half_text)
+                        second = half
                 # A third reading that agrees with the cell's text confirms it.
                 confirmed = half is not None and half["text"] == text.strip()
                 if checked and second is not None and not confirmed:
@@ -4942,7 +4947,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             doc.unread.append(Unread(scope="block", reason="table_cell_sign_unconfirmed", page=index,
                                                      bbox=cell_bbox.copy(),
                                                      detail=f"row {len(rows)}, column {len(out_row)}: the readings disagree on the sign: {named}"))
-                if text.strip() and _GARBLED_CELL.search(text) and not any(f.startswith("number_read_") for f in cell_flags):
+                if (_GARBLED_CELL.search(text) and number_value(text) is None
+                        and not any(f.startswith("number_read_") for f in cell_flags)):
                     # Letters and marks no table cell holds (letters and commas for an amount, ₪ fused with
                     # letters): a misreading, flagged on the cell itself, whatever the other cells' readings.
                     cell_flags.append("table_cell_garbled")
@@ -4964,10 +4970,12 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                         if cell_crnn:   # the text is Tesseract's again, and the cell says so
                             cell_crnn = False
                             cell_flags.remove("crnn_cell_read")
-                if flagger is not None and not time_up(doc):
+                first_kept = None
+                if flagger is not None:
                     first_kept = {"model": "crnn" if cell_crnn else engine.lang, "text": text,
                                   "confidence": None if cell_crnn else first["confidence"]}
-                    readings = _flag_cell_numbers(flagger, crop, dpi, psm, result, first_kept, readings, cell_flags)
+                    if doc._deadline is None:
+                        readings = _flag_cell_numbers(flagger, crop, dpi, psm, result, first_kept, readings, cell_flags)
                 if in_cell:
                     text = tickboxes.in_cell(text, result, in_cell, dpi)
                     cell_flags.append("ocr_checkbox")
@@ -4976,8 +4984,11 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 if locate_numbers and not cell_crnn:
                     window = cell_window(image.size, cell["box"], scale)
                     boxes = _cell_number_boxes(text, result, geometry, window, scale, offset)
-                out_row.append(Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=cell_flags,
-                                    readings=readings, bbox=cell_bbox, number_boxes=boxes))
+                output_cell = Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=cell_flags,
+                                   readings=readings, bbox=cell_bbox, number_boxes=boxes)
+                out_row.append(output_cell)
+                if first_kept is not None and doc._deadline is not None:
+                    pending_checks.append((output_cell, crop, psm, result, first_kept))
             unread_cells += empty
             if inked and empty == inked:
                 boxes = [c["box"] for c in row if c["box"] is not None]
@@ -5011,6 +5022,17 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 repairs=_turned_marks(lines_all),
             )
         )
+    if pending_checks:
+        pending_checks.sort(key=lambda item: numberflags.priority(item[4]["text"]))
+        for cell, crop, psm, result, first in pending_checks:
+            if (bounded := _bounded_number_flagger(doc, flagger)) is None:
+                cell.flags.append(numberflags.SKIPPED)
+                continue
+            try:
+                cell.readings = _flag_cell_numbers(bounded, crop, dpi, psm, result, first, cell.readings, cell.flags,
+                                                    report_failure=True)
+            except OcrUnavailable:
+                cell.flags.append(numberflags.SKIPPED)
     forget_ahead(engine, numbers)
     return blocks, read
 
@@ -5150,25 +5172,31 @@ def _cell_sign(text: str, readings: list[dict], crop, cell_flags: list[str], by_
     figure and no sign disagrees with one that has a sign. A sign that only the line reader gives, ``by_line_reader``, with
     no other reading of the figure to confirm it, is looked at too. Returns the text and, when the sign was in question,
     the readings."""
-    from heocr.ocr.plusminus import figure_sign, sign_shape, with_sign
+    from heocr.ocr.plusminus import number_value, sign_shape, with_sign
 
-    own = figure_sign(text)
+    own = number_value(text)
     if own is None:
         return text, None
-    parsed = [(reading, figure_sign(reading["text"])) for reading in readings if reading["text"].strip()]
-    signs = {sign for _, found in parsed if found is not None for sign in (found[0],)} | {own[0]}
-    alone = by_line_reader and own[0] and not any(found is not None and found[0] == own[0]
-                                                  for reading, found in parsed if reading["model"] != "crnn")
+    parsed = [(reading, found) for reading in readings if (found := number_value(reading["text"])) is not None]
+    identity = own["digits"], own["unit"]
+    matching = [(reading, found) for reading, found in parsed if (found["digits"], found["unit"]) == identity]
+    signs = {found["sign"] for _, found in matching} | {own["sign"]}
+    alone = by_line_reader and own["sign"] and not any(found["sign"] == own["sign"]
+                                                      for reading, found in matching if reading["model"] != "crnn")
     if len(signs) < 2 and not alone:
         return text, None
-    kept = [reading for reading, found in parsed if found is not None] or None
+    kept = [reading for reading, _ in parsed] or None
+    # Ink can identify a sign. It cannot verify digits or a unit changed by
+    # another recognizer. The original non-empty numeric reading must agree.
+    if (parsed and parsed[0] not in matching) or "table_cell_figures_differ" in cell_flags:
+        cell_flags.append("table_cell_sign_unconfirmed")
+        return text, kept
     shape = sign_shape(crop)
     if shape is None:
         cell_flags.append("table_cell_sign_unconfirmed")
         return text, kept
-    side = own[2] or next((found[2] for _, found in parsed if found is not None and found[2]), "")
     cell_flags.append("table_cell_sign_checked")
-    return with_sign(text, shape, side), kept
+    return with_sign(text, shape), kept
 
 
 def _unconfirmed(first: dict, second: dict) -> bool:
@@ -5192,6 +5220,7 @@ def _second_number_reading(numbers, crop, dpi: int, psm: int, first: dict, cell_
     from the layer is only ever checked. In any other cell the readings are only compared, and a
     disagreement is flagged, never resolved (D3d's asymmetry).
     """
+    from heocr.ocr.plusminus import checked_reading
     from heocr.pdf.numbers import MIN_CONFIDENCE, compare, significant
 
     text = first["text"]
@@ -5206,6 +5235,7 @@ def _second_number_reading(numbers, crop, dpi: int, psm: int, first: dict, cell_
     values = [w.confidence for words in kept for w in words if w.confidence >= 0]
     confidence = round(sum(values) / len(values), 2) if values else None
     reading = {"model": numbers.lang, "text": second, "confidence": confidence}
+    selected = checked_reading(text, second)
     # A numeric cell: the number model reads no letter, and heb read no Hebrew word (a misreading
     # of digits as letters, "סז5,.?" for 4,370, is no word).
     if not _HEBREW_WORD_IN.search(text) and not any("a" <= ch.lower() <= "z" for ch in text) and second and not any(ch.isalpha() for ch in second):
@@ -5214,14 +5244,14 @@ def _second_number_reading(numbers, crop, dpi: int, psm: int, first: dict, cell_
             checks["agreed"] += len(significant(text))
             return text, None, reading
         well_formed = _WELL_FORMED.match(second) and not _WELL_FORMED.match(text)
-        if confidence is not None and (confidence >= MIN_CONFIDENCE or (well_formed and confidence >= WELL_FORMED_MIN_CONFIDENCE)):
+        if selected != text and confidence is not None and (confidence >= MIN_CONFIDENCE or (well_formed and confidence >= WELL_FORMED_MIN_CONFIDENCE)):
             # Both readings are OCR: this chooses between two readings, it overwrites no layer
             # text. Both are kept in the cell; the block stays source "ocr", unverified. A reading
             # that is a whole date or a grouped amount, against one that is neither ("14.09.2023"
             # against "₪11.22"), is taken at a lower confidence: its form is evidence of its own.
             checks["read_by_number_model"] += 1
             cell_flags.append("number_read_by_number_model")
-            return second, [first, reading], reading
+            return selected, [first, reading], reading
     checked, agreed, disagreed, _ = compare(text, second, confidence)
     checks["numbers"] += checked
     checks["agreed"] += agreed
@@ -5246,15 +5276,14 @@ def _ocr_number_engine(doc: Document):
 
 
 def _number_flags_enabled(doc: Document) -> bool:
-    # Additional OCR calls could exhaust the document's deadline and truncate its text.
-    return bool((doc._ocr_settings or {}).get("flag_numbers")) and doc._deadline is None
+    return bool((doc._ocr_settings or {}).get("flag_numbers"))
 
 
 def _number_flagger(doc: Document, engine):
     """The number model for ``ocr_flag_numbers``, or None when it is off or has no second model to read with."""
     if not (doc._ocr_settings or {}).get("flag_numbers"):
         return None
-    numbers = number_engine_for(doc) if _number_flags_enabled(doc) else None
+    numbers = number_engine_for(doc)
     if numbers is None or numbers is engine or numbers.lang == engine.lang:
         if "number_flags_unavailable" not in doc.flags:
             doc.flags.append("number_flags_unavailable")
@@ -5262,12 +5291,27 @@ def _number_flagger(doc: Document, engine):
     return numbers
 
 
-def _flag_cell_numbers(numbers, crop, dpi: int, psm: int, cell_result, first: dict, readings, cell_flags: list[str]):
+def _bounded_number_flagger(doc: Document, engine):
+    """Leave headroom for the main read and bound the optional subprocess."""
+    left = time_left(doc)
+    if left is None:
+        return engine
+    if left <= 0.5:
+        return None
+    if isinstance(engine, Tesseract):
+        return replace(engine, timeout=min(engine.timeout, left - 0.5))
+    return engine
+
+
+def _flag_cell_numbers(numbers, crop, dpi: int, psm: int, cell_result, first: dict, readings, cell_flags: list[str],
+                       *, report_failure: bool = False):
     """A table cell read once more for numbers its text does not have. Returns the cell's readings; the flag is
     added to ``cell_flags`` and the text is left as it is."""
     try:
         result = numbers.recognize(crop, dpi=dpi, psm=psm)
     except OcrUnavailable:
+        if report_failure:
+            raise
         return readings
     found = numberflags.missing_in_cell(first["text"], result, cell_result or OcrResult([]))
     if not found:
@@ -5276,18 +5320,30 @@ def _flag_cell_numbers(numbers, crop, dpi: int, psm: int, cell_result, first: di
     return [*(readings or [first]), numberflags.reading(numbers.lang, found)]
 
 
-def _flag_numbers_outside(doc: Document, index: int, numbers, engine, gray, covered_px, words_px, scale: float) -> bool:
+def _flag_numbers_outside(doc: Document, index: int, numbers, engine, gray, covered_px, words_px, scale: float,
+                          critical=()) -> bool:
     """Add one located flag per number word read in the ink outside each prior word."""
     height = numberflags.line_height(words_px, scale)
     rest = numberflags.paint_out(gray, covered_px, max(2, round(0.12 * height)))
-    found_regions, capped = numberflags.regions(rest, height)
+    def away_from_number(box):
+        middle = (box[1] + box[3]) / 2
+        return not any(line[1] - height <= middle <= line[3] + height for line in critical)
+
+    priority = away_from_number if doc._deadline is not None and critical else None
+    found_regions, capped = numberflags.regions(rest, height, priority=priority)
     for box in found_regions:
-        if time_up(doc):
-            break
-        crop, origin = numberflags.region_crop(rest, box, height)
-        try:
-            result = numbers.recognize(crop, dpi=round(scale * 72), psm=7)
-        except OcrUnavailable:
+        bounded = _bounded_number_flagger(doc, numbers)
+        if bounded is not None:
+            crop, origin = numberflags.region_crop(rest, box, height)
+            try:
+                result = bounded.recognize(crop, dpi=round(scale * 72), psm=7)
+            except OcrUnavailable:
+                bounded = None
+        if bounded is None:
+            if doc._deadline is not None:
+                doc.unread.append(Unread(scope="part_line", reason=numberflags.SKIPPED, page=index,
+                                         bbox=[v / scale for v in box],
+                                         detail="optional number reread did not complete within the document budget"))
             continue
         for word in numberflags.missing_numbers("", result):
             loc = numberflags.project_word_box(word.bbox, origin, gray.size, scale)

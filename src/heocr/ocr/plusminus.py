@@ -20,6 +20,14 @@ from __future__ import annotations
 import re
 
 _SIGNED = re.compile(r"^(?P<lead>[+\-−]?)\s*(?P<figure>\d[\d.,:/]*)\s*(?P<trail>[+\-−]?)$")
+_AMOUNT = r"(?P<prefix>[₪$€£]?)(?P<digits>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)(?P<suffix>[%‰₪$€£]|°[CF]?)?"
+_VALUE = re.compile(rf"(?P<lead>[+\-−]?){_AMOUNT}(?P<trail>[+\-−]?)")
+_POSTFIX = re.compile(
+    rf"(?<![^\s(\[]) (?<!\S[(\[]) {_AMOUNT}(?P<sign>[+\-−])"
+    r"(?=$|[\s)\],.;:!?])(?![.,:/]\d|[ \t]+[\dA-Za-z])",
+    re.VERBOSE,
+)
+_DECIMAL = re.compile(r"\d+[.,]\d{1,2}$")
 MIN_INK = 4  # pixels: smaller marks are dust
 
 
@@ -36,14 +44,48 @@ def figure_sign(text: str) -> tuple[str, str, str] | None:
     return (lead or trail), match["figure"], ("lead" if lead else "trail" if trail else "")
 
 
-def with_sign(text: str, sign: str, side: str) -> str:
-    """The cell's figure with ``sign`` on ``side`` ("lead" when the text had none and no reading says otherwise)."""
-    parsed = figure_sign(text)
-    if parsed is None:
+def number_value(text: str) -> dict[str, str] | None:
+    """A single number, separating its sign and printed unit from its magnitude."""
+    m = _VALUE.fullmatch(text.strip())
+    if m is None or (m["lead"] and m["trail"]) or (m["prefix"] and m["suffix"]):
+        return None
+    return {"sign": (m["lead"] or m["trail"]).replace("−", "-"),
+            "digits": m["digits"], "unit": m["prefix"] or m["suffix"] or ""}
+
+
+def with_sign(text: str, sign: str) -> str:
+    """Keep the magnitude and unit and write the sign before them in logical order."""
+    if number_value(text) is None:
         return text
-    _, figure, own = parsed
-    side = own or side or "lead"
-    return figure + sign if side == "trail" else sign + figure
+    return sign + text.strip().strip("+−-")
+
+
+def logical_order(text: str, rtl: bool) -> str:
+    """Move a sign that OCR emitted after an isolated number in an RTL line."""
+    if not rtl:
+        return text
+    def reorder(match: re.Match) -> str:
+        raw = match[0]
+        value = number_value(raw)
+        if value is None or not (value["unit"] or _DECIMAL.search(value["digits"])):
+            return raw
+        return match["sign"] + raw[:-1]
+
+    return _POSTFIX.sub(reorder, text)
+
+
+def checked_reading(text: str, other: str) -> str:
+    """Keep a witnessed sign when another reading agrees on the unsigned value."""
+    original, reread = number_value(text), number_value(other)
+    if original and reread and original["sign"] and not reread["sign"]:
+        # A trailing sign on a bare integer can be punctuation. A reader
+        # that drops it may have corrected the reading.
+        if text.strip().endswith(("+", "-", "−")) and not (original["unit"] or _DECIMAL.search(original["digits"])):
+            return other
+        if (original["digits"], original["unit"]) == (reread["digits"], reread["unit"]):
+            return with_sign(other, original["sign"])
+        return text  # a reading of different digits cannot verify or remove a sign
+    return other
 
 
 def _components(mask):

@@ -151,6 +151,15 @@ OCR_MARK_SHAPE = Rule(
     ),
 )
 
+OCR_SIGN_ORDER = Rule(
+    rule_id="ocr_sign_order",
+    reason="An OCR engine can emit a signed number in visual instead of logical order.",
+    example=("ערך 2.25+", "ערך +2.25"),
+    formats=("pdf", "image"),
+    evidence="an isolated decimal or unit-bearing amount in an RTL OCR line, with one sign attached after the number",
+)
+
+
 OCR_HEBREW_ELLIPSIS = Rule(
     rule_id="ocr_hebrew_ellipsis",
     reason="OCR transcribes the ellipsis glyph as three full stops.",
@@ -230,7 +239,7 @@ def cp1255_letter(code: int) -> str | None:
 RULES: dict[str, Rule] = {
     rule.rule_id: rule
     for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, LATIN_WRAP_BRACKETS,
-                 HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_HEBREW_ELLIPSIS, FONT_PRIVATE_USE_BY_OCR,
+                 HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_HEBREW_ELLIPSIS, OCR_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT)
 }
 
@@ -383,6 +392,52 @@ def repair_ocr_ellipses(doc: Document) -> None:
                 cell.text, edits = ocr_hebrew_ellipsis(cell.text)
                 changes.update(edits)
         block.repairs += record(OCR_HEBREW_ELLIPSIS, changes)
+
+
+def ocr_sign_order(text: str) -> tuple[str, Counter]:
+    from heocr.ocr.plusminus import logical_order
+
+    updated = logical_order(text, rtl=True)
+    pairs = zip(text.split(), updated.split(), strict=True) if updated != text else ()
+    return updated, Counter((old, new) for old, new in pairs if old != new)
+
+
+def repair_ocr_sign_order(doc: Document) -> None:
+    from heocr.ocr.plusminus import number_value
+
+    for block in doc.blocks:
+        if block.source != "ocr":
+            continue
+        rtl = block.direction == "rtl"
+        changes: Counter = Counter()
+
+        def repair(text: str, boxes=None, *, log: bool = True) -> str:
+            if not rtl:
+                return text
+            updated, edits = ocr_sign_order(text)
+            if edits:
+                if log:
+                    changes.update(edits)
+                for box in boxes or ():
+                    if text[box["start"]:box["end"]] == box["text"]:
+                        box["text"] = updated[box["start"]:box["end"]]
+            return updated
+
+        block.text = repair(block.text)
+        for line in block.lines or ():
+            # The paragraph already logs the changes to its physical lines.
+            line.text = repair(line.text, line.number_boxes, log=not block.text)
+        for row in block.cells or ():
+            for cell in row:
+                raw = cell.text
+                cell.text = repair(raw, cell.number_boxes)
+                value = number_value(cell.text)
+                if value is not None and value["sign"] and cell.text.lstrip().startswith(("+", "-", "−")):
+                    cell.normalized_number = value
+                    if not cell.readings:
+                        model = "crnn" if "crnn_cell_read" in cell.flags else (block.ocr or {}).get("lang", "ocr")
+                        cell.readings = [{"model": model, "text": raw, "confidence": None}]
+        block.repairs += record(OCR_SIGN_ORDER, changes)
 
 
 def symbol_font_bullet(text: str) -> tuple[str, Counter]:
