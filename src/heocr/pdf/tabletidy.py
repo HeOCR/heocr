@@ -228,11 +228,11 @@ ROW_APART = 1.2  # line heights: parts this far apart are two rows; between the 
 
 
 def _only_question(row: list[Cell]) -> bool:
-    return bool(row[0].text.strip()) and row[0]._lines is not None and all(not c.text.strip() for c in row[1:])
+    return bool(row[0].text.strip() and row[0]._lines) and all(not c.text.strip() for c in row[1:])
 
 
 def _answered(row: list[Cell]) -> bool:
-    return bool(row[0].text.strip()) and row[0]._lines is not None and any(c.text.strip() for c in row[1:])
+    return bool(row[0].text.strip() and row[0]._lines) and any(c.text.strip() for c in row[1:])
 
 
 def _apart(upper: Cell, lower: Cell) -> float | None:
@@ -282,12 +282,12 @@ def join_wrapped_questions(block: Block, keep: set[int] = frozenset()) -> tuple[
             r += 1
             continue
         upper, lower = (row, rows[n]) if n > r else (rows[n], row)
-        keep = rows[n]
-        keep[0].text = f"{upper[0].text.strip()}\n{lower[0].text.strip()}"
-        keep[0]._lines = list(upper[0]._lines) + list(lower[0]._lines)
-        if keep[0].bbox is not None and row[0].bbox is not None:
-            keep[0].bbox = [min(keep[0].bbox[0], row[0].bbox[0]), min(keep[0].bbox[1], row[0].bbox[1]),
-                            max(keep[0].bbox[2], row[0].bbox[2]), max(keep[0].bbox[3], row[0].bbox[3])]
+        question = rows[n][0]
+        question.text = f"{upper[0].text.strip()}\n{lower[0].text.strip()}"
+        question._lines = list(upper[0]._lines) + list(lower[0]._lines)
+        if question.bbox is not None and row[0].bbox is not None:
+            a, b = question.bbox, row[0].bbox
+            question.bbox = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
         del rows[r]
         joined += 1
         r = min(r, n)

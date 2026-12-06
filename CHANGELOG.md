@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Learned tables: a question on several lines stays one row.** With `--tables tableformer`, a form's question printed on several lines could be cut into two rows, with the answer beside only one part of the question. When a row holds only question lines and the row beside it holds the rest of the question and the answer, a line break apart rather than a row apart, they are one row again (`table_questions_rejoined`). When the gap is in between, the rows stay as found and their question cells are flagged `row_split_unsure` (table: `table_row_split_unsure`). A question with an empty answer, a row apart, keeps its row.
+
 - **An empty cell says whether it is blank.** In a table found in the image of a page under someone's OCR layer, an empty cell is now flagged `empty_no_ink` when the image is blank there, and `layer_empty_with_ink` when the image has ink the layer has no text for, such as a tick, a stamp, handwriting or text the OCR missed (the table is flagged `table_cell_ink_unread`). A row with an empty answer stays in the table, and a `0` present in the OCR layer stays a value. Scanned tables already mark unread ink (`ocr_empty_with_ink`).
 
 ## 0.4.6
@@ -22,8 +24,6 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 - **Forms under someone else's OCR layer get their tables.** A scanned PDF that already carries an OCR text layer has its rulings in the image, not in the PDF's drawing, so heocr found no table on it and gave a form's questions, answers and comments as loose lines. When such a page has no drawn table, heocr now looks for ruled grids in the page image, faint ones too, and fills their cells from the text layer. The page is flagged `ocr_layer_image_tables`. Some forms draw a light-grey frame but cell lines barely darker than the paper; inside such a frame, and only there, heocr now looks for those near-white lines as well, on scans as on these pages.
 
 - **HeOCR models have versioned names.** Use IDs such as `heocr-tess-oldprint-v1.1` and `heocr-reader-print-v1.0`. The old IDs work with a deprecation notice in 0.4.6 and 0.4.7. Existing downloaded weights still work. Record components carry both names for the same weights.
-
-- **Learned tables: a question on several lines stays one row.** With `--tables tableformer`, a form's question printed on several lines could be cut into two rows, with the answer beside only one part of the question. When a row holds only question lines and the row beside it holds the rest of the question and the answer, a line break apart rather than a row apart, they are one row again (`table_questions_rejoined`). When the gap is in between, the rows stay as found and their question cells are flagged `row_split_unsure` (table: `table_row_split_unsure`). A question with an empty answer, a row apart, keeps its row.
 
 ## 0.4.5
 
