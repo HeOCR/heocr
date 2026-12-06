@@ -11,6 +11,8 @@ import unicodedata
 from collections import Counter
 from difflib import SequenceMatcher
 
+from heocr.ocr.plusminus import checked_reading
+
 _HEBREW = re.compile("[א-ת]")
 _LATIN = re.compile("[A-Za-z]")
 _HEBREW_WORD = re.compile("[א-ת\"'-]+")
@@ -372,6 +374,9 @@ def _word(token: str, other: str, sure: float) -> str:
     new = None
     if not core or core == known:
         return token
+    # A second reader can miss a minus on exactly the same number.
+    if (retained := checked_reading(known, core)) != core and sure >= SURE and retained.lstrip("+-") == core:
+        return _as_written(before + retained + after, token)
     if _DEGREES.search(core) or "°" in core and "°" not in known and _LATIN.search(core):  # settled already
         return token
     if (prefix := _PREFIX.match(core)) and known.startswith(prefix[0]) and _LATIN.search(known):  # "ב-C#"

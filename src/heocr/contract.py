@@ -61,6 +61,7 @@ class Cell:
     # The cell's own grid box in its table block's page coordinates.
     bbox: list[float] | None = None
     number_boxes: list[dict[str, Any]] | None = None
+    normalized_number: dict[str, str] | None = field(default=None, kw_only=True)
     _scan_box: list[float] | None = field(default=None, repr=False, compare=False, kw_only=True)
     _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)
 
@@ -74,6 +75,8 @@ class Cell:
             out["flags"] = list(self.flags)
         if self.readings:
             out["readings"] = [dict(r) for r in self.readings]
+        if self.normalized_number is not None:
+            out["normalized_number"] = dict(self.normalized_number)
         if self.bbox is not None:
             out["bbox"] = _round_box(self.bbox)
         boxes = _number_boxes_for_text(self.text, self.number_boxes)
@@ -246,6 +249,11 @@ _now = time.monotonic  # the clock of the per-document time limit (tests replace
 def time_up(doc: "Document") -> bool:
     """Whether the document's time limit (``extract(time_limit=...)``) has passed; never without one."""
     return doc._deadline is not None and _now() >= doc._deadline
+
+
+def time_left(doc: "Document") -> float | None:
+    """Seconds left for an optional call, or None if there is no document limit."""
+    return None if doc._deadline is None else max(0.0, doc._deadline - _now())
 
 
 def time_limit_reached(doc: "Document", detail: str, *, scope: str = "document", page: int | None = None) -> None:
