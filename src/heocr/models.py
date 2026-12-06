@@ -24,6 +24,7 @@ import re
 import sys
 import tempfile
 import urllib.request
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,6 +41,68 @@ class ReleasedModel:
     bundled: bool = False  # shipped inside the release wheel (heocr/models_data/), so it needs no download; only true for what the wheel holds
     hf_revision: str | None = None  # immutable Hugging Face release revision, when pinned
     suffix: str = ".traineddata"  # of the file in the cache
+
+    @property
+    def public_id(self) -> str:
+        return public_model_id(self.name)
+
+
+# Public names are versioned independently from the engine and bundle filenames.
+MODEL_IDENTITIES = {
+    "heocr_modern_measured": ("heocr-tess-modern", "v1.0", "heocr-modern-measured"),
+    "heocr_phist_measured": ("heocr-tess-oldprint", "v1.1", "heocr-p-hist-measured"),
+    "heocr_literature": ("heocr-tess-literature", "v1.0", "heocr-literature-measured"),
+    "heocr_pointed": ("heocr-tess-pointed", "v1.0", "heocr-pointed-measured"),
+    "heocr_lines_modern": ("heocr-reader-modern", "v1.0", "heocr-lines-modern"),
+    "heocr_lines_print": ("heocr-reader-print", "v1.0", "heocr-lines-print"),
+    "heocr_lines_n2": ("heocr-reader-literature", "v1.0", "heocr-lines-n2"),
+    "uvdoc_flat_int8": ("heocr-flatten-uvdoc", "v1.0", "heocr-uvdoc-int8"),
+    "order.onnx": ("heocr-order", "v1.0", "order.onnx"),
+    "orient-v1.onnx": ("heocr-orient", "v1.0", "orient-v1.onnx"),
+}
+_MODEL_NAMES = {
+    alias: name
+    for name, (slug, version, former_slug) in MODEL_IDENTITIES.items()
+    for alias in (slug, f"{slug}-{version}", former_slug)
+}
+
+
+def internal_model_name(name: str) -> str:
+    return _MODEL_NAMES.get(name, name)
+
+
+def public_model_id(name: str) -> str:
+    """Versioned product name, for help, downloads and records."""
+    identity = MODEL_IDENTITIES.get(internal_model_name(name))
+    return f"{identity[0]}-{identity[1]}" if identity else name
+
+
+def deprecated_model_alias(name: str) -> str | None:
+    """The user-facing notice for old names during the 0.4.6 and 0.4.7 transition."""
+    identity = MODEL_IDENTITIES.get(internal_model_name(name))
+    if identity and name in (internal_model_name(name), identity[2]):
+        return f"model name {name!r} is deprecated; use {public_model_id(name)!r}"
+    return None
+
+
+def warn_model_alias(name: str) -> None:
+    if notice := deprecated_model_alias(name):
+        warnings.warn(notice, DeprecationWarning, stacklevel=3)
+
+
+def component_aliases(components: dict[str, str]) -> dict[str, str]:
+    """Add public identities beside any recorded legacy component name."""
+    out = components.copy()
+    for key, value in components.items():
+        family, _, name = key.partition(":")
+        if family == "tesseract":
+            name, separator, detail = name.partition(".")
+            ending = separator + detail
+        else:
+            ending = ""
+        if name in MODEL_IDENTITIES:
+            out[f"{family}:{public_model_id(name)}{ending}"] = value
+    return out
 
 
 def _measured(name: str, domain: str, repo: str, revision: str, filename: str, sha256: str, doi: str,
@@ -61,36 +124,36 @@ PHOTO_DETECTOR = ReleasedModel(
 # Bundled in the release wheel, like the detector.
 SHEET_FLATTENER = ReleasedModel(
     name="uvdoc_flat_int8", sha256="a09e0eb4b4f1c046408b9c92c059c9c56cf6f15ab1ea454593b42ad86f558803", size=7_966_657,
-    url="https://huggingface.co/HeOCR/heocr-uvdoc-int8/resolve/38c989780fa2738c9797c0b43f47287e4bd7638d/uvdoc_flat_int8.onnx",
-    doi=None, licence="MIT", bundled=True, hf_revision="38c989780fa2738c9797c0b43f47287e4bd7638d", suffix=".onnx")
+    url="https://huggingface.co/HeOCR/heocr-flatten-uvdoc/resolve/0ba4107b4c4fbd58336e398a102c027c9e6276af/heocr-flatten-uvdoc-v1.0.onnx",
+    doi=None, licence="MIT", bundled=True, hf_revision="0ba4107b4c4fbd58336e398a102c027c9e6276af", suffix=".onnx")
 
 # The line reader of scans of modern documents (heocr.ocr.crnn): HeOCR's own. Tesseract finds the lines, this model reads them.
 # Bundled in the release wheel, like the default recognizer.
 LINE_READER = ReleasedModel(
     name="heocr_lines_modern", sha256="e541e4b3c271e75876200eba6d406a6c955f9ed9206d99d72632ad549f9ebd18", size=16_933_302,
-    url="https://huggingface.co/HeOCR/heocr-lines-modern/resolve/9d25e1cbe2dcfea9a436e52e2617c31d744fcf8d/heocr_lines_modern.onnx",
-    doi=None, licence="Apache-2.0", bundled=True, hf_revision="9d25e1cbe2dcfea9a436e52e2617c31d744fcf8d", suffix=".onnx")
+    url="https://huggingface.co/HeOCR/heocr-reader-modern/resolve/569a601b9349deb7ed743b28cb3a5d204966f0a5/heocr-reader-modern-v1.0.onnx",
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="569a601b9349deb7ed743b28cb3a5d204966f0a5", suffix=".onnx")
 
 # The line reader of old, pointed and literary print: a download, used when one of their Tesseract models is asked for and it is here.
 PRINT_LINE_READER = ReleasedModel(
     name="heocr_lines_print", sha256="6cfe4d23cc823aab4c2dee4de704555bbb4adbc3982cfe1793a8356ae4036ff8", size=30_638_224,
-    url="https://huggingface.co/HeOCR/heocr-lines-print/resolve/bc8d98f74892b8d7b8365a956a54cebb1ac99b0c/heocr_lines_print.onnx",
-    doi=None, licence="Apache-2.0", hf_revision="bc8d98f74892b8d7b8365a956a54cebb1ac99b0c", suffix=".onnx")
+    url="https://huggingface.co/HeOCR/heocr-reader-print/resolve/bc5a1b2608617bbeff88907edf6bf00f683d4a21/heocr-reader-print-v1.0.onnx",
+    doi=None, licence="Apache-2.0", hf_revision="bc5a1b2608617bbeff88907edf6bf00f683d4a21", suffix=".onnx")
 
 MODELS: dict[str, ReleasedModel] = {
     model.name: model
     for model in (
-        _measured("heocr_modern_measured", "modern-documents", "heocr-modern-measured",
-                  "4641f621ca4a212c5acf1d007f72b716bc2ca10f", "modern_measured",
+        _measured("heocr_modern_measured", "modern-documents", "heocr-tess-modern",
+                  "e1467be8efaba0b2878a31d878eb2085eb70548c", "heocr-tess-modern-v1.0",
                   "17b957f3998d334efda3208bdd49e334e7c4d4da760291e73fec7b013d5ca680", "24615080", bundled=True),
-        _measured("heocr_phist_measured", "old-print", "heocr-p-hist-measured",
-                  "43999beffe4e4cd88ee80317f237194ce782123b", "phist_v2",
+        _measured("heocr_phist_measured", "old-print", "heocr-tess-oldprint",
+                  "d0b76e181a541ff8f94fab0b00fe95bd95a4f284", "heocr-tess-oldprint-v1.1",
                   "d30f49a830390e90177240b55515c3ba4cd2646250dc34799bc2b4963f3fddd8", "24581274"),
-        _measured("heocr_literature", "modern-literature", "heocr-literature-measured",
-                  "93cf3723b25ba9ca91a67d90d25add7dcc3b3954", "heocr_literature",
+        _measured("heocr_literature", "modern-literature", "heocr-tess-literature",
+                  "3d0ac705c1160de30655d981e66474e9c396e2b2", "heocr-tess-literature-v1.0",
                   "98e460d2b7de924371d94dccd16e6b6803537b31892e3830979c97ddb7d58c50", "24620176"),
-        _measured("heocr_pointed", "pointed", "heocr-pointed-measured",
-                  "b95796498e6049fdda45af1faf6afba455524019", "heocr_pointed",
+        _measured("heocr_pointed", "pointed", "heocr-tess-pointed",
+                  "729d1dd7202b29dae8985bcaa229788aa13c0256", "heocr-tess-pointed-v1.0",
                   "55440680250a183c875211ae18d5b502cccfe761ef3fbd9121a1fda236418bdb", "24620184"),
         ReleasedModel(
             name="heocr_r8b",
@@ -170,7 +233,7 @@ def files_for(name: str) -> tuple[str, ...]:
     the line reader that goes with it unless the wheel has it. In Python: ``for name in files_for("old-print"): download(name)``."""
     from heocr.ocr.routes import candidates
 
-    model = candidates().get(name) or name
+    model = candidates().get(name) or internal_model_name(name)
     reader = LINE_READERS.get(model)
     return (model,) if reader is None or reader[0].bundled else (model, reader[0].name)
 
@@ -219,10 +282,14 @@ def locate(model: ReleasedModel) -> Path:
     file in the cache (a partial or older download) does not hide a good packaged copy. ModelError when
     neither is there, or when what is there is not the released file."""
     name = f"{model.name}{model.suffix}"
-    places = [cache_dir() / name, *([bundled_dir() / name] if model.bundled else [])]
+    canonical = f"{model.public_id}{model.suffix}"
+    cache = cache_dir()
+    places = [cache / filename for filename in dict.fromkeys((canonical, name))]
+    if model.bundled:
+        places.extend(bundled_dir() / filename for filename in dict.fromkeys((canonical, name)))
     present = [place for place in places if place.is_file()]
     if not present:
-        raise ModelError(f"model {model.name} is not downloaded; run: heocr --download-model {model.name}")
+        raise ModelError(f"model {model.public_id} is not downloaded; run: heocr --download-model {model.public_id}")
     for place in present:
         if sha256_of(place) == model.sha256:
             return place
@@ -241,10 +308,11 @@ def resolve(spec: str) -> tuple[Path, str, ReleasedModel | None]:
         if not path.is_file():
             raise ModelError(f"no model file {path.name}")
         name = path.name[: -len(".traineddata")] if path.name.endswith(".traineddata") else path.stem
-    elif spec in MODELS:
-        return locate(MODELS[spec]), spec, MODELS[spec]
+    elif (name := internal_model_name(spec)) in MODELS:
+        return locate(MODELS[name]), name, MODELS[name]
     else:
-        raise ModelError(f"unknown model {spec!r}; known: {', '.join(sorted(MODELS))}, or a path to a .traineddata file")
+        raise ModelError(f"unknown model {spec!r}; known: {', '.join(sorted(map(public_model_id, MODELS)))}, or a path to a .traineddata file")
+    name = internal_model_name(name)
     if not name.replace("_", "").replace("-", "").isalnum():
         raise ModelError(f"model name {name!r} must use letters, digits, underscores or hyphens")
     released = MODELS.get(name)
@@ -255,12 +323,16 @@ def resolve(spec: str) -> tuple[Path, str, ReleasedModel | None]:
 
 def download(name: str, *, timeout: float = 120.0) -> Path:
     """Download a released model on purpose, check it against its pin, and keep it in the cache."""
-    model = other_files().get(name) or MODELS.get(name)
+    key = internal_model_name(name)
+    model = other_files().get(key) or MODELS.get(key)
     if model is None:
-        raise ModelError(f"unknown model {name!r}; known: {', '.join(sorted([*MODELS, *other_files()]))}")
-    target = cache_dir() / f"{name}{model.suffix}"
-    if target.is_file() and sha256_of(target) == model.sha256:
-        return target
+        raise ModelError(f"unknown model {name!r}; known: {', '.join(sorted(map(public_model_id, [*MODELS, *other_files()])))}")
+    target = cache_dir() / f"{model.public_id}{model.suffix}"
+    # Existing caches and release wheels are usable offline without a second copy of the same bytes.
+    try:
+        return locate(model)
+    except ModelError:
+        pass
     target.parent.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
     size = 0

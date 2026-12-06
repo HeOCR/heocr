@@ -10,11 +10,11 @@ heocr needs Python 3.11 or later and, for OCR, [Tesseract](#tesseract) with its 
 pip install heocr
 ```
 
-The 0.4.5 wheel is about 31 MB and includes four model files, so a first read needs no further model download: the default Hebrew recognizer (Modern MEASURED, `heocr_modern_measured`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`), the network that flattens photographed sheets (UVDoc, `uvdoc_flat_int8`) and the [line reader of scans](#the-line-reader-of-scans) (`heocr_lines_modern`). They are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. For the other models, run `heocr --download-model auto` once (`--download-model NAME` also accepts a packaged model or a named print kind).
+The release wheel is about 31 MB and includes four model files, so a first read needs no further model download: the default Hebrew recognizer (`heocr-tess-modern-v1.0`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`), the network that flattens photographed sheets (`heocr-flatten-uvdoc-v1.0`) and the [line reader of scans](#the-line-reader-of-scans) (`heocr-reader-modern-v1.0`). They are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. For the other models, run `heocr --download-model auto` once (`--download-model NAME` also accepts a packaged model or a named print kind).
 
-An install from GitHub (`pip install git+https://github.com/HeOCR/heocr`) has none of these files, because the repository does not hold them. The CLI then warns, uses installed stock Tesseract and records `routed_model_unavailable`; photos are read the ordinary way and flagged `photo_detector_unavailable`. `heocr --download-model` with `heocr_modern_measured`, `ppocrv5_mobile_det` and `heocr_lines_modern` adds the files one by one. With the recognizer but without the line reader, Tesseract reads scans alone, and the document is flagged `line_reader_unavailable`.
+An install from GitHub (`pip install git+https://github.com/HeOCR/heocr`) has none of these files, because the repository does not hold them. The CLI then warns, uses installed stock Tesseract and records `routed_model_unavailable`; photos are read the ordinary way and flagged `photo_detector_unavailable`. `heocr --download-model` with `heocr-tess-modern-v1.0`, `ppocrv5_mobile_det` and `heocr-reader-modern-v1.0` adds the files one by one. With the recognizer but without the line reader, Tesseract reads scans alone, and the document is flagged `line_reader_unavailable`.
 
-The Python API has the same defaults as the command line. `heocr.extract()` reads with Modern MEASURED (`ocr_model="modern-documents"`, the file `heocr_modern_measured`) from `HEOCR_MODELS` or the user model cache, then the copy in the wheel. If that file is unavailable, it falls back to installed stock `heb` and records `routed_model_unavailable`. Use `--ocr-model heb` or `ocr_model="heb"` for explicit stock OCR. Before 0.4.0 the Python default was `heocr_modern_v1`; pass `ocr_model="heocr_modern_v1"` for it, after `heocr --download-model heocr_modern_v1`.
+The Python API has the same defaults as the command line. `heocr.extract()` reads with Modern MEASURED (`ocr_model="modern-documents"`, the model `heocr-tess-modern-v1.0`) from `HEOCR_MODELS` or the user model cache, then the copy in the wheel. If that file is unavailable, it falls back to installed stock `heb` and records `routed_model_unavailable`. Use `--ocr-model heb` or `ocr_model="heb"` for explicit stock OCR. Before 0.4.0 the Python default was `heocr_modern_v1`; pass `ocr_model="heocr_modern_v1"` for it, after `heocr --download-model heocr_modern_v1`.
 
 To build a release wheel and source distribution from a clean checkout, fetch the three bundled files first. The script downloads them at their pinned revisions and stops if a size or SHA-256 differs; the files are git-ignored, never committed:
 
@@ -115,10 +115,12 @@ Each pinned release includes its own licence and attribution notices.
 
 | Manual `--ocr-model` value | Release |
 | --- | --- |
-| `modern-documents` | [HeOCR Modern MEASURED v1.0](https://huggingface.co/HeOCR/heocr-modern-measured/tree/v1.0) |
-| `old-print` | [HeOCR P-hist MEASURED v1.1](https://huggingface.co/HeOCR/heocr-p-hist-measured/tree/v1.1) |
-| `modern-literature` | [HeOCR Literature MEASURED v1.0](https://huggingface.co/HeOCR/heocr-literature-measured/tree/v1.0) |
-| `pointed` | [HeOCR Pointed MEASURED v1.0](https://huggingface.co/HeOCR/heocr-pointed-measured/tree/v1.0) |
+| `modern-documents` | [heocr-tess-modern v1.0](https://huggingface.co/HeOCR/heocr-tess-modern/tree/e1467be8efaba0b2878a31d878eb2085eb70548c) |
+| `old-print` | [heocr-tess-oldprint v1.1](https://huggingface.co/HeOCR/heocr-tess-oldprint/tree/d0b76e181a541ff8f94fab0b00fe95bd95a4f284) |
+| `modern-literature` | [heocr-tess-literature v1.0](https://huggingface.co/HeOCR/heocr-tess-literature/tree/3d0ac705c1160de30655d981e66474e9c396e2b2) |
+| `pointed` | [heocr-tess-pointed v1.0](https://huggingface.co/HeOCR/heocr-tess-pointed/tree/729d1dd7202b29dae8985bcaa229788aa13c0256) |
+
+Use the versioned identifier with `--ocr-model`, `--download-model` or Python's `ocr_model`, for example `heocr-tess-oldprint-v1.1`. The print-kind names in the table still work. The former IDs, such as `heocr_phist_measured`, work with a deprecation notice in 0.4.6 and 0.4.7. Existing cached weights are checked against the same SHA-256 pins and can be used offline.
 
 The modern documents model handles born-digital inputs. Native text layers still
 supply their own text. For a raster document, Automatic samples up to four Hebrew
@@ -794,7 +796,7 @@ The options, all keyword-only:
 | `ocr` | `True` | Run OCR where the text exists only as an image. `False` reports those pages unread. |
 | `ocr_lang`, `ocr_psm` | `"heb"`, `3` | Tesseract's languages and page segmentation mode |
 | `tesseract` | found | The Tesseract program, when it is not on the `PATH` |
-| `ocr_model` | `"modern-documents"` | The command line's default, the model `heocr_modern_measured`. When its file is not installed, stock Tesseract reads and the document says `routed_model_unavailable`. With a fast-mix `profile`, `ocr_router` or `ocr_capture_type`, and with `profile="phone-specialist"` on the photos it applies to, the default is `heocr_modern_v1`, the model they are built on. Choose `"heb"`, `"stock"` or `None` to select stock explicitly, or pass a local `.traineddata` path. |
+| `ocr_model` | `"modern-documents"` | The command line's default, the model `heocr-tess-modern-v1.0`. When its file is not installed, stock Tesseract reads and the document says `routed_model_unavailable`. With a fast-mix `profile`, `ocr_router` or `ocr_capture_type`, and with `profile="phone-specialist"` on the photos it applies to, the default is `heocr_modern_v1`, the model they are built on. Choose `"heb"`, `"stock"` or `None` to select stock explicitly, or pass a local `.traineddata` path. |
 | `force_ocr` | `False` | Read every PDF page by OCR, its text layer ignored (`--force-ocr`); flags each page `ocr_forced`. Needs `ocr` |
 | `check_numbers` | `None` | The second reading of numbers (below) |
 | `repairs` | `True` | `False` turns every repair rule off: the text exactly as extracted |
@@ -826,9 +828,9 @@ The CLI prints each `unread` entry on standard error, and `-q` silences them. It
 
 heocr 0.4.5 reads ordinary scans by default with its own line reader, `heocr_lines_modern` (16.9 MB, included in the wheel). Tesseract lays out the page and finds the lines, the reader reads each one. Tesseract's text stays where the reader is unsure, sees nothing, or can't write what is printed. Lines that are mostly in Latin letters stay Tesseract's too, except for product codes, mail addresses and temperatures in them. In Hebrew lines the reader gives the letters and digits, and signs such as +, #, &, @ and / come from Tesseract.
 
-It reads image files and PDF pages that have no text layer and are not photos, when the page is read with the default model (`heocr_modern_measured`) in the ordinary way. Photos, pages with a text layer and the images on them, `--ocr-model auto`, the profiles and the opt-in layouts are read as before.
+It reads image files and PDF pages that have no text layer and are not photos, when the page is read with the default model (`heocr-tess-modern-v1.0`) in the ordinary way. Photos, pages with a text layer and the images on them, `--ocr-model auto`, the profiles and the opt-in layouts are read as before.
 
-**Old, pointed and literary print** has a line reader of its own, `heocr_lines_print`. It isn't in the wheel. `heocr --download-model old-print` (or `modern-literature`, `pointed`) fetches the kind's 5.7 MB Tesseract model and the shared 30.6 MB line reader. Once the reader is cached, another print kind only needs its own Tesseract model. If you have the model already, `heocr --download-model heocr_lines_print` fetches the reader alone. In Python: `for name in heocr.models.files_for("old-print"): heocr.models.download(name)`. It then reads the lines whenever you name the kind of print with `--ocr-model old-print`, `modern-literature` or `pointed`, and the Tesseract model of that kind keeps the lines the reader is unsure of. It also reads pages that look like photos, because scans of yellowed paper do. Without it Tesseract reads these kinds alone. The command line then says once how to get the reader, and the document is flagged `print_line_reader_unavailable`.
+**Old, pointed and literary print** has a line reader of its own, `heocr-reader-print-v1.0`. It isn't in the wheel. `heocr --download-model old-print` (or `modern-literature`, `pointed`) fetches the kind's 5.7 MB Tesseract model and the shared 30.6 MB line reader. Once the reader is cached, another print kind only needs its own Tesseract model. If you have the model already, `heocr --download-model heocr-reader-print-v1.0` fetches the reader alone. In Python: `for name in heocr.models.files_for("old-print"): heocr.models.download(name)`. It then reads the lines whenever you name the kind of print with `--ocr-model old-print`, `modern-literature` or `pointed`, and the Tesseract model of that kind keeps the lines the reader is unsure of. It also reads pages that look like photos, because scans of yellowed paper do. Without it Tesseract reads these kinds alone. The command line then says once how to get the reader, and the document is flagged `print_line_reader_unavailable`.
 
 - **To turn it off:** `--no-ocr-line-reader`, or `ocr_line_reader=False` in Python.
 - **Time:** on one core of an Apple M4 the modern line reader added about 0.5 to 1 second per scan page in local timing (one gazette page took 4.7 seconds with it and 3.9 seconds with it off).
@@ -883,7 +885,7 @@ small differences). A model with a fixed batch of 1 reads one line per run, as b
 
 ## The order network
 
-heocr puts a page's lines in order with its own rules. The package also holds a small network, `order.onnx`
+heocr puts a page's lines in order with its own rules. The package also holds a small network, heocr-order v1.0 (`order.onnx`)
 (2.5 MB, `heocr.ocr.ordernet`), that does it by default on pages read by OCR: on our held-out pages it orders them
 better than the rules.
 To leave the order to the rules, use `--reading-order rules` on the command line, or `reading_order="rules"` in

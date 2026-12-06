@@ -83,7 +83,7 @@ def _parser() -> argparse.ArgumentParser:
         "--ocr-model",
         metavar="MODEL",
         help="OCR model. Use auto for experimental Automatic routing across the four measured models. "
-        f"Select one explicitly with {', '.join(DOMAINS)}. "
+        f"Use a versioned model ID or select one with {', '.join(DOMAINS)}. "
         "Use stock for Tesseract's installed language data or pass a local .traineddata path. "
         f"The default for Hebrew OCR is {DEFAULT_DOMAIN} (Modern MEASURED), with stock fallback when unavailable.",
     )
@@ -209,15 +209,20 @@ def _main(argv: list[str] | None = None) -> int:
             parser.error("phone specialist options cannot download a model")
         if args.ocr_hybrid_dry_run:
             parser.error("--ocr-hybrid-dry-run cannot download a model")
-        from heocr.models import PRINT_LINE_READER, ModelError, download, files_for, other_files
+        from heocr.models import (
+            PRINT_LINE_READER, ModelError, deprecated_model_alias, download, files_for,
+            internal_model_name, other_files, public_model_id,
+        )
 
+        if notice := deprecated_model_alias(args.download_model):
+            print(f"heocr: {notice}", file=sys.stderr)
         names = (*candidates().values(), *other_files()) if args.download_model == "auto" else files_for(args.download_model)
         try:
             for name in names:
-                if name == PRINT_LINE_READER.name and args.download_model not in ("auto", name):
-                    print(f"heocr: also fetching the line reader of this kind of print ({name}, {PRINT_LINE_READER.size / 1e6:.0f} MB)", file=sys.stderr)
+                if name == PRINT_LINE_READER.name and internal_model_name(args.download_model) not in ("auto", name):
+                    print(f"heocr: also fetching the line reader of this kind of print ({PRINT_LINE_READER.public_id}, {PRINT_LINE_READER.size / 1e6:.0f} MB)", file=sys.stderr)
                 path = download(name)
-                print(f"heocr: {name} is ready ({path.name}, sha256 checked)", file=sys.stderr)
+                print(f"heocr: {public_model_id(name)} is ready ({path.name}, sha256 checked)", file=sys.stderr)
         except (ModelError, OSError) as exc:
             print(f"heocr: {exc}", file=sys.stderr)
             if str(exc).startswith("unknown model"):
@@ -271,6 +276,10 @@ def _main(argv: list[str] | None = None) -> int:
                 content = "Page images and local OCR drafts" if args.ocr_hybrid_old_print else "Page images"
             print(f"heocr: {content} may be sent to Anthropic when ANTHROPIC_API_KEY is set.", file=sys.stderr)
         # No --ocr-model: heocr.extract's own default, which decides the model and the stock fallback.
+        from heocr.models import deprecated_model_alias
+
+        if args.ocr_model is not None and (notice := deprecated_model_alias(args.ocr_model)):
+            print(f"heocr: {notice}", file=sys.stderr)
         ocr_model = DEFAULT_MODEL if args.ocr_model is None else args.ocr_model
         doc = extract(
             args.file,
@@ -382,7 +391,7 @@ def _main(argv: list[str] | None = None) -> int:
               "heocr --download-model ppocrv5_mobile_det once.", file=sys.stderr)
     if "print_line_reader_unavailable" in doc.flags:
         print("heocr: old, literary and pointed print is read better with its line reader, which is not installed. "
-              "Run heocr --download-model heocr_lines_print once (31 MB).", file=sys.stderr)
+              "Run heocr --download-model heocr-reader-print-v1.0 once (31 MB).", file=sys.stderr)
     if "ocr_old_print_model_unavailable" in doc.flags:
         print("heocr: warning: the local P-hist v2 model is missing or failed its pin. Using router v2.", file=sys.stderr)
     if "ocr_hybrid_local_fallback" in doc.flags:

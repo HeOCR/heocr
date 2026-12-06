@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **HeOCR models have versioned names.** Use IDs such as `heocr-tess-oldprint-v1.1` and `heocr-reader-print-v1.0`. The old IDs work with a deprecation notice in 0.4.6 and 0.4.7. Existing downloaded weights still work. Record components carry both names for the same weights.
+
 - **Mixed PDF pages report incomplete raster text.** A searchable header or footer no longer hides text in an image body. The reader checks for missed raster lines, rereads suspicious line ends in wider crops, and reports any unresolved part with its page and box. The page record marks text selection unsafe when part of the page remains unread or needed region OCR.
 
 - **Forms ruled in light grey get their tables on scans.** heocr found a scanned table's rulings only where they are darker than mid-grey, so a form ruled in light grey (question / answer / comment tables, often printed with 0.85–0.9 grey lines) came out as loose lines of text, with no table, and its answers were not next to their questions. When no table is found, heocr now looks once more for rulings a little darker than the page's own paper. It does so only on a page that is mostly clean paper at that level, so a photo's shading isn't taken for rulings, and with the same checks as dark rulings: a closed grid on paper. Empty answers stay empty and a printed 0 stays 0.

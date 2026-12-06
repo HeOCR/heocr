@@ -44,7 +44,7 @@ def scores(cuts) -> list[float]:
     return out
 
 
-def vote(cuts) -> int:
+def vote(cuts, *, components: dict[str, str] | None = None) -> int:
     """1: the lines stand. -1: they are on their heads. 0: they do not say, or the model cannot run."""
     if len(cuts) < LINES:
         return 0
@@ -52,6 +52,8 @@ def vote(cuts) -> int:
         found = scores(cuts)
     except (ImportError, OSError):
         return 0
+    if components is not None:
+        components["orientation:orient-v1.onnx"] = f"sha256:{SHA256}"
     total = sum(max(-CLIP, min(CLIP, score)) for score in found)
     for answer, sign in ((-1, 1), (1, -1)):
         if sign * total > SURE and sum(sign * score > SCORE for score in found) >= AGREE * len(found):

@@ -17,7 +17,7 @@ The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face 
 pip install heocr
 ```
 
-With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs, the network that flattens photographed sheets and the line reader that reads scans, so nothing more is downloaded. The 0.4.5 wheel is about 31 MB. The modern line reader is on by default for ordinary scans. Use `--no-ocr-line-reader` or Python's `ocr_line_reader=False` to read with Tesseract alone. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
+With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs, the network that flattens photographed sheets and the line reader that reads scans, so nothing more is downloaded. The release wheel is about 31 MB. The modern line reader is on by default for ordinary scans. Use `--no-ocr-line-reader` or Python's `ocr_line_reader=False` to read with Tesseract alone. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
 
 ```python
 import heocr
@@ -59,7 +59,7 @@ heocr 0.4.5 from PyPI reads page images with these parts by default.
 | **Finding the text** | PP-OCRv5 mobile detector, by PaddlePaddle (`ppocrv5_mobile_det.onnx`, in the wheel) | Tesseract's page segmentation; heocr finds the short pieces it leaves out |
 | **Bent sheets** | UVDoc (`uvdoc_flat_int8.onnx`, in the wheel) tells how a curled or steeply seen sheet lies; it is also read flat, and the surer reading stays | — |
 | **Which way up** | heocr's own classifier (`orient-v1.onnx`, in the package); the four quarter turns if the page still reads badly | The four quarter turns, when a page reads badly |
-| **Reading the letters** | `heocr_modern_measured` (Modern MEASURED v1.0, in the wheel), run by your Tesseract; heocr first levels each line and evens out the light | Tesseract lays out the scan and reads it with Modern MEASURED; `heocr_lines_modern` rereads the lines it can handle |
+| **Reading the letters** | `heocr-tess-modern-v1.0` (in the wheel), run by your Tesseract; heocr first levels each line and evens out the light | Tesseract lays out the scan and reads it with Modern MEASURED; `heocr-reader-modern-v1.0` rereads the lines it can handle |
 | **Numbers** | Doubtful ones are cut out and read again by the same recognizer and by Tesseract's `eng` model | Read a second time with Tesseract's `eng` model |
 | **Order of the text** | heocr's rules: columns from the right, an open book's right page first | Tesseract's order and heocr's rules; heocr reads the two pages of a PDF spread one after the other. On scans a small order network (`order.onnx`, in the package) puts the lines in order, the rules where it is unsure; `--reading-order rules` leaves it to the rules |
 | **Tables** | heocr's rules: rows and columns from the places of the pieces | heocr finds ruled tables and reads them cell by cell; a page whose tables come out misread is read again as a photo is |
@@ -98,10 +98,10 @@ per scan page. See the [guide](docs/guide.md#the-line-reader-of-scans).
 
 | Manual selector | Hugging Face release | Zenodo DOI |
 | --- | --- | --- |
-| `modern-documents` | [Modern MEASURED v1.0](https://huggingface.co/HeOCR/heocr-modern-measured/tree/v1.0) | [10.5281/zenodo.24615080](https://doi.org/10.5281/zenodo.24615080) |
-| `old-print` | [P-hist MEASURED v1.1](https://huggingface.co/HeOCR/heocr-p-hist-measured/tree/v1.1) | [10.5281/zenodo.24581274](https://doi.org/10.5281/zenodo.24581274) |
-| `modern-literature` | [Literature MEASURED v1.0](https://huggingface.co/HeOCR/heocr-literature-measured/tree/v1.0) | [10.5281/zenodo.24620176](https://doi.org/10.5281/zenodo.24620176) |
-| `pointed` | [Pointed MEASURED v1.0](https://huggingface.co/HeOCR/heocr-pointed-measured/tree/v1.0) | [10.5281/zenodo.24620184](https://doi.org/10.5281/zenodo.24620184) |
+| `modern-documents` | [heocr-tess-modern v1.0](https://huggingface.co/HeOCR/heocr-tess-modern/tree/e1467be8efaba0b2878a31d878eb2085eb70548c) | [10.5281/zenodo.24615080](https://doi.org/10.5281/zenodo.24615080) |
+| `old-print` | [heocr-tess-oldprint v1.1](https://huggingface.co/HeOCR/heocr-tess-oldprint/tree/d0b76e181a541ff8f94fab0b00fe95bd95a4f284) | [10.5281/zenodo.24581274](https://doi.org/10.5281/zenodo.24581274) |
+| `modern-literature` | [heocr-tess-literature v1.0](https://huggingface.co/HeOCR/heocr-tess-literature/tree/3d0ac705c1160de30655d981e66474e9c396e2b2) | [10.5281/zenodo.24620176](https://doi.org/10.5281/zenodo.24620176) |
+| `pointed` | [heocr-tess-pointed v1.0](https://huggingface.co/HeOCR/heocr-tess-pointed/tree/729d1dd7202b29dae8985bcaa229788aa13c0256) | [10.5281/zenodo.24620184](https://doi.org/10.5281/zenodo.24620184) |
 
 The model cards describe the held-out measurements for the individual weights.
 Automatic uses modern documents for born-digital inputs. For scans, it checks

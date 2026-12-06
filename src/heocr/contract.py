@@ -380,7 +380,13 @@ class Document:
     # -- record ------------------------------------------------------------
     def to_dict(self) -> dict[str, Any]:
         from heocr import __version__
+        from heocr.models import component_aliases
 
+        components = self.components.copy()
+        if any("reading_order_network" in page.flags for page in self.pages):
+            pin = self.options.get("reading_order", {}).get("model_sha256")
+            if pin:
+                components["reading_order:order.onnx"] = f"sha256:{pin}"
         document: dict[str, Any] = {
             "sha256": self.sha256,
             "bytes": self.size,
@@ -394,7 +400,7 @@ class Document:
             "producer": {
                 "name": "heocr",
                 "version": __version__,
-                "components": dict(sorted(self.components.items())),
+                "components": dict(sorted(component_aliases(components).items())),
             },
             "document": document,
             "options": dict(self.options),
