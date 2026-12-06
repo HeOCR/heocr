@@ -249,6 +249,7 @@ Reasons are an open list. Those in use:
 | `pdf_page_unreadable` | A PDF page that can't be loaded or rendered: it has no text, the detail says why, and the other pages are read. The page flag has the same name |
 | `pdf_page_no_text` | A PDF page produced no text and has no more specific page diagnostic. Every PDF page without text gets a page flag of this name. The document flag `pdf_pages_without_text` summarizes their presence. |
 | `rotated_text_not_read` | Characters drawn at an angle other than vertical |
+| `image_region_line_incomplete` | The box locates a raster text line whose visible ink or ending could not be confirmed |
 | `text_outside_page` | Characters drawn outside the page's visible box |
 | `html_rendered_by_script`, `html_too_large`, `html_truncated` | A web page filled in by JavaScript, or over a limit |
 | `page_limit`, `sheet_truncated`, `merges_not_applied`, `sheet_missing`, `sheet_not_read`, `slide_missing` | A limit reached, or a part missing |
@@ -256,5 +257,7 @@ Reasons are an open list. Those in use:
 | `chart_not_read`, `smartart_not_read`, `xlsx_drawing_not_read`, `embedded_content_not_read`, `docx_altchunk_not_read` | Charts, drawings and embedded objects |
 
 The CLI prints unread entries to stderr unless `--quiet` is set. A successful export returns exit status 0 even when the record has unread entries.
+
+On mixed PDF pages, `coverage.image_regions_partial` counts regions with a localized omission or an uncertain raster line. `coverage.selection_safe` is false when a page has unread content or needs OCR for its image regions.
 
 What is **no loss** is counted in `coverage`, not listed here: an image region whose text is already in the layer (`image_regions_text_in_layer`), a blank one (`image_regions_blank`), the scan under a kept OCR layer (`image_regions_layer_scan`), and a repeated image (`image_regions_repeated`).

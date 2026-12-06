@@ -1037,6 +1037,29 @@ class AutoRouteTest(unittest.TestCase):
                 self.assertNotIn("ocr_line_reader_refused", doc.pages[0].signals)
                 self.assertIsNone(doc._crnn)
 
+    def test_auto_attaches_a_matching_line_reader_to_each_rtl_continuation_scan(self) -> None:
+        from tests.synth.inspection import EXPECTED, continuation
+
+        golden = EXPECTED["rtl-blank-scan.pdf"]
+        pins = self.measured_models()
+        with mock.patch.dict(models.MODELS, pins), mock.patch.dict(os.environ, self.line_reads()), \
+                mock.patch("heocr.ocr.crnn.line_reader_for", return_value=object()) as load, \
+                mock.patch("heocr.ocr.crnn.read_page_lines", return_value=0) as read:
+            doc = heocr.extract(continuation(scan=True), tesseract=FAKE, ocr_model="auto", ocr_line_reader=True,
+                                check_numbers=False, ocr_photo_pieces=False)
+        self.assertEqual([page.route for page in doc.pages], ["ocr", "ocr"])
+        tables = [block for block in doc.blocks if block.cells]
+        self.assertEqual([block.page for block in tables], [0, 1])
+        self.assertEqual(len(tables[0].cells), golden["continued_after_row"])
+        self.assertEqual(
+            [[bool(cell.text) for cell in row] for block in tables for row in block.cells],
+            [[bool(value) for value in row] for row in golden["rows"]],
+        )
+        self.assertEqual(load.call_args_list, [mock.call(doc, "heocr_modern_measured")] * 2)
+        self.assertEqual(read.call_count, 2)
+        for page in doc.pages:
+            self.assertNotIn("ocr_line_reader_refused", page.signals)
+
     def test_auto_records_the_reason_if_the_selected_reader_is_missing(self) -> None:
         image = self.pointed_scan()
         pins = self.measured_models()

@@ -56,7 +56,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     text_rows,
     unrotate_box,
 )
-from heocr.pdf import numberflags, ocrretryfigures, ocrspots
+from heocr.pdf import numberflags, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
@@ -1541,7 +1541,8 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         for box in headings:
             doc.unread.append(Unread(scope="line", reason="pdf_outlined_heading_unread", page=index, bbox=box,
                                      detail="Possible heading drawn as vector outlines"))
-    incomplete = text.unmapped or headings or regions["image_regions_unread"] or read < text.chars_total
+    incomplete = (text.unmapped or headings or regions["image_regions_unread"]
+                  or regions.get("image_regions_partial") or read < text.chars_total)
     status = "partial" if incomplete else "read"
     route = "text_layer+ocr_regions" if regions["image_regions_ocr"] else "text_layer"
     doc.pages.append(
@@ -1559,7 +1560,9 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                 "chars_in_lines": in_lines,
                 **regions,
                 "status": status,
-                "selection_safe": selection_safe and not text.unmapped and not headings,
+                "selection_safe": bool(selection_safe and not incomplete and not (
+                    regions["image_regions_ocr"] or regions.get("chars_repeated_image")
+                )),
             },
             flags + body_flags + table_flags + (["ruled_tables"] if t_blocks else []) + (["unruled_tables"] if unruled else [])
             + (["image_region_tables"] if regions.get("image_region_tables") else []),
@@ -5383,6 +5386,8 @@ def _repeat_region(doc: Document, index: int, box, record: dict, digest: str) ->
     def moved(b):
         return [box[0] + (b[0] - fx0) * sx, box[1] + (b[1] - fy0) * sy, box[0] + (b[2] - fx0) * sx, box[1] + (b[3] - fy0) * sy]
 
+    for entry in record.get("unread", ()):
+        doc.unread.append(replace(entry, page=index, bbox=moved(entry.bbox) if entry.bbox else box))
     chars = 0
     for original in record["blocks"]:
         block = copy.deepcopy(original)
@@ -5444,7 +5449,7 @@ def _ocr_regions(
                     continue
                 inside = [d for d in drawn_boxes if d[0] < box[2] and d[2] > box[0] and d[1] < box[3] and d[3] > box[1]]
                 region, _ = mask_layer_text(image.crop(crop), (crop[0] / scale, crop[1] / scale), scale, inside)
-                if text_rows(region):
+                if text_rows(region) or any(regiontext.text_bands(region)):
                     large.append(box)
             if large:
                 counts["image_regions_text_below_figure_share"] = len(large)
@@ -5471,20 +5476,32 @@ def _ocr_regions(
                                                tile_px=max(8, int(LAYER_SCAN_TILE_PT * scale)), density=LAYER_SCAN_DENSITY)
             share = round(outside / total, 4) if total else 0.0
             counts["layer_scan_ink_outside_share"] = share
-            if outside >= SHORT_INK_MIN_PX and share >= LAYER_SCAN_SHORT_SHARE:
+            # A sparse body can fall below the page-wide ink threshold. A visually
+            # separate row between the layer's lines still needs its own warning.
+            missed = regiontext.uncovered_bands(
+                grey, [[x0 * scale - pad, y0 * scale - pad, x1 * scale + pad, y1 * scale + pad]
+                       for x0, y0, x1, y1 in covered]
+            )
+            dense_loss = outside >= SHORT_INK_MIN_PX and share >= LAYER_SCAN_SHORT_SHARE
+            if missed or dense_loss:
                 counts["layer_scan_short_for_ink"] = 1
-                doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index, bbox=scans[0],
-                                         detail=f"{share:.0%} of the scan's ink lies outside every layer character"))
+                counts["image_regions_partial"] = len(scans)
+                for box in scans if dense_loss else ([v / scale for v in b] for b in missed):
+                    doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index, bbox=box,
+                                             detail="Visible body ink outside the OCR text layer"))
     # The same image drawn again in the document (a letterhead, a logo, a stamp on every page) is read
     # once, where it first appears. Each later occurrence gets a copy of that reading, placed in its own
     # box and flagged repeated_image_text, with no OCR: every page keeps its text, as running headers do.
-    # A first reading that was empty or unsure repeats as counts, never as new unread entries.
+    # Any unresolved region evidence is carried to its new page coordinates too.
     repeated = [b for b in large if digest_of.get(id(b)) and digest_of[id(b)] in doc._regions_read]
     if repeated:
         counts["image_regions_repeated"] = len(repeated)
         counts["image_regions_no_ocr_needed"] += len(repeated)
         for box in repeated:
-            copied = _repeat_region(doc, index, box, doc._regions_read[digest_of[id(box)]], digest_of[id(box)])
+            record = doc._regions_read[digest_of[id(box)]]
+            if record.get("unread"):
+                counts["image_regions_partial"] = counts.get("image_regions_partial", 0) + 1
+            copied = _repeat_region(doc, index, box, record, digest_of[id(box)])
             counts["chars_repeated_image"] = counts.get("chars_repeated_image", 0) + copied
         large = [b for b in large if not any(b is r for r in repeated)]
     for box in large:
@@ -5498,11 +5515,6 @@ def _ocr_regions(
         counts["image_regions_unread"] += 1
 
     engine = engine_for(doc)
-    if engine is None:
-        reason = unavailable_reason(doc)
-        for box in large:
-            unread("image_region_not_read", box, reason)
-        return counts
     image, scale = _render(page, frame_of(page))
 
     def read_region(box) -> None:
@@ -5512,7 +5524,7 @@ def _ocr_regions(
             return
         inside = [b for b in drawn_boxes if b[0] < box[2] and b[2] > box[0] and b[1] < box[3] and b[3] > box[1]]
         region, masked = mask_layer_text(image.crop(crop), (crop[0] / scale, crop[1] / scale), scale, inside)
-        if not has_ink(region) and (masked or not text_marks(region)):  # what is left of masked letters is no text
+        if not has_ink(region) and not text_marks(region) and not any(regiontext.text_bands(region)):
             # Not a loss: the layer holds this region's text, or it holds none. Counted in coverage
             # (within image_regions_no_ocr_needed), never as unread: unread is what was not read.
             key = "image_regions_text_in_layer" if masked else "image_regions_blank"
@@ -5520,6 +5532,10 @@ def _ocr_regions(
             counts["image_regions_no_ocr_needed"] += 1
             return
         offset = (crop[0] / scale, crop[1] / scale)
+        if engine is None or time_up(doc):
+            reason = unavailable_reason(doc) if engine is None else "document time limit reached"
+            unread("image_region_not_read", box, reason)
+            return
         tables, in_cells = _region_tables(doc, index, engine, region, scale, offset)
         if tables:
             # The region's tables are read cell by cell; the rest of the region once, without them.
@@ -5527,7 +5543,7 @@ def _ocr_regions(
             counts["chars_ocr"] += in_cells
             counts["image_region_tables"] = counts.get("image_region_tables", 0) + len(tables)
             region = _without(region, scale, [[b.bbox[0] - offset[0], b.bbox[1] - offset[1], b.bbox[2] - offset[0], b.bbox[3] - offset[1]] for b in tables])
-            if not has_ink(region):
+            if not has_ink(region) and not any(regiontext.text_bands(region)):
                 counts["image_regions_ocr"] += 1
                 return
         try:
@@ -5537,7 +5553,11 @@ def _ocr_regions(
             return
         if not result.lines:
             if tables:
-                counts["image_regions_ocr"] += 1  # its tables were read; the rest held no text
+                counts["image_regions_ocr"] += 1
+                if any(regiontext.text_bands(region)) or text_marks(region):
+                    counts["image_regions_partial"] = counts.get("image_regions_partial", 0) + 1
+                    doc.unread.append(Unread(scope="page", reason="image_region_no_text_found", page=index, bbox=box,
+                                             detail="Text-like ink remains outside the table"))
                 return
             unread("image_region_no_text_found", box)
             return
@@ -5553,6 +5573,18 @@ def _ocr_regions(
         if short:
             # In a region, ink beyond the text is often the drawing itself: flagged on the block, for review.
             flags += ("ocr_short_for_ink",)
+        result, incomplete_rows = regiontext.check_lines(
+            region, result, engine, round(scale * 72), lambda: time_up(doc)
+        )
+        if incomplete_rows:
+            counts["image_regions_partial"] = counts.get("image_regions_partial", 0) + 1
+            for left, top, right, bottom in incomplete_rows:
+                doc.unread.append(Unread(
+                    scope="line", reason="image_region_line_incomplete", page=index,
+                    bbox=[left / scale + offset[0], top / scale + offset[1],
+                          right / scale + offset[0], bottom / scale + offset[1]],
+                    detail="Raster line ink or its word ending could not be confirmed",
+                ))
         first = len(doc.blocks)
         numbers = _ocr_number_engine(doc)
         if numbers is not None and numbers is not engine:
@@ -5570,6 +5602,8 @@ def _ocr_regions(
             block.ocr["ink_outside_share"] = share
         paragraphs = len({line.paragraph for line in result.lines})
         if len(doc.blocks) - first < paragraphs:
+            if not incomplete_rows:
+                counts["image_regions_partial"] = counts.get("image_regions_partial", 0) + 1
             doc.unread.append(
                 Unread(scope="page", reason="image_region_ocr_low_confidence", page=index, bbox=box,
                        detail=f"{paragraphs - (len(doc.blocks) - first)} of {paragraphs} paragraphs below confidence {REGION_MIN_CONFIDENCE:g}")
@@ -5578,10 +5612,12 @@ def _ocr_regions(
 
     for box in large:
         mark = len(doc.blocks)
+        first_unread = len(doc.unread)
         read_region(box)
         record = doc._regions_read.get(digest_of.get(id(box), ""))
         if record is not None and record["box"] is box:
             record["blocks"] = [copy.deepcopy(b) for b in doc.blocks[mark:]]
+            record["unread"] = list(doc.unread[first_unread:])
         if _place_region(doc, index, mark, box):
             counts["image_regions_placed"] = counts.get("image_regions_placed", 0) + 1
     return counts
