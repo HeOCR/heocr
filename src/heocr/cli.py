@@ -95,7 +95,7 @@ def _parser() -> argparse.ArgumentParser:
         "(old-print, modern-literature, pointed). Use auto to install all four measured models, the photo detector and the line readers.",
     )
     parser.add_argument("--reading-order", choices=("network", "rules"), default="network",
-                        help="how the lines of a page are put in order: by the bundled order network (default) or by heocr's rules")
+                        help="how the lines of a page read by OCR are put in order: by the bundled order network (default) or by heocr's rules")
     parser.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
                         help="skip the pointed-print suggestion")
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,

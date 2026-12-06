@@ -874,14 +874,15 @@ small differences). A model with a fixed batch of 1 reads one line per run, as b
 ## The order network
 
 heocr puts a page's lines in order with its own rules. The package also holds a small network, `order.onnx`
-(2.5 MB, `heocr.ocr.ordernet`), that does it by default: on our held-out pages it orders them better than the rules.
+(2.5 MB, `heocr.ocr.ordernet`), that does it by default on pages read by OCR: on our held-out pages it orders them
+better than the rules.
 To leave the order to the rules, use `--reading-order rules` on the command line, or `reading_order="rules"` in
 Python.
 
 The network sees the boxes of all the lines on the page at once, plus a few numbers about each line's text, such as
 its length and its last mark. It never sees the words. It cuts lines that run on over the gap between two columns,
-and decides which piece comes first. It works on scans and on pages with a text layer. Photos keep the photo
-route's order. Where it is unsure, the rules' order stays. Pages it ordered carry the flag `reading_order_network`,
+and decides which piece comes first. It works on scans. Pages with a text layer keep the rules' order, because on them the network
+joined two columns line by line. Photos keep the photo route's order. Where it is unsure, the rules' order stays. Pages it ordered carry the flag `reading_order_network`,
 and `options.reading_order` names the model's SHA-256. Its licence and training sources are in `NOTICE.order`.
 
 ## Experimental handwriting OCR

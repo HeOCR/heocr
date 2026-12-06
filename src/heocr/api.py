@@ -160,8 +160,9 @@ def extract(
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
     Set ``ocr_pointed=False`` to skip suggestions for raster pages with sustained vowel marks.
-    ``reading_order`` is ``"network"`` by default: a small network bundled in the wheel orders a page's lines and
-    pieces (``heocr.ocr.ordernet``), and where it is unsure heocr's rules do. ``"rules"`` leaves the order to the rules.
+    ``reading_order`` is ``"network"`` by default: a small network bundled in the wheel orders the lines and
+    pieces of pages read by OCR (``heocr.ocr.ordernet``), and where it is unsure heocr's rules do. Pages with a
+    text layer keep the rules' order. ``"rules"`` leaves the order to the rules.
     ``ocr_model`` requests HeOCR's modern-documents model, ``heocr_modern_measured``, by default: the command
     line's default. ``"modern"`` requests ``heocr_modern_v1`` (the earlier default), ``"oldprint"`` requests
     ``heocr_oldprint_v1``; both are downloads (``heocr --download-model NAME``), as is
