@@ -98,7 +98,7 @@ per scan page. See the [guide](docs/guide.md#the-line-reader-of-scans).
 
 | Manual selector | Hugging Face release | Zenodo DOI |
 | --- | --- | --- |
-| `modern-documents` | [heocr-tess-modern v1.0](https://huggingface.co/HeOCR/heocr-tess-modern/tree/e1467be8efaba0b2878a31d878eb2085eb70548c) | [10.5281/zenodo.24615080](https://doi.org/10.5281/zenodo.24615080) |
+| `modern-documents` | [heocr-tess-modern v1.0](https://huggingface.co/HeOCR/heocr-tess-modern/tree/d3a9c4214bfd04ff9701e724057853d272703c92) | [10.5281/zenodo.24615080](https://doi.org/10.5281/zenodo.24615080) |
 | `old-print` | [heocr-tess-oldprint v1.1](https://huggingface.co/HeOCR/heocr-tess-oldprint/tree/d0b76e181a541ff8f94fab0b00fe95bd95a4f284) | [10.5281/zenodo.24581274](https://doi.org/10.5281/zenodo.24581274) |
 | `modern-literature` | [heocr-tess-literature v1.0](https://huggingface.co/HeOCR/heocr-tess-literature/tree/3d0ac705c1160de30655d981e66474e9c396e2b2) | [10.5281/zenodo.24620176](https://doi.org/10.5281/zenodo.24620176) |
 | `pointed` | [heocr-tess-pointed v1.0](https://huggingface.co/HeOCR/heocr-tess-pointed/tree/729d1dd7202b29dae8985bcaa229788aa13c0256) | [10.5281/zenodo.24620184](https://doi.org/10.5281/zenodo.24620184) |

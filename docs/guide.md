@@ -115,7 +115,7 @@ Each pinned release includes its own licence and attribution notices.
 
 | Manual `--ocr-model` value | Release |
 | --- | --- |
-| `modern-documents` | [heocr-tess-modern v1.0](https://huggingface.co/HeOCR/heocr-tess-modern/tree/e1467be8efaba0b2878a31d878eb2085eb70548c) |
+| `modern-documents` | [heocr-tess-modern v1.0](https://huggingface.co/HeOCR/heocr-tess-modern/tree/d3a9c4214bfd04ff9701e724057853d272703c92) |
 | `old-print` | [heocr-tess-oldprint v1.1](https://huggingface.co/HeOCR/heocr-tess-oldprint/tree/d0b76e181a541ff8f94fab0b00fe95bd95a4f284) |
 | `modern-literature` | [heocr-tess-literature v1.0](https://huggingface.co/HeOCR/heocr-tess-literature/tree/3d0ac705c1160de30655d981e66474e9c396e2b2) |
 | `pointed` | [heocr-tess-pointed v1.0](https://huggingface.co/HeOCR/heocr-tess-pointed/tree/729d1dd7202b29dae8985bcaa229788aa13c0256) |
