@@ -80,10 +80,10 @@ def _min_rule_pixels(scale: float) -> int:
     return max(int(MIN_RULE_PT * scale), 8)
 
 
-def image_rulings(image, scale: float) -> tuple[list[Rule], list[Rule]]:
-    """Horizontal and vertical rulings of a rendered page, in points, top-left origin."""
+def image_rulings(image, scale: float, level: int = INK_LEVEL) -> tuple[list[Rule], list[Rule]]:
+    """Horizontal and vertical rulings of a rendered page, in points, top-left origin. Pixels darker than ``level`` are ink."""
     gray = image.convert("L")
-    binary = gray.point(lambda v: 0 if v < INK_LEVEL else 255)
+    binary = gray.point(lambda v: 0 if v < level else 255)
     min_len = _min_rule_pixels(scale)
     w, h = binary.size
     horizontal = [Rule(y / scale, x0 / scale, x1 / scale) for y, x0, x1 in _lines(_runs(binary.tobytes(), w, h, min_len))]
@@ -160,15 +160,35 @@ def tables_in(image, scale: float) -> list[Table]:
         levels = gray.histogram()
         if sum(levels[GREY[0]:GREY[1]]) <= GREY_SHARE * sum(levels):
             found = _tables_at(gray.filter(ImageFilter.MinFilter(THICKER_PX)), scale)
+    if not found:
+        found = _faint_tables(image, scale)
     return found
 
 
-def _tables_at(image, scale: float) -> list[Table]:
+FAINT_RULE_DELTA = 25  # grey levels below the page's own paper that a light ruling reaches, at least
+FAINT_DARK_SHARE = 0.08  # of the page, at most, is darker than that level: more is shading or a photo's light, not rulings
+
+
+def _faint_tables(image, scale: float) -> list[Table]:
+    """Ruled tables drawn in light grey: a form's 0.85-0.9 grey rulings stay lighter than ``INK_LEVEL``. They are looked for
+    once more at a level set by the page's own paper, only on a page that is mostly clean paper at that level, and with
+    the same closed-grid and paper guards as dark rulings."""
+    gray = image.convert("L")
+    level = paper_level(gray) - FAINT_RULE_DELTA
+    if level <= INK_LEVEL:
+        return []
+    levels = gray.histogram()
+    if sum(levels[:level]) > FAINT_DARK_SHARE * sum(levels):
+        return []
+    return _tables_at(gray, scale, level)
+
+
+def _tables_at(image, scale: float, level: int = INK_LEVEL) -> list[Table]:
     # Long strokes can extend beyond their intersections, for example around text or at
     # a photo edge. Their enclosed patch must itself be large enough to support the rulings.
     # A run covers one more pixel than the distance between its first and last pixel centres.
     min_extent = (_min_rule_pixels(scale) - 1) / scale
-    horizontal, vertical = image_rulings(image, scale)
+    horizontal, vertical = image_rulings(image, scale, level)
     tables = [
         table for table in find_tables(horizontal, vertical, require_closed=True)
         if table.rows and min(table.bbox[2] - table.bbox[0], table.bbox[3] - table.bbox[1]) >= min_extent
