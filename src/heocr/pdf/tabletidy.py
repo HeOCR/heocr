@@ -17,6 +17,11 @@ reshaped. Each step is a listed rule, flagged on the table:
 - ``table_section_rows_split``: a row whose first cell holds extra lines above the row's other values (a section
   label such as "(1) ... - קרקע" that the detector merged into the row below it) is split: the label lines become a
   row of their own, label in the first cell and the other cells empty (0032 gold convention c, first-column style).
+- ``table_questions_rejoined``: in a form's question / answer / comment table, a question printed on several lines
+  that the detector cut into rows (one row holding only question lines, the row beside it holding the rest of the
+  question and the answer) is one row again. This applies when the two parts of the question sit a line break apart
+  (a gap under ``WRAP_GAP`` line heights), not a row apart. When the gap is between the two, the rows stay as found
+  and their question cells are flagged ``row_split_unsure`` (table: ``table_row_split_unsure``).
 - ``table_label_lines_joined``: a label printed on two lines, whose first line the detector made a row of its own,
   is one cell again. This applies to a row that holds only one-line letter labels (no digits anywhere), when the
   next row holds values and, under each of those labels, a letter label overlapping it horizontally, and the two
@@ -218,6 +223,77 @@ def join_label_lines(block: Block) -> int:
     return joined
 
 
+WRAP_GAP = 0.8  # line heights: two parts of a question this close are one cell's line break
+ROW_APART = 1.2  # line heights: parts this far apart are two rows; between the two, the split is unsure
+
+
+def _only_question(row: list[Cell]) -> bool:
+    return bool(row[0].text.strip()) and row[0]._lines is not None and all(not c.text.strip() for c in row[1:])
+
+
+def _answered(row: list[Cell]) -> bool:
+    return bool(row[0].text.strip()) and row[0]._lines is not None and any(c.text.strip() for c in row[1:])
+
+
+def _apart(upper: Cell, lower: Cell) -> float | None:
+    """The gap between the upper cell's last line and the lower cell's first, in line heights."""
+    a, b = _line_box(upper._lines[-1]), _line_box(lower._lines[0])
+    if a is None or b is None:
+        return None
+    height = max(a[3] - a[1], b[3] - b[1], 1.0)
+    overlap = min(a[2], b[2]) - max(a[0], b[0])
+    if overlap <= 0:
+        return None
+    return (b[1] - a[3]) / height
+
+
+def join_wrapped_questions(block: Block, keep: set[int] = frozenset()) -> tuple[int, int]:
+    """(rows joined, rows left as found but flagged unsure). Rows whose first cell's id is in ``keep`` (a section label
+    that ``split_section_rows`` set on a row of its own) are left alone."""
+    rows = block.cells
+    if len(rows) < 2 or any(len(row) < 2 for row in rows):
+        return 0, 0
+    if any(c.rowspan != 1 or c.colspan != 1 or "merged_above" in c.flags for row in rows for c in row):
+        return 0, 0
+    joined = unsure = 0
+    r = 0
+    while r < len(rows):
+        row = rows[r]
+        if not _only_question(row) or id(row[0]) in keep:
+            r += 1
+            continue
+        best = None
+        for n, upper, lower in ((r + 1, row, rows[r + 1] if r + 1 < len(rows) else None),
+                                (r - 1, rows[r - 1] if r > 0 else None, row)):
+            if upper is None or lower is None or not _answered(rows[n]):
+                continue
+            gap = _apart(upper[0], lower[0])
+            if gap is not None and (best is None or gap < best[1]):
+                best = (n, gap)
+        if best is None or best[1] >= ROW_APART:
+            r += 1
+            continue
+        n, gap = best
+        if gap >= WRAP_GAP:
+            for cell in (row[0], rows[n][0]):
+                if "row_split_unsure" not in cell.flags:
+                    cell.flags.append("row_split_unsure")
+            unsure += 1
+            r += 1
+            continue
+        upper, lower = (row, rows[n]) if n > r else (rows[n], row)
+        keep = rows[n]
+        keep[0].text = f"{upper[0].text.strip()}\n{lower[0].text.strip()}"
+        keep[0]._lines = list(upper[0]._lines) + list(lower[0]._lines)
+        if keep[0].bbox is not None and row[0].bbox is not None:
+            keep[0].bbox = [min(keep[0].bbox[0], row[0].bbox[0]), min(keep[0].bbox[1], row[0].bbox[1]),
+                            max(keep[0].bbox[2], row[0].bbox[2]), max(keep[0].bbox[3], row[0].bbox[3])]
+        del rows[r]
+        joined += 1
+        r = min(r, n)
+    return joined, unsure
+
+
 def join_enumerators(block: Block) -> int:
     rows = block.cells
     if any(not row or row[0].colspan != 1 or row[0].rowspan != 1 or "merged_above" in row[0].flags or len(row) < 2
@@ -247,10 +323,17 @@ def tidy(block: Block) -> None:
         block.flags.append("table_enumerators_joined")
     if rejoin_spilled_labels(block):
         block.flags.append("table_labels_rejoined")
+    before = {id(row[0]) for row in block.cells if row}
     if split_section_rows(block):
         block.flags.append("table_section_rows_split")
+    sections = {id(row[0]) for row in block.cells if row} - before
     if join_label_lines(block):
         block.flags.append("table_label_lines_joined")
+    questions, unsure = join_wrapped_questions(block, sections)
+    if questions:
+        block.flags.append("table_questions_rejoined")
+    if unsure:
+        block.flags.append("table_row_split_unsure")
     if drop_empty_columns(block):
         block.flags.append("table_empty_columns_dropped")
     if drop_empty_rows(block):
