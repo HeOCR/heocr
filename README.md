@@ -17,7 +17,7 @@ The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face 
 pip install heocr
 ```
 
-With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs, the network that flattens photographed sheets and the line reader that reads scans, so nothing more is downloaded. The 0.4.3 wheel is about 31 MB. The modern line reader is on by default for ordinary scans. Use `--no-ocr-line-reader` or Python's `ocr_line_reader=False` to read with Tesseract alone. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
+With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs, the network that flattens photographed sheets and the line reader that reads scans, so nothing more is downloaded. The 0.4.4 wheel is about 31 MB. The modern line reader is on by default for ordinary scans. Use `--no-ocr-line-reader` or Python's `ocr_line_reader=False` to read with Tesseract alone. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
 
 ```python
 import heocr
@@ -52,7 +52,7 @@ heocr reads a photographed page piece by piece, with a small text detector that 
 
 ## What a default run uses
 
-heocr 0.4.3 from PyPI reads page images with these parts by default.
+heocr 0.4.4 from PyPI reads page images with these parts by default.
 
 | Part | Photos of pages, also inside PDFs | Scans, and images in documents |
 | --- | --- | --- |
