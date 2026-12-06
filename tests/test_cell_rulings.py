@@ -6,6 +6,7 @@ import unittest
 from PIL import Image, ImageDraw
 
 from heocr.pdf.ocrtables import cell_crop, cell_has_faint_ink, cell_has_ink, without_rulings
+from tests.synth.inspection import EXPECTED
 
 SCALE = 150 / 72
 
@@ -29,6 +30,18 @@ BOX = [100, 100, 300, 140]
 
 
 class CellRulingsTest(unittest.TestCase):
+    def test_blank_scan_comment_with_displaced_ruling_at_300_dpi(self) -> None:
+        # First comment cell in the invented retest scan. A crop four points outside
+        # the correct grid edge includes the light 0.45-point ruling.
+        self.assertEqual(EXPECTED["rtl-blank-scan.pdf"]["rows"][0][2], "")
+        scale = 300 / 72
+        image = Image.new("L", (round(225 * scale), round(65 * scale)), 255)
+        x = round(40 * scale)
+        ImageDraw.Draw(image).line((x, 0, x, image.height - 1), fill=222, width=2)
+        crop = cell_crop(image, [36, 10, 220, 61], scale)
+        self.assertEqual(crop.getextrema(), (255, 255))
+        self.assertFalse(cell_has_faint_ink(crop))
+
     def test_a_ruling_across_an_empty_cell_is_not_ink(self) -> None:
         crop = cell_crop(page(), BOX, SCALE)
         self.assertFalse(cell_has_ink(crop))
