@@ -112,6 +112,9 @@ class FigureSignTest(unittest.TestCase):
         self.assertEqual(logical_order(text, rtl=True), expected)
         self.assertEqual(logical_order(expected, rtl=True), expected)
         self.assertEqual(logical_order(text, rtl=False), text)
+        ambiguous = "טלפון 0501234567- כותרת 30,000- נוסחה 1+(א) מזהה 3₪-₪א"
+        self.assertEqual(logical_order(ambiguous, rtl=True), ambiguous)
+        self.assertEqual(logical_order("שינוי 7%-", rtl=True), "שינוי -7%")
 
 
 def readings(*texts):
