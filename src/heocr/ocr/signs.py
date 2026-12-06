@@ -30,6 +30,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 from heocr.ocr.bidi import display
+from heocr.ocr.plusminus import checked_reading
 from heocr.repairs import unpaired_brackets
 
 TURNED = {a: b for pair in ("<>", "≤≥", "()", "[]") for a, b in (pair, pair[::-1])}
@@ -227,6 +228,7 @@ def keep(words, reading: str) -> str:
     they look, whichever way the text runs, and has no "<". It may take one for a digit, so beside a comparison sign it has to
     find as many digits as there were."""
     first = " ".join(word.text for word in words)
+    reading = checked_reading(first, reading)
     compared = any(sign in first for sign in COMPARISONS) and any(word.marks_shown for word in words)
     if not compared and not (len(words) == 1 and words[0].marks_shown):
         return reading

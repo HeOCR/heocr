@@ -141,6 +141,14 @@ class CellSignTest(unittest.TestCase):
         self.assertEqual(flags, ["table_cell_sign_unconfirmed"])
         self.assertEqual(kept, raw)
 
+    def test_an_unsigned_reread_cannot_erase_the_first_reading_s_minus(self):
+        from heocr.ocr.signs import keep
+        from heocr.ocr.tesseract import OcrWord
+
+        first = [OcrWord("-7.25", [0, 0, 80, 20], 92)]
+        self.assertEqual(keep(first, "7.25"), "-7.25")
+        self.assertEqual(keep(first, "47.25"), "-7.25")
+
     def test_a_sign_the_ink_does_not_show_is_named_not_chosen(self):
         from heocr.pdf.reader import _cell_sign
 
