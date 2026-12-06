@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Learned tables: a question on several lines stays one row.** With `--tables tableformer`, a form's question printed on several lines could be cut into two rows, with the answer beside only one part of the question. When a row holds only question lines and the row beside it holds the rest of the question and the answer, a line break apart rather than a row apart, they are one row again (`table_questions_rejoined`). When the gap is in between, the rows stay as found and their question cells are flagged `row_split_unsure` (table: `table_row_split_unsure`). A question with an empty answer, a row apart, keeps its row.
+
 - **Forms ruled in light grey get their tables on scans.** heocr found a scanned table's rulings only where they are darker than mid-grey, so a form ruled in light grey (question / answer / comment tables, often printed with 0.85–0.9 grey lines) came out as loose lines of text, with no table, and its answers were not next to their questions. When no table is found, heocr now looks once more for rulings a little darker than the page's own paper. It does so only on a page that is mostly clean paper at that level, so a photo's shading isn't taken for rulings, and with the same checks as dark rulings: a closed grid on paper. Empty answers stay empty and a printed 0 stays 0.
 
 ## 0.4.5
