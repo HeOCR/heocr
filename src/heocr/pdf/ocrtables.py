@@ -180,7 +180,29 @@ def _faint_tables(image, scale: float) -> list[Table]:
     levels = gray.histogram()
     if sum(levels[:level]) > FAINT_DARK_SHARE * sum(levels):
         return []
-    return _tables_at(gray, scale, level)
+    found = _tables_at(gray, scale, level)
+    return found or _inside_faint_frames(gray, scale, level)
+
+
+FAINT_INNER_DELTA = 6  # grey levels below the paper that a form's lightest inner rulings reach, at least (seen: 9-13)
+
+
+def _inside_faint_frames(gray, scale: float, level: int) -> list[Table]:
+    """Forms whose cell rulings are lighter still than their frame: the frame is found at ``level`` but its rows and
+    columns are not. Inside each closed frame, and only there, rulings are looked for at a level close to the paper.
+    The frame is the evidence that a table is there; outside it the page is painted paper and nothing is searched."""
+    from PIL import Image
+
+    frames = [t for t in find_tables(*image_rulings(gray, scale, level), require_closed=True) if not t.rows]
+    if not frames:
+        return []
+    paper = paper_level(gray)
+    inside = Image.new("L", gray.size, paper)
+    for frame in frames:
+        box = [round(v * scale) for v in frame.bbox]
+        box = [box[0] - 2, box[1] - 2, box[2] + 3, box[3] + 3]
+        inside.paste(gray.crop(box), box[:2])
+    return _tables_at(inside, scale, paper - FAINT_INNER_DELTA)
 
 
 def _tables_at(image, scale: float, level: int = INK_LEVEL) -> list[Table]:

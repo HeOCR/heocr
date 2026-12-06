@@ -24,7 +24,8 @@ TEXTS = {40: "קיים ציוד תקין", 50: "כן", 60: "האם בוצעה ב
          100: "12", 110: "פירוט הבדיקה", 120: "מספר פריטים חסרים", 130: "0", 140: "נבדק במחסן", 30: "האם נדרש ציוד נוסף"}
 
 
-def form(*, ruling: int = FAINT, paper: int = 255, shade: bool = False):
+def form(*, ruling: int = FAINT, paper: int = 255, shade: bool = False, frame: int | None = None):
+    """``frame``: a darker grey for the outer lines only, the inner ones staying at ``ruling``."""
     from PIL import Image, ImageDraw
 
     image = Image.new("L", (px(595), px(842)), paper)
@@ -32,10 +33,12 @@ def form(*, ruling: int = FAINT, paper: int = 255, shade: bool = False):
     if shade:  # a photo's light: a third of the page darker than the paper
         draw.rectangle([0, 0, image.width, image.height // 3], fill=paper - 60)
     bottom = TOP + ROW * len(ROWS)
+    outer = ruling if frame is None else frame
     for j in range(len(ROWS) + 1):
-        draw.line([px(XS[0]), px(TOP + j * ROW), px(XS[-1]), px(TOP + j * ROW)], fill=ruling, width=1)
+        grey = outer if j in (0, len(ROWS)) else ruling
+        draw.line([px(XS[0]), px(TOP + j * ROW), px(XS[-1]), px(TOP + j * ROW)], fill=grey, width=1)
     for x in XS:
-        draw.line([px(x), px(TOP), px(x), px(bottom)], fill=ruling, width=1)
+        draw.line([px(x), px(TOP), px(x), px(bottom)], fill=outer if x in (XS[0], XS[-1]) else ruling, width=1)
     for r, row in enumerate(ROWS):
         for c, grey in enumerate(row):  # c = 0 is the rightmost column
             if grey is not None:
@@ -66,6 +69,14 @@ class FaintRulingsTest(unittest.TestCase):
 
     def test_rulings_too_close_to_the_paper_are_not_rulings(self) -> None:
         self.assertEqual(tables_in(form(ruling=240), DPI / 72), [])
+
+    def test_a_light_frame_with_near_white_cell_rulings_is_found_whole(self) -> None:
+        # UC-W's inspection forms: a frame about 25 levels below the paper, cell rulings only 9-13 below it.
+        (table,) = tables_in(form(ruling=245, frame=218), DPI / 72)
+        self.assertEqual([len(row) for row in table.rows], [3] * len(ROWS))
+
+    def test_near_white_lines_without_a_frame_are_not_searched(self) -> None:
+        self.assertEqual(tables_in(form(ruling=245), DPI / 72), [])
 
 
 class FaintFormReadTest(unittest.TestCase):
