@@ -31,8 +31,8 @@ def engine_for(doc: "Document") -> Tesseract | None:
             # document says so. Never silent.
             if "routed_model_unavailable" not in doc.flags:
                 doc.flags.append("routed_model_unavailable")
-            route = {**route, "unavailable": model}
             engine = engine_for_model(doc, None)
+            route.update(unavailable=model, **routes.model_switch("auto", engine))
         route["model"] = engine.lang if engine is not None else None
         doc.options["ocr"]["model_route"] = route
         if engine is not None:
@@ -75,7 +75,10 @@ def engine_for(doc: "Document") -> Tesseract | None:
                 domain_model = requested_model if model is None and fallback else engine.lang
                 engine.route = routes.manual_record(domain_model)
                 if model is None:
-                    engine.route.update(model=engine.lang, unavailable=requested_model)
+                    engine.route.update(model=engine.lang, unavailable=requested_model,
+                                        **routes.model_switch(requested_model, engine))
+            elif language_route := doc.options["ocr"].get("model_route"):
+                engine.route = language_route
             engine.photo_gray_otsu = settings.get("photo_gray_otsu", False)
             engine.read_marks = doc.options.get("repairs", True)
             doc._ocr_engine = engine

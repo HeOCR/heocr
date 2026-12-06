@@ -86,7 +86,8 @@ class ModelRouteTest(unittest.TestCase):
             self.assertEqual(main([str(source), "-o", str(output), "--quiet"]), 0)
         result = json.loads(output.read_text(encoding="utf-8"))
         expected = {"mode": "fixed", "domain": "modern-documents", "model": "heb",
-                    "reason": "manual_override", "unavailable": "heocr_modern_measured"}
+                    "reason": "manual_override", "unavailable": "heocr_modern_measured",
+                    "requested": "heocr_modern_measured", "effective": "heb", "switch_reason": "model_unavailable"}
         self.assertEqual(result["options"]["ocr"]["model_route"], expected)
         self.assertEqual(result["blocks"][0]["ocr"]["model_route"], expected)
         self.assertIn("routed_model_unavailable", result["flags"])
@@ -128,7 +129,8 @@ class ModelRouteTest(unittest.TestCase):
         self.assertEqual(doc.to_dict()["options"]["ocr"]["model"], "heocr_modern_measured")
         self.assertEqual(doc.blocks[0].ocr["model_route"],
                          {"mode": "fixed", "domain": "modern-documents", "model": "heb",
-                          "reason": "manual_override", "unavailable": "heocr_modern_measured"})
+                          "reason": "manual_override", "unavailable": "heocr_modern_measured",
+                          "requested": "heocr_modern_measured", "effective": "heb", "switch_reason": "model_unavailable"})
         self.assertIn("routed_model_unavailable", doc.flags)
         self.assertEqual(doc.blocks[0].ocr["lang"], "heb")
         self.assertEqual(doc.unread, [])
@@ -618,16 +620,49 @@ class ModelRouteTest(unittest.TestCase):
                 self.assertNotIn("routed_model_unavailable", doc.flags)
                 self.assertNotIn("bundled_model_unavailable", doc.flags)
 
-    def test_another_language_list_reads_with_stock(self) -> None:
-        # The default and auto use Hebrew models: a list such as heb+eng is not replaced by one of them.
-        # (The fake engine has heb only, so nothing is read here; what matters is the setting.)
-        doc = heocr.extract(SCAN, tesseract=FAKE, ocr_lang="heb+eng")
-        self.assertEqual(doc.to_dict()["options"]["ocr"]["lang"], "heb+eng")
-        self.assertNotIn("model", doc.to_dict()["options"]["ocr"])
+    def literature_scan(self) -> Path:
+        """Redraw the short lines from the invented literature-scan case."""
+        from PIL import Image, ImageDraw
+
+        image = Image.new("L", (1400, 1250), 255)
+        pen = ImageDraw.Draw(image)
+        for y, start in ((130, 610), (210, 240), (290, 340), (370, 310), (450, 290)):
+            for x in range(start, 1200, 40):
+                pen.rectangle((x, y, x + 22, y + 28), fill=30)
+        path = Path(self.tmp.name) / "literature.png"
+        image.save(path, dpi=(300, 300))
+        return path
+
+    def test_another_language_list_reads_with_stock_and_records_the_switch(self) -> None:
+        (self.tessdata / "eng.traineddata").write_bytes(b"fake eng model")
+        image = self.literature_scan()
+        doc = heocr.extract(image, tesseract=FAKE, ocr_lang="heb+eng")
+        opts = doc.to_dict()["options"]["ocr"]
+        self.assertEqual(opts["lang"], "heb+eng")
+        self.assertNotIn("model", opts)
+        self.assertEqual(opts["model_route"], {
+            "mode": "fixed", "model": "heb+eng", "requested": "heocr_modern_measured",
+            "effective": "heb+eng", "reason": "language_requires_stock",
+        })
+        self.assertEqual(doc.blocks[0].ocr["model_route"], opts["model_route"])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
         self.assertNotIn("routed_model_unavailable", doc.flags)
         self.assertNotIn("bundled_model_unavailable", doc.flags)
-        doc = heocr.extract(SCAN, tesseract=FAKE, ocr_lang="heb+eng", ocr_model="auto")
-        self.assertNotIn("model", doc.to_dict()["options"]["ocr"])
+        output = Path(self.tmp.name) / "multilingual.json"
+        with mock.patch("heocr.cli.extract", side_effect=lambda src, **opts: heocr.extract(src, **(opts | {"tesseract": FAKE}))):
+            self.assertEqual(main([str(image), "--ocr-lang", "heb+eng", "-o", str(output), "--quiet"]), 0)
+        self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["options"]["ocr"]["model_route"], opts["model_route"])
+
+    def test_explicit_hebrew_model_rejects_a_mixed_language_list(self) -> None:
+        image = self.literature_scan()
+        for model in ("auto", "modern", "modern-literature"):
+            with self.subTest(model=model), self.assertRaisesRegex(ValueError, "requires ocr_lang='heb'"):
+                heocr.extract(image, tesseract=FAKE, ocr_lang="heb+eng", ocr_model=model)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            status = main([str(image), "--ocr-lang", "heb+eng", "--ocr-model", "auto"])
+        self.assertNotEqual(status, 0)
+        self.assertIn("ocr_model='auto' requires ocr_lang='heb'", err.getvalue())
 
 
 class DownloadTest(unittest.TestCase):
