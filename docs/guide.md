@@ -132,7 +132,9 @@ calibrated profile. The deciding page is reread if the choice changes.
 Any earlier reads keep their own model and reason in the block record.
 
 The final decision appears in `options.ocr.model_route`, with the effective model on
-OCR blocks in `ocr.model_route`. The producer records each loaded model's revision
+OCR blocks in `ocr.model_route`. When Automatic selects a page model, it also
+uses the matching line reader on eligible pages. A declined line-reader request
+can be inspected in `pages[].signals.ocr_line_reader_refused`. The producer records each loaded model's revision
 and SHA-256. If the fallback model is missing, Automatic can use installed
 Tesseract Hebrew and records `routed_model_unavailable`. Missing probe models also
 appear in the decision. Manual choices use the selected pinned model directly.
@@ -465,6 +467,10 @@ text layers use their usual route. The record flags accepted ordering and
 padding changes.
 
 ### Tables continuing across pages
+
+On scans, heocr can recover closed table grids drawn with faint rulings. If a
+scanned PDF already has a usable OCR text layer, heocr can recover the grid from
+the image and put the existing text into its cells.
 
 Use `--join-tables` (Python `join_tables=True`) to export adjacent fragments
 of a supported table as one CSV or XLSX sheet. The join requires matching
@@ -826,9 +832,9 @@ The CLI prints each `unread` entry on standard error, and `-q` silences them. It
 
 ## The line reader of scans
 
-heocr 0.4.5 reads ordinary scans by default with its own line reader, `heocr_lines_modern` (16.9 MB, included in the wheel). Tesseract lays out the page and finds the lines, the reader reads each one. Tesseract's text stays where the reader is unsure, sees nothing, or can't write what is printed. Lines that are mostly in Latin letters stay Tesseract's too, except for product codes, mail addresses and temperatures in them. In Hebrew lines the reader gives the letters and digits, and signs such as +, #, &, @ and / come from Tesseract.
+heocr 0.4.6 reads ordinary scans by default with its own line reader, `heocr-reader-modern-v1.0` (16.9 MB, included in the wheel). Tesseract lays out the page and finds the lines, the reader reads each one. Tesseract's text stays where the reader is unsure, sees nothing, or can't write what is printed. Lines that are mostly in Latin letters stay Tesseract's too, except for product codes, mail addresses and temperatures in them. In Hebrew lines the reader gives the letters and digits, and signs such as +, #, &, @ and / come from Tesseract.
 
-It reads image files and PDF pages that have no text layer and are not photos, when the page is read with the default model (`heocr-tess-modern-v1.0`) in the ordinary way. Photos, pages with a text layer and the images on them, `--ocr-model auto`, the profiles and the opt-in layouts are read as before.
+It reads eligible full-page OCR on image files and PDFs with the default modern model. `--ocr-model auto` uses the matching reader after selecting a page model. Text already supplied by a PDF text layer remains on the text-layer route.
 
 **Old, pointed and literary print** has a line reader of its own, `heocr-reader-print-v1.0`. It isn't in the wheel. `heocr --download-model old-print` (or `modern-literature`, `pointed`) fetches the kind's 5.7 MB Tesseract model and the shared 30.6 MB line reader. Once the reader is cached, another print kind only needs its own Tesseract model. If you have the model already, `heocr --download-model heocr-reader-print-v1.0` fetches the reader alone. In Python: `for name in heocr.models.files_for("old-print"): heocr.models.download(name)`. It then reads the lines whenever you name the kind of print with `--ocr-model old-print`, `modern-literature` or `pointed`, and the Tesseract model of that kind keeps the lines the reader is unsure of. It also reads pages that look like photos, because scans of yellowed paper do. Without it Tesseract reads these kinds alone. The command line then says once how to get the reader, and the document is flagged `print_line_reader_unavailable`.
 

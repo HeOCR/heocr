@@ -52,7 +52,7 @@ heocr reads a photographed page piece by piece, with a small text detector that 
 
 ## What a default run uses
 
-heocr 0.4.5 from PyPI reads page images with these parts by default.
+heocr 0.4.6 from PyPI reads page images with these parts by default.
 
 | Part | Photos of pages, also inside PDFs | Scans, and images in documents |
 | --- | --- | --- |
@@ -87,6 +87,7 @@ heocr book.pdf --ocr-model old-print
 ```
 
 In Python, pass the same selector to `heocr.extract("scan.pdf", ocr_model="auto")`.
+On eligible OCR pages, Automatic uses the line reader for the chosen model.
 For a named print kind, use `heocr --download-model old-print`,
 `modern-literature` or `pointed` before selecting it. Each download brings
 the 5.7 MB Tesseract model and the shared 30.6 MB line reader, which is reused
@@ -109,7 +110,9 @@ for sustained niqqud, then compares the documents, literature and old-print
 probe scores. A clear winner routes directly. A close three-way probe matches
 the nearest calibrated domain profile. The final decision is in
 `options.ocr.model_route` and each OCR block records its effective route in
-`ocr.model_route`.
+`ocr.model_route`. When a model is substituted, the record gives the requested
+and effective models and the reason. Versioned model names such as
+`heocr-tess-modern-v1.0` work alongside the old IDs, which show a deprecation notice.
 See the [Automatic routing guide](docs/guide.md#automatic-routing-for-the-app).
 
 ## Opt-in routes and profiles
