@@ -142,11 +142,11 @@ The format is decided from the content, never from the file name. The file name 
 | | Region OCR for images on text-layer pages. | Ruled tables inside such images are read cell by cell. |
 | | Whole-page OCR for scans. | Ruled tables are read cell by cell. |
 | | Spreads (two pages side by side) are read as two, the right half first in RTL. | A web page printed from a browser has its site menu given the `navigation` role. |
-| **DOCX** | Our own WordprocessingML reader. | List numbering rendered, foot/endnotes tied to their place, hidden and white text dropped and flagged, embedded images OCR'd. |
+| **DOCX** | Our own WordprocessingML reader. | List numbering, tables, footnote and endnote links (including in cells), explicit bidi runs, and OCR for embedded images. Hidden and white text is dropped and flagged. |
 | **DOC, RTF, ODT** | LibreOffice converts to DOCX (optional, see below), then the DOCX reader. | |
-| **XLSX** | Our own reader: each sheet is a table of the rows and columns that hold a value. | Cached values only, never recalculated; numbers and dates as their format shows them; hidden sheets, rows and columns read and flagged. |
+| **XLSX** | Our own reader: each sheet is a table of the rows and columns that hold a value. | Sheet order and cell text direction, formatted numbers and dates from cached values, and cell comments. Hidden sheets, rows and columns are read and flagged. |
 | **ODS, XLS** | LibreOffice converts to XLSX, then the XLSX reader. | |
-| **PPTX** | Our own reader: slides in order, shapes in reading order by position, tables, speaker notes (role `notes`), pictures by OCR. | |
+| **PPTX** | Our own reader: slides in order and shapes in reading order by position. | Tables, inherited list labels, explicit bidi runs, speaker notes and OCR for pictures. |
 | **ODP, PPT** | LibreOffice converts to PPTX, then the PPTX reader. | |
 | **HTML** | The standard library's parser. | Encoding from the BOM, `<meta>` or windows-1255. Menus, page headers and footers get the role `navigation`. A page filled in by script is reported unread. Legislation's section numbers and margin headings are kept with their sections. |
 | **Images** (PNG, JPEG, TIFF with all frames, GIF, BMP, JPEG 2000, WebP) | OCR, each frame a page. | DPI from the file, else 300 (flagged). |

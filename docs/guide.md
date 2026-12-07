@@ -33,6 +33,18 @@ The core needs only pypdfium2, Pillow and defusedxml. It reads text-layer PDFs, 
 
 Without them, heocr still runs: the parts that need them are reported in `unread` (`ocr_route_unavailable`, `converter_unavailable`), never guessed.
 
+### Native Office input
+
+Use `heocr FILE.docx --no-convert -o result.json` for native Word files and
+the same command for `.pptx` or `.xlsx`. The Python equivalent is
+`heocr.extract(path, convert=False)`. All three use the same record as PDF.
+Word paragraphs and tables follow the document flow. PowerPoint follows the
+slide list, then positions text shapes within each slide. Excel follows the
+workbook's sheet order and the sheet's start column. Word footnotes, slide
+speaker notes and spreadsheet comments have separate roles in the record.
+The record retains explicit bidi directions and logical signed numbers.
+See [Office text direction](record.md#office-text-direction) for the fields.
+
 ### Tesseract
 
 heocr needs Tesseract's `heb` model, and `eng` for the second reading of numbers.

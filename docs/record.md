@@ -76,7 +76,7 @@ Each block has an `id` (`b0`, `b1`, …), a `kind`, a `role`, a `source`, a `too
 |---|---|
 | `body` | The document's text, in reading order |
 | `header`, `footer` | Running headers and footers, page numbers |
-| `footnote`, `endnote`, `comment` | Notes and comments, tied to their place by `note_refs` |
+| `footnote`, `endnote`, `comment` | Word notes link through `note_refs` on a paragraph or cell. Spreadsheet comments have a `note_id` such as `Sheet name!B2`. |
 | `textbox` | Text boxes and shapes outside the flow |
 | `navigation` | Site menus and footers of web pages, and of web pages printed to PDF |
 | `notes` | Speaker notes of slides |
@@ -91,6 +91,25 @@ Only `body` (and `textbox`) make up `doc.text`'s main flow. The other roles foll
 | `html` | A web page |
 | `ocr` | OCR (`tool` names the engine; `ocr` gives its settings and confidence) |
 | `none` | Nothing was read (with an unread entry) |
+
+### Office text direction
+
+Office readers keep `text` in logical order. An Arabic or Hebrew paragraph
+can contain an unchanged signed number such as `-12.50` and a Latin reference
+such as `(A7)`.
+
+- Word and PowerPoint record explicit direction ranges in `bidi_runs` on a
+  text block or table cell. Each range has `start`, `end`, `direction`
+  (`rtl` or `ltr`) and `kind`. A `run` records character-direction
+  properties. Word's `embedding` and `override` record its nested `dir`
+  and `bdo` markup. Offsets are half-open Unicode code point positions in
+  the emitted `text`. A containing range precedes its nested ranges.
+- Excel cells can carry their own `direction` from an explicit reading-order
+  setting. The table's `direction` continues to describe column order.
+- A Word `note_refs` entry has a `kind`, the linked note's `id` and an
+  `offset` in the block or cell text. The offset can equal the text length
+  for a reference at the end. The note body has the same `note_id` and
+  its own note role.
 
 ## Table cells
 

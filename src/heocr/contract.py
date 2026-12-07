@@ -11,7 +11,7 @@ import math
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypedDict
 
 SCHEMA_ID = "heocr_document.v1"
 
@@ -22,6 +22,7 @@ ROLES = ("body", "header", "footer", "footnote", "endnote", "comment", "textbox"
 SOURCES = ("text_layer", "office_xml", "converted_docx", "converted_xlsx", "converted_pptx", "html", "ocr", "none")
 PAGE_CLASSES = ("T1", "T2", "T3", "T4", "T5", "T6", "empty")
 DIRECTIONS = ("rtl", "ltr")
+BIDI_RUN_KINDS = ("run", "embedding", "override")
 UNREAD_SCOPES = ("document", "page", "block", "line", "part_line")
 
 # Strings that look like local filesystem locations. Provenance must stay path-free;
@@ -49,6 +50,19 @@ class ContractError(ValueError):
     """A record does not satisfy ``heocr_document.v1``."""
 
 
+class BidiRun(TypedDict):
+    start: int
+    end: int
+    direction: str
+    kind: str
+
+
+class NoteReference(TypedDict):
+    kind: str
+    id: str
+    offset: int
+
+
 @dataclass
 class Cell:
     text: str
@@ -62,6 +76,9 @@ class Cell:
     bbox: list[float] | None = None
     number_boxes: list[dict[str, Any]] | None = None
     normalized_number: dict[str, str] | None = field(default=None, kw_only=True)
+    direction: str | None = field(default=None, kw_only=True)
+    bidi_runs: list[BidiRun] | None = field(default=None, kw_only=True)
+    note_refs: list[NoteReference] | None = field(default=None, kw_only=True)
     _scan_box: list[float] | None = field(default=None, repr=False, compare=False, kw_only=True)
     _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)
 
@@ -77,6 +94,12 @@ class Cell:
             out["readings"] = [dict(r) for r in self.readings]
         if self.normalized_number is not None:
             out["normalized_number"] = dict(self.normalized_number)
+        if self.direction is not None:
+            out["direction"] = self.direction
+        if self.bidi_runs:
+            out["bidi_runs"] = [dict(run) for run in self.bidi_runs]
+        if self.note_refs:
+            out["note_refs"] = [dict(ref) for ref in self.note_refs]
         if self.bbox is not None:
             out["bbox"] = _round_box(self.bbox)
         boxes = _number_boxes_for_text(self.text, self.number_boxes)
@@ -153,7 +176,8 @@ class Block:
     cells: list[list[Cell]] | None = None
     lines: list[Line] | None = None
     ocr: dict[str, Any] | None = None  # for source "ocr": engine, settings, status "unverified", confidence
-    note_refs: list[dict[str, Any]] | None = None  # footnote/endnote references: kind, id, offset in text
+    note_refs: list[NoteReference] | None = None
+    bidi_runs: list[BidiRun] | None = field(default=None, kw_only=True)
     checks: dict[str, Any] | None = None  # second readings: {"numbers": checked, "agreed": agreed}
     repairs: list[dict[str, Any]] = field(default_factory=list)
     flags: list[str] = field(default_factory=list)
@@ -179,6 +203,8 @@ class Block:
             out["ocr"] = dict(self.ocr)
         if self.note_refs:
             out["note_refs"] = [dict(r) for r in self.note_refs]
+        if self.bidi_runs:
+            out["bidi_runs"] = [dict(run) for run in self.bidi_runs]
         if self.checks:
             out["checks"] = dict(self.checks)
         out["source"] = self.source
@@ -526,6 +552,31 @@ def _is_word_confidence(words: Any, text: str) -> bool:
     return True
 
 
+def _is_bidi_runs(value: Any, text: Any) -> bool:
+    if not isinstance(value, list) or not isinstance(text, str):
+        return False
+    previous = 0
+    for run in value:
+        if not isinstance(run, dict) or run.get("direction") not in DIRECTIONS or run.get("kind") not in BIDI_RUN_KINDS:
+            return False
+        start, end = run.get("start"), run.get("end")
+        if type(start) is not int or type(end) is not int or not previous <= start < end <= len(text):
+            return False
+        previous = start
+    return True
+
+
+def _is_note_refs(value: Any, text: Any) -> bool:
+    return isinstance(text, str) and isinstance(value, list) and all(
+        isinstance(ref, dict)
+        and ref.get("kind") in ("footnote", "endnote")
+        and type(ref.get("offset")) is int
+        and 0 <= ref["offset"] <= len(text)
+        and ("id" not in ref or isinstance(ref["id"], str))
+        for ref in value
+    )
+
+
 def _strings(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
@@ -633,6 +684,12 @@ def validate(payload: Any) -> list[str]:
                         errors.append(f"{where}.cells readings must be objects with a model and a text")
                     if isinstance(c, dict) and "number_boxes" in c and not _is_number_boxes(c["number_boxes"], c.get("text", "")):
                         errors.append(f"{where}.cells number_boxes must match sorted text spans and have nonempty boxes")
+                    if isinstance(c, dict) and "direction" in c and c["direction"] not in DIRECTIONS:
+                        errors.append(f"{where}.cells direction must be one of {DIRECTIONS}")
+                    if isinstance(c, dict) and "bidi_runs" in c and not _is_bidi_runs(c["bidi_runs"], c.get("text")):
+                        errors.append(f"{where}.cells bidi_runs must be sorted spans inside the text")
+                    if isinstance(c, dict) and "note_refs" in c and not _is_note_refs(c["note_refs"], c.get("text")):
+                        errors.append(f"{where}.cells note_refs must have a kind and an offset inside the text")
         elif not isinstance(block.get("text"), str):
             errors.append(f"{where}.text must be a string")
         if "slide" in block and not (isinstance(block["slide"], int) and not isinstance(block["slide"], bool) and block["slide"] >= 1):
@@ -655,15 +712,10 @@ def validate(payload: Any) -> list[str]:
                 errors.append(f"{where}.lines words must match the line and carry 0–100 confidence scores")
         if block.get("source") == "ocr" and not (isinstance(block.get("ocr"), dict) and block["ocr"].get("status") == "unverified"):
             errors.append(f"{where}.ocr must be an object with status 'unverified' for OCR text")
-        for ref in block.get("note_refs", []) or []:
-            if not (
-                isinstance(ref, dict)
-                and ref.get("kind") in ("footnote", "endnote")
-                and isinstance(ref.get("offset"), int)
-                and 0 <= ref["offset"] <= len(block.get("text", ""))
-            ):
-                errors.append(f"{where}.note_refs must have a kind and an offset inside the text")
-                break
+        if "bidi_runs" in block and not _is_bidi_runs(block["bidi_runs"], block.get("text")):
+            errors.append(f"{where}.bidi_runs must be sorted spans inside the text")
+        if "note_refs" in block and not _is_note_refs(block["note_refs"], block.get("text", "")):
+            errors.append(f"{where}.note_refs must have a kind and an offset inside the text")
         if not isinstance(block.get("repairs"), list):
             errors.append(f"{where}.repairs must be a list")
         if not _strings(block.get("flags")):

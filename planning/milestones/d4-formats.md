@@ -95,3 +95,11 @@ All slices are merged (D4a–D4h, #34–#42), plus the fixes #40 and #43. Dev sp
   - `MAX_PAGES` (2,000) and `MAX_SPAN` (1,000).
 - **Limits:** every limit is recorded in `unread` or a flag when it is reached: pages, conversion timeout, HTML size and depth, XLSX cells and merges, PPTX group depth.
 - **Open:** the 340 pages; tables in image regions on text-layer pages (T6); the site's footer menu on a browser print's last page; D2g.
+
+## D4i — Native Office fidelity for 0.4.7
+
+Extend the existing DOCX, PPTX and XLSX readers in one PR. Preserve explicit
+bidirectional runs and logical numbers, Word footnote references in cells,
+PowerPoint list style inheritance and Excel cell-level text direction in
+`heocr_document.v1`. Test with invented OOXML files. The Office worker owns
+the real-document panel for later evaluation.

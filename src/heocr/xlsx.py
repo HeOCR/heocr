@@ -59,6 +59,9 @@ _STRICT = (
 )
 S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+VML = "{urn:schemas-microsoft-com:vml}"
+VML_EXCEL = "{urn:schemas-microsoft-com:office:excel}"
+VML_SHAPES = {VML + name for name in ("shape", "rect", "roundrect", "line", "polyline", "oval", "arc", "curve", "image")}
 
 _REF = re.compile(r"([A-Z]{1,3})(\d{1,7})")
 _HEBREW = re.compile(r"[֐-׿]")
@@ -361,7 +364,7 @@ class _Book:
         self.date1904 = pr is not None and pr.get("date1904", "0").lower() in ("1", "true")
         self.sheets = [(s.get("name", ""), s.get(R + "id", ""), s.get("state", "visible")) for s in root.iter(S + "sheet")]
         self.strings = self._strings()
-        self.formats, self.xf_formats = self._styles()
+        self.formats, self.xf_formats, self.xf_directions = self._styles()
         self.locale_dates = 0
 
     def read(self, name: str) -> bytes | None:
@@ -384,19 +387,28 @@ class _Book:
         root = self.xml(name) if name else None
         return [_rich_text(si) for si in root.findall(S + "si")] if root is not None else []
 
-    def _styles(self) -> tuple[dict[int, str], list[int]]:
+    def _styles(self) -> tuple[dict[int, str], list[int], list[str | None]]:
         name = self.part("styles")
         root = self.xml(name) if name else None
         formats: dict[int, str] = dict(BUILTIN)
         xfs: list[int] = []
+        directions: list[str | None] = []
         if root is not None:
             for fmt in root.iter(S + "numFmt"):
                 if (fmt.get("numFmtId") or "").isdigit():
                     formats[int(fmt.get("numFmtId"))] = fmt.get("formatCode", "General")
             cell_xfs = root.find(S + "cellXfs")
             if cell_xfs is not None:
-                xfs = [int(x.get("numFmtId", "0")) if (x.get("numFmtId") or "0").isdigit() else 0 for x in cell_xfs.findall(S + "xf")]
-        return formats, xfs
+                base = root.find(S + "cellStyleXfs")
+                inherited = base.findall(S + "xf") if base is not None else []
+                for xf in cell_xfs.findall(S + "xf"):
+                    xfs.append(_int(xf.get("numFmtId"), 0))
+                    alignment = xf.find(S + "alignment")
+                    if alignment is None or xf.get("applyAlignment") in ("0", "false"):
+                        index = _int(xf.get("xfId"), -1)
+                        alignment = inherited[index].find(S + "alignment") if 0 <= index < len(inherited) else None
+                    directions.append({"1": "ltr", "2": "rtl"}.get(alignment.get("readingOrder")) if alignment is not None else None)
+        return formats, xfs, directions
 
     # -- one cell ------------------------------------------------------------------
     def value(self, c) -> tuple[str, list[str]]:
@@ -452,6 +464,7 @@ class _Book:
         dropped_merges = 0
         rtl = False
         drawings = 0
+        legacy_drawings = []
         header_footer: list[tuple[str, str]] = []
         row_index = -1
         for _, element in ElementTree.iterparse(io.BytesIO(data), events=("end",)):
@@ -475,7 +488,9 @@ class _Book:
                         continue
                     text, flags = self.value(c)
                     if text or flags:
-                        cells[(row_index, col_index)] = Cell(text, flags=flags)
+                        style = _int(c.get("s"), 0)
+                        direction = self.xf_directions[style] if 0 <= style < len(self.xf_directions) else None
+                        cells[(row_index, col_index)] = Cell(text, flags=flags, direction=direction)
                 element.clear()
             elif tag == S + "col":
                 if element.get("hidden", "0").lower() in ("1", "true"):
@@ -491,12 +506,18 @@ class _Book:
                         dropped_merges += 1
             elif tag == S + "sheetView":
                 rtl = element.get("rightToLeft", "0").lower() in ("1", "true")
-            elif tag == S + "drawing" or tag == S + "legacyDrawing":
+            elif tag == S + "drawing":
                 drawings += 1
+            elif tag in (S + "legacyDrawing", S + "legacyDrawingHF"):
+                legacy_drawings.append(element.get(R + "id"))
             elif tag in (S + "oddHeader", S + "oddFooter", S + "evenHeader", S + "evenFooter", S + "firstHeader", S + "firstFooter"):
                 if element.text:
                     header_footer.append(("header" if "Header" in tag else "footer", element.text))
         blocks = [Block(kind="heading", text=name, level=2, source="office_xml", tool=TOOL, direction="rtl" if rtl or _HEBREW.search(name) else "ltr", flags=["sheet_name"] + (["hidden_sheet"] if state != "visible" else []))]
+        comments = self._comments(part, name)
+        if legacy_drawings:
+            vml_parts = {rid: target for rid, typ, target in self.pkg.rels(part) if typ.endswith("/vmlDrawing")}
+            drawings += sum(not comments or not self._comment_art(vml_parts.get(rid)) for rid in legacy_drawings)
         if drawings:
             self.doc.unread.append(Unread(scope="block", reason="xlsx_drawing_not_read", detail=f"sheet {name!r}: {drawings} drawings (pictures, charts or text boxes)"))
         if dropped_cells:
@@ -508,7 +529,7 @@ class _Book:
             if state != "visible":
                 table.flags.append("hidden_sheet")
             blocks.append(table)
-        blocks += self._comments(part, name)
+        blocks += comments
         seen = set()
         for role, text in header_footer:
             clean = _header_footer_text(text)
@@ -601,6 +622,22 @@ class _Book:
         if hidden_col_set:
             flags.append("hidden_columns_read")
         return Block(kind="table", cells=rows, source="office_xml", tool=TOOL, direction="rtl" if rtl else "ltr", flags=flags)
+
+    def _comment_art(self, part: str | None) -> bool:
+        if part is None:
+            return False
+        try:
+            root = self.xml(part)
+        except (DocxError, ElementTree.ParseError, defusedxml.DefusedXmlException):
+            return False
+        if root is None:
+            return False
+        shapes = [el for el in root.iter() if el.tag in VML_SHAPES]
+        return bool(shapes) and all(
+            any(client.get("ObjectType") == "Note" for client in shape.findall(VML_EXCEL + "ClientData"))
+            and shape.find(VML + "imagedata") is None
+            for shape in shapes
+        )
 
     def _comments(self, sheet_part: str, name: str) -> list[Block]:
         out = []
