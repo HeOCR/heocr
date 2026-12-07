@@ -157,7 +157,7 @@ class _Package:
         if info.file_size > MAX_PART_BYTES:
             raise DocxError(f"part {name} is above the size limit")
         data = self.zip.read(info)
-        return data.replace(STRICT_W, TRANSITIONAL_W).replace(STRICT_REL[:-1].encode(), REL_TYPE[:-1].encode())
+        return data.replace(STRICT_W, TRANSITIONAL_W)
 
     def rels(self, part: str) -> list[tuple[str, str, str]]:
         """(id, type, target part) for a part's relationships."""
@@ -171,7 +171,10 @@ class _Package:
                 continue
             target = rel.get("Target", "")
             resolved = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(folder, target))
-            out.append((rel.get("Id", ""), rel.get("Type", ""), resolved))
+            kind = rel.get("Type", "")
+            if kind.startswith(STRICT_REL):
+                kind = REL_TYPE + kind.removeprefix(STRICT_REL)
+            out.append((rel.get("Id", ""), kind, resolved))
         return out
 
 

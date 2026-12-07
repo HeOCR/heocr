@@ -39,8 +39,9 @@ class OfficeInputTest(unittest.TestCase):
         footnote = '<w:r><w:footnoteReference w:id="3"/></w:r>'
         cell_para = docx.para(body, footnote, num_id=1)
         table = docx.table([["", "+7.00"]]).replace(docx.para(), cell_para, 1)
+        literal = "http://purl.oclc.org/ooxml/officeDocument/relationships/example"
         data = docx.Docx(
-            body=[docx.para("כותרת", outline=0), table, docx.para("סוף")],
+            body=[docx.para("כותרת", outline=0), table, docx.para(literal)],
             footnotes={3: "סכום לדוגמה בלבד"},
             abstracts=[docx.abstract_num(0, [docx.lvl(0, text="%1.")])],
             nums=[docx.num(1, 0)],
@@ -59,7 +60,7 @@ class OfficeInputTest(unittest.TestCase):
                 with self.subTest(strict=source != data, repairs=repairs):
                     record = self.read(source, repairs=repairs)
                     heading, grid, closing, note = record["blocks"]
-                    self.assertEqual((heading["kind"], closing["text"], grid["direction"]), ("heading", "סוף", "rtl"))
+                    self.assertEqual((heading["kind"], closing["text"], grid["direction"]), ("heading", literal, "rtl"))
                     first, second = grid["cells"][0]
                     number = "-12.50" if repairs else rtl_number
                     self.assertEqual((first["text"], second["text"]), (f"1. {number} (A7)", "+7.00"))
