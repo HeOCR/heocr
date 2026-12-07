@@ -4,6 +4,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## Unreleased
+
+- **An empty cell says whether it is blank.** In a table found in the image of a page under someone's OCR layer, an empty cell is now flagged `empty_no_ink` when the image is blank there, and `layer_empty_with_ink` when the image has ink the layer has no text for, such as a tick, a stamp, handwriting or text the OCR missed (the table is flagged `table_cell_ink_unread`). A row with an empty answer stays in the table, and a `0` present in the OCR layer stays a value. Scanned tables already mark unread ink (`ocr_empty_with_ink`).
+
 ## 0.4.6
 
 - **Automatic OCR keeps the line reader.** On eligible pages, `--ocr-model auto` now runs the line reader that matches the selected page model. The page record can say why a requested line reader was skipped.

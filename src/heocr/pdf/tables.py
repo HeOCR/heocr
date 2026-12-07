@@ -405,7 +405,12 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                     out_row[-1].colspan += cell["colspan"]
                     out_row[-1].bbox = _around(out_row[-1].bbox, box)
                     continue
-                out_row.append(Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=["narrow"] if narrow else [], _lines=cell_lines, bbox=box))
+                flags = ["narrow"] if narrow else []
+                if "ink" in cell and not text.strip():
+                    # A grid found in the page image under an OCR layer: an empty cell is blank paper, or ink the layer
+                    # has no text for (a mark, a stamp, handwriting, or text its OCR missed). Never the same thing.
+                    flags.append("layer_empty_with_ink" if cell["ink"] else "empty_no_ink")
+                out_row.append(Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=flags, _lines=cell_lines, bbox=box))
             # A leading sliver joins the cell after it.
             while len(out_row) > 1 and "narrow" in out_row[0].flags:
                 sliver = out_row.pop(0)
@@ -426,7 +431,8 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                 source="text_layer",
                 tool=TOOL,
                 direction="rtl" if rtl else "ltr",
-                flags=[*([] if "tableformer_proposed" in table.flags else ["ruled_table"]), *table.flags],
+                flags=[*([] if "tableformer_proposed" in table.flags else ["ruled_table"]), *table.flags,
+                       *(["table_cell_ink_unread"] if any("layer_empty_with_ink" in c.flags for r in cells_out for c in r) else [])],
                 _cell_repairs=ledger,
             )
         )
