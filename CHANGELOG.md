@@ -4,7 +4,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
-## Unreleased
+## 0.4.6
+
+- **Automatic OCR keeps the line reader.** On eligible pages, `--ocr-model auto` now runs the line reader that matches the selected page model. The page record can say why a requested line reader was skipped.
+- **The record shows which OCR model ran.** When heocr substitutes a model, the record gives the requested model, the effective model and the reason. An explicit Hebrew model or Automatic with an incompatible language list now reports an error.
+- **Signed numbers keep their sign in logical order.** OCR repairs put a leading sign before its number and preserve it when a reread omits a sign already observed. Table cells keep the raw readings and distinguish verifying a sign from changing the value. Time-limited number checks report which priority checks were left unfinished.
 
 - **Mixed PDF pages report incomplete raster text.** A searchable header or footer no longer hides text in an image body. The reader checks for missed raster lines, rereads suspicious line ends in wider crops, and reports any unresolved part with its page and box. The page record marks text selection unsafe when part of the page remains unread or needed region OCR.
 
