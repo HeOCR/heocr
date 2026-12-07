@@ -77,6 +77,7 @@ class Workbook:
                 '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                 '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
                 '<Default Extension="xml" ContentType="application/xml"/>'
+                '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>'
                 + "".join(f'<Override PartName="{name}" ContentType="{kind}"/>' for name, kind in overrides)
                 + "</Types>",
             )
@@ -94,6 +95,10 @@ class Workbook:
                     body = "".join(f'<comment ref="{ref}" authorId="0"><text><r><t>{escape(text)}</t></r></text></comment>' for ref, text in sheet.comments.items())
                     z.writestr(f"xl/comments{i}.xml", f"<comments {NS}><authors><author>a</author></authors><commentList>{body}</commentList></comments>")
                     sheet_rels.append(f'<Relationship Id="rIdC" Type="{REL}comments" Target="../comments{i}.xml"/>')
+                    sheet_rels.append(f'<Relationship Id="rIdV" Type="{REL}vmlDrawing" Target="../drawings/vmlDrawing{i}.vml"/>')
+                    z.writestr(f"xl/drawings/vmlDrawing{i}.vml",
+                               '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:x="urn:schemas-microsoft-com:office:excel">'
+                               '<v:shape><x:ClientData ObjectType="Note"/></v:shape></xml>')
                 if sheet.drawing:
                     sheet_rels.append(f'<Relationship Id="rIdD" Type="{REL}drawing" Target="../drawings/drawing{i}.xml"/>')
                 if sheet_rels:

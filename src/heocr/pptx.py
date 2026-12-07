@@ -35,6 +35,7 @@ from heocr import repairs
 from heocr.contract import Block, Cell, Document, Unread, cap_span, page_limit
 from heocr.docx.numformat import hebrew_letter, hebrew_numeral, latin_letter, roman
 from heocr.docx.reader import DocxError, _Package, image_blocks
+from heocr.office_text import OfficeText
 
 TOOL = "heocr.pptx"
 P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
@@ -152,7 +153,10 @@ class _Deck:
             if typ.endswith("/slide"):
                 self.slides.append(target)
         self.rtl_attr = (root.get("rtl") or "").lower() in ("1", "true")
+        self.default_style = root.find(P + "defaultTextStyle")
         self._layout_boxes: dict[str, dict] = {}
+        self._templates = {}
+        self._relationships: dict[str, dict[str, str]] = {}
 
     def read(self, name: str) -> bytes | None:
         data = self.pkg.read(name)
@@ -167,7 +171,61 @@ class _Deck:
         return ElementTree.fromstring(data) if data else None
 
     def rel(self, part: str, suffix: str) -> str | None:
-        return next((t for _, typ, t in self.pkg.rels(part) if typ.endswith("/" + suffix)), None)
+        if part not in self._relationships:
+            links: dict[str, str] = {}
+            for _, kind, target in self.pkg.rels(part):
+                links.setdefault(kind.rsplit("/", 1)[-1], target)
+            self._relationships[part] = links
+        return self._relationships[part].get(suffix)
+
+    def template(self, part: str | None):
+        if part not in self._templates:
+            try:
+                self._templates[part] = self.xml(part)
+            except (DocxError, ElementTree.ParseError, defusedxml.DefusedXmlException):
+                self._templates[part] = None
+                self.doc.unread.append(Unread(scope="block", reason="pptx_template_unreadable",
+                                              detail="slide layout or master could not be read"))
+        return self._templates[part]
+
+    def text_styles(self, part: str, shape) -> tuple:
+        _, ph = _nv(shape)
+        layout = self.rel(part, "slideLayout")
+        master = self.rel(layout, "slideMaster") if layout else None
+        styles = []
+        category = "otherStyle"
+        if ph is not None:
+            kind, idx = _placeholder_key(ph)
+            for name in (layout, master):
+                root = self.template(name)
+                tree = root.find(P + "cSld/" + P + "spTree") if root is not None else None
+                style_by_index = style_by_kind = None
+                for other in tree.findall(P + "sp") if tree is not None else []:
+                    _, other_ph = _nv(other)
+                    if other_ph is None:
+                        continue
+                    other_kind, other_idx = _placeholder_key(other_ph)
+                    if idx is not None and idx == other_idx:
+                        style_by_index = other.find(P + "txBody/" + A + "lstStyle")
+                        # Even a placeholder with no local style overrides the kind match.
+                        style_by_kind = None
+                        break
+                    if (idx is None or name == master) and (
+                        kind == other_kind or (kind in TITLE_TYPES and other_kind in TITLE_TYPES)
+                    ) and style_by_kind is None:
+                        style_by_kind = other.find(P + "txBody/" + A + "lstStyle")
+                style = style_by_index if style_by_index is not None else style_by_kind
+                if style is not None:
+                    styles.append(style)
+            if kind in TITLE_TYPES:
+                category = "titleStyle"
+            elif kind in ("body", "obj"):
+                category = "bodyStyle"
+        root = self.template(master)
+        if root is not None:
+            styles.append(root.find(P + "txStyles/" + P + category))
+        styles.append(self.default_style)
+        return tuple(style for style in styles if style is not None)
 
     # -- placeholder positions, inherited from the layout and the master ---------------
     def _boxes(self, part: str | None) -> dict:
@@ -176,7 +234,7 @@ class _Deck:
             return {}
         if part not in self._layout_boxes:
             boxes: dict = {}
-            root = self.xml(part)
+            root = self.template(part)
             tree = root.find(P + "cSld/" + P + "spTree") if root is not None else None
             for sp in tree.iter(P + "sp") if tree is not None else []:
                 _, ph = _nv(sp)
@@ -322,40 +380,53 @@ def reading_order(items: list[_Item], rtl: bool) -> list[_Item]:
 
 @dataclass
 class _Para:
-    text: str
+    body: OfficeText
     level: int
     rtl: bool | None
     bullet: tuple | None  # ("char", "•") / ("auto", scheme, start) / None
-    flags: list[str] = field(default_factory=list)
 
 
-def _paragraphs(body) -> list[_Para]:
-    out = []
+def _bullet(props) -> tuple | None:
+    for prop in props:
+        if prop.find(A + "buNone") is not None:
+            break
+        auto = prop.find(A + "buAutoNum")
+        if auto is not None:
+            start = auto.get("startAt", "1")
+            return ("auto", auto.get("type", "arabicPeriod"), int(start) if start.isdigit() else 1)
+        char = prop.find(A + "buChar")
+        if char is not None:
+            return ("char", char.get("char", "•"))
+        if prop.find(A + "buBlip") is not None:
+            return ("char", "•")
+    return None
+
+
+def _paragraphs(body, inherited_styles=()):
+    local_style = body.find(A + "lstStyle")
+    styles = (local_style, *inherited_styles) if local_style is not None else inherited_styles
     for p in body.findall(A + "p"):
         ppr = p.find(A + "pPr")
-        pieces = []
+        level = int(ppr.get("lvl", "0")) if ppr is not None and (ppr.get("lvl") or "0").isdigit() else 0
+        props = [ppr] if ppr is not None else []
+        for style in styles:
+            props.extend(prop for tag in (f"lvl{level + 1}pPr", "defPPr")
+                         if (prop := style.find(A + tag)) is not None)
+        rtl = next((prop.get("rtl").lower() in ("1", "true") for prop in props if "rtl" in prop.attrib), None)
+        default_rtl = next((el for prop in props if (el := prop.find(A + "defRPr/" + A + "rtl")) is not None), None)
+        text = OfficeText()
         for child in p:
             if child.tag in (A + "r", A + "fld"):
-                t = child.find(A + "t")
-                pieces.append(t.text or "" if t is not None else "")
+                value = child.findtext(A + "t") or ""
+                run_rtl = child.find(A + "rPr/" + A + "rtl")
+                run_rtl = default_rtl if run_rtl is None else run_rtl
+                if run_rtl is not None and value:
+                    direction = "ltr" if run_rtl.get("val", "1") in ("0", "false", "off") else "rtl"
+                    text.bidi_runs.append({"start": text.length, "end": text.length + len(value), "direction": direction, "kind": "run"})
+                text.append(value)
             elif child.tag == A + "br":
-                pieces.append("\n")
-        bullet = None
-        rtl = None
-        level = 0
-        if ppr is not None:
-            rtl = ppr.get("rtl").lower() in ("1", "true") if ppr.get("rtl") is not None else None
-            level = int(ppr.get("lvl", "0")) if (ppr.get("lvl") or "0").isdigit() else 0
-            if ppr.find(A + "buNone") is not None:
-                bullet = None
-            elif ppr.find(A + "buAutoNum") is not None:
-                auto = ppr.find(A + "buAutoNum")
-                start = auto.get("startAt", "1")
-                bullet = ("auto", auto.get("type", "arabicPeriod"), int(start) if start.isdigit() else 1)
-            elif ppr.find(A + "buChar") is not None:
-                bullet = ("char", ppr.find(A + "buChar").get("char", "•"))
-        out.append(_Para("".join(pieces), level, rtl, bullet))
-    return out
+                text.append("\n")
+        yield _Para(text, level, rtl, _bullet(props))
 
 
 class _SlideReader:
@@ -375,11 +446,11 @@ class _SlideReader:
             return None
         return "rtl" if _RTL_CHAR.match(strong.group()) else "ltr"
 
-    def text_blocks(self, body, role: str, *, heading: bool = False, flags=()) -> list[Block]:
+    def text_blocks(self, body, role: str, *, heading: bool = False, flags=(), styles=()) -> list[Block]:
         out = []
         counters: dict[int, int] = {}
-        for para in _paragraphs(body):
-            text = para.text
+        for para in _paragraphs(body, styles):
+            text = para.body.text
             label = None
             extra = list(flags)
             block_repairs: list[dict] = []
@@ -404,8 +475,8 @@ class _SlideReader:
             if not text.strip():
                 continue
             if self.deck.repairs_on:
-                text, marks = repairs.direction_marks(text)
-                block_repairs += repairs.record(repairs.DIRECTION_MARKS, marks)
+                block_repairs += para.body.remove_direction_marks()
+                text = para.body.text
             kind = "heading" if heading else ("list_item" if label else "text")
             out.append(
                 Block(
@@ -417,6 +488,7 @@ class _SlideReader:
                     level=1 if heading else None,
                     label=None if heading else label,
                     direction=self.direction(text, para.rtl),
+                    bidi_runs=para.body.bidi_runs or None,
                     slide=self.number,
                     repairs=block_repairs,
                     flags=extra,
@@ -452,7 +524,10 @@ class _SlideReader:
                 body = item.element.find(P + "txBody")
                 if body is not None:
                     role = "footer" if item.placeholder in FOOTER_TYPES else "body"
-                    out += self.text_blocks(body, role, heading=item.placeholder in TITLE_TYPES)
+                    out += self.text_blocks(
+                        body, role, heading=item.placeholder in TITLE_TYPES,
+                        styles=self.deck.text_styles(self.part, item.element),
+                    )
             elif item.kind == "table":
                 table = self.table(item.element)
                 if table is not None:
@@ -487,12 +562,12 @@ class _SlideReader:
                 if (tc.get("hMerge") or "").lower() in ("1", "true"):
                     continue  # covered by the gridSpan to its left
                 body = tc.find(A + "txBody")
-                lines = []
-                for block in self.text_blocks(body, "body") if body is not None else []:
+                cell_text = OfficeText()
+                for block in self.text_blocks(body, "body") if body is not None else ():
                     for entry in block.repairs:
                         table_repairs[(entry["rule"], entry["from"], entry["to"])] += entry["count"]
-                    lines.append(f"{block.label} {block.text}" if block.label else block.text)
-                text = "\n".join(lines)
+                    cell_text.append_paragraph(block)
+                text = cell_text.text
                 cell_flags: list[str] = []
                 colspan = cap_span(int(tc.get("gridSpan", "1")) if (tc.get("gridSpan") or "1").isdigit() else 1, cell_flags)
                 if (tc.get("vMerge") or "").lower() in ("1", "true"):
@@ -500,7 +575,7 @@ class _SlideReader:
                     continue
                 rowspan = cap_span(int(tc.get("rowSpan", "1")) if (tc.get("rowSpan") or "1").isdigit() else 1, cell_flags)
                 rowspan = min(rowspan, len(trs) - r)  # never beyond the table's last row
-                row.append(Cell(text, colspan=colspan, rowspan=rowspan, flags=cell_flags))
+                row.append(Cell(text, colspan=colspan, rowspan=rowspan, flags=cell_flags, bidi_runs=cell_text.bidi_runs or None))
             rows.append(row)
         if not any(c.text.strip() for row in rows for c in row):
             return None

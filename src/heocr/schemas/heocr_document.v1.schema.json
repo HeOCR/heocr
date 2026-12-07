@@ -126,11 +126,33 @@
         "confidence": {"type": ["number", "null"]}
       }
     },
+    "bidi_run": {
+      "type": "object",
+      "required": ["start", "end", "direction", "kind"],
+      "properties": {
+        "start": {"type": "integer", "minimum": 0},
+        "end": {"type": "integer", "minimum": 1},
+        "direction": {"enum": ["rtl", "ltr"]},
+        "kind": {"enum": ["run", "embedding", "override"]}
+      }
+    },
+    "note_ref": {
+      "type": "object",
+      "required": ["kind", "offset"],
+      "properties": {
+        "kind": {"enum": ["footnote", "endnote"]},
+        "id": {"type": "string"},
+        "offset": {"type": "integer", "minimum": 0}
+      }
+    },
     "cell": {
       "type": "object",
       "required": ["text"],
       "properties": {
         "text": {"type": "string"},
+        "direction": {"enum": ["rtl", "ltr"]},
+        "bidi_runs": {"type": "array", "items": {"$ref": "#/$defs/bidi_run"}},
+        "note_refs": {"type": "array", "items": {"$ref": "#/$defs/note_ref"}},
         "colspan": {"type": "integer", "minimum": 1, "maximum": 1000},
         "rowspan": {"type": "integer", "minimum": 1, "maximum": 1000},
         "flags": {"$ref": "#/$defs/flags"},
@@ -163,6 +185,7 @@
         "label": {"type": "string"},
         "note_id": {"type": "string"},
         "direction": {"enum": ["rtl", "ltr"]},
+        "bidi_runs": {"type": "array", "items": {"$ref": "#/$defs/bidi_run"}},
         "page": {"type": "integer", "minimum": 0},
         "half": {"enum": ["right", "left"]},
         "slide": {"type": "integer", "minimum": 1},
@@ -173,14 +196,7 @@
           "required": ["status"],
           "properties": {"status": {"const": "unverified"}}
         },
-        "note_refs": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["kind", "offset"],
-            "properties": {"kind": {"enum": ["footnote", "endnote"]}, "offset": {"type": "integer", "minimum": 0}}
-          }
-        },
+        "note_refs": {"type": "array", "items": {"$ref": "#/$defs/note_ref"}},
         "checks": {"type": "object"},
         "repairs": {"type": "array", "items": {"type": "object"}},
         "flags": {"$ref": "#/$defs/flags"}

@@ -20,11 +20,12 @@ import defusedxml
 from defusedxml import ElementTree
 
 from heocr import repairs
-from heocr.contract import Block, Cell, Document, Unread, cap_span, time_limit_reached, time_up
+from heocr.contract import BidiRun, Block, Cell, Document, NoteReference, Unread, cap_span, time_limit_reached, time_up
 from heocr.docx.numbering import W, Numbering
 from heocr.ocr import OcrUnavailable, block_ocr, engine_for, unavailable_reason
 from heocr.ocr.regions import MAX_RENDER_PIXELS, MIN_REGION_PX, REGION_MIN_CONFIDENCE, RENDER_DPI, has_ink, short_for_ink, text_marks
 from heocr.docx.styles import Styles, toggle
+from heocr.office_text import OfficeText
 
 TOOL = "heocr.docx"
 MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
@@ -33,6 +34,7 @@ PKG_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 STRICT_W = b"http://purl.oclc.org/ooxml/wordprocessingml/main"
 TRANSITIONAL_W = b"http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+STRICT_REL = "http://purl.oclc.org/ooxml/officeDocument/relationships/"
 
 MAX_MEMBERS = 10_000
 MAX_PART_BYTES = 256 * 1024**2
@@ -155,7 +157,7 @@ class _Package:
         if info.file_size > MAX_PART_BYTES:
             raise DocxError(f"part {name} is above the size limit")
         data = self.zip.read(info)
-        return data.replace(STRICT_W, TRANSITIONAL_W)
+        return data.replace(STRICT_W, TRANSITIONAL_W).replace(STRICT_REL[:-1].encode(), REL_TYPE[:-1].encode())
 
     def rels(self, part: str) -> list[tuple[str, str, str]]:
         """(id, type, target part) for a part's relationships."""
@@ -174,9 +176,7 @@ class _Package:
 
 
 @dataclass
-class _Paragraph:
-    text: list[str] = field(default_factory=list)
-    note_refs: list[tuple[str, str, int]] = field(default_factory=list)  # (kind, id, offset in visible text)
+class _Paragraph(OfficeText):
     flags: list[str] = field(default_factory=list)
     visible_chars: int = 0
     hidden_chars: int = 0
@@ -248,7 +248,22 @@ class _Reader:
             tag = child.tag
             if tag == W + "r":
                 self._run(child, pstyle, para, shaded, fields)
-            elif tag in (W + "hyperlink", W + "smartTag", W + "customXml", W + "ins", W + "moveTo", W + "fldSimple", W + "dir", W + "bdo"):
+            elif tag in (W + "dir", W + "bdo"):
+                direction = child.get(W + "val", "ltr")
+                if direction not in ("ltr", "rtl"):
+                    self._runs(child, pstyle, para, shaded, fields)
+                    continue
+                kind = "embedding" if tag == W + "dir" else "override"
+                start = para.length
+                run: BidiRun = {"start": start, "end": start, "direction": direction, "kind": kind}
+                index = len(para.bidi_runs)
+                para.bidi_runs.append(run)
+                self._runs(child, pstyle, para, shaded, fields)
+                if para.length == start:
+                    para.bidi_runs.pop(index)
+                else:
+                    run["end"] = para.length
+            elif tag in (W + "hyperlink", W + "smartTag", W + "customXml", W + "ins", W + "moveTo", W + "fldSimple"):
                 self._runs(child, pstyle, para, shaded, fields)
             elif tag == W + "sdt":
                 content = child.find(W + "sdtContent")
@@ -266,6 +281,7 @@ class _Reader:
         hidden = self.styles.hidden(rpr, rstyle, pstyle)
         white = not shaded and not self._shaded(rpr) and self.styles.white(rpr, rstyle, pstyle)
         pieces: list[str] = []
+        refs: list[NoteReference] = []
         for child in self._children(run):
             tag = child.tag
             if tag == W + "fldChar":
@@ -300,21 +316,24 @@ class _Reader:
                 para.flags.append("has_note_reference")
                 if not hidden:
                     kind = "footnote" if tag == W + "footnoteReference" else "endnote"
-                    offset = sum(len(t) for t in para.text) + len("".join(pieces))
-                    para.note_refs.append((kind, child.get(W + "id", ""), offset))
+                    refs.append({"kind": kind, "id": child.get(W + "id", ""), "offset": sum(map(len, pieces))})
         text = "".join(pieces)
-        if not text:
-            return
         if hidden:
-            para.hidden_chars += len(text)
-            para.flags.append("hidden_text_dropped")
+            if text:
+                para.hidden_chars += len(text)
+                para.flags.append("hidden_text_dropped")
             return
         if white and text.strip():
             para.hidden_chars += len(text)
             para.white_chars += len(text)
             para.flags.append("white_text_dropped")
             return
-        para.text.append(text)
+        rtl = self.styles.run_property(rpr, rstyle, pstyle, "rtl")
+        if text and rtl is not None:
+            direction = "ltr" if rtl.get(W + "val", "1") in ("0", "false", "off") else "rtl"
+            para.bidi_runs.append({"start": para.length, "end": para.length + len(text), "direction": direction, "kind": "run"})
+        if text or refs:
+            para.append(text, refs=refs)
         para.visible_chars += len(text.strip())
 
     def _drawing(self, element, para: _Paragraph) -> None:
@@ -361,7 +380,7 @@ class _Reader:
         pstyle = style_el.get(W + "val") if style_el is not None else None
         para = _Paragraph()
         self._runs(p, pstyle, para, shaded or self._shaded(ppr), [])
-        text = "".join(para.text)
+        text = para.text
         mark_rpr = ppr.find(W + "rPr") if ppr is not None else None
         fully_hidden = not text.strip() and para.hidden_chars > 0
         if fully_hidden or (not text and toggle(mark_rpr, "vanish")):
@@ -392,17 +411,12 @@ class _Reader:
             and not self.styles.is_toc(pstyle)
             and _LETTER.search(text) is not None
         )
-        if text or label is not None:
+        if text or label is not None or para.note_refs:
             flags = list(para.flags)
             block_repairs: list[dict] = []
-            refs = list(para.note_refs)
             if self.doc.options.get("repairs", True):
-                original = text
-                text, marks = repairs.direction_marks(text)
-                block_repairs += repairs.record(repairs.DIRECTION_MARKS, marks)
-                if marks:
-                    # Offsets move back by the marks removed before them.
-                    refs = [(k, i, o - sum(1 for ch in original[:o] if ch in "\u200e\u200f\u061c")) for k, i, o in refs]
+                block_repairs += para.remove_direction_marks()
+                text = para.text
             label_text = label.text if label is not None else ""
             if label is not None and label.fmt == "bullet" and self.doc.options.get("repairs", True):
                 label_text, changes = repairs.symbol_font_bullet(label_text)
@@ -429,7 +443,8 @@ class _Reader:
                     label=label_text or None,
                     note_id=note_id,
                     direction=direction,
-                    note_refs=[{"kind": k, "id": i, "offset": o} for k, i, o in refs] or None,
+                    note_refs=para.note_refs or None,
+                    bidi_runs=para.bidi_runs or None,
                     repairs=block_repairs,
                     flags=flags,
                 )
@@ -453,27 +468,29 @@ class _Reader:
         return image_blocks(self.doc, data, role, note_id, source="office_xml", tool=TOOL)
 
     # -- tables ---------------------------------------------------------------
-    def _cell_text(self, tc, table_repairs: Counter) -> tuple[str, list[str]]:
+    def _cell(self, tc, table_repairs: Counter) -> Cell:
         tcpr = tc.find(W + "tcPr")
         shaded = self._shaded(tcpr)
-        lines: list[str] = []
+        body = OfficeText()
         flags: list[str] = []
         for block in self.blocks(tc, "body", shaded=shaded):
             for entry in block.repairs:
                 table_repairs[(entry["rule"], entry["from"], entry["to"])] += entry["count"]
             if block.kind == "table":
                 flags.append("nested_table")
-                lines.extend(" | ".join(c.text.replace("\n", " ") for c in row) for row in block.cells or [])
+                for row in block.cells or []:
+                    if body.parts:
+                        body.append("\n")
+                    for i, cell in enumerate(row):
+                        if i:
+                            body.append(" | ")
+                        body.append(cell.text.replace("\n", " "), cell.bidi_runs or (), cell.note_refs or ())
             elif block.kind == "figure":
                 flags.append("image_not_read")
             else:
-                text = block.text
-                if block.label:
-                    joiner = "" if "label_suffix_nothing" in block.flags else " "
-                    text = f"{block.label}{joiner}{text}"
-                lines.append(text)
+                body.append_paragraph(block)
             flags.extend(f for f in block.flags if f in ("hidden_text_dropped", "white_text_dropped"))
-        return "\n".join(lines), flags
+        return Cell(body.text, flags=flags, bidi_runs=body.bidi_runs or None, note_refs=body.note_refs or None)
 
     def table(self, tbl, role: str, note_id: str | None) -> Block:
         tblpr = tbl.find(W + "tblPr")
@@ -504,13 +521,12 @@ class _Reader:
                     span_el = tcpr.find(W + "gridSpan") if tcpr is not None else None
                     span = int(span_el.get(W + "val")) if span_el is not None and (span_el.get(W + "val") or "").isdigit() else 1
                     vmerge = tcpr.find(W + "vMerge") if tcpr is not None else None
-                    text, cell_flags = self._cell_text(cell_el, table_repairs)
-                    span = cap_span(span, cell_flags)
-                    cell = Cell(text=text, colspan=span, flags=cell_flags)
+                    cell = self._cell(cell_el, table_repairs)
+                    span = cell.colspan = cap_span(span, cell.flags)
                     if vmerge is not None and vmerge.get(W + "val", "continue") == "continue" and column in open_merges:
                         open_merges[column].rowspan += 1
                         cell.flags.append("merged_above")
-                        if text.strip():
+                        if cell.text.strip():
                             cell.flags.append("merged_cell_has_text")
                     elif vmerge is not None and vmerge.get(W + "val") == "restart":
                         open_merges[column] = cell
