@@ -29,8 +29,12 @@ def text_band(image) -> tuple[int, int, int, int] | None:
     ink = np.asarray(sample) < paper_level(sample) - 30
     rows = ink.sum(axis=1)
     peak = int(rows.max())
-    if peak < 2 or peak >= .8 * sample.width:
-        return None  # dust or a ruling across most of the crop
+    if peak < 2:
+        return None  # dust
+    ink_columns = np.flatnonzero(ink.any(axis=0))
+    ink_width = int(ink_columns[-1] - ink_columns[0]) + 1
+    if peak >= .8 * ink_width:
+        return None  # a ruling across the content, even on a page with wide blank margins
     occupied = np.flatnonzero(rows >= max(2, .08 * peak))
     if len(occupied) < 3:
         return None

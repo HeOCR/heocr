@@ -67,6 +67,14 @@ class LineCropTest(unittest.TestCase):
                 self.assertIsNone(text_band(picture(kind)))
         self.assertIsNone(text_band(Image.new("L", (32, 144), "white")))
 
+    def test_ruled_band_with_blank_margins_is_not_a_line_crop(self):
+        image = Image.new("L", (480, 140), "white")
+        draw = ImageDraw.Draw(image)
+        for x in range(104, 350, 24):
+            draw.rectangle((x, 51, x + 24, 86), outline=0, width=2)
+            draw.line((x + 9, 61, x + 12, 74), fill=0, width=2)
+        self.assertIsNone(text_band(image))
+
     def test_default_and_explicit_auto_choose_old_print_on_a_short_line(self):
         old, modern = (routes.model_for(k) for k in ("old-print", routes.DEFAULT_DOMAIN))
         inputs = {(old, 7): result("שנינו", 97), (modern, 7): result("שנינו", 48)}
