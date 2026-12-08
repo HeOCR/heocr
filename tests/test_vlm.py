@@ -51,6 +51,7 @@ class WholePageVlmTest(unittest.TestCase):
         self.assertEqual([p["route"] for p in record["pages"]], ["vlm", "vlm"])
         self.assertEqual([b.kind for b in doc.blocks], ["text", "table", "text"] * 2)
         self.assertEqual(doc.blocks[0].text, "מסמך לדוגמה & נספח")
+        self.assertEqual(record["blocks"][1]["cells"][1][0], {"text": "", "flags": ["merged_above"]})
         self.assertEqual(table_grid(doc.blocks[1]),
                          ([["שם", "סכום\nבשקלים", ""], ["", "17", ""]], [(0, 0, 2, 1), (0, 1, 1, 2)]))
         self.assertTrue(all(b["ocr"]["status"] == "unverified" for b in record["blocks"]))

@@ -53,12 +53,18 @@ def _table(fragment: str) -> Block:
     cells = [[_cell(cell) for cell in _children(row)] for row in rows]
     if not any(cells) or any(cell.rowspan > len(cells) - index for index, row in enumerate(cells) for cell in row):
         raise ValueError("invalid merged rows")
-    # Exporters use the same placement routine for logical RTL columns and implied span continuations.
+    # Reuse the exporter's placement and put the implied continuations in the JSON record too.
     from heocr.docx.writer import _grid
 
-    if any(sum(span for _, _, span in row) > 1024 for row in _grid(cells)):
+    grid = _grid(cells)
+    if any(sum(span for _, _, span in row) > 1024 for row in grid):
         raise ValueError("table exceeds the column limit")
-    return Block("table", cells=cells, direction=direction)
+    rows = [
+        [cell if cell is not None else Cell("", colspan=span, flags=["merged_above"] if kind == "continue" else [])
+         for kind, cell, span in row]
+        for row in grid
+    ]
+    return Block("table", cells=rows, direction=direction)
 
 
 def transcription(text: str) -> tuple[list[Block], bool]:
