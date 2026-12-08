@@ -266,9 +266,26 @@ def order_official_folio(blocks: list[Block], first: int, width: float, height: 
                 break
     if len(folios) != 1 or folios[0] is page[-1]:
         return False
+    if any(block.kind == "table" for block in page) or _has_aligned_numeric_rows(page, .88 * height):
+        return False
     folio = folios[0]
     blocks[first:] = [block for block in page if block is not folio] + [folio]
     return True
+
+
+def _has_aligned_numeric_rows(blocks: list[Block], footer_top: float) -> bool:
+    """Leave table-like runs intact even when OCR returned them as text blocks."""
+    boxes = sorted((line.bbox for block in blocks for line in block.lines or ()
+                    if line.bbox and line.bbox[3] < footer_top and len(_DIGITS.findall(line.text)) >= 3),
+                   key=lambda box: box[1])
+    run = 1
+    for above, below in zip(boxes, boxes[1:]):
+        height = min(above[3] - above[1], below[3] - below[1])
+        aligned = max(abs(above[0] - below[0]), abs(above[2] - below[2])) <= height
+        run = run + 1 if aligned and 0 <= below[1] - above[3] <= 2 * height else 1
+        if run >= 3:
+            return True
+    return False
 
 
 def _ordered(blocks: list[Block]) -> list[Block]:

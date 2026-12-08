@@ -112,6 +112,16 @@ class OfficialFolioOrderTest(unittest.TestCase):
                 self.assertFalse(order_official_folio(blocks, 0, 600, 800))
                 self.assertEqual(blocks, original)
 
+    def test_table_blocks_and_number_rows_read_as_prose_keep_their_order(self):
+        imprint = paragraph(50, 200, 740, text="ספר החוקים 42, יום דמיוני")
+        folio = paragraph(540, 552, 740, text="17")
+        table = Block("table", page=1, bbox=[30, 120, 415, 180], source="ocr")
+        plain_rows = [paragraph(32 + i, 410 - i, 120 + 15 * i, text=f"כמות {i} 12 34") for i in range(3)]
+        for body in ([table], plain_rows):
+            blocks = [*body, folio, imprint]
+            self.assertFalse(order_official_folio(blocks, 0, 600, 800))
+            self.assertEqual(blocks, [*body, folio, imprint])
+
 
 class ParagraphOrderTest(unittest.TestCase):
     def test_reconnects_a_column_and_keeps_every_line_and_owner(self):
