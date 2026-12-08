@@ -79,6 +79,8 @@
 
 **Order of the PRs:** D2a, D2b and D2h can go first, in parallel. D2e comes next. D2c and D2d follow D2b. D2f follows D2e, and D2g comes last.
 
+**D2e25** adds opt-in punctuation repair on modern raster prose, building on D2b and D2e20. Visible ink and same-crop corroboration must agree at an unambiguous word boundary. The repair preserves signed figures and mixed-script codes.
+
 ## Repair rules (D2c)
 
 Each rule needs its evidence before it fires, and logs what it changed.
@@ -93,6 +95,7 @@ Each rule needs its evidence before it fires, and logs what it changed.
 | `pdf_bidi_punctuation` | A visible glyph in the PDF uniquely matches one of the target marks in its embedded font. Parentheses and square brackets require a Hebrew line without Latin or numeric runs. Any inline single-character ActualText agrees with the observed glyph identity. | restore the logical round bracket, square bracket or curly quote at its original position | D2c3 |
 | `ocr_date_bracket_order` | An RTL OCR line has only a closing bracket after a day and an opening bracket before its four-digit year, with a Hebrew Gregorian month between them. The date must be valid and moving the pair must balance the OCR block. | move the parentheses to the date's outer edges | D2c |
 | `ocr_mark_shape` | In an OCR line, the ink in the box Tesseract gives a bracket, "<" or ">" opens clearly to one side, and the characters before and after it in the text agree on the way the text runs there. A bracket whose shape is unclear may go by its partner in the same word. | the mark that shape stands for in that direction; "≤" or "≥" where a level bar lies under the sign | 0.4.1 |
+| `ocr_boundary_punctuation` | Detached punctuation ink lies between two independently matched words, and a reread of the same line crop confirms the mark at that boundary. | insert or replace one period, comma, colon or semicolon | D2e25 |
 | `font_private_use` | **Dropped in D2c2 for lack of evidence.** On the dev split, no font with broken private-use codes names its glyphs. The 2016 David subset (F01A = ם and so on) has no `post` and no `cmap` table; the other David (F8FF for נ) has `post` format 3, which carries no names. Private-use codes from symbol fonts (Wingdings, Symbol, Webdings, Dingbats) are signs, not letters, and no longer count as broken. The remaining T3 pages go to D2d. | — | D2c2 |
 | `symbol_font_bullet` | a private-use symbol-font code at line or cell start, before a space | → • (moved from D1) | D2b |
 

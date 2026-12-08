@@ -2911,7 +2911,7 @@ PLAIN_REREAD_PIECE = 4  # words: a line this short may be a table cell
 PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by side, and the reading is a scrambled table
 PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
-                         "tick_boxes", "digit_boxes", "under_stamps", "line_reader"}
+                         "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation"}
 BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
@@ -4342,7 +4342,14 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     scan_marks = settings.get("form_scan_marks") and page_class == "T5" and not camera_jpeg
     form_grid = doc._form_grid_recovery and page_class == "T5"
     form_before_table = any(table.leading_form_words for table in unruled)
-    line_records = _OcrLineRecords() if record_lines or gated or scan_marks or form_grid or form_before_table else None
+    review_punctuation = (settings.get("boundary_punctuation") and doc.options.get("repairs", True) and page_class == "T5"
+                          and not (doc._photo or camera_jpeg or grids or rectified or unruled or doc._hybrid)
+                          and ("boundary_punctuation_review", index) not in doc._ocr_engines)
+    if review_punctuation:
+        from heocr.models import LINE_READER
+
+        review_punctuation = getattr(doc._crnn, "sha256", None) == LINE_READER.sha256 and hasattr(engine, "recognize_line_batch")
+    line_records = _OcrLineRecords() if record_lines or gated or scan_marks or form_grid or form_before_table or review_punctuation else None
     running = [line for line in result.lines if id(line) not in taken]
     late_rows = []
     if doc._rtl and not (doc._photo or camera_jpeg):
@@ -4463,7 +4470,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if _line_model_reads(doc):
         from heocr.ocr.crnn import read_page_lines
 
-        read += read_page_lines(doc, doc.blocks[first:], page_image, scale)
+        if review_punctuation:
+            from heocr.ocr.boundary_punctuation import Review
+
+            review = Review(doc, engine, line_records.by_line, index)
+            read += read_page_lines(doc, doc.blocks[first:], page_image, scale, punctuation=review)
+        else:
+            read += read_page_lines(doc, doc.blocks[first:], page_image, scale)
     if stamps and image is ticks_on:
         unsure = [[v / scale for v in box] for box in overprint.covered(untabled.lines, stamps)]  # read, but not surely
         signals["ocr_under_stamps"] = {"places": [[round(v / scale, 1) for v in p.bbox] for p in stamps],
