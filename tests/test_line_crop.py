@@ -105,6 +105,17 @@ class LineCropTest(unittest.TestCase):
         self.assertEqual(doc.unread, [])
         self.assertIn("ocr_line_crop", doc.pages[0].flags)
 
+    def test_padding_and_magnification_respect_the_render_budget(self):
+        image = picture()
+        max_pixels = image.width * image.height
+        modern = routes.model_for(routes.DEFAULT_DOMAIN)
+        instances, mocked = engines({(modern, 7): result("פרק", 92)})
+        with mocked, patch("heocr.ocr.line_crop.MAX_RENDER_PIXELS", max_pixels):
+            doc = heocr.extract(encoded(image), ocr_line_reader=False)
+        recognized, = instances[modern].recognize.call_args.args
+        self.assertLessEqual(recognized.width * recognized.height, max_pixels)
+        self.assertEqual(doc.text.strip(), "פרק")
+
     def test_near_ties_keep_the_default_model(self):
         modern, literature, old = (routes.model_for(domain) for domain in routes.SCAN_DOMAINS)
         _, mocked = engines({(modern, 7): result("טקסט", 91), (literature, 7): result("טקסט", 94),

@@ -8,7 +8,7 @@ import math
 
 from heocr.contract import Page, Unread, time_up
 from heocr.ocr import OcrUnavailable, engine_for, engine_for_model, routes, unavailable_reason
-from heocr.ocr.regions import paper_level
+from heocr.ocr.regions import MAX_RENDER_PIXELS, paper_level
 from heocr.ocr.tesseract import DEFAULT_PSM, OcrResult
 
 _SINGLE_LINE = 7
@@ -115,9 +115,14 @@ def read_line_crop(doc, index, image, scale, width, height, signals, flags, band
     # A tiny line magnified with its whole frame is easier to read. Retain the
     # same pixels and padding for every model and put resulting boxes back.
     zoom = min(3, max(1, math.ceil(24 / (band[3] - band[1]))))
-    enlarged = image if zoom == 1 else image.resize((zoom * image.width, zoom * image.height), Image.Resampling.BICUBIC)
     pad = 10
-    crop = ImageOps.expand(enlarged, border=pad, fill=paper_level(image))
+    while (zoom * image.width + 2 * pad) * (zoom * image.height + 2 * pad) > MAX_RENDER_PIXELS:
+        if zoom == 1:
+            pad = 0  # the image reader already bounded the original frame
+            break
+        zoom -= 1
+    enlarged = image if zoom == 1 else image.resize((zoom * image.width, zoom * image.height), Image.Resampling.BICUBIC)
+    crop = ImageOps.expand(enlarged, border=pad, fill=paper_level(image)) if pad else enlarged
     dpi = min(2400, max(1, round(scale * zoom * 72)))
     engine, reading = _engine_and_reading(doc, crop, dpi, automatic)
     signals.update(ocr_line_crop=True, ocr_line_crop_dpi=dpi)
