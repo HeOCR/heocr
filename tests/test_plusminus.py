@@ -155,6 +155,18 @@ class CellSignTest(unittest.TestCase):
         separator = [OcrWord("10-", [0, 0, 80, 20], 92)]
         self.assertEqual(keep(separator, "10"), "10")
 
+    def test_rereads_preserve_the_witnessed_minus_glyph(self):
+        from heocr.ocr.settle import settle
+        from heocr.ocr.signs import keep
+        from heocr.ocr.tesseract import OcrWord
+
+        for raw in ("−2.25%", "2.25%−"):
+            with self.subTest(raw=raw):
+                first = [OcrWord(raw, [0, 0, 80, 20], 92)]
+                self.assertEqual(keep(first, "2.25%"), "−2.25%")
+                self.assertEqual(number_value("−2.25%"), {"sign": "-", "digits": "2.25", "unit": "%"})
+        self.assertEqual(settle("ערך 2.25", "ערך −2.25", [("ערך", 90), ("−2.25", 90)]), "ערך −2.25")
+
     def test_a_sign_the_ink_does_not_show_is_named_not_chosen(self):
         from heocr.pdf.reader import _cell_sign
 

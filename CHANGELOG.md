@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **A number reread preserves a recognized minus glyph.** If the reread leaves out the sign but agrees on the digits and unit, heocr keeps the original minus in front of the value.
+
 - **Cropped lines keep confidently read inline Latin codes.** Balanced parenthesized codes keep their punctuation when both readings agree on the surrounding Hebrew, the signs, and the code's letters and figures apart from common lookalikes.
 
 - **PDF fallback catches more broken text layers and missed image text.** When different visible glyphs repeatedly decode to the same question mark, the affected page can use OCR and records the broken mapping. Image-region OCR also retries visible text lines skipped by the first read. Unresolved lines keep their page and box.
