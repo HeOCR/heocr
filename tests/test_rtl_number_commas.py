@@ -57,6 +57,7 @@ class RtlNumberCommasTest(unittest.TestCase):
                      "51,47, 62, 78%", "שורה 51,47, 62, 78"):
             self.assertEqual(restore(text, words, image), text)
         self.assertEqual(restore(BEFORE, [replace(words[0], unconfirmed=True), *words[1:]], image), BEFORE)
+        self.assertEqual(restore(BEFORE, [replace(words[0], text="47"), *words[1:]], image), BEFORE)
 
     def test_scanned_page_requires_opt_in_and_repairs(self):
         image = Image.new("L", (210, 260), 245)

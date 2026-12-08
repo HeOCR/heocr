@@ -54,7 +54,10 @@ def _comma(gray, box, digits, next_gap):
 
 def restore(text, words, image):
     """Use the existing digit readings and check every printed separator."""
-    if len(words) < 3 or not _LIST.fullmatch(text) or text.count(",") not in (len(words) - 1, len(words)):
+    count = text.count(",")
+    if len(words) < 3 or not _LIST.fullmatch(text) or count not in (len(words) - 1, len(words)):
+        return text
+    if sum(word.text.count(",") for word in words) != count:
         return text
     placed = []
     for word in words:
@@ -75,7 +78,7 @@ def restore(text, words, image):
     gray = image if image.mode == "L" else image.convert("L")
     gaps = [right[0] - left[2] for (right, _), (left, _) in zip(placed, placed[1:])]
     separators = [_comma(gray, box, len(token), gap) for (box, token), gap in zip(placed, [*gaps, None], strict=True)]
-    if any(mark is not True for mark in separators[:-1]) or separators[-1] is None or sum(separators) != text.count(","):
+    if any(mark is not True for mark in separators[:-1]) or separators[-1] is None or sum(separators) != count:
         return text
     fixed = " ".join(token + ("," if comma else "") for token, comma in zip(digits, separators, strict=True))
     return text if " ".join(text.split()) == fixed else fixed

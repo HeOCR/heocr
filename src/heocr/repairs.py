@@ -165,8 +165,8 @@ OCR_RTL_NUMBER_COMMAS = Rule(
     reason="OCR can join adjacent numbers at a comma and change their order in an RTL list.",
     example=("51,47, 62, 78", "47, 51, 62, 78"),
     formats=("ocr",),
-    evidence="The existing word boxes and the final reading agree on the digit strings. Each printed comma is isolated "
-             "on the left of its number, and the comma count agrees with the final reading.",
+    evidence="The word and line readings agree on the digit strings and number of commas. Each printed comma is isolated "
+             "on the left of its number, and all commas are accounted for by their ink.",
 )
 
 OCR_SIGN_ORDER = Rule(
