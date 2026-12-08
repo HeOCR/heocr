@@ -160,6 +160,15 @@ OCR_BOUNDARY_PUNCTUATION = Rule(
              "crop confirms the mark and both adjacent words at the same locations.",
 )
 
+OCR_RTL_NUMBER_COMMAS = Rule(
+    rule_id="ocr_rtl_number_commas",
+    reason="OCR can join adjacent numbers at a comma and change their order in an RTL list.",
+    example=("51,47, 62,", "47, 51, 62,"),
+    formats=("ocr",),
+    evidence="The existing word boxes and the final reading agree on the digit strings. Each printed comma is isolated "
+             "on the left of its number, and the comma count agrees with the final reading.",
+)
+
 OCR_SIGN_ORDER = Rule(
     rule_id="ocr_sign_order",
     reason="An OCR engine can emit a signed number in visual instead of logical order.",
@@ -249,7 +258,7 @@ RULES: dict[str, Rule] = {
     rule.rule_id: rule
     for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, LATIN_WRAP_BRACKETS,
                  HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
-                 OCR_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
+                 OCR_RTL_NUMBER_COMMAS, OCR_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT)
 }
 

@@ -115,6 +115,7 @@ def extract(
     ocr_issuer_staggered_lanes: bool = False,
     ocr_footer_order: bool = False,
     ocr_boundary_punctuation: bool = False,
+    ocr_rtl_number_commas: bool = False,
     ocr_official_order: bool = False,
     ocr_retry_empty: bool = False,
     ocr_straighten_photos: bool = False,
@@ -210,6 +211,7 @@ def extract(
     in standalone phone images before cell OCR. It is independent of the line reread.
     ``ocr_boundary_punctuation=True`` enables an experimental repair for visibly supported
     punctuation between words on raster prose pages read by the bundled modern line reader.
+    ``ocr_rtl_number_commas=True`` preserves visibly separated numbers in RTL lists on scans.
     ``ocr_phone_geometry=True`` enables perspective-corrected line OCR on phone images with
     supported page edges. Use a capture declaration or camera JPEG metadata.
     ``ocr_phone_max_edge`` optionally bounds the working raster's long edge in pixels for
@@ -406,6 +408,8 @@ def extract(
         raise ValueError("ocr_line_reader needs OCR")
     if ocr_boundary_punctuation and not ocr:
         raise ValueError("ocr_boundary_punctuation needs OCR")
+    if ocr_rtl_number_commas and not ocr:
+        raise ValueError("ocr_rtl_number_commas needs OCR")
     if ocr_router not in (None, "v2", "specialist"):
         raise ValueError("ocr_router must be 'v2' or 'specialist'")
     specialist_config = None
@@ -671,6 +675,7 @@ def extract(
     for name, enabled in (("retry_empty", ocr_retry_empty), ("straighten_photos", ocr_straighten_photos),
                           ("flag_numbers", ocr_flag_numbers),
                           ("boundary_punctuation", ocr_boundary_punctuation),
+                          ("rtl_number_commas", ocr_rtl_number_commas),
                           ("drop_leaders", ocr_drop_leaders),
                           ("try_turns", ocr_try_turns)):
         if enabled and doc._ocr_settings is not None:
