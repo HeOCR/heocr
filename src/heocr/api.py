@@ -116,6 +116,7 @@ def extract(
     ocr_footer_order: bool = False,
     ocr_boundary_punctuation: bool = False,
     ocr_official_order: bool = False,
+    ocr_verified_gutters: bool = False,
     ocr_retry_empty: bool = False,
     ocr_straighten_photos: bool = False,
     ocr_flag_numbers: bool = False,
@@ -268,6 +269,8 @@ def extract(
     is the same either way.
     ``ocr_footer_order=True`` moves an isolated footer after the body on fast-mix
     scanner and issuer OCR pages.
+    ``ocr_verified_gutters=True`` splits already recognized notes and numerical table cells
+    where adjacent rows establish a clear gap. It defaults to false.
     ``ocr_official_order=True`` puts a detached folio after the closing text on
     scanned Hebrew gazettes when its imprint is recognized on the same row.
     ``photo_preprocess="gray-otsu"`` explicitly selects internal Otsu thresholding for the
@@ -404,6 +407,8 @@ def extract(
         raise ValueError("ocr_photo_pieces needs OCR")
     if ocr_line_reader and not ocr:
         raise ValueError("ocr_line_reader needs OCR")
+    if ocr_verified_gutters and not ocr:
+        raise ValueError("ocr_verified_gutters needs OCR")
     if ocr_boundary_punctuation and not ocr:
         raise ValueError("ocr_boundary_punctuation needs OCR")
     if ocr_router not in (None, "v2", "specialist"):
@@ -632,6 +637,9 @@ def extract(
     if ocr_layout is not None:
         doc._ocr_settings["layout"] = ocr_layout
         doc.options["ocr"]["layout"] = ocr_layout
+    if ocr and ocr_verified_gutters:
+        doc._ocr_settings["verified_gutters"] = True
+        doc.options["ocr"]["verified_gutters"] = True
     if ocr and ocr_official_order:
         doc._ocr_settings["official_order"] = True
         doc.options["ocr"]["official_order"] = True

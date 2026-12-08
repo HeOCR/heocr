@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Opt-in scan gutter splitting.** `--ocr-verified-gutters` uses the OCR words already read to separate right margin notes and numeric table cells where multiple rows corroborate a gutter. It records affected pages and cells.
+
 - **Cropped lines keep confidently read inline Latin codes.** Balanced parenthesized codes keep their punctuation when both readings agree on the surrounding Hebrew, the signs, and the code's letters and figures apart from common lookalikes.
 
 - **PDF fallback catches more broken text layers and missed image text.** When different visible glyphs repeatedly decode to the same question mark, the affected page can use OCR and records the broken mapping. Image-region OCR also retries visible text lines skipped by the first read. Unresolved lines keep their page and box.

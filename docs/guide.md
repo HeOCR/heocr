@@ -929,6 +929,8 @@ and decides which piece comes first. It works on scans. Pages with a text layer 
 joined two columns line by line. Photos keep the photo route's order. Where it is unsure, the rules' order stays. Pages it ordered carry the flag `reading_order_network`,
 and `options.reading_order` names the model's SHA-256. Its licence and training sources are in `NOTICE.order`.
 
+`--ocr-verified-gutters` (Python `ocr_verified_gutters=True`) enables experimental splitting of right-margin notes and numeric table cells on Hebrew scans. The reader uses the word boxes and text from its existing reads. It acts only where several rows corroborate a gap. The page record names affected note lines or gives counts of located and split cells. The option is off by default.
+
 For scanned Hebrew gazettes, `--ocr-official-order` (Python `ocr_official_order=True`) moves a detached outer-margin
 page number after the imprint and closing text when the imprint is recognized on the same row. It is off by default.
 Pages it reorders carry `ocr_official_folio_order`. The recognized text and boxes are preserved. Pages with tables
