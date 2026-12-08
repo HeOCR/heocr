@@ -90,6 +90,8 @@ PROBE_MIN_WORDS = 3
 _PROBE_SCORE_SCALE = 100_000
 _PROBE_MARGIN = 4_000
 _LINE_PROBE_MARGIN = 1_000  # require a clear lead on the same crop, without page-score centers
+_OLD_LINE_MARGIN = 3_000   # prefer historical print within three confidence points on a Hebrew line
+_OLD_LINE_MIN_SCORE = 0.85
 _PROBE_CENTERS = {
     DEFAULT_DOMAIN: (540, -430, 93_510),
     "modern-literature": (-110, -600, 92_570),
@@ -282,6 +284,14 @@ def choose_line_crop(doc, readings, unavailable) -> str:
     ranked = sorted(scores, key=scores.get, reverse=True)
     domain = ranked[0] if ranked else DEFAULT_DOMAIN
     reason = "line_crop_print_probe" if scores else "line_crop_no_comparable_text"
+    if scores.get("old-print", 0.0) >= _OLD_LINE_MIN_SCORE:
+        old_text = _plain(readings["old-print"].lines[0].text)
+        letters = [char for char in old_text if char.isalpha()]
+        hebrew = sum("א" <= char <= "ת" for char in letters)
+        if (hebrew >= 2 and hebrew == len(letters)
+                and round((scores[domain] - scores["old-print"]) * _PROBE_SCORE_SCALE) <= _OLD_LINE_MARGIN):
+            doc._route = _decision("old-print", "line_crop_hebrew_print_probe", scores=scores, **evidence)
+            return "old-print"
     if (DEFAULT_DOMAIN in scores and domain != DEFAULT_DOMAIN
             and round((scores[domain] - scores[ranked[1]]) * _PROBE_SCORE_SCALE) < _LINE_PROBE_MARGIN):
         domain, reason = DEFAULT_DOMAIN, "line_crop_probe_close"

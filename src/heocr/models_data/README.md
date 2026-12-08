@@ -2,7 +2,7 @@
 lines that stand or are upside down (`heocr/ocr/wayup.py`, which pins its sha256), Apache-2.0 like heocr.
 Notice: `NOTICE.orient-v1`. It is not fetched at build time.
 
-The release wheel bundles four more files here, and nothing else. The release build fetches them by their
+The release wheel bundles additional files listed below. The release build fetches them by their
 pinned revision (`scripts/fetch_models.py`), checks their size and sha256 against `heocr/models.py`, and
 the repository does not hold them. A GitHub install has none of them.
 
@@ -17,6 +17,10 @@ the repository does not hold them. A GitHub install has none of them.
 - `heocr_lines_modern.onnx`: the line reader of scans, HeOCR's own. Licence: `LICENSE.heocr_lines_modern`.
   Notice: `NOTICE.heocr_lines_modern`. Credits for the texts of its training sheets:
   `CREDITS.heocr_lines_modern.txt`.
+- `heocr_phist_measured.traineddata`: the recognizer for historical print. Licence and notice:
+  `LICENSE.heocr_phist_measured`, `NOTICE.heocr_phist_measured`.
+- `heocr_lines_print.onnx`: the line reader for old, literary and pointed print. Licence and notice:
+  `LICENSE.heocr_lines_print`, `NOTICE.heocr_lines_print`. Credits: `CREDITS.heocr_lines_print.txt`.
 
 The cache (`$HEOCR_MODELS`, or the user's cache folder) is looked at first, then these files; the sha256
 of each is checked, and a wrong file in the cache does not hide a good one here.

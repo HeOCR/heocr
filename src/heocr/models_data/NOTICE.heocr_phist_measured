@@ -1,0 +1,49 @@
+heb_rivok and heb_rivok_lite, Hebrew models for Tesseract OCR
+Copyright 2026 Rivok Labs
+
+heb_rivok is a fine-tuned derivative of the tessdata_best "script/Hebrew" model, and
+heb_rivok_lite of the tessdata_best "heb" model (https://github.com/tesseract-ocr/tessdata_best),
+Copyright Google, licensed under the Apache License, Version 2.0.
+
+Their training text includes the Hebrew and English training text and word lists of
+tesseract-ocr/langdata_lstm (https://github.com/tesseract-ocr/langdata_lstm), licensed under
+the Apache License, Version 2.0.
+
+Training images were rendered with fonts under the SIL Open Font License 1.1 (Google Fonts
+Hebrew families, SIL Ezra, Liberation), the GNU FreeFont licence, the DejaVu fonts licence and
+GPL-2.0 with font exception (Culmus). No font is distributed with these models.
+
+Version 2.0 was also trained on:
+- printed lines from public-domain books scanned on Wikimedia Commons, labelled with their
+  validated Hebrew Wikisource transcriptions (CC BY-SA 4.0, Hebrew Wikisource contributors);
+- Miqra according to the Masorah (Hebrew Wikisource, CC BY-SA 4.0,
+  https://en.wikisource.org/wiki/User:Dovi/Miqra_according_to_the_Masorah);
+- the Mishnah (Torat Emet, public domain) and Project Ben-Yehuda texts (public domain);
+- modern Hebrew text from Hebrew Wikipedia (CC BY-SA 4.0, Hebrew Wikipedia contributors), vowelled
+  with dicta-il/dictabert-large-char-menaked (CC BY 4.0, Dicta).
+
+The exact documents and source files are listed in training/v2/. The training lines themselves
+are published as the dataset Rivok/tesseract-heb-rivok-v2-lines on Hugging Face (CC BY-SA 4.0,
+with the credits above).
+
+The example pages in examples/ use public-domain scans from Wikimedia Commons (National Library
+of Israel) with reference text from Hebrew Wikisource (CC BY-SA 4.0). Examples are generated
+locally by the scripts and not distributed in this repository.
+
+HeOCR P-hist MEASURED, a modified fine-tune of Rivok Full by HeOCR.
+Rivok Labs model and source: https://github.com/RivoksLab/tesseract-heb-rivok
+Rivok model and weights: https://huggingface.co/Rivok/tesseract-heb-rivok
+HeOCR distributes these weights under Apache-2.0.
+
+Training includes Rivok v2 lines and Wikisource-derived HeOCR line pairs,
+including labels under CC BY-SA 4.0. Credit to Rivok Labs, Hebrew Wikisource
+contributors and the HeOCR line-pair curators.
+https://huggingface.co/datasets/Rivok/tesseract-heb-rivok-v2-lines
+https://doi.org/10.5281/zenodo.24571580
+https://doi.org/10.5281/zenodo.24572438
+https://creativecommons.org/licenses/by-sa/4.0/
+
+The v1.1 revision uses HeOCR Hebrew Print Line Pairs v1.1 and v2 part 1,
+together with Rivok v2 replay and HeOCR synthetic historical print.
+Credits for archive sources and paired public text are listed with the data.
+https://huggingface.co/datasets/HeOCR/hebrew-print-line-pairs/tree/v2-p1/v2/p1-ops707

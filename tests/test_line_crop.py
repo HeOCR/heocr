@@ -62,6 +62,7 @@ def engines(readings, missing=()):
 class LineCropTest(unittest.TestCase):
     def test_single_band_and_reject_multiline_blank_and_rule(self):
         self.assertIsNotNone(text_band(picture()))
+        self.assertIsNotNone(text_band(picture().crop((24, 0, 100, 32))))
         for kind in ("two", "blank", "rule"):
             with self.subTest(kind=kind):
                 self.assertIsNone(text_band(picture(kind)))
@@ -74,6 +75,14 @@ class LineCropTest(unittest.TestCase):
             draw.rectangle((x, 51, x + 24, 86), outline=0, width=2)
             draw.line((x + 9, 61, x + 12, 74), fill=0, width=2)
         self.assertIsNone(text_band(image))
+
+    def test_short_neighbor_fragment_at_the_edge_stays_outside_the_band(self):
+        image = Image.new("L", (210, 38), "white")
+        draw = ImageDraw.Draw(image)
+        for x in (42, 56, 70, 84, 98, 112):
+            draw.rectangle((x, 0, x + 4, 4), fill=0)
+            draw.rectangle((x, 13, x + 6, 26), fill=0)
+        self.assertGreaterEqual(text_band(image)[1], 5)
 
     def test_default_and_explicit_auto_choose_old_print_on_a_short_line(self):
         old, modern = (routes.model_for(k) for k in ("old-print", routes.DEFAULT_DOMAIN))
@@ -126,12 +135,21 @@ class LineCropTest(unittest.TestCase):
 
     def test_near_ties_keep_the_default_model(self):
         modern, literature, old = (routes.model_for(domain) for domain in routes.SCAN_DOMAINS)
-        _, mocked = engines({(modern, 7): result("טקסט", 91), (literature, 7): result("טקסט", 94),
-                            (old, 7): result("טקסט", 94.1)})
+        _, mocked = engines({(modern, 7): result("טקסט", 94), (literature, 7): result("טקסט", 94.1),
+                            (old, 7): result("טקסט", 80)})
         with mocked:
             doc = heocr.extract(encoded(picture()), ocr_line_reader=False)
         route = doc.options["ocr"]["model_route"]
         self.assertEqual((route["domain"], route["reason"]), (routes.DEFAULT_DOMAIN, "line_crop_probe_close"))
+
+    def test_old_print_is_preferred_only_for_comparable_hebrew(self):
+        old, modern = (routes.model_for(k) for k in ("old-print", routes.DEFAULT_DOMAIN))
+        for text, expected in (("דוגמה", old), ("דוגמה LAB", modern)):
+            with self.subTest(text=text):
+                _, mocked = engines({(old, 7): result(text, 93), (modern, 7): result(text, 95)})
+                with mocked:
+                    doc = heocr.extract(encoded(picture()), ocr_line_reader=False)
+                self.assertEqual(doc.options["ocr"]["model_route"]["model"], expected)
 
     def test_missing_models_and_explicit_model(self):
         old, modern = (routes.model_for(k) for k in ("old-print", routes.DEFAULT_DOMAIN))

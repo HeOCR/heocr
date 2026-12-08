@@ -2935,7 +2935,7 @@ def _own_line_reader(doc: Document, page_class, signals):
     chosen its engine. A provisional OCR result never selects the line reader
     for the final reading.
     """
-    from heocr.models import LINE_READERS
+    from heocr.models import LINE_READERS, PRINT_LINE_READER
 
     settings = doc._ocr_settings or {}
     original = doc._crnn
@@ -2948,7 +2948,7 @@ def _own_line_reader(doc: Document, page_class, signals):
         nonlocal selected_lang
         lang = getattr(engine, "lang", None)
         model = LINE_READERS.get(lang)
-        named = model is not None and not model[0].bundled
+        named = model is not None and model[0].name == PRINT_LINE_READER.name
         if original is not None:
             reason = "custom_line_reader"
         elif not eligible:

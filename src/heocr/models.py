@@ -7,9 +7,11 @@ The registry includes HeOCR's releases and optional upstream components.
   the user supplies by path, or one downloaded on purpose with ``heocr --download-model NAME``
   (``download()``). The download is checked against the pinned sha256 and size before it is
   kept.
-- **Bundled files.** Four files ship inside the wheel (``heocr/models_data/``) and need no download:
-  the default recognizer ``heocr_modern_measured``, the photo detector ``ppocrv5_mobile_det``, the
-  network that flattens photographed sheets ``uvdoc_flat_int8`` and the line reader of scans ``heocr_lines_modern``.
+- **Bundled files.** The wheel (``heocr/models_data/``) includes:
+  the default recognizer ``heocr_modern_measured``, the old-print recognizer ``heocr_phist_measured``,
+  the photo detector ``ppocrv5_mobile_det``, the
+  network that flattens photographed sheets ``uvdoc_flat_int8``, and the modern and historical
+  line readers ``heocr_lines_modern`` and ``heocr_lines_print``.
   They are the ones flagged ``bundled``; every other model is a download. The release build fetches
   them by their pins (``scripts/fetch_models.py``); they are never committed, so a source
   install (for example from GitHub) has none of them and falls back as documented.
@@ -134,11 +136,11 @@ LINE_READER = ReleasedModel(
     url="https://huggingface.co/HeOCR/heocr-reader-modern/resolve/569a601b9349deb7ed743b28cb3a5d204966f0a5/heocr-reader-modern-v1.0.onnx",
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="569a601b9349deb7ed743b28cb3a5d204966f0a5", suffix=".onnx")
 
-# The line reader of old, pointed and literary print: a download, used when one of their Tesseract models is asked for and it is here.
+# The bundled line reader for old, pointed and literary print.
 PRINT_LINE_READER = ReleasedModel(
     name="heocr_lines_print", sha256="6cfe4d23cc823aab4c2dee4de704555bbb4adbc3982cfe1793a8356ae4036ff8", size=30_638_224,
     url="https://huggingface.co/HeOCR/heocr-reader-print/resolve/bc5a1b2608617bbeff88907edf6bf00f683d4a21/heocr-reader-print-v1.0.onnx",
-    doi=None, licence="Apache-2.0", hf_revision="bc5a1b2608617bbeff88907edf6bf00f683d4a21", suffix=".onnx")
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="bc5a1b2608617bbeff88907edf6bf00f683d4a21", suffix=".onnx")
 
 MODELS: dict[str, ReleasedModel] = {
     model.name: model
@@ -148,7 +150,7 @@ MODELS: dict[str, ReleasedModel] = {
                   "17b957f3998d334efda3208bdd49e334e7c4d4da760291e73fec7b013d5ca680", "24615080", bundled=True),
         _measured("heocr_phist_measured", "old-print", "heocr-tess-oldprint",
                   "d0b76e181a541ff8f94fab0b00fe95bd95a4f284", "heocr-tess-oldprint-v1.1",
-                  "d30f49a830390e90177240b55515c3ba4cd2646250dc34799bc2b4963f3fddd8", "24581274"),
+                  "d30f49a830390e90177240b55515c3ba4cd2646250dc34799bc2b4963f3fddd8", "24581274", bundled=True),
         _measured("heocr_literature", "modern-literature", "heocr-tess-literature",
                   "3d0ac705c1160de30655d981e66474e9c396e2b2", "heocr-tess-literature-v1.0",
                   "98e460d2b7de924371d94dccd16e6b6803537b31892e3830979c97ddb7d58c50", "24620176"),
@@ -229,13 +231,15 @@ def other_files() -> dict[str, ReleasedModel]:
 
 
 def files_for(name: str) -> tuple[str, ...]:
-    """The files to download for a model or a kind of print (``old-print``, ``modern-literature``, ``pointed``): the Tesseract model, and
-    the line reader that goes with it unless the wheel has it. In Python: ``for name in files_for("old-print"): download(name)``."""
+    """The files to download for a model or a kind of print.
+
+    Include the print line reader so the same command also works in a source install.
+    """
     from heocr.ocr.routes import candidates
 
     model = candidates().get(name) or internal_model_name(name)
     reader = LINE_READERS.get(model)
-    return (model,) if reader is None or reader[0].bundled else (model, reader[0].name)
+    return (model,) if reader is None or reader[0] == LINE_READER else (model, reader[0].name)
 
 
 class ModelError(RuntimeError):

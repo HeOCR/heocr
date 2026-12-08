@@ -872,8 +872,9 @@ class BundledAndRoutesTest(unittest.TestCase):
     def test_the_bundled_files_are_the_default_recognizer_and_the_photo_detector(self) -> None:
         with mock.patch.dict(models.MODELS, clear=False):
             models.MODELS.pop("heocr_test")
-            bundled = {m.name for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.SHEET_FLATTENER, models.LINE_READER) if m.bundled}
-        self.assertEqual(bundled, {"heocr_modern_measured", "ppocrv5_mobile_det", "uvdoc_flat_int8", "heocr_lines_modern"})
+            bundled = {m.name for m in (*models.MODELS.values(), *models.other_files().values()) if m.bundled}
+        self.assertEqual(bundled, {"heocr_modern_measured", "heocr_phist_measured", "ppocrv5_mobile_det",
+                                   "uvdoc_flat_int8", "heocr_lines_modern", "heocr_lines_print"})
         self.assertEqual(models.PHOTO_DETECTOR.suffix, ".onnx")
         for old in ("heocr_modern_v1", "heocr_oldprint_v1"):
             self.assertFalse(models.MODELS[old].bundled, old)
@@ -894,8 +895,7 @@ class BundledAndRoutesTest(unittest.TestCase):
         wheel_path = self.cache / "test.whl"
         detector = replace(models.PHOTO_DETECTOR, sha256=hashlib.sha256(self.body).hexdigest(), size=len(self.body))
         args = ["--check-wheel", str(wheel_path), "--model", "ppocrv5_mobile_det"]
-        with mock.patch.object(models, "PHOTO_DETECTOR", detector), \
-                mock.patch("scripts.fetch_models.PHOTO_DETECTOR", detector):
+        with mock.patch.object(models, "PHOTO_DETECTOR", detector):
             with ZipFile(wheel_path, "w") as wheel:
                 self.add_own_model(wheel)
                 wheel.writestr("heocr/models_data/ppocrv5_mobile_det.onnx", self.body)
@@ -947,7 +947,7 @@ class BundledAndRoutesTest(unittest.TestCase):
         for domain in routes.DOMAINS:
             model = models.MODELS[routes.model_for(domain)]
             self.assertEqual((model.domain, model.bundled, model.licence),
-                             (domain, domain == routes.DEFAULT_DOMAIN, "Apache-2.0"))
+                             (domain, domain in (routes.DEFAULT_DOMAIN, "old-print"), "Apache-2.0"))
             self.assertRegex(model.sha256, r"^[0-9a-f]{64}$")
             self.assertRegex(model.hf_revision, r"^[0-9a-f]{40}$")
             self.assertIn(f"/resolve/{model.hf_revision}/", model.url)

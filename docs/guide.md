@@ -10,7 +10,7 @@ heocr needs Python 3.11 or later and, for OCR, [Tesseract](#tesseract) with its 
 pip install heocr
 ```
 
-The release wheel is about 31 MB and includes four model files, so a first read needs no further model download: the default Hebrew recognizer (`heocr-tess-modern-v1.0`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`), the network that flattens photographed sheets (`heocr-flatten-uvdoc-v1.0`) and the [line reader of scans](#the-line-reader-of-scans) (`heocr-reader-modern-v1.0`). They are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. For the other models, run `heocr --download-model auto` once (`--download-model NAME` also accepts a packaged model or a named print kind).
+The release wheel includes recognizers and [line readers](#the-line-reader-of-scans) for modern and historical print (`heocr-tess-modern-v1.0`, `heocr-reader-modern-v1.0`, `heocr-tess-oldprint-v1.1` and `heocr-reader-print-v1.0`). It also includes the photograph text detector (`ppocrv5_mobile_det`) and page flattening network (`heocr-flatten-uvdoc-v1.0`). Model files are checked against their pinned SHA-256 when used. A valid copy in the model cache (`HEOCR_MODELS`, or the user cache folder) takes precedence over the packaged copy. For the other models, run `heocr --download-model auto` once. `--download-model NAME` also accepts a packaged model or a named print kind.
 
 An install from GitHub (`pip install git+https://github.com/HeOCR/heocr`) has none of these files, because the repository does not hold them. The CLI then warns, uses installed stock Tesseract and records `routed_model_unavailable`; photos are read the ordinary way and flagged `photo_detector_unavailable`. `heocr --download-model` with `heocr-tess-modern-v1.0`, `ppocrv5_mobile_det` and `heocr-reader-modern-v1.0` adds the files one by one. With the recognizer but without the line reader, Tesseract reads scans alone, and the document is flagged `line_reader_unavailable`.
 
@@ -168,7 +168,10 @@ matrix and routing decisions without saving recognized text. Keep the results lo
 
 A standalone image with one horizontal band of text is read as a single line.
 With the default model setting, heocr can choose among the installed print
-models for that line. A close print-kind probe keeps the modern documents reader.
+models for that line. On a Hebrew-only line, a confident historical read within
+the probe margin uses the bundled old-print reader. One line crop can contain
+the edge of a neighboring line. The reader excludes a short edge fragment and
+keeps full lines in the page layout path.
 Install the optional readers with
 `heocr --download-model auto`. An explicit model such as `--ocr-model old-print`
 takes precedence. The record shows `ocr_line_crop`, the effective segmentation
@@ -858,7 +861,7 @@ heocr 0.4.6 reads ordinary scans by default with its own line reader, `heocr-rea
 
 It reads eligible full-page OCR on image files and PDFs with the default modern model. `--ocr-model auto` uses the matching reader after selecting a page model. Text already supplied by a PDF text layer remains on the text-layer route.
 
-**Old, pointed and literary print** has a line reader of its own, `heocr-reader-print-v1.0`. It isn't in the wheel. `heocr --download-model old-print` (or `modern-literature`, `pointed`) fetches the kind's 5.7 MB Tesseract model and the shared 30.6 MB line reader. Once the reader is cached, another print kind only needs its own Tesseract model. If you have the model already, `heocr --download-model heocr-reader-print-v1.0` fetches the reader alone. In Python: `for name in heocr.models.files_for("old-print"): heocr.models.download(name)`. It then reads the lines whenever you name the kind of print with `--ocr-model old-print`, `modern-literature` or `pointed`, and the Tesseract model of that kind keeps the lines the reader is unsure of. It also reads pages that look like photos, because scans of yellowed paper do. Without it Tesseract reads these kinds alone. The command line then says once how to get the reader, and the document is flagged `print_line_reader_unavailable`.
+**Old, pointed and literary print** share the `heocr-reader-print-v1.0` line reader. The wheel includes the reader and the old-print Tesseract model. `heocr --download-model old-print` (or `modern-literature`, `pointed`) can also explicitly fetch the kind's 5.7 MB Tesseract model and the shared 30.6 MB line reader into the local model cache. The reader runs when you name the kind of print with `--ocr-model old-print`, `modern-literature` or `pointed`. The matching Tesseract model keeps the lines the reader is unsure of. It also reads pages that look like photos, because scans of yellowed paper do. Without the line reader, Tesseract reads these kinds alone. The command line then says how to get it, and the document is flagged `print_line_reader_unavailable`.
 
 - **To turn it off:** `--no-ocr-line-reader`, or `ocr_line_reader=False` in Python.
 - **Time:** on one core of an Apple M4 the modern line reader added about 0.5 to 1 second per scan page in local timing (one gazette page took 4.7 seconds with it and 3.9 seconds with it off).

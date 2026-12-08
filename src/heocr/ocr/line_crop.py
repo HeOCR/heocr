@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 import math
+from typing import NamedTuple
 
 from heocr.contract import Page, Unread, time_up
 from heocr.ocr import OcrUnavailable, engine_for, engine_for_model, routes, unavailable_reason
@@ -16,9 +17,18 @@ _RAW_LINE = 13
 _MIN_RAW_CONFIDENCE = 50
 
 
-def text_band(image) -> tuple[int, int, int, int] | None:
-    """Bound the ink of one horizontal text band, in the original image pixels."""
-    if image.width < 3 * image.height or image.height < 5:
+class TextBand(NamedTuple):
+    left: int
+    top: int
+    right: int
+    bottom: int
+    crop_top: int
+    crop_bottom: int
+
+
+def text_band(image) -> TextBand | None:
+    """Locate the text band and any edge fragments to trim, in original pixels."""
+    if image.width < 2 * image.height or image.height < 5:
         return None
 
     import numpy as np
@@ -42,32 +52,53 @@ def text_band(image) -> tuple[int, int, int, int] | None:
     # separated by the whitespace between lines.
     groups = np.split(occupied, np.flatnonzero(np.diff(occupied) > max(2, .06 * sample.height)) + 1)
     groups = [group for group in groups if rows[group].sum() >= .13 * rows[occupied].sum()]
-    if len(groups) != 1:
+    if not groups:
         return None
-    top, bottom = int(groups[0][0]), int(groups[0][-1]) + 1
+    main = max(groups, key=lambda group: group[-1] - group[0])
+    top, bottom = int(main[0]), int(main[-1]) + 1
+    top_limit, bottom_limit = 0, sample.height
+    for group in groups:
+        if group is main:
+            continue
+        # A tight line cut from a page can include the edge of its neighbor.
+        # A second full-height row, or an interior row, still needs page layout.
+        if group[-1] - group[0] + 1 >= .75 * (bottom - top):
+            return None
+        if group[0] <= 1:
+            top_limit = int(group[-1]) + 1
+        elif group[-1] >= sample.height - 2:
+            bottom_limit = int(group[0])
+        else:
+            return None
     # Include punctuation above or below the main text band.
     pad = max(1, (bottom - top) // 4)
-    top, bottom = max(0, top - pad), min(sample.height, bottom + pad)
+    top, bottom = max(top_limit, top - pad), min(bottom_limit, bottom + pad)
     _, columns = np.nonzero(ink[top:bottom])
     left, right = int(columns.min()), int(columns.max()) + 1
     if right - left < bottom - top:
         return None
-    return (math.floor(left * image.width / sample.width), math.floor(top * image.height / sample.height),
-            math.ceil(right * image.width / sample.width), math.ceil(bottom * image.height / sample.height))
+    return TextBand(
+        math.floor(left * image.width / sample.width), math.floor(top * image.height / sample.height),
+        math.ceil(right * image.width / sample.width), math.ceil(bottom * image.height / sample.height),
+        math.ceil(top_limit * image.height / sample.height), math.floor(bottom_limit * image.height / sample.height),
+    )
 
 
 def _read(engine, image, dpi, stop):
     """A bounded single-line read with the existing raw-line fallback."""
-    for psm in (_SINGLE_LINE, _RAW_LINE):
+    from PIL import ImageOps
+
+    for psm, normalize in ((_SINGLE_LINE, False), (_RAW_LINE, False), (_SINGLE_LINE, True)):
         if stop():
             break
         try:
-            result = engine.recognize(image, dpi=dpi, psm=psm)
+            crop = ImageOps.autocontrast(image) if normalize else image
+            result = engine.recognize(crop, dpi=dpi, psm=psm)
         except OcrUnavailable:
             continue
         if len(result.lines) != 1 or not any(c.isalnum() for c in result.lines[0].text):
             continue
-        if psm == _SINGLE_LINE or (result.mean_confidence or 0) >= _MIN_RAW_CONFIDENCE:
+        if (psm == _SINGLE_LINE and not normalize) or (result.mean_confidence or 0) >= _MIN_RAW_CONFIDENCE:
             return result, psm
     return None
 
@@ -95,11 +126,11 @@ def _engine_and_reading(doc, crop, dpi, automatic):
     return engine_for(doc), readings.get(domain)
 
 
-def _image_ocr_line(result, zoom, pad, width, height):
+def _image_ocr_line(result, zoom, pad, width, height, top):
     """Return the one OCR line and its words in the original frame."""
     def box(coords):
-        return [max(0, min(edge, (value - pad) / zoom))
-                for value, edge in zip(coords, (width, height, width, height), strict=True)]
+        return [max(0, min(edge, (value - pad) / zoom + offset))
+                for value, edge, offset in zip(coords, (width, height, width, height), (0, top, 0, top), strict=True)]
 
     line = result.lines[0]
     words = [replace(word, bbox=box(word.bbox)) for word in line.words]
@@ -116,16 +147,19 @@ def read_line_crop(doc, index, image, scale, width, height, signals, flags, band
     automatic = settings["model"] == "auto" or (
         settings["model"] == routes.model_for(routes.DEFAULT_DOMAIN) and settings.get("fallback_to_stock")
     )
-    # A tiny line magnified with its whole frame is easier to read. Retain the
-    # same pixels and padding for every model and put resulting boxes back.
-    zoom = min(3, max(1, math.ceil(24 / (band[3] - band[1]))))
+    # Read the chosen horizontal band and retain the side bearings of the crop.
+    # Every model gets the same image, and the records use the original frame.
+    strip = image
+    if band.crop_top or band.crop_bottom < image.height:
+        strip = image.crop((0, band.crop_top, image.width, band.crop_bottom))
+    zoom = min(3, max(1, math.ceil(24 / (band.bottom - band.top))))
     pad = 10
-    while (zoom * image.width + 2 * pad) * (zoom * image.height + 2 * pad) > MAX_RENDER_PIXELS:
+    while (zoom * strip.width + 2 * pad) * (zoom * strip.height + 2 * pad) > MAX_RENDER_PIXELS:
         if zoom == 1:
             pad = 0  # the image reader already bounded the original frame
             break
         zoom -= 1
-    enlarged = image if zoom == 1 else image.resize((zoom * image.width, zoom * image.height), Image.Resampling.BICUBIC)
+    enlarged = strip if zoom == 1 else strip.resize((zoom * strip.width, zoom * strip.height), Image.Resampling.BICUBIC)
     crop = ImageOps.expand(enlarged, border=pad, fill=paper_level(image)) if pad else enlarged
     dpi = min(2400, max(1, round(scale * zoom * 72)))
     engine, reading = _engine_and_reading(doc, crop, dpi, automatic)
@@ -134,7 +168,7 @@ def read_line_crop(doc, index, image, scale, width, height, signals, flags, band
     chars = 0
     if reading is not None:
         result, psm = reading
-        line = _image_ocr_line(result, zoom, pad, *image.size)
+        line = _image_ocr_line(result, zoom, pad, *image.size, band.crop_top)
         first = len(doc.blocks)
         with _own_line_reader(doc, "T5", signals) as select:
             if select is not None:
@@ -165,7 +199,7 @@ def read_line_crop(doc, index, image, scale, width, height, signals, flags, band
         else:
             reason, detail = "ocr_found_no_text", "single-line image contains ink but OCR returned no text"
         flags.append(reason)
-        doc.unread.append(Unread(scope="line", reason=reason, page=index, bbox=[value / scale for value in band], detail=detail))
+        doc.unread.append(Unread(scope="line", reason=reason, page=index, bbox=[value / scale for value in band[:4]], detail=detail))
     doc.pages.append(Page(index, width, height, "T5", "ocr" if engine is not None else "none", signals,
                           {"chars_total": 0, "chars_read": 0, "chars_ocr": max(0, chars),
                            "status": "ocr" if chars > 0 else "unread"}, flags))
