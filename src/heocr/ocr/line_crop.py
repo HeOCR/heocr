@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 import math
+import re
 
 from heocr.contract import Page, Unread, time_up
 from heocr.ocr import OcrUnavailable, engine_for, engine_for_model, routes, unavailable_reason
@@ -14,6 +15,12 @@ from heocr.ocr.tesseract import DEFAULT_PSM, OcrResult
 _SINGLE_LINE = 7
 _RAW_LINE = 13
 _MIN_RAW_CONFIDENCE = 50
+_HEBREW_RUN = re.compile(r"([א-ת֑-ׇ]+)")
+_INLINE_CODE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\((?=[^()]*[A-Za-z])(?=[^()]*[0-9])[^()]+\)")
+_LATIN = re.compile(r"[A-Za-z]")
+_SIGN = re.compile(r"[+−-]")
+_LOOKALIKES = str.maketrans("OIl", "011")
+_MIN_INLINE_CODE_CONFIDENCE = 85
 
 
 def text_band(image) -> tuple[int, int, int, int] | None:
@@ -106,6 +113,30 @@ def _image_ocr_line(result, zoom, pad, width, height):
     return replace(line, bbox=box(line.bbox), words=words)
 
 
+def _keep_inline_codes(first, second: str) -> str:
+    """Keep a confident parenthesized Latin code between unchanged Hebrew runs."""
+    if not _INLINE_CODE.search(first.text):
+        return second
+    first_words = [word for word in first.words if _LATIN.search(word.text)]
+    if (not first_words
+            or sum(word.confidence for word in first_words) < _MIN_INLINE_CODE_CONFIDENCE * len(first_words)):
+        return second
+    before, after = (_HEBREW_RUN.split(text) for text in (first.text, second))
+    if len(before) < 5 or before[1::2] != after[1::2]:
+        return second
+
+    def letters_and_figures(text):
+        return "".join(char for char in text if char.isalnum()).translate(_LOOKALIKES)
+
+    for index in range(2, len(before) - 1, 2):
+        original, revised = before[index], after[index]
+        if (_INLINE_CODE.search(original)
+                and _SIGN.findall(original) == _SIGN.findall(revised)
+                and letters_and_figures(original) == letters_and_figures(revised)):
+            after[index] = original
+    return "".join(after)
+
+
 def read_line_crop(doc, index, image, scale, width, height, signals, flags, band):
     from PIL import Image, ImageOps
 
@@ -145,6 +176,18 @@ def read_line_crop(doc, index, image, scale, width, height, signals, flags, band
                 revised = chars + read_page_lines(doc, doc.blocks[first:], image, scale)
                 if revised > 0:
                     chars = revised
+                    if engine.lang == routes.model_for(routes.DEFAULT_DOMAIN) and len(doc.blocks) == first + 1:
+                        block = doc.blocks[first]
+                        mixed = _keep_inline_codes(line, block.text)
+                        if mixed != block.text:
+                            from heocr.textflags import text_flags
+
+                            chars += len("".join(mixed.split())) - len("".join(block.text.split()))
+                            stale = set(text_flags(block.text))
+                            block.text = block.lines[0].text = mixed
+                            block.lines[0]._align_words()
+                            block.flags[:] = [flag for flag in block.flags if flag not in stale] + text_flags(mixed)
+                            signals["ocr_line_crop_inline_code"] = "tesseract"
                 else:
                     doc.blocks[first:] = original
                     signals["ocr_line_crop_reader_fallback"] = "empty_neural_read"
