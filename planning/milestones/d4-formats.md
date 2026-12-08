@@ -103,3 +103,11 @@ bidirectional runs and logical numbers, Word footnote references in cells,
 PowerPoint list style inheritance and Excel cell-level text direction in
 `heocr_document.v1`. Test with invented OOXML files. The Office worker owns
 the real-document panel for later evaluation.
+
+## D4j — Office comparison output adapters for 0.4.6–0.4.7
+
+Map emitted Docling JSON, MarkItDown Markdown and Unstructured elements for DOCX,
+PPTX and XLSX, plus Pandoc JSON for DOCX, into `heocr_document.v1`. Preserve
+emitted structure and provenance without rereading the source Office package.
+Verify the supported matrix on invented fixtures. Eval owns the separately
+registered Office v1 read command and scoring projection.
