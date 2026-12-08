@@ -22,6 +22,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **Opt-in punctuation repair on modern scans.** `--ocr-boundary-punctuation` restores a period, comma, colon or semicolon where detached ink and a second reading of the same line crop agree on its position.
 
+- **A number reread preserves a recognized minus glyph.** If the reread leaves out the sign but agrees on the digits and unit, heocr keeps the original minus in front of the value.
+
 ## 0.4.6
 
 - **Automatic OCR keeps the line reader.** On eligible pages, `--ocr-model auto` now runs the line reader that matches the selected page model. The page record can say why a requested line reader was skipped.
