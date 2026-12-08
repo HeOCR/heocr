@@ -151,6 +151,15 @@ OCR_MARK_SHAPE = Rule(
     ),
 )
 
+OCR_BOUNDARY_PUNCTUATION = Rule(
+    rule_id="ocr_boundary_punctuation",
+    reason="OCR can omit or mistake a small punctuation mark between words.",
+    example=("בדיקה AX-17", "בדיקה, AX-17"),
+    formats=("ocr",),
+    evidence="Detached ink supports one mark at an unambiguous logical word boundary; a second reading of the identical "
+             "crop confirms the mark and both adjacent words at the same locations.",
+)
+
 OCR_SIGN_ORDER = Rule(
     rule_id="ocr_sign_order",
     reason="An OCR engine can emit a signed number in visual instead of logical order.",
@@ -239,7 +248,8 @@ def cp1255_letter(code: int) -> str | None:
 RULES: dict[str, Rule] = {
     rule.rule_id: rule
     for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, LATIN_WRAP_BRACKETS,
-                 HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_HEBREW_ELLIPSIS, OCR_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
+                 HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
+                 OCR_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT)
 }
 

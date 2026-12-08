@@ -97,7 +97,12 @@ def _levels(text: str, rtl: bool, pair_brackets: bool) -> list[int]:
 
 def display(text: str, rtl: bool = True) -> str:
     """The line as it is seen, from left to right, without its direction marks."""
-    return _reorder(text, rtl, pair_brackets=True, base_first=True)[0]
+    return display_with_order(text, rtl)[0]
+
+
+def display_with_order(text: str, rtl: bool = True) -> tuple[str, list[int]]:
+    """Return the displayed line and its source character indices."""
+    return _reorder(text, rtl, pair_brackets=True, base_first=True)
 
 
 def _balanced(text: str) -> bool:

@@ -869,6 +869,8 @@ It reads eligible full-page OCR on image files and PDFs with the default modern 
 - **Numbers:** where the two readings of a number differ, the output has the reader's. The block or cell is flagged `number_readers_differ`, and `checks.number_readings` has both, with the sign if that's what differs. Check these numbers against the page.
 - **Words:** where the reader is unsure of a letter in a Hebrew word (under 90%) and Tesseract is at least 70% sure of a word that differs in one or two letters, Tesseract's word is taken. This holds for running text without niqqud, not for table cells.
 
+`--ocr-boundary-punctuation` (`ocr_boundary_punctuation=True` in Python) enables experimental punctuation recovery on raster prose pages read by the bundled modern line reader. A period, comma, colon or semicolon is added or replaced only when detached ink and a reread of the same crop confirm its place between two words. Figures, signs and code characters stay as read. The option is off by default and honors `--no-repairs`. The record logs each edit as `ocr_boundary_punctuation`.
+
 ## Experimental CPU line recognition
 
 From a checkout, install the optional runtime with `pip install '.[crnn]'`. Supply a compatible

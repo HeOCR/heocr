@@ -142,6 +142,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: straighten image inputs turned by more than 3 degrees before OCR")
     parser.add_argument("--ocr-flag-numbers", action="store_true",
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
+    parser.add_argument("--ocr-boundary-punctuation", action="store_true",
+                        help="experimental: corroborate visible word-boundary punctuation on modern raster pages")
     parser.add_argument("--ocr-drop-leaders", action="store_true",
                         help="experimental: paint over the dotted leaders of fill-in forms before OCR")
     parser.add_argument("--ocr-tick-boxes", action=argparse.BooleanOptionalAction, default=None,
@@ -313,6 +315,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_oblique_rivok=args.ocr_oblique_rivok,
             ocr_issuer_staggered_lanes=args.ocr_issuer_staggered_lanes,
             ocr_footer_order=args.ocr_footer_order,
+            ocr_boundary_punctuation=args.ocr_boundary_punctuation,
             ocr_retry_empty=args.ocr_retry_empty,
             ocr_straighten_photos=args.ocr_straighten_photos,
             ocr_flag_numbers=args.ocr_flag_numbers,

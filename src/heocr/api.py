@@ -114,6 +114,7 @@ def extract(
     ocr_oblique_rivok: bool = False,
     ocr_issuer_staggered_lanes: bool = False,
     ocr_footer_order: bool = False,
+    ocr_boundary_punctuation: bool = False,
     ocr_retry_empty: bool = False,
     ocr_straighten_photos: bool = False,
     ocr_flag_numbers: bool = False,
@@ -206,6 +207,8 @@ def extract(
     The configured local OCR route handles pages where hosted reading is unavailable.
     ``ocr_phone_tables=True`` uses the photographed paper plane to recover closed ruled grids
     in standalone phone images before cell OCR. It is independent of the line reread.
+    ``ocr_boundary_punctuation=True`` enables an experimental repair for visibly supported
+    punctuation between words on raster prose pages read by the bundled modern line reader.
     ``ocr_phone_geometry=True`` enables perspective-corrected line OCR on phone images with
     supported page edges. Use a capture declaration or camera JPEG metadata.
     ``ocr_phone_max_edge`` optionally bounds the working raster's long edge in pixels for
@@ -398,6 +401,8 @@ def extract(
         raise ValueError("ocr_photo_pieces needs OCR")
     if ocr_line_reader and not ocr:
         raise ValueError("ocr_line_reader needs OCR")
+    if ocr_boundary_punctuation and not ocr:
+        raise ValueError("ocr_boundary_punctuation needs OCR")
     if ocr_router not in (None, "v2", "specialist"):
         raise ValueError("ocr_router must be 'v2' or 'specialist'")
     specialist_config = None
@@ -659,6 +664,7 @@ def extract(
             doc.options["ocr"]["recover_lines"] = False
     for name, enabled in (("retry_empty", ocr_retry_empty), ("straighten_photos", ocr_straighten_photos),
                           ("flag_numbers", ocr_flag_numbers),
+                          ("boundary_punctuation", ocr_boundary_punctuation),
                           ("drop_leaders", ocr_drop_leaders),
                           ("try_turns", ocr_try_turns)):
         if enabled and doc._ocr_settings is not None:

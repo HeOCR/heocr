@@ -488,7 +488,7 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
     return doc._ocr_engines[key]
 
 
-def read_page_lines(doc, blocks, image, scale: float) -> int:
+def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None) -> int:
     """Read the existing prose boxes in order. Return the change in character count."""
     from heocr.contract import time_up
     from heocr.textflags import text_flags
@@ -575,6 +575,12 @@ def read_page_lines(doc, blocks, image, scale: float) -> int:
         block.checks = {"number_readings": differ} if differ else None
         if len(differ) > earlier + len(notes) and NUMBER_FLAG not in block.flags:
             block.flags.append(NUMBER_FLAG)
+        if punctuation is not None:
+            for line, box, reading in zip(block.lines, boxes, readings, strict=True):
+                if reading is not None:
+                    punctuation.consider(block, line, image, box)
+    if punctuation is not None:
+        difference += punctuation.apply(max(1, round(scale * 72)))
     return difference
 
 
