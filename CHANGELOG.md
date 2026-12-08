@@ -6,8 +6,6 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
-- **A number reread preserves a recognized minus glyph.** If the reread leaves out the sign but agrees on the digits and unit, heocr keeps the original minus in front of the value.
-
 - **Cropped lines keep confidently read inline Latin codes.** Balanced parenthesized codes keep their punctuation when both readings agree on the surrounding Hebrew, the signs, and the code's letters and figures apart from common lookalikes.
 
 - **PDF fallback catches more broken text layers and missed image text.** When different visible glyphs repeatedly decode to the same question mark, the affected page can use OCR and records the broken mapping. Image-region OCR also retries visible text lines skipped by the first read. Unresolved lines keep their page and box.
@@ -21,6 +19,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 - **An empty cell says whether it is blank.** In a table found in the image of a page under someone's OCR layer, an empty cell is now flagged `empty_no_ink` when the image is blank there, and `layer_empty_with_ink` when the image has ink the layer has no text for, such as a tick, a stamp, handwriting or text the OCR missed (the table is flagged `table_cell_ink_unread`). A row with an empty answer stays in the table, and a `0` present in the OCR layer stays a value. Scanned tables already mark unread ink (`ocr_empty_with_ink`).
 
 - **Opt-in punctuation repair on modern scans.** `--ocr-boundary-punctuation` restores a period, comma, colon or semicolon where detached ink and a second reading of the same line crop agree on its position.
+
+- **A number reread preserves a recognized minus glyph.** If the reread leaves out the sign but agrees on the digits and unit, heocr keeps the original minus in front of the value.
 
 ## 0.4.6
 
