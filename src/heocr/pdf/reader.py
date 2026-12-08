@@ -2912,7 +2912,7 @@ PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by 
 PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
-                         "official_order"}
+                         "official_order", "verified_gutters"}
 BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
@@ -4384,6 +4384,15 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             running = before + body + after
         columns = running
         flags = flags + ["reading_order_ocr_headed_panels"]
+    verify_gutters = (settings.get("verified_gutters") and page_class == "T5" and doc._rtl
+                      and not (doc._photo or camera_jpeg or page_failed or grids or rectified or learned_grids))
+    seams = {}
+    if verify_gutters and not (panels or unruled or late_rows or form_grid or gated or scan_marks):
+        from heocr.pdf.verified_gutters import note_seams
+
+        seams = note_seams(running, page_image.width)
+        if seams and line_records is None:
+            line_records = _OcrLineRecords()
     from heocr.ocr import ordernet
     if doc._order and doc._rtl and not (doc._photo or camera_jpeg or page_failed or panels):
         with places.lines(running):
@@ -4425,6 +4434,16 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             flags = flags + ["reading_order_ocr_disjoint_gaps_unverified"]
     if unruled:
         row_blocks, in_rows = _ocr_row_tables(doc, index, engine, unruled, scale, page_image)
+        if verify_gutters:
+            from heocr.pdf.verified_gutters import locate_table, split_table
+
+            located = split_cells = 0
+            for block, table in zip(row_blocks, unruled, strict=True):
+                located += locate_table(block, table, scale)
+                split_cells += split_table(block, table, scale)
+            if located or split_cells:
+                flags = flags + ["ocr_verified_table_gutter"]
+                signals["ocr_verified_table_gutter"] = {"located": located, "split": split_cells}
         _place_ocr_row_tables(doc, first, row_blocks, unruled, scale, points, level_tables, line_records)
         read += in_rows
         if any(not table.horizontal_rules for table in unruled):
@@ -4478,6 +4497,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             read += read_page_lines(doc, doc.blocks[first:], page_image, scale, punctuation=review)
         else:
             read += read_page_lines(doc, doc.blocks[first:], page_image, scale)
+    if seams:
+        from heocr.pdf.verified_gutters import split_notes
+
+        splits = split_notes(doc.blocks[first:], line_records.by_line, seams, scale)
+        if splits:
+            flags = flags + ["ocr_verified_note_gutter"]
+            signals["ocr_verified_note_gutter"] = splits
     if stamps and image is ticks_on:
         unsure = [[v / scale for v in box] for box in overprint.covered(untabled.lines, stamps)]  # read, but not surely
         signals["ocr_under_stamps"] = {"places": [[round(v / scale, 1) for v in p.bbox] for p in stamps],

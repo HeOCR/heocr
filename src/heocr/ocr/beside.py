@@ -226,7 +226,7 @@ def _pieces(line, kept: list[list]) -> list:
     return out
 
 
-def in_items(lines, rtl: bool = True, depth: int = 0):
+def in_items(lines, rtl: bool = True, depth: int = 0, *, keep_splits: bool = False):
     """The lines with each short entry beside its item, or None when the page has no such columns or is in that order already."""
     plain = [line for line in lines if line.words and line.text == " ".join(w.text for w in line.words)]
     if len(plain) != len(lines) or len(lines) < MAIN_ROWS + 1 or depth > 5:
@@ -254,7 +254,10 @@ def in_items(lines, rtl: bool = True, depth: int = 0):
     middle = [replace(next(made[index]), paragraph=(name, "0")) for index, _, name in order]
     above = [line for line in lines if (line.bbox[1] + line.bbox[3]) / 2 <= low]
     below = [line for line in lines if (line.bbox[1] + line.bbox[3]) / 2 >= high]
-    out = [*(in_items(above, rtl, depth + 1) or above), *middle, *(in_items(below, rtl, depth + 1) or below)]
+    out = [*(in_items(above, rtl, depth + 1, keep_splits=keep_splits) or above), *middle,
+           *(in_items(below, rtl, depth + 1, keep_splits=keep_splits) or below)]
+    if keep_splits and len(out) > len(lines):
+        return out
     if [id(w) for line in out for w in line.words] == [id(w) for line in lines for w in line.words]:
         return None
     return out
