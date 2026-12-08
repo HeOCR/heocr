@@ -8,14 +8,14 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 import heocr
+from heocr import repairs
 from heocr.models import LINE_READER
 from heocr.ocr.crnn import LineReading
 from heocr.ocr.rtl_number_commas import restore
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 
 
-BEFORE = "51,47, 62, 78"
-AFTER = "47, 51, 62, 78"
+BEFORE, AFTER = repairs.OCR_RTL_NUMBER_COMMAS.example
 
 
 def fixture(*, side="left", gaps=10, trailing=False, y=0):

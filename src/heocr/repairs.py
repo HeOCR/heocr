@@ -163,7 +163,7 @@ OCR_BOUNDARY_PUNCTUATION = Rule(
 OCR_RTL_NUMBER_COMMAS = Rule(
     rule_id="ocr_rtl_number_commas",
     reason="OCR can join adjacent numbers at a comma and change their order in an RTL list.",
-    example=("51,47, 62,", "47, 51, 62,"),
+    example=("51,47, 62, 78", "47, 51, 62, 78"),
     formats=("ocr",),
     evidence="The existing word boxes and the final reading agree on the digit strings. Each printed comma is isolated "
              "on the left of its number, and the comma count agrees with the final reading.",

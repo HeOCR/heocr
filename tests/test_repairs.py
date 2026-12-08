@@ -77,7 +77,7 @@ class RuleListTest(unittest.TestCase):
         for rule in repairs.RULES.values():
             self.assertTrue(rule.reason and rule.evidence and rule.formats)
             before, after = rule.example
-            if rule in (repairs.OCR_MARK_SHAPE, repairs.OCR_BOUNDARY_PUNCTUATION):
+            if rule in (repairs.OCR_MARK_SHAPE, repairs.OCR_BOUNDARY_PUNCTUATION, repairs.OCR_RTL_NUMBER_COMMAS):
                 continue  # their tests supply the page image and OCR evidence
             repair = getattr(repairs, rule.rule_id)
             if rule == repairs.PDF_BIDI_PUNCTUATION:
