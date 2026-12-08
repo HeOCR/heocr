@@ -51,7 +51,23 @@ def _propose(image, scale, photo):
     from heocr.pdf import ocrtables, phone_tables
 
     if photo:
-        return phone_tables.grids_from_phone(image, geometry_only=True)
+        grids = phone_tables.grids_from_phone(image, geometry_only=True)
+        if grids:
+            return grids
+        # Many captures fill the frame and have no visible paper edges. Look
+        # for closed, near-axis-aligned grids in source coordinates as well.
+        # This deliberately does not treat a curved sheet as a flat one.
+        from PIL import Image
+
+        factor = min(1, phone_tables._PREVIEW_EDGE / max(image.size))
+        preview = image.resize((round(image.width * factor), round(image.height * factor)),
+                               Image.Resampling.BICUBIC)
+        cell_scale = image.width / 420
+        grids = phone_tables._narrow_grids(preview, cell_scale * factor)
+        if len(grids) > phone_tables._MAX_GRIDS:
+            return []
+        return [RectifiedGrid(None, grid, (), (1, 0, 0, 0, 1, 0, 0, 0), cell_scale)
+                for grid in grids]
     return [RectifiedGrid(None, grid, (), (1, 0, 0, 0, 1, 0, 0, 0), scale)
             for grid in ocrtables.tables_in(image, scale)
             if "table_open_sides_inferred" not in grid.flags]

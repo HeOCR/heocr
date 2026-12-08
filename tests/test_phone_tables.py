@@ -10,6 +10,7 @@ import heocr
 from heocr.ocr.tesseract import OcrLine, OcrResult
 from heocr.pdf.perspective import _projection, _source_quad
 from heocr.pdf.phone_tables import grids_from_phone
+from heocr.pdf.table_regions import _propose
 
 
 def photographed_form(*, ruled=True):
@@ -35,6 +36,22 @@ def photographed_form(*, ruled=True):
 
 
 class PhoneTablesTest(TestCase):
+    def test_frame_filling_photo_finds_closed_grid_without_sheet_edges(self):
+        image = Image.new("L", (800, 1000), 230)
+        draw = ImageDraw.Draw(image)
+        for y in (240, 320, 400, 480):
+            draw.line((90, y, 710, y), fill=35, width=3)
+        for x in (90, 300, 500, 710):
+            draw.line((x, 240, x, 480), fill=35, width=3)
+        self.assertEqual(grids_from_phone(image, geometry_only=True), [])
+        proposals = _propose(image, 1, True)
+        self.assertEqual(len(proposals), 1)
+        for actual, expected in zip(proposals[0].source_box(proposals[0].grid.bbox, 1),
+                                    (90, 240, 710, 480)):
+            self.assertAlmostEqual(actual, expected, delta=3)
+        draw.line((90, 240, 710, 240), fill=230, width=7)
+        self.assertEqual(_propose(image, 1, True), [])
+
     def test_two_grids_project_back_to_their_source_positions(self):
         image = photographed_form()
         grids = grids_from_phone(image)
