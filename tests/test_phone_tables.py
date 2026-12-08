@@ -50,7 +50,21 @@ class PhoneTablesTest(TestCase):
                                     (90, 240, 710, 480)):
             self.assertAlmostEqual(actual, expected, delta=3)
         draw.line((90, 240, 710, 240), fill=230, width=7)
-        self.assertEqual(_propose(image, 1, True), [])
+        # The two still-closed rows may be proposed, but the open row may not.
+        remaining = _propose(image, 1, True)
+        self.assertTrue(all(len(grid.grid.rows) == 2 for grid in remaining))
+
+    def test_frame_filling_perspective_grid(self):
+        image = Image.new("L", (800, 1000), 220)
+        draw = ImageDraw.Draw(image)
+        transform = _projection(((90, 200), (710, 215), (690, 710), (105, 700)), 600, 500, 0)
+        for y in (0, 100, 200, 300, 400, 500):
+            draw.polygon(_source_quad(transform, (0, y, 600, y + 3)), fill=45)
+        for x in (0, 200, 400, 597):
+            draw.polygon(_source_quad(transform, (x, 0, x + 3, 500)), fill=45)
+        proposals = _propose(image, 1, True)
+        self.assertEqual(len(proposals), 1)
+        self.assertEqual((len(proposals[0].grid.rows), len(proposals[0].grid.xs) - 1), (5, 3))
 
     def test_two_grids_project_back_to_their_source_positions(self):
         image = photographed_form()

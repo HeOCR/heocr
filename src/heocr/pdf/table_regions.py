@@ -54,16 +54,42 @@ def _propose(image, scale, photo):
         grids = phone_tables.grids_from_phone(image, geometry_only=True)
         if grids:
             return grids
+        from math import dist
+        from heocr.pdf.perspective import _candidates, _projection, OUTLINE_PAD
+        from heocr.pdf.tables import find_tables
         # Many captures fill the frame and have no visible paper edges. Look
         # for closed, near-axis-aligned grids in source coordinates as well.
         # This deliberately does not treat a curved sheet as a flat one.
         from PIL import Image
 
-        factor = min(1, phone_tables._PREVIEW_EDGE / max(image.size))
+        factor = min(1, 1440 / max(image.size))
         preview = image.resize((round(image.width * factor), round(image.height * factor)),
                                Image.Resampling.BICUBIC)
         cell_scale = image.width / 420
         grids = phone_tables._narrow_grids(preview, cell_scale * factor)
+        if not grids:
+            # Rectify the rule network itself when the sheet edges are not
+            # visible or its perspective is too weak for the paper detector.
+            # The slightly lighter threshold recovers thin, antialiased rules.
+            recovered = []
+            for corners in _candidates(preview, cell_scale * factor):
+                tl, tr, br, bl = corners
+                width = round((dist(tl, tr) + dist(bl, br)) / 2)
+                height = round((dist(tl, bl) + dist(tr, br)) / 2)
+                pad = OUTLINE_PAD
+                inverse = _projection(corners, width, height, pad)
+                if inverse is None:
+                    continue
+                patch = preview.transform((width + 2 * pad, height + 2 * pad),
+                                          Image.Transform.PERSPECTIVE, inverse,
+                                          Image.Resampling.BICUBIC, fillcolor=255)
+                horizontal, vertical = ocrtables.image_rulings(patch, cell_scale * factor, 185)
+                found = [grid for grid in find_tables(horizontal, vertical, require_closed=True)
+                         if len(grid.rows) >= 2 and len(grid.xs) >= 3]
+                if len(found) == 1:
+                    source_map = tuple(v / factor if i < 6 else v for i, v in enumerate(inverse))
+                    recovered.append(RectifiedGrid(None, found[0], (), source_map, cell_scale * factor))
+            return recovered if len(recovered) <= phone_tables._MAX_GRIDS else []
         if len(grids) > phone_tables._MAX_GRIDS:
             return []
         return [RectifiedGrid(None, grid, (), (1, 0, 0, 0, 1, 0, 0, 0), cell_scale)
