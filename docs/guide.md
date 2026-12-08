@@ -114,7 +114,7 @@ where it needs to read pixels. Add a route when the input calls for one.
 
 ### Automatic routing for the app
 
-Automatic routing is experimental and opt-in. Use `heocr file.pdf --ocr-model auto`
+Automatic routing for whole pages is experimental and opt-in. Use `heocr file.pdf --ocr-model auto`
 or `heocr.extract("file.pdf", ocr_model="auto")`. Install the four local models once:
 
 ```sh
@@ -163,6 +163,16 @@ from the repository with a local manifest of the form
 `{"split":"dev","rows":[{"id":"page-1","path":"pages/1.png","sha256":"<file sha256>","domain":"pointed"}]}`.
 The script verifies the assets and installed models, and reports a confusion
 matrix and routing decisions without saving recognized text. Keep the results local.
+
+### Cropped line images
+
+A standalone image with one horizontal band of text is read as a single line.
+With the default model setting, heocr can choose among the installed print
+models for that line. A close print-kind probe keeps the modern documents reader.
+Install the optional readers with
+`heocr --download-model auto`. An explicit model such as `--ocr-model old-print`
+takes precedence. The record shows `ocr_line_crop`, the effective segmentation
+mode and the selected model. An unread line has a location and reason.
 
 ### Capture router v2
 
