@@ -940,6 +940,8 @@ page number after the imprint and closing text when the imprint is recognized on
 Pages it reorders carry `ocr_official_folio_order`. The recognized text and boxes are preserved. Pages with tables
 or aligned rows of numbers keep their order.
 
+`--ocr-wrapped-rule-tables` (Python `ocr_wrapped_rule_tables=True`) is an experimental scan option for a table row that spans several printed lines between two horizontal rules. When aligned headings and gaps establish the columns, the reader groups the existing OCR words into cells. The page signal `ocr_wrapped_rule_tables` counts recovered tables, and each carries the block flag `ocr_wrapped_rule_body`. The option is off by default.
+
 ## Experimental handwriting OCR
 
 Install the optional Kraken 7.2 runtime with `pip install '.[handwriting]'` from the repository. Use local, authorized model weights and their SHA-256 pins. HeOCR reads them offline. The optional runtime and its dependencies have their own licence terms.

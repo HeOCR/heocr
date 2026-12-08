@@ -1,6 +1,7 @@
 """Recover table rows from horizontal rules and columns from words already read."""
 
 from bisect import bisect_right
+from itertools import pairwise
 from statistics import median
 
 from heocr.pdf.ocrrows import Piece, TableRows
@@ -113,7 +114,60 @@ def _build(lines, boundaries, left, right, scale, rtl):
     return TableRows([row[::-1] for row in grid] if rtl else grid, body_lines, horizontal_rules=True)
 
 
-def horizontal_tables(image, lines, scale, rtl, boxes=()):
+def _wrapped_row(lines, top, bottom, left, right, scale, rtl):
+    """One complete band followed by continuations in only some columns."""
+    body, heading = [], []
+    body_lines, heading_lines = [], []
+    for line in lines:
+        band = []
+        for word in line.words:
+            x0, y0, x1, y1 = word.bbox
+            y = (y0 + y1) / 2
+            if left <= (x0 + x1) / 2 <= right and top - 28 * scale <= y < bottom:
+                band.append((y, word))
+        if not band:
+            continue
+        is_body = band[0][0] >= top
+        if len(band) != len(line.words) or any((y >= top) != is_body for y, _ in band):
+            return None
+        (body_lines if is_body else heading_lines).append(line)
+        (body if is_body else heading).extend((line, word) for _, word in band)
+    if len(body_lines) < 5 or not heading:
+        return None
+
+    height = median(word.bbox[3] - word.bbox[1] for _, word in body)
+    gap = max(10 * scale, 1.25 * height)
+    seams = _seams([word for _, word in body], gap)
+    head_seams = _seams([word for _, word in heading], gap)
+    if not 3 <= len(seams) <= 6 or len(head_seams) != len(seams):
+        return None
+    grid = _cells([body], seams)
+    heads = _cells([heading], head_seams)
+    if grid is None or heads is None or not all(heads[0]):
+        return None
+
+    for column, cell in enumerate(heads[0]):
+        center = (min(piece.bbox[0] for piece in cell) + max(piece.bbox[2] for piece in cell)) / 2
+        if bisect_right(seams, center) != column or not any("א" <= ch <= "ת" for p in cell for ch in p.text):
+            return None
+    first_band_end = min(word.bbox[1] for _, word in body) + 1.5 * height
+    if not all(any(piece.bbox[1] < first_band_end for piece in cell) for cell in grid[0]):
+        return None
+    if sum(any(piece.bbox[1] >= first_band_end for piece in cell) for cell in grid[0]) > 3:
+        return None
+    rows = heads + grid
+    return TableRows([row[::-1] for row in rows] if rtl else rows, heading_lines + body_lines,
+                     horizontal_rules=True, header_rows=1, wrapped_body=True)
+
+
+def _blocked_band(vertical, boxes, left, top, right, bottom, scale):
+    return (any(left - 4 <= rule.pos <= right + 4 and min(bottom, rule.end) - max(top, rule.start) >= 15
+                for rule in vertical)
+            or any(left <= (box[0] + box[2]) / (2 * scale) <= right
+                   and top <= (box[1] + box[3]) / (2 * scale) <= bottom for box in boxes))
+
+
+def horizontal_tables(image, lines, scale, rtl, boxes=(), *, wrapped_rows=False):
     """Return disjoint tables supported by rules, with the original OCR words."""
     if len(lines) < 8:
         return []
@@ -123,17 +177,24 @@ def horizontal_tables(image, lines, scale, rtl, boxes=()):
     for rules in _rule_runs(horizontal):
         top, bottom = rules[0].pos, rules[-1].pos
         left, right = median(rule.start for rule in rules), median(rule.end for rule in rules)
-        if any(left - 4 <= rule.pos <= right + 4 and min(bottom, rule.end) - max(top, rule.start) >= 15
-               for rule in vertical):
-            continue
         # Form marks painted out of the OCR image are put back in the
         # running text. Keep their existing path if they are in this band.
-        if any(left <= (box[0] + box[2]) / (2 * scale) <= right
-               and top <= (box[1] + box[3]) / (2 * scale) <= bottom for box in boxes):
+        if _blocked_band(vertical, boxes, left, top, right, bottom, scale):
             continue
         table = _build([line for line in lines if id(line) not in taken], [rule.pos * scale for rule in rules],
                        left * scale, right * scale, scale, rtl)
         if table is not None:
             tables.append(table)
             taken.update(id(line) for line in table.lines)
+    if wrapped_rows:
+        for upper, lower in pairwise(sorted(horizontal, key=lambda rule: rule.pos)):
+            top, bottom, left, right = upper.pos, lower.pos, upper.start, upper.end
+            if (not 60 < bottom - top < 190 or right - left < 120 or abs(left - lower.start) > 4
+                    or abs(right - lower.end) > 4 or _blocked_band(vertical, boxes, left, top, right, bottom, scale)):
+                continue
+            available = [line for line in lines if id(line) not in taken]
+            table = _wrapped_row(available, top * scale, bottom * scale, left * scale, right * scale, scale, rtl)
+            if table is not None:
+                tables.append(table)
+                taken.update(id(line) for line in table.lines)
     return tables

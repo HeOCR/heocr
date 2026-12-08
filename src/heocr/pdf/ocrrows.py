@@ -118,6 +118,7 @@ class TableRows:
     row_major: bool = False
     closed: bool = False  # ruling lines close off each of its cells (``heocr.ocr.ruledcells``)
     taken: set[int] = field(default_factory=set)  # of the lines found on the page, those in its cells
+    wrapped_body: bool = False
 
     @property
     def bbox(self) -> list[float]:
