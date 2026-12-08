@@ -1,21 +1,24 @@
 """Invented scans for geometry-only splits."""
 
 from inspect import signature
+from io import BytesIO
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw
 
 from heocr import extract
 from heocr.cli import _parser
 from heocr.contract import Block, Cell, Line
+from heocr.models import LINE_READER
 from heocr.ocr.beside import in_items as original_margin
-from heocr.ocr.tesseract import OcrLine, OcrWord
+from heocr.ocr.crnn import LineReading
+from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf.ocrrows import Piece, TableRows
-from heocr.pdf.verified_gutters import locate_table, note_seams, split_notes, split_table
+from heocr.pdf.verified_gutters import locate_table, note_seams, split_line_crops, split_notes, split_table
 from tests.test_ocr_order import FAKE, PdfPage, make_pdf
 
 
@@ -121,6 +124,56 @@ class VerifiedGuttersTests(unittest.TestCase):
         self.assertEqual(split_notes([block], {id(revised): lines[0]}, note_seams(lines, 600), 1), 0)
         self.assertIs(block.lines[0], revised)
         self.assertFalse(note_seams([line for line in lines if len(line.words) == 4], 600))
+
+    def test_crop_split_keeps_the_section_number_with_its_body(self):
+        body = word("סעיף", 320, 20, 45)
+        amount = word("−2.25", 270, 20)
+        number = word("3.", 395, 20, 14)
+        note = word("הגדרות", 510, 20, 48)
+        line = reading([note, number, body, amount])
+        seams = {id(number): 380}
+        parts, count = split_line_crops([line], seams)
+        self.assertEqual(count, 1)
+        self.assertEqual(seams, {})
+        self.assertEqual([part.text for part in parts], ["הגדרות", "3. סעיף −2.25"])
+        self.assertEqual([part.bbox for part in parts], [[510, 20, 558, 30], [270, 20, 409, 30]])
+        only_number = reading([number, body, amount])
+        self.assertEqual(split_line_crops([only_number], {id(number): 380}), ([only_number], 0))
+        line.number_readings = [{"first": "−2.25", "second": "+2.25"}]
+        self.assertEqual(split_line_crops([line], {id(number): 380}), ([line], 0))
+
+    def test_gutter_opt_in_passes_separate_crops_to_the_line_reader(self):
+        lines = regulation()
+        image = Image.new("L", (600, 220), 255)
+        draw = ImageDraw.Draw(image)
+        for line in lines:
+            for item in line.words:
+                draw.rectangle(item.bbox, fill=0)
+        raster = BytesIO()
+        image.save(raster, "PNG", dpi=(300, 300))
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                engine = Mock(lang="heocr_modern_measured", route=None, version="tesseract fixture", psm=3)
+                engine.recognize.return_value = OcrResult(lines)
+                model = Mock(sha256=LINE_READER.sha256, alphabet=tuple("".join(line.text for line in lines)),
+                             version="line reader fixture", settles_words=False)
+                model.read_many.side_effect = lambda crops, **opts: [LineReading("")] * len(crops)
+
+                def verified_only(lines, *args, **options):
+                    return original_margin(lines, *args, **options) if options.get("keep_splits") else None
+
+                with (patch("heocr.pdf.reader.engine_for", return_value=engine),
+                      patch("heocr.ocr.crnn.line_reader_for", return_value=model),
+                      patch("heocr.ocr.beside.in_items", side_effect=verified_only),
+                      patch("heocr.pdf.reader._taken_by_camera", return_value=False),
+                      patch("heocr.pdf.reader.short_for_ink", return_value=(False, 0))):
+                    doc = extract(raster.getvalue(), ocr_gutter_reread=enabled, reading_order="rules",
+                                  ocr_recover_lines=False, check_numbers=False, ocr_try_turns=False)
+                self.assertEqual(doc.pages[0].signals.get("ocr_gutter_reread", 0), 3 if enabled else 0)
+                widths = [crop.width for crop in model.read_many.call_args.args[0]]
+                self.assertEqual(len(widths), len(lines) + (3 if enabled else 0))
+                self.assertEqual(sum(w < 50 for w in widths), 3 if enabled else 0)
+        self.assertTrue(_parser().parse_args(["invented.png", "--ocr-gutter-reread"]).ocr_gutter_reread)
 
     def test_repeated_gutter_splits_cells_without_new_readings(self):
         block, table = budget()

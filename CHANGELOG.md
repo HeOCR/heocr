@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Opt-in separate crops for margin notes on Hebrew scans.** `--ocr-gutter-reread` lets the line reader read a right-margin note and its body line separately when adjacent rows establish the gap.
+
 - **Opt-in scan gutter splitting.** `--ocr-verified-gutters` uses the OCR words already read to separate right margin notes and numeric table cells where multiple rows corroborate a gutter. It records affected pages and cells.
 
 - **Cropped lines keep confidently read inline Latin codes.** Balanced parenthesized codes keep their punctuation when both readings agree on the surrounding Hebrew, the signs, and the code's letters and figures apart from common lookalikes.

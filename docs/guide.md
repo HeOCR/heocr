@@ -933,6 +933,8 @@ and `options.reading_order` names the model's SHA-256. Its licence and training 
 
 `--ocr-verified-gutters` (Python `ocr_verified_gutters=True`) enables experimental splitting of right-margin notes and numeric table cells on Hebrew scans. The reader uses the word boxes and text from its existing reads. It acts only where several rows corroborate a gap. The page record gives counts of affected note lines and split cells. It also locates cells where horizontal rules independently support the detected rows. The option is off by default.
 
+`--ocr-gutter-reread` (Python `ocr_gutter_reread=True`) gives a corroborated right-margin note and its body line separate crops in the existing line-model pass on Hebrew scans. A section marker with clear placement stays in the body crop. The page record reports how many lines were split. The option is off by default.
+
 For scanned Hebrew gazettes, `--ocr-official-order` (Python `ocr_official_order=True`) moves a detached outer-margin
 page number after the imprint and closing text when the imprint is recognized on the same row. It is off by default.
 Pages it reorders carry `ocr_official_folio_order`. The recognized text and boxes are preserved. Pages with tables

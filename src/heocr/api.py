@@ -118,6 +118,7 @@ def extract(
     ocr_rtl_number_commas: bool = False,
     ocr_official_order: bool = False,
     ocr_verified_gutters: bool = False,
+    ocr_gutter_reread: bool = False,
     ocr_retry_empty: bool = False,
     ocr_straighten_photos: bool = False,
     ocr_flag_numbers: bool = False,
@@ -273,6 +274,7 @@ def extract(
     scanner and issuer OCR pages.
     ``ocr_verified_gutters=True`` splits already recognized notes and numerical table cells
     where adjacent rows establish a clear gap. It defaults to false.
+    ``ocr_gutter_reread=True`` reads a verified margin note and its adjacent body line in separate crops.
     ``ocr_official_order=True`` puts a detached folio after the closing text on
     scanned Hebrew gazettes when its imprint is recognized on the same row.
     ``photo_preprocess="gray-otsu"`` explicitly selects internal Otsu thresholding for the
@@ -411,6 +413,8 @@ def extract(
         raise ValueError("ocr_line_reader needs OCR")
     if ocr_verified_gutters and not ocr:
         raise ValueError("ocr_verified_gutters needs OCR")
+    if ocr_gutter_reread and not ocr:
+        raise ValueError("ocr_gutter_reread needs OCR")
     if ocr_boundary_punctuation and not ocr:
         raise ValueError("ocr_boundary_punctuation needs OCR")
     if ocr_rtl_number_commas and not ocr:
@@ -644,6 +648,9 @@ def extract(
     if ocr and ocr_verified_gutters:
         doc._ocr_settings["verified_gutters"] = True
         doc.options["ocr"]["verified_gutters"] = True
+    if ocr and ocr_gutter_reread:
+        doc._ocr_settings["gutter_reread"] = True
+        doc.options["ocr"]["gutter_reread"] = True
     if ocr and ocr_official_order:
         doc._ocr_settings["official_order"] = True
         doc.options["ocr"]["official_order"] = True

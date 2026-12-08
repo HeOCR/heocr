@@ -98,6 +98,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="how the lines of a page read by OCR are put in order: by the bundled order network (default) or by heocr's rules")
     parser.add_argument("--ocr-verified-gutters", action="store_true",
                         help="experimental: split scan notes and numeric table cells at corroborated gutters")
+    parser.add_argument("--ocr-gutter-reread", action="store_true",
+                        help="experimental: read a margin note and adjacent body line in separate crops")
     parser.add_argument("--ocr-official-order", action="store_true",
                         help="put a detached folio after its imprint on supported scanned Hebrew gazettes")
     parser.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
@@ -325,6 +327,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_rtl_number_commas=args.ocr_rtl_number_commas,
             ocr_official_order=args.ocr_official_order,
             ocr_verified_gutters=args.ocr_verified_gutters,
+            ocr_gutter_reread=args.ocr_gutter_reread,
             ocr_retry_empty=args.ocr_retry_empty,
             ocr_straighten_photos=args.ocr_straighten_photos,
             ocr_flag_numbers=args.ocr_flag_numbers,

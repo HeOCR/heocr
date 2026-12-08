@@ -10,6 +10,8 @@ from statistics import median
 from heocr.ocr import beside
 
 _AMOUNT = re.compile(r"[+−-]?\d(?:[\d.,]*\d)?[%₪]?")
+_ITEM_MARK = re.compile(r"[.(]?(?:[0-9]{1,4}|[א-ת](?=[.)]))[.)]?")
+_NOTE_WORD = re.compile(r"[א-ת]{3,}")
 _MIN_ROWS = 3
 _NOTE_START = .72  # reserve the outer right for marginal notes
 
@@ -51,6 +53,36 @@ def _groups(words, seam):
         else:
             return None
     return sides if all(sides) else None
+
+
+def split_line_crops(lines, seams):
+    """Separate witnessed notes before recognition and consume their handled seams."""
+    parts = []
+    splits = 0
+    for line in lines:
+        relevant = {seams[id(word)] for word in line.words if id(word) in seams}
+        groups = _groups(line.words, next(iter(relevant))) if len(relevant) == 1 else None
+        if (groups is None or line.number_readings or line.latin_runs_reread or line.marks_turned or line.marks_unsure
+                or any(word.inserted or word.unconfirmed for word in line.words)):
+            parts.append(line)
+            continue
+        body, note = groups
+        if not any(_NOTE_WORD.search(word.text) for word in note):
+            parts.append(line)
+            continue
+        marker = min(note, key=lambda word: word.bbox[0])
+        if _ITEM_MARK.fullmatch(marker.text) and len(note) > 1:
+            # A detached item number between the two crops follows the closer body.
+            note_gap = min(w.bbox[0] for w in note if w is not marker) - marker.bbox[2]
+            body_gap = marker.bbox[0] - max(w.bbox[2] for w in body)
+            if note_gap > 1.25 * body_gap:
+                note = [w for w in note if w is not marker]
+                body = [marker, *body]
+        parts.extend(beside._pieces(line, [note, body]))
+        for word in line.words:
+            seams.pop(id(word), None)
+        splits += 1
+    return parts, splits
 
 
 def _numeric_side(groups):
