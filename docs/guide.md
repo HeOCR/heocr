@@ -929,6 +929,11 @@ and decides which piece comes first. It works on scans. Pages with a text layer 
 joined two columns line by line. Photos keep the photo route's order. Where it is unsure, the rules' order stays. Pages it ordered carry the flag `reading_order_network`,
 and `options.reading_order` names the model's SHA-256. Its licence and training sources are in `NOTICE.order`.
 
+For scanned Hebrew gazettes, `--ocr-official-order` (Python `ocr_official_order=True`) moves a detached outer-margin
+page number after the imprint and closing text when the imprint is recognized on the same row. It is off by default.
+Pages it reorders carry `ocr_official_folio_order`. The recognized text and boxes are preserved. Pages with tables
+or aligned rows of numbers keep their order.
+
 ## Experimental handwriting OCR
 
 Install the optional Kraken 7.2 runtime with `pip install '.[handwriting]'` from the repository. Use local, authorized model weights and their SHA-256 pins. HeOCR reads them offline. The optional runtime and its dependencies have their own licence terms.

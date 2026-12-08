@@ -38,6 +38,8 @@ LONG_WORDS = 8
 
 _DIGITS = re.compile(r"\d+")
 _SPACES = re.compile(r"\s+")
+_OFFICIAL_IMPRINT = re.compile(r"(?:קובץ\s+התקנות|ספר\s+החוקים|ילקוט\s+הפרסומים)\s+[0-9]")
+_FOLIO = re.compile(r"[0-9]{1,6}")
 
 
 def _pattern(text: str) -> str:
@@ -239,6 +241,51 @@ def order_isolated_ocr_footer(blocks: list[Block], first: int, width: float, hei
         return False
     blocks[first:] = ordered
     return True
+
+
+def order_official_folio(blocks: list[Block], first: int, width: float, height: float) -> bool:
+    """Keep a detached page number after the gazette imprint on a scanned page."""
+    page = blocks[first:]
+    footer = [block for block in page if block.kind == "text" and block.role == "body"
+              and block.source == "ocr" and block.bbox and block.bbox[1] >= .88 * height
+              and "ocr_form_entry" not in block.flags]
+    folios = []
+    for folio in footer:
+        x0, y0, x1, y1 = folio.bbox
+        line_height = y1 - y0
+        if (len(folio.lines or ()) != 1 or not _FOLIO.fullmatch(folio.text.strip())
+                or not 0 < x1 - x0 <= 2.5 * line_height
+                or not (x0 >= .8 * width or x1 <= .2 * width)):
+            continue
+        for imprint in footer:
+            left, top, right, bottom = imprint.bbox
+            gap = max(x0 - right, left - x1)
+            if (gap >= 2 * line_height and min(y1, bottom) > max(y0, top)
+                    and _OFFICIAL_IMPRINT.search(imprint.text)):
+                folios.append(folio)
+                break
+    if len(folios) != 1 or folios[0] is page[-1]:
+        return False
+    if any(block.kind == "table" for block in page) or _has_aligned_numeric_rows(page, .88 * height):
+        return False
+    folio = folios[0]
+    blocks[first:] = [block for block in page if block is not folio] + [folio]
+    return True
+
+
+def _has_aligned_numeric_rows(blocks: list[Block], footer_top: float) -> bool:
+    """Leave table-like runs intact even when OCR returned them as text blocks."""
+    boxes = sorted((line.bbox for block in blocks for line in block.lines or ()
+                    if line.bbox and line.bbox[3] < footer_top and len(_DIGITS.findall(line.text)) >= 3),
+                   key=lambda box: box[1])
+    run = 1
+    for above, below in zip(boxes, boxes[1:]):
+        height = min(above[3] - above[1], below[3] - below[1])
+        aligned = max(abs(above[0] - below[0]), abs(above[2] - below[2])) <= height
+        run = run + 1 if aligned and 0 <= below[1] - above[3] <= 2 * height else 1
+        if run >= 3:
+            return True
+    return False
 
 
 def _ordered(blocks: list[Block]) -> list[Block]:

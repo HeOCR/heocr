@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 
 import heocr
 from heocr.contract import Block, Line
-from heocr.pdf.furniture import order_isolated_ocr_footer
+from heocr.pdf.furniture import order_isolated_ocr_footer, order_official_folio
 from heocr.pdf.ocrorder import order_across_disjoint_gaps
 from heocr.pdf.reader import _OcrLineRecords, _order_ocr_gaps
 from tests.synth.pdf import PdfPage, make_pdf
@@ -46,6 +46,81 @@ class FooterOrderTest(unittest.TestCase):
         table = Block("table", page=1, bbox=[30, 105, 240, 150], source="ocr")
         blocks = [first, footer, table]
         self.assertFalse(order_isolated_ocr_footer(blocks, 0, 600, 800))
+
+
+class OfficialFolioOrderTest(unittest.TestCase):
+    def test_scan_pdf_records_the_opt_in_move(self):
+        fields = "level page_num block_num par_num line_num word_num left top width height conf text".split()
+        rows = ["\t".join(fields)]
+        for block, (x, y, width, words) in enumerate((
+            (1100, 700, 250, ("מבוא", "לדוגמה")),
+            (2230, 3125, 45, ("17",)),
+            (220, 3125, 85, ("קובץ", "התקנות", "42")),
+        ), 1):
+            for word, content in enumerate(words, 1):
+                left = x + (len(words) - word) * (width + 20)
+                rows.append(f"5\t1\t{block}\t1\t1\t{word}\t{left}\t{y}\t{width}\t30\t90\t{content}")
+        image = Image.new("L", (600, 800), 255)
+        ImageDraw.Draw(image).rectangle((50, 150, 375, 185), fill=0)
+        pdf = make_pdf([PdfPage(width=600, height=800, rasters=[(0, 0, 600, 800, image)])])
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "heb.traineddata").write_bytes(b"invented OCR model")
+            fixture = folder / "order.tsv"
+            fixture.write_text("\n".join(rows), encoding="utf-8")
+            with patch.dict(os.environ, {"FAKE_TESSDATA": tmp, "FAKE_TSV": str(fixture)}):
+                os.environ.pop("TESSDATA_PREFIX", None)
+                options = dict(ocr_model="heb", tesseract=FAKE, reading_order="rules", check_numbers=False,
+                               ocr_recover_lines=False, ocr_line_reader=False, ocr_try_turns=False,
+                               ocr_tick_boxes=False, ocr_digit_boxes=False)
+                before = heocr.extract(pdf, **options)
+                after = heocr.extract(pdf, ocr_official_order=True, **options)
+        self.assertNotIn("ocr_official_folio_order", before.pages[0].flags)
+        self.assertIn("ocr_official_folio_order", after.pages[0].flags)
+        self.assertEqual([block.text for block in after.blocks],
+                         ["מבוא לדוגמה", "קובץ התקנות 42", "17"])
+        self.assertCountEqual([block.bbox for block in before.blocks], [block.bbox for block in after.blocks])
+        self.assertEqual(heocr.validate(after.to_dict()), [])
+
+    def test_detached_folio_follows_imprint_and_colophon_on_either_side(self):
+        prior = paragraph(40, 410, 90, text="דף קודם")
+        right = paragraph(310, 510, 100, 115)
+        left = paragraph(30, 240, 105, 120)
+        colophon = paragraph(150, 410, 765, text="הודפס במיוחד")
+        for folio_left, imprint_left in ((540, 50), (48, 310)):
+            with self.subTest(folio_left=folio_left):
+                folio = paragraph(folio_left, folio_left + 12, 740, text="17")
+                imprint = paragraph(imprint_left, imprint_left + 150, 741,
+                                    text="קובץ התקנות 42, יום דמיוני")
+                blocks = [prior, right, left, folio, imprint, colophon]
+                self.assertTrue(order_official_folio(blocks, 1, 600, 800))
+                self.assertEqual(blocks, [prior, right, left, imprint, colophon, folio])
+                self.assertIs(blocks[-1], folio)
+                self.assertFalse(order_official_folio(blocks, 1, 600, 800))
+
+    def test_ambiguous_folios_and_unrelated_numbers_remain_in_place(self):
+        imprint = paragraph(230, 370, 740, text="ספר החוקים 42, יום דמיוני")
+        folio = paragraph(540, 552, 740, text="17")
+        other = paragraph(48, 60, 740, text="18")
+        ordinary = paragraph(50, 200, 740, text="מספר משלוח 42")
+        adjacent = paragraph(400, 536, 740, text="ספר החוקים 42")
+        higher = paragraph(50, 200, 650, text="ספר החוקים 42")
+        for blocks in ([folio, other, imprint], [folio, ordinary],
+                       [folio, adjacent], [folio, higher]):
+            with self.subTest(blocks=[block.text for block in blocks]):
+                original = blocks[:]
+                self.assertFalse(order_official_folio(blocks, 0, 600, 800))
+                self.assertEqual(blocks, original)
+
+    def test_table_blocks_and_number_rows_read_as_prose_keep_their_order(self):
+        imprint = paragraph(50, 200, 740, text="ספר החוקים 42, יום דמיוני")
+        folio = paragraph(540, 552, 740, text="17")
+        table = Block("table", page=1, bbox=[30, 120, 415, 180], source="ocr")
+        plain_rows = [paragraph(32 + i, 410 - i, 120 + 15 * i, text=f"כמות {i} 12 34") for i in range(3)]
+        for body in ([table], plain_rows):
+            blocks = [*body, folio, imprint]
+            self.assertFalse(order_official_folio(blocks, 0, 600, 800))
+            self.assertEqual(blocks, [*body, folio, imprint])
 
 
 class ParagraphOrderTest(unittest.TestCase):

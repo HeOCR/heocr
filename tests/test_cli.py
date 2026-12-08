@@ -116,6 +116,14 @@ class CliTest(unittest.TestCase):
             self.assertEqual(main([str(self.input), "--ocr-number-batch"]), 0)
         self.assertTrue(extract.call_args.kwargs["ocr_number_batch"])
 
+    def test_official_order_cli_records_only_the_opt_in(self) -> None:
+        out = Path(self.tmp.name) / "out.json"
+        for args in ([], ["--ocr-official-order"]):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main([str(self.input), *args, "-o", str(out)]), 0)
+            ocr = json.loads(out.read_text(encoding="utf-8"))["options"]["ocr"]
+            self.assertEqual(ocr.get("official_order"), True if args else None)
+
     def test_quiet_text_to_stdout(self) -> None:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
