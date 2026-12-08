@@ -101,6 +101,8 @@ SPELLED_OUT = {unicodedata.normalize("NFKD", ch).replace("\u2044", "/"): ch for 
 _SPELLED_STARTS = {text[0] for text in SPELLED_OUT}
 _SPELLED_SIZES = sorted({len(text) for text in SPELLED_OUT}, reverse=True)
 OCR_LAYER_NUMBER = re.compile(r"\d+(?:[.,:/]\d+)*%?")
+COLLAPSED_MAPPING_MIN_GLYPHS = 6
+COLLAPSED_MAPPING_WIDTH_SPREAD = 0.15  # width in text-size units; larger than box rounding
 
 
 def _spelled_out(raw, textpage, index: int, count: int, obj) -> tuple[str, int]:
@@ -139,6 +141,7 @@ class PageText:
     outside: int = 0  # non-space characters drawn outside the page's visible box (not read)
     controls: int = 0
     unmapped: int = 0
+    collapsed_mapping: int = 0
     invisible: int = 0
     lone_surrogates: int = 0
     rotated: int = 0  # characters drawn at an angle (vertical or rotated text) and not built into lines
@@ -178,6 +181,28 @@ def _mark_reflected_ocr_numbers(raw, objects) -> None:
             atom.reflected_number = marker
 
 
+def _mark_collapsed_mapping(textpage, objects) -> int:
+    """Identify distinct visible glyphs that a text object's Unicode map collapses to '?'."""
+    count = 0
+    for atoms in objects:
+        # Individual punctuation or replacement marks are not evidence. The same
+        # question mark drawn repeatedly within one text object has the same tight box.
+        if len(atoms) < COLLAPSED_MAPPING_MIN_GLYPHS:
+            continue
+        widths = []
+        for atom in atoms:
+            left, bottom, right, top = textpage.get_charbox(atom.index)
+            if right > left and top > bottom:
+                widths.append((right - left) / atom.size)
+        if (len(widths) < COLLAPSED_MAPPING_MIN_GLYPHS
+                or max(widths) - min(widths) < COLLAPSED_MAPPING_WIDTH_SPREAD):
+            continue
+        for atom in atoms:
+            atom.text = "\ufffd"
+        count += len(atoms)
+    return count
+
+
 def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | None = None, all_fonts: bool = False, shifted: dict | None = None) -> PageText:
     """Characters with loose boxes, in page coordinates with the origin at the top left.
 
@@ -192,6 +217,7 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
     out = PageText()
     marks: list[Atom] = []
     glyphless_objects = {}
+    question_marks = {}
     textpage = page.get_textpage()
     frame = frame_of(page)
     try:
@@ -308,12 +334,16 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                     out.rotated_atoms.append((atom, round(math.degrees(frame.angle(angle))) % 360))
                     continue
                 (marks if unicodedata.combining(char) else out.atoms).append(atom)
+                if mode != 3 and char == "?":
+                    question_marks.setdefault(run, []).append(atom)
                 if mode == 3 and name.rsplit("+", 1)[-1] == "GlyphLessFont":
                     key = ctypes.cast(obj, ctypes.c_void_p).value
                     if key not in glyphless_objects:
                         glyphless_objects[key] = (obj, [])
                     glyphless_objects[key][1].append(atom)
         _mark_reflected_ocr_numbers(raw, glyphless_objects.values())
+        out.collapsed_mapping = _mark_collapsed_mapping(textpage, question_marks.values())
+        out.unmapped += out.collapsed_mapping
     finally:
         textpage.close()
     _attach_marks(out.atoms, marks)
@@ -1352,6 +1382,8 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     if shifted_chars:
         signals["cp1255_shifted_chars"] = shifted_chars
     page_class, flags = classify(signals)
+    if text.collapsed_mapping:
+        signals["text_layer_collapsed_glyphs"] = text.collapsed_mapping
     if text.unmapped:
         signals["text_layer_unmapped_glyphs"] = text.unmapped
         flags.append("text_layer_unmapped_glyphs")
@@ -5553,6 +5585,12 @@ def _ocr_regions(
         except OcrUnavailable as exc:
             unread("ocr_failed", box, str(exc))
             return
+        incomplete_rows = []
+        confidence = result.mean_confidence
+        if confidence is None or confidence >= REGION_MIN_CONFIDENCE:
+            result, incomplete_rows = regiontext.check_lines(
+                region, result, engine, round(scale * 72), lambda: time_up(doc)
+            )
         if not result.lines:
             if tables:
                 counts["image_regions_ocr"] += 1
@@ -5575,9 +5613,6 @@ def _ocr_regions(
         if short:
             # In a region, ink beyond the text is often the drawing itself: flagged on the block, for review.
             flags += ("ocr_short_for_ink",)
-        result, incomplete_rows = regiontext.check_lines(
-            region, result, engine, round(scale * 72), lambda: time_up(doc)
-        )
         if incomplete_rows:
             counts["image_regions_partial"] = counts.get("image_regions_partial", 0) + 1
             for left, top, right, bottom in incomplete_rows:

@@ -79,6 +79,20 @@ class OcrRouteTest(unittest.TestCase):
         self.assertEqual([round(v, 2) for v in first.lines[0].bbox], [72.0, 48.0, 504.0, 62.4])
         self.assertEqual(doc.unread, [])
 
+    def test_pdf_with_digital_and_image_only_pages_reads_each_in_order(self) -> None:
+        body = make_pdf([
+            PdfPage(lines=lines_block(["לפני הסריקה"])),
+            PdfPage(images=FULL_PAGE, image_gray=0xFF),
+            PdfPage(lines=lines_block(["אחרי הסריקה"])),
+        ])
+        doc = heocr.extract(body, tesseract=FAKE, ocr_model="heb", check_numbers=False)
+        self.assertEqual([page.route for page in doc.pages], ["text_layer", "ocr", "text_layer"])
+        self.assertEqual([block.page for block in doc.blocks], [0, 1, 1, 2])
+        self.assertEqual(doc.blocks[0].text, "לפני הסריקה")
+        self.assertEqual(doc.blocks[-1].text, "אחרי הסריקה")
+        self.assertEqual(doc.unread, [])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
     def test_hebrew_comma_spacing_after_ocr(self) -> None:
         body = make_pdf([PdfPage(images=FULL_PAGE, image_gray=0xFF)])
         with mock.patch.dict(os.environ, {"FAKE_LINE": "הזריחה החלה , ועלה האור"}):

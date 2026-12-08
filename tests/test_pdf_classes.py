@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import heocr
 from heocr.textflags import text_flags
@@ -62,6 +63,18 @@ class PageClassTest(unittest.TestCase):
         doc, record = self.assertClass(page, "T3", "broken_font_mapping")
         self.assertGreater(record.signals["private_use_chars"], 0)
         self.assertEqual(doc.blocks, [])
+
+    def test_distinct_visible_glyphs_mapped_to_question_marks_use_ocr(self) -> None:
+        line = TextLine("אבגד אבגד אבגד", 500, 720, reflected=True)
+        with mock.patch.dict("tests.synth.pdf.ADVANCE", {"א": 790, "ד": 290}):
+            bad = PdfPage(lines=[line], remap={ch: "?" for ch in "אבגד"})
+            doc, page = self.assertClass(bad, "T3", "broken_font_mapping")
+            self.assertEqual(page.signals["text_layer_collapsed_glyphs"], 12)
+            self.assertEqual(doc.blocks, [])
+            self.assertIn("text_layer_unmapped_glyphs", [entry.reason for entry in doc.unread])
+            question_marks = TextLine("???? ???? ????", 500, 720, reflected=True)
+            _, literal = self.assertClass(PdfPage(lines=[question_marks]), "T1")
+            self.assertNotIn("text_layer_collapsed_glyphs", literal.signals)
 
     def test_t3_latin1_eth_for_nun_without_repairs(self) -> None:
         page = PdfPage(lines=lines_block(HEBREW), remap={"נ": "ð"})
