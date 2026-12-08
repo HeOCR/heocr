@@ -2911,7 +2911,8 @@ PLAIN_REREAD_PIECE = 4  # words: a line this short may be a table cell
 PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by side, and the reading is a scrambled table
 PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
-                         "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation"}
+                         "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
+                         "official_order"}
 BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 

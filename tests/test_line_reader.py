@@ -28,6 +28,12 @@ class WhereTest(unittest.TestCase):
     def test_a_scan_of_a_modern_document(self):
         self.assertEqual(self.reads(), ("ours for heocr_modern_measured", None))
 
+    def test_official_folio_order_keeps_the_scan_line_reader(self):
+        for punctuation in (False, True):
+            with self.subTest(punctuation=punctuation):
+                settings = {"official_order": True, "boundary_punctuation": punctuation}
+                self.assertEqual(self.reads(settings=settings), ("ours for heocr_modern_measured", None))
+
     def test_print_that_is_named_also_where_it_looks_like_a_photo(self):
         for model in ("heocr_phist_measured", "heocr_literature", "heocr_pointed"):
             self.assertEqual(self.reads(lang=model), (f"ours for {model}", None))
