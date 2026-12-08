@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Standalone images of a line use single-line OCR.** The default selects among installed print models on the crop. Explicit model choices still take precedence. Lines with visible ink and no recognized text are listed as unread.
+
 - **Native Office reading keeps more of the original structure.** Word keeps footnote links within table cells, and Word and PowerPoint record explicit bidirectional runs alongside the logical text. PowerPoint recovers list labels inherited from slide styles. Excel records individual cell directions and keeps signed numbers in logical order on right-to-left sheets.
 
 - **Learned tables: a question on several lines stays one row.** With `--tables tableformer`, a form's question printed on several lines could be cut into two rows, with the answer beside only one part of the question. When a row holds only question lines and the row beside it holds the rest of the question and the answer, a line break apart rather than a row apart, they are one row again (`table_questions_rejoined`). When the gap is in between, the rows stay as found and their question cells are flagged `row_split_unsure` (table: `table_row_split_unsure`). A question with an empty answer, a row apart, keeps its row.

@@ -89,6 +89,7 @@ PROBE_MIN_WORDS = 3
 # the DEV median of (documents - literature, old print - literature, max score).
 _PROBE_SCORE_SCALE = 100_000
 _PROBE_MARGIN = 4_000
+_LINE_PROBE_MARGIN = 1_000  # require a clear lead on the same crop, without page-score centers
 _PROBE_CENTERS = {
     DEFAULT_DOMAIN: (540, -430, 93_510),
     "modern-literature": (-110, -600, 92_570),
@@ -258,6 +259,34 @@ def _score(texts: list[str], confidences: list[float]) -> float:
     usable = [c for c in confidences if c >= 0]
     confidence = sum(usable) / len(usable) / 100 if usable else 0.0
     return round(confidence - (misspelt_share(_plain(" ".join(texts))) or 0.0), 4)
+
+
+
+def choose_line_crop(doc, readings, unavailable) -> str:
+    """Choose among same-crop line reads without the page probe's word floor."""
+    evidence = {"scope": "line_crop"}
+    if unavailable:
+        evidence["probe_unavailable"] = unavailable
+    if "pointed" in readings:
+        letters, density = point_density(readings["pointed"].lines[0].text)
+        evidence.update(niqqud_letters=letters, niqqud_density=round(density, 4))
+        if letters >= 8 and density >= POINTED_MIN_DENSITY:
+            doc._route = _decision("pointed", "line_crop_niqqud", **evidence)
+            return "pointed"
+    scores = {}
+    for domain in SCAN_DOMAINS:
+        if domain in readings:
+            line = readings[domain].lines[0]
+            if domain == DEFAULT_DOMAIN or _HEBREW_WORD.search(_plain(line.text)):
+                scores[domain] = _score([line.text], line.confidences)
+    ranked = sorted(scores, key=scores.get, reverse=True)
+    domain = ranked[0] if ranked else DEFAULT_DOMAIN
+    reason = "line_crop_print_probe" if scores else "line_crop_no_comparable_text"
+    if (DEFAULT_DOMAIN in scores and domain != DEFAULT_DOMAIN
+            and round((scores[domain] - scores[ranked[1]]) * _PROBE_SCORE_SCALE) < _LINE_PROBE_MARGIN):
+        domain, reason = DEFAULT_DOMAIN, "line_crop_probe_close"
+    doc._route = _decision(domain, reason, scores=scores, **evidence)
+    return domain
 
 
 def _reread(doc, model, crops):

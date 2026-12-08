@@ -25,6 +25,7 @@ from __future__ import annotations
 import io
 
 from heocr.contract import Document, Page, Unread, page_limit, pages_left_unread, time_up
+from heocr.ocr import line_crop
 from heocr.ocr.regions import MAX_RENDER_PIXELS, RENDER_DPI, has_ink, text_marks
 
 MIN_DPI = 50  # a smaller declared resolution is a placeholder (JFIF's 1:1 aspect, 72 by default in some tools)
@@ -110,6 +111,9 @@ def read_image(body: bytes, doc: Document) -> None:
             flags.append("image_downscaled")
         image_format = (image.format or "").lower()
         signals = {"image_format": image_format, "frame": index, "dpi": round(dpi, 1), "pixels": list(frame.size)}
+        if frames == 1 and line_crop.accepts_settings(doc) and (band := line_crop.text_band(frame)) is not None:
+            line_crop.read_line_crop(doc, index, frame, scale, round(width, 2), round(height, 2), signals, flags, band)
+            continue
         few = None
         if not has_ink(frame):
             few = len(text_marks(frame))  # a page number or one short line is far less ink than has_ink asks for
@@ -153,12 +157,20 @@ def read_image(body: bytes, doc: Document) -> None:
             signals["ocr_pixels"] = list(size)
         if "colour_image" in options and options["colour_image"].size != frame.size:
             options["colour_image"] = options["colour_image"].resize(frame.size, Image.Resampling.BICUBIC)
+        first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
         _ocr_page(doc, index, None, round(width, 2), round(height, 2), "T5", signals, PageText(), flags,
                   rendered=(frame, scale), camera_jpeg=camera_jpeg, hybrid_image=hybrid_image, **options)
         if doc._handwriting is None and "form_image" in options and signals.get("ocr_hybrid") != "hosted":
             from heocr.pdf.checkboxes import append_checkmarks
 
             append_checkmarks(doc, index, options["form_image"], scale)
+        if (doc._ocr_settings is not None and len(doc.unread) == first_unread
+                and not any(block.text.strip() or block.cells for block in doc.blocks[first_block:])):
+            doc.unread.append(Unread(scope="page", reason="ocr_found_no_text", page=index,
+                                     detail="image contains ink but OCR emitted no text"))
+            if len(doc.pages) > first_page:
+                doc.pages[-1].flags.append("ocr_found_no_text")
+                doc.pages[-1].coverage.update(status="unread", chars_ocr=0)
 
     if suggest_pointed:
         from heocr.ocr import routes
