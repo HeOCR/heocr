@@ -36,16 +36,16 @@ def _labelled(block: "Block") -> str:
     return f"{block.label}{joiner}{block.text}"
 
 
-def _table_text(block: "Block") -> str:
+def _table_text(block: "Block", separator: str = " | ") -> str:
     rows = []
     for row in block.cells or []:
-        rows.append(" | ".join(" ".join(cell.text.split("\n")) for cell in row))
+        rows.append(separator.join(" ".join(cell.text.split("\n")) for cell in row))
     return "\n".join(rows)
 
 
-def _block_text(block: "Block") -> str:
+def _block_text(block: "Block", separator: str) -> str:
     if block.kind == "table":
-        return _table_text(block)
+        return _table_text(block, separator)
     if block.kind == "figure":
         return ""
     return _labelled(block)
@@ -55,7 +55,9 @@ def _note_line(block: "Block", body: str) -> str:
     return f"[{block.note_id}] {body}" if block.note_id else body
 
 
-def to_text(doc: "Document") -> str:
+def to_text(doc: "Document", *, table_delimiters: bool = True) -> str:
+    """Render text, optionally excluding generated cell delimiters from the view."""
+    separator = " | " if table_delimiters else " "
     parts: list[str] = []
     gaps: list[str] = []  # what comes before each part: a joined paragraph is set apart by an empty line
     previous_page: int | None = None
@@ -70,7 +72,7 @@ def to_text(doc: "Document") -> str:
             gaps.append("\n")
             previous_joined = False
         previous_page = where if where is not None else previous_page
-        text = _block_text(block)
+        text = _block_text(block, separator)
         if text:
             gaps.append("\n\n" if (joined or previous_joined) and parts[-1:] != ["\f"] else "\n")
             parts.append(text)
@@ -78,7 +80,7 @@ def to_text(doc: "Document") -> str:
     body = "".join(gap + part if i else part for i, (gap, part) in enumerate(zip(gaps, parts))).replace("\n\f\n", "\f")
     sections = []
     for role, title in _SECTIONS:
-        items = [_note_line(b, _block_text(b)) for b in blocks if b.role == role and _block_text(b)]
+        items = [_note_line(b, text) for b in blocks if b.role == role and (text := _block_text(b, separator))]
         if items:
             sections.append(f"--- {title} ---\n" + "\n".join(items))
     out = "\n\n".join([body, *sections]) if sections else body

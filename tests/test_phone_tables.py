@@ -45,6 +45,9 @@ class PhoneTablesTest(TestCase):
             xs, ys = zip(*g.mask)
             self.assertTrue(0 < min(xs) < max(xs) < image.width)
             self.assertTrue(0 < min(ys) < max(ys) < image.height)
+        geometry = grids_from_phone(image, geometry_only=True)
+        self.assertEqual([g.grid for g in geometry], [g.grid for g in grids])
+        self.assertTrue(all(g.image is None for g in geometry))
         self.assertEqual(grids_from_phone(photographed_form(ruled=False)), [])
 
     def extract(self, image, **options):
@@ -75,3 +78,12 @@ class PhoneTablesTest(TestCase):
         self.assertFalse(mask.called)
         self.assertNotIn("ocr_phone_tables_rectified", doc.pages[0].flags)
         self.assertTrue(doc.text.strip())
+
+    def test_raster_region_option_uses_the_kept_reading(self):
+        with patch("heocr.pdf.table_regions.reuse_page_text") as propose:
+            base = self.extract(photographed_form(), ocr_capture_type="phone")
+            propose.assert_not_called()
+            trial = self.extract(photographed_form(), ocr_capture_type="phone", ocr_table_regions=True)
+        propose.assert_called_once()
+        self.assertEqual([b.to_dict(i) for i, b in enumerate(base.blocks)],
+                         [b.to_dict(i) for i, b in enumerate(trial.blocks)])

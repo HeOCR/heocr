@@ -64,7 +64,7 @@ def _disjoint(box, others):
     return all(right <= x0 or x1 <= left or bottom <= y0 or y1 <= top for x0, y0, x1, y1 in others)
 
 
-def grids_from_phone(image):
+def grids_from_phone(image, *, geometry_only=False):
     """Return bounded, nonoverlapping grids with a map to the original page."""
     quad = _sheet(image)
     if quad is None:
@@ -106,7 +106,9 @@ def grids_from_phone(image):
     projection = _projection(inner, width, height, 0)
     if projection is None:
         return []
-    patch = image.transform((width, height), Image.Transform.PERSPECTIVE, projection, Image.Resampling.BICUBIC, fillcolor=255)
+    patch = None if geometry_only else image.transform(
+        (width, height), Image.Transform.PERSPECTIVE, projection, Image.Resampling.BICUBIC, fillcolor=255,
+    )
     candidates = []
     for grid in sorted(grids, key=lambda item: (item.bbox[1], item.bbox[0])):
         left, top, right, bottom = grid.bbox

@@ -108,6 +108,7 @@ def extract(
     photo_preprocess: str | None = None,
     ocr_phone_geometry: bool = False,
     ocr_phone_tables: bool = False,
+    ocr_table_regions: bool = False,
     ocr_phone_max_edge: int | None = None,
     profile: str | None = None,
     ocr_phone_latin_edges: bool = False,
@@ -206,6 +207,8 @@ def extract(
     The configured local OCR route handles pages where hosted reading is unavailable.
     ``ocr_phone_tables=True`` uses the photographed paper plane to recover closed ruled grids
     in standalone phone images before cell OCR. It is independent of the line reread.
+    ``ocr_table_regions=True`` uses closed printed grids to place text from the existing
+    OCR reading into cells on raster pages. It leaves ambiguous regions as text.
     ``ocr_phone_geometry=True`` enables perspective-corrected line OCR on phone images with
     supported page edges. Use a capture declaration or camera JPEG metadata.
     ``ocr_phone_max_edge`` optionally bounds the working raster's long edge in pixels for
@@ -433,6 +436,8 @@ def extract(
     for name, enabled in (("ocr_phone_geometry", ocr_phone_geometry), ("ocr_phone_tables", ocr_phone_tables)):
         if enabled and (not ocr or ocr_psm != 3 or ocr_lang != DEFAULT_LANG or crnn_model is not None):
             raise ValueError(f"{name} needs Hebrew Tesseract OCR with page mode 3")
+    if ocr_table_regions and not ocr:
+        raise ValueError("ocr_table_regions needs OCR")
     if ocr_phone_max_edge is not None and (
         not ocr or type(ocr_phone_max_edge) is not int or ocr_phone_max_edge < 1
     ):
@@ -702,6 +707,8 @@ def extract(
     doc._form_grid_recovery = ocr and form_grid_recovery
     doc._join_form_pages = whole_document
     doc._join_paragraphs = join_paragraphs
+    if ocr_table_regions:
+        doc.options["ocr"]["table_regions"] = True
     photo_options = photo_preprocess is not None or ocr_phone_geometry or ocr_phone_tables or ocr_phone_max_edge is not None
     if photo_options and kind.format in IMAGE_FORMATS:
         from heocr.ocr.routes import PHOTO_CAPTURES, classify_capture

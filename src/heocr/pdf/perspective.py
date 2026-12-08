@@ -126,7 +126,7 @@ def _source_quad(inverse, box):
 
 @dataclass(frozen=True)
 class RectifiedGrid:
-    image: Image.Image
+    image: Image.Image | None
     grid: Table
     mask: tuple
     inverse: tuple

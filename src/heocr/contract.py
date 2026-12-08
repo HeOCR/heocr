@@ -123,6 +123,7 @@ class Line:
     _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)
     _inserted: bool = field(default=False, repr=False, compare=False)  # one of them was put in by another step (``OcrWord.inserted``)
     _scan_verified: bool = field(default=False, repr=False, compare=False, kw_only=True)
+    _table_words: tuple[tuple[str, list[float]], ...] = field(default=(), repr=False, compare=False, kw_only=True)
     number_boxes: list[dict[str, Any]] | None = None
     flags: list[str] = field(default_factory=list)
     words: list[dict[str, Any]] | None = field(default=None, kw_only=True)

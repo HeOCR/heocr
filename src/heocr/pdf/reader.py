@@ -2632,11 +2632,14 @@ def _ocr_blocks(
 
     locate_numbers = _number_flags_enabled(doc)
     remember_figures = doc._crnn is not None and not doc._photo and dpi < ocrretryfigures.RETRY_DPI
+    remember_table_words = (doc.options.get("ocr") or {}).get("table_regions")
     for group in groups:
         lines = [Line(line.text, placed(line.bbox),
                       number_boxes=numberflags.number_locations(line.text, line.words, placed) if locate_numbers else None,
                       _words=tuple((word.text, word.confidence) for word in line.words) if doc._crnn is not None else (),
                       _scan_digits=ocrretryfigures.located(line.words, placed) if remember_figures else (),
+                      _table_words=tuple((word.text, placed(word.bbox)) for word in line.words)
+                      if remember_table_words else (),
                       _inserted=any(word.inserted for word in line.words))
                  for line in group]
         block = _ocr_block(index, engine, lines, group, dpi, flags, attached)
@@ -2676,6 +2679,8 @@ def _order_ocr_gaps(blocks, first, index, engine, scale, records, *, places=None
 
 
 def _move_number_boxes(record: Line | Cell, move) -> None:
+    if isinstance(record, Line) and record._table_words:
+        record._table_words = tuple((text, move(box)) for text, box in record._table_words)
     if record._scan_digits:
         record._scan_digits = tuple((text, confidence, move(box)) for text, confidence, box in record._scan_digits)
     if record.number_boxes:
@@ -3002,6 +3007,25 @@ def _mostly_unread(record: Page, unread) -> bool:
 
 def _ocr_page(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
               rendered=None, **options) -> None:
+    first_block, first_page = len(doc.blocks), len(doc.pages)
+    _recognize_ocr_page(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+    if (not (doc.options.get("ocr") or {}).get("table_regions") or len(doc.pages) != first_page + 1
+            or doc.pages[-1].route != "ocr" or time_up(doc)):
+        return
+    blocks = doc.blocks[first_block:]
+    if not any(block.kind == "text" and block.lines for block in blocks):
+        return
+    from heocr.pdf.table_regions import FLAG, reuse_page_text
+
+    image, scale = rendered if rendered is not None else _render(page)
+    reuse_page_text(blocks, image.convert("L"), scale, photo=doc._photo, rtl=doc._rtl)
+    if any(FLAG in block.flags for block in blocks):
+        doc.blocks[first_block:] = blocks
+        doc.pages[-1].flags.append(FLAG)
+
+
+def _recognize_ocr_page(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
+                        rendered=None, **options) -> None:
     """Read a page by OCR; when it does not read well as it stands, try it on its side and on its head, and read it
     again the way one of those turns reads far better (``heocr.ocr.orientation``)."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
