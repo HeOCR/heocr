@@ -100,6 +100,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: split scan notes and numeric table cells at corroborated gutters")
     parser.add_argument("--ocr-gutter-reread", action="store_true",
                         help="experimental: read a margin note and adjacent body line in separate crops")
+    parser.add_argument("--ocr-wrapped-rule-tables", action="store_true",
+                        help="experimental: recover wrapped table rows between matching rules on scans")
     parser.add_argument("--ocr-official-order", action="store_true",
                         help="put a detached folio after its imprint on supported scanned Hebrew gazettes")
     parser.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
@@ -328,6 +330,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_official_order=args.ocr_official_order,
             ocr_verified_gutters=args.ocr_verified_gutters,
             ocr_gutter_reread=args.ocr_gutter_reread,
+            ocr_wrapped_rule_tables=args.ocr_wrapped_rule_tables,
             ocr_retry_empty=args.ocr_retry_empty,
             ocr_straighten_photos=args.ocr_straighten_photos,
             ocr_flag_numbers=args.ocr_flag_numbers,

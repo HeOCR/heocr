@@ -2910,7 +2910,7 @@ PLAIN_REREAD_MIN = 40  # ... and to at least this many
 PLAIN_REREAD_PIECE = 4  # words: a line this short may be a table cell
 PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by side, and the reading is a scrambled table
 PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
-                         "rtl_number_commas",
+                         "rtl_number_commas", "wrapped_rule_tables",
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
                          "official_order", "verified_gutters", "gutter_reread"}
@@ -4287,8 +4287,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             and not (doc._photo or camera_jpeg or grids or rectified or page_failed or time_up(doc))):
         from heocr.pdf.ocrhorizontal import horizontal_tables
 
-        ruled_rows = horizontal_tables(page_image, result.lines, scale, doc._rtl, boxes=boxes)
+        row_options = {"wrapped_rows": True} if page_class == "T5" and settings.get("wrapped_rule_tables") else {}
+        ruled_rows = horizontal_tables(page_image, result.lines, scale, doc._rtl, boxes=boxes, **row_options)
         if ruled_rows:
+            if wrapped_count := sum(table.wrapped_body for table in ruled_rows):
+                signals["ocr_wrapped_rule_tables"] = wrapped_count
             ruled_lines = {id(line) for table in ruled_rows for line in table.lines}
             remaining = [line for line in result.lines if id(line) not in ruled_lines]
             unruled = ruled_rows + unruled_rows(remaining)
@@ -4737,6 +4740,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                 + (["ocr_row_major_table"] if table.row_major else [])
                 + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
                 + (["wrapped_table_headings"] if table.header_rows else [])
+                + (["ocr_wrapped_rule_body"] if table.wrapped_body else [])
                 + (["numbers_from_second_reading"] if replaced else [])
                 + [UNCONFIRMED] * any(UNCONFIRMED in cell.flags for row in cells for cell in row)
                 + (_readers_differ(table.lines) or ([crnn.NUMBER_FLAG] if differ else []))
