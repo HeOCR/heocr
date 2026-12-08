@@ -38,6 +38,8 @@ LONG_WORDS = 8
 
 _DIGITS = re.compile(r"\d+")
 _SPACES = re.compile(r"\s+")
+_OFFICIAL_IMPRINT = re.compile(r"(?:קובץ\s+התקנות|ספר\s+החוקים|ילקוט\s+הפרסומים)\s+[0-9]")
+_FOLIO = re.compile(r"[0-9]{1,6}")
 
 
 def _pattern(text: str) -> str:
@@ -238,6 +240,34 @@ def order_isolated_ocr_footer(blocks: list[Block], first: int, width: float, hei
     if ordered == page:
         return False
     blocks[first:] = ordered
+    return True
+
+
+def order_official_folio(blocks: list[Block], first: int, width: float, height: float) -> bool:
+    """Keep a detached page number after the gazette imprint on a scanned page."""
+    page = blocks[first:]
+    footer = [block for block in page if block.kind == "text" and block.role == "body"
+              and block.source == "ocr" and block.bbox and block.bbox[1] >= .88 * height
+              and "ocr_form_entry" not in block.flags]
+    folios = []
+    for folio in footer:
+        x0, y0, x1, y1 = folio.bbox
+        line_height = y1 - y0
+        if (len(folio.lines or ()) != 1 or not _FOLIO.fullmatch(folio.text.strip())
+                or not 0 < x1 - x0 <= 2.5 * line_height
+                or not (x0 >= .8 * width or x1 <= .2 * width)):
+            continue
+        for imprint in footer:
+            left, top, right, bottom = imprint.bbox
+            gap = max(x0 - right, left - x1)
+            if (gap >= 2 * line_height and min(y1, bottom) > max(y0, top)
+                    and _OFFICIAL_IMPRINT.search(imprint.text)):
+                folios.append(folio)
+                break
+    if len(folios) != 1 or folios[0] is page[-1]:
+        return False
+    folio = folios[0]
+    blocks[first:] = [block for block in page if block is not folio] + [folio]
     return True
 
 

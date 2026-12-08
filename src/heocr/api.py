@@ -115,6 +115,7 @@ def extract(
     ocr_issuer_staggered_lanes: bool = False,
     ocr_footer_order: bool = False,
     ocr_boundary_punctuation: bool = False,
+    ocr_official_order: bool = False,
     ocr_retry_empty: bool = False,
     ocr_straighten_photos: bool = False,
     ocr_flag_numbers: bool = False,
@@ -267,6 +268,8 @@ def extract(
     is the same either way.
     ``ocr_footer_order=True`` moves an isolated footer after the body on fast-mix
     scanner and issuer OCR pages.
+    ``ocr_official_order=True`` puts a detached folio after the closing text on
+    scanned Hebrew gazettes when its imprint is recognized on the same row.
     ``photo_preprocess="gray-otsu"`` explicitly selects internal Otsu thresholding for the
     main Tesseract reader on standalone photos. ``"gray-otsu-dpi-retry"`` also tests a 300 DPI
     hint for 72 DPI JPEGs with unread ink. Declare a phone capture when metadata is unavailable.
@@ -629,6 +632,9 @@ def extract(
     if ocr_layout is not None:
         doc._ocr_settings["layout"] = ocr_layout
         doc.options["ocr"]["layout"] = ocr_layout
+    if ocr and ocr_official_order:
+        doc._ocr_settings["official_order"] = True
+        doc.options["ocr"]["official_order"] = True
     if ocr_router is not None:
         doc.options["ocr"]["router"] = {"version": ocr_router, "reason": capture_reason}
     if specialist_config is not None:

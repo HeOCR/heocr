@@ -96,6 +96,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--reading-order", choices=("network", "rules"), default="network",
                         help="how the lines of a page read by OCR are put in order: by the bundled order network (default) or by heocr's rules")
+    parser.add_argument("--ocr-official-order", action="store_true",
+                        help="put a detached folio after its imprint on supported scanned Hebrew gazettes")
     parser.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
                         help="skip the pointed-print suggestion")
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
@@ -316,6 +318,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_issuer_staggered_lanes=args.ocr_issuer_staggered_lanes,
             ocr_footer_order=args.ocr_footer_order,
             ocr_boundary_punctuation=args.ocr_boundary_punctuation,
+            ocr_official_order=args.ocr_official_order,
             ocr_retry_empty=args.ocr_retry_empty,
             ocr_straighten_photos=args.ocr_straighten_photos,
             ocr_flag_numbers=args.ocr_flag_numbers,

@@ -4552,6 +4552,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         if order_isolated_ocr_footer(doc.blocks, first, width, height):
             flags = flags + ["ocr_footer_order_adjusted"]
+    if settings.get("official_order") and doc._rtl and not (page_failed or doc._photo or camera_jpeg or learned_grids):
+        from heocr.pdf.furniture import order_official_folio
+
+        if order_official_folio(doc.blocks, first, width, height):
+            flags = flags + ["ocr_official_folio_order"]
     if learned_grids and not time_up(doc):
         # Let the plain page finish before appending cell readings. Interleaving
         # these blocks could split a field that spans consecutive text blocks.
