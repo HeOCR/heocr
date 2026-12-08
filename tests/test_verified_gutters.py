@@ -132,6 +132,8 @@ class VerifiedGuttersTests(unittest.TestCase):
     def test_verified_row_cells_keep_geometry_without_changing_text(self):
         block, table = budget()
         before = [[cell.text for cell in row] for row in block.cells]
+        self.assertEqual(locate_table(block, table, 2), 0)
+        table.horizontal_rules = True
         self.assertEqual(locate_table(block, table, 2), 8)
         self.assertEqual([[cell.text for cell in row] for row in block.cells], before)
         self.assertEqual(block.cells[0][0].bbox, [190, 0, 202.5, 5])

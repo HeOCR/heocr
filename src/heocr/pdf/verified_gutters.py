@@ -135,9 +135,10 @@ def _cuts(words, gap):
 
 
 def locate_table(block, table, scale):
-    """Keep cell geometry when several rows have the same adjacent column gap."""
+    """Export cell locations where both horizontal rulings and recurring column gaps support the table."""
     rows = table.rows
-    if len(rows) < _MIN_ROWS or table.spans or len({len(row) for row in rows}) != 1:
+    if (not table.horizontal_rules or len(rows) < _MIN_ROWS or table.spans
+            or len({len(row) for row in rows}) != 1):
         return 0
     heights = [word.bbox[3] - word.bbox[1]
                for row in rows for pieces in row for word in _cell_words(pieces)]
