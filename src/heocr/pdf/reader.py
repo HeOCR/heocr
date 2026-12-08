@@ -2913,7 +2913,7 @@ PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "re
                          "rtl_number_commas",
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
-                         "official_order", "verified_gutters"}
+                         "official_order", "verified_gutters", "gutter_reread"}
 BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
@@ -4389,14 +4389,16 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             running = before + body + after
         columns = running
         flags = flags + ["reading_order_ocr_headed_panels"]
-    verify_gutters = (settings.get("verified_gutters") and page_class == "T5" and doc._rtl
-                      and not (doc._photo or camera_jpeg or page_failed or grids or rectified or learned_grids))
+    gutter_scan = (page_class == "T5" and doc._rtl
+                   and not (doc._photo or camera_jpeg or page_failed or grids or rectified or learned_grids))
+    verify_gutters = settings.get("verified_gutters") and gutter_scan
+    gutter_reread = settings.get("gutter_reread") and gutter_scan and _line_model_reads(doc)
     seams = {}
-    if verify_gutters and not (panels or unruled or late_rows or form_grid or gated or scan_marks):
+    if (verify_gutters or gutter_reread) and not (panels or unruled or late_rows or form_grid or gated or scan_marks):
         from heocr.pdf.verified_gutters import note_seams
 
         seams = note_seams(running, page_image.width)
-        if seams and line_records is None:
+        if seams and verify_gutters and line_records is None:
             line_records = _OcrLineRecords()
     from heocr.ocr import ordernet
     if doc._order and doc._rtl and not (doc._photo or camera_jpeg or page_failed or panels):
@@ -4426,6 +4428,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if signatories is not None:
             untabled = OcrResult(signatories, untabled.line_model_sha256)
             flags = flags + ["reading_order_ocr_signatories"]
+    if gutter_reread and seams:
+        from heocr.pdf.verified_gutters import split_line_crops
+
+        untabled.lines, split_crops = split_line_crops(untabled.lines, seams)
+        if split_crops:
+            flags = flags + ["ocr_gutter_reread"]
+            signals["ocr_gutter_reread"] = split_crops
     read = _ocr_blocks(doc, index, engine, untabled, scale, form_tables=form_tables, margin_page=margin_page,
                        line_records=line_records, places=places)
     with points.boxes(doc.blocks[first:]):
@@ -4502,7 +4511,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             read += read_page_lines(doc, doc.blocks[first:], page_image, scale, punctuation=review)
         else:
             read += read_page_lines(doc, doc.blocks[first:], page_image, scale)
-    if seams:
+    if verify_gutters and seams:
         from heocr.pdf.verified_gutters import split_notes
 
         splits = split_notes(doc.blocks[first:], line_records.by_line, seams, scale)
