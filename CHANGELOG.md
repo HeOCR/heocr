@@ -6,11 +6,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
-- **Native Office reading keeps more of the original structure.** Word keeps footnote links within table cells, and Word and PowerPoint record explicit bidirectional runs alongside the logical text. PowerPoint recovers list labels inherited from slide styles. Excel records individual cell directions and keeps signed numbers in logical order on right-to-left sheets.
+## 0.4.7
 
-- **Learned tables: a question on several lines stays one row.** With `--tables tableformer`, a form's question printed on several lines could be cut into two rows, with the answer beside only one part of the question. When a row holds only question lines and the row beside it holds the rest of the question and the answer, a line break apart rather than a row apart, they are one row again (`table_questions_rejoined`). When the gap is in between, the rows stay as found and their question cells are flagged `row_split_unsure` (table: `table_row_split_unsure`). A question with an empty answer, a row apart, keeps its row.
-
-- **An empty cell says whether it is blank.** In a table found in the image of a page under someone's OCR layer, an empty cell is now flagged `empty_no_ink` when the image is blank there, and `layer_empty_with_ink` when the image has ink the layer has no text for, such as a tick, a stamp, handwriting or text the OCR missed (the table is flagged `table_cell_ink_unread`). A row with an empty answer stays in the table, and a `0` present in the OCR layer stays a value. Scanned tables already mark unread ink (`ocr_empty_with_ink`).
+- **Word, PowerPoint and Excel keep more of the original structure.** Word preserves footnote links in table cells. Word and PowerPoint preserve explicit text direction, and PowerPoint keeps list labels inherited from slide styles. Excel keeps each cell’s direction and preserves leading signs on right-to-left sheets.
+- **PDF forms distinguish blank cells from unread ink.** In tables recovered beneath an OCR text layer, heocr flags cells that contain visible ink without text. Blank answers stay blank and a zero in the text layer stays a value.
+- **TableFormer can reunite a question split across rows.** With `--tables tableformer`, heocr can join a wrapped question to its answer. When the spacing is ambiguous, it keeps the rows separate and flags them for review.
 
 ## 0.4.6
 
