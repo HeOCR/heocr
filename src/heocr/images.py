@@ -96,9 +96,12 @@ def read_image(body: bytes, doc: Document) -> None:
             copied = image.copy()
             frame = _oriented(copied)
             hybrid_image = frame if doc._hybrid is not None else None
-            frame = frame.convert("L")
+            frame = frame.convert("RGB" if doc._vlm is not None else "L")
         except (OSError, ValueError, EOFError) as exc:
             doc.unread.append(Unread(scope="page", reason="image_unreadable", page=index, detail=f"frame {index}: {type(exc).__name__}"))
+            if doc._vlm is not None:
+                doc.pages.append(Page(index, 0, 0, "empty", "none", {}, {"status": "unread", "chars_read": 0},
+                                      ["image_unreadable"]))
             continue
         dpi, assumed = _dpi(image)
         flags = ["dpi_assumed"] if assumed else []
@@ -111,6 +114,11 @@ def read_image(body: bytes, doc: Document) -> None:
             flags.append("image_downscaled")
         image_format = (image.format or "").lower()
         signals = {"image_format": image_format, "frame": index, "dpi": round(dpi, 1), "pixels": list(frame.size)}
+        if doc._vlm is not None:
+            record = Page(index, width, height, "T5", "vlm", signals,
+                          {"chars_total": 0, "chars_read": 0, "status": "unread"}, flags)
+            doc._vlm.read_page(doc, record, frame)
+            continue
         if frames == 1 and line_crop.accepts_settings(doc) and (band := line_crop.text_band(frame)) is not None:
             line_crop.read_line_crop(doc, index, frame, scale, round(width, 2), round(height, 2), signals, flags, band)
             continue

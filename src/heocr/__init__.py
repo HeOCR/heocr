@@ -5,6 +5,7 @@ __version__ = "0.4.6"
 from heocr.api import extract, extract_images  # noqa: E402
 from heocr.contract import SCHEMA_ID, ContractError, Document, validate  # noqa: E402
 from heocr.handwriting import HandwritingConfig  # noqa: E402
+from heocr.ocr.vlm import VlmConfig  # noqa: E402
 
 
 def write_docx(doc: Document, path) -> None:
@@ -24,5 +25,5 @@ def write_xlsx(doc: Document, path) -> None:
     Path(path).write_bytes(doc.to_xlsx())
 
 
-__all__ = ["SCHEMA_ID", "ContractError", "Document", "HandwritingConfig", "__version__", "extract", "extract_images", "validate", "write_docx",
+__all__ = ["SCHEMA_ID", "ContractError", "Document", "HandwritingConfig", "VlmConfig", "__version__", "extract", "extract_images", "validate", "write_docx",
            "write_xlsx"]

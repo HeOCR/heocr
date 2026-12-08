@@ -134,6 +134,27 @@ Each pinned release includes its own licence and attribution notices.
 
 Use the versioned identifier with `--ocr-model`, `--download-model` or Python's `ocr_model`, for example `heocr-tess-oldprint-v1.1`. The print-kind names in the table still work. The former IDs, such as `heocr_phist_measured`, work with a deprecation notice in 0.4.6 and 0.4.7. Existing cached weights are checked against the same SHA-256 pins and can be used offline.
 
+### Heavy whole-page OCR preview
+
+`heavy-documents` selects the experimental whole-page reader for PDF and image inputs. It reads each selected page or frame and returns the usual `heocr_document.v1` text and table blocks, in transcription order. The proposed model identifier is `heocr-vlm-documents-v1.0`. The reader requires the optional `heocr[vlm]` runtime, a local Qwen3-VL or Granite Docling V2 base snapshot, and a matching LoRA adapter supplied by the caller.
+
+```sh
+heocr invented.pdf -f json --ocr-model heavy-documents \
+  --vlm-base /path/to/base --vlm-adapter /path/to/adapter \
+  --vlm-adapter-sha256 "$ADAPTER_WEIGHTS_SHA256"
+```
+
+For a Hub adapter, pass `--vlm-adapter "hf://OWNER/REPO@$COMMIT"` with a full commit ID and add `--vlm-adapter-config-sha256 "$ADAPTER_CONFIG_SHA256"`. Only the two pinned adapter files are fetched. A local base and local adapter work offline, and inference runs locally. Set `--vlm-device cuda` or `--vlm-device cpu` to choose the device. The default selects CUDA when available and otherwise uses CPU, where full precision can require substantially more memory and time.
+
+```python
+from heocr import VlmConfig, extract
+
+vlm = VlmConfig(base=base_directory, adapter=adapter_directory, adapter_sha256=adapter_weights_sha256)
+document = extract(invented_pdf, ocr_model="heavy-documents", vlm=vlm)
+```
+
+The reader treats the model's output as unverified. It flags incomplete generation, malformed table markup and disagreements with the PDF text layer. It provides no word or cell coordinates. Document page and time limits still apply. When a page is only partly readable, the record keeps the available text and includes an unread entry for the failure.
+
 The modern documents model handles born-digital inputs. Native text layers still
 supply their own text. For a raster document, Automatic samples up to four Hebrew
 lines from at most three OCR pages. Sustained niqqud selects the pointed model.
