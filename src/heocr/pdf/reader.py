@@ -2910,6 +2910,7 @@ PLAIN_REREAD_MIN = 40  # ... and to at least this many
 PLAIN_REREAD_PIECE = 4  # words: a line this short may be a table cell
 PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by side, and the reading is a scrambled table
 PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
+                         "rtl_number_commas",
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
                          "official_order", "verified_gutters"}
@@ -4350,7 +4351,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         from heocr.models import LINE_READER
 
         review_punctuation = getattr(doc._crnn, "sha256", None) == LINE_READER.sha256 and hasattr(engine, "recognize_line_batch")
-    line_records = _OcrLineRecords() if record_lines or gated or scan_marks or form_grid or form_before_table or review_punctuation else None
+    rtl_number_commas = (settings.get("rtl_number_commas") and doc.options.get("repairs", True) and doc._rtl
+                         and page_class == "T5" and not (doc._photo or camera_jpeg or rectified or gated)
+                         and is_hebrew(result.lines))
+    line_records = (_OcrLineRecords() if record_lines or gated or scan_marks or form_grid or form_before_table
+                    or review_punctuation or rtl_number_commas else None)
     running = [line for line in result.lines if id(line) not in taken]
     late_rows = []
     if doc._rtl and not (doc._photo or camera_jpeg):
@@ -4567,6 +4572,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         critical = [line.bbox for line in result.lines if numberflags.priority(line.text) == 0]
         if _flag_numbers_outside(doc, index, flagger, engine, gray, words + tables_px, words, scale, critical):
             flags = flags + ["number_flags_capped"]
+    if rtl_number_commas:
+        from heocr.ocr.rtl_number_commas import apply
+
+        apply(doc, doc.blocks[first:], line_records.by_line, gray)
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
         _unrotate_records(doc, first_block, first_unread, index, deskew, center)

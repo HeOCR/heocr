@@ -148,6 +148,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
     parser.add_argument("--ocr-boundary-punctuation", action="store_true",
                         help="experimental: corroborate visible word-boundary punctuation on modern raster pages")
+    parser.add_argument("--ocr-rtl-number-commas", action="store_true",
+                        help="experimental: keep visibly separated numbers in right-to-left lists on scans")
     parser.add_argument("--ocr-drop-leaders", action="store_true",
                         help="experimental: paint over the dotted leaders of fill-in forms before OCR")
     parser.add_argument("--ocr-tick-boxes", action=argparse.BooleanOptionalAction, default=None,
@@ -320,6 +322,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_issuer_staggered_lanes=args.ocr_issuer_staggered_lanes,
             ocr_footer_order=args.ocr_footer_order,
             ocr_boundary_punctuation=args.ocr_boundary_punctuation,
+            ocr_rtl_number_commas=args.ocr_rtl_number_commas,
             ocr_official_order=args.ocr_official_order,
             ocr_verified_gutters=args.ocr_verified_gutters,
             ocr_retry_empty=args.ocr_retry_empty,

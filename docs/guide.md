@@ -871,6 +871,8 @@ It reads eligible full-page OCR on image files and PDFs with the default modern 
 
 `--ocr-boundary-punctuation` (`ocr_boundary_punctuation=True` in Python) enables experimental punctuation recovery on raster prose pages read by the bundled modern line reader. A period, comma, colon or semicolon is added or replaced only when detached ink and a reread of the same crop confirm its place between two words. Figures, signs and code characters stay as read. The option is off by default and honors `--no-repairs`. The record logs each edit as `ocr_boundary_punctuation`.
 
+`--ocr-rtl-number-commas` (`ocr_rtl_number_commas=True` in Python) keeps separate numbers in right-to-left lists on Hebrew scans. It requires separately boxed numbers and visible commas at the end of their numbers. It preserves the digit strings and writes the entries in right-to-left list order. The option is off by default, honors `--no-repairs`, and logs each repaired line as `ocr_rtl_number_commas`.
+
 ## Experimental CPU line recognition
 
 From a checkout, install the optional runtime with `pip install '.[crnn]'`. Supply a compatible
