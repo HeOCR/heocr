@@ -28,6 +28,29 @@ class InspectionRegressionTest(unittest.TestCase):
     def test_mixed_page_reports_the_box_of_each_unconfirmed_ending(self):
         self._mixed_ocr(recover=False)
 
+    def test_blank_first_region_read_retries_visible_lines(self):
+        attempts = []
+
+        def recognize(image, *, dpi, psm=None):
+            if psm != 7:
+                return OcrResult([])
+            bounds = image.point(lambda tone: 255 if tone < 190 else 0).getbbox()
+            attempts.append(bounds)
+            if len(attempts) > 1:
+                return OcrResult([])  # a second visible band stays unread
+            return OcrResult([OcrLine("שורת גוף שלמה", list(bounds), [96])])
+
+        with (mock.patch.object(Tesseract, "recognize", side_effect=recognize),
+              mock.patch("heocr.pdf.regiontext._edge_sliver", return_value=False)):
+            doc = heocr.extract(mixed_body(), tesseract=test_ocr.FAKE, ocr_model="heb", check_numbers=False)
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(doc.text.splitlines(), ["דוח דוגמה סינתטי", "שורת גוף שלמה", "עמוד 1 מתוך 1"])
+        unread, = doc.unread
+        self.assertEqual((unread.scope, unread.reason), ("line", "image_region_line_incomplete"))
+        self.assertIsNotNone(unread.bbox)
+        self.assertFalse(doc.pages[0].coverage["selection_safe"])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
     def _mixed_ocr(self, *, recover):
         expected = EXPECTED["mixed-image-body.pdf"]["body"]
         attempts = []

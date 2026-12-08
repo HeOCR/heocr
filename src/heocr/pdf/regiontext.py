@@ -9,6 +9,9 @@ from PIL import Image
 from heocr.ocr.regions import INK_LEVEL
 from heocr.ocr.tesseract import OcrUnavailable
 
+MAX_MISSED_ROWS = 8  # read at most this many extra rows per image region
+MIN_LINE_REREAD_CONFIDENCE = 80
+
 
 def text_bands(gray):
     """Tight pixel boxes for narrow rows of separated ink, excluding solid fills and rules."""
@@ -57,6 +60,19 @@ def _bad_hebrew_end(text):
 
 def _extended_line(engine, gray, dpi, band, original):
     """Accept only the existing text extended at its ends by a confident line read."""
+    line = _read_line(engine, gray, dpi, band)
+    if line is None:
+        return None
+    before, after = " ".join(original.text.split()), " ".join(line.text.split())
+    if (not before or before == after or not (after.startswith(before) or after.endswith(before))
+            or [c for c in before if c.isdigit()] != [c for c in after if c.isdigit()]
+            or _bad_hebrew_end(after)):
+        return None
+    return replace(line, paragraph=original.paragraph)
+
+
+def _read_line(engine, gray, dpi, band):
+    """Read a text-shaped band with space around the full line, in region pixels."""
     height = band[3] - band[1]
     margin = ceil(height / 3)
     x0, y0 = max(0, band[0] - margin), max(0, band[1] - margin)
@@ -65,20 +81,14 @@ def _extended_line(engine, gray, dpi, band, original):
         result = engine.recognize(gray.crop((x0, y0, x1, y1)), dpi=dpi, psm=7)
     except OcrUnavailable:
         return None
-    if len(result.lines) != 1 or (result.mean_confidence or 0) < 80:
+    if len(result.lines) != 1 or (result.mean_confidence or 0) < MIN_LINE_REREAD_CONFIDENCE:
         return None
     line = result.lines[0]
-    before, after = " ".join(original.text.split()), " ".join(line.text.split())
-    if (not before or before == after or not (after.startswith(before) or after.endswith(before))
-            or [c for c in before if c.isdigit()] != [c for c in after if c.isdigit()]
-            or _bad_hebrew_end(after)):
-        return None
 
     def move(box):
         return [box[0] + x0, box[1] + y0, box[2] + x0, box[3] + y0]
 
-    return replace(line, bbox=move(line.bbox), words=[replace(w, bbox=move(w.bbox)) for w in line.words],
-                   paragraph=original.paragraph)
+    return replace(line, bbox=move(line.bbox), words=[replace(w, bbox=move(w.bbox)) for w in line.words])
 
 
 def _edge_sliver(gray, band):
@@ -100,19 +110,32 @@ def _edge_sliver(gray, band):
 
 
 def check_lines(gray, result, engine, dpi, stop):
-    """Try complete line crops where ink or Hebrew word endings suggest a clipped read."""
+    """Reread clipped ends and wholly missed rows where a region has visible line ink."""
     lines = list(result.lines)
     unread = []
-    for band in text_bands(gray):
+    missing_reads = 0
+    for row, band in enumerate(text_bands(gray)):
         matched = [i for i, line in enumerate(lines) if _same_line(band, line.bbox)]
+        tol = max(2, .07 * (band[3] - band[1]))
         if not matched:
-            unread.append(band)
+            # Bound extra OCR on large images. Further rows are still listed as unread.
+            line = None
+            if missing_reads < MAX_MISSED_ROWS and not stop():
+                missing_reads += 1
+                line = _read_line(engine, gray, dpi, band)
+            if (line is None or not any(ch.isalnum() for ch in line.text) or not _same_line(band, line.bbox)
+                    or band[0] < line.bbox[0] - tol or band[2] > line.bbox[2] + tol
+                    or _edge_sliver(gray, band) or _bad_hebrew_end(line.text)):
+                unread.append(band)
+                continue
+            # Insert without reordering the first pass's other lines.
+            position = next((i for i, other in enumerate(lines) if other.bbox[1] >= band[3]), len(lines))
+            lines.insert(position, replace(line, paragraph=("recovered", str(row))))
             continue
         if len(matched) != 1:
             continue  # multiple columns may share the same row
         i = matched[0]
         line = lines[i]
-        tol = max(2, .07 * (band[3] - band[1]))
         short = band[0] < line.bbox[0] - tol or band[2] > line.bbox[2] + tol
         clipped = _edge_sliver(gray, band)
         if not (short or clipped or _bad_hebrew_end(line.text)):
