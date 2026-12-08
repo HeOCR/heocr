@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw
 
 from heocr.cli import main
 from heocr.ocr import routes
-from heocr.ocr.line_crop import text_band
+from heocr.ocr.line_crop import _keep_inline_codes, text_band
 from heocr.ocr.regions import has_ink
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
 
@@ -60,6 +60,19 @@ def engines(readings, missing=()):
 
 
 class LineCropTest(unittest.TestCase):
+    def test_confident_inline_code_keeps_its_punctuation_and_figures(self):
+        raw = "הדוגמה היא QA(BOX-6110, LAB) היום"
+        revised = "הדוגמה היא (QABOX-611O, LAB) היום"
+        first = result(raw, 95).lines[0]
+        self.assertEqual(_keep_inline_codes(first, revised), raw)
+        self.assertEqual(_keep_inline_codes(first, revised.replace("611O", "6310")),
+                         revised.replace("611O", "6310"))
+        self.assertEqual(_keep_inline_codes(first, revised.replace("היום", "מחר")),
+                         revised.replace("היום", "מחר"))
+        changed_sign = revised.replace("BOX-", "BOX+")
+        self.assertEqual(_keep_inline_codes(first, changed_sign), changed_sign)
+        self.assertEqual(_keep_inline_codes(result(raw, 75).lines[0], revised), revised)
+
     def test_single_band_and_reject_multiline_blank_and_rule(self):
         self.assertIsNotNone(text_band(picture()))
         for kind in ("two", "blank", "rule"):

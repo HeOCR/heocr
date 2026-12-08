@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Cropped lines keep confidently read inline Latin codes.** Balanced parenthesized codes keep their punctuation when both readings agree on the surrounding Hebrew, the signs, and the code's letters and figures apart from common lookalikes.
+
 - **PDF fallback catches more broken text layers and missed image text.** When different visible glyphs repeatedly decode to the same question mark, the affected page can use OCR and records the broken mapping. Image-region OCR also retries visible text lines skipped by the first read. Unresolved lines keep their page and box.
 
 - **Standalone images of a line use single-line OCR.** The default selects among installed print models on the crop. Explicit model choices still take precedence. Lines with visible ink and no recognized text are listed as unread.

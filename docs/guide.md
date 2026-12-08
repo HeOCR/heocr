@@ -173,6 +173,8 @@ Install the optional readers with
 `heocr --download-model auto`. An explicit model such as `--ocr-model old-print`
 takes precedence. The record shows `ocr_line_crop`, the effective segmentation
 mode and the selected model. An unread line has a location and reason.
+`ocr_line_crop_inline_code` marks a confident Latin code kept from Tesseract
+when the two readings disagree on its punctuation or similar-looking characters.
 
 ### Capture router v2
 
