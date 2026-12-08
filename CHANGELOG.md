@@ -28,6 +28,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **Opt-in punctuation repair on modern scans.** `--ocr-boundary-punctuation` restores a period, comma, colon or semicolon where detached ink and a second reading of the same line crop agree on its position.
 
+- **Opt-in box splitting at visible scan gutters.** `--ocr-ink-gap-split` separates text that OCR grouped across a gap when several rows show the same blank strip. Matching horizontal rulings can support a narrower gap between cells.
+
 - **A number reread preserves a recognized minus glyph.** If the reread leaves out the sign but agrees on the digits and unit, heocr keeps the original minus in front of the value.
 
 ## 0.4.6

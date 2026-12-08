@@ -96,6 +96,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--reading-order", choices=("network", "rules"), default="network",
                         help="how the lines of a page read by OCR are put in order: by the bundled order network (default) or by heocr's rules")
+    parser.add_argument("--ocr-ink-gap-split", action="store_true",
+                        help="experimental: split scan boxes at gaps confirmed by ink and nearby rows")
     parser.add_argument("--ocr-verified-gutters", action="store_true",
                         help="experimental: split scan notes and numeric table cells at corroborated gutters")
     parser.add_argument("--ocr-gutter-reread", action="store_true",
@@ -328,6 +330,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_boundary_punctuation=args.ocr_boundary_punctuation,
             ocr_rtl_number_commas=args.ocr_rtl_number_commas,
             ocr_official_order=args.ocr_official_order,
+            ocr_ink_gap_split=args.ocr_ink_gap_split,
             ocr_verified_gutters=args.ocr_verified_gutters,
             ocr_gutter_reread=args.ocr_gutter_reread,
             ocr_wrapped_rule_tables=args.ocr_wrapped_rule_tables,
