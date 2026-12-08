@@ -2913,7 +2913,7 @@ PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "re
                          "rtl_number_commas",
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
-                         "official_order", "verified_gutters", "gutter_reread"}
+                         "official_order", "verified_gutters", "gutter_reread", "ink_gap_split"}
 BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
@@ -4400,6 +4400,17 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         seams = note_seams(running, page_image.width)
         if seams and verify_gutters and line_records is None:
             line_records = _OcrLineRecords()
+    if (settings.get("ink_gap_split") and gutter_scan
+            and not (panels or unruled or column_lists or form_grid or gated or scan_marks or time_up(doc))):
+        from heocr.ocr.inkgaps import split_boxes
+
+        protected = {key for left, right, _ in late_rows for key in (left, right)}
+        if gutter_reread and seams:
+            protected.update(id(line) for line in running if any(id(word) in seams for word in line.words))
+        running, split_count = split_boxes(page_image, running, scale, protected=protected)
+        if split_count:
+            flags = flags + ["ocr_ink_gap_split"]
+            signals["ocr_ink_gap_split"] = split_count
     from heocr.ocr import ordernet
     if doc._order and doc._rtl and not (doc._photo or camera_jpeg or page_failed or panels):
         with places.lines(running):

@@ -117,6 +117,7 @@ def extract(
     ocr_boundary_punctuation: bool = False,
     ocr_rtl_number_commas: bool = False,
     ocr_official_order: bool = False,
+    ocr_ink_gap_split: bool = False,
     ocr_verified_gutters: bool = False,
     ocr_gutter_reread: bool = False,
     ocr_retry_empty: bool = False,
@@ -272,6 +273,7 @@ def extract(
     is the same either way.
     ``ocr_footer_order=True`` moves an isolated footer after the body on fast-mix
     scanner and issuer OCR pages.
+    ``ocr_ink_gap_split=True`` separates scan boxes where recurring gaps are visible in the ink.
     ``ocr_verified_gutters=True`` splits already recognized notes and numerical table cells
     where adjacent rows establish a clear gap. It defaults to false.
     ``ocr_gutter_reread=True`` reads a verified margin note and its adjacent body line in separate crops.
@@ -411,6 +413,8 @@ def extract(
         raise ValueError("ocr_photo_pieces needs OCR")
     if ocr_line_reader and not ocr:
         raise ValueError("ocr_line_reader needs OCR")
+    if ocr_ink_gap_split and not ocr:
+        raise ValueError("ocr_ink_gap_split needs OCR")
     if ocr_verified_gutters and not ocr:
         raise ValueError("ocr_verified_gutters needs OCR")
     if ocr_gutter_reread and not ocr:
@@ -645,6 +649,9 @@ def extract(
     if ocr_layout is not None:
         doc._ocr_settings["layout"] = ocr_layout
         doc.options["ocr"]["layout"] = ocr_layout
+    if ocr and ocr_ink_gap_split:
+        doc._ocr_settings["ink_gap_split"] = True
+        doc.options["ocr"]["ink_gap_split"] = True
     if ocr and ocr_verified_gutters:
         doc._ocr_settings["verified_gutters"] = True
         doc.options["ocr"]["verified_gutters"] = True

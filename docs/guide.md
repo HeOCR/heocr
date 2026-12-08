@@ -925,6 +925,8 @@ better than the rules.
 To leave the order to the rules, use `--reading-order rules` on the command line, or `reading_order="rules"` in
 Python.
 
+On Hebrew scans, `--ocr-ink-gap-split` (Python `ocr_ink_gap_split=True`) can separate lines that contain words from both sides of a visible column or cell gap. It checks for a blank strip in the scan and evidence of the same gap on nearby rows. Matching horizontal rulings allow a narrower gap. Accepted tables, sustained ruled bands, and rows with several recurring gutters keep their existing layout path. The `ocr_ink_gap_split` page signal counts split boxes. The option is off by default.
+
 The network sees the boxes of all the lines on the page at once, plus a few numbers about each line's text, such as
 its length and its last mark. It never sees the words. It cuts lines that run on over the gap between two columns,
 and decides which piece comes first. It works on scans. Pages with a text layer keep the rules' order, because on them the network
