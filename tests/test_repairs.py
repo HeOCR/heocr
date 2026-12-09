@@ -82,6 +82,7 @@ class RuleListTest(unittest.TestCase):
                 repairs.OCR_BOUNDARY_PUNCTUATION,
                 repairs.OCR_RTL_NUMBER_COMMAS,
                 repairs.OCR_NUMERIC_ALTERNATIVES,
+                repairs.OCR_PRINTED_DOT_LEADERS,
                 repairs.PDF_INLINE_BRACKETS,
             ):
                 continue  # their integration tests supply glyph, layout, or OCR evidence
