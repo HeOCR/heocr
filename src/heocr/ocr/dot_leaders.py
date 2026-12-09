@@ -36,7 +36,7 @@ def _span(text, right, left):
     return spans[0] if len(spans) == 1 else None
 
 
-def _anchors(row, words, page_numbers_only):
+def _anchors(row, words):
     first, last = row[0][0], row[-1][2]
     baseline = median(dot[3] for dot in row)
     pitch = median(b[0] - a[0] for a, b in pairwise(row))
@@ -45,8 +45,6 @@ def _anchors(row, words, page_numbers_only):
     pairs = []
     for left, right in pairwise(words):
         if not any("א" <= char <= "ת" for char in right.text):
-            continue
-        if page_numbers_only and not _PAGE_NUMBER.fullmatch(left.text):
             continue
         if any(word.unconfirmed or word.inserted for word in (left, right)):
             continue
@@ -77,7 +75,9 @@ def propose(gray, dpi, source, text, *, page_numbers_only=False):
     ambiguous = set()
     for marks in printed_rows(gray.crop((x0, y0, x1, y1)), dpi):
         row = [(lx + x0, ty + y0, rx + x0, by + y0) for lx, ty, rx, by, _ in marks]
-        anchors = _anchors(row, words, page_numbers_only)
+        anchors = _anchors(row, words)
+        if page_numbers_only and anchors and not _PAGE_NUMBER.fullmatch(anchors[1]):
+            continue
         if anchors and (span := _span(text, *anchors)):
             if span in proposed:
                 ambiguous.add(span)
