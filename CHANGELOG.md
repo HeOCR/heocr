@@ -4,6 +4,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## 0.4.8.2
+
+- **Single lines are read as in 0.4.8 again.** The stacked-lines check added in 0.4.8.1 could also fire on a true single line, for example a line of Rashi script, and send it to the page reader. heocr now confirms the check first: page OCR reads the image, and only if it finds two or more lines of text is the image read as a page. Otherwise the image is read as one line, exactly as 0.4.8 read it. The confirmation leaves no trace in the result: components, flags and model routing are those of the reading itself. Images of two or three lines on aged paper are still read as pages, as in 0.4.8.1.
+
 ## 0.4.8.1
 
 - **Line images of two or three lines on aged paper are read again.** In 0.4.8, speckle on aged paper could make a short image of two or three lines look like one text band, and single-line OCR then returned part of a line or nothing. heocr now sends such an image to the page reader, as 0.4.7 did. If single-line OCR still finds no text in an image it took for one line, heocr reads the image as a page and records `ocr_line_crop_page_fallback`. Page images and PDFs are unchanged.

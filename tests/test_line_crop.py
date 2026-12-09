@@ -60,6 +60,30 @@ def engines(readings, missing=()):
     return instances, patch("heocr.ocr.tesseract.Tesseract.find", side_effect=find)
 
 
+def aged(rows, noise=30):
+    """Rows of ink strokes on speckled grey paper: short line images of one, two or three lines."""
+    import random
+
+    from PIL import ImageFilter
+
+    rng = random.Random(3)
+    image = Image.new("L", (720, 40 + 36 * rows), "white")
+    draw = ImageDraw.Draw(image)
+    for row in range(rows):
+        x, y = 30, 20 + 36 * row
+        while x < 660:
+            width = rng.randint(30, 90)
+            for stroke in range(x, x + width, 6):
+                draw.rectangle((stroke, y + rng.randint(0, 6), stroke + 2, y + 22 - rng.randint(0, 6)), fill=0)
+            x += width + 18
+    image = image.filter(ImageFilter.GaussianBlur(.6))
+    pixels = image.load()
+    for y in range(image.height):
+        for x in range(image.width):
+            pixels[x, y] = max(0, min(255, int(pixels[x, y] * .75 + 45 + rng.randint(-noise, noise))))
+    return image
+
+
 class LineCropTest(unittest.TestCase):
     def test_confident_inline_code_keeps_its_punctuation_and_figures(self):
         raw = "הדוגמה היא QA(BOX-6110, LAB) היום"
@@ -82,32 +106,64 @@ class LineCropTest(unittest.TestCase):
         self.assertIsNone(text_band(Image.new("L", (32, 144), "white")))
 
     def test_speckled_paper_does_not_join_stacked_lines_into_one_band(self):
-        import random
-
-        from PIL import ImageFilter
-
-        def aged(rows, noise=30):
-            rng = random.Random(3)
-            image = Image.new("L", (720, 40 + 36 * rows), "white")
-            draw = ImageDraw.Draw(image)
-            for row in range(rows):
-                x, y = 30, 20 + 36 * row
-                while x < 660:
-                    width = rng.randint(30, 90)
-                    for stroke in range(x, x + width, 6):
-                        draw.rectangle((stroke, y + rng.randint(0, 6), stroke + 2, y + 22 - rng.randint(0, 6)), fill=0)
-                    x += width + 18
-            image = image.filter(ImageFilter.GaussianBlur(.6))
-            pixels = image.load()
-            for y in range(image.height):
-                for x in range(image.width):
-                    pixels[x, y] = max(0, min(255, int(pixels[x, y] * .75 + 45 + rng.randint(-noise, noise))))
-            return image
-
         self.assertIsNotNone(text_band(aged(1)))
         for rows in (2, 3):
             with self.subTest(rows=rows):
                 self.assertIsNone(text_band(aged(rows)))
+
+    def test_the_stacked_lines_test_stands_only_when_page_ocr_finds_two_lines(self):
+        from types import SimpleNamespace
+
+        from heocr.ocr import line_crop
+
+        two = OcrResult([*result("שורה ראשונה", 90).lines, *result("שורה שנייה", 90).lines])
+        image = aged(2)
+        self.assertIsNone(text_band(image))                        # the stacked-lines test fires on this image
+        band = text_band(image, veto=False)
+        self.assertIsNotNone(band)
+        for page, expected in ((result("שנינו", 90), band), (two, None), (OcrResult([]), band)):
+            with self.subTest(lines=len(page.lines)):
+                doc = SimpleNamespace(_ocr_settings={"model": "auto"}, components={"heocr": "x"}, flags=["kept"], options={},
+                                      _ocr_engine=None, _ocr_error=None, _ocr_engines={}, _deadline=None)
+                engine = Mock(failures=0)
+                engine.recognize.return_value = page
+
+                def find(d):                                           # as engine_for: caches the engine, records it once
+                    d._ocr_engine = engine
+                    d._ocr_engines["m"] = engine
+                    d.components["tesseract:psm"] = "3"
+                    d.flags.append("ocr_model_routed")
+                    d._ocr_settings["model"] = "m"
+                    engine.failures += 1
+                    return engine
+
+                with patch.object(line_crop, "engine_for", side_effect=find):
+                    self.assertEqual(line_crop.line_band(doc, image, 2.0), expected)
+                self.assertEqual(engine.recognize.call_args.kwargs["psm"], 3)
+                # the test leaves no trace: the reading that follows finds, records and routes its engine as without it
+                self.assertEqual((doc.components, doc.flags, doc._ocr_settings, doc._ocr_engine, doc._ocr_engines),
+                                 ({"heocr": "x"}, ["kept"], {"model": "auto"}, None, {}))
+
+        cached = Mock(failures=2)                                      # an engine found before the test keeps its count
+        cached.recognize.return_value = two
+        doc = SimpleNamespace(_ocr_settings={"model": "m"}, components={}, flags=[], options={}, _ocr_engine=cached,
+                              _ocr_error=None, _ocr_engines={"m": cached}, _deadline=None)
+
+        def again(d):
+            d._ocr_engine.failures += 1
+            return d._ocr_engine
+
+        with patch.object(line_crop, "engine_for", side_effect=again):
+            self.assertIsNone(line_crop.line_band(doc, image, 2.0))
+        self.assertEqual((cached.failures, doc._ocr_engine, doc._ocr_engines), (2, cached, {"m": cached}))
+
+    def test_a_band_without_stacked_lines_needs_no_page_ocr(self):
+        from heocr.ocr import line_crop
+
+        with patch.object(line_crop, "engine_for") as find:
+            self.assertEqual(line_crop.line_band(Mock(), aged(1), 2.0), text_band(aged(1)))
+            self.assertIsNone(line_crop.line_band(Mock(), picture("blank"), 2.0))
+        find.assert_not_called()
 
     def test_ruled_band_with_blank_margins_is_not_a_line_crop(self):
         image = Image.new("L", (480, 140), "white")

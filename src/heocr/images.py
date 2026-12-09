@@ -111,7 +111,7 @@ def read_image(body: bytes, doc: Document) -> None:
             flags.append("image_downscaled")
         image_format = (image.format or "").lower()
         signals = {"image_format": image_format, "frame": index, "dpi": round(dpi, 1), "pixels": list(frame.size)}
-        if (frames == 1 and line_crop.accepts_settings(doc) and (band := line_crop.text_band(frame)) is not None
+        if (frames == 1 and line_crop.accepts_settings(doc) and (band := line_crop.line_band(doc, frame, scale)) is not None
                 and line_crop.read_line_crop(doc, index, frame, scale, round(width, 2), round(height, 2), signals, flags, band)):
             continue
         few = None
