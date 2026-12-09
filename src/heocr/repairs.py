@@ -177,6 +177,15 @@ OCR_RTL_NUMBER_COMMAS = Rule(
              "on the left of its number, and all commas are accounted for by their ink.",
 )
 
+OCR_NUMERIC_ALTERNATIVES = Rule(
+    rule_id="ocr_numeric_alternatives",
+    reason="A Hebrew scan line can transpose neighboring numeric values or mistake a digit.",
+    example=("דוגמה 72–4", "דוגמה 4–72"),
+    formats=("ocr",),
+    evidence="The OCR of the page and a reread of the same line crop agree on the numeric slots and lexical anchors. "
+             "Signed values keep their sign, unit, and separators. An unsigned pair keeps its two values and marker roles.",
+)
+
 OCR_SIGN_ORDER = Rule(
     rule_id="ocr_sign_order",
     reason="An OCR engine can emit a signed number in visual instead of logical order.",
@@ -266,7 +275,7 @@ RULES: dict[str, Rule] = {
     rule.rule_id: rule
     for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS,
                  LATIN_WRAP_BRACKETS, HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
-                 OCR_RTL_NUMBER_COMMAS, OCR_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
+                 OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT)
 }
 

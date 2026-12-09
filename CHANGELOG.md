@@ -18,6 +18,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **Opt-in comma repair for numeric lists on Hebrew scans.** `--ocr-rtl-number-commas` keeps numbers separate and in reading order where the printed separators and OCR boxes agree.
 
+- **Opt-in same-crop numeric checks on scans.** `--ocr-numeric-alternatives` uses a corroborating line reread for certain digit disagreements and adjacent unsigned number pairs. Signed values keep their sign, separators and unit.
+
 - **Opt-in wrapped table rows on scans.** `--ocr-wrapped-rule-tables` keeps multiline cell text together when matching horizontal rules and aligned headings establish the table.
 
 - **Native Office reading keeps more of the original structure.** Word keeps footnote links within table cells, and Word and PowerPoint record explicit bidirectional runs alongside the logical text. PowerPoint recovers list labels inherited from slide styles. Excel records individual cell directions and keeps signed numbers in logical order on right-to-left sheets.

@@ -488,7 +488,7 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
     return doc._ocr_engines[key]
 
 
-def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None) -> int:
+def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None) -> int:
     """Read the existing prose boxes in order. Return the change in character count."""
     from heocr.contract import time_up
     from heocr.textflags import text_flags
@@ -545,8 +545,10 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None) -> in
                   if stay.intersection(figures(f"{entry['first']} {entry['second']}"))]
         earlier = len(differ)
         differ += notes
-        for line, reading in zip(block.lines, readings, strict=True):
+        for line, reading, box in zip(block.lines, readings, boxes, strict=True):
             if reading is not None:
+                if numeric_review is not None:
+                    numeric_review.consider(block, line, reading, image, box)
                 if figures_differ(line.text, reading.text) or any(reading.signs):
                     differ.append(number_reading(line._words, line.text, reading, line.bbox))
                 if line._scan_digits:

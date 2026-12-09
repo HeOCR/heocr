@@ -2924,7 +2924,7 @@ PLAIN_REREAD_MIN = 40  # ... and to at least this many
 PLAIN_REREAD_PIECE = 4  # words: a line this short may be a table cell
 PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by side, and the reading is a scrambled table
 PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
-                         "rtl_number_commas", "wrapped_rule_tables",
+                         "rtl_number_commas", "numeric_alternatives", "wrapped_rule_tables",
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
                          "official_order", "verified_gutters", "gutter_reread", "ink_gap_split"}
@@ -4532,13 +4532,24 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if _line_model_reads(doc):
         from heocr.ocr.crnn import read_page_lines
 
+        line_options = {}
         if review_punctuation:
             from heocr.ocr.boundary_punctuation import Review
 
-            review = Review(doc, engine, line_records.by_line, index)
-            read += read_page_lines(doc, doc.blocks[first:], page_image, scale, punctuation=review)
-        else:
-            read += read_page_lines(doc, doc.blocks[first:], page_image, scale)
+            line_options["punctuation"] = Review(doc, engine, line_records.by_line, index)
+        if (settings.get("numeric_alternatives") and doc.options.get("repairs", True) and gutter_scan
+                and round(scale * 72) >= 200 and not doc._hybrid and hasattr(engine, "recognize_line_batch")
+                and ("numeric_alternatives_review", index) not in doc._ocr_engines):
+            from heocr.models import LINE_READER
+            from heocr.ocr.numeric_alternatives import Review as NumericReview
+
+            if getattr(doc._crnn, "sha256", None) == LINE_READER.sha256:
+                line_options["numeric_review"] = NumericReview(doc, engine, index)
+        read += read_page_lines(doc, doc.blocks[first:], page_image, scale, **line_options)
+        if (numeric := line_options.get("numeric_review")) is not None:
+            if changes := numeric.apply(round(scale * 72)):
+                flags = flags + ["ocr_numeric_alternatives"]
+                signals["ocr_numeric_alternatives"] = changes
     if verify_gutters and seams:
         from heocr.pdf.verified_gutters import split_notes
 

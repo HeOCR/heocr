@@ -100,6 +100,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="how the lines of a page read by OCR are put in order: by the bundled order network (default) or by heocr's rules")
     parser.add_argument("--ocr-ink-gap-split", action="store_true",
                         help="experimental: split scan boxes at gaps confirmed by ink and nearby rows")
+    parser.add_argument("--ocr-numeric-alternatives", action="store_true",
+                        help="experimental: verify certain numeric alternatives by rereading the same scan line crop")
     parser.add_argument("--ocr-verified-gutters", action="store_true",
                         help="experimental: split scan notes and numeric table cells at corroborated gutters")
     parser.add_argument("--ocr-gutter-reread", action="store_true",
@@ -333,6 +335,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_issuer_staggered_lanes=args.ocr_issuer_staggered_lanes,
             ocr_footer_order=args.ocr_footer_order,
             ocr_boundary_punctuation=args.ocr_boundary_punctuation,
+            ocr_numeric_alternatives=args.ocr_numeric_alternatives,
             ocr_rtl_number_commas=args.ocr_rtl_number_commas,
             ocr_official_order=args.ocr_official_order,
             ocr_ink_gap_split=args.ocr_ink_gap_split,
