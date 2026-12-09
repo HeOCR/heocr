@@ -8,7 +8,7 @@ is looked at again:
   less the share of misspelt words, ``routes._score``) is under ``WEAK_SCORE``; or
 - the print readers found no text at all in an image at least ``MIN_LINE_ASPECT`` times as wide as it is high.
 
-The handwriting reader (heocr-reader-handwriting v1.0, bundled) then reads the whole image as one line, and its
+The handwriting reader (heocr-reader-handwriting v1.1, bundled) then reads the whole image as one line, and its
 reading replaces the print reading only when it is richer: more Hebrew words, or as many words and more Hebrew
 letters. A printed line that the print reader read well is never read again, and a page that is not one line never
 goes to this reader. The limits were set on development lines only (printed line panels of training scans and
@@ -37,7 +37,7 @@ MIN_LINE_ASPECT = 2.5  # width over height: an image with no printed text is rea
 ALPHABET_SHA256 = "d00ffb524423761a8aebeccce8be07ecda30cedbfb198c4b89428ef2526f5668"
 PRIORS_SHA256 = "5d68e8035eed29985d57ce0ee7a6382851083e25cd6a689ac648f0cfabd2e4cc"
 PRINT_LINE_MARGIN = 0.0  # the print line reading is kept when its confidence is at least the handwriting reader's plus this (DEV, 12-09)
-TOOL = "heocr-reader-handwriting v1.0"
+TOOL = "heocr-reader-handwriting v1.1"
 _LETTER = re.compile("[א-ת]")
 
 

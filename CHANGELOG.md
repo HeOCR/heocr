@@ -6,6 +6,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **A better handwriting reader: heocr-reader-handwriting v1.1.** It replaces v1.0 in the wheel (Apache-2.0, int8
+  ONNX, same size; same alphabet and decoder files). v1.1 continues v1.0's training with 64,000 lines of modern
+  Hebrew handwriting drawn by HeOCR's own handwriting generator. The model card lists its training data; held-out
+  figures are on the benchmarks page with this release.
+
 - **A printed line is no longer handed to the handwriting reader.** A one-line image of print that the page reader could not read, such as a line of pointed print whose vowel marks keep it off the line-crop route, could be read by the handwriting reader and come out garbled. Before a handwriting reading is kept, heocr's print line reader now reads the image as one line too; its reading is kept when it is at least as sure as the handwriting reader's and richer than the page reader's. Blocks carry the flag `print_line_reader`; the page records the decision in `signals.print_line`. Handwritten lines, which the print line reader reads with low confidence or not at all, still go to the handwriting reader.
 
 - **A line cropped from a page is no longer taken for two lines because of its neighbour's cut edge.** A line crop often keeps a strip of the line above or below it: vowel points, descenders or ascenders cut by the crop. heocr counted that strip as a second line and read the crop as a page, which on pointed print lost or garbled the line. A strip that touches the top or bottom edge, is clearly shorter than the line and holds less ink is now set aside, and the band stops short of it. A second line of the image's own, as tall as the first or with as much ink, still counts.

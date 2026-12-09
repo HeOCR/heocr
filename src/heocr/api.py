@@ -175,7 +175,7 @@ def extract(
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
     Set ``ocr_pointed=False`` to skip suggestions for raster pages with sustained vowel marks.
     ``handwriting_lines`` (on by default) reads a one-line image again with the bundled handwriting reader
-    (heocr-reader-handwriting v1.0) when the print readers read it badly or not at all, and keeps that reading when
+    (heocr-reader-handwriting v1.1) when the print readers read it badly or not at all, and keeps that reading when
     it holds more Hebrew (``heocr.ocr.handwriting_lines``). Set it to False to keep the print reading always.
     ``reading_order`` is ``"network"`` by default: a small network bundled in the wheel orders the lines and
     pieces of pages read by OCR (``heocr.ocr.ordernet``), and where it is unsure heocr's rules do. Pages with a
