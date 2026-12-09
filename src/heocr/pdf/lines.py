@@ -57,6 +57,11 @@ _OPENING = frozenset("([{")
 _CLOSING = frozenset(".,;:!?)]}")
 _BRACKETS = frozenset("()[]{}<>")
 FRACTIONS = frozenset("¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞↉")
+# UAX #9 European separators (W4): a single one between two digits joins the number ("2020-2025", "3+4").
+_NUMBER_SEPARATORS = frozenset(",.:/-+\u2212")
+# Dashes the bidi algorithm treats as neutrals (ON): between two numbers in a right-to-left line they take
+# the line's direction (UAX #9 N1, numbers counting as R), so "2020–2025" is drawn "2025–2020".
+_NEUTRAL_DASHES = frozenset("\u2010\u2011\u2012\u2013\u2014")
 _PUNCT_HUG = _OPENING | _CLOSING
 
 from heocr.pdf.formulas import resolve_formulas
@@ -694,6 +699,18 @@ def _witnessed_latin_call(units):
     return chars if _INLINE_CALL.fullmatch("".join(chars)) else None
 
 
+def _hebrew_segments(texts: list[str], types: list[str]) -> list[bool]:
+    """For each unit, whether the piece of the line it is in (between cell gaps) holds a Hebrew letter."""
+    out = [False] * len(texts)
+    start = 0
+    for end in [k for k, t in enumerate(types) if t == "S"] + [len(texts)]:
+        has = any(types[k] == "R" and any(unicodedata.category(ch).startswith("L") for ch in texts[k]) for k in range(start, end))
+        for k in range(start, end):
+            out[k] = has
+        start = end + 1
+    return out
+
+
 def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool = False,
                  *, punctuation: dict[int, str] | None = None, brackets: dict[int, str] | None = None,
                  ltr: bool = False, inline_brackets: bool = False) -> tuple[str, str, list[str]]:
@@ -709,9 +726,9 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
     # A cell gap is a segment separator: it and its neighbours take the line's direction (UAX #9 L1).
     types = ["S" if u == "\t" else _unit_type(u) for u in texts]
     n = len(texts)
-    # W4: a single , . : / between digits joins the number. W5: % ₪ next to digits.
+    # W4: a single , . : / - + between digits joins the number. W5: % ₪ next to digits.
     for i in range(n):
-        if types[i] == "N" and 0 < i < n - 1 and texts[i] in (",", ".", ":", "/") and types[i - 1] == "EN" and types[i + 1] == "EN":
+        if types[i] == "N" and 0 < i < n - 1 and texts[i] in _NUMBER_SEPARATORS and types[i - 1] == "EN" and types[i + 1] == "EN":
             types[i] = "EN"
     for i in range(n):
         if types[i] == "N" and all(unicodedata.bidirectional(ch) == "ET" for ch in texts[i]):
@@ -731,6 +748,7 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
                     types[i] = "EN"
                 elif around != ["L", "L"]:
                     types[i] = "R"
+    hebrew = _hebrew_segments(texts, types)
     # Neutrals between two LTR units (Latin or number) join them; otherwise base.
     ltr_like = [("L" if t in ("L", "EN") else t) for t in types]
     resolved = list(ltr_like)
@@ -758,6 +776,11 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
             # takes the paragraph's direction when it holds a number (UAX #9 N0, numbers counting as R),
             # so the brackets are not part of either number's run. Not inside a Latin run ("Article
             # 76(1)", "§75(1)"): there the numbers belong to the Latin text's own left-to-right order.
+            side = base
+        elif (rtl and j == i + 1 and i > 0 and j < n and types[i - 1] == "EN" and types[j] == "EN" and texts[i] in _NEUTRAL_DASHES
+              and hebrew[i] and not _latin_around(types, texts, i, j, latin_lead)):
+            # A dash between two numbers in a Hebrew line ("2020–2025" is shown as "2025–2020"): the dash takes the
+            # line's direction (UAX #9 N1, numbers counting as R), so the numbers are two runs, read right to left.
             side = base
         for k in range(i, j):
             resolved[k] = side

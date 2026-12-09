@@ -6,6 +6,12 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **A number range with an en dash in a Hebrew line of a PDF is read in order.** PDF producers draw "2020–2025" in a
+  right-to-left line as "2025–2020" (the Unicode bidirectional algorithm makes a dash between numbers take the line's
+  direction); heocr kept the drawn order. In a line with Hebrew letters, outside Latin text, a single dash between two
+  figures now takes the line's direction, and a hyphen, plus or minus sign between digits joins the number. Figures-only
+  cells and Latin text are unchanged.
+
 - **A better handwriting reader: heocr-reader-handwriting v1.1.** It replaces v1.0 in the wheel (Apache-2.0, int8
   ONNX, same size; same alphabet and decoder files). v1.1 continues v1.0's training with 64,000 lines of modern
   Hebrew handwriting drawn by HeOCR's own handwriting generator. The model card lists its training data; held-out
