@@ -51,8 +51,9 @@ def _stacked_lines(sample) -> bool:
     return bool(len(sides) and (1 - inner[1:-1] / sides).max() >= _STACKED_VALLEY)
 
 
-def text_band(image) -> tuple[int, int, int, int] | None:
-    """Bound the ink of one horizontal text band, in the original image pixels."""
+def text_band(image, *, veto: bool = True) -> tuple[int, int, int, int] | None:
+    """Bound the ink of one horizontal text band, in the original image pixels.
+    ``veto=False`` skips the stacked-lines test (the band of 0.4.8)."""
     if image.width < 3 * image.height or image.height < 5:
         return None
 
@@ -77,7 +78,7 @@ def text_band(image) -> tuple[int, int, int, int] | None:
     # separated by the whitespace between lines.
     groups = np.split(occupied, np.flatnonzero(np.diff(occupied) > max(2, .06 * sample.height)) + 1)
     groups = [group for group in groups if rows[group].sum() >= .13 * rows[occupied].sum()]
-    if len(groups) != 1 or _stacked_lines(sample):
+    if len(groups) != 1 or (veto and _stacked_lines(sample)):
         return None
     top, bottom = int(groups[0][0]), int(groups[0][-1]) + 1
     # Include punctuation above or below the main text band.
@@ -163,6 +164,46 @@ def _keep_inline_codes(first, second: str) -> str:
                 and letters_and_figures(original) == letters_and_figures(revised)):
             after[index] = original
     return "".join(after)
+
+
+def line_band(doc, image, scale) -> tuple[int, int, int, int] | None:
+    """The band to read as one line. The stacked-lines test stands only when page OCR of the
+    image finds two or more lines of text; otherwise the image is read as one line, as in 0.4.8."""
+    band = text_band(image, veto=False)
+    if band is None or text_band(image) is not None:
+        return band
+    settings = doc._ocr_settings
+    # The test leaves no trace: the reading that follows finds, records and routes its engine as without it.
+    kept = (dict(doc.components), list(doc.flags), settings["model"], deepcopy(getattr(doc, "_route", None)),
+            deepcopy(doc.options.get("ocr", {}).get("model_route")))
+    engines = (doc._ocr_engine, doc._ocr_error, dict(doc._ocr_engines))
+    failures = [(e, e.failures) for e in {id(e): e for e in (engines[0], *engines[2].values()) if e is not None}.values()]
+    lines = 0
+    try:
+        engine = engine_for(doc)
+        if engine is not None and not time_up(doc):
+            result = engine.recognize(image, dpi=min(2400, max(1, round(scale * 72))), psm=DEFAULT_PSM)
+            lines = sum(any(c.isalnum() for c in line.text) for line in result.lines)
+    except OcrUnavailable:
+        lines = 0
+    finally:
+        doc._ocr_engine, doc._ocr_error = engines[0], engines[1]
+        doc._ocr_engines.clear()
+        doc._ocr_engines.update(engines[2])
+        for cached, count in failures:     # an engine found before the test keeps the count of the readings only
+            cached.failures = count
+        components, doc_flags, model, route, record = kept
+        doc.components.clear()
+        doc.components.update(components)
+        doc.flags[:] = doc_flags
+        settings["model"] = model
+        if hasattr(doc, "_route"):
+            doc._route = route
+        if record is None:
+            doc.options.get("ocr", {}).pop("model_route", None)
+        else:
+            doc.options["ocr"]["model_route"] = record
+    return None if lines >= 2 else band
 
 
 def read_line_crop(doc, index, image, scale, width, height, signals, flags, band) -> bool:
