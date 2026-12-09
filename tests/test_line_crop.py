@@ -122,6 +122,25 @@ class LineCropTest(unittest.TestCase):
             self.assertIsNone(line_crop.line_band(Mock(), picture("blank"), 2.0))
         find.assert_not_called()
 
+    def test_a_ruling_is_a_thin_solid_run_not_a_dense_row_of_text(self):
+        import numpy as np
+
+        from heocr.ocr.line_crop import _ruling
+
+        width = 100
+        rule = np.zeros(60, dtype=int)
+        rule[20:30] = 40                                           # a line of text
+        rule[45] = 98                                              # a rule standing alone below it
+        self.assertTrue(_ruling(rule, width))
+        over_text = np.full(60, 40)
+        over_text[29:31] = 95                                      # a rule drawn through text: it still stands out
+        self.assertTrue(_ruling(over_text, width))
+        dense = np.array([70, 74, 78, 82, 86, 82, 78, 74, 70] * 5)   # dense text on textured paper: rows rise gradually
+        self.assertFalse(_ruling(dense, width))
+        thick = np.zeros(60, dtype=int)
+        thick[10:40] = 90                                          # a solid block, not a thin run
+        self.assertFalse(_ruling(thick, width))
+
     def test_ruled_band_with_blank_margins_is_not_a_line_crop(self):
         image = Image.new("L", (480, 140), "white")
         draw = ImageDraw.Draw(image)

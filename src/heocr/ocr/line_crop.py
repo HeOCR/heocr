@@ -51,6 +51,24 @@ def _stacked_lines(sample) -> bool:
     return bool(len(sides) and (1 - inner[1:-1] / sides).max() >= _STACKED_VALLEY)
 
 
+def _ruling(rows, ink_width) -> bool:
+    """A ruling is a thin run of nearly solid rows standing well above the rows around it. A dense row inside a body
+    of text on textured paper (old-document renders, aged scans) rises gradually out of its neighbours instead."""
+    import numpy as np
+
+    full = np.flatnonzero(rows >= .8 * ink_width)
+    runs = np.split(full, np.flatnonzero(np.diff(full) > 1) + 1)
+    height = len(rows)
+    for run in runs:
+        if len(run) > max(3, .15 * height):
+            continue
+        reach = max(2, len(run) + 1)
+        around = np.concatenate([rows[max(0, run[0] - reach):run[0]], rows[run[-1] + 1:run[-1] + 1 + reach]])
+        if around.size == 0 or rows[run].max() - np.median(around) >= .25 * ink_width:
+            return True
+    return False
+
+
 def text_band(image, *, veto: bool = True) -> tuple[int, int, int, int] | None:
     """Bound the ink of one horizontal text band, in the original image pixels.
     ``veto=False`` skips the stacked-lines test (the band of 0.4.8)."""
@@ -69,7 +87,7 @@ def text_band(image, *, veto: bool = True) -> tuple[int, int, int, int] | None:
         return None  # dust
     ink_columns = np.flatnonzero(ink.any(axis=0))
     ink_width = int(ink_columns[-1] - ink_columns[0]) + 1
-    if peak >= .8 * ink_width:
+    if peak >= .8 * ink_width and _ruling(rows, ink_width):
         return None  # a ruling across the content, even on a page with wide blank margins
     occupied = np.flatnonzero(rows >= max(2, .08 * peak))
     if len(occupied) < 3:

@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Dense lines on textured paper are read as lines.** A row of text on aged or textured paper can be nearly solid ink, and heocr took it for a ruling and read the image as a page. A ruling must now be a thin run of solid rows standing well above the rows around it; a dense row of text, which rises gradually out of its neighbours, no longer counts.
+
 - **Four Hebrew scan reviews are on by default.** Numeric alternatives, ink-gap splitting, wrapped rows between table rules and gazette folio order now run by default on Hebrew scans. Each acts only where its own evidence holds: dense scanned print for the first three, a recognized gazette imprint for folio order. Each has a `--no-…` option (Python `False`) to turn it off, and the record lists only an explicit choice.
 
 - **Line images are banded as in 0.4.8 (from 0.4.8.3).** The stacked-lines test is not used to choose how a line image is read: it sent some real single lines, for example lines in Rashi script, to the page reader, which read them worse. Only an empty single-line read falls back to the page reader (below).
