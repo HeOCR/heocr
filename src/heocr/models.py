@@ -59,7 +59,7 @@ MODEL_IDENTITIES = {
     "uvdoc_flat_int8": ("heocr-flatten-uvdoc", "v1.0", "heocr-uvdoc-int8"),
     "order.onnx": ("heocr-order", "v1.0", "order.onnx"),
     "orient-v1.onnx": ("heocr-orient", "v1.0", "orient-v1.onnx"),
-    "heocr_lines_handwriting": ("heocr-reader-handwriting", "v1.0", "heocr_lines_handwriting"),
+    "heocr_lines_handwriting": ("heocr-reader-handwriting", "v1.1", "heocr_lines_handwriting"),
 }
 _MODEL_NAMES = {
     alias: name
@@ -144,9 +144,9 @@ PRINT_LINE_READER = ReleasedModel(
 # The reader of handwritten lines (heocr.ocr.handwriting_lines): HeOCR's own. A one-line image that the print readers
 # read badly is read by it as well, and the reading that looks like Hebrew is kept. Bundled in the release wheel.
 HANDWRITING_READER = ReleasedModel(
-    name="heocr_lines_handwriting", sha256="058eb4f4e5037ac98f5c6b22d6f5bf423a8adfb0587a7a82ba06c0119e4779cc", size=47_406_011,
-    url="https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/c6cb779e64e56eb7b82923388771d9bacfe9d38e/heocr-reader-handwriting-v1.0.onnx",
-    doi=None, licence="Apache-2.0", bundled=True, hf_revision="c6cb779e64e56eb7b82923388771d9bacfe9d38e", suffix=".onnx")
+    name="heocr_lines_handwriting", sha256="95fe4f8ef432c95a0462ebd590b26e699de9de52feb6cb72aec6a175c0f67f09", size=47_406_011,
+    url="https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/aa73c22dbab10d0972f9327b2723a76042ed04f6/heocr-reader-handwriting-v1.1.onnx",
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="aa73c22dbab10d0972f9327b2723a76042ed04f6", suffix=".onnx")
 
 MODELS: dict[str, ReleasedModel] = {
     model.name: model
