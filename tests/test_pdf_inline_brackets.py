@@ -38,6 +38,8 @@ class PdfInlineBracketsTest(unittest.TestCase):
                 target = f"לפני כן QA{pair[0]}BOX-7, LAB{pair[1]} אחר כך"
                 self.assertEqual(after.text.strip(), target)
                 self.assertNotEqual(before.text.strip(), target)
+                if pair == "()":
+                    self.assertEqual((before.text.strip(), after.text.strip()), heocr.repairs.PDF_INLINE_BRACKETS.example)
                 self.assertEqual(before.blocks[0].bbox, after.blocks[0].bbox)
                 self.assertEqual([rule["rule"] for rule in after.blocks[0].repairs], ["pdf_inline_brackets"])
                 self.assertEqual(heocr.validate(after.to_dict()), [])
