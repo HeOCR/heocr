@@ -91,6 +91,7 @@ def extract(
     tesseract: str | Sequence[str] | None = None,
     ocr_model: str | None = DEFAULT_MODEL,
     ocr_pointed: bool = True,
+    handwriting_lines: bool = True,
     reading_order: str = "network",
     ocr_router: str | None = None,
     ocr_category: str | None = None,
@@ -162,6 +163,9 @@ def extract(
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
     Set ``ocr_pointed=False`` to skip suggestions for raster pages with sustained vowel marks.
+    ``handwriting_lines`` (on by default) reads a one-line image again with the bundled handwriting reader
+    (heocr-reader-handwriting v1.0) when the print readers read it badly or not at all, and keeps that reading when
+    it holds more Hebrew (``heocr.ocr.handwriting_lines``). Set it to False to keep the print reading always.
     ``reading_order`` is ``"network"`` by default: a small network bundled in the wheel orders the lines and
     pieces of pages read by OCR (``heocr.ocr.ordernet``), and where it is unsure heocr's rules do. Pages with a
     text layer keep the rules' order. ``"rules"`` leaves the order to the rules.
@@ -627,6 +631,13 @@ def extract(
             and profile is None and ocr_router is None and ocr_capture_type is None
             and all(option is None for option in (ocr_old_print_model, ocr_line_v6, crnn_model, handwriting, hybrid))):
         doc._ocr_settings["detect_pointed"] = True
+    if (ocr and default_model and ocr_model == routes.model_for(routes.DEFAULT_DOMAIN)
+            and profile is None and ocr_router is None and ocr_capture_type is None
+            and all(option is None for option in (ocr_old_print_model, ocr_line_v6, crnn_model, handwriting, hybrid))):
+        if handwriting_lines:
+            doc._handwriting_lines = True
+        else:
+            doc.options["ocr"]["handwriting_lines"] = False
     if ocr and _ocr_fallback_to_stock:
         doc._ocr_settings["fallback_to_stock"] = True
     if ocr_layout is not None:

@@ -2,7 +2,7 @@
 lines that stand or are upside down (`heocr/ocr/wayup.py`, which pins its sha256), Apache-2.0 like heocr.
 Notice: `NOTICE.orient-v1`. It is not fetched at build time.
 
-The release wheel bundles four more files here, and nothing else. The release build fetches them by their
+The release wheel bundles five more files here, and nothing else. The release build fetches them by their
 pinned revision (`scripts/fetch_models.py`), checks their size and sha256 against `heocr/models.py`, and
 the repository does not hold them. A GitHub install has none of them.
 
@@ -17,6 +17,10 @@ the repository does not hold them. A GitHub install has none of them.
 - `heocr_lines_modern.onnx`: the line reader of scans, HeOCR's own. Licence: `LICENSE.heocr_lines_modern`.
   Notice: `NOTICE.heocr_lines_modern`. Credits for the texts of its training sheets:
   `CREDITS.heocr_lines_modern.txt`.
+- `heocr_lines_handwriting.onnx`: the handwriting line reader, HeOCR's own (heocr-reader-handwriting v1.0), with its
+  alphabet and decoder priors, which are in the repository (`heocr_lines_handwriting.alphabet.json`,
+  `heocr_lines_handwriting.priors.json.gz`). Licence: `LICENSE.heocr_lines_handwriting`. Notice:
+  `NOTICE.heocr_lines_handwriting`.
 
 The cache (`$HEOCR_MODELS`, or the user's cache folder) is looked at first, then these files; the sha256
 of each is checked, and a wrong file in the cache does not hide a good one here.
@@ -26,7 +30,8 @@ Tesseract and records `routed_model_unavailable` (or `bundled_model_unavailable`
 asked for by name). Without the detector, photos are read the old way and the document is flagged
 `photo_detector_unavailable`. Without the flattener, photos are read as the sheet lies and the document is
 flagged `sheet_flattener_unavailable`. Without the line reader, Tesseract reads scans alone and the document is
-flagged `line_reader_unavailable`.
+flagged `line_reader_unavailable`. Without the handwriting reader, one-line images keep their print reading and the document is flagged
+`handwriting_reader_unavailable`.
 
 These notices document models that are not in the wheel. They are optional downloads
 (`heocr --download-model NAME`), pinned in `heocr/models.py`. A model of old, literary or pointed print brings
