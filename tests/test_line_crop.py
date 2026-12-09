@@ -84,6 +84,25 @@ def aged(rows, noise=30):
     return image
 
 
+def speckled(rows):
+    """Rows of thick ink strokes on paper strewn with dark specks dense enough to fill the space between lines."""
+    import random
+
+    rng = random.Random(5)
+    image = Image.new("L", (720, 40 + 40 * rows), 235)
+    draw = ImageDraw.Draw(image)
+    for row in range(rows):
+        x, y = 30, 20 + 40 * row
+        while x < 660:
+            width = rng.randint(30, 90)
+            for stroke in range(x, x + width, 16):
+                draw.rectangle((stroke, y + rng.randint(0, 4), stroke + 6, y + 22 - rng.randint(0, 4)), fill=20)
+            x += width + 18
+    pixels = image.load()
+    for _ in range(image.width * image.height // 3):
+        pixels[rng.randrange(image.width), rng.randrange(image.height)] = 40
+    return image
+
 class LineCropTest(unittest.TestCase):
     def test_confident_inline_code_keeps_its_punctuation_and_figures(self):
         raw = "הדוגמה היא QA(BOX-6110, LAB) היום"
@@ -110,6 +129,20 @@ class LineCropTest(unittest.TestCase):
         for rows in (2, 3):
             with self.subTest(rows=rows):
                 self.assertIsNone(text_band(aged(rows)))
+
+    def test_lines_on_heavily_speckled_paper_are_not_one_line(self):
+        from heocr.ocr import line_crop
+
+        for rows in (2, 3):
+            with self.subTest(rows=rows):
+                image = speckled(rows)
+                with patch.object(line_crop, "_lines_under_speckle", return_value=False):
+                    self.assertIsNotNone(text_band(image, veto=False))  # without the check, the speckle joins the lines
+                self.assertTrue(line_crop._lines_under_speckle(image))
+                self.assertIsNone(line_crop.line_band(Mock(), image, 2.0))
+        for image in (speckled(1), aged(1), picture()):
+            self.assertFalse(line_crop._lines_under_speckle(image))
+            self.assertIsNotNone(line_crop.line_band(Mock(), image, 2.0))
 
     def test_the_line_band_is_the_band_of_048_and_needs_no_page_ocr(self):
         from heocr.ocr import line_crop
