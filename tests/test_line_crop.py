@@ -292,6 +292,39 @@ class LineCropTest(unittest.TestCase):
         self.assertNotIn("ocr_line_crop", unread.pages[0].signals)
         self.assertEqual(heocr.validate(unread.to_dict()), [])
 
+    def test_the_line_reader_reads_a_band_single_line_ocr_could_not(self):
+        # 0.4.9: a line Tesseract finds no single line in (e.g. pointed print) is read by the line reader before the page
+        from heocr.ocr.crnn import LineReading
+
+        def reader(reading):
+            stand_in = Mock(version="fixture line reader", sha256="0" * 64)
+            stand_in.read_many.return_value = [reading]
+            return patch("heocr.ocr.crnn.line_reader_for", return_value=stand_in)
+
+        _, mocked = engines({})
+        with mocked, reader(LineReading("שלום עולם", confidence=0.97)):
+            doc = heocr.extract(encoded(picture()), handwriting_lines=False)
+        self.assertEqual(doc.text.strip(), "שלום עולם")
+        self.assertEqual(doc.blocks[0].tool, "fixture line reader")
+        self.assertIn("ocr_line_reader_only", doc.pages[0].flags)
+        self.assertTrue(doc.pages[0].signals["ocr_line_crop_reader_only"])
+        self.assertNotIn("ocr_line_crop_page_fallback", doc.pages[0].signals)
+        self.assertEqual(doc.unread, [])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+        # Below the reader's own minimum it gives no reading, and the page reading follows as before.
+        _, mocked = engines({})
+        with mocked, reader(None):
+            unread = heocr.extract(encoded(picture()), handwriting_lines=False)
+        self.assertTrue(unread.pages[0].signals["ocr_line_crop_page_fallback"])
+        self.assertNotIn("ocr_line_reader_only", unread.pages[0].flags)
+
+        # With the line reader turned off, nothing changes from 0.4.8.
+        _, mocked = engines({})
+        with mocked, reader(LineReading("שלום עולם", confidence=0.97)):
+            off = heocr.extract(encoded(picture()), handwriting_lines=False, ocr_line_reader=False)
+        self.assertTrue(off.pages[0].signals["ocr_line_crop_page_fallback"])
+
     def test_cli_reports_empty_line_image_unread_and_keeps_blank_images_empty(self):
         _, mocked = engines({})
         with tempfile.TemporaryDirectory() as temp:

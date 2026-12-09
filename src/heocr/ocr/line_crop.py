@@ -251,6 +251,32 @@ def line_band(doc, image, scale) -> tuple[int, int, int, int] | None:
     return text_band(image, veto=False)
 
 
+def _band_by_line_reader(doc, index, image, scale, band, dpi, signals) -> int:
+    """Read the band as one line with the document's line reader; add its block and return its characters (0: none)."""
+    from PIL import ImageOps
+
+    from heocr.contract import Block, Line
+
+    reader = doc._crnn
+    framed = ImageOps.expand(image, border=max(4, image.height // 8), fill=paper_level(image))
+    try:
+        reading = reader.read_many([framed], word_confidence=True)[0]
+    except Exception:  # a reader failure leaves the page reading to try
+        return 0
+    text = " ".join(reading.text.split()) if reading is not None else ""
+    if not any(character.isalpha() for character in text) or reading.confidence is None:
+        return 0
+    bbox = [value / scale for value in band]
+    doc.blocks.append(Block(
+        kind="text", source="ocr", tool=reader.version, page=index, text=text, bbox=bbox, direction="rtl",
+        lines=[Line(text, bbox)],
+        ocr={"status": "unverified", "engine": "crnn", "model_sha256": reader.sha256, "lang": "heb", "dpi": dpi,
+             "words": len(text.split()), "mean_confidence": round(100 * reading.confidence, 2)},
+        flags=["ocr_unverified", "ocr_line_crop", "ocr_line_reader_only"]))
+    signals["ocr_line_crop_reader_only"] = True
+    return len("".join(text.split()))
+
+
 def read_line_crop(doc, index, image, scale, width, height, signals, flags, band) -> bool:
     """Read a one-band image as a single line. Return False, leaving the document as it was,
     when single-line OCR returns no text so that the caller reads the image as a page."""
@@ -316,6 +342,17 @@ def read_line_crop(doc, index, image, scale, width, height, signals, flags, band
                 block.ocr["psm"] = psm
                 if engine.route:
                     block.ocr["model_route"] = dict(engine.route)
+    if chars <= 0 and engine is not None and not engine.failures and not time_up(doc):
+        # Single-line OCR found no line, but the band is one line: HeOCR's line reader for this model reads the band on
+        # its own before the page reading. It gives no reading for an image it cannot read as one line (0.4.9).
+        del doc.blocks[snapshot[0]:]
+        with _own_line_reader(doc, "T5", signals) as select:
+            if select is not None:
+                select(engine, signals)
+            if doc._crnn is not None:
+                chars = _band_by_line_reader(doc, index, image, scale, band, dpi, signals)
+        if chars > 0:
+            flags.append("ocr_line_reader_only")
     if chars <= 0 and engine is not None and not engine.failures and not time_up(doc):
         # The band test can take a short multi-line image for one line; a page reading may find its text.
         blocks, components, before, doc_flags, model, route, record = snapshot
