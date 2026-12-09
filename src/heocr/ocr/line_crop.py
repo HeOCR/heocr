@@ -23,6 +23,34 @@ _LOOKALIKES = str.maketrans("OIl", "011")
 _MIN_INLINE_CODE_CONFIDENCE = 85
 
 
+_STACKED_VALLEY = .74
+
+
+def _stacked_lines(sample) -> bool:
+    """Whether the rows show two bodies of text with nearly blank rows between them.
+
+    Speckle on aged paper can fill the whitespace between lines, so one band is
+    found where there are two or three. After a median filter removes the
+    speckle, the rows between lines hold far less ink than the lines on either
+    side. Within one line of Hebrew print, the rows between the strong top and
+    bottom strokes of the letters keep more ink than that.
+    """
+    import numpy as np
+    from PIL import ImageFilter
+
+    smooth = sample.filter(ImageFilter.MedianFilter(3))
+    rows = (np.asarray(smooth) < paper_level(smooth) - 30).sum(axis=1).astype(float)
+    rows = np.convolve(rows, np.ones(3) / 3, mode="same")
+    core = np.flatnonzero(rows >= .5 * rows.max()) if rows.max() > 0 else []
+    if len(core) < 3:
+        return False  # the filter can erase thin strokes; keep the band found without it
+    inner = rows[core[0]:core[-1] + 1]
+    before = np.maximum.accumulate(inner)
+    after = np.maximum.accumulate(inner[::-1])[::-1]
+    sides = np.minimum(before[:-2], after[2:])
+    return bool(len(sides) and (1 - inner[1:-1] / sides).max() >= _STACKED_VALLEY)
+
+
 def text_band(image) -> tuple[int, int, int, int] | None:
     """Bound the ink of one horizontal text band, in the original image pixels."""
     if image.width < 3 * image.height or image.height < 5:
@@ -49,7 +77,7 @@ def text_band(image) -> tuple[int, int, int, int] | None:
     # separated by the whitespace between lines.
     groups = np.split(occupied, np.flatnonzero(np.diff(occupied) > max(2, .06 * sample.height)) + 1)
     groups = [group for group in groups if rows[group].sum() >= .13 * rows[occupied].sum()]
-    if len(groups) != 1:
+    if len(groups) != 1 or _stacked_lines(sample):
         return None
     top, bottom = int(groups[0][0]), int(groups[0][-1]) + 1
     # Include punctuation above or below the main text band.
@@ -137,7 +165,9 @@ def _keep_inline_codes(first, second: str) -> str:
     return "".join(after)
 
 
-def read_line_crop(doc, index, image, scale, width, height, signals, flags, band):
+def read_line_crop(doc, index, image, scale, width, height, signals, flags, band) -> bool:
+    """Read a one-band image as a single line. Return False, leaving the document as it was,
+    when single-line OCR returns no text so that the caller reads the image as a page."""
     from PIL import Image, ImageOps
 
     from heocr.ocr.crnn import read_page_lines
@@ -159,6 +189,8 @@ def read_line_crop(doc, index, image, scale, width, height, signals, flags, band
     enlarged = image if zoom == 1 else image.resize((zoom * image.width, zoom * image.height), Image.Resampling.BICUBIC)
     crop = ImageOps.expand(enlarged, border=pad, fill=paper_level(image)) if pad else enlarged
     dpi = min(2400, max(1, round(scale * zoom * 72)))
+    snapshot = (len(doc.blocks), dict(doc.components), dict(signals), list(doc.flags), settings["model"],
+                deepcopy(getattr(doc, "_route", None)), deepcopy(doc.options.get("ocr", {}).get("model_route")))
     engine, reading = _engine_and_reading(doc, crop, dpi, automatic)
     signals.update(ocr_line_crop=True, ocr_line_crop_dpi=dpi)
     flags = [*flags, "ocr_line_crop"]
@@ -198,6 +230,23 @@ def read_line_crop(doc, index, image, scale, width, height, signals, flags, band
                 block.ocr["psm"] = psm
                 if engine.route:
                     block.ocr["model_route"] = dict(engine.route)
+    if chars <= 0 and engine is not None and not engine.failures and not time_up(doc):
+        # The band test can take a short multi-line image for one line; a page reading may find its text.
+        blocks, components, before, doc_flags, model, route, record = snapshot
+        del doc.blocks[blocks:]
+        doc.components.clear()
+        doc.components.update(components)
+        doc.flags[:] = doc_flags
+        settings["model"] = model
+        if hasattr(doc, "_route"):
+            doc._route = route
+        if record is None:
+            doc.options.get("ocr", {}).pop("model_route", None)
+        else:
+            doc.options["ocr"]["model_route"] = record
+        signals.clear()
+        signals.update(before, ocr_line_crop_page_fallback=True)
+        return False
     if chars <= 0:
         if time_up(doc):
             reason, detail = "time_limit", "the time limit expired during single-line OCR"
@@ -212,6 +261,7 @@ def read_line_crop(doc, index, image, scale, width, height, signals, flags, band
     doc.pages.append(Page(index, width, height, "T5", "ocr" if engine is not None else "none", signals,
                           {"chars_total": 0, "chars_read": 0, "chars_ocr": max(0, chars),
                            "status": "ocr" if chars > 0 else "unread"}, flags))
+    return True
 
 
 def accepts_settings(doc) -> bool:

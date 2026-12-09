@@ -4,6 +4,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## 0.4.8.1
+
+- **Line images of two or three lines on aged paper are read again.** In 0.4.8, speckle on aged paper could make a short image of two or three lines look like one text band, and single-line OCR then returned part of a line or nothing. heocr now sends such an image to the page reader, as 0.4.7 did. If single-line OCR still finds no text in an image it took for one line, heocr reads the image as a page and records `ocr_line_crop_page_fallback`. Page images and PDFs are unchanged.
+
 ## Unreleased
 
 - **Cropped lines keep confidently read inline Latin codes.** Balanced parenthesized codes keep their punctuation when both readings agree on the surrounding Hebrew, the signs, and the code's letters and figures apart from common lookalikes.

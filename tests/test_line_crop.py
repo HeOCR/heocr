@@ -52,6 +52,7 @@ def engines(readings, missing=()):
         if key not in instances:
             engine = instances[key] = Mock(lang=key, psm=psm, route=None, failures=0)
             engine.version = "fixture Tesseract"
+            engine.models = {}
             engine.provenance.return_value = {"tesseract:psm": str(psm)}
             engine.recognize.side_effect = lambda image, dpi, psm=None: readings.get((key, psm), OcrResult([]))
         return instances[key]
@@ -79,6 +80,34 @@ class LineCropTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertIsNone(text_band(picture(kind)))
         self.assertIsNone(text_band(Image.new("L", (32, 144), "white")))
+
+    def test_speckled_paper_does_not_join_stacked_lines_into_one_band(self):
+        import random
+
+        from PIL import ImageFilter
+
+        def aged(rows, noise=30):
+            rng = random.Random(3)
+            image = Image.new("L", (720, 40 + 36 * rows), "white")
+            draw = ImageDraw.Draw(image)
+            for row in range(rows):
+                x, y = 30, 20 + 36 * row
+                while x < 660:
+                    width = rng.randint(30, 90)
+                    for stroke in range(x, x + width, 6):
+                        draw.rectangle((stroke, y + rng.randint(0, 6), stroke + 2, y + 22 - rng.randint(0, 6)), fill=0)
+                    x += width + 18
+            image = image.filter(ImageFilter.GaussianBlur(.6))
+            pixels = image.load()
+            for y in range(image.height):
+                for x in range(image.width):
+                    pixels[x, y] = max(0, min(255, int(pixels[x, y] * .75 + 45 + rng.randint(-noise, noise))))
+            return image
+
+        self.assertIsNotNone(text_band(aged(1)))
+        for rows in (2, 3):
+            with self.subTest(rows=rows):
+                self.assertIsNone(text_band(aged(rows)))
 
     def test_ruled_band_with_blank_margins_is_not_a_line_crop(self):
         image = Image.new("L", (480, 140), "white")
@@ -172,15 +201,17 @@ class LineCropTest(unittest.TestCase):
         self.assertEqual(doc.pages[0].signals["ocr_line_crop_psm"], 13)
         self.assertEqual([call.kwargs["psm"] for call in instances[modern].recognize.call_args_list], [7, 13])
 
+        # An empty single-line reading falls back to the page reader, which reports the page unread.
         _, mocked = engines({})
         with mocked:
             unread = heocr.extract(encoded(picture()), ocr_line_reader=False)
         item, = unread.unread
-        self.assertEqual((item.scope, item.reason), ("line", "ocr_found_no_text"))
-        self.assertGreater(item.bbox[3], item.bbox[1])
+        self.assertEqual((item.scope, item.reason), ("page", "ocr_found_no_text"))
+        self.assertTrue(unread.pages[0].signals["ocr_line_crop_page_fallback"])
+        self.assertNotIn("ocr_line_crop", unread.pages[0].signals)
         self.assertEqual(heocr.validate(unread.to_dict()), [])
 
-    def test_cli_reports_empty_line_at_default_and_keeps_blank_images_empty(self):
+    def test_cli_reports_empty_line_image_unread_and_keeps_blank_images_empty(self):
         _, mocked = engines({})
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "line.png"
@@ -189,7 +220,7 @@ class LineCropTest(unittest.TestCase):
             with mocked, redirect_stdout(stdout), redirect_stderr(stderr):
                 self.assertEqual(main([str(path), "--format", "json"]), 0)
             record = json.loads(stdout.getvalue())
-            self.assertEqual(record["unread"][0]["scope"], "line")
+            self.assertEqual(record["unread"][0]["scope"], "page")
             self.assertIn("ocr_found_no_text", stderr.getvalue())
         _, mocked = engines({})
         with mocked as factory:
