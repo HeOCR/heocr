@@ -13,6 +13,7 @@ from heocr.ocr.leaders import MIN_DOTS, printed_rows
 _DOT_FORMS = ".·•․…"
 _DOT_GAP = re.compile(r"[ \t.·•․…]+")
 _TOKEN = re.compile(r"\S+")
+_PAGE_NUMBER = re.compile(r"[0-9]{1,6}")
 _QUOTES = str.maketrans({"׳": "'", "״": '"'})
 
 
@@ -35,7 +36,7 @@ def _span(text, right, left):
     return spans[0] if len(spans) == 1 else None
 
 
-def _anchors(row, words):
+def _anchors(row, words, page_numbers_only):
     first, last = row[0][0], row[-1][2]
     baseline = median(dot[3] for dot in row)
     pitch = median(b[0] - a[0] for a, b in pairwise(row))
@@ -44,6 +45,8 @@ def _anchors(row, words):
     pairs = []
     for left, right in pairwise(words):
         if not any("א" <= char <= "ת" for char in right.text):
+            continue
+        if page_numbers_only and not _PAGE_NUMBER.fullmatch(left.text):
             continue
         if any(word.unconfirmed or word.inserted for word in (left, right)):
             continue
@@ -59,7 +62,7 @@ def _anchors(row, words):
     return pairs[0] if len(pairs) == 1 else None
 
 
-def propose(gray, dpi, source, text):
+def propose(gray, dpi, source, text, *, page_numbers_only=False):
     """Return non-overlapping edits and observed dot counts, or leave the line alone."""
     words = sorted((word for word in source.words if any(c.isalnum() for c in word.text)), key=lambda word: word.bbox[0])
     # A qualifying dot row must span many times the height of one mark.
@@ -74,7 +77,7 @@ def propose(gray, dpi, source, text):
     ambiguous = set()
     for marks in printed_rows(gray.crop((x0, y0, x1, y1)), dpi):
         row = [(lx + x0, ty + y0, rx + x0, by + y0) for lx, ty, rx, by, _ in marks]
-        anchors = _anchors(row, words)
+        anchors = _anchors(row, words, page_numbers_only)
         if anchors and (span := _span(text, *anchors)):
             if span in proposed:
                 ambiguous.add(span)
@@ -83,7 +86,7 @@ def propose(gray, dpi, source, text):
             if (start, end) not in ambiguous]
 
 
-def apply(doc, blocks, sources, gray, dpi):
+def apply(doc, blocks, sources, gray, dpi, *, below_title=None):
     """Keep word readings and their geometry, adding one period per observed dot."""
     counts, chars = [], 0
     for block in blocks:
@@ -94,10 +97,10 @@ def apply(doc, blocks, sources, gray, dpi):
         changes = Counter()
         for line in block.lines or ():
             source = sources.get(id(line))
-            if not source:
+            if not source or (below_title is not None and source.bbox[1] < below_title):
                 continue
             original = line.text
-            for start, end, count in propose(gray, dpi, source, line.text):
+            for start, end, count in propose(gray, dpi, source, line.text, page_numbers_only=below_title is not None):
                 before = line.text[start:end]
                 after = " " + "." * count + " "
                 if before == after:

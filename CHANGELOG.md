@@ -6,7 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
-- **Opt-in transcription of printed dot leaders.** On Hebrew scans, `--ocr-print-dot-leaders` writes one period per visible dot in a long, regular leader between located words. The record lists the detected counts.
+- **Gazette covers preserve printed dot leaders.** When a Hebrew scan has a recognized gazette masthead and title, heocr reads long dotted leaders that connect labels to page numbers. Use `--no-ocr-print-dot-leaders` to disable it, or `--ocr-print-dot-leaders` to check other Hebrew scans too. The record lists the visible counts.
 
 - **Opt-in separate crops for margin notes on Hebrew scans.** `--ocr-gutter-reread` lets the line reader read a right-margin note and its body line separately when adjacent rows establish the gap.
 

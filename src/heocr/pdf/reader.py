@@ -4371,8 +4371,16 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     rtl_number_commas = (settings.get("rtl_number_commas") and doc.options.get("repairs", True) and doc._rtl
                          and page_class == "T5" and not (doc._photo or camera_jpeg or rectified or gated)
                          and is_hebrew(result.lines))
-    print_dot_leaders = (settings.get("print_dot_leaders") and doc.options.get("repairs", True)
-                         and doc._rtl and page_class == "T5" and not (doc._photo or camera_jpeg or page_failed or gated))
+    leader_option = settings.get("print_dot_leaders")
+    cover_title = None
+    print_dot_leaders = (leader_option is not False and doc.options.get("repairs", True)
+                         and doc._rtl and page_class == "T5"
+                         and not (doc._photo or camera_jpeg or page_failed or gated or settings.get("drop_leaders")))
+    if print_dot_leaders and leader_option is None:
+        from heocr.pdf.furniture import gazette_title_bottom
+
+        cover_title = gazette_title_bottom(result.lines, gray.height)
+        print_dot_leaders = cover_title is not None
     line_records = (_OcrLineRecords() if record_lines or gated or scan_marks or form_grid or form_before_table
                     or review_punctuation or rtl_number_commas or print_dot_leaders else None)
     running = [line for line in result.lines if id(line) not in taken]
@@ -4629,7 +4637,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if print_dot_leaders and not time_up(doc):
         from heocr.ocr.dot_leaders import apply as read_dot_leaders
 
-        counts, leader_chars = read_dot_leaders(doc, doc.blocks[first:], line_records.by_line, gray, scale * 72)
+        counts, leader_chars = read_dot_leaders(doc, doc.blocks[first:], line_records.by_line, gray, scale * 72,
+                                                below_title=cover_title)
         read += leader_chars
         if counts:
             flags = flags + ["ocr_printed_dot_leaders"]
