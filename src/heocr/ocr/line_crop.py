@@ -23,6 +23,34 @@ _LOOKALIKES = str.maketrans("OIl", "011")
 _MIN_INLINE_CODE_CONFIDENCE = 85
 
 
+_STACKED_VALLEY = .74
+
+
+def _stacked_lines(sample) -> bool:
+    """Whether the rows show two bodies of text with nearly blank rows between them.
+
+    Speckle on aged paper can fill the whitespace between lines, so one band is
+    found where there are two or three. After a median filter removes the
+    speckle, the rows between lines hold far less ink than the lines on either
+    side. Within one line of Hebrew print, the rows between the strong top and
+    bottom strokes of the letters keep more ink than that.
+    """
+    import numpy as np
+    from PIL import ImageFilter
+
+    smooth = sample.filter(ImageFilter.MedianFilter(3))
+    rows = (np.asarray(smooth) < paper_level(smooth) - 30).sum(axis=1).astype(float)
+    rows = np.convolve(rows, np.ones(3) / 3, mode="same")
+    core = np.flatnonzero(rows >= .5 * rows.max()) if rows.max() > 0 else []
+    if len(core) < 3:
+        return False  # the filter can erase thin strokes; keep the band found without it
+    inner = rows[core[0]:core[-1] + 1]
+    before = np.maximum.accumulate(inner)
+    after = np.maximum.accumulate(inner[::-1])[::-1]
+    sides = np.minimum(before[:-2], after[2:])
+    return bool(len(sides) and (1 - inner[1:-1] / sides).max() >= _STACKED_VALLEY)
+
+
 def text_band(image) -> tuple[int, int, int, int] | None:
     """Bound the ink of one horizontal text band, in the original image pixels."""
     if image.width < 3 * image.height or image.height < 5:
@@ -49,7 +77,7 @@ def text_band(image) -> tuple[int, int, int, int] | None:
     # separated by the whitespace between lines.
     groups = np.split(occupied, np.flatnonzero(np.diff(occupied) > max(2, .06 * sample.height)) + 1)
     groups = [group for group in groups if rows[group].sum() >= .13 * rows[occupied].sum()]
-    if len(groups) != 1:
+    if len(groups) != 1 or _stacked_lines(sample):
         return None
     top, bottom = int(groups[0][0]), int(groups[0][-1]) + 1
     # Include punctuation above or below the main text band.

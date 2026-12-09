@@ -81,6 +81,34 @@ class LineCropTest(unittest.TestCase):
                 self.assertIsNone(text_band(picture(kind)))
         self.assertIsNone(text_band(Image.new("L", (32, 144), "white")))
 
+    def test_speckled_paper_does_not_join_stacked_lines_into_one_band(self):
+        import random
+
+        from PIL import ImageFilter
+
+        def aged(rows, noise=30):
+            rng = random.Random(3)
+            image = Image.new("L", (720, 40 + 36 * rows), "white")
+            draw = ImageDraw.Draw(image)
+            for row in range(rows):
+                x, y = 30, 20 + 36 * row
+                while x < 660:
+                    width = rng.randint(30, 90)
+                    for stroke in range(x, x + width, 6):
+                        draw.rectangle((stroke, y + rng.randint(0, 6), stroke + 2, y + 22 - rng.randint(0, 6)), fill=0)
+                    x += width + 18
+            image = image.filter(ImageFilter.GaussianBlur(.6))
+            pixels = image.load()
+            for y in range(image.height):
+                for x in range(image.width):
+                    pixels[x, y] = max(0, min(255, int(pixels[x, y] * .75 + 45 + rng.randint(-noise, noise))))
+            return image
+
+        self.assertIsNotNone(text_band(aged(1)))
+        for rows in (2, 3):
+            with self.subTest(rows=rows):
+                self.assertIsNone(text_band(aged(rows)))
+
     def test_ruled_band_with_blank_margins_is_not_a_line_crop(self):
         image = Image.new("L", (480, 140), "white")
         draw = ImageDraw.Draw(image)
