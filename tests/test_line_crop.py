@@ -111,56 +111,13 @@ class LineCropTest(unittest.TestCase):
             with self.subTest(rows=rows):
                 self.assertIsNone(text_band(aged(rows)))
 
-    def test_the_stacked_lines_test_stands_only_when_page_ocr_finds_two_lines(self):
-        from types import SimpleNamespace
-
+    def test_the_line_band_is_the_band_of_048_and_needs_no_page_ocr(self):
         from heocr.ocr import line_crop
 
-        two = OcrResult([*result("שורה ראשונה", 90).lines, *result("שורה שנייה", 90).lines])
         image = aged(2)
-        self.assertIsNone(text_band(image))                        # the stacked-lines test fires on this image
-        band = text_band(image, veto=False)
-        self.assertIsNotNone(band)
-        for page, expected in ((result("שנינו", 90), band), (two, None), (OcrResult([]), band)):
-            with self.subTest(lines=len(page.lines)):
-                doc = SimpleNamespace(_ocr_settings={"model": "auto"}, components={"heocr": "x"}, flags=["kept"], options={},
-                                      _ocr_engine=None, _ocr_error=None, _ocr_engines={}, _deadline=None)
-                engine = Mock(failures=0)
-                engine.recognize.return_value = page
-
-                def find(d):                                           # as engine_for: caches the engine, records it once
-                    d._ocr_engine = engine
-                    d._ocr_engines["m"] = engine
-                    d.components["tesseract:psm"] = "3"
-                    d.flags.append("ocr_model_routed")
-                    d._ocr_settings["model"] = "m"
-                    engine.failures += 1
-                    return engine
-
-                with patch.object(line_crop, "engine_for", side_effect=find):
-                    self.assertEqual(line_crop.line_band(doc, image, 2.0), expected)
-                self.assertEqual(engine.recognize.call_args.kwargs["psm"], 3)
-                # the test leaves no trace: the reading that follows finds, records and routes its engine as without it
-                self.assertEqual((doc.components, doc.flags, doc._ocr_settings, doc._ocr_engine, doc._ocr_engines),
-                                 ({"heocr": "x"}, ["kept"], {"model": "auto"}, None, {}))
-
-        cached = Mock(failures=2)                                      # an engine found before the test keeps its count
-        cached.recognize.return_value = two
-        doc = SimpleNamespace(_ocr_settings={"model": "m"}, components={}, flags=[], options={}, _ocr_engine=cached,
-                              _ocr_error=None, _ocr_engines={"m": cached}, _deadline=None)
-
-        def again(d):
-            d._ocr_engine.failures += 1
-            return d._ocr_engine
-
-        with patch.object(line_crop, "engine_for", side_effect=again):
-            self.assertIsNone(line_crop.line_band(doc, image, 2.0))
-        self.assertEqual((cached.failures, doc._ocr_engine, doc._ocr_engines), (2, cached, {"m": cached}))
-
-    def test_a_band_without_stacked_lines_needs_no_page_ocr(self):
-        from heocr.ocr import line_crop
-
+        self.assertIsNone(text_band(image))                        # the stacked-lines test would fire on this image
         with patch.object(line_crop, "engine_for") as find:
+            self.assertEqual(line_crop.line_band(Mock(), image, 2.0), text_band(image, veto=False))
             self.assertEqual(line_crop.line_band(Mock(), aged(1), 2.0), text_band(aged(1)))
             self.assertIsNone(line_crop.line_band(Mock(), picture("blank"), 2.0))
         find.assert_not_called()
