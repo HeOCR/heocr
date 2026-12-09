@@ -26,6 +26,10 @@ _MIN_INLINE_CODE_CONFIDENCE = 85
 _STACKED_VALLEY = .74
 
 
+_CUT_HEIGHT = .65  # a neighbour's cut edge is under this share of the line's height (DEV, 12-09)
+_CUT_INK = .40     # and holds under this share of the ink
+
+
 def _stacked_lines(sample) -> bool:
     """Whether the rows show two bodies of text with nearly blank rows between them.
 
@@ -98,6 +102,25 @@ def _lines_under_speckle(image) -> bool:
     return all(gap - margin <= .06 * (raw_peak - margin) for gap in gaps)
 
 
+def _without_cut_neighbours(groups, rows, height):
+    """Set aside the cut edges of neighbour lines (0.4.9).
+
+    A line cropped from a page often keeps a strip of the line above or below it: the vowel points, descenders or
+    ascenders of the neighbour, cut by the crop. Such a strip touches the top or bottom edge of the image, is clearly
+    shorter than the line itself and holds less ink. A second line of the image's own, even a tightly cropped one,
+    is as tall as the first or carries as much ink, so it is still counted.
+    """
+    import numpy as np
+
+    if len(groups) < 2:
+        return groups, []
+    main = max(groups, key=lambda group: rows[group].sum())
+    height_main, ink = main[-1] - main[0] + 1, rows[np.concatenate(groups)].sum()
+    cut = [group for group in groups if group is not main and (group[0] <= 1 or group[-1] >= height - 2)
+           and group[-1] - group[0] + 1 < _CUT_HEIGHT * height_main and rows[group].sum() < _CUT_INK * ink]
+    return [group for group in groups if not any(group is edge for edge in cut)], cut
+
+
 def text_band(image, *, veto: bool = True) -> tuple[int, int, int, int] | None:
     """Bound the ink of one horizontal text band, in the original image pixels.
     ``veto=False`` skips the stacked-lines test (the band of 0.4.8)."""
@@ -125,14 +148,20 @@ def text_band(image, *, veto: bool = True) -> tuple[int, int, int, int] | None:
     # separated by the whitespace between lines.
     groups = np.split(occupied, np.flatnonzero(np.diff(occupied) > max(2, .06 * sample.height)) + 1)
     groups = [group for group in groups if rows[group].sum() >= .13 * rows[occupied].sum()]
+    groups, cut = _without_cut_neighbours(groups, rows, sample.height)
     if len(groups) != 1 or (veto and _stacked_lines(sample)):
         return None
     if _lines_under_speckle(image):
         return None  # lines on speckled paper, joined by the speckle
     top, bottom = int(groups[0][0]), int(groups[0][-1]) + 1
-    # Include punctuation above or below the main text band.
+    # Include punctuation and vowel points above or below the main text band, but not a neighbour line's cut edge.
     pad = max(1, (bottom - top) // 4)
     top, bottom = max(0, top - pad), min(sample.height, bottom + pad)
+    for edge in cut:
+        if edge[-1] < groups[0][0]:
+            top = max(top, (int(edge[-1]) + 1 + int(groups[0][0])) // 2)
+        else:
+            bottom = min(bottom, (int(edge[0]) + int(groups[0][-1]) + 1) // 2)
     _, columns = np.nonzero(ink[top:bottom])
     left, right = int(columns.min()), int(columns.max()) + 1
     if right - left < bottom - top:

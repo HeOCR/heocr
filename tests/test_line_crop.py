@@ -124,6 +124,22 @@ class LineCropTest(unittest.TestCase):
                 self.assertIsNone(text_band(picture(kind)))
         self.assertIsNone(text_band(Image.new("L", (32, 144), "white")))
 
+    def test_a_neighbour_lines_cut_edge_does_not_make_two_lines(self):
+        # 0.4.9: a line cropped from a page keeps the cut-off points or descenders of the line above it
+        def cropped(edge_rows, edge_strokes):
+            image = Image.new("L", (240, 48), "white")
+            draw = ImageDraw.Draw(image)
+            for x in range(20, 220, 14):
+                draw.rectangle((x, 20, x + 7, 38), fill=0)       # the line itself: 19 rows
+            for x in range(20, 20 + 14 * edge_strokes, 14):
+                draw.rectangle((x, 0, x + 3, edge_rows - 1), fill=0)  # a strip at the top edge
+            return image
+        band = text_band(cropped(8, 14))                          # 16% of the ink, under half the height
+        self.assertIsNotNone(band)
+        self.assertGreater(band[1], 8)                           # the band stops short of the neighbour's strip
+        self.assertIsNone(text_band(cropped(16, 14)))            # a second line nearly as tall still counts
+        self.assertIsNone(text_band(picture("two")))             # lines with a margin above them are both lines
+
     def test_speckled_paper_does_not_join_stacked_lines_into_one_band(self):
         self.assertIsNotNone(text_band(aged(1)))
         for rows in (2, 3):
