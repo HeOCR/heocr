@@ -160,6 +160,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
     parser.add_argument("--pptx-text-boxes", action="store_true",
                         help="mark distinct side-by-side native text boxes in PowerPoint")
+    parser.add_argument("--xlsx-merge-spans", action="store_true",
+                        help="preserve native Excel merge spans across otherwise empty rows and columns")
     parser.add_argument("--ocr-boundary-punctuation", action="store_true",
                         help="experimental: corroborate visible word-boundary punctuation on modern raster pages")
     parser.add_argument("--ocr-rtl-number-commas", action="store_true",
@@ -374,6 +376,7 @@ def _main(argv: list[str] | None = None) -> int:
             max_pages=args.max_pages,
             time_limit=args.time_limit,
             pptx_text_boxes=args.pptx_text_boxes,
+            xlsx_merge_spans=args.xlsx_merge_spans,
             tables=args.tables,
             tables_models=args.tables_models,
             join_tables=args.join_tables,

@@ -159,6 +159,15 @@ With `--pptx-text-boxes`, paragraphs inside explicitly declared text boxes
 can receive the `textbox` role when their positions establish distinct
 side-by-side boxes. The recorded paragraph text and slide order stay intact.
 
+### Excel merged ranges
+
+With `--xlsx-merge-spans` or `heocr.extract(..., xlsx_merge_spans=True)`, the
+native XLSX reader keeps otherwise empty rows and columns inside declared
+merges with a populated top-left cell. The table records the full
+`rowspan` and `colspan`. Gaps outside the ranges stay compact. If expanding
+the ranges would exceed the worksheet or merge limits, or the merges
+overlap, the reader uses the regular compact grid for that sheet.
+
 ## Table cells
 
 **Order.** A row's cells are in logical order: the first one is in the start column. That is the **rightmost**
