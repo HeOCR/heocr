@@ -48,6 +48,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--ocr-line-v6", metavar="MODEL", help="reread Rivok Full prose lines with the pinned local v6 model")
     parser.add_argument("--ocr-line-batch", action="store_true", help="batch Rivok and v6 prose crops within each page (needs --ocr-line-v6)")
     parser.add_argument("--ocr-number-batch", action="store_true", help="batch full-page OCR number-word rereads")
+    parser.add_argument("--pdf-inline-brackets", action="store_true",
+                        help="recover brackets around witnessed native Latin identifiers inside Hebrew PDF text")
     parser.add_argument("--crnn-model", metavar="MODEL", help="read OCR page prose with a local CPU ONNX line model")
     parser.add_argument("--crnn-sha256", metavar="HEX", help="expected SHA-256 of the ONNX model")
     parser.add_argument("--crnn-word-confidence", action="store_true", help="include CRNN word and letter confidence in JSON")
@@ -305,6 +307,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_model=ocr_model,
             ocr_pointed=args.ocr_pointed,
             reading_order=args.reading_order,
+            pdf_inline_brackets=args.pdf_inline_brackets,
             ocr_router=args.ocr_router,
             ocr_category=args.ocr_category,
             ocr_specialist_config=args.ocr_specialist_config,

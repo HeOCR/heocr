@@ -809,6 +809,7 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
     for group in paragraphs(built):
         lines: list[Line] = []
         bullets: Counter = Counter()
+        inline_brackets: Counter = Counter()
         eths = sum(1 for line in group for atom in line.atoms if atom.repaired == repairs.LATIN1_ETH_NUN.rule_id)
         shifted = Counter(
             (_shifted_code(doc, atom), atom.text) for line in group for atom in line.atoms if atom.repaired == repairs.CP1255_SHIFTED_FONT.rule_id
@@ -836,9 +837,22 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
                 if rebuilt != text:
                     punctuation.clear()
                     brackets.clear()
+                elif rtl and doc._pdf_inline_brackets:
+                    revised_punctuation: dict[int, str] = {}
+                    revised_brackets: dict[int, str] = {}
+                    revised, _, revised_flags = logical_text(
+                        line.atoms, rtl, lead, punctuation=revised_punctuation,
+                        brackets=revised_brackets, inline_brackets=True,
+                    )
+                    if "pdf_inline_brackets_witnessed" in revised_flags and revised != text:
+                        old_marks = "".join(ch for ch in text if ch in "()[]")
+                        new_marks = "".join(ch for ch in revised if ch in "()[]")
+                        inline_brackets[(old_marks, new_marks)] += 1
+                        text, punctuation, brackets = revised, revised_punctuation, revised_brackets
             lines.append(Line(text, line.bbox, line.direction, punctuation, brackets))
         flags = sorted({flag for line in group for flag in line.flags})
         block_repairs = _logged(bullets, eths, by_ocr, shifted)
+        block_repairs += repairs.record(repairs.PDF_INLINE_BRACKETS, inline_brackets)
         bbox = [
             min(line.bbox[0] for line in group),
             min(line.bbox[1] for line in group),

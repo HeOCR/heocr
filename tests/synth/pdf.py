@@ -113,6 +113,7 @@ class TextLine:
     slant: float = 0.0  # shear of the letters over their baseline (0.25: a browser's italics in a font without them)
     angle: float = 0.0  # degrees the baseline turns counter-clockwise about (x, y)
     reflected: bool = False  # one logical-order run drawn right to left with a negative x scale
+    single_object: bool = False  # the LTR glyphs share one native text object
 
 
 @dataclass
@@ -183,6 +184,11 @@ def make_pdf(pages: list[PdfPage]) -> bytes:
             raise ValueError("one Type3 font holds at most 254 glyphs")
         content: list[str] = []
         for line in page.lines:
+            if line.single_object and not line.rtl:
+                glyphs = "".join(f"{codes[ch]:02X}" for ch in line.text)
+                mode = 3 if page.invisible else 0
+                content.append(f"BT {mode} Tr /F1 {line.size:g} Tf 1 0 0 1 {line.x:g} {line.y:g} Tm <{glyphs}> Tj ET")
+                continue
             if line.reflected:
                 glyphs = "".join(f"{codes[ch]:02X}" for ch in line.text)
                 mode = 3 if page.invisible else 0

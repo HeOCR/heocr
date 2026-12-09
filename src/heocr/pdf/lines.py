@@ -17,6 +17,7 @@ flagged ``bidi_ambiguous_ltr_run``.
 from __future__ import annotations
 
 import statistics
+import re
 import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -649,9 +650,53 @@ def _hebrew_in_ltr(texts: list[str], types: list[str], resolved: list[str]) -> N
             texts[k] = pair[1 - pair.index(texts[k])]  # the phrase is read from its right end
 
 
+_INLINE_CALL = re.compile(
+    r"[A-Za-z][A-Za-z0-9_.-]*(?:\([A-Za-z0-9][A-Za-z0-9 .,:;/%_+\-]*\)"
+    r"|\[[A-Za-z0-9][A-Za-z0-9 .,:;/%_+\-]*\])"
+)
+
+
+def _inline_latin_brackets(units, types, texts, resolved) -> bool:
+    """Keep one witnessed Latin identifier and its brackets together visually."""
+    changed = False
+    i = 0
+    while i < len(units):
+        if types[i] in ("R", "S"):
+            i += 1
+            continue
+        j = i + 1
+        while j < len(units) and types[j] not in ("R", "S"):
+            j += 1
+        if (i > 0 and j < len(units) and types[i - 1] == types[j] == "R"
+                and units[i][0] == units[j - 1][0] == " "):
+            visible = _witnessed_latin_call(units[i + 1:j - 1])
+            if visible is not None:
+                texts[i + 1:j - 1] = visible
+                resolved[i + 1:j - 1] = ["L"] * len(visible)
+                changed = True
+        i = j
+    return changed
+
+
+def _witnessed_latin_call(units):
+    run = units[0][1].run if units and units[0][1] is not None else (0, 0)
+    if not run[0]:
+        return None
+    chars = []
+    for text, atom in units:
+        if atom is None or atom.run != run or len(text) != 1:
+            return None
+        if text in "()[]":
+            if atom.pdf_punctuation not in _SUB_LEVEL_PAIRS[text]:
+                return None
+            text = other_of_pair(atom.pdf_punctuation)
+        chars.append(text)
+    return chars if _INLINE_CALL.fullmatch("".join(chars)) else None
+
+
 def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool = False,
                  *, punctuation: dict[int, str] | None = None, brackets: dict[int, str] | None = None,
-                 ltr: bool = False) -> tuple[str, str, list[str]]:
+                 ltr: bool = False, inline_brackets: bool = False) -> tuple[str, str, list[str]]:
     """Inverse bidi for one visual line segment: (text, direction, flags). ``latin_lead``: the line
     continues a Latin reference from the line before it in its paragraph or cell. ``ltr``: the line is
     known to run left to right (``_english_lines``)."""
@@ -725,6 +770,8 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
     elif "R" in types and "L" in types:
         _hebrew_in_ltr(texts, types, resolved)
     flags: list[str] = []
+    if rtl and inline_brackets and _inline_latin_brackets(units, types, texts, resolved):
+        flags.append("pdf_inline_brackets_witnessed")
     order = list(range(n))
     run_type = "L" if rtl else "R"
     if rtl:
