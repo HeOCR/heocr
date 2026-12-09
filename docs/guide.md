@@ -873,6 +873,8 @@ It reads eligible full-page OCR on image files and PDFs with the default modern 
 
 `--ocr-rtl-number-commas` (`ocr_rtl_number_commas=True` in Python) keeps separate numbers in right-to-left lists on Hebrew scans. It requires separately boxed numbers and visible commas at the end of their numbers. It preserves the digit strings and writes the entries in right-to-left list order. The option is off by default, honors `--no-repairs`, and logs each repaired line as `ocr_rtl_number_commas`.
 
+`--ocr-numeric-alternatives` (`ocr_numeric_alternatives=True` in Python) checks a limited set of numeric disagreements on Hebrew scans at 200 DPI or higher with the bundled modern line reader. A single-line reread of the same crop must corroborate the page OCR's numbers and surrounding letters. A digit correction keeps the sign, separators and unit, and a transposition keeps both unsigned values and their marker roles. One batch checks up to eight lines per page. The option is off by default, honors `--no-repairs`, and records changes as `ocr_numeric_alternatives`.
+
 ## Experimental CPU line recognition
 
 From a checkout, install the optional runtime with `pip install '.[crnn]'`. Supply a compatible
