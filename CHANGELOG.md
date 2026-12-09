@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **A line image that single-line OCR cannot read is read as a page.** Speckle on aged paper can make a short image of two or three lines look like one text band. Single-line OCR then returned nothing and the image was reported unread. heocr now reads such an image with the page reader and records `ocr_line_crop_page_fallback` on the page. Blank images, OCR failures and the time limit are reported as before.
+
 - **Gazette covers preserve printed dot leaders.** When a Hebrew scan has a recognized gazette masthead and title, heocr reads long dotted leaders that connect labels to page numbers. Use `--no-ocr-print-dot-leaders` to disable it, or `--ocr-print-dot-leaders` to check other Hebrew scans too. The record lists the visible counts.
 
 - **Opt-in separate crops for margin notes on Hebrew scans.** `--ocr-gutter-reread` lets the line reader read a right-margin note and its body line separately when adjacent rows establish the gap.

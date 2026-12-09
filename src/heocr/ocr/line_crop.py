@@ -137,7 +137,9 @@ def _keep_inline_codes(first, second: str) -> str:
     return "".join(after)
 
 
-def read_line_crop(doc, index, image, scale, width, height, signals, flags, band):
+def read_line_crop(doc, index, image, scale, width, height, signals, flags, band) -> bool:
+    """Read a one-band image as a single line. Return False, leaving the document as it was,
+    when single-line OCR returns no text so that the caller reads the image as a page."""
     from PIL import Image, ImageOps
 
     from heocr.ocr.crnn import read_page_lines
@@ -159,6 +161,8 @@ def read_line_crop(doc, index, image, scale, width, height, signals, flags, band
     enlarged = image if zoom == 1 else image.resize((zoom * image.width, zoom * image.height), Image.Resampling.BICUBIC)
     crop = ImageOps.expand(enlarged, border=pad, fill=paper_level(image)) if pad else enlarged
     dpi = min(2400, max(1, round(scale * zoom * 72)))
+    snapshot = (len(doc.blocks), dict(doc.components), dict(signals), list(doc.flags), settings["model"],
+                deepcopy(getattr(doc, "_route", None)), deepcopy(doc.options.get("ocr", {}).get("model_route")))
     engine, reading = _engine_and_reading(doc, crop, dpi, automatic)
     signals.update(ocr_line_crop=True, ocr_line_crop_dpi=dpi)
     flags = [*flags, "ocr_line_crop"]
@@ -198,6 +202,23 @@ def read_line_crop(doc, index, image, scale, width, height, signals, flags, band
                 block.ocr["psm"] = psm
                 if engine.route:
                     block.ocr["model_route"] = dict(engine.route)
+    if chars <= 0 and engine is not None and not engine.failures and not time_up(doc):
+        # The band test can take a short multi-line image for one line; a page reading may find its text.
+        blocks, components, before, doc_flags, model, route, record = snapshot
+        del doc.blocks[blocks:]
+        doc.components.clear()
+        doc.components.update(components)
+        doc.flags[:] = doc_flags
+        settings["model"] = model
+        if hasattr(doc, "_route"):
+            doc._route = route
+        if record is None:
+            doc.options.get("ocr", {}).pop("model_route", None)
+        else:
+            doc.options["ocr"]["model_route"] = record
+        signals.clear()
+        signals.update(before, ocr_line_crop_page_fallback=True)
+        return False
     if chars <= 0:
         if time_up(doc):
             reason, detail = "time_limit", "the time limit expired during single-line OCR"
@@ -212,6 +233,7 @@ def read_line_crop(doc, index, image, scale, width, height, signals, flags, band
     doc.pages.append(Page(index, width, height, "T5", "ocr" if engine is not None else "none", signals,
                           {"chars_total": 0, "chars_read": 0, "chars_ocr": max(0, chars),
                            "status": "ocr" if chars > 0 else "unread"}, flags))
+    return True
 
 
 def accepts_settings(doc) -> bool:
