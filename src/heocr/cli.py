@@ -152,6 +152,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: straighten image inputs turned by more than 3 degrees before OCR")
     parser.add_argument("--ocr-flag-numbers", action="store_true",
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
+    parser.add_argument("--pptx-text-boxes", action="store_true",
+                        help="mark distinct side-by-side native text boxes in PowerPoint")
     parser.add_argument("--ocr-boundary-punctuation", action="store_true",
                         help="experimental: corroborate visible word-boundary punctuation on modern raster pages")
     parser.add_argument("--ocr-rtl-number-commas", action="store_true",
@@ -362,6 +364,7 @@ def _main(argv: list[str] | None = None) -> int:
             convert_timeout=args.convert_timeout,
             max_pages=args.max_pages,
             time_limit=args.time_limit,
+            pptx_text_boxes=args.pptx_text_boxes,
             tables=args.tables,
             tables_models=args.tables_models,
             join_tables=args.join_tables,
