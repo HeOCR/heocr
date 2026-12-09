@@ -100,6 +100,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="put a detached folio after its imprint on supported scanned Hebrew gazettes")
     parser.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
                         help="skip the pointed-print suggestion")
+    parser.add_argument("--no-handwriting-lines", dest="handwriting_lines", action="store_false",
+                        help="never read a one-line image again with the handwriting reader; keep the print reading")
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
                         help="opt into experimental OCR routing for a declared capture")
     parser.add_argument("--ocr-router", choices=("v2", "specialist"),
@@ -294,6 +296,7 @@ def _main(argv: list[str] | None = None) -> int:
             tesseract=args.tesseract,
             ocr_model=ocr_model,
             ocr_pointed=args.ocr_pointed,
+            handwriting_lines=args.handwriting_lines,
             reading_order=args.reading_order,
             ocr_router=args.ocr_router,
             ocr_category=args.ocr_category,

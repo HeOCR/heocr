@@ -25,7 +25,7 @@ from __future__ import annotations
 import io
 
 from heocr.contract import Document, Page, Unread, page_limit, pages_left_unread, time_up
-from heocr.ocr import line_crop
+from heocr.ocr import handwriting_lines, line_crop
 from heocr.ocr.regions import MAX_RENDER_PIXELS, RENDER_DPI, has_ink, text_marks
 
 MIN_DPI = 50  # a smaller declared resolution is a placeholder (JFIF's 1:1 aspect, 72 by default in some tools)
@@ -111,8 +111,12 @@ def read_image(body: bytes, doc: Document) -> None:
             flags.append("image_downscaled")
         image_format = (image.format or "").lower()
         signals = {"image_format": image_format, "frame": index, "dpi": round(dpi, 1), "pixels": list(frame.size)}
+        line_frame = frame if handwriting_lines.enabled(doc) and frames == 1 else None
+        first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
         if (frames == 1 and line_crop.accepts_settings(doc) and (band := line_crop.line_band(doc, frame, scale)) is not None
                 and line_crop.read_line_crop(doc, index, frame, scale, round(width, 2), round(height, 2), signals, flags, band)):
+            if line_frame is not None:
+                handwriting_lines.reconsider(doc, index, line_frame, scale, first_block, first_unread, first_page)
             continue
         few = None
         if not has_ink(frame):
@@ -171,6 +175,8 @@ def read_image(body: bytes, doc: Document) -> None:
             if len(doc.pages) > first_page:
                 doc.pages[-1].flags.append("ocr_found_no_text")
                 doc.pages[-1].coverage.update(status="unread", chars_ocr=0)
+        if line_frame is not None and doc._handwriting is None:
+            handwriting_lines.reconsider(doc, index, line_frame, scale, first_block, first_unread, first_page)
 
     if suggest_pointed:
         from heocr.ocr import routes

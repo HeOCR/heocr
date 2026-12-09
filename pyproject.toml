@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "heocr"
-version = "0.4.8.3"
+version = "0.4.8.4"
 description = "An open pipeline for getting Hebrew text out of documents"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -71,4 +71,6 @@ heocr = [
   "models_data/MODEL_CARD.*.md",
   "models_data/README.md",
   "models_data/specialists.json",
+  "models_data/heocr_lines_handwriting.alphabet.json",
+  "models_data/heocr_lines_handwriting.priors.json.gz",
 ]

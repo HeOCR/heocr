@@ -4,6 +4,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 [HeOCR/heocr](https://github.com/HeOCR/heocr). The milestones (D1–D5) are planned in
 [`planning/milestones/`](planning/milestones/).
 
+## 0.4.8.4
+
+- **Handwritten one-line images are read by a handwriting reader.** heocr now bundles heocr-reader-handwriting v1.0 (Apache-2.0, 45 MB, int8), a line reader trained on handwritten Hebrew. At default settings a one-line image is read by the print readers first, exactly as before. When they find no text in an image at least 2.5 times as wide as it is high, or read it as one line with a weak score, the handwriting reader reads the image again, and its reading is kept when it holds more Hebrew words, or as many words and more letters. Its blocks carry `tool: heocr-reader-handwriting v1.0` and the flag `handwriting_reader`; the page records the decision in `signals.handwriting_lines`. Printed lines read well and pages of several lines are not read again. Opt out with `--no-handwriting-lines` or `handwriting_lines=False`. A named model, a profile or the experimental Kraken route leaves it off. Handwritten pages are not yet split into lines: they are read as before.
+
 ## 0.4.8.3
 
 - **Single lines are read exactly as in 0.4.8.** The stacked-lines check of 0.4.8.1 and 0.4.8.2 is no longer used to choose how a line image is read: even with a page read to confirm it, it still sent some real single lines, for example lines in Rashi script, to the page reader, which read them worse. A line image is again read as one line whenever 0.4.8 read it so. The fallback stays: if single-line OCR finds no text in an image it took for one line, heocr reads the image as a page and records `ocr_line_crop_page_fallback`, so aged images of two or three lines that 0.4.8 left blank are still read.
