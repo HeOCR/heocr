@@ -877,7 +877,7 @@ It reads eligible full-page OCR on image files and PDFs with the default modern 
 
 On scanned Hebrew gazette covers, heocr reads a long, regular dot leader between a label and a page number below the recognized masthead and title. It writes one period for each visible dot. Use `--no-ocr-print-dot-leaders` (Python `ocr_print_dot_leaders=False`) to turn this off. Use `--ocr-print-dot-leaders` (Python `ocr_print_dot_leaders=True`) to check other Hebrew scans. Disabling repairs or asking to drop leaders suppresses the automatic check. The explicit print and drop options are mutually exclusive. The record's `ocr_printed_dot_leaders` signal lists the dot count of each edited run.
 
-`--ocr-numeric-alternatives` (`ocr_numeric_alternatives=True` in Python) checks a limited set of numeric disagreements on Hebrew scans at 200 DPI or higher with the bundled modern line reader. A single-line reread of the same crop must corroborate the page OCR's numbers and surrounding letters. A digit correction keeps the sign, separators and unit, and a transposition keeps both unsigned values and their marker roles. One batch checks up to eight lines per page. The option is off by default, honors `--no-repairs`, and records changes as `ocr_numeric_alternatives`.
+Numeric alternatives (`--no-ocr-numeric-alternatives`, Python `ocr_numeric_alternatives=False`, turns them off) check a limited set of numeric disagreements on Hebrew scans at 200 DPI or higher with the bundled modern line reader. A single-line reread of the same crop must corroborate the page OCR's numbers and surrounding letters. A digit correction keeps the sign, separators and unit, and a transposition keeps both unsigned values and their marker roles. One batch checks up to eight lines per page. The check is on by default since 0.4.9, honors `--no-repairs`, and records changes as `ocr_numeric_alternatives`.
 
 ## Experimental CPU line recognition
 
@@ -931,7 +931,7 @@ better than the rules.
 To leave the order to the rules, use `--reading-order rules` on the command line, or `reading_order="rules"` in
 Python.
 
-On Hebrew scans, `--ocr-ink-gap-split` (Python `ocr_ink_gap_split=True`) can separate lines that contain words from both sides of a visible column or cell gap. It checks for a blank strip in the scan and evidence of the same gap on nearby rows. Matching horizontal rulings allow a narrower gap. Accepted tables, sustained ruled bands, and rows with several recurring gutters keep their existing layout path. The `ocr_ink_gap_split` page signal counts split boxes. The option is off by default.
+On Hebrew scans, ink-gap splitting can separate lines that contain words from both sides of a visible column or cell gap. It checks for a blank strip in the scan and evidence of the same gap on nearby rows. Matching horizontal rulings allow a narrower gap. Accepted tables, sustained ruled bands, and rows with several recurring gutters keep their existing layout path. The `ocr_ink_gap_split` page signal counts split boxes. It is on by default since 0.4.9; `--no-ocr-ink-gap-split` (Python `ocr_ink_gap_split=False`) turns it off.
 
 The network sees the boxes of all the lines on the page at once, plus a few numbers about each line's text, such as
 its length and its last mark. It never sees the words. It cuts lines that run on over the gap between two columns,
@@ -943,12 +943,12 @@ and `options.reading_order` names the model's SHA-256. Its licence and training 
 
 `--ocr-gutter-reread` (Python `ocr_gutter_reread=True`) gives a corroborated right-margin note and its body line separate crops in the existing line-model pass on Hebrew scans. A section marker with clear placement stays in the body crop. The page record reports how many lines were split. The option is off by default.
 
-For scanned Hebrew gazettes, `--ocr-official-order` (Python `ocr_official_order=True`) moves a detached outer-margin
-page number after the imprint and closing text when the imprint is recognized on the same row. It is off by default.
+For scanned Hebrew gazettes, heocr moves a detached outer-margin
+page number after the imprint and closing text when the imprint is recognized on the same row. It is on by default since 0.4.9; `--no-ocr-official-order` (Python `ocr_official_order=False`) turns it off.
 Pages it reorders carry `ocr_official_folio_order`. The recognized text and boxes are preserved. Pages with tables
 or aligned rows of numbers keep their order.
 
-`--ocr-wrapped-rule-tables` (Python `ocr_wrapped_rule_tables=True`) is an experimental scan option for a table row that spans several printed lines between two horizontal rules. When aligned headings and gaps establish the columns, the reader groups the existing OCR words into cells. The page signal `ocr_wrapped_rule_tables` counts recovered tables, and each carries the block flag `ocr_wrapped_rule_body`. The option is off by default.
+Wrapped-row recovery handles a scanned table row that spans several printed lines between two horizontal rules. When aligned headings and gaps establish the columns, the reader groups the existing OCR words into cells. The page signal `ocr_wrapped_rule_tables` counts recovered tables, and each carries the block flag `ocr_wrapped_rule_body`. It is on by default since 0.4.9; `--no-ocr-wrapped-rule-tables` (Python `ocr_wrapped_rule_tables=False`) turns it off.
 
 ## Experimental handwriting OCR
 

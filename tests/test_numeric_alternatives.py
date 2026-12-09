@@ -38,9 +38,10 @@ class NumericAlternativesTest(unittest.TestCase):
         return block, engine, count
 
     def test_opt_in_in_api_and_cli(self):
-        self.assertIs(signature(extract).parameters["ocr_numeric_alternatives"].default, False)
-        self.assertFalse(_parser().parse_args(["invented.png"]).ocr_numeric_alternatives)
+        self.assertIsNone(signature(extract).parameters["ocr_numeric_alternatives"].default)
+        self.assertIsNone(_parser().parse_args(["invented.png"]).ocr_numeric_alternatives)
         self.assertTrue(_parser().parse_args(["invented.png", "--ocr-numeric-alternatives"]).ocr_numeric_alternatives)
+        self.assertIs(_parser().parse_args(["invented.png", "--no-ocr-numeric-alternatives"]).ocr_numeric_alternatives, False)
 
     def test_documented_example_with_corroborating_crop(self):
         before, after = OCR_NUMERIC_ALTERNATIVES.example

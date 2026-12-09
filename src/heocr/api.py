@@ -116,13 +116,13 @@ def extract(
     ocr_issuer_staggered_lanes: bool = False,
     ocr_footer_order: bool = False,
     ocr_boundary_punctuation: bool = False,
-    ocr_numeric_alternatives: bool = False,
+    ocr_numeric_alternatives: bool | None = None,
     ocr_rtl_number_commas: bool = False,
-    ocr_official_order: bool = False,
-    ocr_ink_gap_split: bool = False,
+    ocr_official_order: bool | None = None,
+    ocr_ink_gap_split: bool | None = None,
     ocr_verified_gutters: bool = False,
     ocr_gutter_reread: bool = False,
-    ocr_wrapped_rule_tables: bool = False,
+    ocr_wrapped_rule_tables: bool | None = None,
     ocr_retry_empty: bool = False,
     ocr_straighten_photos: bool = False,
     ocr_flag_numbers: bool = False,
@@ -226,7 +226,7 @@ def extract(
     The default (``None``) works between a Hebrew label and a page number beneath a recognized gazette
     masthead and title on a scan. ``True`` also checks other Hebrew scan text. ``False`` disables it.
     It honors ``repairs=False``.
-    ``ocr_numeric_alternatives=True`` corroborates local numeric alternatives on Hebrew scan lines.
+    ``ocr_numeric_alternatives`` corroborates local numeric alternatives on Hebrew scan lines.
     ``ocr_phone_geometry=True`` enables perspective-corrected line OCR on phone images with
     supported page edges. Use a capture declaration or camera JPEG metadata.
     ``ocr_phone_max_edge`` optionally bounds the working raster's long edge in pixels for
@@ -285,13 +285,16 @@ def extract(
     is the same either way.
     ``ocr_footer_order=True`` moves an isolated footer after the body on fast-mix
     scanner and issuer OCR pages.
-    ``ocr_ink_gap_split=True`` separates scan boxes where recurring gaps are visible in the ink.
+    ``ocr_ink_gap_split`` separates scan boxes where recurring gaps are visible in the ink.
     ``ocr_verified_gutters=True`` splits already recognized notes and numerical table cells
     where adjacent rows establish a clear gap. It defaults to false.
     ``ocr_gutter_reread=True`` reads a verified margin note and its adjacent body line in separate crops.
-    ``ocr_wrapped_rule_tables=True`` recovers a wrapped table row between matching horizontal rules on a scan.
-    ``ocr_official_order=True`` puts a detached folio after the closing text on
+    ``ocr_wrapped_rule_tables`` recovers a wrapped table row between matching horizontal rules on a scan.
+    ``ocr_official_order`` puts a detached folio after the closing text on
     scanned Hebrew gazettes when its imprint is recognized on the same row.
+    These four scan reviews (``ocr_numeric_alternatives``, ``ocr_ink_gap_split``,
+    ``ocr_wrapped_rule_tables``, ``ocr_official_order``) are on by default (``None``) and act only
+    on dense scanned Hebrew print; pass ``False`` to turn one off.
     ``photo_preprocess="gray-otsu"`` explicitly selects internal Otsu thresholding for the
     main Tesseract reader on standalone photos. ``"gray-otsu-dpi-retry"`` also tests a 300 DPI
     hint for 72 DPI JPEGs with unread ink. Declare a phone capture when metadata is unavailable.
@@ -670,21 +673,12 @@ def extract(
     if ocr_layout is not None:
         doc._ocr_settings["layout"] = ocr_layout
         doc.options["ocr"]["layout"] = ocr_layout
-    if ocr and ocr_ink_gap_split:
-        doc._ocr_settings["ink_gap_split"] = True
-        doc.options["ocr"]["ink_gap_split"] = True
     if ocr and ocr_verified_gutters:
         doc._ocr_settings["verified_gutters"] = True
         doc.options["ocr"]["verified_gutters"] = True
     if ocr and ocr_gutter_reread:
         doc._ocr_settings["gutter_reread"] = True
         doc.options["ocr"]["gutter_reread"] = True
-    if ocr and ocr_wrapped_rule_tables:
-        doc._ocr_settings["wrapped_rule_tables"] = True
-        doc.options["ocr"]["wrapped_rule_tables"] = True
-    if ocr and ocr_official_order:
-        doc._ocr_settings["official_order"] = True
-        doc.options["ocr"]["official_order"] = True
     if ocr_router is not None:
         doc.options["ocr"]["router"] = {"version": ocr_router, "reason": capture_reason}
     if specialist_config is not None:
@@ -721,7 +715,6 @@ def extract(
     for name, enabled in (("retry_empty", ocr_retry_empty), ("straighten_photos", ocr_straighten_photos),
                           ("flag_numbers", ocr_flag_numbers),
                           ("boundary_punctuation", ocr_boundary_punctuation),
-                          ("numeric_alternatives", ocr_numeric_alternatives),
                           ("rtl_number_commas", ocr_rtl_number_commas),
                           ("drop_leaders", ocr_drop_leaders),
                           ("try_turns", ocr_try_turns)):
@@ -731,6 +724,15 @@ def extract(
     if ocr_print_dot_leaders is not None and doc._ocr_settings is not None:
         doc._ocr_settings["print_dot_leaders"] = ocr_print_dot_leaders
         doc.options["ocr"]["print_dot_leaders"] = ocr_print_dot_leaders
+    # Hebrew scan reviews that only act on dense scanned print (page class T5) and need OCR:
+    # on by default since 0.4.9; ``False`` turns one off and is recorded.
+    for name, asked in (("ink_gap_split", ocr_ink_gap_split), ("wrapped_rule_tables", ocr_wrapped_rule_tables),
+                        ("official_order", ocr_official_order), ("numeric_alternatives", ocr_numeric_alternatives)):
+        if ocr and doc._ocr_settings is not None:
+            if asked or (asked is None and not fast_mix):
+                doc._ocr_settings[name] = True
+            if asked is not None:
+                doc.options["ocr"][name] = asked
     for name, asked, default in (("tick_boxes", ocr_tick_boxes, True), ("digit_boxes", ocr_digit_boxes, True),
                                  ("under_stamps", ocr_under_stamps, "colour")):
         if doc._ocr_settings is not None and not fast_mix:

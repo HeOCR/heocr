@@ -49,7 +49,7 @@ class FooterOrderTest(unittest.TestCase):
 
 
 class OfficialFolioOrderTest(unittest.TestCase):
-    def test_scan_pdf_records_the_opt_in_move(self):
+    def test_scan_pdf_moves_the_folio_by_default_and_records_the_choice(self):
         fields = "level page_num block_num par_num line_num word_num left top width height conf text".split()
         rows = ["\t".join(fields)]
         for block, (x, y, width, words) in enumerate((
@@ -73,9 +73,13 @@ class OfficialFolioOrderTest(unittest.TestCase):
                 options = dict(ocr_model="heb", tesseract=FAKE, reading_order="rules", check_numbers=False,
                                ocr_recover_lines=False, ocr_line_reader=False, ocr_try_turns=False,
                                ocr_tick_boxes=False, ocr_digit_boxes=False)
-                before = heocr.extract(pdf, **options)
+                before = heocr.extract(pdf, ocr_official_order=False, **options)
                 after = heocr.extract(pdf, ocr_official_order=True, **options)
+                default = heocr.extract(pdf, **options)
         self.assertNotIn("ocr_official_folio_order", before.pages[0].flags)
+        self.assertEqual(default.text, after.text)
+        self.assertNotIn("official_order", default.options["ocr"])
+        self.assertIs(before.options["ocr"]["official_order"], False)
         self.assertIn("ocr_official_folio_order", after.pages[0].flags)
         self.assertEqual([block.text for block in after.blocks],
                          ["מבוא לדוגמה", "קובץ התקנות 42", "17"])

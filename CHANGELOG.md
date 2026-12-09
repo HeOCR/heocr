@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Four Hebrew scan reviews are on by default.** Numeric alternatives, ink-gap splitting, wrapped rows between table rules and gazette folio order now run by default on Hebrew scans. Each acts only where its own evidence holds: dense scanned print for the first three, a recognized gazette imprint for folio order. Each has a `--no-…` option (Python `False`) to turn it off, and the record lists only an explicit choice.
+
 - **Stacked lines on aged paper are not read as one line.** Speckle could fill the whitespace between two or three lines in a short image, so heocr took them for one text band. Such images now go to the page reader, as in 0.4.7.
 
 - **A line image that single-line OCR cannot read is read as a page.** Speckle on aged paper can make a short image of two or three lines look like one text band. Single-line OCR then returned nothing and the image was reported unread. heocr now reads such an image with the page reader and records `ocr_line_crop_page_fallback` on the page. Blank images, OCR failures and the time limit are reported as before.

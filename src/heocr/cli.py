@@ -100,10 +100,16 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--reading-order", choices=("network", "rules"), default="network",
                         help="how the lines of a page read by OCR are put in order: by the bundled order network (default) or by heocr's rules")
-    parser.add_argument("--ocr-ink-gap-split", action="store_true",
-                        help="experimental: split scan boxes at gaps confirmed by ink and nearby rows")
-    parser.add_argument("--ocr-numeric-alternatives", action="store_true",
-                        help="experimental: verify certain numeric alternatives by rereading the same scan line crop")
+    ink_gaps = parser.add_mutually_exclusive_group()
+    ink_gaps.add_argument("--ocr-ink-gap-split", action="store_true", default=None,
+                        help="split scan boxes at gaps confirmed by ink and nearby rows (default)")
+    ink_gaps.add_argument("--no-ocr-ink-gap-split", dest="ocr_ink_gap_split", action="store_false",
+                        help="keep scan boxes whole at ink gaps")
+    numeric = parser.add_mutually_exclusive_group()
+    numeric.add_argument("--ocr-numeric-alternatives", action="store_true", default=None,
+                        help="verify certain numeric alternatives by rereading the same scan line crop (default)")
+    numeric.add_argument("--no-ocr-numeric-alternatives", dest="ocr_numeric_alternatives", action="store_false",
+                        help="skip the numeric reread of scan line crops")
     leaders = parser.add_mutually_exclusive_group()
     leaders.add_argument("--ocr-print-dot-leaders", action="store_true", default=None,
                          help="transcribe printed dot leaders on other Hebrew scans as well as gazette covers")
@@ -113,10 +119,16 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: split scan notes and numeric table cells at corroborated gutters")
     parser.add_argument("--ocr-gutter-reread", action="store_true",
                         help="experimental: read a margin note and adjacent body line in separate crops")
-    parser.add_argument("--ocr-wrapped-rule-tables", action="store_true",
-                        help="experimental: recover wrapped table rows between matching rules on scans")
-    parser.add_argument("--ocr-official-order", action="store_true",
-                        help="put a detached folio after its imprint on supported scanned Hebrew gazettes")
+    wrapped = parser.add_mutually_exclusive_group()
+    wrapped.add_argument("--ocr-wrapped-rule-tables", action="store_true", default=None,
+                        help="recover wrapped table rows between matching rules on scans (default)")
+    wrapped.add_argument("--no-ocr-wrapped-rule-tables", dest="ocr_wrapped_rule_tables", action="store_false",
+                        help="skip wrapped-row recovery between table rules on scans")
+    official = parser.add_mutually_exclusive_group()
+    official.add_argument("--ocr-official-order", action="store_true", default=None,
+                        help="put a detached folio after its imprint on supported scanned Hebrew gazettes (default)")
+    official.add_argument("--no-ocr-official-order", dest="ocr_official_order", action="store_false",
+                        help="keep detached gazette folios where OCR placed them")
     parser.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
                         help="skip the pointed-print suggestion")
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
