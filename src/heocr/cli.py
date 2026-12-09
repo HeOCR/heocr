@@ -104,6 +104,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: split scan boxes at gaps confirmed by ink and nearby rows")
     parser.add_argument("--ocr-numeric-alternatives", action="store_true",
                         help="experimental: verify certain numeric alternatives by rereading the same scan line crop")
+    parser.add_argument("--ocr-print-dot-leaders", action="store_true",
+                        help="experimental: transcribe long printed dot leaders between words on Hebrew scans")
     parser.add_argument("--ocr-verified-gutters", action="store_true",
                         help="experimental: split scan notes and numeric table cells at corroborated gutters")
     parser.add_argument("--ocr-gutter-reread", action="store_true",
@@ -350,6 +352,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_straighten_photos=args.ocr_straighten_photos,
             ocr_flag_numbers=args.ocr_flag_numbers,
             ocr_drop_leaders=args.ocr_drop_leaders,
+            ocr_print_dot_leaders=args.ocr_print_dot_leaders,
             ocr_tick_boxes=args.ocr_tick_boxes,
             ocr_digit_boxes=args.ocr_digit_boxes,
             ocr_under_stamps={"off": False, "all": True}.get(args.ocr_under_stamps, args.ocr_under_stamps),

@@ -2924,7 +2924,7 @@ PLAIN_REREAD_MIN = 40  # ... and to at least this many
 PLAIN_REREAD_PIECE = 4  # words: a line this short may be a table cell
 PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by side, and the reading is a scrambled table
 PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
-                         "rtl_number_commas", "numeric_alternatives", "wrapped_rule_tables",
+                         "rtl_number_commas", "numeric_alternatives", "wrapped_rule_tables", "print_dot_leaders",
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
                          "official_order", "verified_gutters", "gutter_reread", "ink_gap_split"}
@@ -4371,8 +4371,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     rtl_number_commas = (settings.get("rtl_number_commas") and doc.options.get("repairs", True) and doc._rtl
                          and page_class == "T5" and not (doc._photo or camera_jpeg or rectified or gated)
                          and is_hebrew(result.lines))
+    print_dot_leaders = (settings.get("print_dot_leaders") and doc.options.get("repairs", True)
+                         and doc._rtl and page_class == "T5" and not (doc._photo or camera_jpeg or page_failed or gated))
     line_records = (_OcrLineRecords() if record_lines or gated or scan_marks or form_grid or form_before_table
-                    or review_punctuation or rtl_number_commas else None)
+                    or review_punctuation or rtl_number_commas or print_dot_leaders else None)
     running = [line for line in result.lines if id(line) not in taken]
     late_rows = []
     if doc._rtl and not (doc._photo or camera_jpeg):
@@ -4624,6 +4626,14 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         from heocr.ocr.rtl_number_commas import apply
 
         apply(doc, doc.blocks[first:], line_records.by_line, gray)
+    if print_dot_leaders and not time_up(doc):
+        from heocr.ocr.dot_leaders import apply as read_dot_leaders
+
+        counts, leader_chars = read_dot_leaders(doc, doc.blocks[first:], line_records.by_line, gray, scale * 72)
+        read += leader_chars
+        if counts:
+            flags = flags + ["ocr_printed_dot_leaders"]
+            signals["ocr_printed_dot_leaders"] = counts
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
         _unrotate_records(doc, first_block, first_unread, index, deskew, center)
