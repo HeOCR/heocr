@@ -136,6 +136,15 @@
         "kind": {"enum": ["run", "embedding", "override"]}
       }
     },
+    "cached_field": {
+      "type": "object",
+      "required": ["kind", "value"],
+      "properties": {
+        "kind": {"enum": ["PAGE", "NUMPAGES"]},
+        "value": {"type": "string", "pattern": "\\S"}
+      },
+      "additionalProperties": false
+    },
     "note_ref": {
       "type": "object",
       "required": ["kind", "offset"],
@@ -197,6 +206,7 @@
           "properties": {"status": {"const": "unverified"}}
         },
         "note_refs": {"type": "array", "items": {"$ref": "#/$defs/note_ref"}},
+        "fields": {"type": "array", "items": {"$ref": "#/$defs/cached_field"}},
         "checks": {"type": "object"},
         "repairs": {"type": "array", "items": {"type": "object"}},
         "flags": {"$ref": "#/$defs/flags"}

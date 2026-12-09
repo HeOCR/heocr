@@ -57,6 +57,11 @@ class BidiRun(TypedDict):
     kind: str
 
 
+class CachedField(TypedDict):
+    kind: str
+    value: str
+
+
 class NoteReference(TypedDict):
     kind: str
     id: str
@@ -177,6 +182,7 @@ class Block:
     lines: list[Line] | None = None
     ocr: dict[str, Any] | None = None  # for source "ocr": engine, settings, status "unverified", confidence
     note_refs: list[NoteReference] | None = None
+    fields: list[CachedField] | None = field(default=None, kw_only=True)
     bidi_runs: list[BidiRun] | None = field(default=None, kw_only=True)
     checks: dict[str, Any] | None = None  # second readings: {"numbers": checked, "agreed": agreed}
     repairs: list[dict[str, Any]] = field(default_factory=list)
@@ -203,6 +209,8 @@ class Block:
             out["ocr"] = dict(self.ocr)
         if self.note_refs:
             out["note_refs"] = [dict(r) for r in self.note_refs]
+        if self.fields:
+            out["fields"] = [dict(f) for f in self.fields]
         if self.bidi_runs:
             out["bidi_runs"] = [dict(run) for run in self.bidi_runs]
         if self.checks:
@@ -339,6 +347,7 @@ class Document:
     # Run-time only, never serialized: OCR settings and the engine found for this document.
     _ocr_settings: dict[str, Any] | None = field(default=None, repr=False, compare=False)
     _form_grid_recovery: bool = field(default=False, repr=False, compare=False)
+    _docx_fields: bool = field(default=False, repr=False, compare=False)
     _join_form_pages: bool = field(default=False, repr=False, compare=False)
     _join_paragraphs: bool = field(default=False, repr=False, compare=False)  # the views regroup OCR lines into paragraphs (extract sets it)
     _ocr_engine: Any = field(default=None, repr=False, compare=False)
@@ -568,6 +577,14 @@ def _is_bidi_runs(value: Any, text: Any) -> bool:
     return True
 
 
+def _is_cached_fields(value: Any) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(item, dict) and item.get("kind") in ("PAGE", "NUMPAGES")
+        and isinstance(item.get("value"), str) and bool(item["value"].strip())
+        for item in value
+    )
+
+
 def _is_note_refs(value: Any, text: Any) -> bool:
     return isinstance(text, str) and isinstance(value, list) and all(
         isinstance(ref, dict)
@@ -718,6 +735,8 @@ def validate(payload: Any) -> list[str]:
             errors.append(f"{where}.bidi_runs must be sorted spans inside the text")
         if "note_refs" in block and not _is_note_refs(block["note_refs"], block.get("text", "")):
             errors.append(f"{where}.note_refs must have a kind and an offset inside the text")
+        if "fields" in block and not _is_cached_fields(block["fields"]):
+            errors.append(f"{where}.fields must have supported kinds and nonempty cached values")
         if not isinstance(block.get("repairs"), list):
             errors.append(f"{where}.repairs must be a list")
         if not _strings(block.get("flags")):

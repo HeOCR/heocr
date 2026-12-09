@@ -25,6 +25,7 @@ from heocr.docx.numbering import W, Numbering
 from heocr.ocr import OcrUnavailable, block_ocr, engine_for, unavailable_reason
 from heocr.ocr.regions import MAX_RENDER_PIXELS, MIN_REGION_PX, REGION_MIN_CONFIDENCE, RENDER_DPI, has_ink, short_for_ink, text_marks
 from heocr.docx.styles import Styles, toggle
+from heocr.docx.fields import cached_fields
 from heocr.office_text import OfficeText
 
 TOOL = "heocr.docx"
@@ -186,6 +187,7 @@ class _Paragraph(OfficeText):
     white_chars: int = 0
     figures: list = field(default_factory=list)  # relationship ids of embedded images (None if absent)
     textboxes: list = field(default_factory=list)
+    field_events: list[tuple[str, str]] | None = None
 
 
 class _Reader:
@@ -266,6 +268,10 @@ class _Reader:
                     para.bidi_runs.pop(index)
                 else:
                     run["end"] = para.length
+            elif tag == W + "fldSimple" and para.field_events is not None:
+                para.field_events.extend((("begin", ""), ("instruction", child.get(W + "instr", "")), ("separate", "")))
+                self._runs(child, pstyle, para, shaded, fields)
+                para.field_events.append(("end", ""))
             elif tag in (W + "hyperlink", W + "smartTag", W + "customXml", W + "ins", W + "moveTo", W + "fldSimple"):
                 self._runs(child, pstyle, para, shaded, fields)
             elif tag == W + "sdt":
@@ -285,10 +291,13 @@ class _Reader:
         white = not shaded and not self._shaded(rpr) and self.styles.white(rpr, rstyle, pstyle)
         pieces: list[str] = []
         refs: list[NoteReference] = []
+        events = [] if para.field_events is not None else None
         for child in self._children(run):
             tag = child.tag
             if tag == W + "fldChar":
                 kind = child.get(W + "fldCharType")
+                if events is not None and kind in ("begin", "separate", "end"):
+                    events.append((kind, ""))
                 if kind == "begin":
                     fields.append("instr")
                 elif kind == "separate" and fields:
@@ -296,8 +305,11 @@ class _Reader:
                 elif kind == "end" and fields:
                     fields.pop()
                 continue
+            if tag == W + "instrText" and events is not None:
+                events.append(("instruction", child.text or ""))
             if fields and fields[-1] == "instr":
                 continue  # field code, not displayed
+            start = len(pieces)
             if tag == W + "t":
                 pieces.append(child.text or "")
             elif tag == W + "tab" or tag == W + "ptab":
@@ -320,7 +332,13 @@ class _Reader:
                 if not hidden:
                     kind = "footnote" if tag == W + "footnoteReference" else "endnote"
                     refs.append({"kind": kind, "id": child.get(W + "id", ""), "offset": sum(map(len, pieces))})
+            if events is not None and len(pieces) > start:
+                events.append(("text", pieces[-1]))
         text = "".join(pieces)
+        if events is not None:
+            if hidden or (white and text.strip()):
+                events = [event for event in events if event[0] != "text"]
+            para.field_events.extend(events)
         if hidden:
             if text:
                 para.hidden_chars += len(text)
@@ -381,7 +399,7 @@ class _Reader:
         ppr = p.find(W + "pPr")
         style_el = ppr.find(W + "pStyle") if ppr is not None else None
         pstyle = style_el.get(W + "val") if style_el is not None else None
-        para = _Paragraph()
+        para = _Paragraph(field_events=[] if self.doc._docx_fields else None)
         self._runs(p, pstyle, para, shaded or self._shaded(ppr), [])
         text = para.text
         mark_rpr = ppr.find(W + "rPr") if ppr is not None else None
@@ -447,6 +465,7 @@ class _Reader:
                     note_id=note_id,
                     direction=direction,
                     note_refs=para.note_refs or None,
+                    fields=cached_fields(para.field_events) if para.field_events else None,
                     bidi_runs=para.bidi_runs or None,
                     repairs=block_repairs,
                     flags=flags,
