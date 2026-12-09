@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Opt-in transcription of printed dot leaders.** On Hebrew scans, `--ocr-print-dot-leaders` writes one period per visible dot in a long, regular leader between located words. The record lists the detected counts.
+
 - **Opt-in separate crops for margin notes on Hebrew scans.** `--ocr-gutter-reread` lets the line reader read a right-margin note and its body line separately when adjacent rows establish the gap.
 
 - **Opt-in scan gutter splitting.** `--ocr-verified-gutters` uses the OCR words already read to separate right margin notes and numeric table cells where multiple rows corroborate a gutter. It records affected pages and cells.

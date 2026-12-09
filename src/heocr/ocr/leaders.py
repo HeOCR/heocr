@@ -111,18 +111,25 @@ def leader_rows(marks: list, minimum: int = MIN_DOTS) -> list[list]:
     return found
 
 
-def drop_leaders(image, dpi: float):
-    """``(image without its dotted leaders, number of rows removed)``. The image is returned as it is when it has
-    none."""
-    from PIL import ImageChops, ImageDraw, ImageFilter
+def printed_rows(gray, dpi: float) -> list[list]:
+    """Find rows of small regular ink marks in a grayscale image."""
+    from PIL import ImageChops, ImageFilter
 
-    gray = image.convert("L")
     largest = max(4, round(DOT_MAX_IN * dpi))
     local = gray.filter(ImageFilter.BoxBlur(max(3, round(LOCAL_RADIUS_IN * dpi))))
     ink = ImageChops.subtract(local, gray).point(lambda v: 255 if v >= LOCAL_DELTA else 0)
     if ink.histogram()[255] > MAX_INK_SHARE * gray.width * gray.height:
-        return image, 0
-    rows = leader_rows(_small_marks(ink.tobytes(), gray.width, gray.height, largest))
+        return []
+    return leader_rows(_small_marks(ink.tobytes(), gray.width, gray.height, largest))
+
+
+def drop_leaders(image, dpi: float):
+    """``(image without its dotted leaders, number of rows removed)``. The image is returned as it is when it has
+    none."""
+    from PIL import ImageDraw
+
+    gray = image.convert("L")
+    rows = printed_rows(gray, dpi)
     if not rows:
         return image, 0
     cleaned = image.convert("RGB") if image.mode not in ("L", "RGB") else image.copy()

@@ -127,6 +127,7 @@ def extract(
     ocr_straighten_photos: bool = False,
     ocr_flag_numbers: bool = False,
     ocr_drop_leaders: bool = False,
+    ocr_print_dot_leaders: bool = False,
     ocr_tick_boxes: bool | None = None,
     ocr_digit_boxes: bool | None = None,
     ocr_under_stamps: bool | str | None = None,
@@ -221,6 +222,8 @@ def extract(
     ``ocr_boundary_punctuation=True`` enables an experimental repair for visibly supported
     punctuation between words on raster prose pages read by the bundled modern line reader.
     ``ocr_rtl_number_commas=True`` preserves visibly separated numbers in RTL lists on scans.
+    ``ocr_print_dot_leaders=True`` transcribes long, evenly spaced printed ink rows as one period per dot
+    between established OCR words on Hebrew scans. It is off by default and honors ``repairs=False``.
     ``ocr_numeric_alternatives=True`` corroborates local numeric alternatives on Hebrew scan lines.
     ``ocr_phone_geometry=True`` enables perspective-corrected line OCR on phone images with
     supported page edges. Use a capture declaration or camera JPEG metadata.
@@ -407,6 +410,10 @@ def extract(
         raise ValueError("ocr_flag_numbers needs OCR")
     if ocr_drop_leaders and not ocr:
         raise ValueError("ocr_drop_leaders needs OCR")
+    if ocr_print_dot_leaders and not ocr:
+        raise ValueError("ocr_print_dot_leaders needs OCR")
+    if ocr_print_dot_leaders and ocr_drop_leaders:
+        raise ValueError("Choose either ocr_print_dot_leaders or ocr_drop_leaders")
     if ocr_tick_boxes and not ocr:
         raise ValueError("ocr_tick_boxes needs OCR")
     if ocr_digit_boxes and not ocr:
@@ -715,6 +722,7 @@ def extract(
                           ("numeric_alternatives", ocr_numeric_alternatives),
                           ("rtl_number_commas", ocr_rtl_number_commas),
                           ("drop_leaders", ocr_drop_leaders),
+                          ("print_dot_leaders", ocr_print_dot_leaders),
                           ("try_turns", ocr_try_turns)):
         if enabled and doc._ocr_settings is not None:
             doc._ocr_settings[name] = True
