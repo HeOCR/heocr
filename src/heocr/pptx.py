@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import zipfile
 from collections import Counter
@@ -378,6 +379,53 @@ def reading_order(items: list[_Item], rtl: bool) -> list[_Item]:
     return ordered + unplaced
 
 
+def _positive_box(item: _Item) -> bool:
+    if item.box is None:
+        return False
+    x0, y0, x1, y1 = item.box
+    return all(math.isfinite(v) for v in item.box) and x0 < x1 and y0 < y1
+
+
+def _native_text_box(item: _Item) -> bool:
+    if item.kind != "sp" or item.placeholder is not None:
+        return False
+    spec = item.element.find(P + "nvSpPr/" + P + "cNvSpPr")
+    if spec is None or spec.get("txBox") not in ("1", "true"):
+        return False
+    visual, _ = _nv(item.element)
+    transform = item.element.find(P + "spPr/" + A + "xfrm")
+    text = item.element.find(P + "txBody")
+    return ((visual is None or visual.get("hidden") not in ("1", "true"))
+            and (transform is not None and transform.get("rot", "0") == "0")
+            and (text is not None and any((node.text or "").strip() for node in text.iter(A + "t"))))
+
+
+def _ranges_overlap(a, b, axis: int) -> float:
+    return min(a[axis + 2], b[axis + 2]) - max(a[axis], b[axis])
+
+
+def _detached_text_boxes(items: list[_Item]) -> set[int]:
+    """Find native text boxes that occupy distinct horizontal slots on one row."""
+    if len(items) > 256:
+        return set()
+    placed = [item for item in items if _positive_box(item)]
+    boxes = [
+        item for item in placed if _native_text_box(item) and not any(
+            other is not item and _ranges_overlap(item.box, other.box, 0) > 0
+            and _ranges_overlap(item.box, other.box, 1) > 0 for other in placed
+        )
+    ]
+    return {
+        id(item) for item in boxes if any(
+            other is not item and _ranges_overlap(item.box, other.box, 0) < 0
+            and _ranges_overlap(item.box, other.box, 1) >= ROW_OVERLAP * min(
+                item.box[3] - item.box[1], other.box[3] - other.box[1]
+            )
+            for other in boxes
+        )
+    }
+
+
 @dataclass
 class _Para:
     body: OfficeText
@@ -503,15 +551,17 @@ class _SlideReader:
             return []
         hidden = (root.get("show") or "1").lower() in ("0", "false")
         tree = root.find(P + "cSld/" + P + "spTree")
-        blocks = self.items(self.deck.items(self.part, tree) if tree is not None else [])
+        items = self.deck.items(self.part, tree) if tree is not None else []
+        blocks = self.items(items, detect_text_boxes=self.doc._pptx_text_boxes)
         blocks += self.notes()
         for block in blocks:
             if hidden:
                 block.flags.append("hidden_slide")
         return blocks
 
-    def items(self, items: list[_Item]) -> list[Block]:
+    def items(self, items: list[_Item], *, detect_text_boxes: bool = False) -> list[Block]:
         out: list[Block] = []
+        boxes = _detached_text_boxes(items) if detect_text_boxes else set()
         for item in reading_order(items, self.rtl):
             c_nv, _ = _nv(item.element)
             hidden = c_nv is not None and (c_nv.get("hidden") or "").lower() in ("1", "true")
@@ -524,6 +574,8 @@ class _SlideReader:
                 body = item.element.find(P + "txBody")
                 if body is not None:
                     role = "footer" if item.placeholder in FOOTER_TYPES else "body"
+                    if id(item) in boxes:
+                        role = "textbox"
                     out += self.text_blocks(
                         body, role, heading=item.placeholder in TITLE_TYPES,
                         styles=self.deck.text_styles(self.part, item.element),

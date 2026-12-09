@@ -146,6 +146,12 @@ such as `(A7)`.
   for a reference at the end. The note body has the same `note_id` and
   its own note role.
 
+### PowerPoint text boxes
+
+With `--pptx-text-boxes`, paragraphs inside explicitly declared text boxes
+can receive the `textbox` role when their positions establish distinct
+side-by-side boxes. The recorded paragraph text and slide order stay intact.
+
 ## Table cells
 
 **Order.** A row's cells are in logical order: the first one is in the start column. That is the **rightmost**

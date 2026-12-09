@@ -153,6 +153,7 @@ def extract(
     tables_models: str | os.PathLike[str] | TableFormerSession | None = None,
     join_tables: bool = False,
     join_paragraphs: bool = True,
+    pptx_text_boxes: bool = False,
     _ocr_fallback_to_stock: bool = False,
 ) -> Document:
     """Read a document and return its ``heocr_document.v1`` record.
@@ -781,6 +782,7 @@ def extract(
     doc._hybrid = hybrid
     if kind.format in ("docx", "xlsx", "pptx", "html", *CONVERSIONS):
         routes.born_digital(doc)
+    doc._pptx_text_boxes = pptx_text_boxes and kind.format == "pptx"
     measured_route = ocr_model == "auto" or ocr_model in routes.ROUTES.values()
     try:
         with _temporary_models() if measured_route or phone_profile is not None or fast_mix or specialist_config is not None else nullcontext():

@@ -335,6 +335,7 @@ class Document:
     # Layout roles can reorder the structured record. Keep the original
     # blocks for the plain text view, without adding an extra payload.
     _plain_blocks: tuple[Block, ...] | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _pptx_text_boxes: bool = field(default=False, repr=False, compare=False, kw_only=True)
     # Run-time only, never serialized: OCR settings and the engine found for this document.
     _ocr_settings: dict[str, Any] | None = field(default=None, repr=False, compare=False)
     _form_grid_recovery: bool = field(default=False, repr=False, compare=False)
