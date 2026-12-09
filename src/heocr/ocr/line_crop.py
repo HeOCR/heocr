@@ -69,6 +69,35 @@ def _ruling(rows, ink_width) -> bool:
     return False
 
 
+def _lines_under_speckle(image) -> bool:
+    """True when speckled paper hides the whitespace between two or more lines of text. A 5-pixel median clears
+    isolated specks but keeps strokes; it counts only when there was speckle to clear (the densest row loses ink),
+    the strokes survive it (the densest row keeps at least half), and each gap it opens is, in the image as given,
+    no inkier than the margins: a median can also cut thin strokes and split one line into its tops and bases."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    def profile(picture):
+        picture.thumbnail((1200, 400), Image.Resampling.BOX)
+        return (np.asarray(picture) < paper_level(picture) - 30).sum(axis=1)
+
+    raw, rows = profile(image.copy()), profile(image.filter(ImageFilter.MedianFilter(5)))
+    peak, raw_peak = int(rows.max()), int(raw.max())
+    if raw_peak < 2 or not .5 * raw_peak <= peak <= .95 * raw_peak:
+        return False
+    occupied = np.flatnonzero(rows >= max(2, .08 * peak))
+    groups = np.split(occupied, np.flatnonzero(np.diff(occupied) > max(2, .06 * len(rows))) + 1)
+    groups = [group for group in groups if rows[group].sum() >= .13 * rows[occupied].sum()]
+    if len(groups) < 2:
+        return False
+    inside = np.zeros(len(rows), bool)
+    for group in groups:
+        inside[group[0]:group[-1] + 1] = True
+    margin = float(np.median(raw[~inside]))
+    gaps = [raw[upper[-1] + 1:lower[0]].mean() for upper, lower in zip(groups, groups[1:])]
+    return all(gap - margin <= .06 * (raw_peak - margin) for gap in gaps)
+
+
 def text_band(image, *, veto: bool = True) -> tuple[int, int, int, int] | None:
     """Bound the ink of one horizontal text band, in the original image pixels.
     ``veto=False`` skips the stacked-lines test (the band of 0.4.8)."""
@@ -98,6 +127,8 @@ def text_band(image, *, veto: bool = True) -> tuple[int, int, int, int] | None:
     groups = [group for group in groups if rows[group].sum() >= .13 * rows[occupied].sum()]
     if len(groups) != 1 or (veto and _stacked_lines(sample)):
         return None
+    if _lines_under_speckle(image):
+        return None  # lines on speckled paper, joined by the speckle
     top, bottom = int(groups[0][0]), int(groups[0][-1]) + 1
     # Include punctuation above or below the main text band.
     pad = max(1, (bottom - top) // 4)

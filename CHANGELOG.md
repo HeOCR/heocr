@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Lines on speckled paper are no longer read as one line.** On aged paper, specks can fill the space between lines, so an image of two or three lines looked like a single line and was read as one. heocr now also looks at the image with isolated specks removed; when that shows separate lines and the space between them is no inkier than the margins, the image is read as a page, as in 0.4.7.
+
 - **Dense lines on textured paper are read as lines.** A row of text on aged or textured paper can be nearly solid ink, and heocr took it for a ruling and read the image as a page. A ruling must now be a thin run of solid rows standing well above the rows around it; a dense row of text, which rises gradually out of its neighbours, no longer counts.
 
 - **Four Hebrew scan reviews are on by default.** Numeric alternatives, ink-gap splitting, wrapped rows between table rules and gazette folio order now run by default on Hebrew scans. Each acts only where its own evidence holds: dense scanned print for the first three, a recognized gazette imprint for folio order. Each has a `--no-…` option (Python `False`) to turn it off, and the record lists only an explicit choice.
