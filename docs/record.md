@@ -127,6 +127,13 @@ Docling furniture uses the ancillary `navigation` role with the
 `external_furniture` flag. Existing readers and the Office eval scoring
 projection use their own entry points.
 
+### Cached Word pagination fields
+
+The opt-in `--docx-fields` flag adds a `fields` list to Word paragraph blocks
+with a visible saved `PAGE` or `NUMPAGES` result. Each entry reports its `kind`
+and exact cached `value`. The reader preserves the existing paragraph text.
+It does not recalculate pagination fields.
+
 ### Office text direction
 
 Office readers keep `text` in logical order. An Arabic or Hebrew paragraph

@@ -134,6 +134,7 @@ def extract(
     ocr_photo_pieces: bool | None = None,
     ocr_line_reader: bool | None = None,
     document_roles: bool = False,
+    docx_fields: bool = False,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
     force_ocr: bool = False,
@@ -781,6 +782,7 @@ def extract(
         )
         doc.flags.append("not_read")
         return doc
+    doc._docx_fields = docx_fields and kind.format == "docx"
     doc._hybrid = hybrid
     if kind.format in ("docx", "xlsx", "pptx", "html", *CONVERSIONS):
         routes.born_digital(doc)

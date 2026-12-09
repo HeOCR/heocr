@@ -43,6 +43,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--no-ocr", action="store_true", help="do not run OCR; pages that need it are reported unread")
     parser.add_argument("--force-ocr", action="store_true", help="read every PDF page by OCR, ignoring its text layer (a workaround for a text layer heocr reads badly)")
+    parser.add_argument("--docx-fields", action="store_true",
+                        help="export cached PAGE and NUMPAGES fields from Word paragraphs")
     parser.add_argument("--document-roles", action="store_true",
                         help="tag supported page headers, footnotes and footers with pagewise JSON order")
     parser.add_argument("--ocr-line-v6", metavar="MODEL", help="reread Rivok Full prose lines with the pinned local v6 model")
@@ -351,6 +353,7 @@ def _main(argv: list[str] | None = None) -> int:
             ocr_photo_pieces=args.ocr_photo_pieces,
             ocr_line_reader=args.ocr_line_reader,
             document_roles=args.document_roles,
+            docx_fields=args.docx_fields,
             phone_model=args.phone_model,
             phone_model_sha256=args.phone_model_sha256,
             force_ocr=args.force_ocr,
