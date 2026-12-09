@@ -167,43 +167,10 @@ def _keep_inline_codes(first, second: str) -> str:
 
 
 def line_band(doc, image, scale) -> tuple[int, int, int, int] | None:
-    """The band to read as one line. The stacked-lines test stands only when page OCR of the
-    image finds two or more lines of text; otherwise the image is read as one line, as in 0.4.8."""
-    band = text_band(image, veto=False)
-    if band is None or text_band(image) is not None:
-        return band
-    settings = doc._ocr_settings
-    # The test leaves no trace: the reading that follows finds, records and routes its engine as without it.
-    kept = (dict(doc.components), list(doc.flags), settings["model"], deepcopy(getattr(doc, "_route", None)),
-            deepcopy(doc.options.get("ocr", {}).get("model_route")))
-    engines = (doc._ocr_engine, doc._ocr_error, dict(doc._ocr_engines))
-    failures = [(e, e.failures) for e in {id(e): e for e in (engines[0], *engines[2].values()) if e is not None}.values()]
-    lines = 0
-    try:
-        engine = engine_for(doc)
-        if engine is not None and not time_up(doc):
-            result = engine.recognize(image, dpi=min(2400, max(1, round(scale * 72))), psm=DEFAULT_PSM)
-            lines = sum(any(c.isalnum() for c in line.text) for line in result.lines)
-    except OcrUnavailable:
-        lines = 0
-    finally:
-        doc._ocr_engine, doc._ocr_error = engines[0], engines[1]
-        doc._ocr_engines.clear()
-        doc._ocr_engines.update(engines[2])
-        for cached, count in failures:     # an engine found before the test keeps the count of the readings only
-            cached.failures = count
-        components, doc_flags, model, route, record = kept
-        doc.components.clear()
-        doc.components.update(components)
-        doc.flags[:] = doc_flags
-        settings["model"] = model
-        if hasattr(doc, "_route"):
-            doc._route = route
-        if record is None:
-            doc.options.get("ocr", {}).pop("model_route", None)
-        else:
-            doc.options["ocr"]["model_route"] = record
-    return None if lines >= 2 else band
+    """The band to read as one line: the band of 0.4.8. The stacked-lines test of 0.4.8.1 and 0.4.8.2 is not
+    used here: on real single lines of some scripts it sent the line to the page reader, which read it worse.
+    An image whose single-line read is empty still falls back to the page reader (see read_line_crop)."""
+    return text_band(image, veto=False)
 
 
 def read_line_crop(doc, index, image, scale, width, height, signals, flags, band) -> bool:
