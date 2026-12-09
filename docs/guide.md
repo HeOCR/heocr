@@ -950,6 +950,28 @@ or aligned rows of numbers keep their order.
 
 Wrapped-row recovery handles a scanned table row that spans several printed lines between two horizontal rules. When aligned headings and gaps establish the columns, the reader groups the existing OCR words into cells. The page signal `ocr_wrapped_rule_tables` counts recovered tables, and each carries the block flag `ocr_wrapped_rule_body`. It is on by default since 0.4.9; `--no-ocr-wrapped-rule-tables` (Python `ocr_wrapped_rule_tables=False`) turns it off.
 
+## Handwritten lines
+
+heocr bundles a handwriting line reader, heocr-reader-handwriting v1.0 (Apache-2.0, 45 MB, int8 ONNX). At default
+settings a one-line image is read by the print readers first, exactly as before. The handwriting reader then reads
+the whole image again as one line when:
+
+- single-line OCR read the image (`ocr_line_crop`) and the router's score of that reading, its mean word confidence
+  less its share of misspelt words, is under 0.5; or
+- the print readers found no text in an image at least 2.5 times as wide as it is high.
+
+Its reading replaces the print reading only when it holds more Hebrew words, or as many words and more Hebrew
+letters. The block then carries `tool: heocr-reader-handwriting v1.0`, `ocr.engine: heocr-reader-handwriting` and the
+flag `handwriting_reader`, and its box is the whole image. The page's `signals.handwriting_lines` records why the image
+was read again, the words and letters of both readings, and whether the handwriting reading was kept. A printed line
+the print reader reads well, and a page of several lines, never reach the handwriting reader.
+
+Turn it off with `--no-handwriting-lines` or `handwriting_lines=False`; the record then shows
+`options.ocr.handwriting_lines: false`. A named OCR model, a profile, a capture type, the CRNN or hybrid readers and
+the Kraken route below leave it off. Handwritten pages of several lines are read as before: this reader is not yet
+given the lines of a page. If the reader cannot be loaded, the document is flagged `handwriting_reader_unavailable` and keeps the
+print reading.
+
 ## Experimental handwriting OCR
 
 Install the optional Kraken 7.2 runtime with `pip install '.[handwriting]'` from the repository. Use local, authorized model weights and their SHA-256 pins. HeOCR reads them offline. The optional runtime and its dependencies have their own licence terms.

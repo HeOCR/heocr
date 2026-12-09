@@ -269,7 +269,7 @@ class LineCropTest(unittest.TestCase):
         # An empty single-line reading falls back to the page reader, which reports the page unread.
         _, mocked = engines({})
         with mocked:
-            unread = heocr.extract(encoded(picture()), ocr_line_reader=False)
+            unread = heocr.extract(encoded(picture()), ocr_line_reader=False, handwriting_lines=False)
         item, = unread.unread
         self.assertEqual((item.scope, item.reason), ("page", "ocr_found_no_text"))
         self.assertTrue(unread.pages[0].signals["ocr_line_crop_page_fallback"])
@@ -283,7 +283,7 @@ class LineCropTest(unittest.TestCase):
             path.write_bytes(encoded(picture()))
             stdout, stderr = io.StringIO(), io.StringIO()
             with mocked, redirect_stdout(stdout), redirect_stderr(stderr):
-                self.assertEqual(main([str(path), "--format", "json"]), 0)
+                self.assertEqual(main([str(path), "--format", "json", "--no-handwriting-lines"]), 0)
             record = json.loads(stdout.getvalue())
             self.assertEqual(record["unread"][0]["scope"], "page")
             self.assertIn("ocr_found_no_text", stderr.getvalue())
