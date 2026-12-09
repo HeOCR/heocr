@@ -86,7 +86,7 @@ Only `body` (and `textbox`) make up `doc.text`'s main flow. The other roles foll
 | `source` | |
 |---|---|
 | `text_layer` | A PDF's own text layer |
-| `office_xml` | A DOCX, XLSX or PPTX, read by heocr's own readers |
+| `office_xml` | A native DOCX, XLSX or PPTX. `tool` names the reader. |
 | `converted_docx`, `converted_xlsx`, `converted_pptx` | A DOC, RTF, ODT, ODS, XLS, ODP or PPT, converted by LibreOffice first |
 | `html` | A web page |
 | `ocr` | OCR (`tool` names the engine; `ocr` gives its settings and confidence) |
@@ -95,6 +95,37 @@ Only `body` (and `textbox`) make up `doc.text`'s main flow. The other roles foll
 With document roles enabled, a PDF margin footnote can also link through
 reciprocal on-page number annotations. The structured record holds the marker
 as a `note_refs` entry. The plain reading keeps the original printed text.
+
+### Adapting emitted Office reader output
+
+`heocr.office_adapters.adapt()` projects existing reader output onto this record.
+Docling document JSON, MarkItDown Markdown and Unstructured element JSON support
+DOCX, PPTX and XLSX. The Pandoc JSON AST adapter supports DOCX. Install
+`heocr[office-adapters]` for the Markdown parser. Run the external reader
+separately and supply the original Office file's SHA-256 and byte count.
+
+```python
+from heocr.office_adapters import adapt
+
+record = adapt("docling", docling_json, format="docx", sha256=original_sha256,
+               size=original_byte_count, reader_version=docling_version)
+```
+
+To convert a whole panel of emitted outputs at once, pass a JSONL manifest to
+`python -m heocr.office_adapters exports.jsonl > records.jsonl`. Each row has
+`reader`, `format`, `reader_version`, `sha256`, `bytes` and `output`, a path to
+the reader output relative to the manifest. Set `partial` to `true` when the
+reader reports an incomplete conversion. The command emits a record per row and
+reports malformed input by manifest line number.
+
+These adapters use only emitted evidence. They preserve order, logical text and
+available labels, notes, slide numbers, sheet names (`checks.office_sheet`) and
+cell geometry in the emitted grid. They omit coordinates and dimensions the
+reader does not report. A grid gap carries `external_cell_not_emitted`. A table
+provided as plain text carries `external_table_cells_unavailable`. Generic
+Docling furniture uses the ancillary `navigation` role with the
+`external_furniture` flag. Existing readers and the Office eval scoring
+projection use their own entry points.
 
 ### Office text direction
 
