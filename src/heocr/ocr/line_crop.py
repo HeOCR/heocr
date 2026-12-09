@@ -51,8 +51,9 @@ def _stacked_lines(sample) -> bool:
     return bool(len(sides) and (1 - inner[1:-1] / sides).max() >= _STACKED_VALLEY)
 
 
-def text_band(image) -> tuple[int, int, int, int] | None:
-    """Bound the ink of one horizontal text band, in the original image pixels."""
+def text_band(image, *, veto: bool = True) -> tuple[int, int, int, int] | None:
+    """Bound the ink of one horizontal text band, in the original image pixels.
+    ``veto=False`` skips the stacked-lines test (the band of 0.4.8)."""
     if image.width < 3 * image.height or image.height < 5:
         return None
 
@@ -77,7 +78,7 @@ def text_band(image) -> tuple[int, int, int, int] | None:
     # separated by the whitespace between lines.
     groups = np.split(occupied, np.flatnonzero(np.diff(occupied) > max(2, .06 * sample.height)) + 1)
     groups = [group for group in groups if rows[group].sum() >= .13 * rows[occupied].sum()]
-    if len(groups) != 1 or _stacked_lines(sample):
+    if len(groups) != 1 or (veto and _stacked_lines(sample)):
         return None
     top, bottom = int(groups[0][0]), int(groups[0][-1]) + 1
     # Include punctuation above or below the main text band.
@@ -163,6 +164,13 @@ def _keep_inline_codes(first, second: str) -> str:
                 and letters_and_figures(original) == letters_and_figures(revised)):
             after[index] = original
     return "".join(after)
+
+
+def line_band(doc, image, scale) -> tuple[int, int, int, int] | None:
+    """The band to read as one line: the band of 0.4.8. The stacked-lines test of 0.4.8.1 and 0.4.8.2 is not
+    used here: on real single lines of some scripts it sent the line to the page reader, which read it worse.
+    An image whose single-line read is empty still falls back to the page reader (see read_line_crop)."""
+    return text_band(image, veto=False)
 
 
 def read_line_crop(doc, index, image, scale, width, height, signals, flags, band) -> bool:
