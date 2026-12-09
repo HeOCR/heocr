@@ -80,9 +80,10 @@ class WrappedRulesTest(unittest.TestCase):
         return line([(text, *bounds) for text, bounds in zip(texts, self.columns, strict=True)], y, "row")
 
     def test_opt_in_in_api_and_cli(self):
-        self.assertIs(signature(extract).parameters["ocr_wrapped_rule_tables"].default, False)
-        self.assertFalse(_parser().parse_args(["invented.png"]).ocr_wrapped_rule_tables)
+        self.assertIsNone(signature(extract).parameters["ocr_wrapped_rule_tables"].default)
+        self.assertIsNone(_parser().parse_args(["invented.png"]).ocr_wrapped_rule_tables)
         self.assertTrue(_parser().parse_args(["invented.png", "--ocr-wrapped-rule-tables"]).ocr_wrapped_rule_tables)
+        self.assertIs(_parser().parse_args(["invented.png", "--no-ocr-wrapped-rule-tables"]).ocr_wrapped_rule_tables, False)
 
     def test_keeps_wrapped_words_in_their_cells_in_rtl_order(self):
         self.assertEqual(horizontal_tables(self.image, self.reading, SCALE, rtl=True), [])

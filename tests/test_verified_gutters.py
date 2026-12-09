@@ -84,7 +84,9 @@ class VerifiedGuttersTests(unittest.TestCase):
             fixture.write_text("\n".join(tsv), encoding="utf-8")
             opts = dict(ocr_model="heb", tesseract=FAKE, reading_order="rules", check_numbers=False,
                         ocr_recover_lines=False, ocr_line_reader=False, ocr_try_turns=False,
-                        ocr_tick_boxes=False, ocr_digit_boxes=False)
+                        ocr_tick_boxes=False, ocr_digit_boxes=False,
+                        # The official-scan reviews split some gutters first; test this step alone.
+                        ocr_ink_gap_split=False, ocr_wrapped_rule_tables=False, ocr_official_order=False, ocr_numeric_alternatives=False)
             with patch.dict(os.environ, {"FAKE_TESSDATA": temp, "FAKE_TSV": str(fixture)}):
                 os.environ.pop("TESSDATA_PREFIX", None)
                 baseline = extract(pdf, **opts)
@@ -168,7 +170,8 @@ class VerifiedGuttersTests(unittest.TestCase):
                       patch("heocr.pdf.reader._taken_by_camera", return_value=False),
                       patch("heocr.pdf.reader.short_for_ink", return_value=(False, 0))):
                     doc = extract(raster.getvalue(), ocr_gutter_reread=enabled, reading_order="rules",
-                                  ocr_recover_lines=False, check_numbers=False, ocr_try_turns=False)
+                                  ocr_recover_lines=False, check_numbers=False, ocr_try_turns=False,
+                                  ocr_ink_gap_split=False, ocr_wrapped_rule_tables=False, ocr_official_order=False, ocr_numeric_alternatives=False)
                 self.assertEqual(doc.pages[0].signals.get("ocr_gutter_reread", 0), 3 if enabled else 0)
                 widths = [crop.width for crop in model.read_many.call_args.args[0]]
                 self.assertEqual(len(widths), len(lines) + (3 if enabled else 0))

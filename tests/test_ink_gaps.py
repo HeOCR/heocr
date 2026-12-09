@@ -26,9 +26,10 @@ def columns(positions=(145, 210, 355, 445)):
 
 class InkGapTest(unittest.TestCase):
     def test_opt_in_in_api_and_cli(self):
-        self.assertIs(signature(extract).parameters["ocr_ink_gap_split"].default, False)
-        self.assertFalse(_parser().parse_args(["invented.png"]).ocr_ink_gap_split)
+        self.assertIsNone(signature(extract).parameters["ocr_ink_gap_split"].default)
+        self.assertIsNone(_parser().parse_args(["invented.png"]).ocr_ink_gap_split)
         self.assertTrue(_parser().parse_args(["invented.png", "--ocr-ink-gap-split"]).ocr_ink_gap_split)
+        self.assertIs(_parser().parse_args(["invented.png", "--no-ocr-ink-gap-split"]).ocr_ink_gap_split, False)
 
     def test_repeated_blank_gutter_splits_boxes_and_keeps_sign(self):
         image, lines = columns()
