@@ -92,6 +92,10 @@ Only `body` (and `textbox`) make up `doc.text`'s main flow. The other roles foll
 | `ocr` | OCR (`tool` names the engine; `ocr` gives its settings and confidence) |
 | `none` | Nothing was read (with an unread entry) |
 
+With document roles enabled, a PDF margin footnote can also link through
+reciprocal on-page number annotations. The structured record holds the marker
+as a `note_refs` entry. The plain reading keeps the original printed text.
+
 ### Office text direction
 
 Office readers keep `text` in logical order. An Arabic or Hebrew paragraph

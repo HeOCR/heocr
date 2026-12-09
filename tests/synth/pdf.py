@@ -148,6 +148,8 @@ class PdfPage:
     turn: int = 0
     crop: tuple[float, float, float, float] | None = None  # a CropBox, in the page's own coordinates (before origin)
     inherit: tuple[str, ...] = ()  # "MediaBox" and/or "CropBox": written on the parent /Pages node, not on the page
+    # Same-page XYZ destinations for synthetic reciprocal annotations.
+    links: list[tuple[tuple[float, float, float, float], tuple[float, float]]] = field(default_factory=list)
 
 
 def lines_block(texts: list[str], *, right: float = 545.0, top: float = 780.0, leading: float = 18.0, size: float = 12.0) -> list[TextLine]:
@@ -326,6 +328,14 @@ def make_pdf(pages: list[PdfPage]) -> bytes:
     objects[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
     kids = " ".join(f"{p} 0 R" for p in page_ids)
     objects[2] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)}{''.join(inherited.values())} >>".encode()
+    for page, page_id in zip(pages, page_ids, strict=True):
+        if page.links:
+            links = []
+            for box, (x, y) in page.links:
+                rect = " ".join(f"{n:g}" for n in box)
+                link = new(f"<< /Type /Annot /Subtype /Link /Rect [{rect}] /Dest [{page_id} 0 R /XYZ {x:g} {y:g} 0] >>".encode())
+                links.append(f"{link} 0 R")
+            objects[page_id] = objects[page_id][:-2] + f" /Annots [{' '.join(links)}] >>".encode()
     out = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
     offsets = {}
     for oid in sorted(objects):
