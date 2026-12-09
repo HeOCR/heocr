@@ -172,7 +172,9 @@ models for that line. A close print-kind probe keeps the modern documents reader
 Install the optional readers with
 `heocr --download-model auto`. An explicit model such as `--ocr-model old-print`
 takes precedence. The record shows `ocr_line_crop`, the effective segmentation
-mode and the selected model. An unread line has a location and reason.
+mode and the selected model. If single-line OCR finds no text, heocr reads the
+image as a page instead and marks it `ocr_line_crop_page_fallback`: a short
+image of two or three lines on speckled paper can pass the band test.
 `ocr_line_crop_inline_code` marks a confident Latin code kept from Tesseract
 when the two readings disagree on its punctuation or similar-looking characters.
 

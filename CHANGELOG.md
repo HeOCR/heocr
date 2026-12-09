@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **A line image that single-line OCR cannot read is read as a page.** Speckle on aged paper can make a short image of two or three lines look like one text band. Single-line OCR then returned nothing and the image was reported unread. heocr now reads such an image with the page reader and records `ocr_line_crop_page_fallback` on the page. Blank images, OCR failures and the time limit are reported as before.
+
 - **Cropped lines keep confidently read inline Latin codes.** Balanced parenthesized codes keep their punctuation when both readings agree on the surrounding Hebrew, the signs, and the code's letters and figures apart from common lookalikes.
 
 - **PDF fallback catches more broken text layers and missed image text.** When different visible glyphs repeatedly decode to the same question mark, the affected page can use OCR and records the broken mapping. Image-region OCR also retries visible text lines skipped by the first read. Unresolved lines keep their page and box.
