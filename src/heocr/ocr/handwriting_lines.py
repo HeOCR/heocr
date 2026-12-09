@@ -14,6 +14,13 @@ letters. A printed line that the print reader read well is never read again, and
 goes to this reader. The limits were set on development lines only (printed line panels of training scans and
 synthetic old print, lines of Rashi script, and handwritten lines of training writers).
 
+Before the handwriting reader's reading is kept, the print line reader (HeOCR's own reader of printed lines, the one the
+line-crop route uses) reads the whole image as one line too (0.4.9). When the page reader found no text or little
+text in a line of printed type, for example a line of pointed print whose vowel marks keep it off the line-crop route,
+that reading is the better one: it is kept when it is at least as sure as the handwriting reader's
+(``PRINT_LINE_MARGIN``) and richer than the print reading it replaces. Handwritten lines, which the print line reader
+reads with low confidence, still go to the handwriting reader.
+
 ``extract(..., handwriting_lines=False)`` or ``heocr --no-handwriting-lines`` keeps the print reading in every case.
 The experimental Kraken route (``handwriting=HandwritingConfig(...)``) is separate and is not changed by this.
 """
@@ -29,6 +36,7 @@ WEAK_SCORE = 0.5  # the router's line score under which a printed reading of one
 MIN_LINE_ASPECT = 2.5  # width over height: an image with no printed text is read as one handwritten line only when this wide
 ALPHABET_SHA256 = "d00ffb524423761a8aebeccce8be07ecda30cedbfb198c4b89428ef2526f5668"
 PRIORS_SHA256 = "5d68e8035eed29985d57ce0ee7a6382851083e25cd6a689ac648f0cfabd2e4cc"
+PRINT_LINE_MARGIN = 0.0  # the print line reading is kept when its confidence is at least the handwriting reader's plus this (DEV, 12-09)
 TOOL = "heocr-reader-handwriting v1.0"
 _LETTER = re.compile("[א-ת]")
 
@@ -79,6 +87,42 @@ def _weak(doc, page: Page, text: str, image) -> dict | None:
     return None
 
 
+def _print_line(doc, image):
+    """The print line reader's reading of the whole image as one line, or None when it cannot read it here."""
+    from PIL import ImageOps
+
+    from heocr.ocr import crnn, routes
+    from heocr.ocr.regions import paper_level
+
+    reader = crnn.line_reader_for(doc, routes.model_for(routes.DEFAULT_DOMAIN))
+    if reader is None:
+        return None
+    framed = ImageOps.expand(image, border=max(4, image.height // 8), fill=paper_level(image))
+    try:
+        reading = reader.read_many([framed], word_confidence=True)[0]
+    except Exception:
+        return None
+    if reading is None or not reading.text.strip() or reading.confidence is None:
+        return None
+    return reading, reader.version
+
+
+def _replace(doc, page, index, first_block, first_unread, scale, text, confidence, tool, engine, flag):
+    del doc.blocks[first_block:]
+    del doc.unread[first_unread:]
+    bbox = [0.0, 0.0, page.width, page.height]
+    doc.blocks.append(Block(
+        kind="text", source="ocr", tool=tool, page=index, text=text, bbox=bbox, direction="rtl",
+        lines=[Line(text, bbox)],
+        ocr={"status": "unverified", "engine": engine, "lang": "heb", "dpi": round(scale * 72, 1),
+             "words": len(text.split()), "mean_confidence": round(100 * confidence, 2)},
+        flags=["ocr_unverified", flag]))
+    page.route = "ocr"
+    page.flags[:] = [f for f in page.flags if f != "ocr_found_no_text"] + [flag]
+    page.coverage.update(chars_ocr=len(text), status="ocr")
+    page.signals["ocr_engine"] = engine
+
+
 def reconsider(doc, index: int, image, scale: float, first_block: int, first_unread: int, first_page: int) -> None:
     """Look again at the frame just read (pages ``first_page:``) when it is one line that the print readers read
     badly, and keep the handwriting reader's reading when it is richer. ``image`` is the frame in grey, as read."""
@@ -102,20 +146,21 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     chosen = letters > 0 and (words > print_words or (words == print_words and letters > print_letters))
     page.signals["handwriting_lines"] = {**why, "words": words, "print_words": print_words, "letters": letters,
                                          "print_letters": print_letters, "chosen": chosen}
+    printed = _print_line(doc, image) if chosen else None
+    if printed is not None:
+        printed, printed_tool = printed
+        line_words, line_letters = _measure(printed.text)
+        kept = (printed.confidence >= confidence + PRINT_LINE_MARGIN and line_letters > 0
+                and (line_words, line_letters) > (print_words, print_letters))
+        page.signals["print_line"] = {"words": line_words, "letters": line_letters,
+                                      "confidence": round(printed.confidence, 4),
+                                      "handwriting_confidence": round(confidence, 4), "chosen": kept}
+        if kept:
+            page.signals["handwriting_lines"]["chosen"] = False
+            _replace(doc, page, index, first_block, first_unread, scale, printed.text, printed.confidence,
+                     printed_tool, "heocr-line-reader", "print_line_reader")
+            return
     if not chosen:
         return
-    del doc.blocks[first_block:]
-    del doc.unread[first_unread:]
-    width, height = page.width, page.height
-    bbox = [0.0, 0.0, width, height]
-    dpi = round(scale * 72, 1)
-    doc.blocks.append(Block(
-        kind="text", source="ocr", tool=TOOL, page=index, text=written, bbox=bbox, direction="rtl",
-        lines=[Line(written, bbox)],
-        ocr={"status": "unverified", "engine": "heocr-reader-handwriting", "lang": "heb", "dpi": dpi,
-             "words": len(written.split()), "mean_confidence": round(100 * confidence, 2)},
-        flags=["ocr_unverified", "handwriting_reader"]))
-    page.route = "ocr"
-    page.flags[:] = [flag for flag in page.flags if flag != "ocr_found_no_text"] + ["handwriting_reader"]
-    page.coverage.update(chars_ocr=len(written), status="ocr")
-    page.signals["ocr_engine"] = "heocr-reader-handwriting"
+    _replace(doc, page, index, first_block, first_unread, scale, written, confidence, TOOL, "heocr-reader-handwriting",
+             "handwriting_reader")

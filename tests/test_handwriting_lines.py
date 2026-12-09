@@ -45,10 +45,47 @@ def line(width=600, height=60):
     return Image.new("L", (width, height), 250)
 
 
+class LineReading:
+    def __init__(self, text, confidence):
+        self.text, self.confidence = text, confidence
+
+
 class ReconsiderTest(TestCase):
-    def run_with(self, doc, reader, image=None):
-        with patch.object(handwriting_lines, "_reader", return_value=reader):
+    def run_with(self, doc, reader, image=None, print_line=None):
+        printed_line = (print_line, "onnxruntime stand-in") if print_line else None
+        with patch.object(handwriting_lines, "_reader", return_value=reader), \
+                patch.object(handwriting_lines, "_print_line", return_value=printed_line) as consulted:
             handwriting_lines.reconsider(doc, 0, image or line(), 1.0, 0, 0, 0)
+        return consulted
+
+    def test_a_surer_print_line_reading_wins_over_the_handwriting_reading(self):
+        # 0.4.9: a printed line the page reader could not read (e.g. pointed print) goes to the print line reader
+        doc = document()
+        page = printed(doc, "", line_crop=False)
+        self.run_with(doc, StandIn("שלום רב לכם", 0.6), print_line=LineReading("ספר טוב מאוד לכם", 0.95))
+        self.assertEqual([block.text for block in doc.blocks], ["ספר טוב מאוד לכם"])
+        self.assertEqual(doc.blocks[0].tool, "onnxruntime stand-in")
+        self.assertIn("print_line_reader", doc.blocks[0].flags)
+        self.assertIn("print_line_reader", page.flags)
+        self.assertNotIn("handwriting_reader", page.flags)
+        self.assertEqual(doc.unread, [])
+        self.assertTrue(page.signals["print_line"]["chosen"])
+        self.assertFalse(page.signals["handwriting_lines"]["chosen"])
+
+    def test_a_less_sure_print_line_reading_keeps_the_handwriting_reading(self):
+        doc = document()
+        page = printed(doc, "", line_crop=False)
+        self.run_with(doc, StandIn("שלום רב לכם", 0.9), print_line=LineReading("ספר טוב מאוד לכם", 0.5))
+        self.assertEqual(doc.blocks[0].tool, handwriting_lines.TOOL)
+        self.assertFalse(page.signals["print_line"]["chosen"])
+        self.assertTrue(page.signals["handwriting_lines"]["chosen"])
+
+    def test_the_print_line_reader_is_asked_only_when_the_handwriting_reading_would_win(self):
+        doc = document()
+        printed(doc, "ספר טוב מאוד היום", line_crop=True, score=0.2)
+        consulted = self.run_with(doc, StandIn("שלום", 0.9), print_line=LineReading("ספר טוב מאוד לכם", 0.99))
+        self.assertEqual(consulted.call_count, 0)
+        self.assertEqual(doc.blocks[0].text, "ספר טוב מאוד היום")
 
     def test_empty_line_image_takes_the_handwriting_reading(self):
         doc = document()
