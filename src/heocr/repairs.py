@@ -87,6 +87,14 @@ PDF_BIDI_PUNCTUATION = Rule(
              "angle quotes and set signs are read by the side their glyph points to: turned round in a right-to-left "
              "run, as shown in a left-to-right one.",
 )
+PDF_INLINE_BRACKETS = Rule(
+    rule_id="pdf_inline_brackets",
+    reason="PDF inverse bidi can separate a closing bracket from its Latin identifier.",
+    example=("לפני כן (QA)BOX-7, LAB אחר כך", "לפני כן QA(BOX-7, LAB) אחר כך"),
+    formats=("pdf",),
+    evidence="In a Hebrew line, an isolated native Latin text object draws an identifier and a balanced pair, "
+             "with both bracket glyphs independently witnessed.",
+)
 PDF_PUNCTUATION_PAIRS = {char: pair for pair in ("()", "[]", "“”") for char in pair}
 # Signs that a right-to-left line shows turned round. They change a statement's meaning ("משקל < 50"), and are settled wherever
 # their line's direction is, beside numbers and Latin letters too. Arrows are not turned, and are no part of this.
@@ -256,8 +264,8 @@ def cp1255_letter(code: int) -> str | None:
 
 RULES: dict[str, Rule] = {
     rule.rule_id: rule
-    for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, LATIN_WRAP_BRACKETS,
-                 HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
+    for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS,
+                 LATIN_WRAP_BRACKETS, HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
                  OCR_RTL_NUMBER_COMMAS, OCR_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT)
 }

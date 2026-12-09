@@ -92,6 +92,7 @@ def extract(
     ocr_model: str | None = DEFAULT_MODEL,
     ocr_pointed: bool = True,
     reading_order: str = "network",
+    pdf_inline_brackets: bool = False,
     ocr_router: str | None = None,
     ocr_category: str | None = None,
     ocr_specialist_config: str | os.PathLike[str] | None = None,
@@ -748,6 +749,7 @@ def extract(
         doc._ocr_settings["form_scan_marks"] = True
     doc._form_grid_recovery = ocr and form_grid_recovery
     doc._join_form_pages = whole_document
+    doc._pdf_inline_brackets = pdf_inline_brackets and repairs and kind.format == "pdf"
     doc._join_paragraphs = join_paragraphs
     photo_options = photo_preprocess is not None or ocr_phone_geometry or ocr_phone_tables or ocr_phone_max_edge is not None
     if photo_options and kind.format in IMAGE_FORMATS:
