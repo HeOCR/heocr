@@ -12,6 +12,7 @@ from heocr.contract import Block, Document, Line
 from heocr.ocr.crnn import LineReading, read_page_lines
 from heocr.ocr.numeric_alternatives import Review, nominate
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
+from heocr.repairs import OCR_NUMERIC_ALTERNATIVES
 
 
 def reread(text, confidence=92):
@@ -40,6 +41,12 @@ class NumericAlternativesTest(unittest.TestCase):
         self.assertIs(signature(extract).parameters["ocr_numeric_alternatives"].default, False)
         self.assertFalse(_parser().parse_args(["invented.png"]).ocr_numeric_alternatives)
         self.assertTrue(_parser().parse_args(["invented.png", "--ocr-numeric-alternatives"]).ocr_numeric_alternatives)
+
+    def test_documented_example_with_corroborating_crop(self):
+        before, after = OCR_NUMERIC_ALTERNATIVES.example
+        block, _, count = self.apply(after, LineReading(before), reread(after))
+        self.assertEqual((block.text, count), (after, 1))
+        self.assertEqual(block.repairs[0]["rule"], OCR_NUMERIC_ALTERNATIVES.rule_id)
 
     def test_signed_decimal_has_exact_sign_digits_unit_after_corroboration(self):
         primary = "מדידה −76.40% ולידה +5.12"
