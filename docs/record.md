@@ -77,7 +77,7 @@ Each block has an `id` (`b0`, `b1`, …), a `kind`, a `role`, a `source`, a `too
 | `body` | The document's text, in reading order |
 | `header`, `footer` | Running headers and footers, page numbers |
 | `footnote`, `endnote`, `comment` | Word notes link through `note_refs` on a paragraph or cell. Spreadsheet comments have a `note_id` such as `Sheet name!B2`. |
-| `textbox` | Text boxes and shapes outside the flow |
+| `textbox` | Text boxes and shapes outside the flow. With document roles enabled, a tagged PDF frame receives this role if its bounds enclose exactly one complete text-layer block. Requires a PDFium version with raw structure tags. |
 | `navigation` | Site menus and footers of web pages, and of web pages printed to PDF |
 | `notes` | Speaker notes of slides |
 

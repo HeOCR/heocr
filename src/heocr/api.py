@@ -806,7 +806,12 @@ def extract(
         from heocr.pdf.document_roles import apply
 
         apply(doc)
-        if any("document_roles_ordered" in page.flags for page in doc.pages):
+        frames_marked = False
+        if kind.format == "pdf":
+            from heocr.pdf.frames import mark as mark_frames
+
+            frames_marked = mark_frames(doc, body)
+        if frames_marked or any("document_roles_ordered" in page.flags for page in doc.pages):
             doc.options["document_roles"] = True
         if kind.format == "pdf":
             from heocr.pdf.footnote_links import mark as mark_footnote_links

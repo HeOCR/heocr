@@ -136,6 +136,8 @@ class PdfPage:
     rule_gap: float = 3.0  # distance between the two lines of a "double" ruling
     fills: list[tuple[float, float, float, float]] = field(default_factory=list)  # shading: filled, unstroked x, y, w, h
     paths: int = 0
+    # Synthetic tagged-layout frame bounds in PDF user coordinates.
+    tagged_frames: list[tuple[float, float, float, float]] = field(default_factory=list)
     vector_paths: list[str] = field(default_factory=list)  # raw PDF drawing operators
     rotate: int = 0
     unit_font_size: bool = False  # "Tf 1" with the size in the text matrix, as many producers write
@@ -170,6 +172,7 @@ def make_pdf(pages: list[PdfPage]) -> bytes:
         return f"<< /Length {len(data)} {extra}>>\nstream\n".encode() + data + b"\nendstream"
 
     page_ids = []
+    tagged = []
     inherited: dict[str, str] = {}  # entries of the /Pages node; pages that inherit one must agree on it
     for page in pages:
         chars = sorted(
@@ -317,15 +320,37 @@ def make_pdf(pages: list[PdfPage]) -> bytes:
             if inherited.setdefault(name, entries[name]) != entries[name]:
                 raise ValueError(f"pages that inherit {name} must agree on it")
             entries[name] = ""
+        tag = f" /StructParents {len(tagged)}" if page.tagged_frames else ""
         page_ids.append(
             new(
                 (
-                    f"<< /Type /Page /Parent 2 0 R{entries['MediaBox']}{entries['CropBox']}{rotate} "
+                    f"<< /Type /Page /Parent 2 0 R{entries['MediaBox']}{entries['CropBox']}{rotate}{tag} "
                     f"/Resources << {font} {resources} >> /Contents {contents} 0 R >>"
                 ).encode()
             )
         )
-    objects[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
+        if page.tagged_frames:
+            tagged.append((page_ids[-1], page.tagged_frames))
+    catalog_tags = ""
+    if tagged:
+        tree = new(b"")
+        frames = []
+        parents = []
+        for index, (page_id, boxes) in enumerate(tagged):
+            children = []
+            for box in boxes:
+                frame = new(b"")
+                # Frame contents is the producer's explicit custom role.
+                child = new(f"<< /Type /StructElem /S /Frame#20contents /P {frame} 0 R /Pg {page_id} 0 R /K {len(children)} >>".encode())
+                bounds = " ".join(f"{n:g}" for n in box)
+                objects[frame] = f"<< /Type /StructElem /S /Div /P {tree} 0 R /Pg {page_id} 0 R /A << /O /Layout /BBox [{bounds}] >> /K {child} 0 R >>".encode()
+                frames.append(f"{frame} 0 R")
+                children.append(f"{child} 0 R")
+            parents.append(f"{index} [{' '.join(children)}]")
+        parent_tree = new(f"<< /Nums [{' '.join(parents)}] >>".encode())
+        objects[tree] = f"<< /Type /StructTreeRoot /K [{' '.join(frames)}] /ParentTree {parent_tree} 0 R /RoleMap << /Frame#20contents /P >> >>".encode()
+        catalog_tags = f" /MarkInfo << /Marked true >> /StructTreeRoot {tree} 0 R"
+    objects[1] = f"<< /Type /Catalog /Pages 2 0 R{catalog_tags} >>".encode()
     kids = " ".join(f"{p} 0 R" for p in page_ids)
     objects[2] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)}{''.join(inherited.values())} >>".encode()
     for page, page_id in zip(pages, page_ids, strict=True):
