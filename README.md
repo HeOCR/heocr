@@ -42,7 +42,7 @@ heocr report.pdf --no-ocr             # never run OCR; pages that need it are re
 heocr report.pdf --force-ocr          # read every page by OCR, ignoring its text layer
 ```
 
-Image-only pages can also use the [experimental opt-in Kraken handwriting route](docs/guide.md#experimental-handwriting-ocr) with local pinned weights.
+A one-line image of handwriting is read by the bundled handwriting line reader when the print readers read it badly ([handwritten lines](docs/guide.md#handwritten-lines); `--no-handwriting-lines` turns this off). Image-only pages can also use the [experimental opt-in Kraken handwriting route](docs/guide.md#experimental-handwriting-ocr) with local pinned weights.
 
 The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with 1 only when the file cannot be opened or an option is invalid. A document read only in part, or not at all, exits with 0, and its `unread` entries say why.
 
@@ -166,7 +166,7 @@ PDF page classes:
 
 Current public comparisons use registered held-out sets of real documents and captures. See the [HeOCR benchmarks](https://heocr.org/en/benchmarks.html) for the measurement scope and results. The GitHub install uses stock Tesseract by default.
 
-**Historical handwriting baseline (heocr 0.2.0).** On 225 held-out handwritten lines by 10 writers, from ivrit.ai's [Hebrew handwriting OCR benchmark](https://huggingface.co/datasets/ivrit-ai/hebrew-handwriting-ocr-benchmark) (test split), every reader gets most characters wrong: heocr 83.1% character error [79.3, 88.0], stock Tesseract 75.4% [71.0, 80.4]. No HeOCR model is trained on handwriting.
+**Historical handwriting baseline (heocr 0.2.0).** On 225 held-out handwritten lines by 10 writers, from ivrit.ai's [Hebrew handwriting OCR benchmark](https://huggingface.co/datasets/ivrit-ai/hebrew-handwriting-ocr-benchmark) (test split), every reader gets most characters wrong: heocr 83.1% character error [79.3, 88.0], stock Tesseract 75.4% [71.0, 80.4]. heocr 0.2.0 had no handwriting model; heocr 0.4.8.4 bundles one for one-line images.
 
 ## Pointed text (niqqud)
 

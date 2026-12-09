@@ -59,6 +59,7 @@ MODEL_IDENTITIES = {
     "uvdoc_flat_int8": ("heocr-flatten-uvdoc", "v1.0", "heocr-uvdoc-int8"),
     "order.onnx": ("heocr-order", "v1.0", "order.onnx"),
     "orient-v1.onnx": ("heocr-orient", "v1.0", "orient-v1.onnx"),
+    "heocr_lines_handwriting": ("heocr-reader-handwriting", "v1.0", "heocr_lines_handwriting"),
 }
 _MODEL_NAMES = {
     alias: name
@@ -139,6 +140,13 @@ PRINT_LINE_READER = ReleasedModel(
     name="heocr_lines_print", sha256="6cfe4d23cc823aab4c2dee4de704555bbb4adbc3982cfe1793a8356ae4036ff8", size=30_638_224,
     url="https://huggingface.co/HeOCR/heocr-reader-print/resolve/bc5a1b2608617bbeff88907edf6bf00f683d4a21/heocr-reader-print-v1.0.onnx",
     doi=None, licence="Apache-2.0", hf_revision="bc5a1b2608617bbeff88907edf6bf00f683d4a21", suffix=".onnx")
+
+# The reader of handwritten lines (heocr.ocr.handwriting_lines): HeOCR's own. A one-line image that the print readers
+# read badly is read by it as well, and the reading that looks like Hebrew is kept. Bundled in the release wheel.
+HANDWRITING_READER = ReleasedModel(
+    name="heocr_lines_handwriting", sha256="058eb4f4e5037ac98f5c6b22d6f5bf423a8adfb0587a7a82ba06c0119e4779cc", size=47_406_011,
+    url="https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/c6cb779e64e56eb7b82923388771d9bacfe9d38e/heocr-reader-handwriting-v1.0.onnx",
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="c6cb779e64e56eb7b82923388771d9bacfe9d38e", suffix=".onnx")
 
 MODELS: dict[str, ReleasedModel] = {
     model.name: model
@@ -225,7 +233,7 @@ _MAX_BYTES = 200_000_000
 
 def other_files() -> dict[str, ReleasedModel]:
     """The files that are no Tesseract models but are downloaded and bundled like them, by name."""
-    return {model.name: model for model in (PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER)}
+    return {model.name: model for model in (PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER, HANDWRITING_READER)}
 
 
 def files_for(name: str) -> tuple[str, ...]:

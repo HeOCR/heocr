@@ -361,6 +361,7 @@ class Document:
     _hybrid: Any = field(default=None, repr=False, compare=False)  # optional hosted page reader
     _crnn: Any = field(default=None, repr=False, compare=False)  # optional CPU line recognizer
     _handwriting: Any = field(default=None, repr=False, compare=False)  # optional Kraken reader and local pins
+    _handwriting_lines: bool = field(default=False, repr=False, compare=False)  # one-line images may go to the handwriting reader (0.4.8.4)
     _table_proposer: Any = field(default=None, repr=False, compare=False)  # optional TableFormer proposer (D3g)
     _pdf_inline_brackets: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _pdf_body: Any = field(default=None, repr=False, compare=False)  # the PDF's bytes, kept only for the proposer
