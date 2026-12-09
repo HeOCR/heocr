@@ -112,3 +112,9 @@ PPTX and XLSX, plus Pandoc JSON for DOCX, into `heocr_document.v1`. Preserve
 emitted structure and provenance without rereading the source Office package.
 Verify the supported matrix on invented fixtures. Eval owns the separately
 registered Office v1 read command and scoring projection.
+
+## D4d1 — Preserve sparse Excel merges
+
+Offer opt-in preservation of otherwise empty axes inside populated native
+XLSX merges. Respect the sheet grid, merge and span limits. Verify exact spans
+and unchanged control outputs on invented workbooks.

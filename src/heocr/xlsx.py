@@ -17,6 +17,7 @@
   - booleans as TRUE/FALSE, error values as written (flagged ``formula_error``).
 - **Merged cells** are spans: the top-left cell gets ``colspan``/``rowspan``, and positions it
   covers in later rows hold empty ``merged_above`` cells, as in the other routes.
+  The ``xlsx_merge_spans`` opt-in retains otherwise empty axes inside bounded merges.
 - **Direction:** a sheet shown right to left (``sheetView rightToLeft``) is an RTL table.
 - **Hidden sheets, rows and columns are read and flagged** (``hidden_sheet`` on the table,
   ``hidden_row`` / ``hidden_column`` on cells), never dropped silently.
@@ -45,7 +46,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 import defusedxml
 from defusedxml import ElementTree
 
-from heocr.contract import Block, Cell, Document, Unread
+from heocr.contract import MAX_SPAN, Block, Cell, Document, Unread
 from heocr.docx.reader import DocxError, _Package
 
 TOOL = "heocr.xlsx"
@@ -350,6 +351,59 @@ def format_number(value: float, code: str, date1904: bool = False) -> str:
 # -- the workbook ------------------------------------------------------------------
 
 
+def _merge_axes(cells, merges, rows_kept, cols_kept):
+    """Keep axes inside declared merges with a value at their top-left."""
+    rows, cols = set(rows_kept), set(cols_kept)
+    budget = MAX_MERGE_POSITIONS
+    for r0, c0, r1, c1 in merges:
+        anchor = cells.get((r0, c0))
+        if anchor is None or not anchor.text:
+            continue
+        height, width = r1 - r0 + 1, c1 - c0 + 1
+        budget -= height * width
+        if budget < 0 or max(height, width) > MAX_SPAN:
+            return None
+        rows.update(range(r0, r1 + 1))
+        cols.update(range(c0, c1 + 1))
+        if len(rows) * len(cols) > MAX_SHEET_CELLS:
+            return None
+    if len(rows) == len(rows_kept) and len(cols) == len(cols_kept):
+        return None
+    return sorted(rows), sorted(cols)
+
+
+def _merge_spans(cells, merges, rows_kept, cols_kept):
+    row_at = {r: i for i, r in enumerate(rows_kept)}
+    col_at = {c: j for j, c in enumerate(cols_kept)}
+    # Pay for every position of each merge, even if an overlap prevents applying it.
+    spans: dict[tuple[int, int], tuple[int, int]] = {}
+    covered: dict[tuple[int, int], tuple[int, int, int]] = {}
+    budget, skipped = MAX_MERGE_POSITIONS, 0
+    for r0, c0, r1, c1 in merges:
+        anchor = (row_at.get(r0), col_at.get(c0))
+        if None in anchor or (r0, c0) not in cells:
+            continue
+        i0, j0 = anchor
+        i1 = bisect.bisect_right(rows_kept, r1) - 1
+        j1 = bisect.bisect_right(cols_kept, c1) - 1
+        area = (i1 - i0 + 1) * (j1 - j0 + 1)
+        if area > budget:
+            skipped += 1
+            budget = 0
+            continue
+        budget -= area
+        positions = [(i, j) for i in range(i0, i1 + 1) for j in range(j0, j1 + 1)]
+        if any(p in covered or p in spans for p in positions):
+            skipped += 1
+            continue
+        if area == 1:
+            continue
+        spans[(i0, j0)] = (i1 - i0 + 1, j1 - j0 + 1)
+        for position in positions[1:]:
+            covered[position] = (i0, j0, j1 - j0 + 1)
+    return spans, covered, skipped
+
+
 class _Book:
     def __init__(self, body: bytes, doc: Document) -> None:
         self.pkg = _Package(body)
@@ -524,7 +578,8 @@ class _Book:
             self.doc.unread.append(Unread(scope="block", reason="sheet_truncated", detail=f"sheet {name!r}: {dropped_cells} cells from row {first_dropped_row + 1} not read (the limit is {MAX_SHEET_CELLS} cells)"))
         if dropped_merges:
             self.doc.unread.append(Unread(scope="block", reason="merges_not_applied", detail=f"sheet {name!r}: {dropped_merges} merged ranges beyond the first {MAX_MERGES} not applied"))
-        table = self._grid(name, cells, sorted(merges), hidden_rows, hidden_cols, rtl)
+        table = self._grid(name, cells, sorted(merges), hidden_rows, hidden_cols, rtl,
+                           expand_merges=self.doc._xlsx_merge_spans and not (dropped_cells or dropped_merges))
         if table is not None:
             if state != "visible":
                 table.flags.append("hidden_sheet")
@@ -538,13 +593,21 @@ class _Book:
                 blocks.append(Block(kind="text", text=clean, role=role, source="office_xml", tool=TOOL, direction="rtl" if _HEBREW.search(clean) else "ltr"))
         return blocks
 
-    def _grid(self, name, cells, merges, hidden_rows, hidden_cols, rtl) -> Block | None:
-        """The table over the rows and columns that hold a value. Empty ones are left out, so a
-        stray value far away costs one row or column, not the whole range between."""
+    def _grid(self, name, cells, merges, hidden_rows, hidden_cols, rtl, *, expand_merges=False) -> Block | None:
+        """Keep occupied axes and, on request, axes inside bounded native merges."""
         if not cells:
             return None
         rows_kept = sorted({r for r, _ in cells})
         cols_kept = sorted({c for _, c in cells})
+        expanded_spans = None
+        if expand_merges and merges:
+            axes = _merge_axes(cells, merges, rows_kept, cols_kept)
+            if axes is not None:
+                spans, covered, skipped = _merge_spans(cells, merges, *axes)
+                if skipped == 0:
+                    rows_kept, cols_kept = axes
+                    expanded_spans = spans, covered, skipped
+
         flags: list[str] = []
         if rows_kept[-1] - rows_kept[0] + 1 > len(rows_kept):
             flags.append("empty_rows_left_out")
@@ -555,36 +618,7 @@ class _Book:
             dropped = sum(1 for (r, _) in cells if r > rows_kept[keep - 1])
             self.doc.unread.append(Unread(scope="block", reason="sheet_truncated", detail=f"sheet {name!r}: {dropped} cells from row {rows_kept[keep] + 1} not read ({len(cols_kept)} columns; the limit is {MAX_SHEET_CELLS} positions)"))
             rows_kept = rows_kept[:keep]
-        row_at = {r: i for i, r in enumerate(rows_kept)}
-        col_at = {c: j for j, c in enumerate(cols_kept)}
-
-        # Merges in grid positions. Every position a merge covers is paid for from one budget,
-        # applied or not, so overlapping or hostile merges stay bounded.
-        spans: dict[tuple[int, int], tuple[int, int]] = {}
-        covered: dict[tuple[int, int], tuple[int, int, int]] = {}  # position -> (anchor row, anchor column, colspan)
-        budget, skipped = MAX_MERGE_POSITIONS, 0
-        for r0, c0, r1, c1 in merges:
-            anchor = (row_at.get(r0), col_at.get(c0))
-            if None in anchor or (r0, c0) not in cells:
-                continue  # a merge without a value at its top-left shows nothing
-            i0, j0 = anchor
-            i1 = bisect.bisect_right(rows_kept, r1) - 1
-            j1 = bisect.bisect_right(cols_kept, c1) - 1
-            area = (i1 - i0 + 1) * (j1 - j0 + 1)
-            if area > budget:
-                skipped += 1
-                budget = 0
-                continue
-            budget -= area
-            positions = [(i, j) for i in range(i0, i1 + 1) for j in range(j0, j1 + 1)]
-            if (i0, j0) in covered or any(p in covered or p in spans for p in positions):
-                skipped += 1  # overlaps a merge already applied
-                continue
-            if area == 1:
-                continue
-            spans[(i0, j0)] = (i1 - i0 + 1, j1 - j0 + 1)
-            for position in positions[1:]:
-                covered[position] = (i0, j0, j1 - j0 + 1)
+        spans, covered, skipped = expanded_spans or _merge_spans(cells, merges, rows_kept, cols_kept)
         if skipped:
             self.doc.unread.append(Unread(scope="block", reason="merges_not_applied", detail=f"sheet {name!r}: {skipped} merged ranges overlap others or exceed the limit of {MAX_MERGE_POSITIONS} positions; their cells are read unmerged"))
 

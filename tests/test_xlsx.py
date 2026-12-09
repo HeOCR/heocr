@@ -156,6 +156,40 @@ class MergeAndHiddenTest(unittest.TestCase):
             [("1", 1, 1, []), ("2", 1, 1, []), ("3", 1, 1, [])],
         ])
 
+    def test_opt_in_keeps_empty_axes_inside_a_native_merge(self) -> None:
+        book = Workbook(sheets=[Sheet("מדגם", merges=["B3:E5"], rows=[
+            row(1, [c("A1", inline="פתיחה")]),
+            row(3, [c("B3", inline="תא מאוחד")]),
+            row(11, [c("J11", inline="נספח")]),
+        ])])
+        before = tables(extract(book))[0]
+        after = tables(extract(book, xlsx_merge_spans=True))[0]
+        self.assertEqual((before.cells[1][1].rowspan, before.cells[1][1].colspan), (1, 1))
+        self.assertEqual((after.cells[1][1].rowspan, after.cells[1][1].colspan), (3, 4))
+        self.assertEqual(len(after.cells), 5)
+        self.assertEqual([sum(c.colspan for c in row) for row in after.cells], [6] * 5)
+        self.assertEqual([row[1].flags for row in after.cells[2:4]], [["merged_above"]] * 2)
+        self.assertEqual(after.cells[-1][-1].text, "נספח")
+        self.assertEqual(after.flags, ["empty_rows_left_out", "empty_columns_left_out"])
+
+    def test_merge_span_opt_in_leaves_unchanged_controls_byte_identical(self) -> None:
+        control_rows = [row(2, [c("B2", inline="גוון")]), row(3, [c("C3", inline="סימון")])]
+        for merges in ([], ["A1:B1"], ["B2:C2"], ["B2:D4", "C3:E5"], ["B2:XFD1048576"]):
+            with self.subTest(merges=merges):
+                book = Workbook(sheets=[Sheet("מדגם", rows=control_rows, merges=merges)])
+                before = extract(book)
+                after = extract(book, xlsx_merge_spans=True)
+                self.assertEqual((after.to_json(), after.markdown, after.text),
+                                 (before.to_json(), before.markdown, before.text))
+
+    def test_merge_span_opt_in_keeps_the_sheet_and_merge_budgets(self) -> None:
+        book = Workbook(sheets=[Sheet("מדגם", merges=["B2:D4"], rows=[
+            row(2, [c("B2", inline="גוון")]), row(8, [c("F8", inline="סיכום")]),
+        ])])
+        for limit, cap in (("MAX_SHEET_CELLS", 15), ("MAX_MERGE_POSITIONS", 8), ("MAX_SPAN", 2)):
+            with self.subTest(limit=limit), mock.patch.object(xlsx, limit, cap):
+                self.assertEqual(extract(book, xlsx_merge_spans=True).to_json(), extract(book).to_json())
+
     def test_hidden_sheets_rows_and_columns_are_read_and_flagged(self) -> None:
         book = Workbook(sheets=[
             Sheet("גלוי", hidden_cols=[(2, 2)], rows=[row(1, [c("A1", 1), c("B1", 2), c("C1", 3)]), row(2, [c("A2", 4), c("B2", 5), c("C2", 6)], hidden=True)]),
