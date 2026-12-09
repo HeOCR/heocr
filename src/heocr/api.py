@@ -127,7 +127,7 @@ def extract(
     ocr_straighten_photos: bool = False,
     ocr_flag_numbers: bool = False,
     ocr_drop_leaders: bool = False,
-    ocr_print_dot_leaders: bool = False,
+    ocr_print_dot_leaders: bool | None = None,
     ocr_tick_boxes: bool | None = None,
     ocr_digit_boxes: bool | None = None,
     ocr_under_stamps: bool | str | None = None,
@@ -222,8 +222,10 @@ def extract(
     ``ocr_boundary_punctuation=True`` enables an experimental repair for visibly supported
     punctuation between words on raster prose pages read by the bundled modern line reader.
     ``ocr_rtl_number_commas=True`` preserves visibly separated numbers in RTL lists on scans.
-    ``ocr_print_dot_leaders=True`` transcribes long, evenly spaced printed ink rows as one period per dot
-    between established OCR words on Hebrew scans. It is off by default and honors ``repairs=False``.
+    ``ocr_print_dot_leaders`` transcribes one period per visible dot in a long, regular row.
+    The default (``None``) works between a Hebrew label and a page number beneath a recognized gazette
+    masthead and title on a scan. ``True`` also checks other Hebrew scan text. ``False`` disables it.
+    It honors ``repairs=False``.
     ``ocr_numeric_alternatives=True`` corroborates local numeric alternatives on Hebrew scan lines.
     ``ocr_phone_geometry=True`` enables perspective-corrected line OCR on phone images with
     supported page edges. Use a capture declaration or camera JPEG metadata.
@@ -722,11 +724,13 @@ def extract(
                           ("numeric_alternatives", ocr_numeric_alternatives),
                           ("rtl_number_commas", ocr_rtl_number_commas),
                           ("drop_leaders", ocr_drop_leaders),
-                          ("print_dot_leaders", ocr_print_dot_leaders),
                           ("try_turns", ocr_try_turns)):
         if enabled and doc._ocr_settings is not None:
             doc._ocr_settings[name] = True
             doc.options["ocr"][name] = True
+    if ocr_print_dot_leaders is not None and doc._ocr_settings is not None:
+        doc._ocr_settings["print_dot_leaders"] = ocr_print_dot_leaders
+        doc.options["ocr"]["print_dot_leaders"] = ocr_print_dot_leaders
     for name, asked, default in (("tick_boxes", ocr_tick_boxes, True), ("digit_boxes", ocr_digit_boxes, True),
                                  ("under_stamps", ocr_under_stamps, "colour")):
         if doc._ocr_settings is not None and not fast_mix:

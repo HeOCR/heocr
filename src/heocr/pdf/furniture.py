@@ -38,7 +38,9 @@ LONG_WORDS = 8
 
 _DIGITS = re.compile(r"\d+")
 _SPACES = re.compile(r"\s+")
-_OFFICIAL_IMPRINT = re.compile(r"(?:קובץ\s+התקנות|ספר\s+החוקים|ילקוט\s+הפרסומים)\s+[0-9]")
+_OFFICIAL_NAME = r"(?:קובץ\s+התקנות|ספר\s+החוקים|ילקוט\s+הפרסומים)"
+_OFFICIAL_TITLE = re.compile(_OFFICIAL_NAME)
+_OFFICIAL_IMPRINT = re.compile(_OFFICIAL_NAME + r"\s+[0-9]")
 _FOLIO = re.compile(r"[0-9]{1,6}")
 
 
@@ -241,6 +243,23 @@ def order_isolated_ocr_footer(blocks: list[Block], first: int, width: float, hei
         return False
     blocks[first:] = ordered
     return True
+
+
+def gazette_title_bottom(lines, page_height: float) -> float | None:
+    """Locate an official gazette cover by its separate masthead and title."""
+    mastheads, titles = [], []
+    for line in lines:
+        _, top, _, bottom = line.bbox
+        if not 0 <= top < bottom <= page_height / 2:
+            continue
+        text = line.text.strip()
+        if text == "רשומות":
+            mastheads.append(bottom)
+        elif _OFFICIAL_TITLE.fullmatch(text):
+            titles.append((top, bottom))
+    if len(mastheads) == len(titles) == 1 and mastheads[0] < titles[0][0]:
+        return titles[0][1]
+    return None
 
 
 def order_official_folio(blocks: list[Block], first: int, width: float, height: float) -> bool:

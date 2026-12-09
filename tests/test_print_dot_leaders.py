@@ -86,3 +86,56 @@ class PrintedDotLeaderTest(TestCase):
     def test_drop_and_print_are_mutually_exclusive(self):
         with self.assertRaisesRegex(ValueError, "Choose either"):
             heocr.extract(b"", ocr_print_dot_leaders=True, ocr_drop_leaders=True)
+
+
+class GazetteCoverDotLeaderTest(TestCase):
+    def read_cover(self, *, masthead="רשומות", title="ספר החוקים", folio="24", level=0, **options):
+        sheet, body = fixture(level=level)
+        image = Image.new("L", (580, 500), 250)
+        image.paste(sheet, (0, 140))
+        body.bbox[1] += 140
+        body.bbox[3] += 140
+        for word in body.words:
+            y0, y1 = word.bbox[1], word.bbox[3]
+            word.bbox[1], word.bbox[3] = y0 + 140, y1 + 140
+        body.words[-1].text = folio
+        body.text = 'מס"ד ... ' + folio
+        pen = ImageDraw.Draw(image)
+        lines = []
+        for text, (x0, y0, x1, y1) in ((masthead, (245, 27, 334, 55)), (title, (190, 78, 372, 107))):
+            box = [x0, y0, x1, y1]
+            for x in range(x0, x1 - 4, 16):
+                pen.rectangle((x, y0, x + 4, y1 - 1), fill=0)
+            lines.append(OcrLine(text, box, [95], words=[OcrWord(text, box, 95)]))
+        png = BytesIO()
+        image.save(png, "PNG", dpi=(300, 300))
+        engine = Mock(lang="heb", psm=3, version="tesseract fixture", route=None, failures=0)
+        engine.recognize.return_value = OcrResult([*lines, body])
+        with (patch("heocr.pdf.reader.engine_for", return_value=engine),
+              patch("heocr.pdf.reader.number_engine_for", return_value=None),
+              patch("heocr.pdf.reader._taken_by_camera", return_value=False),
+              patch("heocr.pdf.reader.short_for_ink", return_value=(False, 0))):
+            doc = heocr.extract(png.getvalue(), check_numbers=False, ocr_line_reader=False, ocr_try_turns=False,
+                                ocr_recover_lines=False, **options)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+        return doc
+
+    def test_default_under_gazette_title_and_explicit_disable(self):
+        doc = self.read_cover()
+        self.assertIn('מס"ד ' + "." * 20 + " 24", doc.text)
+        self.assertEqual(doc.pages[0].signals["ocr_printed_dot_leaders"], [20])
+        self.assertNotIn("print_dot_leaders", doc.options["ocr"])
+        doc = self.read_cover(ocr_print_dot_leaders=False)
+        self.assertNotIn("ocr_printed_dot_leaders", doc.pages[0].signals)
+        self.assertIs(doc.options["ocr"]["print_dot_leaders"], False)
+        self.assertIsNone(_parser().parse_args(["invented.png"]).ocr_print_dot_leaders)
+        self.assertIs(_parser().parse_args(["invented.png", "--no-ocr-print-dot-leaders"]).ocr_print_dot_leaders, False)
+
+    def test_default_requires_paired_headings_folio_and_ink_band(self):
+        alternatives = ({"masthead": "חוברת"}, {"title": "גיליון ספר החוקים"}, {"folio": "−24.10%"},
+                        {"level": 15}, {"repairs": False}, {"ocr_drop_leaders": True})
+        for case in alternatives:
+            with self.subTest(case=case):
+                doc = self.read_cover(**case)
+                self.assertNotIn("ocr_printed_dot_leaders", doc.pages[0].signals)
+                self.assertNotIn("." * 20, doc.text)

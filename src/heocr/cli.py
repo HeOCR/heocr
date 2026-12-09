@@ -104,8 +104,11 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: split scan boxes at gaps confirmed by ink and nearby rows")
     parser.add_argument("--ocr-numeric-alternatives", action="store_true",
                         help="experimental: verify certain numeric alternatives by rereading the same scan line crop")
-    parser.add_argument("--ocr-print-dot-leaders", action="store_true",
-                        help="experimental: transcribe long printed dot leaders between words on Hebrew scans")
+    leaders = parser.add_mutually_exclusive_group()
+    leaders.add_argument("--ocr-print-dot-leaders", action="store_true", default=None,
+                         help="transcribe printed dot leaders on other Hebrew scans as well as gazette covers")
+    leaders.add_argument("--no-ocr-print-dot-leaders", dest="ocr_print_dot_leaders", action="store_false",
+                         help="skip transcribing printed dot leaders, including on gazette covers")
     parser.add_argument("--ocr-verified-gutters", action="store_true",
                         help="experimental: split scan notes and numeric table cells at corroborated gutters")
     parser.add_argument("--ocr-gutter-reread", action="store_true",
