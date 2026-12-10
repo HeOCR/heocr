@@ -1,10 +1,10 @@
-heocr_lines_handwriting.onnx, HeOCR's handwriting line reader (heocr-reader-handwriting v1.1), bundled in the heocr wheel.
-sha256 95fe4f8ef432c95a0462ebd590b26e699de9de52feb6cb72aec6a175c0f67f09, 47,218,690 bytes.
+heocr_lines_handwriting.onnx, HeOCR's handwriting line reader (heocr-reader-handwriting v1.2), bundled in the heocr wheel.
+sha256 8edc4ffefb1d0a606717391d635300b27796fd5fdb9bd8c48f81bf3c4606b120, 47,218,690 bytes.
 With it, unchanged from v1.0: heocr_lines_handwriting.alphabet.json (its 54 characters) and
 heocr_lines_handwriting.priors.json.gz (the character six-gram model and word prior of its decoder).
 
 An HTR-VT network with a CTC output that reads one handwritten line of Hebrew; its matrix weights are stored in 8 bits.
-HeOCR trained it in December 2026 in three steps, starting from random initialisation; it continues no outside
+HeOCR trained it in December 2026 in four steps, starting from random initialisation; it continues no outside
 pretrained model. The weights and the decoder files are licensed under the Apache License, Version 2.0
 (LICENSE.heocr_lines_handwriting).
 
@@ -34,7 +34,9 @@ It was trained on:
     Solitreo Project Authors (https://github.com/ladinoprojects/solitreo); Miri, Copyright (c) 2010 Elad Mizrahi
     (https://fontlibrary.org/en/font/miri); all four SIL Open Font License 1.1;
     Culmus Ktav Yad, Anka, Dorian, Ellinia and Comix No. 2 by Maxim Iorsh (Culmus project), GPL 2;
-  - public-domain and CC0 Hebrew text from HeOCR/htext-cc0, and generated numbers and dates.
+  - public-domain and CC0 Hebrew text from HeOCR/htext-cc0, and generated numbers and dates;
+- in v1.2, 24,000 more lines from the same generator, in 3,200 styles, from the same sources apart from Solitreo,
+  and 261 real modern handwritten lines collected by HeOCR, with the 557 Pinkas lines above.
 The decoder's character model and word prior were built only from texts of HeOCR's training lines.
 
 The network design, its training recipe and the decoder are adapted from heb-ocr (Mishkefet) by Itay Inbar

@@ -952,7 +952,7 @@ Wrapped-row recovery handles a scanned table row that spans several printed line
 
 ## Handwritten lines
 
-heocr bundles a handwriting line reader, heocr-reader-handwriting v1.1 (Apache-2.0, 45 MB, int8 ONNX). At default
+heocr bundles a handwriting line reader, heocr-reader-handwriting v1.2 (Apache-2.0, 45 MB, int8 ONNX). At default
 settings a one-line image is read by the print readers first, exactly as before. The handwriting reader then reads
 the whole image again as one line when:
 
@@ -961,7 +961,7 @@ the whole image again as one line when:
 - the print readers found no text in an image at least 2.5 times as wide as it is high.
 
 Its reading replaces the print reading only when it holds more Hebrew words, or as many words and more Hebrew
-letters. The block then carries `tool: heocr-reader-handwriting v1.1`, `ocr.engine: heocr-reader-handwriting` and the
+letters. The block then carries `tool: heocr-reader-handwriting v1.2`, `ocr.engine: heocr-reader-handwriting` and the
 flag `handwriting_reader`, and its box is the whole image. The page's `signals.handwriting_lines` records why the image
 was read again, the words and letters of both readings, and whether the handwriting reading was kept. A printed line
 the print reader reads well, and a page of several lines, never reach the handwriting reader.

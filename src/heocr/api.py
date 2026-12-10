@@ -178,7 +178,7 @@ def extract(
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
     Set ``ocr_pointed=False`` to skip suggestions for raster pages with sustained vowel marks.
     ``handwriting_lines`` (on by default) reads a one-line image again with the bundled handwriting reader
-    (heocr-reader-handwriting v1.1) when the print readers read it badly or not at all, and keeps that reading when
+    (heocr-reader-handwriting v1.2) when the print readers read it badly or not at all, and keeps that reading when
     it holds more Hebrew (``heocr.ocr.handwriting_lines``). Set it to False to keep the print reading always.
     ``vlm`` (a ``VlmConfig``; opt-in heavy mode, a GPU in practice) reads every page heocr read by OCR again with
     a whole-page vision model, Qwen3-VL-8B with a pinned HeOCR adapter, and keeps per page either that reading or

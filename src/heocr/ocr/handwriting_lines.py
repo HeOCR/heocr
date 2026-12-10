@@ -8,7 +8,7 @@ heocr reads every image with its print readers first, as before. An image is the
   ``MIN_LINE_ASPECT`` times as wide as it is high; or
 - the print readers found no text at all in an image at least ``NO_TEXT_LINE_ASPECT`` times as wide as it is high.
 
-The handwriting reader (heocr-reader-handwriting v1.1, bundled) reads the whole image as one line, and the print line
+The handwriting reader (heocr-reader-handwriting v1.2, bundled) reads the whole image as one line, and the print line
 reader (HeOCR's own reader of printed lines, the one the line-crop route uses) reads it as one line too. The surer
 reading of the line wins (0.4.9):
 
@@ -43,7 +43,7 @@ PRIORS_SHA256 = "5d68e8035eed29985d57ce0ee7a6382851083e25cd6a689ac648f0cfabd2e4c
 PRINT_LINE_MARGIN = 0.0  # the handwriting reading wins only when its confidence beats the print line reader's by more than this (DEV, 12-09)
 HANDWRITING_SURE = 0.86  # when the print line reader gives no reading, a handwriting reading that is not richer is kept only this sure (DEV, 12-10)
 POINTED_SHARE = 0.5  # a print reading with points on at least this share of its letters is pointed print, which the handwriting reader cannot write
-TOOL = "heocr-reader-handwriting v1.1"
+TOOL = "heocr-reader-handwriting v1.2"
 _LETTER = re.compile("[א-ת]")
 _POINT = re.compile("[\u05b0-\u05bc\u05c1\u05c2\u05c7]")
 
