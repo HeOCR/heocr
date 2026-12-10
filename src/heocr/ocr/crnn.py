@@ -465,9 +465,17 @@ class CrnnReader:
         return results
 
 
+# Without the reader of older print (a download), the bundled reader of modern documents reads old print in its place.
+# DEV, 2026-12-10, letters CER, paired against Tesseract alone: non-Vilna Rashi-script lines -0.59 points [-0.95, -0.31];
+# old-book crops, synthetic sentences and pointed print unchanged. Not literary print: there it read a modern sans font
+# worse than Tesseract (synthetic DEV, +0.77 [+0.15, +1.54]). Not pointed print, whose marks it cannot write.
+MODERN_STANDS_IN = frozenset({"heocr_phist_measured"})
+
+
 def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
     """HeOCR's own line reader that goes with a Tesseract model (``heocr.models.LINE_READERS``), loaded once for the document; None
-    when it cannot run here. The document then has a flag, and the command line says how to get the reader of older print."""
+    when it cannot run here. The document then has a flag, and the command line says how to get the reader of older print.
+    Old print without its reader gets the bundled modern reader instead (flag ``modern_line_reader_for_print``)."""
     from heocr.models import LINE_READERS, ModelError, locate
 
     model, limit = LINE_READERS[tesseract_model]
@@ -485,6 +493,12 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
             flag = "line_reader_unavailable" if model.bundled else "print_line_reader_unavailable"
             if flag not in doc.flags:
                 doc.flags.append(flag)
+            if tesseract_model in MODERN_STANDS_IN:
+                stand_in = line_reader_for(doc, "heocr_modern_measured")
+                if stand_in is not None:
+                    doc._ocr_engines[key] = stand_in
+                    if "modern_line_reader_for_print" not in doc.flags:
+                        doc.flags.append("modern_line_reader_for_print")
     return doc._ocr_engines[key]
 
 
