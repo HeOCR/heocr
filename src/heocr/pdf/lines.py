@@ -333,6 +333,23 @@ def _seen_word_break(previous: Atom, atom: Atom, space: bool, least: float) -> b
     )
 
 
+def _raised_marker_before_year(component: list[Atom], index: int, marker: Atom) -> bool:
+    """A small raised decimal marker next to a full-size year is a separate number."""
+    year = component[index:index + 4]
+    if len(year) != 4 or not all(len(atom.text) == 1 and "0" <= atom.text <= "9" for atom in year):
+        return False
+    if not 1800 <= int("".join(atom.text for atom in year)) <= 2199:
+        return False
+    if index + 4 < len(component) and component[index + 4].text.isdecimal():
+        return False
+    first = year[0]
+    # The note is raised above a common digit baseline, not a small glyph on that baseline.
+    return (marker.run[0] != 0 and first.run[0] != 0 and marker.run[0] != first.run[0]
+            and marker.em <= 0.75 * first.em and first.cy - marker.cy >= 0.15 * first.em
+            and first.bottom - marker.bottom >= 0.25 * first.em
+            and all(abs(atom.cy - first.cy) <= 0.15 * first.em for atom in year[1:]))
+
+
 def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
     """Visual sequence of character units, with word breaks made explicit as spaces.
 
@@ -361,7 +378,10 @@ def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
         if previous is not None and units and units[-1][0] != " ":
             gap = atom.x0 - previous.x1
             joined = "־" in (previous.text[-1:], atom.text[:1])  # a maqaf joins two words: a little room beside it is no space
-            if gap > word_gap * max((a.height if joined else a.em) for a in (atom, previous)):
+            if (previous.text.isdecimal() and atom.text.isdecimal()
+                    and _raised_marker_before_year(component, index, previous) and has_hebrew(ink)):
+                units.append((" ", None))
+            elif gap > word_gap * max((a.height if joined else a.em) for a in (atom, previous)):
                 tight = gap <= min(atom.height, previous.height) * TIGHT_JOIN
                 # No space between hugging punctuation and its word when tight: the punctuation
                 # (right of the gap, or left of it) hugs this side when it sits clearly closer to it
