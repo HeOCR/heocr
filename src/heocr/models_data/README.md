@@ -21,6 +21,9 @@ the repository does not hold them. A GitHub install has none of them.
   alphabet and decoder priors, which are in the repository (`heocr_lines_handwriting.alphabet.json`,
   `heocr_lines_handwriting.priors.json.gz`). Licence: `LICENSE.heocr_lines_handwriting`. Notice:
   `NOTICE.heocr_lines_handwriting`.
+- `heocr_lines_print.onnx`: the line reader of old, pointed and literary print, HeOCR's own (heocr-reader-print v1.1,
+  an int8 copy of v1.0). Licence: `LICENSE.heocr_lines_print`. Notice: `NOTICE.heocr_lines_print`. Credits for the
+  texts of its training sheets: `CREDITS.heocr_lines_print.txt`.
 
 The cache (`$HEOCR_MODELS`, or the user's cache folder) is looked at first, then these files; the sha256
 of each is checked, and a wrong file in the cache does not hide a good one here.
@@ -30,15 +33,13 @@ Tesseract and records `routed_model_unavailable` (or `bundled_model_unavailable`
 asked for by name). Without the detector, photos are read the old way and the document is flagged
 `photo_detector_unavailable`. Without the flattener, photos are read as the sheet lies and the document is
 flagged `sheet_flattener_unavailable`. Without the line reader, Tesseract reads scans alone and the document is
-flagged `line_reader_unavailable`. Without the handwriting reader, one-line images keep their print reading and the document is flagged
+flagged `line_reader_unavailable`. Without the line reader of old print, the modern one reads old print in its place, Tesseract
+reads literary and pointed print alone, and the document is flagged `print_line_reader_unavailable`. Without the handwriting reader, one-line images keep their print reading and the document is flagged
 `handwriting_reader_unavailable`.
 
 These notices document models that are not in the wheel. They are optional downloads
-(`heocr --download-model NAME`), pinned in `heocr/models.py`. A model of old, literary or pointed print brings
-`heocr_lines_print.onnx` with it:
+(`heocr --download-model NAME`), pinned in `heocr/models.py`:
 
-- `heocr_lines_print.onnx`: the line reader of old, pointed and literary print, HeOCR's own. Notice:
-  `NOTICE.heocr_lines_print`. Credits: `CREDITS.heocr_lines_print.txt`.
 - `heocr_modern_v1.traineddata`: modern and office print. Notice: `NOTICE.heocr_modern_v1`.
 - `heocr_oldprint_v1.traineddata`: old and rabbinic print. Notices: `NOTICE.heocr_oldprint_v1`, and
   `NOTICE.heocr_oldprint_v1.r7`, since it continues R7.

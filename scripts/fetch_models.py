@@ -1,9 +1,10 @@
-"""Fill heocr/models_data/ with the five bundled files (D6), before a wheel is built.
+"""Fill heocr/models_data/ with the six bundled files (D6), before a wheel is built.
 
 The bundled files are the models flagged ``bundled`` in heocr.models: the default recognizer
 (heocr_modern_measured.traineddata), the photo detector (ppocrv5_mobile_det.onnx), the
-flattener of photographed sheets (uvdoc_flat_int8.onnx), the line reader of scans (heocr_lines_modern.onnx)
-and the handwriting line reader (heocr_lines_handwriting.onnx).
+flattener of photographed sheets (uvdoc_flat_int8.onnx), the line reader of scans (heocr_lines_modern.onnx),
+the line reader of old, pointed and literary print (heocr_lines_print.onnx) and the handwriting line reader
+(heocr_lines_handwriting.onnx).
 
     python scripts/fetch_models.py                      # from each file's pinned release URL
     python scripts/fetch_models.py --from DIR           # from versioned or legacy files in DIR
@@ -30,7 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from heocr.models import HANDWRITING_READER, LINE_READER, MODELS, PHOTO_DETECTOR, SHEET_FLATTENER, internal_model_name  # noqa: E402
+from heocr.models import HANDWRITING_READER, LINE_READER, MODELS, PHOTO_DETECTOR, PRINT_LINE_READER, SHEET_FLATTENER, internal_model_name  # noqa: E402
 from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256  # noqa: E402
 from heocr.ocr.ordernet import SHA256 as ORDER_SHA256  # noqa: E402
 from heocr.ocr.wayup import SHA256 as ORIENT_SHA256  # noqa: E402
@@ -47,8 +48,8 @@ TARGET = ROOT / "src" / "heocr" / "models_data"
 
 
 def bundled_models() -> dict:
-    """The files the wheel holds, by name: the models flagged bundled, the photo detector, the flattener and the line reader."""
-    return {m.name: m for m in (*MODELS.values(), PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, HANDWRITING_READER) if m.bundled}
+    """The files the wheel holds, by name: the models flagged bundled, the photo detector, the flattener and the line readers."""
+    return {m.name: m for m in (*MODELS.values(), PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER, HANDWRITING_READER) if m.bundled}
 
 
 def _check(body: bytes, model) -> None:

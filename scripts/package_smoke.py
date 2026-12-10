@@ -59,7 +59,7 @@ def check_models(require: bool) -> str:
     from heocr import models
 
     folder = Path(heocr.__file__).resolve().parent / "models_data"
-    bundled = [m for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.SHEET_FLATTENER, models.LINE_READER, models.HANDWRITING_READER) if m.bundled]
+    bundled = [m for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.SHEET_FLATTENER, models.LINE_READER, models.PRINT_LINE_READER, models.HANDWRITING_READER) if m.bundled]
     from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256
     from heocr.ocr.ordernet import SHA256 as order_sha256
     from heocr.ocr.wayup import SHA256 as orient_sha256

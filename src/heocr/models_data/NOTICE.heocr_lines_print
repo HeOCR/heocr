@@ -1,9 +1,11 @@
-heocr_lines_print.onnx, HeOCR's line reader for old, pointed and literary print: an optional download
-(heocr --download-model heocr_lines_print), not part of the heocr wheel.
-sha256 6cfe4d23cc823aab4c2dee4de704555bbb4adbc3982cfe1793a8356ae4036ff8, 30,638,224 bytes.
+heocr-reader-print v1.1 (heocr_lines_print.onnx), HeOCR's line reader for old, pointed and literary print, part of
+the heocr package from 0.4.10 on.
+sha256 5575f751902fc9095c83d5ea8aaff2692ae770585e180a789f901690e8b9796d, 16,630,109 bytes.
 
-A neural network of 15.3 million parameters, stored in 16 bits, that reads one printed line of Hebrew, with and without
-niqqud, in square and in Rashi script. HeOCR trained it from scratch in December 2026, and it continues no other model.
+A neural network of 15.3 million parameters that reads one printed line of Hebrew, with and without niqqud, in square
+and in Rashi script. HeOCR trained it from scratch in December 2026, and it continues no other model. v1.1 is an int8
+copy of v1.0 (sha256 6cfe4d23cc823aab4c2dee4de704555bbb4adbc3982cfe1793a8356ae4036ff8, 30,638,224 bytes, weights in
+16 bits): the weights of its matrix products are stored in 8 bits, one scale per output channel.
 The weights are licensed under the Apache License, Version 2.0.
 
 It was trained on:

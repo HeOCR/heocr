@@ -112,7 +112,7 @@ class LoadTest(unittest.TestCase):
         self.assertTrue(models.LINE_READER.bundled)
         self.assertEqual(models.LINE_READER.suffix, ".onnx")
         self.assertIs(models.other_files()[models.LINE_READER.name], models.LINE_READER)
-        self.assertFalse(models.PRINT_LINE_READER.bundled)
+        self.assertTrue(models.PRINT_LINE_READER.bundled)  # since 0.4.10, the int8 v1.1
         self.assertIs(models.other_files()[models.PRINT_LINE_READER.name], models.PRINT_LINE_READER)
 
 

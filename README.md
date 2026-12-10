@@ -17,7 +17,7 @@ The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face 
 pip install heocr
 ```
 
-With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs, the network that flattens photographed sheets and the line reader that reads scans, so nothing more is downloaded. The release wheel is about 31 MB. The modern line reader is on by default for ordinary scans. Use `--no-ocr-line-reader` or Python's `ocr_line_reader=False` to read with Tesseract alone. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
+With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs, the network that flattens photographed sheets, the line readers of scans and of old, pointed and literary print, and the handwriting line reader, so nothing more is downloaded. The release wheel is about 87 MB. The modern line reader is on by default for ordinary scans. Use `--no-ocr-line-reader` or Python's `ocr_line_reader=False` to read with Tesseract alone. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
 
 ```python
 import heocr
@@ -74,7 +74,7 @@ Hebrew with sustained vowel marks. The hint requires at least two pages and
 five marked lines in the sample. It appears in `options.ocr.model_route` and
 on the command line unless quiet mode is on. Use `--no-ocr-pointed` or
 `ocr_pointed=False` to skip the hint. Run `heocr --download-model pointed`
-to install the pointed page model and line reader.
+to install the pointed page model (its line reader is in the release wheel).
 
 Automatic routing is experimental. Opt in with `--ocr-model auto`. Install the
 four measured models once, then use Automatic or a manual selector:
@@ -90,8 +90,8 @@ In Python, pass the same selector to `heocr.extract("scan.pdf", ocr_model="auto"
 On eligible OCR pages, Automatic uses the line reader for the chosen model.
 For a named print kind, use `heocr --download-model old-print`,
 `modern-literature` or `pointed` before selecting it. Each download brings
-the 5.7 MB Tesseract model and the shared 30.6 MB line reader, which is reused
-after the first download. `--download-model auto` fetches all four measured
+the kind's 5.7 MB Tesseract model; the line reader they share is in the release
+wheel. `--download-model auto` fetches all four measured
 models and shared OCR files, up to about 75 MB with an empty cache. Downloads
 are checked against their pinned sizes and SHA-256 digests. Extraction runs
 offline. On an Apple M4 core the modern line reader adds about 0.5 to 1 second
