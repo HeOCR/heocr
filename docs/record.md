@@ -287,7 +287,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
 - **Limits:** `page_limit_reached`, `time_limit_reached` (the rest is in `unread`).
 - **OCR model:** `bundled_model_unavailable` (a model asked for by name that the release wheel bundles is absent, as in the GitHub install, so OCR falls back to stock Tesseract when available); `routed_model_unavailable` (the same for the default model and for an auto-selected one, named by `ocr.model_route.unavailable`).
 - **Office and web:**
-  - `hidden_text_dropped`, `white_text_dropped`, `hidden_rows_read`, `hidden_columns_read`, `hidden_sheets_read`, `hidden_slides_read`;
+  - `hidden_text_dropped`, `white_text_dropped`, `hidden_rows_read`, `hidden_columns_read`, `hidden_sheets_read`, `hidden_slides_read`, `hidden_slides_not_read`;
   - `converted_by_libreoffice`;
   - `html_nesting_flattened`, `group_depth_flattened`;
   - `site_menu`, `site_footer_menu`, `browser_print`.
@@ -334,6 +334,7 @@ Reasons are an open list. Those in use:
 | `text_outside_page` | Characters drawn outside the page's visible box |
 | `html_rendered_by_script`, `html_too_large`, `html_truncated` | A web page filled in by JavaScript, or over a limit |
 | `page_limit`, `sheet_truncated`, `merges_not_applied`, `sheet_missing`, `sheet_not_read`, `slide_missing` | A limit reached, or a part missing |
+| `hidden_slide_not_read` | A PowerPoint slide hidden in the presentation, left out as PowerPoint leaves it out of a print or export; `pptx_hidden_slides` reads it |
 | `time_limit` | The document's time limit (`time_limit`) was reached: the pages, frames or embedded images not yet read |
 | `chart_not_read`, `smartart_not_read`, `xlsx_drawing_not_read`, `embedded_content_not_read`, `docx_altchunk_not_read` | Charts, drawings and embedded objects |
 

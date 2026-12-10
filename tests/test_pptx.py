@@ -121,14 +121,22 @@ class AroundTheSlideTest(unittest.TestCase):
         self.assertIn("להזכיר", rest)
         self.assertNotIn("7", rest)  # the notes page's slide number is not a note
 
-    def test_hidden_slides_and_shapes_are_read_and_flagged(self) -> None:
+    def test_hidden_slides_are_left_out_and_hidden_shapes_are_read_and_flagged(self) -> None:
         deck = Deck(slides=[Slide([shape([para("גלוי")], (50, 50, 300, 40)), shape([para("מוסתר")], (50, 150, 300, 40), hidden=True)]), Slide([shape([para("שקף מוסתר")], (50, 50, 300, 40))], hidden=True)])
         doc = extract(deck)
         flags = {b.text: b.flags for b in doc.blocks}
-        self.assertEqual(flags["גלוי"], [])
-        self.assertEqual(flags["מוסתר"], ["hidden_shape"])
-        self.assertEqual(flags["שקף מוסתר"], ["hidden_slide"])
+        self.assertEqual(flags, {"גלוי": [], "מוסתר": ["hidden_shape"]})
+        self.assertEqual([(u.reason, u.detail[:8]) for u in doc.unread], [("hidden_slide_not_read", "slide 2:")])
+        self.assertIn("hidden_slides_not_read", doc.flags)
+        self.assertNotIn("hidden_slides_read", doc.flags)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_hidden_slides_are_read_and_flagged_on_request(self) -> None:
+        deck = Deck(slides=[Slide([shape([para("גלוי")], (50, 50, 300, 40))]), Slide([shape([para("שקף מוסתר")], (50, 50, 300, 40))], hidden=True)])
+        doc = extract(deck, pptx_hidden_slides=True)
+        self.assertEqual({b.text: b.flags for b in doc.blocks}, {"גלוי": [], "שקף מוסתר": ["hidden_slide"]})
         self.assertIn("hidden_slides_read", doc.flags)
+        self.assertEqual(doc.unread, [])
 
     def test_smartart_text_charts_and_missing_pictures(self) -> None:
         deck = Deck(slides=[Slide([smartart(), chart((400, 50, 200, 200)), picture("rIdX")], smartart=["שלב ראשון", "שלב שני"])])

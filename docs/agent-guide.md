@@ -38,6 +38,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `font_cp1255_shifted` | Shifted font encoding detected and repaired; inspect repairs and affected text. |
 | `hidden_paragraph_dropped`, `white_paragraph_dropped`, `hidden_text_dropped` | Hidden or white text was excluded; inspect the source if it matters. |
 | `hidden_sheets_read`, `hidden_slides_read` | Hidden sheets or slides were included; decide whether to include them downstream. |
+| `hidden_slides_not_read` | Slides hidden in the presentation were left out (one `hidden_slide_not_read` entry each); pass `pptx_hidden_slides` to read them. |
 | `numbering_reference_unknown` | Word numbering references an unknown definition; check affected labels in the source. |
 | `date_format_locale_assumed` | Spreadsheet date formatting used an assumed locale; verify dates. |
 | `threaded_comments_read_as_notes` | Spreadsheet threaded comments were read as notes; retain them if comments matter. |
