@@ -126,18 +126,25 @@ class LineCropTest(unittest.TestCase):
 
     def test_a_neighbour_lines_cut_edge_does_not_make_two_lines(self):
         # 0.4.9: a line cropped from a page keeps the cut-off points or descenders of the line above it
-        def cropped(edge_rows, edge_strokes):
-            image = Image.new("L", (240, 48), "white")
+        def cropped(edge_rows, edge_strokes, bottom=False):
+            image = Image.new("L", (300, 60), "white")
             draw = ImageDraw.Draw(image)
-            for x in range(20, 220, 14):
-                draw.rectangle((x, 20, x + 7, 38), fill=0)       # the line itself: 19 rows
+            top = 0 if bottom else edge_rows + 4
+            for x in range(20, 280, 14):
+                draw.rectangle((x, top, x + 7, top + 18), fill=0)  # the line itself: 19 rows
+            strip = (top + 23, top + 22 + edge_rows) if bottom else (0, edge_rows - 1)
             for x in range(20, 20 + 14 * edge_strokes, 14):
-                draw.rectangle((x, 0, x + 3, edge_rows - 1), fill=0)  # a strip at the top edge
-            return image
-        band = text_band(cropped(8, 14))                          # 16% of the ink, under half the height
+                draw.rectangle((x, strip[0], x + 3, strip[1]), fill=0)  # a strip at the edge
+            return image.crop((0, 0, 300, top + 23 + edge_rows) if bottom else (0, 0, 300, top + 19))
+        band = text_band(cropped(8, 18))                          # under half the height, under a fifth of the ink
         self.assertIsNotNone(band)
         self.assertGreater(band[1], 8)                           # the band stops short of the neighbour's strip
-        self.assertIsNone(text_band(cropped(16, 14)))            # a second line nearly as tall still counts
+        # 12-10: a strip up to nine tenths of the line's height, under 0.40 of the ink, is a cut edge too
+        band = text_band(cropped(15, 18, bottom=True))
+        self.assertIsNotNone(band)
+        self.assertLess(band[3], 23)
+        self.assertIsNone(text_band(cropped(19, 18)))            # a second line as tall as the first still counts
+        self.assertIsNone(text_band(cropped(15, 19 * 2)))        # ... and so does a shorter one with as much ink
         self.assertIsNone(text_band(picture("two")))             # lines with a margin above them are both lines
 
     def test_speckled_paper_does_not_join_stacked_lines_into_one_band(self):

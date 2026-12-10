@@ -26,7 +26,7 @@ _MIN_INLINE_CODE_CONFIDENCE = 85
 _STACKED_VALLEY = .74
 
 
-_CUT_HEIGHT = .65  # a neighbour's cut edge is under this share of the line's height (DEV, 12-09)
+_CUT_HEIGHT = .90  # a neighbour's cut edge is under this share of the line's height (DEV, 12-10; .65 on 12-09)
 _CUT_INK = .40     # and holds under this share of the ink
 
 
@@ -106,8 +106,9 @@ def _without_cut_neighbours(groups, rows, height):
     """Set aside the cut edges of neighbour lines (0.4.9).
 
     A line cropped from a page often keeps a strip of the line above or below it: the vowel points, descenders or
-    ascenders of the neighbour, cut by the crop. Such a strip touches the top or bottom edge of the image, is clearly
-    shorter than the line itself and holds less ink. A second line of the image's own, even a tightly cropped one,
+    ascenders of the neighbour, cut by the crop, or most of the neighbour when the crop is loose. Such a strip touches
+    the top or bottom edge of the image, is shorter than the line itself (under nine tenths of its height) and holds
+    less ink. A second line of the image's own, even a tightly cropped one,
     is as tall as the first or carries as much ink, so it is still counted.
     """
     import numpy as np
