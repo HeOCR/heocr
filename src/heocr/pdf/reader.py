@@ -3130,6 +3130,7 @@ def _rest_has_ink(image, scale: float) -> bool:
 # to Tesseract at one resolution whatever the file says. A phone camera writes 72 dpi into every file, and at that size
 # Tesseract can miss most of a page; a table claimed over the whole page can read empty.
 PLAIN_REREAD_INK = 0.80  # of the ink outside every OCR line
+SKIPPED_LINES_INK = 0.10  # of the ink outside every OCR line: an image file is searched for skipped lines (DEV, 12-10)
 PLAIN_REREAD_DPI = 200
 PLAIN_REREAD_SURE = 70.0  # a word at least this confident counts
 PLAIN_REREAD_TIMES = 1.10  # its letters and digits must come to this many times all that the page had ...
@@ -4484,6 +4485,17 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 joined_camera_lines = len(result.lines) - len(joined.lines)
                 result = joined
                 flags = flags + ["ocr_camera_line_fragments_joined"]
+    if (page is None and recovery_eligible and extend_recovery and not signals.get("ocr_line_recovery") and not doc._photo
+            and outside_share >= SKIPPED_LINES_INK and not time_up(doc)):
+        # Then an image file (not a photo) whose gaps between lines held nothing to retry gets the pixel-line pass of
+        # scanned PDF pages, for whole lines Tesseract's layout skipped.
+        before_pixels = result
+        result = recover_pixel_lines(engine, gray, result, scale, outside_share, stop=lambda: time_up(doc), short=True,
+                                     line_reader=doc._crnn if _line_model_reads(doc) else None)
+        if result is not before_pixels:
+            pixel_gap_lines += len(result.lines) - len(before_pixels.lines)
+            short, outside_share = short_for_ink(gray, result)
+            flags = flags + ["ocr_pixel_lines_recovered"]
     spots_read, letters_added, spots_unread = 0, 0, []
     # Whether the page is read once more, plainly, and which reading stays, goes by its own reading, not by what is found beside it.
     mostly_unread = not result.lines or short and round(outside_share, 2) >= PLAIN_REREAD_INK
