@@ -102,6 +102,35 @@ def _lines_under_speckle(image) -> bool:
     return all(gap - margin <= .06 * (raw_peak - margin) for gap in gaps)
 
 
+_FLAT_WINDOW = 10  # the paper is estimated over a tenth of the image's height (DEV, 12-10)
+_FLAT_INK = .75     # a pixel under this share of the paper's brightness around it is ink
+
+
+def _lines_on_aged_paper(sample) -> bool:
+    """True when two or more lines show once the paper is flattened (0.4.9).
+
+    On aged paper (texture, stains, uneven light) the rows between two lines can be as dark as faded strokes, so the
+    image's ink seems to be one band. The paper's own brightness is estimated around every pixel (the brightest
+    pixels within a tenth of the image's height, smoothed), and ink is what is clearly darker than the paper there.
+    The lines then separate again; the cut edge of a neighbour line is set aside as in ``text_band``.
+    """
+    import numpy as np
+    from PIL import ImageFilter
+
+    size = max(5, (sample.height // _FLAT_WINDOW) | 1)
+    paper = sample.filter(ImageFilter.MaxFilter(size)).filter(ImageFilter.GaussianBlur(size))
+    ink = np.asarray(sample, float) < _FLAT_INK * np.maximum(1, np.asarray(paper, float))
+    rows = ink.sum(axis=1)
+    peak = int(rows.max())
+    occupied = np.flatnonzero(rows >= max(2, .08 * peak))
+    if peak < 2 or len(occupied) < 3:
+        return False
+    groups = np.split(occupied, np.flatnonzero(np.diff(occupied) > max(2, .06 * sample.height)) + 1)
+    groups = [group for group in groups if rows[group].sum() >= .13 * rows[occupied].sum()]
+    groups, _ = _without_cut_neighbours(groups, rows, sample.height)
+    return len(groups) >= 2
+
+
 def _without_cut_neighbours(groups, rows, height):
     """Set aside the cut edges of neighbour lines (0.4.9).
 
@@ -154,6 +183,8 @@ def text_band(image, *, veto: bool = True) -> tuple[int, int, int, int] | None:
         return None
     if _lines_under_speckle(image):
         return None  # lines on speckled paper, joined by the speckle
+    if _lines_on_aged_paper(sample):
+        return None  # lines on aged paper, joined by its texture, stains or uneven light
     top, bottom = int(groups[0][0]), int(groups[0][-1]) + 1
     # Include punctuation and vowel points above or below the main text band, but not a neighbour line's cut edge.
     pad = max(1, (bottom - top) // 4)
