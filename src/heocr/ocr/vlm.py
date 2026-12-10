@@ -22,7 +22,6 @@ import time
 
 from heocr.contract import Document, Unread, time_left, time_limit_reached, time_up
 from heocr.models import pin_sha256, sha256_of
-from heocr.ocr.vlm_tables import transcription
 
 PROMPT = ("Transcribe every visible word in this Hebrew document page in logical reading order. "
           "Keep the original spelling, punctuation, numbers and script. Use paragraphs for text and HTML "
@@ -308,6 +307,8 @@ def _page_markdown(doc: Document, index: int) -> str:
 
 
 def _replace_page(doc: Document, page, text: str, status: str) -> None:
+    from heocr.ocr.vlm_tables import transcription  # defusedxml: only when a page is replaced, so ``import heocr`` stays light
+
     blocks, invalid = transcription(text.replace("<incomplete/>", ""))
     for block in blocks:
         block.page, block.source, block.tool = page.index, "ocr", "heocr.ocr.vlm"
