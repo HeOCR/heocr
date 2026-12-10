@@ -159,6 +159,7 @@ def extract(
     join_tables: bool = False,
     join_paragraphs: bool = True,
     pptx_text_boxes: bool = False,
+    pptx_hidden_slides: bool = False,
     xlsx_merge_spans: bool = False,
     _ocr_fallback_to_stock: bool = False,
 ) -> Document:
@@ -818,6 +819,7 @@ def extract(
     if kind.format in ("docx", "xlsx", "pptx", "html", *CONVERSIONS):
         routes.born_digital(doc)
     doc._pptx_text_boxes = pptx_text_boxes and kind.format == "pptx"
+    doc._pptx_hidden_slides = pptx_hidden_slides and kind.format == "pptx"
     doc._xlsx_merge_spans = xlsx_merge_spans and kind.format == "xlsx"
     measured_route = ocr_model == "auto" or ocr_model in routes.ROUTES.values()
     try:

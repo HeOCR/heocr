@@ -1,7 +1,9 @@
 """The PPTX route (D4e): our own reading of PresentationML, slide by slide.
 
 - **Slides in order** (the presentation's slide list). Every block carries its slide's number
-  (``slide``, from 1). A hidden slide is read and flagged ``hidden_slide``.
+  (``slide``, from 1). A slide hidden in the presentation is not read, as PowerPoint leaves it out when it
+  prints or exports: it is one ``unread`` entry (``hidden_slide_not_read``). With ``pptx_hidden_slides`` it is read,
+  and its blocks are flagged ``hidden_slide``.
 - **Reading order by position:** a slide's shapes are grouped into rows (shapes whose vertical
   extents overlap by half the smaller one), rows top to bottom, and within a row right to left
   in an RTL deck (left to right otherwise). The title comes first. Groups are ordered the same way
@@ -550,6 +552,10 @@ class _SlideReader:
             self.doc.unread.append(Unread(scope="block", reason="slide_missing", detail=f"slide {self.number}: its part is missing"))
             return []
         hidden = (root.get("show") or "1").lower() in ("0", "false")
+        if hidden and not self.doc._pptx_hidden_slides:
+            self.doc.unread.append(Unread(scope="block", reason="hidden_slide_not_read",
+                                          detail=f"slide {self.number}: hidden in the presentation (read it with pptx_hidden_slides)"))
+            return []
         tree = root.find(P + "cSld/" + P + "spTree")
         items = self.deck.items(self.part, tree) if tree is not None else []
         blocks = self.items(items, detect_text_boxes=self.doc._pptx_text_boxes)
@@ -729,5 +735,7 @@ def read_pptx(body: bytes, doc: Document) -> None:
     doc.flags.append("deck_rtl" if rtl else "deck_ltr")
     if any("hidden_slide" in b.flags for b in blocks):
         doc.flags.append("hidden_slides_read")
+    if any(u.reason == "hidden_slide_not_read" for u in doc.unread):
+        doc.flags.append("hidden_slides_not_read")
     if not any(b.role == "body" for b in blocks):
         doc.flags.append("no_text")

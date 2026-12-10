@@ -179,6 +179,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
     parser.add_argument("--pptx-text-boxes", action="store_true",
                         help="mark distinct side-by-side native text boxes in PowerPoint")
+    parser.add_argument("--pptx-hidden-slides", action="store_true",
+                        help="read PowerPoint slides hidden in the presentation too (by default each is one unread entry)")
     parser.add_argument("--xlsx-merge-spans", action="store_true",
                         help="preserve native Excel merge spans across otherwise empty rows and columns")
     parser.add_argument("--ocr-boundary-punctuation", action="store_true",
@@ -397,6 +399,7 @@ def _main(argv: list[str] | None = None) -> int:
             max_pages=args.max_pages,
             time_limit=args.time_limit,
             pptx_text_boxes=args.pptx_text_boxes,
+            pptx_hidden_slides=args.pptx_hidden_slides,
             xlsx_merge_spans=args.xlsx_merge_spans,
             tables=args.tables,
             tables_models=args.tables_models,
