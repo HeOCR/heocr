@@ -249,9 +249,15 @@ class PhotoGapTest(unittest.TestCase):
                         )
                     return doc, probe.calls
 
-                with patch(
-                    "heocr.pdf.reader.recover_photo_lines",
-                    side_effect=lambda engine, image, result, dpi, **options: result,
+                with (
+                    patch(
+                        "heocr.pdf.reader.recover_photo_lines",
+                        side_effect=lambda engine, image, result, dpi, **options: result,
+                    ),
+                    patch(  # 0.4.9: the pixel-line pass for image files, too
+                        "heocr.pdf.reader.recover_pixel_lines",
+                        side_effect=lambda engine, gray, result, *args, **options: result,
+                    ),
                 ):
                     baseline, baseline_calls = extract()
                 doc, candidate_calls = extract()

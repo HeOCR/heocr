@@ -24,6 +24,7 @@ MAX_BANDS = 12
 THUMBNAIL = 1300
 BODY_MARGIN = 0.085
 MIN_MEAN_CONFIDENCE = 77
+LINE_READER_SURE = 0.80  # the line reader's confidence that takes a band Tesseract is unsure of (DEV, 12-10)
 _HEBREW = re.compile(r"[\u05d0-\u05ea]")
 
 
@@ -106,7 +107,7 @@ def _bands(boxes, height, minimum_width):
             yield x0, y0, x1, y1
 
 
-def _read(engine, gray, box, dpi, paper, border):
+def _read(engine, gray, box, dpi, paper, border, sure=None):
     x0, y0, x1, y1 = box
     crop = ImageOps.expand(gray.crop(box), border=border, fill=paper)
     result = engine.recognize(crop, dpi=dpi, psm=LINE_PSM)
@@ -115,7 +116,7 @@ def _read(engine, gray, box, dpi, paper, border):
     line, = result.lines
     if len(line.words) < 3 or len(_HEBREW.findall(line.text)) < 6:
         return None
-    if mean(word.confidence for word in line.words) < MIN_MEAN_CONFIDENCE:
+    if mean(word.confidence for word in line.words) < MIN_MEAN_CONFIDENCE and not (sure is not None and sure(crop)):
         return None
     def page_box(bounds):
         a, b, c, d = bounds
@@ -141,8 +142,25 @@ def _shaded(gray, box, paper):
     return max(tones) <= paper - SHADE_PAPER_DELTA and max(tones) - min(tones) <= SHADE_MAX_SPREAD
 
 
-def recover_pixel_lines(engine, gray, result, scale, outside_share, stop=lambda: False, *, short=True):
-    """Add new lines without re-reading or replacing the native text."""
+def recover_pixel_lines(engine, gray, result, scale, outside_share, stop=lambda: False, *, short=True, line_reader=None):
+    """Add new lines without re-reading or replacing the native text.
+
+    A band that Tesseract reads with low confidence (pointed or cantillated print, for one) is still taken as a line
+    when ``line_reader`` (the document's line reader, which reads every line of the page afterwards) reads it surely:
+    at least ``LINE_READER_SURE``, with as many Hebrew letters as Tesseract's reading needs."""
+    sure, vouched = None, {}
+    if line_reader is not None:
+        def sure(_crop):
+            # The line reader reads the band itself once (a tight grey crop, as it reads every line); it gives the
+            # same reading each time, so Tesseract's two framings are not asked to agree when it vouches.
+            if "band" not in vouched:
+                try:
+                    reading = line_reader.read_many([gray.crop(vouched["box"])])[0]
+                except Exception:  # a reader failure leaves Tesseract's gate as it was
+                    reading = None
+                vouched["band"] = (reading is not None and reading.confidence is not None
+                                   and reading.confidence >= LINE_READER_SURE and len(_HEBREW.findall(reading.text)) >= 6)
+            return vouched["band"]
     native = result.lines
     shaded_only = outside_share < MIN_UNCOVERED_INK
     eligible = outside_share >= SHADED_MIN_UNCOVERED_INK if shaded_only else short
@@ -176,21 +194,26 @@ def recover_pixel_lines(engine, gray, result, scale, outside_share, stop=lambda:
             break
         if any(_intersects(box, line.bbox) for line in accepted):
             continue
+        vouched.clear()
+        vouched["box"] = box
         try:
             a, b, c, d = box
             foreground = _foreground(gray.crop(box), min(25, max(5, round(.38 * typical) | 1)))
             flattened = foreground.point(lambda v: max(0, 255 - 3 * max(0, v - 17)))
-            first = _read(engine, flattened, (0, 0, c - a, d - b), dpi, paper, border=10)
-            confirm = (_read(engine, flattened, (0, 0, c - a, d - b), dpi, paper, border=20)
+            first = _read(engine, flattened, (0, 0, c - a, d - b), dpi, paper, border=10, sure=sure)
+            confirm = (_read(engine, flattened, (0, 0, c - a, d - b), dpi, paper, border=20, sure=sure)
                        if first and not stop() else None)
         except OcrUnavailable:
             continue
-        if first and confirm and first.text.split() == confirm.text.split():
+        # Tesseract's two framings agree, or, where it was unsure, the line reader read the band surely.
+        by_reader = bool(vouched.get("band"))
+        agree = first and confirm and (first.text.split() == confirm.text.split() or by_reader)
+        if agree:
             offset = lambda xyxy: [v + (a, b)[i % 2] for i, v in enumerate(xyxy)]
             line = replace(first, paragraph=paragraph, bbox=offset(first.bbox),
                            words=[replace(w, bbox=offset(w.bbox)) for w in first.words])
             accepted.append(line)
-            if shaded_only:
+            if shaded_only and not by_reader:  # a line the line reader reads surely needs no shading
                 if page_paper is None:
                     page_paper = paper_level(gray)
                 if not _shaded(gray, line.bbox, page_paper):

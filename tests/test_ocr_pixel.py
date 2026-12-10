@@ -67,6 +67,26 @@ class PixelLineTest(unittest.TestCase):
                 self.assertEqual(result.lines[1].text, self.text)
                 self.assertTrue(248 < result.lines[1].bbox[1] < result.lines[1].bbox[3] < 300)
 
+    def test_an_unsure_tesseract_line_is_taken_when_the_line_reader_reads_it_surely(self):
+        # 0.4.9: a skipped line of pointed print, on plain paper, that Tesseract reads with low confidence
+        paint(ImageDraw.Draw(self.gray), 262)
+
+        def unsure(image, dpi, psm):
+            y = image.height // 2
+            return OcrResult([line(self.text, (22, y - 4, image.width - 22, y + 4), confidence=55)])
+
+        engine = type("Reader", (), {"psm": 3, "recognize": staticmethod(unsure)})()
+        reading = lambda confidence: type("Reader", (), {"read_many": staticmethod(
+            lambda crops: [type("Reading", (), {"text": self.text, "confidence": confidence})() for _ in crops])})()
+        self.assertIs(recover_pixel_lines(engine, self.gray, self.original, 300 / 72, .35, short=False),
+                      self.original)                                      # Tesseract alone: not sure enough
+        self.assertIs(recover_pixel_lines(engine, self.gray, self.original, 300 / 72, .35, short=False,
+                                          line_reader=reading(.5)), self.original)  # an unsure line reader adds nothing
+        result = recover_pixel_lines(engine, self.gray, self.original, 300 / 72, .35, short=False,
+                                     line_reader=reading(.93))
+        self.assertEqual([l.text for l in result.lines], ["החצר מוארת בבוקר", self.text, "השער פתוח בערב"])
+        self.assertIs(result.lines[0], self.native[0])
+
     def test_moderate_unread_ink_requires_shading_in_the_crop_read_box(self):
         draw = ImageDraw.Draw(self.gray)
         draw.rectangle((224, 273, 557, 287), fill=108)
@@ -121,7 +141,7 @@ class PixelLineTest(unittest.TestCase):
                 with patch.object(engine, "recognize", create=True, side_effect=[first, control]):
                     self.assertIs(recover_pixel_lines(engine, self.gray, self.original, 300 / 72, .95), self.original)
 
-    def test_ocr_page_exposes_pixel_recovery_only_for_scanned_pdf(self):
+    def test_ocr_page_exposes_pixel_recovery_for_scanned_pdf_and_image_file(self):
         self.shaded_band()
         with TemporaryDirectory() as temp:
             (Path(temp) / "heb.traineddata").write_bytes(b"invented model")
@@ -143,5 +163,5 @@ class PixelLineTest(unittest.TestCase):
                 direct = heocr.extract(png.getvalue(), **options)
             self.assertIn("ocr_pixel_lines_recovered", scan.pages[0].flags)
             self.assertEqual(scan.pages[0].coverage["ocr_pixel_lines_recovered"], 1)
-            self.assertNotIn("ocr_pixel_lines_recovered", direct.pages[0].flags)
+            self.assertIn("ocr_pixel_lines_recovered", direct.pages[0].flags)  # 0.4.9: image files too
             self.assertEqual(heocr.validate(scan.to_dict()), [])
