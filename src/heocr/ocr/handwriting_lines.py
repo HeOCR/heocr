@@ -142,7 +142,7 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     page = doc.pages[first_page]
     blocks = [block for block in doc.blocks[first_block:] if block.text and block.text.strip()]
     text = " ".join(block.text for block in blocks)
-    lines = sum(len(block.lines) or 1 for block in blocks)
+    lines = sum(len(block.lines or ()) or 1 for block in blocks)
     why = _one_line(doc, page, text, lines, image)
     if why is None:
         return
