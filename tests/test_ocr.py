@@ -406,6 +406,28 @@ class OcrRouteTest(unittest.TestCase):
             self.assertEqual(c["image_regions"], c["image_regions_ocr"] + c["image_regions_small"] + c["image_regions_unread"] + c["image_regions_no_ocr_needed"])
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    def test_a_repeated_image_drawn_over_is_read_on_its_own_page(self) -> None:
+        # The same picture on three pages; on the third, a figure is drawn over it (a chart's bars or labels as
+        # vector paths). The first reading is copied only where the page shows what the first page showed.
+        from PIL import Image, ImageDraw
+
+        picture = Image.new("L", (400, 240), 255)
+        ImageDraw.Draw(picture).rectangle([20, 20, 200, 120], fill=0)
+        plain = PdfPage(lines=lines_block(HEBREW), rasters=[(50, 100, 495, 300, picture)])
+        drawn = PdfPage(lines=lines_block(HEBREW), rasters=[(50, 100, 495, 300, picture)],
+                        vector_paths=["0 g 330 280 90 40 re f"])
+        doc = heocr.extract(make_pdf([plain, plain, drawn]), tesseract=FAKE)
+        region_calls = [c for c in self.calls() if "--psm" in c and c[c.index("--psm") + 1] == "3"]
+        self.assertEqual(len(region_calls), 2)  # the first page, and the page drawn over
+        self.assertEqual(doc.pages[1].coverage["image_regions_repeated"], 1)
+        self.assertNotIn("image_regions_repeated", doc.pages[2].coverage)
+        self.assertEqual(doc.pages[2].coverage["image_regions_repeat_differs"], 1)
+        self.assertFalse(any("repeated_image_text" in b.flags for b in doc.blocks if b.page == 2))
+        for record in doc.pages:  # every region still lands in exactly one count
+            c = record.coverage
+            self.assertEqual(c["image_regions"], c["image_regions_ocr"] + c["image_regions_small"] + c["image_regions_unread"] + c["image_regions_no_ocr_needed"])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
     def test_different_images_are_each_read(self) -> None:
         from PIL import Image, ImageDraw
 
