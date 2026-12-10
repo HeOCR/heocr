@@ -1,4 +1,4 @@
-"""The handwriting line reader, heocr-reader-handwriting v1.1: ONNX Runtime, NumPy and Pillow only.
+"""The handwriting line reader, heocr-reader-handwriting v1.2: ONNX Runtime, NumPy and Pillow only.
 
 The model is HeOCR's handwriting recogniser (an HTR-VT network with a CTC output, its matrix weights stored in 8
 bits). This module reads one line image with it. For the same image, model, alphabet and priors it returns the same

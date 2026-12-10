@@ -228,7 +228,7 @@ class LineCropTest(unittest.TestCase):
             with self.subTest(options=options):
                 instances, mocked = engines(inputs)
                 with mocked:
-                    doc = heocr.extract(encoded(picture()), ocr_line_reader=False, **options)
+                    doc = heocr.extract(encoded(picture()), ocr_line_reader=False, **options, handwriting_lines=False)
                 self.assertEqual(doc.text.strip(), "שנינו")
                 self.assertEqual(doc.unread, [])
                 block, = doc.blocks
@@ -265,7 +265,7 @@ class LineCropTest(unittest.TestCase):
         modern = routes.model_for(routes.DEFAULT_DOMAIN)
         instances, mocked = engines({(modern, 7): result("פרק", 92)})
         with mocked, patch("heocr.ocr.line_crop.MAX_RENDER_PIXELS", max_pixels):
-            doc = heocr.extract(encoded(image), ocr_line_reader=False)
+            doc = heocr.extract(encoded(image), ocr_line_reader=False, handwriting_lines=False)
         recognized, = instances[modern].recognize.call_args.args
         self.assertLessEqual(recognized.width * recognized.height, max_pixels)
         self.assertEqual(doc.text.strip(), "פרק")
@@ -284,14 +284,15 @@ class LineCropTest(unittest.TestCase):
         inputs = {(modern, 7): result("דוגמה", 88), (old, 7): result("דוגמה אחרת", 99)}
         instances, mocked = engines(inputs, missing=(old,))
         with mocked:
-            doc = heocr.extract(encoded(picture()), ocr_line_reader=False)
+            doc = heocr.extract(encoded(picture()), ocr_line_reader=False, handwriting_lines=False)
         route = doc.options["ocr"]["model_route"]
         self.assertEqual(route["model"], modern)
         self.assertIn("old-print", route["probe_unavailable"])
         self.assertEqual(doc.text.strip(), "דוגמה")
         instances, mocked = engines(inputs)
         with mocked, patch("heocr.ocr._released_model_missing", return_value=False):
-            fixed = heocr.extract(encoded(picture()), ocr_model="modern-documents", ocr_line_reader=False)
+            fixed = heocr.extract(encoded(picture()), ocr_model="modern-documents", ocr_line_reader=False,
+                                  handwriting_lines=False)
         self.assertEqual(set(instances), {modern})
         self.assertEqual(fixed.options["ocr"]["model_route"]["mode"], "fixed")
         self.assertEqual(fixed.text.strip(), "דוגמה")
@@ -300,7 +301,7 @@ class LineCropTest(unittest.TestCase):
         modern = routes.model_for(routes.DEFAULT_DOMAIN)
         instances, mocked = engines({(modern, 13): result("דין", 80)})
         with mocked:
-            doc = heocr.extract(encoded(picture()), ocr_line_reader=False)
+            doc = heocr.extract(encoded(picture()), ocr_line_reader=False, handwriting_lines=False)
         self.assertEqual(doc.text.strip(), "דין")
         self.assertEqual(doc.pages[0].signals["ocr_line_crop_psm"], 13)
         self.assertEqual([call.kwargs["psm"] for call in instances[modern].recognize.call_args_list], [7, 13])

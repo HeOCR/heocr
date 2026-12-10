@@ -17,7 +17,7 @@ the repository does not hold them. A GitHub install has none of them.
 - `heocr_lines_modern.onnx`: the line reader of scans, HeOCR's own. Licence: `LICENSE.heocr_lines_modern`.
   Notice: `NOTICE.heocr_lines_modern`. Credits for the texts of its training sheets:
   `CREDITS.heocr_lines_modern.txt`.
-- `heocr_lines_handwriting.onnx`: the handwriting line reader, HeOCR's own (heocr-reader-handwriting v1.1), with its
+- `heocr_lines_handwriting.onnx`: the handwriting line reader, HeOCR's own (heocr-reader-handwriting v1.2), with its
   alphabet and decoder priors, which are in the repository (`heocr_lines_handwriting.alphabet.json`,
   `heocr_lines_handwriting.priors.json.gz`). Licence: `LICENSE.heocr_lines_handwriting`. Notice:
   `NOTICE.heocr_lines_handwriting`.
