@@ -5561,6 +5561,52 @@ def _repeat_region(doc: Document, index: int, box, record: dict, digest: str) ->
     return chars
 
 
+REPEAT_PRINT_REDUCE = 3  # repeated-image checks compare ink at a third of the render scale (about 100 dpi)
+REPEAT_INK_LEVEL = 160  # pixels darker than this are ink
+REPEAT_INK_DIFF_PX = 6  # more ink than this in one occurrence and not the other (a digit, at least) and they differ
+
+
+def _visible_print(rendered, box, drawn_boxes) -> tuple | None:
+    """What an image region shows on its page, for the repeated-image check: its ink at
+    REPEAT_PRINT_REDUCE, and where the page's own text-layer characters sit (read from the layer,
+    so not compared). Drawn over or clipped differently, the same image shows something else."""
+    from PIL import Image, ImageDraw
+
+    image, scale = rendered
+    crop = [int(box[0] * scale), int(box[1] * scale), int(box[2] * scale + 0.999), int(box[3] * scale + 0.999)]
+    if crop[2] - crop[0] < MIN_REGION_PX or crop[3] - crop[1] < MIN_REGION_PX:
+        return None
+    grey = image.crop(crop).convert("L").reduce(REPEAT_PRINT_REDUCE)
+    ink = grey.point(lambda v: 255 if v < REPEAT_INK_LEVEL else 0)
+    care = Image.new("L", grey.size, 255)
+    draw = ImageDraw.Draw(care)
+    k = scale / REPEAT_PRINT_REDUCE
+    for b in drawn_boxes:
+        if b[0] < box[2] and b[2] > box[0] and b[1] < box[3] and b[3] > box[1]:
+            draw.rectangle([(b[0] - box[0]) * k - 2, (b[1] - box[1]) * k - 2, (b[2] - box[0]) * k + 2, (b[3] - box[1]) * k + 2], fill=0)
+    return ink, care
+
+
+def _same_visible(first, this) -> bool:
+    """Whether two occurrences of one image show the same ink outside both pages' layer text
+    (a pixel of slack for placement). Unknown either side: not the same."""
+    from PIL import ImageChops, ImageFilter
+
+    if first is None or this is None:
+        return False
+    (ink_a, care_a), (ink_b, care_b) = first, this
+    if abs(ink_a.width - ink_b.width) > 1 or abs(ink_a.height - ink_b.height) > 1:
+        return False
+    size = (0, 0, min(ink_a.width, ink_b.width), min(ink_a.height, ink_b.height))
+    ink_a, ink_b = ink_a.crop(size), ink_b.crop(size)
+    care = ImageChops.multiply(care_a.crop(size), care_b.crop(size))
+    for x, y in ((ink_a, ink_b), (ink_b, ink_a)):
+        extra = ImageChops.multiply(ImageChops.subtract(x, y.filter(ImageFilter.MaxFilter(3))), care)
+        if sum(extra.histogram()[1:]) > REPEAT_INK_DIFF_PX:
+            return False
+    return True
+
+
 def _ocr_regions(
     doc: Document, index: int, page, width: float, height: float, boxes: list[list[float]], drawn_boxes, ocr_wanted: bool = True,
     layer_is_ocr: bool = False,
@@ -5649,7 +5695,19 @@ def _ocr_regions(
     # once, where it first appears. Each later occurrence gets a copy of that reading, placed in its own
     # box and flagged repeated_image_text, with no OCR: every page keeps its text, as running headers do.
     # Any unresolved region evidence is carried to its new page coordinates too.
-    repeated = [b for b in large if digest_of.get(id(b)) and digest_of[id(b)] in doc._regions_read]
+    # A repeat is copied only where it shows what the first occurrence showed: the same image drawn
+    # over (a chart's figures as paths, another picture) or clipped differently is read on its own.
+    rendered = None
+    repeated = []
+    for box in large:
+        record = doc._regions_read.get(digest_of.get(id(box)) or "")
+        if record is None:
+            continue
+        rendered = rendered or _render(page, frame_of(page))
+        if _same_visible(record.get("print"), _visible_print(rendered, box, drawn_boxes)):
+            repeated.append(box)
+        else:
+            counts["image_regions_repeat_differs"] = counts.get("image_regions_repeat_differs", 0) + 1
     if repeated:
         counts["image_regions_repeated"] = len(repeated)
         counts["image_regions_no_ocr_needed"] += len(repeated)
@@ -5671,7 +5729,7 @@ def _ocr_regions(
         counts["image_regions_unread"] += 1
 
     engine = engine_for(doc)
-    image, scale = _render(page, frame_of(page))
+    image, scale = rendered or _render(page, frame_of(page))
 
     def read_region(box) -> None:
         crop = [int(box[0] * scale), int(box[1] * scale), int(box[2] * scale + 0.999), int(box[3] * scale + 0.999)]
@@ -5777,6 +5835,7 @@ def _ocr_regions(
         if record is not None and record["box"] is box:
             record["blocks"] = [copy.deepcopy(b) for b in doc.blocks[mark:]]
             record["unread"] = list(doc.unread[first_unread:])
+            record["print"] = _visible_print((image, scale), box, drawn_boxes)
         if _place_region(doc, index, mark, box):
             counts["image_regions_placed"] = counts.get("image_regions_placed", 0) + 1
     return counts

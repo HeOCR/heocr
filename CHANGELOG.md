@@ -6,6 +6,13 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **A repeated image in a PDF is given an earlier page's reading only where it shows the same thing.** heocr reads an
+  image drawn on many pages (a letterhead, a logo, a slide background) once and copies that reading to the other pages.
+  The copy went by the image's own bytes, so a page where something was drawn over the image, or the image was clipped
+  differently, got text that page does not show. A copy is now made only when the region's ink, outside the page's own
+  text-layer characters, matches the first page's; otherwise the region is read on its own page
+  (``image_regions_repeat_differs`` in the page's coverage).
+
 - **A number range with an en dash in a Hebrew line of a PDF is read in order.** PDF producers draw "2020–2025" in a
   right-to-left line as "2025–2020" (the Unicode bidirectional algorithm makes a dash between numbers take the line's
   direction); heocr kept the drawn order. In a line with Hebrew letters, outside Latin text, a single dash between two
