@@ -31,12 +31,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from heocr.models import HANDWRITING_READER, LINE_READER, MODELS, PHOTO_DETECTOR, SHEET_FLATTENER, internal_model_name  # noqa: E402
+from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256  # noqa: E402
 from heocr.ocr.ordernet import SHA256 as ORDER_SHA256  # noqa: E402
 from heocr.ocr.wayup import SHA256 as ORIENT_SHA256  # noqa: E402
 
-# HeOCR's own small models live in the repository and are in every install: they are not fetched, but they are checked.
+# HeOCR's own small files live in the repository and are in every install: they are not fetched, but they are checked.
+# The handwriting reader's decoder files are among them: without them an installed reader cannot run (0.4.9 candidate,
+# 2026-12-10: pyproject had lost their package-data lines, and only an install showed it).
 ORIENT = "orient-v1.onnx"
-OWN = {ORIENT: (ORIENT_SHA256, "NOTICE.orient-v1"), "order.onnx": (ORDER_SHA256, "NOTICE.order")}
+OWN = {ORIENT: (ORIENT_SHA256, "NOTICE.orient-v1"), "order.onnx": (ORDER_SHA256, "NOTICE.order"),
+       "heocr_lines_handwriting.alphabet.json": (ALPHABET_SHA256, "NOTICE.heocr_lines_handwriting"),
+       "heocr_lines_handwriting.priors.json.gz": (PRIORS_SHA256, "NOTICE.heocr_lines_handwriting")}
 
 TARGET = ROOT / "src" / "heocr" / "models_data"
 
@@ -75,7 +80,7 @@ def _check_orient(names: list[str], read) -> None:
 
 
 def _own_model_line() -> str:
-    return "fetch_models: contains " + " and ".join(f"{name} (sha256 {sha256})" for name, (sha256, _) in OWN.items()) + " and their notices"
+    return "fetch_models: contains " + ", ".join(f"{name} (sha256 {sha256})" for name, (sha256, _) in OWN.items()) + " and their notices"
 
 
 def _check_wheel(path: Path, models) -> None:
