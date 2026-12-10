@@ -22,7 +22,7 @@ from heocr.identify import identify
 from heocr.ocr import routes
 from heocr.ocr.routes import FAST_MIX_DOC_V1, FAST_MIX_PROFILES, FAST_MIX_TABLE_PROFILES, FAST_MIX_V2
 from heocr.ocr.tesseract import DEFAULT_LANG, DEFAULT_PSM, _temporary_models, check_settings
-from heocr.ocr.vlm import HEAVY_MODEL, MODEL_ID as VLM_MODEL_ID, VlmConfig, VlmReader
+from heocr.ocr.vlm import VlmConfig
 from heocr.tableformer import TableFormerSession
 
 class _DefaultModel(str):
@@ -80,50 +80,6 @@ def _readers() -> dict[str, Reader]:
     from heocr.xlsx import read_xlsx
 
     return {"docx": read_docx, "pdf": read_pdf, "html": read_html, "xlsx": read_xlsx, "pptx": read_pptx, **{fmt: read_converted for fmt in CONVERSIONS}, **{fmt: read_image for fmt in IMAGE_FORMATS}}
-
-
-def _repair_document(doc):
-    from heocr.repairs import repair_hebrew_commas, repair_ocr_date_brackets, repair_ocr_ellipses, repair_ocr_sign_order
-
-    repair_hebrew_commas(doc)
-    repair_ocr_date_brackets(doc)
-    repair_ocr_ellipses(doc)
-    repair_ocr_sign_order(doc)
-
-
-def _extract_heavy(source, config, started, *, repairs, max_pages, time_limit, join_paragraphs, join_tables, form_fields):
-    from heocr.models import pin_sha256
-
-    body = _source_bytes(source)
-    kind = identify(body)
-    if kind.format not in ("pdf", *IMAGE_FORMATS):
-        raise ValueError("heavy-documents supports PDF and standalone image inputs")
-    doc = Document(hashlib.sha256(body).hexdigest(), len(body), kind.format, kind.evidence)
-    doc.options.update(repairs=bool(repairs), check_numbers=False, max_pages=max_pages, reading_order={"by": "vlm"},
-                       ocr={"engine": "vlm", "model": VLM_MODEL_ID, "adapter_sha256": pin_sha256(config.adapter_sha256),
-                            "max_new_tokens": config.max_new_tokens})
-    doc._max_pages, doc._join_paragraphs = max_pages, join_paragraphs
-    if time_limit is not None:
-        doc.options["time_limit"] = time_limit
-        doc._time_limit, doc._deadline = float(time_limit), started + time_limit
-    doc._vlm = VlmReader(config)
-    try:
-        _readers()[kind.format](body, doc)
-    finally:
-        doc._vlm = None
-    if repairs:
-        _repair_document(doc)
-    if form_fields:
-        from heocr.pdf.form_fields import mark
-
-        doc.options["form_fields"] = True
-        mark(doc)
-    if join_tables:
-        from heocr.pdf.table_continuations import mark
-
-        doc.options["join_tables"] = True
-        mark(doc)
-    return doc
 
 
 def extract(
@@ -224,8 +180,9 @@ def extract(
     ``handwriting_lines`` (on by default) reads a one-line image again with the bundled handwriting reader
     (heocr-reader-handwriting v1.1) when the print readers read it badly or not at all, and keeps that reading when
     it holds more Hebrew (``heocr.ocr.handwriting_lines``). Set it to False to keep the print reading always.
-    ``ocr_model="heavy-documents"`` with a ``VlmConfig`` selects the experimental whole-page
-    VLM reader for PDFs and images. Supplying ``vlm`` with the default model also opts in.
+    ``vlm`` (a ``VlmConfig``; opt-in heavy mode, a GPU in practice) reads every page heocr read by OCR again with
+    a whole-page vision model, Qwen3-VL-8B with a pinned HeOCR adapter, and keeps per page either that reading or
+    heocr's, by the v02 router (``heocr.ocr.vlm``). PDFs and image files only.
     ``reading_order`` is ``"network"`` by default: a small network bundled in the wheel orders the lines and
     pieces of pages read by OCR (``heocr.ocr.ordernet``), and where it is unsure heocr's rules do. Pages with a
     text layer keep the rules' order. ``"rules"`` leaves the order to the rules.
@@ -416,24 +373,6 @@ def extract(
         isinstance(time_limit, bool) or not isinstance(time_limit, (int, float)) or not math.isfinite(time_limit) or time_limit <= 0
     ):
         raise ValueError("time_limit must be a positive number of seconds, or None")
-    if ocr_model in (HEAVY_MODEL, VLM_MODEL_ID) or (isinstance(ocr_model, _DefaultModel) and vlm is not None):
-        if not isinstance(vlm, VlmConfig):
-            raise ValueError("heavy-documents needs a VlmConfig with a local base and a pinned adapter")
-        if (not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != DEFAULT_PSM or check_numbers not in (None, False)
-                or any((tesseract, ocr_router, ocr_category, ocr_specialist_config, ocr_layout, ocr_old_print_model,
-                        ocr_hybrid, ocr_hybrid_old_print, ocr_hybrid_confidence, ocr_hybrid_max_usd, ocr_capture_type,
-                        profile, phone_model, phone_model_sha256, ocr_line_v6, ocr_line_batch, ocr_number_batch,
-                        crnn_model, crnn_sha256, crnn_word_confidence, handwriting, tables, tables_models,
-                        photo_preprocess, ocr_phone_geometry, ocr_phone_tables, ocr_phone_max_edge,
-                        ocr_phone_latin_edges, ocr_oblique_rivok, ocr_issuer_staggered_lanes, ocr_footer_order,
-                        ocr_retry_empty, ocr_straighten_photos, ocr_flag_numbers, ocr_drop_leaders, ocr_tick_boxes,
-                        ocr_digit_boxes, ocr_under_stamps, ocr_try_turns, ocr_photo_pieces, ocr_line_reader,
-                        document_roles, form_scan_marks, form_grid_recovery))):
-            raise ValueError("heavy-documents needs Hebrew OCR and cannot combine with other OCR or layout options")
-        return _extract_heavy(source, vlm, started, repairs=repairs, max_pages=max_pages, time_limit=time_limit,
-                              join_paragraphs=join_paragraphs, join_tables=join_tables, form_fields=form_fields)
-    if vlm is not None:
-        raise ValueError("VlmConfig needs the heavy-documents OCR model")
     ocr_numbers = check_numbers is not None  # by default all numbers of scans are read a second time, and the doubtful ones of photos
     if check_numbers is None:
         check_numbers = "suspect"
@@ -591,6 +530,11 @@ def extract(
         raise ValueError("force_ocr needs OCR: it cannot be combined with ocr=False (--no-ocr)")
     if handwriting is not None and (not ocr or not isinstance(handwriting, HandwritingConfig)):
         raise ValueError("handwriting needs OCR and a HandwritingConfig")
+    if vlm is not None:
+        if not ocr or not isinstance(vlm, VlmConfig):
+            raise ValueError("vlm needs OCR and a VlmConfig")
+        if identify(body).format not in ("pdf", *IMAGE_FORMATS):
+            raise ValueError("the VLM reader reads PDFs and image files only")
     if (crnn_model is None) != (crnn_sha256 is None):
         raise ValueError("supply both crnn_model and crnn_sha256")
     if crnn_word_confidence and crnn_model is None:
@@ -900,7 +844,12 @@ def extract(
         if index < len(doc.pages):
             doc.pages[index].flags.append(f"table_detector_{table_detector}")
     if repairs:
-        _repair_document(doc)
+        from heocr.repairs import repair_hebrew_commas, repair_ocr_date_brackets, repair_ocr_ellipses, repair_ocr_sign_order
+
+        repair_hebrew_commas(doc)
+        repair_ocr_date_brackets(doc)
+        repair_ocr_ellipses(doc)
+        repair_ocr_sign_order(doc)
     from heocr.ocr import call_failures
 
     if document_roles and (kind.format == "pdf" or kind.format in IMAGE_FORMATS):
@@ -940,6 +889,10 @@ def extract(
         for block in doc.blocks:
             for line in block.lines or []:
                 line._align_words()
+    if vlm is not None:
+        from heocr.ocr.vlm import read_pages
+
+        read_pages(doc, body, vlm)
     return doc
 
 

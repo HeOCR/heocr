@@ -1135,13 +1135,12 @@ def read_pdf(body: bytes, doc: Document) -> None:
         suggest_pointed = (doc._ocr_settings or {}).pop("detect_pointed", False)
         verdict = document_is_rtl(pdf, pages)
         doc._rtl = verdict if verdict is not None else _language_is_rtl(doc)
-        repair_layer = doc._vlm is None and doc.options.get("repairs", True)
-        eth_fonts = eth_fonts_of(pdf, pages) if repair_layer else frozenset()
-        doc._shifted_fonts = shifted_fonts_of(pdf, pages) if repair_layer else {}
+        eth_fonts = eth_fonts_of(pdf, pages) if doc.options.get("repairs", True) else frozenset()
+        doc._shifted_fonts = shifted_fonts_of(pdf, pages) if doc.options.get("repairs", True) else {}
         if doc._shifted_fonts:
             doc._rtl = True  # its letters are Hebrew, though the layer shows none
             doc.flags.append("font_cp1255_shifted")
-        font_maps = _learn_font_maps(doc, pdf) if repair_layer else {}
+        font_maps = _learn_font_maps(doc, pdf) if doc.options.get("repairs", True) else {}
         digit_fonts = DigitFonts()
         for index in range(pages):
             if time_up(doc):
@@ -1192,8 +1191,6 @@ def read_pdf(body: bytes, doc: Document) -> None:
             routes.detect_pointed(doc, pages, preview)
     finally:
         pdf.close()
-    if doc._vlm is not None:
-        return
     if doc.options.get("repairs", True):
         _repair_rtl_brackets(doc)
         _repair_latin_wraps(doc)
@@ -1617,20 +1614,6 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     if text.unmapped:
         signals["text_layer_unmapped_glyphs"] = text.unmapped
         flags.append("text_layer_unmapped_glyphs")
-    if doc._vlm is not None:
-        from heocr.ocr.vlm import MAX_PIXELS
-
-        scale = _render_scale(page, min(160 / 72, math.sqrt(MAX_PIXELS / max(width * height, 1))))
-        bitmap = page.render(scale=scale)
-        try:
-            image = bitmap.to_pil().convert("RGB")
-        finally:
-            bitmap.close()
-        layer = "\n".join(line.text for line in built.lines)
-        record = Page(index, width, height, page_class, "vlm", signals,
-                      {"chars_total": text.chars_total, "chars_read": 0, "status": "unread"}, flags)
-        doc._vlm.read_page(doc, record, image, layer)
-        return
     if page_class in ("T1", "T2", "T3", "T6") and stats.text_objects and not text.invisible and stats.image_coverage < PAGE_IMAGE:
         routes.born_digital(doc)
     if shifted_chars:

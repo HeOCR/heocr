@@ -17,7 +17,8 @@ from heocr.ocr.routes import (
     CAPTURE_MODELS, DEFAULT_DOMAIN, DOMAINS, FAST_MIX_PROFILES, FAST_MIX_TABLE_PROFILES, candidates,
 )
 from heocr.ocr.specialists import CATEGORIES
-from heocr.ocr.vlm import MAX_NEW_TOKENS, VlmConfig
+from heocr.ocr.vlm import (ARMS as VLM_ARMS, BASE_MODEL as VLM_BASE, BASE_REVISION as VLM_REVISION,
+                           DEFAULT_ARM as VLM_DEFAULT_ARM, MAX_NEW_TOKENS as VLM_MAX_NEW_TOKENS, VlmConfig)
 
 _FORMATS = ("text", "markdown", "json", "docx", "xlsx", "csv", "forms")
 _BY_SUFFIX = {".md": "markdown", ".markdown": "markdown", ".json": "json", ".txt": "text", ".docx": "docx", ".xlsx": "xlsx", ".csv": "csv"}
@@ -219,13 +220,12 @@ def _parser() -> argparse.ArgumentParser:
                         help="select Otsu thresholding for phone photos, with optional 300 DPI retry for unread ink")
     parser.add_argument("-q", "--quiet", action="store_true", help="do not report unread parts on stderr (a missing OCR model is still reported)")
     parser.add_argument("--version", action="version", version=f"heocr {__version__}")
-    vlm = parser.add_argument_group("Whole-page VLM (--ocr-model heavy-documents)")
-    vlm.add_argument("--vlm-base", type=Path, metavar="DIR", help="local Qwen3-VL or Granite Docling V2 base snapshot")
-    vlm.add_argument("--vlm-adapter", metavar="DIR_OR_HF_REF", help="local LoRA directory or hf://OWNER/REPO@COMMIT")
-    vlm.add_argument("--vlm-adapter-sha256", metavar="HEX", help="expected SHA-256 of adapter_model.safetensors")
-    vlm.add_argument("--vlm-adapter-config-sha256", metavar="HEX", help="expected SHA-256 of adapter_config.json, required for Hub adapters")
+    vlm = parser.add_argument_group("Whole-page VLM (opt-in heavy mode; needs heocr[vlm], a GPU in practice)")
+    vlm.add_argument("--vlm-base", type=Path, metavar="DIR", help=f"local snapshot of {VLM_BASE} (revision {VLM_REVISION[:12]})")
+    vlm.add_argument("--vlm-adapter", metavar="DIR_OR_HF_REF", help="the adapter: local directory or hf://OWNER/REPO@COMMIT")
+    vlm.add_argument("--vlm-arm", choices=sorted(VLM_ARMS), help=f"which pinned adapter and decoding (default: {VLM_DEFAULT_ARM})")
     vlm.add_argument("--vlm-device", choices=("auto", "cpu", "cuda"), help="VLM device (default: CUDA when available, otherwise CPU)")
-    vlm.add_argument("--vlm-max-new-tokens", type=int, metavar="N", help=f"generation limit per page (default: {MAX_NEW_TOKENS})")
+    vlm.add_argument("--vlm-max-new-tokens", type=int, metavar="N", help=f"generation limit per page (default: {VLM_MAX_NEW_TOKENS})")
     return parser
 
 
@@ -313,13 +313,13 @@ def _main(argv: list[str] | None = None) -> int:
         parser.error(f"a {'Word' if fmt == 'docx' else 'workbook'} file is not shown on a terminal: give -o FILE.{fmt}, or redirect the output")
     try:
         vlm = None
-        if any(value is not None for value in (args.vlm_base, args.vlm_adapter, args.vlm_adapter_sha256,
-                                               args.vlm_adapter_config_sha256, args.vlm_device, args.vlm_max_new_tokens)):
-            if args.vlm_base is None or args.vlm_adapter is None or args.vlm_adapter_sha256 is None:
-                raise ValueError("VLM needs --vlm-base, --vlm-adapter and --vlm-adapter-sha256")
-            vlm = VlmConfig(args.vlm_base, args.vlm_adapter, args.vlm_adapter_sha256,
-                            adapter_config_sha256=args.vlm_adapter_config_sha256, device=args.vlm_device or "auto",
-                            max_new_tokens=MAX_NEW_TOKENS if args.vlm_max_new_tokens is None else args.vlm_max_new_tokens)
+        if any(value is not None for value in (args.vlm_base, args.vlm_adapter, args.vlm_arm, args.vlm_device,
+                                               args.vlm_max_new_tokens)):
+            if args.vlm_base is None or args.vlm_adapter is None:
+                raise ValueError("the VLM reader needs --vlm-base and --vlm-adapter")
+            vlm = VlmConfig(args.vlm_base, args.vlm_adapter, arm=args.vlm_arm or VLM_DEFAULT_ARM,
+                            device=args.vlm_device or "auto",
+                            max_new_tokens=VLM_MAX_NEW_TOKENS if args.vlm_max_new_tokens is None else args.vlm_max_new_tokens)
         handwriting = None
         if args.handwriting is not None:
             handwriting = HandwritingConfig(
