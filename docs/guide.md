@@ -993,6 +993,10 @@ Successful lines are emitted in Kraken's reading order as `source: ocr` and `ocr
 
 ## Whole-page VLM reading (opt-in heavy mode)
 
+**What it is for: table structure.** On HeOCR's development pages of tables it rebuilt the rows, columns and
+merged cells much more faithfully than heocr alone, while reading the cell values about as well as heocr does, not
+better. Use it when you need a table's layout; it does not make the text itself more accurate.
+
 This is not on by default and does not run on a laptop CPU in reasonable time: it needs the `heocr[vlm]` extra
 (PyTorch, transformers 4.57.6, peft 0.18.1) and in practice one GPU with about 20 GB of memory (bf16). heocr first reads
 the document as it always does. Then every page it read by OCR, of a PDF or an image file, is read again by a
