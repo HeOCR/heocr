@@ -22,6 +22,7 @@ from heocr.identify import identify
 from heocr.ocr import routes
 from heocr.ocr.routes import FAST_MIX_DOC_V1, FAST_MIX_PROFILES, FAST_MIX_TABLE_PROFILES, FAST_MIX_V2
 from heocr.ocr.tesseract import DEFAULT_LANG, DEFAULT_PSM, _temporary_models, check_settings
+from heocr.ocr.vlm import VlmConfig
 from heocr.tableformer import TableFormerSession
 
 class _DefaultModel(str):
@@ -145,6 +146,7 @@ def extract(
     crnn_sha256: str | None = None,
     crnn_word_confidence: bool = False,
     handwriting: HandwritingConfig | None = None,
+    vlm: VlmConfig | None = None,
     check_numbers: str | bool | None = None,
     form_fields: bool = False,
     form_scan_marks: bool = False,
@@ -178,6 +180,9 @@ def extract(
     ``handwriting_lines`` (on by default) reads a one-line image again with the bundled handwriting reader
     (heocr-reader-handwriting v1.1) when the print readers read it badly or not at all, and keeps that reading when
     it holds more Hebrew (``heocr.ocr.handwriting_lines``). Set it to False to keep the print reading always.
+    ``vlm`` (a ``VlmConfig``; opt-in heavy mode, a GPU in practice) reads every page heocr read by OCR again with
+    a whole-page vision model, Qwen3-VL-8B with a pinned HeOCR adapter, and keeps per page either that reading or
+    heocr's, by the v02 router (``heocr.ocr.vlm``). PDFs and image files only.
     ``reading_order`` is ``"network"`` by default: a small network bundled in the wheel orders the lines and
     pieces of pages read by OCR (``heocr.ocr.ordernet``), and where it is unsure heocr's rules do. Pages with a
     text layer keep the rules' order. ``"rules"`` leaves the order to the rules.
@@ -525,6 +530,11 @@ def extract(
         raise ValueError("force_ocr needs OCR: it cannot be combined with ocr=False (--no-ocr)")
     if handwriting is not None and (not ocr or not isinstance(handwriting, HandwritingConfig)):
         raise ValueError("handwriting needs OCR and a HandwritingConfig")
+    if vlm is not None:
+        if not ocr or not isinstance(vlm, VlmConfig):
+            raise ValueError("vlm needs OCR and a VlmConfig")
+        if identify(body).format not in ("pdf", *IMAGE_FORMATS):
+            raise ValueError("the VLM reader reads PDFs and image files only")
     if (crnn_model is None) != (crnn_sha256 is None):
         raise ValueError("supply both crnn_model and crnn_sha256")
     if crnn_word_confidence and crnn_model is None:
@@ -879,6 +889,10 @@ def extract(
         for block in doc.blocks:
             for line in block.lines or []:
                 line._align_words()
+    if vlm is not None:
+        from heocr.ocr.vlm import read_pages
+
+        read_pages(doc, body, vlm)
     return doc
 
 

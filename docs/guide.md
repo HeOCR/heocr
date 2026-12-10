@@ -991,6 +991,45 @@ In Python, pass `handwriting=heocr.HandwritingConfig(model, sha256, mode="force"
 
 Successful lines are emitted in Kraken's reading order as `source: ocr` and `ocr.engine: kraken`, with page-point boxes and unverified confidence. Kraken and both model digests appear in the record. Wide images receive white padding below the original pixels to bound the segmenter's internal width. Boxes are clipped to the original image. The `handwriting_*` flags record the route or its fallback. Backend failure, an empty or incomplete reading, and padding beyond the pixel budget fall back to ordinary OCR. Ink outside recognized lines can mark a successful reading partial.
 
+## Whole-page VLM reading (opt-in heavy mode)
+
+This is not on by default and does not run on a laptop CPU in reasonable time: it needs the `heocr[vlm]` extra
+(PyTorch, transformers 4.57.6, peft 0.18.1) and in practice one GPU with about 20 GB of memory (bf16). heocr first reads
+the document as it always does. Then every page it read by OCR, of a PDF or an image file, is read again by a
+whole-page vision model: Qwen3-VL-8B-Instruct (revision `0c351dd0`) with a HeOCR LoRA adapter trained to write
+Hebrew pages as paragraphs and HTML tables. For each page one reading is kept, by the *v02 router*:
+
+- heocr's page is kept when the model's reading has no table cell, or when the reading did not end cleanly (it hit
+  the token limit, said `<incomplete/>`, or was stopped for looping) and has fewer than half as many words as heocr's page;
+- otherwise the model's page replaces heocr's, tables included.
+
+Pages with a text layer keep heocr's reading and are not sent to the model. Readings are greedy (the same input gives
+the same output), with a repetition penalty of 1.05 and a stop when the end of the reading starts repeating itself.
+Which adapter is used, and how it decodes, is a pinned *arm*: `--vlm-arm v4` (the default) or `v5`, which also stops on
+three identical table rows and reads a page that did not end cleanly a second time with a stronger penalty.
+The adapter files are checked against the arm's SHA-256 pins before they load.
+
+```sh
+heocr scan.pdf -f markdown --vlm-base /path/to/Qwen3-VL-8B-Instruct --vlm-adapter /path/to/adapter
+```
+
+```python
+from heocr import VlmConfig, extract
+
+document = extract("scan.pdf", vlm=VlmConfig(base=base_directory, adapter=adapter_directory))
+```
+
+The adapter can also be a Hugging Face reference with a full commit, `hf://OWNER/REPO@COMMIT`; only its two adapter files
+are fetched. The base must be a local snapshot; when it is a Hugging Face cache snapshot its revision is checked.
+In the record, `options.vlm` names the arm, the base revision, the adapter and prompt SHA-256 and the router, and each
+page read by the model has `signals.vlm`: its status, whether the second reading was used, which reading was kept and
+why, the time and the SHA-256 of the model's text. A page the model's reading replaced has route `vlm` and the flag
+`vlm_unverified`; its blocks carry no word or cell coordinates, and heocr's notes on that page go with heocr's reading.
+A model reading that was kept although it did not end cleanly is an unread entry (`vlm_truncated`, `vlm_incomplete`,
+`vlm_loop_stopped`, `vlm_row_stopped`); a page where the model failed keeps heocr's reading with `vlm_inference_failed`;
+a missing runtime or a wrong adapter is one `vlm_unavailable` entry and heocr's reading stays as it is.
+`time_limit` covers the model's pages too.
+
 ## Reading the record
 
 A block of `notice.pdf`, from `heocr notice.pdf -f json`:
