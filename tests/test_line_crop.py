@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import heocr
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from heocr.cli import main
 from heocr.ocr import routes
@@ -146,6 +146,22 @@ class LineCropTest(unittest.TestCase):
         self.assertIsNone(text_band(cropped(19, 18)))            # a second line as tall as the first still counts
         self.assertIsNone(text_band(cropped(15, 19 * 2)))        # ... and so does a shorter one with as much ink
         self.assertIsNone(text_band(picture("two")))             # lines with a margin above them are both lines
+
+    def test_aged_paper_does_not_join_two_lines_into_one_band(self):
+        # 0.4.9: a stain between two faded lines fills the whitespace between them (the band of the line-crop route)
+        def aged(lines):
+            width, height = 420, 40 + 26 * lines
+            paper = Image.linear_gradient("L").resize((width, height)).point(lambda v: 225 - v // 6)
+            draw = ImageDraw.Draw(paper)
+            for row in range(lines):
+                top = 20 + 26 * row
+                for x in range(20, 400, 15):
+                    draw.rectangle((x, top, x + 8, top + 17), fill=90)  # faded strokes
+            if lines == 2:
+                draw.rectangle((0, 38, width, 45), fill=170)  # the stain between the lines
+            return paper.filter(ImageFilter.GaussianBlur(2))
+        self.assertIsNone(text_band(aged(2), veto=False))
+        self.assertIsNotNone(text_band(aged(1), veto=False))     # one line on the same paper is still one band
 
     def test_speckled_paper_does_not_join_stacked_lines_into_one_band(self):
         self.assertIsNotNone(text_band(aged(1)))
