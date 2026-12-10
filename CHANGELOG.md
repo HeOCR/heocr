@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Handwritten lines go to the handwriting reader more often, and pointed print never does.** Every one-line image (a line-crop, or a page read as one line with less text than its ink holds and at least as wide as it is high) is now read by both the handwriting reader and the print line reader, and the surer reading of the line wins. When the print line reader gives no reading, the handwriting reading is kept when it is richer than the page reading, or, when it is not, only when it is sure. A page reading whose letters mostly carry points is pointed print and is never replaced: the handwriting reader writes no points. The page records the decision in `signals.handwriting_lines` and `signals.print_line`.
+
 - **Numbers in PDFs saved by Word 2007 and 2010 are read as the page shows them.** Word's "Save as PDF" writes a
   text map that decodes some digit glyphs as other digits (a "2012" on the page read as "1161"), and several glyphs as
   the same digit, so the layer's numbers were wrong while its words were right. heocr now checks each embedded
