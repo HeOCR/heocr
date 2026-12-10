@@ -829,6 +829,15 @@ class BundledAndRoutesTest(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, f"expected exactly one models_data/{missing}"):
                     fetch_models(args)
 
+    def test_the_model_fetcher_runs_without_the_package_dependencies(self) -> None:
+        """The publish job runs scripts/fetch_models.py with only build and twine installed: importing heocr must not need
+        defusedxml or the other run-time dependencies (#491 imported defusedxml at import time)."""
+        root = Path(__file__).resolve().parents[1]
+        code = ("import sys\nfor name in ('defusedxml', 'numpy', 'onnxruntime', 'PIL', 'pypdfium2'):\n    sys.modules[name] = None\n"
+                "sys.path[:0] = ['src', '.']\nimport heocr, heocr.models\nfrom scripts import fetch_models\n")
+        run = subprocess.run([sys.executable, "-I", "-c", code], cwd=root, capture_output=True, text=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stderr[-800:])
+
     def test_package_data_ships_every_tracked_decoder_file(self) -> None:
         """pyproject's package-data must name each data file the installed code opens (lost once on a carry to main)."""
         import tomllib
