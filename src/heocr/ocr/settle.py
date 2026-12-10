@@ -328,6 +328,23 @@ def _number_first(text: str, first: str) -> str:
     return _NUMBER_AFTER.sub(swap, text)
 
 
+_HEBREW_MARKS = {ord("״"): '"', ord("׳"): "'"}
+_IN_WORD_QUOTE = re.compile(r"(?<=[א-ת])[\"'](?=[א-ת])")
+
+
+def quotes_as_seen(text: str, words) -> str:
+    """The line with the form of geresh and gershayim that Tesseract's reading of it uses, where that reading uses one
+    form only: the typed ``'`` and ``"`` or the Hebrew ``׳`` and ``״``. The reader of older print learnt the Hebrew marks
+    from its training texts and writes them where a modern font prints a typed quote, which Tesseract reads as it is."""
+    seen = "".join(word for word, _ in words)
+    typed, hebrew = any(c in seen for c in "\"'"), any(c in seen for c in "״׳")
+    if typed and not hebrew:
+        return text.translate(_HEBREW_MARKS)
+    if hebrew and not typed:  # only inside a word: a typed quote at a word's edge is a quotation mark
+        return _IN_WORD_QUOTE.sub(lambda m: "״" if m[0] == '"' else "׳", text)
+    return text
+
+
 def pointed_words(text: str, words) -> str:
     """The model's line with Tesseract's niqqud on single words that it has none for, as old books point names and rare words. Only where the
     letters are the same and Tesseract has two marks or more: in unpointed old print a single mark is mostly a speck."""
