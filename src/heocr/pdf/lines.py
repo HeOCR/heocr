@@ -91,6 +91,12 @@ class Atom:
     type_size: float = 0.0  # in points on the page, where it tells the letters' size better than a tall box; else 0
     run: tuple[int, int] = (0, 0)  # the text object the PDF draws it in, and that object's font; zeros where not known
     column_em: float = 0.0  # painted font size when the character box is unusually tight
+    # A digit drawn by a font whose text map its own cmap contradicts (pdf.fontdigits), which its glyph did not
+    # settle: the glyph ((font key, box)) and the digits that box allows ("" when it allows none or is not known).
+    unsure_digit: bool = False
+    digit_glyph: tuple | None = None
+    digit_options: str = ""
+    layer_text: str = ""  # with ``repaired``: the digit the text layer gave (font_digit_glyphs, font_digits_by_ocr)
 
     @property
     def cx(self) -> float:

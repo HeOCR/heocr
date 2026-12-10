@@ -255,6 +255,38 @@ CP1255_SHIFTED_FONT = Rule(
     ),
 )
 
+FONT_DIGIT_GLYPHS = Rule(
+    rule_id="font_digit_glyphs",
+    reason=(
+        "Some producers (Word 2007/2010 Save as PDF) write a text map that sends digit glyphs to other digits "
+        "(the glyph drawn as 2 decodes as 0). The page shows the digit; the font's own cmap says which glyph it is."
+    ),
+    example=("0510", "2012"),
+    formats=("pdf",),
+    evidence=(
+        "the embedded TrueType font's own cmap gives the glyph the text map reaches for a digit to another "
+        "digit (heocr.pdf.fontdigits), and the box of the glyph drawn is the box of exactly one of the font's "
+        "digit glyphs, to 0.003 em, or, fitting none, of exactly one other glyph in its cmap (a slash "
+        "decoded as a digit)"
+    ),
+)
+
+FONT_DIGITS_BY_OCR = Rule(
+    rule_id="font_digits_by_ocr",
+    reason=(
+        "The same broken text maps as font_digit_glyphs, where the glyph's box does not tell the digit (two "
+        "digit glyphs of one size): the digit is read from the page's image."
+    ),
+    example=("0510", "2012"),
+    formats=("pdf",),
+    evidence=(
+        "OCR of the number's own image (eng) gives exactly its number of digits, keeps its settled digits and "
+        "gives each unsure one a digit its glyph's box allows, and is confident or agrees with a second "
+        "reading; or the document learned the glyph from three such readings that agree, and none that "
+        "disagrees"
+    ),
+)
+
 
 def cp1255_shifted_font(text: str) -> tuple[str, Counter]:
     """Every Latin-1 or private-use cp1255 code → its Hebrew letter. The per-font evidence is checked
@@ -284,7 +316,7 @@ RULES: dict[str, Rule] = {
     for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS,
                  LATIN_WRAP_BRACKETS, HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
                  OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
-                 REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT)
+                 REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
 }
 
 
@@ -708,3 +740,28 @@ def reversed_digit_groups(text: str) -> tuple[str, Counter]:
         changes[(text, fixed)] += 1
         return fixed, changes
     return text, changes
+
+
+def font_digit_glyphs(text: str, shown: str | None = None) -> tuple[str, Counter]:
+    """The repair's text change: the token's digits replaced, in order, by the digits shown (separators
+    kept). The contradicted font and each glyph's digit are found by ``heocr.pdf.fontdigits``; the default
+    ``shown`` is the rule's example."""
+    shown = shown if shown is not None else "2012"
+    digits = iter(shown)
+    changes: Counter = Counter()
+    out = []
+    for ch in text:
+        if ch.isdigit():
+            new = next(digits, ch)
+            if new != ch:
+                changes[(ch, new)] += 1
+            out.append(new)
+        else:
+            out.append(ch)
+    return "".join(out), changes
+
+
+def font_digits_by_ocr(text: str, reading: str | None = None) -> tuple[str, Counter]:
+    """The same text change as ``font_digit_glyphs``, with the digits OCR read (checked by
+    ``heocr.pdf.reader._settle_unsure_digits``)."""
+    return font_digit_glyphs(text, reading)

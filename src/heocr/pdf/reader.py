@@ -58,6 +58,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
 )
 from heocr.pdf import numberflags, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
+from heocr.pdf.fontdigits import DigitFont, DigitFonts, char_shape
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
 from heocr.pdf.lines import TALL_BOX_EM, TIGHT_BOX_EM, WRONG_SIZE_EM, Atom, PageLines, build_lines, has_hebrew, line_is_rtl, logical_text, paragraphs
@@ -142,6 +143,7 @@ class PageText:
     controls: int = 0
     unmapped: int = 0
     collapsed_mapping: int = 0
+    misdrawn_digits: int = 0  # digits drawn by a font whose text map contradicts the font's own cmap (fontdigits)
     invisible: int = 0
     lone_surrogates: int = 0
     rotated: int = 0  # characters drawn at an angle (vertical or rotated text) and not built into lines
@@ -203,14 +205,17 @@ def _mark_collapsed_mapping(textpage, objects) -> int:
     return count
 
 
-def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | None = None, all_fonts: bool = False, shifted: dict | None = None) -> PageText:
+def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | None = None, all_fonts: bool = False, shifted: dict | None = None,
+              digit_fonts: DigitFonts | None = None, repair: bool = True) -> PageText:
     """Characters with loose boxes, in page coordinates with the origin at the top left.
 
     ``eth_fonts`` names the fonts whose ð is a broken נ (``latin1_eth_nun``, decided per font
     by ``eth_fonts_of``); in those fonts the character is restored and marked as repaired.
     ``font_maps`` (font -> {code: letter}) are the maps ``font_private_use_by_ocr`` learned for this
     document. Atoms carry their font name for private-use codes, or for every character with
-    ``all_fonts``.
+    ``all_fonts``. With ``digit_fonts`` (the document's, ``heocr.pdf.fontdigits``), a digit drawn by a font
+    whose text map contradicts it is counted, and with ``repair`` takes the digit its glyph is when the
+    glyph's box tells, and is otherwise marked unsure for ``_settle_unsure_digits``.
     """
     import pypdfium2.raw as raw
 
@@ -222,6 +227,7 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
     frame = frame_of(page)
     try:
         count = raw.FPDFText_CountChars(textpage)
+        digit_fonts_here = _contradicted_fonts(raw, textpage, count, digit_fonts) if digit_fonts is not None else {}
         skip_next = False
         skip = 0
         after_space = False
@@ -260,6 +266,12 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 sign, size = _spelled_out(raw, textpage, index, count, obj)
                 if sign:
                     ch, skip = sign, size - 1
+            digit = None
+            if digit_fonts_here and not unmapped and "0" <= ch <= "9":
+                digit = digit_fonts_here.get(ctypes.cast(raw.FPDFTextObj_GetFont(obj), ctypes.c_void_p).value)
+            if digit is not None:
+                digit = _glyph_digit(raw, textpage, index, ch, *digit, repair)
+                out.misdrawn_digits += 1
             if not unmapped and unicodedata.category(ch) == "Cc" and ch != "\t":
                 out.controls += 1
                 continue
@@ -298,6 +310,8 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                     ch, repaired = font_maps[font][ch], repairs.FONT_PRIVATE_USE_BY_OCR.rule_id
             elif all_fonts and not ch.isspace():
                 font = _font_name(raw, textpage, index)
+            if digit is not None and digit.shown:
+                ch, repaired = digit.shown, repairs.FONT_DIGIT_GLYPHS.rule_id
             if ch == "ð" and eth_fonts and _font_name(raw, textpage, index) in eth_fonts:
                 ch, repaired = "נ", repairs.LATIN1_ETH_NUN.rule_id
             if unmapped and repaired is None:
@@ -329,6 +343,10 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             for char in characters:
                 atom = Atom(char, *box, size or 1.0, index, repaired, font, after_space=follows_space,
                             type_size=em if tall else 0.0, run=run, column_em=em if tight else 0.0)
+                if digit is not None:
+                    atom.unsure_digit, atom.digit_glyph, atom.digit_options = digit.unsure, digit.glyph, digit.options
+                    if digit.shown:
+                        atom.layer_text = digit.layer
                 if rotated:
                     out.rotated += 1
                     out.rotated_atoms.append((atom, round(math.degrees(frame.angle(angle))) % 360))
@@ -347,6 +365,179 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
     finally:
         textpage.close()
     _attach_marks(out.atoms, marks)
+    return out
+
+
+@dataclass
+class _GlyphDigit:
+    """What a digit drawn by a contradicted font is: settled by its glyph, or unsure."""
+
+    layer: str  # the digit the text layer gives
+    shown: str = ""  # the digit (or other character) its glyph is, where that differs from the layer's (font_digit_glyphs)
+    unsure: bool = False  # the glyph did not tell: left to _settle_unsure_digits
+    glyph: tuple | None = None  # when unsure: (font key, glyph shape), the shape None where it is not known
+    options: str = ""  # the digits whose glyphs have that shape
+
+
+def _contradicted_fonts(raw, textpage, count: int, digit_fonts: DigitFonts) -> dict[int, tuple]:
+    """The fonts (by handle) drawing digits on the page whose text map the font contradicts, with their
+    document key and ``DigitFont``."""
+    drawn: dict[int, tuple[object, set[int]]] = {}
+    for index in range(count):
+        code = raw.FPDFText_GetUnicode(textpage, index)
+        if not 0x30 <= code <= 0x39:
+            continue
+        obj = raw.FPDFText_GetTextObject(textpage, index)
+        font = raw.FPDFTextObj_GetFont(obj) if obj else None
+        if font:
+            drawn.setdefault(ctypes.cast(font, ctypes.c_void_p).value, (font, set()))[1].add(code)
+    out = {}
+    for handle, (font, codes) in drawn.items():
+        found = digit_fonts.font(raw, font, codes)
+        if found is not None:
+            out[handle] = found
+    return out
+
+
+def _glyph_digit(raw, textpage, index: int, layer: str, key, font: DigitFont, repair: bool) -> _GlyphDigit:
+    """The digit a contradicted font draws at ``index``: its glyph's box names one digit of the font, or,
+    fitting none, one other character of it; otherwise it is unsure. With repairs off the layer's digit
+    stands, as extracted."""
+    if not repair:
+        return _GlyphDigit(layer)
+    shape = char_shape(raw, textpage, index)
+    options = font.digits_for(shape)
+    shown = options if len(options) == 1 else font.char_for(shape) if not options else ""
+    if shown:
+        font.by_glyph[(layer, shown)] += 1
+        return _GlyphDigit(layer, shown=shown if shown != layer else "")
+    # glyphs of one box are one glyph to learn; pdfium gives boxes in thousandths of an em
+    glyph = (key, tuple(round(v, 3) for v in shape) if shape is not None else None)
+    return _GlyphDigit(layer, unsure=True, glyph=glyph, options=options)
+
+
+UNSURE_DIGIT_SEPARATORS = frozenset(".,/:-")
+UNSURE_DIGIT_PAD_PT = 2.0
+UNSURE_DIGIT_MIN_CONFIDENCE = 70.0  # the reading's mean word confidence; as LAYER_DIGIT_MIN_CONFIDENCE
+# Number tokens read on their own crop per page, at most; past it the page's other unsure digits stay
+# unmapped. So many reads cost no more than reading the page whole with OCR: on five Word 2007/2010 pages
+# (16-42 tokens each, on a loaded 16-core Mac), one token's reading took 0.09-0.11 s and the page's whole OCR
+# 3.2-5.3 s, i.e. 30-58 tokens' worth. 30 is the least of them.
+UNSURE_RUNS_PAGE_MAX = 30
+
+
+def _unsure_runs(atoms: list[Atom]) -> list[list[Atom]]:
+    """Number tokens holding an unsure digit: consecutive digits and separators of one line, in stream order."""
+    runs, run = [], []
+    def close():
+        if any(a.unsure_digit for a in run):
+            while run and not run[-1].text.isdigit():
+                run.pop()
+            runs.append(list(run))
+    for atom in atoms:
+        numeric = atom.text.isdigit() or (atom.text in UNSURE_DIGIT_SEPARATORS and run)
+        same_line = run and min(atom.y1, run[-1].y1) - max(atom.y0, run[-1].y0) > 0.5 * min(atom.y1 - atom.y0, run[-1].y1 - run[-1].y0)
+        if numeric and (not run or (same_line and not atom.after_space)):
+            run.append(atom)
+            continue
+        close()
+        run = [atom] if atom.text.isdigit() else []
+    close()
+    return [r for r in runs if r]
+
+
+def _read_digits(engine, image, scale: float, run: list[Atom], pad: float, psm: int) -> tuple[str | None, float | None]:
+    x0, y0 = min(a.x0 for a in run), min(a.y0 for a in run)
+    x1, y1 = max(a.x1 for a in run), max(a.y1 for a in run)
+    crop = (max(0, int((x0 - pad) * scale)), max(0, int((y0 - pad) * scale)),
+            min(image.size[0], int((x1 + pad) * scale) + 1), min(image.size[1], int((y1 + pad) * scale) + 1))
+    if crop[2] <= crop[0] or crop[3] <= crop[1]:
+        return None, None
+    try:
+        result = engine.recognize(image.crop(crop), dpi=round(scale * 72), psm=psm)
+    except OcrUnavailable:
+        return None, None
+    return "".join(ch for line in result.lines for ch in line.text if ch.isdigit()), result.mean_confidence
+
+
+def _read_run(engine, image, scale: float, digits: list[Atom]) -> str | None:
+    """OCR of a number token's own crop, in ``eng``: its digits left to right, or None. A reading counts
+    when it has exactly the token's number of digits, keeps its sure digits and gives each unsure one a
+    digit its glyph allows; it is taken when it is confident, or when a second reading (another crop and
+    page segmentation) gives the same digits."""
+    readings = []
+    for pad, psm in ((UNSURE_DIGIT_PAD_PT, 7), (2 * UNSURE_DIGIT_PAD_PT, 8)):
+        read, confidence = _read_digits(engine, image, scale, digits, pad, psm)
+        if read is None or len(read) != len(digits) or not all(
+            (d in a.digit_options if a.digit_options else True) if a.unsure_digit else a.text == d for a, d in zip(digits, read)
+        ):
+            continue
+        if confidence is not None and confidence >= UNSURE_DIGIT_MIN_CONFIDENCE:
+            return read
+        if read in readings:
+            return read
+        readings.append(read)
+    return None
+
+
+def _settle_unsure_digits(doc: Document, page, text: PageText, digit_fonts: DigitFonts) -> dict[str, int]:
+    """The surer path for digits their glyph did not settle (``heocr.pdf.fontdigits``).
+
+    A glyph the document has learned (``DigitFonts.learned``) takes its digit with no further reading.
+    Otherwise each number token holding an unsure digit is read again from the page's image, on its own
+    crop (``_read_run``), and a reading that is taken also counts towards learning each of its glyphs.
+    At most UNSURE_RUNS_PAGE_MAX tokens a page are read, and none once the document's time is up. Digits
+    no reading settles are left unmapped (U+FFFD), as a glyph without recoverable Unicode is; they do not
+    send the page to whole-page OCR, which would read its words worse than the layer."""
+    engine = asked = None
+    image = scale = None
+    by_ocr = unresolved = crops = capped = 0
+    fonts = {key: font for key, font in digit_fonts.fonts.items() if font is not None}
+
+    def settle(atom: Atom, digit: str) -> None:
+        nonlocal by_ocr
+        fonts[atom.digit_glyph[0]].by_ocr[(atom.text, digit)] += 1
+        atom.unsure_digit = False
+        if digit != atom.text:
+            by_ocr += 1
+            atom.layer_text, atom.text = atom.text, digit
+            atom.repaired = repairs.FONT_DIGITS_BY_OCR.rule_id
+
+    for run in _unsure_runs(text.atoms):
+        digits = sorted((a for a in run if a.text.isdigit()), key=lambda a: a.x0)
+        for atom in digits:
+            learned = digit_fonts.learned(atom.digit_glyph) if atom.unsure_digit else None
+            if learned:
+                settle(atom, learned)
+        if not any(a.unsure_digit for a in digits):
+            continue
+        reading = None
+        if crops >= UNSURE_RUNS_PAGE_MAX:
+            capped += 1
+        elif not time_up(doc):
+            if not asked:
+                engine, asked = number_engine_for(doc), True
+            if engine is not None:
+                if image is None:
+                    image, scale = _render(page, frame_of(page))
+                crops += 1
+                reading = _read_run(engine, image, scale, digits)
+        for atom, digit in zip(digits, reading or ""):
+            if atom.unsure_digit:
+                digit_fonts.vote(atom.digit_glyph, digit)
+                settle(atom, digit)
+        for atom in digits:
+            if atom.unsure_digit:
+                fonts[atom.digit_glyph[0]].unresolved[atom.text] += 1
+                atom.text = "\ufffd"
+                atom.unsure_digit = False
+                text.unmapped += 1
+                unresolved += 1
+    out = {"misdrawn_digits_by_ocr": by_ocr, "misdrawn_digit_crops": crops}
+    if unresolved:
+        out["misdrawn_digits_unresolved"] = unresolved
+    if capped:
+        out["misdrawn_digit_tokens_capped"] = capped
     return out
 
 
@@ -851,7 +1042,11 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
                         text, punctuation, brackets = revised, revised_punctuation, revised_brackets
             lines.append(Line(text, line.bbox, line.direction, punctuation, brackets))
         flags = sorted({flag for line in group for flag in line.flags})
-        block_repairs = _logged(bullets, eths, by_ocr, shifted)
+        digits = Counter(
+            (atom.repaired, atom.layer_text, atom.text) for line in group for atom in line.atoms
+            if atom.repaired in (repairs.FONT_DIGIT_GLYPHS.rule_id, repairs.FONT_DIGITS_BY_OCR.rule_id)
+        )
+        block_repairs = _logged(bullets, eths, by_ocr, shifted, digits)
         block_repairs += repairs.record(repairs.PDF_INLINE_BRACKETS, inline_brackets)
         bbox = [
             min(line.bbox[0] for line in group),
@@ -878,9 +1073,10 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
     return read
 
 
-def _logged(bullets: Counter, eths: int, by_ocr: Counter, shifted: Counter | None = None) -> list[dict]:
+def _logged(bullets: Counter, eths: int, by_ocr: Counter, shifted: Counter | None = None, digits: Counter | None = None) -> list[dict]:
     """The repair log of a block read from the layer: bullets, ð per font, codes learned by OCR,
-    and cp1255-shifted fonts."""
+    cp1255-shifted fonts, and digits of fonts that contradict their text map (``digits``: (rule, layer
+    digit, digit shown) counts)."""
     out = repairs.record(repairs.SYMBOL_FONT_BULLET, bullets)
     if eths:
         out += repairs.record(repairs.LATIN1_ETH_NUN, Counter({("U+00F0", "נ"): eths}))
@@ -888,6 +1084,10 @@ def _logged(bullets: Counter, eths: int, by_ocr: Counter, shifted: Counter | Non
         out += repairs.record(repairs.FONT_PRIVATE_USE_BY_OCR, by_ocr)
     if shifted:
         out += repairs.record(repairs.CP1255_SHIFTED_FONT, shifted)
+    for rule in (repairs.FONT_DIGIT_GLYPHS, repairs.FONT_DIGITS_BY_OCR):
+        changes = Counter({(layer, shown): n for (rule_id, layer, shown), n in (digits or {}).items() if rule_id == rule.rule_id})
+        if changes:
+            out += repairs.record(rule, changes)
     return out
 
 
@@ -908,7 +1108,7 @@ def _log_cell_repairs(doc: Document, table: Block) -> None:
         return
     by_ocr = Counter({(f"U+{ord(doc._font_codes[(font, letter)]):04X}", letter): n for (font, letter), n in ledger.pua.items()})
     shifted = Counter({(_shifted_code_of(doc, font, letter), letter): n for (font, letter), n in ledger.shifted.items()})
-    table.repairs += _logged(ledger.bullets, ledger.eth, by_ocr, shifted) + repairs.record(repairs.PDF_BIDI_PUNCTUATION, ledger.signs)
+    table.repairs += _logged(ledger.bullets, ledger.eth, by_ocr, shifted, ledger.digits) + repairs.record(repairs.PDF_BIDI_PUNCTUATION, ledger.signs)
     table._cell_repairs = None
 
 
@@ -941,6 +1141,7 @@ def read_pdf(body: bytes, doc: Document) -> None:
             doc._rtl = True  # its letters are Hebrew, though the layer shows none
             doc.flags.append("font_cp1255_shifted")
         font_maps = _learn_font_maps(doc, pdf) if doc.options.get("repairs", True) else {}
+        digit_fonts = DigitFonts()
         for index in range(pages):
             if time_up(doc):
                 pages_left_unread(doc, index, pages)
@@ -950,7 +1151,7 @@ def read_pdf(body: bytes, doc: Document) -> None:
             try:
                 page = pdf[index]
                 try:
-                    _read_page(doc, index, page, eth_fonts, font_maps, doc._shifted_fonts)
+                    _read_page(doc, index, page, eth_fonts, font_maps, doc._shifted_fonts, digit_fonts)
                 finally:
                     page.close()
             except (pdfium.PdfiumError, MemoryError) as exc:  # one page that cannot be loaded or rendered does not lose the others
@@ -968,6 +1169,7 @@ def read_pdf(body: bytes, doc: Document) -> None:
                 record.flags.append("ocr_call_failed")
                 record.signals["ocr_calls_failed"] = failed
             _report_page_text_losses(doc, record, first_unread)
+        doc.font_maps += digit_fonts.records()
         if doc.options.get("check_numbers"):
             _check_numbers(doc, pdf, doc.options["check_numbers"])
         if suggest_pointed:
@@ -1370,8 +1572,11 @@ def _report_side_losses(doc: Document, index: int, text: PageText, flags: list[s
         )
 
 
-def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | None = None, shifted: dict | None = None) -> None:
-    text = page_text(page, eth_fonts, font_maps, shifted=shifted)
+def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | None = None, shifted: dict | None = None,
+               digit_fonts: DigitFonts | None = None) -> None:
+    digit_fonts = digit_fonts if digit_fonts is not None else DigitFonts()
+    text = page_text(page, eth_fonts, font_maps, shifted=shifted, digit_fonts=digit_fonts, repair=doc.options.get("repairs", True))
+    settled = _settle_unsure_digits(doc, page, text, digit_fonts) if text.misdrawn_digits else {}
     width, height = page.get_size()  # after the frame: a page whose CropBox shows nothing has its MediaBox by now
     stats = object_stats(page)
     built = build_lines(text.atoms, ltr_document=not doc._rtl)
@@ -1392,12 +1597,20 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
             "fonts": [name for name, _ in sorted(text.fonts.items(), key=lambda kv: -kv[1])[:5]],
         }
     )
+    if settled.get("misdrawn_digits_unresolved"):
+        # Digits no reading settled stay unmapped in the layer, which keeps its letters: they do not send the page to OCR.
+        signals["replacement_chars"] -= settled["misdrawn_digits_unresolved"]
     shifted_chars = sum(1 for a in text.atoms if a.repaired == repairs.CP1255_SHIFTED_FONT.rule_id)
     if shifted_chars:
         signals["cp1255_shifted_chars"] = shifted_chars
     page_class, flags = classify(signals)
     if text.collapsed_mapping:
         signals["text_layer_collapsed_glyphs"] = text.collapsed_mapping
+    if text.misdrawn_digits:
+        signals["text_layer_misdrawn_digits"] = text.misdrawn_digits
+        signals["misdrawn_digits_by_glyph"] = sum(1 for a in text.atoms if a.repaired == repairs.FONT_DIGIT_GLYPHS.rule_id)
+        signals.update(settled)
+        flags.append("font_digits_contradict_text_map")
     if text.unmapped:
         signals["text_layer_unmapped_glyphs"] = text.unmapped
         flags.append("text_layer_unmapped_glyphs")

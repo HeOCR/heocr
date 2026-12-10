@@ -62,6 +62,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `ocr_layer_numbers_and_codes`, `ocr_layer_kept_by_digits` | Existing OCR layer contains numbers/codes; it may have been kept after a digit check. Verify consequential values. |
 | `ocr_layer_unchecked`, `ocr_layer_disagrees`, `ocr_layer_disagrees_kept` | Existing OCR could not be checked, disagreed and was rejected, or disagreed but was kept; review against the image. |
 | `broken_font_mapping`, `font_cp1255_shifted` | Font mapping is broken or shifted; inspect repairs, `font_maps` and text. |
+| `font_digits_contradict_text_map` | A font's text map swaps digits; they were read from their glyphs or by OCR. Check `misdrawn_digits_unresolved` and U+FFFD in numbers that matter. |
 | `text_layer_visual_order`, `reversed_after_line_building` | Layer is in visual order or remained reversed after line building; check route and reading order. |
 | `ocr_forced`, `text_layer_ignored`, `text_layer_ignored_broken_mapping` | OCR was forced or a layer was ignored, including for broken mapping; review OCR output. |
 | `route_unavailable`, `ocr_failed`, `ocr_call_failed` | A required route or OCR call failed; inspect `unread` and retry. |

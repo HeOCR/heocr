@@ -6,6 +6,17 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Numbers in PDFs saved by Word 2007 and 2010 are read as the page shows them.** Word's "Save as PDF" writes a
+  text map that decodes some digit glyphs as other digits (a "2012" on the page read as "1161"), and several glyphs as
+  the same digit, so the layer's numbers were wrong while its words were right. heocr now checks each embedded
+  TrueType font's own character map against the PDF's text map. In a font they contradict, each digit is read from
+  the outline of the glyph drawn (`font_digit_glyphs`); a glyph that is no digit of the font, such as a slash the map
+  decodes as 8, takes the character the font has for it. A glyph whose outline fits two digits is read with OCR on its
+  number's own crop; once three readings agree on it, the document reuses that digit (`font_digits_by_ocr`). Digits
+  neither settles stay unmapped, and the page is still read from its layer, so its words are unchanged. Pages carry
+  the flag `font_digits_contradict_text_map`; `font_maps` counts each font's digits by layer digit and digit shown.
+  Other PDFs are unchanged.
+
 - **A repeated image in a PDF is given an earlier page's reading only where it shows the same thing.** heocr reads an
   image drawn on many pages (a letterhead, a logo, a slide background) once and copies that reading to the other pages.
   The copy went by the image's own bytes, so a page where something was drawn over the image, or the image was clipped
