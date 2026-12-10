@@ -1,25 +1,26 @@
-"""Handwritten lines at default settings (0.4.8.4): a one-line image that the print readers read badly is read by the
-handwriting reader as well, and its reading is kept when it holds more Hebrew.
+"""Handwritten lines at default settings: a one-line image is read by the handwriting reader as well, and the surer
+reading of the line is kept.
 
-heocr reads every image with its print readers first, as before. Only a one-line image whose print reading is weak
-is looked at again:
+heocr reads every image with its print readers first, as before. An image is then looked at again when it is one line:
 
-- the image was read as one line (the line-crop route) and the router's score of that reading (mean word confidence
-  less the share of misspelt words, ``routes._score``) is under ``WEAK_SCORE``; or
-- the print readers found no text at all in an image at least ``MIN_LINE_ASPECT`` times as wide as it is high.
+- it went through the line-crop route (read as one line); or
+- the print readers read it as at most one line, and it is at least ``MIN_LINE_ASPECT`` times as wide as it is high.
 
-The handwriting reader (heocr-reader-handwriting v1.1, bundled) then reads the whole image as one line, and its
-reading replaces the print reading only when it is richer: more Hebrew words, or as many words and more Hebrew
-letters. A printed line that the print reader read well is never read again, and a page that is not one line never
-goes to this reader. The limits were set on development lines only (printed line panels of training scans and
-synthetic old print, lines of Rashi script, and handwritten lines of training writers).
+The handwriting reader (heocr-reader-handwriting v1.1, bundled) reads the whole image as one line, and the print line
+reader (HeOCR's own reader of printed lines, the one the line-crop route uses) reads it as one line too. The surer
+reading of the line wins (0.4.9):
 
-Before the handwriting reader's reading is kept, the print line reader (HeOCR's own reader of printed lines, the one the
-line-crop route uses) reads the whole image as one line too (0.4.9). When the page reader found no text or little
-text in a line of printed type, for example a line of pointed print whose vowel marks keep it off the line-crop route,
-that reading is the better one: it is kept when it is at least as sure as the handwriting reader's
-(``PRINT_LINE_MARGIN``) and richer than the print reading it replaces. Handwritten lines, which the print line reader
-reads with low confidence, still go to the handwriting reader.
+- when the print line reader gives a reading, the handwriting reading is kept only when its confidence is higher
+  (``PRINT_LINE_MARGIN``). Otherwise, when the page reading was weak, the print line reading replaces it when it is
+  richer (more Hebrew words, or as many and more Hebrew letters);
+- when the print line reader gives no reading (under its own minimum confidence), the handwriting reading is kept when
+  it is richer than the page reading, or, when it is not, only when it is sure (``HANDWRITING_SURE``);
+- a page reading with points on at least ``POINTED_SHARE`` of its letters is pointed print and is never replaced by
+  the handwriting reader, which writes no points.
+
+A page read as more than one line never goes to the handwriting reader. The limits were set on development lines only
+(printed line panels of training scans, pointed and synthetic old print, lines of Rashi script, and handwritten lines of
+training writers).
 
 ``extract(..., handwriting_lines=False)`` or ``heocr --no-handwriting-lines`` keeps the print reading in every case.
 The experimental Kraken route (``handwriting=HandwritingConfig(...)``) is separate and is not changed by this.
@@ -32,13 +33,16 @@ from statistics import mean
 
 from heocr.contract import Block, Line, Page, time_up
 
-WEAK_SCORE = 0.5  # the router's line score under which a printed reading of one line is checked against handwriting
-MIN_LINE_ASPECT = 2.5  # width over height: an image with no printed text is read as one handwritten line only when this wide
+WEAK_SCORE = 0.5  # the router's line score under which a line-crop reading counts as weak (the print line reading may replace it)
+MIN_LINE_ASPECT = 1.0  # width over height: an image read as at most one line outside the line-crop route is looked at again only when this wide (DEV, 12-10)
 ALPHABET_SHA256 = "d00ffb524423761a8aebeccce8be07ecda30cedbfb198c4b89428ef2526f5668"
 PRIORS_SHA256 = "5d68e8035eed29985d57ce0ee7a6382851083e25cd6a689ac648f0cfabd2e4cc"
-PRINT_LINE_MARGIN = 0.0  # the print line reading is kept when its confidence is at least the handwriting reader's plus this (DEV, 12-09)
+PRINT_LINE_MARGIN = 0.0  # the handwriting reading wins only when its confidence beats the print line reader's by more than this (DEV, 12-09)
+HANDWRITING_SURE = 0.86  # when the print line reader gives no reading, a handwriting reading that is not richer is kept only this sure (DEV, 12-10)
+POINTED_SHARE = 0.5  # a print reading with points on at least this share of its letters is pointed print, which the handwriting reader cannot write
 TOOL = "heocr-reader-handwriting v1.1"
 _LETTER = re.compile("[א-ת]")
+_POINT = re.compile("[\u05b0-\u05bc\u05c1\u05c2\u05c7]")
 
 
 def enabled(doc) -> bool:
@@ -72,18 +76,25 @@ def _measure(text: str) -> tuple[int, int]:
     return len(_HEBREW_WORD.findall(_plain(text))), len(_LETTER.findall(text))
 
 
-def _weak(doc, page: Page, text: str, image) -> dict | None:
-    """Why the print reading of this image is worth checking against handwriting, or None."""
+def _pointed(text: str) -> bool:
+    letters = len(_LETTER.findall(text))
+    return letters > 0 and len(_POINT.findall(text)) >= POINTED_SHARE * letters
+
+
+def _one_line(doc, page: Page, text: str, lines: int, image) -> dict | None:
+    """Why this frame is one line to read again with the handwriting reader, or None when it is not one line."""
     if page.signals.get("ocr_line_crop"):
         route = doc.options.get("ocr", {}).get("model_route") or {}
         score = (route.get("scores") or {}).get(route.get("domain"))
         if not text.strip():
-            return {"reason": "line_crop_no_text"}
-        if score is not None and score < WEAK_SCORE:
-            return {"reason": "line_crop_weak", "print_score": score}
-        return None
-    if not text.strip() and image.width >= MIN_LINE_ASPECT * image.height:
-        return {"reason": "line_image_no_text"}
+            return {"reason": "line_crop_no_text", "weak": True}
+        weak = score is not None and score < WEAK_SCORE
+        return {"reason": "line_crop_weak" if weak else "line_crop", "weak": weak,
+                **({"print_score": score} if score is not None else {})}
+    if lines <= 1 and image.width >= MIN_LINE_ASPECT * image.height:
+        if not text.strip():
+            return {"reason": "line_image_no_text", "weak": True}
+        return {"reason": "line_image", "weak": "ocr_short_for_ink" in page.flags}
     return None
 
 
@@ -129,8 +140,10 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     if len(doc.pages) != first_page + 1 or time_up(doc):
         return
     page = doc.pages[first_page]
-    text = " ".join(block.text for block in doc.blocks[first_block:] if block.text)
-    why = _weak(doc, page, text, image)
+    blocks = [block for block in doc.blocks[first_block:] if block.text and block.text.strip()]
+    text = " ".join(block.text for block in blocks)
+    lines = sum(len(block.lines) or 1 for block in blocks)
+    why = _one_line(doc, page, text, lines, image)
     if why is None:
         return
     reader = _reader(doc)
@@ -143,20 +156,30 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
         return
     words, letters = _measure(written)
     print_words, print_letters = _measure(text)
-    chosen = letters > 0 and (words > print_words or (words == print_words and letters > print_letters))
+    printed = _print_line(doc, image)
+    printed, printed_tool = printed if printed is not None else (None, None)
+    # The surer reader of the line wins: the print line reader when it reads the line at least as surely, the
+    # handwriting reader otherwise. When the print line reader gives no reading at all (under its own minimum
+    # confidence), the handwriting reading is kept when it is richer than the print reading, or, when it is not, only
+    # when it is sure (``HANDWRITING_SURE``). A pointed print reading is never replaced: the handwriting reader writes
+    # no points.
+    if letters == 0 or _pointed(text):
+        chosen = False
+    elif printed is None:
+        chosen = (words, letters) > (print_words, print_letters) or confidence >= HANDWRITING_SURE
+    else:
+        chosen = confidence > printed.confidence + PRINT_LINE_MARGIN
+    weak = why.pop("weak")
     page.signals["handwriting_lines"] = {**why, "words": words, "print_words": print_words, "letters": letters,
-                                         "print_letters": print_letters, "chosen": chosen}
-    printed = _print_line(doc, image) if chosen else None
+                                         "print_letters": print_letters, "confidence": round(confidence, 4),
+                                         "chosen": chosen}
     if printed is not None:
-        printed, printed_tool = printed
         line_words, line_letters = _measure(printed.text)
-        kept = (printed.confidence >= confidence + PRINT_LINE_MARGIN and line_letters > 0
+        kept = (not chosen and weak and line_letters > 0
                 and (line_words, line_letters) > (print_words, print_letters))
         page.signals["print_line"] = {"words": line_words, "letters": line_letters,
-                                      "confidence": round(printed.confidence, 4),
-                                      "handwriting_confidence": round(confidence, 4), "chosen": kept}
+                                      "confidence": round(printed.confidence, 4), "chosen": kept}
         if kept:
-            page.signals["handwriting_lines"]["chosen"] = False
             _replace(doc, page, index, first_block, first_unread, scale, printed.text, printed.confidence,
                      printed_tool, "heocr-line-reader", "print_line_reader")
             return

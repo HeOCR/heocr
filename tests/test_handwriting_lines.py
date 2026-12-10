@@ -80,12 +80,14 @@ class ReconsiderTest(TestCase):
         self.assertFalse(page.signals["print_line"]["chosen"])
         self.assertTrue(page.signals["handwriting_lines"]["chosen"])
 
-    def test_the_print_line_reader_is_asked_only_when_the_handwriting_reading_would_win(self):
+    def test_a_print_line_reading_that_is_not_richer_leaves_the_page_reading(self):
         doc = document()
         printed(doc, "ספר טוב מאוד היום", line_crop=True, score=0.2)
         consulted = self.run_with(doc, StandIn("שלום", 0.9), print_line=LineReading("ספר טוב מאוד לכם", 0.99))
-        self.assertEqual(consulted.call_count, 0)
+        self.assertEqual(consulted.call_count, 1)
         self.assertEqual(doc.blocks[0].text, "ספר טוב מאוד היום")
+        self.assertFalse(doc.pages[0].signals["print_line"]["chosen"])
+        self.assertFalse(doc.pages[0].signals["handwriting_lines"]["chosen"])
 
     def test_empty_line_image_takes_the_handwriting_reading(self):
         doc = document()
@@ -99,37 +101,61 @@ class ReconsiderTest(TestCase):
         self.assertEqual(page.signals["handwriting_lines"]["reason"], "line_image_no_text")
         self.assertTrue(page.signals["handwriting_lines"]["chosen"])
 
-    def test_empty_square_image_is_not_read_as_a_line(self):
+    def test_empty_tall_image_is_not_read_as_a_line(self):
         doc = document()
         printed(doc, "", line_crop=False)
         reader = StandIn("שלום רב")
-        self.run_with(doc, reader, line(200, 200))
+        self.run_with(doc, reader, line(200, 400))
         self.assertEqual(reader.calls, 0)
         self.assertEqual(doc.unread[0].reason, "ocr_found_no_text")
 
-    def test_well_read_print_line_is_not_read_again(self):
+    def test_well_read_print_line_is_kept_when_the_print_line_reader_is_surer(self):
         doc = document()
         printed(doc, "ספר טוב מאוד", line_crop=True, score=0.91)
-        reader = StandIn("שלום רב לכם היום")
-        self.run_with(doc, reader)
-        self.assertEqual(reader.calls, 0)
+        self.run_with(doc, StandIn("שלום רב לכם היום", 0.9), print_line=LineReading("ספר טוב מאוד", 0.97))
         self.assertEqual(doc.blocks[0].text, "ספר טוב מאוד")
+        self.assertEqual(doc.pages[0].signals["handwriting_lines"]["reason"], "line_crop")
+        self.assertFalse(doc.pages[0].signals["print_line"]["chosen"])          # a line read well is not read again by it
+
+    def test_without_a_print_line_reading_a_richer_or_sure_handwriting_reading_wins(self):
+        for written, confidence, chosen in (("שלום רב לכם", 0.6, True), ("שלום", 0.9, True), ("שלום", 0.8, False)):
+            with self.subTest(written=written, confidence=confidence):
+                doc = document()
+                printed(doc, "ספר טוב", line_crop=True, score=0.7)
+                self.run_with(doc, StandIn(written, confidence))
+                self.assertEqual(doc.blocks[0].text, written if chosen else "ספר טוב")
+                self.assertEqual(doc.pages[0].signals["handwriting_lines"]["chosen"], chosen)
+
+    def test_a_pointed_print_reading_is_never_replaced(self):
+        doc = document()
+        printed(doc, "שָׁלוֹם רַב לָכֶם", line_crop=True, score=0.3)
+        self.run_with(doc, StandIn("ספר טוב מאוד היום", 0.99))
+        self.assertEqual(doc.blocks[0].text, "שָׁלוֹם רַב לָכֶם")
+        self.assertFalse(doc.pages[0].signals["handwriting_lines"]["chosen"])
 
     def test_weak_print_line_keeps_the_richer_reading(self):
         for written, chosen in (("שלום רב לכם", True), ("שלום רב", True), ("שלו רב", False), ("שלום", False), ("...", False)):
             with self.subTest(written=written):
                 doc = document()
                 printed(doc, "שלו רב", line_crop=True, score=0.3)
-                self.run_with(doc, StandIn(written))
+                self.run_with(doc, StandIn(written, 0.8))                 # under HANDWRITING_SURE: richness decides
                 self.assertEqual(doc.blocks[0].text, written if chosen else "שלו רב")
                 self.assertEqual(doc.pages[0].signals["handwriting_lines"]["reason"], "line_crop_weak")
 
-    def test_page_read_with_text_is_kept(self):
+    def test_page_read_as_several_lines_is_not_read_again(self):
         doc = document()
         printed(doc, "ספר", line_crop=False)
+        doc.blocks[0].lines.append(Line("טוב", [0, 20, 300, 40]))
         reader = StandIn("שלום רב לכם")
         self.run_with(doc, reader)
         self.assertEqual(reader.calls, 0)
+
+    def test_one_line_page_reading_is_kept_unless_the_handwriting_reading_is_richer_or_sure(self):
+        doc = document()
+        printed(doc, "ספר טוב", line_crop=False)
+        self.run_with(doc, StandIn("שלום", 0.8))
+        self.assertEqual(doc.blocks[0].text, "ספר טוב")
+        self.assertEqual(doc.pages[0].signals["handwriting_lines"]["reason"], "line_image")
 
     def test_unavailable_reader_keeps_the_print_reading(self):
         doc = document()
