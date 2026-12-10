@@ -17,7 +17,7 @@ and how v1 may change is in [contract-v1.md](contract-v1.md).
 | `blocks` | The text, in reading order (below) |
 | `unread` | What was not read, and why (below) |
 | `flags` | Flags for the whole document |
-| `font_maps` | Learned code → letter maps for broken PDF fonts (T3), when any |
+| `font_maps` | Learned code → letter maps for broken PDF fonts (T3), when any. An entry with `rule` `font_digit_glyphs` is a font whose text map swaps digits: `map` counts its digits by the layer's digit and the digit its glyph shows, `by_ocr` those OCR settled, and `unresolved` those left unmapped |
 
 For renamed HeOCR models, `producer.components` includes the versioned name beside the former name with the same value. For example, `tesseract:heocr-tess-modern-v1.0.traineddata` and `tesseract:heocr_modern_measured.traineddata` hold the same SHA-256. The route's `model` field still uses the Tesseract language name.
 
@@ -282,7 +282,8 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `digit_groups_suspect`, `digit_groups_confirmed`.
 - **Repairs:**
   - `brackets_mirrored`, `brackets_kept_valid_as_read`, `rtl_brackets_unverified`;
-  - `bullet_symbol_mapped`, `font_cp1255_shifted`, `unmapped_characters`.
+  - `bullet_symbol_mapped`, `font_cp1255_shifted`, `unmapped_characters`;
+  - `font_digits_contradict_text_map` (page flag): a PDF font's own character map contradicts its text map for digits, as in Word 2007 and 2010 "Save as PDF". Each digit it draws is read from its glyph's outline (repair `font_digit_glyphs`; a glyph that is no digit of the font, such as a slash decoded as 8, takes the font's own character for it) or, where the outline fits two digits, by OCR of its number (`font_digits_by_ocr`); a digit neither settles is U+FFFD and counted in `text_layer_unmapped_glyphs`, and the page stays on its layer. Page signals: `text_layer_misdrawn_digits` (digits drawn by such fonts), `misdrawn_digits_by_glyph`, `misdrawn_digits_by_ocr`, `misdrawn_digits_unresolved`, `misdrawn_digit_crops` (numbers read on their own crop), `misdrawn_digit_tokens_capped` (numbers past the page's limit of such reads).
 - **Limits:** `page_limit_reached`, `time_limit_reached` (the rest is in `unread`).
 - **OCR model:** `bundled_model_unavailable` (a model asked for by name that the release wheel bundles is absent, as in the GitHub install, so OCR falls back to stock Tesseract when available); `routed_model_unavailable` (the same for the default model and for an auto-selected one, named by `ocr.model_route.unavailable`).
 - **Office and web:**

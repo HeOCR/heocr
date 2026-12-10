@@ -77,6 +77,7 @@ class CellRepairs:
     eth: int = 0
     pua: Counter = field(default_factory=Counter)  # (font, letter)
     shifted: Counter = field(default_factory=Counter)  # (font, letter): cp1255_shifted_font
+    digits: Counter = field(default_factory=Counter)  # (rule, layer digit, digit shown): font_digit_glyphs, font_digits_by_ocr
     signs: Counter = field(default_factory=Counter)  # (as decoded, as shown): comparison signs (pdf_bidi_punctuation)
 
     def text(self, atoms: list[Atom], rtl: bool, lines: list | None = None) -> str:
@@ -106,6 +107,8 @@ class CellRepairs:
                 self.pua[(atom.font, atom.text)] += 1
             elif atom.repaired == repairs.CP1255_SHIFTED_FONT.rule_id:
                 self.shifted[(atom.font, atom.text)] += 1
+            elif atom.repaired in (repairs.FONT_DIGIT_GLYPHS.rule_id, repairs.FONT_DIGITS_BY_OCR.rule_id):
+                self.digits[(atom.repaired, atom.layer_text, atom.text)] += 1
         return "\n".join(texts)
 
 
