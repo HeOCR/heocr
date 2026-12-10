@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
-from heocr.ocr.settle import digits_gone, latin_line, mostly_latin, pointed_words, round_letters, settle, signed, values
+from heocr.ocr.settle import digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
@@ -196,8 +196,11 @@ def _settles_words(reader) -> bool:
 
 
 def _settled_by(reader, reading: LineReading, words) -> str:
-    """The line with Tesseract's words where its reader is unsure, or for older print with Tesseract's niqqud on single words."""
-    return settle_unsure_words(reading.text, reading.unsure, words) if _settles_words(reader) else pointed_words(reading.text, words)
+    """The line with Tesseract's words where its reader is unsure, or for older print with Tesseract's niqqud on single words
+    and its form of geresh and gershayim."""
+    if _settles_words(reader):
+        return settle_unsure_words(reading.text, reading.unsure, words)
+    return quotes_as_seen(pointed_words(reading.text, words), words)
 
 
 def _sureness(line) -> float:

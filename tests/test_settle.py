@@ -4,7 +4,7 @@ from __future__ import annotations
 import unittest
 
 from heocr.ocr.crnn import LineReading, figures_differ, number_reading, ordered_as
-from heocr.ocr.settle import latin_line, mostly_latin, pointed_words, round_letters, settle, signed, values
+from heocr.ocr.settle import latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
 
 
 class SettleTest(unittest.TestCase):
@@ -138,6 +138,14 @@ class SettleTest(unittest.TestCase):
                                    ("כי לא ידע", "כי לֹא ידע", "כי לא ידע"), ("היתה פתוחה", "היתה פַּתוּהה", "היתה פתוחה"), ("שָׁלוֹם רב", "שָׁלֹום רב", "שָׁלוֹם רב"), ("שלום רב", "שלום רב", "שלום רב")):
             with self.subTest(read):
                 self.assertEqual(pointed_words(read, [(word, 40.0) for word in first.split()]), right)
+
+    def test_geresh_and_gershayim_take_the_form_tesseract_read(self):
+        for read, first, right in (('צה״ל ושב״כ', 'צה"ל ושב"כ', 'צה"ל ושב"כ'), ("ג׳ירפה", "ג'ירפה", "ג'ירפה"),  # a typed quote in a modern font
+                                   ('צה"ל', 'צה״ל', 'צה״ל'), ("ג'ירפה", "ג׳ירפה", "ג׳ירפה"),  # the Hebrew marks of a book
+                                   ('אמר "שלום" לרש"י', 'אמר רש״י', 'אמר "שלום" לרש״י'),  # a quotation mark stays
+                                   ('צה״ל', "צהל", 'צה״ל'), ('צה״ל "כן"', 'צה״ל "כן"', 'צה״ל "כן"')):  # nothing to follow, or both forms
+            with self.subTest(read):
+                self.assertEqual(quotes_as_seen(read, [(word, 40.0) for word in first.split()]), right)
 
     def test_a_mostly_latin_line_is_tesseracts(self):
         for first, second, right in (("Blood type: B+", "Blood type: B-", True), ("A+", "A-", True), ("C++", "C44", True), ("Pages 4-6", "Pages 4-6", True), ("24°C", "24°C", False), ("K7-0046-X", "K7-0046-X", False),
