@@ -72,6 +72,24 @@ class LoadTest(unittest.TestCase):
             self.assertIsNone(line_reader_for(doc, "heocr_literature"))
         self.assertEqual(doc.flags, ["line_reader_unavailable", "print_line_reader_unavailable"])
 
+    def test_without_the_print_reader_old_print_gets_the_modern_one(self):
+        doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
+
+        def locate(model):
+            if model is models.PRINT_LINE_READER:
+                raise models.ModelError("not downloaded")
+            return "file"
+
+        with mock.patch.object(models, "locate", side_effect=locate), \
+                mock.patch("heocr.ocr.crnn.CrnnReader", side_effect=lambda path, sha256: SimpleNamespace(min_confidence=None, sha256=sha256)):
+            modern = line_reader_for(doc, "heocr_modern_measured")
+            self.assertIs(line_reader_for(doc, "heocr_phist_measured"), modern)
+            self.assertIsNone(line_reader_for(doc, "heocr_literature"))  # it read a modern sans worse than Tesseract there
+            self.assertIsNone(line_reader_for(doc, "heocr_pointed"))  # it writes no vowel marks
+        self.assertEqual(modern.sha256, models.LINE_READER.sha256)
+        self.assertEqual(doc.flags, ["print_line_reader_unavailable", "modern_line_reader_for_print"])
+        self.assertEqual(list(doc.components), ["line_reader:" + models.LINE_READER.name])
+
     def test_pointed_print_has_its_own_limit(self):
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
         with mock.patch.object(models, "locate", return_value="file"), \

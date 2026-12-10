@@ -287,8 +287,9 @@ def extract(
     no photos, read with the default model (not with ``auto``, which may choose another). It needs the reader (``heocr --download-model heocr_lines_modern``).
     Old, literary and pointed print (``ocr_model="old-print"``, ``"modern-literature"``, ``"pointed"``) has a reader of its own, also for pages that
     look like photos. It is no part of the wheel: ``heocr --download-model old-print`` (or ``modern-literature``, ``pointed``) fetches the kind's model
-    and the reader, in Python ``for name in heocr.models.files_for("old-print"): heocr.models.download(name)``. Without it Tesseract
-    reads alone, and the document is flagged ``print_line_reader_unavailable``.
+    and the reader, in Python ``for name in heocr.models.files_for("old-print"): heocr.models.download(name)``. Without it the
+    bundled modern reader stands in for old print (``modern_line_reader_for_print``), Tesseract reads literary and pointed print
+    alone, and the document is flagged ``print_line_reader_unavailable``.
     ``ocr_line_reader=False`` leaves the reading to Tesseract.
     ``join_paragraphs`` (on by default) makes the text, Markdown and Word views join the printed lines of an OCR
     paragraph into one paragraph (``heocr.paragraphs``); ``False`` keeps every line as Tesseract read it. The record
