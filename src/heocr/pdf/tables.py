@@ -122,6 +122,7 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
     height = frame.height  # points are taken into the page's frame, then given back y-up for the flips below
     horizontal: list[Rule] = []
     vertical: list[Rule] = []
+    shades: list[tuple[float, float, float, float]] = []
     for obj in page.get_objects(max_depth=8):
         if obj.type != raw.FPDF_PAGEOBJ_PATH:
             continue
@@ -146,7 +147,7 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
             kind = raw.FPDFPathSegment_GetType(segment)
             if kind == raw.FPDF_SEGMENT_MOVETO:
                 if fill_only:
-                    _filled(subpath, height, horizontal, vertical)
+                    _filled(subpath, height, horizontal, vertical, shades)
                 start = (px, py)
                 points = [start]
                 subpath = [start]
@@ -160,12 +161,24 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
             if raw.FPDFPathSegment_GetClose(segment) and start is not None:
                 _piece((px, py), start, height, horizontal, vertical, True)
         if fill_only:
-            _filled(subpath, height, horizontal, vertical)
-    return _merge(horizontal), _merge(vertical)
+            _filled(subpath, height, horizontal, vertical, shades)
+    vertical = _merge(vertical)
+    return _merge(horizontal + _shaded_rows(shades, vertical)), vertical
 
 
-def _filled(points, height, horizontal, vertical) -> None:
-    """A filled, unstroked subpath: a ruling along its centre when thin, nothing when it is shading."""
+def _shaded_rows(shades, vertical: list[Rule]) -> list[Rule]:
+    """Row lines drawn by shading alone: the top and bottom edges of a shaded box whose left and right edges each lie
+    on a vertical ruling that runs along the whole box, so that it fills cells of the grid's columns (a shaded row or
+    cell, as Word draws it). A shaded box off the columns (a highlight, a box around one line of text) draws no line."""
+    def on_column(x, top, bottom):
+        return any(abs(v.pos - x) <= SNAP and v.start <= top + SNAP and v.end >= bottom - SNAP for v in vertical)
+
+    return [Rule(y, x0, x1) for x0, y0, x1, y1 in shades
+            if on_column(x0, y0, y1) and on_column(x1, y0, y1) for y in (y0, y1)]
+
+
+def _filled(points, height, horizontal, vertical, shades=None) -> None:
+    """A filled, unstroked subpath: a ruling along its centre when thin; when it is shading, its box goes to shades."""
     if len(points) < 2:
         return
     x0, x1 = min(p[0] for p in points), max(p[0] for p in points)
@@ -175,6 +188,8 @@ def _filled(points, height, horizontal, vertical) -> None:
         horizontal.append(Rule((y0 + y1) / 2, x0, x1))
     elif w <= THIN_FILL and h >= MIN_PIECE:
         vertical.append(Rule((x0 + x1) / 2, y0, y1))
+    elif shades is not None and h > THIN_FILL and w >= MIN_PIECE:
+        shades.append((x0, y0, x1, y1))
 
 
 def _piece(p, q, height, horizontal, vertical, straight: bool) -> None:

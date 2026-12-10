@@ -187,6 +187,28 @@ class RowsAndBordersTest(unittest.TestCase):
                 self.assertEqual([[c.text for c in row] for row in table.cells], [["שם", "תפקיד", "סכום"], ["ספק א", "מנהל", "100 ₪"], ["ספק ב", "עובד", "200 ₪"]])
                 self.assertTrue(all(c.colspan == 1 for row in table.cells for c in row))
 
+    def test_shaded_rows_on_the_columns_divide_a_grid_ruled_only_outside(self) -> None:
+        # 0.4.9: a grid with its columns and outer border ruled, whose rows are told apart only by shading
+        # (the first and last rows shaded, whole or cell by cell): the shading's edges divide the rows.
+        outside = [(XS[c], y, XS[c + 1], y) for y in (YS[0], YS[-1]) for c in range(3)] + [
+            (x, YS[r], x, YS[r + 1]) for x in XS for r in range(3)]
+        bands = {"rows": [(XS[0], YS[r + 1], XS[-1] - XS[0], YS[r] - YS[r + 1]) for r in (0, 2)],
+                 "cells": [(XS[c], YS[r + 1], XS[c + 1] - XS[c], YS[r] - YS[r + 1]) for r in (0, 2) for c in range(3)]}
+        for kind, fills in bands.items():
+            with self.subTest(kind=kind):
+                page = table_page(VISUAL, rules=outside)
+                page.fills = fills
+                doc = heocr.extract(make_pdf([page]), ocr=False)
+                (table,) = tables_of(doc)
+                self.assertEqual([[c.text for c in row] for row in table.cells],
+                                 [["שם", "תפקיד", "סכום"], ["ספק א", "מנהל", "100 ₪"], ["ספק ב", "עובד", "200 ₪"]])
+        with self.subTest(kind="off the columns"):
+            # The same bands inset from the columns (a highlight behind the text) draw no row lines.
+            page = table_page(VISUAL, rules=outside)
+            page.fills = [(XS[0] + 6, YS[r + 1] + 4, XS[-1] - XS[0] - 12, YS[r] - YS[r + 1] - 8) for r in (0, 2)]
+            doc = heocr.extract(make_pdf([page]), ocr=False)
+            self.assertNotEqual([len(t.cells) for t in tables_of(doc) if "ruled_table" in t.flags], [3])
+
     def test_shading_alone_is_not_a_table(self) -> None:
         # Shaded boxes side by side (a page banner, a coloured background) have no rulings.
         fills = [(XS[c], YS[r + 1], XS[c + 1] - XS[c], YS[r] - YS[r + 1]) for r in range(3) for c in range(3)]
