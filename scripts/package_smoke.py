@@ -60,10 +60,13 @@ def check_models(require: bool) -> str:
 
     folder = Path(heocr.__file__).resolve().parent / "models_data"
     bundled = [m for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.SHEET_FLATTENER, models.LINE_READER, models.HANDWRITING_READER) if m.bundled]
+    from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256
     from heocr.ocr.ordernet import SHA256 as order_sha256
     from heocr.ocr.wayup import SHA256 as orient_sha256
 
-    own = {"orient-v1.onnx": (orient_sha256, "NOTICE.orient-v1"), "order.onnx": (order_sha256, "NOTICE.order")}  # HeOCR's own models: in every install, not fetched
+    own = {"orient-v1.onnx": (orient_sha256, "NOTICE.orient-v1"), "order.onnx": (order_sha256, "NOTICE.order"),  # HeOCR's own files: in every install, not fetched
+           "heocr_lines_handwriting.alphabet.json": (ALPHABET_SHA256, "NOTICE.heocr_lines_handwriting"),
+           "heocr_lines_handwriting.priors.json.gz": (PRIORS_SHA256, "NOTICE.heocr_lines_handwriting")}
     for name, (sha256, notice) in own.items():
         path = folder / name
         if not path.is_file() or models.sha256_of(path) != sha256:
@@ -91,7 +94,16 @@ def check_models(require: bool) -> str:
         for model in present:
             if models.locate(model).parent != folder:
                 fail(f"{model.name} was not found in the package with an empty model cache")
-    return f"{len(present)} of {len(bundled)} fetched model files, and orient-v1.onnx and order.onnx"
+        if require:  # the handwriting reader, from the installed files only, must load
+            from types import SimpleNamespace
+
+            from heocr.ocr.handwriting_lines import _reader
+
+            doc = SimpleNamespace(flags=[], components={})
+            if _reader(doc) is None:
+                fail("the handwriting reader does not load from the installed package")
+    return (f"{len(present)} of {len(bundled)} fetched model files, orient-v1.onnx, order.onnx, and the handwriting"
+            " reader's alphabet and priors")
 
 
 def main() -> None:

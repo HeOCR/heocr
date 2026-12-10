@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **The handwriting reader's decoder files are in the package again.** The wheel and sdist ship `heocr_lines_handwriting.alphabet.json` and `.priors.json.gz`, which the handwriting reader needs; without them an installed heocr flagged `handwriting_reader_unavailable` and read handwritten lines with the print readers. `fetch_models.py --check-wheel/--check-sdist` and `package_smoke.py --require-models` now refuse a package without them.
+
 - **Rows told apart only by shading are read as rows.** A PDF table whose columns and outer border are ruled but whose rows are set apart only by shaded cells or shaded rows, as word processors often draw them, was read with its rows merged. A shaded box whose left and right edges lie on the table's column lines now divides rows along its top and bottom edges. Shading off the columns (a highlight behind a line of text) draws no lines, as before.
 - **Hidden PowerPoint slides are left out, as PowerPoint leaves them out.** A slide hidden in the presentation is no longer read into the output (PowerPoint leaves it out when it prints or exports). Each is one unread entry, `hidden_slide_not_read`, and the document is flagged `hidden_slides_not_read`. `pptx_hidden_slides=True` (`--pptx-hidden-slides`) reads them as before, flagged `hidden_slide`. Hidden shapes on a shown slide are read and flagged as before.
 

@@ -770,11 +770,15 @@ class BundledAndRoutesTest(unittest.TestCase):
         wheel.writestr("heocr/models_data/NOTICE.orient-v1", b"a notice")
         wheel.writestr("heocr/models_data/order.onnx", (PACKAGED_DIR / "order.onnx").read_bytes())
         wheel.writestr("heocr/models_data/NOTICE.order", b"a notice")
+        for name in ("heocr_lines_handwriting.alphabet.json", "heocr_lines_handwriting.priors.json.gz"):
+            wheel.writestr(f"heocr/models_data/{name}", (PACKAGED_DIR / name).read_bytes())
+        wheel.writestr("heocr/models_data/NOTICE.heocr_lines_handwriting", b"a notice")
 
     def add_own_model_tar(self, sdist) -> None:
         from tests import PACKAGED_DIR
 
-        for name in ("orient-v1.onnx", "NOTICE.orient-v1", "order.onnx", "NOTICE.order"):
+        for name in ("orient-v1.onnx", "NOTICE.orient-v1", "order.onnx", "NOTICE.order", "heocr_lines_handwriting.alphabet.json",
+                     "heocr_lines_handwriting.priors.json.gz", "NOTICE.heocr_lines_handwriting"):
             sdist.add(PACKAGED_DIR / name, arcname=f"heocr-0.0/src/heocr/models_data/{name}")
 
     def test_the_repositorys_own_model_is_checked_in_the_wheel_and_the_sdist(self) -> None:
@@ -804,6 +808,36 @@ class BundledAndRoutesTest(unittest.TestCase):
             sdist.add(source, arcname=f"heocr-0.0/src/heocr/{member[len('heocr/'):]}")
         with self.assertRaisesRegex(SystemExit, "expected exactly one"):
             fetch_models(["--check-sdist", str(path), "--model", self.model.name])
+
+    def test_a_wheel_without_the_handwriting_decoder_files_is_refused(self) -> None:
+        from zipfile import ZipFile
+
+        from scripts.fetch_models import main as fetch_models
+
+        wheel_path = self.cache / "decoder.whl"
+        args = ["--check-wheel", str(wheel_path), "--model", self.model.name]
+        for missing in ("heocr_lines_handwriting.alphabet.json", "heocr_lines_handwriting.priors.json.gz"):
+            with self.subTest(missing=missing):
+                with ZipFile(wheel_path, "w") as wheel:
+                    wheel.writestr(f"heocr/models_data/{self.model.name}.traineddata", self.body)
+                    self.add_own_model(wheel)
+                with ZipFile(wheel_path) as wheel:
+                    members = {name: wheel.read(name) for name in wheel.namelist() if not name.endswith("/" + missing)}
+                with ZipFile(wheel_path, "w") as wheel:
+                    for name, body in members.items():
+                        wheel.writestr(name, body)
+                with self.assertRaisesRegex(SystemExit, f"expected exactly one models_data/{missing}"):
+                    fetch_models(args)
+
+    def test_package_data_ships_every_tracked_decoder_file(self) -> None:
+        """pyproject's package-data must name each data file the installed code opens (lost once on a carry to main)."""
+        import tomllib
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]["heocr"]
+        for name in ("heocr_lines_handwriting.alphabet.json", "heocr_lines_handwriting.priors.json.gz"):
+            self.assertTrue(any(Path(f"models_data/{name}").match(p) for p in patterns), name)
 
     def test_wheel_check_requires_the_selected_model_bytes(self) -> None:
         from zipfile import ZipFile
