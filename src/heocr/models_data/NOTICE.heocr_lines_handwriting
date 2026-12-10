@@ -1,5 +1,5 @@
 heocr_lines_handwriting.onnx, HeOCR's handwriting line reader (heocr-reader-handwriting v1.1), bundled in the heocr wheel.
-sha256 95fe4f8ef432c95a0462ebd590b26e699de9de52feb6cb72aec6a175c0f67f09, 47,218,690 bytes.
+sha256 95fe4f8ef432c95a0462ebd590b26e699de9de52feb6cb72aec6a175c0f67f09, 47,406,011 bytes.
 With it, unchanged from v1.0: heocr_lines_handwriting.alphabet.json (its 54 characters) and
 heocr_lines_handwriting.priors.json.gz (the character six-gram model and word prior of its decoder).
 

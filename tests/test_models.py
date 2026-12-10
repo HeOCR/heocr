@@ -838,6 +838,43 @@ class BundledAndRoutesTest(unittest.TestCase):
         run = subprocess.run([sys.executable, "-I", "-c", code], cwd=root, capture_output=True, text=True, timeout=120)
         self.assertEqual(run.returncode, 0, run.stderr[-800:])
 
+    def test_the_handwriting_reader_is_named_and_sized_alike_everywhere(self) -> None:
+        """One version, sha and size for the bundled handwriting reader in the pin, its notice and the docs (a swap touches all)."""
+        import re
+
+        from heocr import api
+        from heocr.ocr import handwriting_lines, handwriting_reader
+
+        root = Path(__file__).resolve().parents[1]
+        data = root / "src" / "heocr" / "models_data"
+        model = models.HANDWRITING_READER
+        version = models.MODEL_IDENTITIES["heocr_lines_handwriting"][1]
+        name = f"heocr-reader-handwriting {version}"
+        notice = (data / "NOTICE.heocr_lines_handwriting").read_text(encoding="utf-8")
+        self.assertIn(name, notice.splitlines()[0])
+        self.assertIn(f"sha256 {model.sha256}, {model.size:,} bytes.", notice)
+        self.assertEqual(model.url, f"https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/{model.hf_revision}/"
+                                    f"heocr-reader-handwriting-{version}.onnx")
+        self.assertEqual(handwriting_lines.TOOL, name)
+        guide = (root / "docs" / "guide.md").read_text(encoding="utf-8")
+        for text in (handwriting_lines.__doc__, handwriting_reader.__doc__, api.extract.__doc__,
+                     (data / "README.md").read_text(encoding="utf-8"), guide):
+            self.assertEqual(set(re.findall(r"heocr-reader-handwriting (v\d+\.\d+)", text)), {version})
+        self.assertIn(f"{name} (Apache-2.0, {round(model.size / 2**20)} MB, int8 ONNX)", guide)
+
+    def test_the_decoder_files_are_the_pinned_bytes_on_every_checkout(self) -> None:
+        """Git must not rewrite the decoder files' line endings (Windows broke the alphabet's pin once, #490)."""
+        from heocr.models import sha256_of
+        from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256
+
+        root = Path(__file__).resolve().parents[1]
+        data = root / "src" / "heocr" / "models_data"
+        attributes = (root / ".gitattributes").read_text(encoding="utf-8").splitlines()
+        for name, pin in (("heocr_lines_handwriting.alphabet.json", ALPHABET_SHA256),
+                          ("heocr_lines_handwriting.priors.json.gz", PRIORS_SHA256)):
+            self.assertIn(f"src/heocr/models_data/{name} -text", attributes)
+            self.assertEqual(sha256_of(data / name), pin, name)
+
     def test_package_data_ships_every_tracked_decoder_file(self) -> None:
         """pyproject's package-data must name each data file the installed code opens (lost once on a carry to main)."""
         import tomllib
