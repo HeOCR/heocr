@@ -1,0 +1,4 @@
+# Pinned data files the installed code checks by sha256: check them out byte for byte on every platform
+# (Git for Windows would otherwise turn the alphabet's line endings into CRLF and break its pin).
+src/heocr/models_data/heocr_lines_handwriting.alphabet.json -text
+src/heocr/models_data/heocr_lines_handwriting.priors.json.gz -text
