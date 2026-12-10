@@ -875,6 +875,25 @@ class BundledAndRoutesTest(unittest.TestCase):
             self.assertIn(f"src/heocr/models_data/{name} -text", attributes)
             self.assertEqual(sha256_of(data / name), pin, name)
 
+    def test_the_print_reader_is_bundled_and_named_and_sized_alike_everywhere(self) -> None:
+        """The line reader of old print ships in the wheel (0.4.10): one version, sha and size in the pin, its notice and the docs."""
+        from scripts.fetch_models import bundled_models
+
+        root = Path(__file__).resolve().parents[1]
+        model = models.PRINT_LINE_READER
+        version = models.MODEL_IDENTITIES["heocr_lines_print"][1]
+        self.assertTrue(model.bundled)
+        self.assertIn(model.name, bundled_models())
+        self.assertEqual(model.url, f"https://huggingface.co/HeOCR/heocr-reader-print/resolve/{model.hf_revision}/"
+                                    f"heocr-reader-print-{version}.onnx")
+        notice = (root / "src" / "heocr" / "models_data" / "NOTICE.heocr_lines_print").read_text(encoding="utf-8")
+        self.assertIn(f"heocr-reader-print {version}", notice.splitlines()[0])
+        self.assertIn(f"sha256 {model.sha256}, {model.size:,} bytes.", notice)
+        self.assertTrue((root / "src" / "heocr" / "models_data" / "LICENSE.heocr_lines_print").is_file())
+        guide = (root / "docs" / "guide.md").read_text(encoding="utf-8")
+        self.assertIn(f"`heocr-reader-print-{version}` ({model.size / 1e6:.1f} MB", guide)
+        self.assertIn(f"(heocr-reader-print {version}", (root / "src" / "heocr" / "models_data" / "README.md").read_text(encoding="utf-8"))
+
     def test_package_data_ships_every_tracked_decoder_file(self) -> None:
         """pyproject's package-data must name each data file the installed code opens (lost once on a carry to main)."""
         import tomllib
@@ -1265,15 +1284,15 @@ class AutoRouteTest(unittest.TestCase):
         for kind in ("old-print", "modern-literature", "pointed"):
             self.assertIn(kind, err.getvalue())
 
-    def test_a_kind_of_print_brings_its_line_reader(self) -> None:
-        for asked, files in (("old-print", ["heocr_phist_measured", "heocr_lines_print"]), ("modern-literature", ["heocr_literature", "heocr_lines_print"]),
-                             ("pointed", ["heocr_pointed", "heocr_lines_print"]), ("heocr_pointed", ["heocr_pointed", "heocr_lines_print"]),
+    def test_a_kind_of_print_needs_only_its_model_since_its_line_reader_is_bundled(self) -> None:
+        for asked, files in (("old-print", ["heocr_phist_measured"]), ("modern-literature", ["heocr_literature"]),
+                             ("pointed", ["heocr_pointed"]), ("heocr_pointed", ["heocr_pointed"]),
                              ("modern-documents", ["heocr_modern_measured"]), ("heocr_lines_print", ["heocr_lines_print"]), ("heocr_r7", ["heocr_r7"])):
             err = io.StringIO()
             with self.subTest(asked), mock.patch("heocr.models.download", side_effect=lambda name: Path(f"{name}.traineddata")) as download, contextlib.redirect_stderr(err):
                 self.assertEqual(main(["--download-model", asked]), 0)
                 self.assertEqual([call.args[0] for call in download.call_args_list], files)
-                self.assertEqual(err.getvalue().count("also fetching the line reader of this kind of print (heocr-reader-print-v1.0, 31 MB)"), int(len(files) == 2))
+                self.assertNotIn("also fetching", err.getvalue())
 
     def test_cli_can_install_all_measured_models_explicitly(self) -> None:
         with mock.patch("heocr.models.download", side_effect=lambda name: Path(f"{name}.traineddata")) as download:

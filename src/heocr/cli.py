@@ -97,7 +97,7 @@ def _parser() -> argparse.ArgumentParser:
         "--download-model",
         metavar="NAME",
         help="install a SHA-256-verified model in the local cache (the default recognizer and the photo detector are already in the release wheel). "
-        "A model of old, literary or pointed print brings its line reader with it (31 MB), and the kind's name works too "
+        "The kind's name works too for a model of old, literary or pointed print "
         "(old-print, modern-literature, pointed). Use auto to install all four measured models, the photo detector and the line readers.",
     )
     parser.add_argument("--reading-order", choices=("network", "rules"), default="network",
@@ -263,8 +263,7 @@ def _main(argv: list[str] | None = None) -> int:
         if args.ocr_hybrid_dry_run:
             parser.error("--ocr-hybrid-dry-run cannot download a model")
         from heocr.models import (
-            PRINT_LINE_READER, ModelError, deprecated_model_alias, download, files_for,
-            internal_model_name, other_files, public_model_id,
+            ModelError, deprecated_model_alias, download, files_for, other_files, public_model_id,
         )
 
         if notice := deprecated_model_alias(args.download_model):
@@ -272,8 +271,6 @@ def _main(argv: list[str] | None = None) -> int:
         names = (*candidates().values(), *other_files()) if args.download_model == "auto" else files_for(args.download_model)
         try:
             for name in names:
-                if name == PRINT_LINE_READER.name and internal_model_name(args.download_model) not in ("auto", name):
-                    print(f"heocr: also fetching the line reader of this kind of print ({PRINT_LINE_READER.public_id}, {PRINT_LINE_READER.size / 1e6:.0f} MB)", file=sys.stderr)
                 path = download(name)
                 print(f"heocr: {public_model_id(name)} is ready ({path.name}, sha256 checked)", file=sys.stderr)
         except (ModelError, OSError) as exc:
@@ -468,7 +465,7 @@ def _main(argv: list[str] | None = None) -> int:
               "heocr --download-model ppocrv5_mobile_det once.", file=sys.stderr)
     if "print_line_reader_unavailable" in doc.flags:
         print("heocr: old, literary and pointed print is read better with its line reader, which is not installed. "
-              "Run heocr --download-model heocr-reader-print-v1.0 once (31 MB).", file=sys.stderr)
+              "Release wheels of heocr include it; otherwise run heocr --download-model heocr_lines_print once (17 MB).", file=sys.stderr)
     if "ocr_old_print_model_unavailable" in doc.flags:
         print("heocr: warning: the local P-hist v2 model is missing or failed its pin. Using router v2.", file=sys.stderr)
     if "ocr_hybrid_local_fallback" in doc.flags:

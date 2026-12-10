@@ -479,7 +479,7 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
     """HeOCR's own line reader that goes with a Tesseract model (``heocr.models.LINE_READERS``), loaded once for the document; None
     when it cannot run here. The document then has a flag, and the command line says how to get the reader of older print.
     Old print without its reader gets the bundled modern reader instead (flag ``modern_line_reader_for_print``)."""
-    from heocr.models import LINE_READERS, ModelError, locate
+    from heocr.models import LINE_READER, LINE_READERS, ModelError, locate
 
     model, limit = LINE_READERS[tesseract_model]
     key = ("line_reader", tesseract_model)
@@ -488,12 +488,12 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
             reader = CrnnReader(locate(model), model.sha256)
             if limit is not None:
                 reader.min_confidence = limit
-            reader.settles_words = model.bundled  # ``settle_unsure_words`` was chosen on modern documents
+            reader.settles_words = model.name == LINE_READER.name  # ``settle_unsure_words`` was chosen on modern documents
             doc._ocr_engines[key] = reader
             doc.components[f"line_reader:{model.name}"] = f"sha256:{model.sha256}"
         except (ModelError, ValueError):  # its file, onnxruntime or numpy is missing
             doc._ocr_engines[key] = None
-            flag = "line_reader_unavailable" if model.bundled else "print_line_reader_unavailable"
+            flag = "line_reader_unavailable" if model.name == LINE_READER.name else "print_line_reader_unavailable"
             if flag not in doc.flags:
                 doc.flags.append(flag)
             if tesseract_model in MODERN_STANDS_IN:

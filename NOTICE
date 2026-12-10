@@ -22,6 +22,8 @@ The release wheel bundles four more model files, under the Apache License 2.0 or
   CREDITS.heocr_lines_modern.txt.
 - heocr_lines_handwriting.onnx, HeOCR's handwriting line reader, trained from scratch by HeOCR, partly on The Pinkas
   Dataset (CC BY 4.0). See NOTICE.heocr_lines_handwriting.
+- heocr_lines_print.onnx, HeOCR's line reader of old, pointed and literary print (heocr-reader-print v1.1), trained from
+  scratch by HeOCR. See NOTICE.heocr_lines_print and CREDITS.heocr_lines_print.txt.
 They are fetched at pinned revisions and checked by sha256 when the wheel is built (see heocr.models). Installs from the source repository do not
 contain them; heocr then falls back as documented.
 

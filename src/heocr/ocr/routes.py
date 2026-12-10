@@ -200,7 +200,7 @@ def detect_pointed(doc, page_count, read_page) -> None:
     record.update(reason="default_model", suggestion={
         "model": "pointed", "reason": "sustained_vowel_marks",
         "message": "This looks like pointed print. Use --ocr-model pointed to read it. "
-                   "To install its reader, run heocr --download-model pointed.",
+                   "To install its model, run heocr --download-model pointed.",
         "sampled_pages": [index for index, _, _ in totals], "marked_lines": marked, "checked_lines": checked,
     })
     doc.options["ocr"]["model_route"] = record

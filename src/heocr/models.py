@@ -54,7 +54,7 @@ MODEL_IDENTITIES = {
     "heocr_literature": ("heocr-tess-literature", "v1.0", "heocr-literature-measured"),
     "heocr_pointed": ("heocr-tess-pointed", "v1.0", "heocr-pointed-measured"),
     "heocr_lines_modern": ("heocr-reader-modern", "v1.0", "heocr-lines-modern"),
-    "heocr_lines_print": ("heocr-reader-print", "v1.0", "heocr-lines-print"),
+    "heocr_lines_print": ("heocr-reader-print", "v1.1", "heocr-lines-print"),
     "heocr_lines_n2": ("heocr-reader-literature", "v1.0", "heocr-lines-n2"),
     "uvdoc_flat_int8": ("heocr-flatten-uvdoc", "v1.0", "heocr-uvdoc-int8"),
     "order.onnx": ("heocr-order", "v1.0", "order.onnx"),
@@ -135,11 +135,12 @@ LINE_READER = ReleasedModel(
     url="https://huggingface.co/HeOCR/heocr-reader-modern/resolve/569a601b9349deb7ed743b28cb3a5d204966f0a5/heocr-reader-modern-v1.0.onnx",
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="569a601b9349deb7ed743b28cb3a5d204966f0a5", suffix=".onnx")
 
-# The line reader of old, pointed and literary print: a download, used when one of their Tesseract models is asked for and it is here.
+# The line reader of old, pointed and literary print, used when one of their Tesseract models is asked for. Bundled in the
+# release wheel since 0.4.10 as v1.1, an int8 copy of v1.0 (30.6 MB, weights in 16 bits) that reads the same.
 PRINT_LINE_READER = ReleasedModel(
-    name="heocr_lines_print", sha256="6cfe4d23cc823aab4c2dee4de704555bbb4adbc3982cfe1793a8356ae4036ff8", size=30_638_224,
-    url="https://huggingface.co/HeOCR/heocr-reader-print/resolve/bc5a1b2608617bbeff88907edf6bf00f683d4a21/heocr-reader-print-v1.0.onnx",
-    doi=None, licence="Apache-2.0", hf_revision="bc5a1b2608617bbeff88907edf6bf00f683d4a21", suffix=".onnx")
+    name="heocr_lines_print", sha256="5575f751902fc9095c83d5ea8aaff2692ae770585e180a789f901690e8b9796d", size=16_630_109,
+    url="https://huggingface.co/HeOCR/heocr-reader-print/resolve/b273382ed4cdfe4c8939ed9f3192dbf9f1c366af/heocr-reader-print-v1.1.onnx",
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="b273382ed4cdfe4c8939ed9f3192dbf9f1c366af", suffix=".onnx")
 
 # The reader of handwritten lines (heocr.ocr.handwriting_lines): HeOCR's own. A one-line image that the print readers
 # read badly is read by it as well, and the reading that looks like Hebrew is kept. Bundled in the release wheel.
