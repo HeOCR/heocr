@@ -4,7 +4,9 @@ reading of the line is kept.
 heocr reads every image with its print readers first, as before. An image is then looked at again when it is one line:
 
 - it went through the line-crop route (read as one line); or
-- the print readers read it as at most one line, and it is at least ``MIN_LINE_ASPECT`` times as wide as it is high.
+- the print readers read it as one line with less text than its ink holds (``ocr_short_for_ink``), and it is at least
+  ``MIN_LINE_ASPECT`` times as wide as it is high; or
+- the print readers found no text at all in an image at least ``NO_TEXT_LINE_ASPECT`` times as wide as it is high.
 
 The handwriting reader (heocr-reader-handwriting v1.1, bundled) reads the whole image as one line, and the print line
 reader (HeOCR's own reader of printed lines, the one the line-crop route uses) reads it as one line too. The surer
@@ -35,6 +37,7 @@ from heocr.contract import Block, Line, Page, time_up
 
 WEAK_SCORE = 0.5  # the router's line score under which a line-crop reading counts as weak (the print line reading may replace it)
 MIN_LINE_ASPECT = 1.0  # width over height: an image read as at most one line outside the line-crop route is looked at again only when this wide (DEV, 12-10)
+NO_TEXT_LINE_ASPECT = 2.5  # ... and an image in which the print readers found no text at all only when this wide, as in 0.4.8.4
 ALPHABET_SHA256 = "d00ffb524423761a8aebeccce8be07ecda30cedbfb198c4b89428ef2526f5668"
 PRIORS_SHA256 = "5d68e8035eed29985d57ce0ee7a6382851083e25cd6a689ac648f0cfabd2e4cc"
 PRINT_LINE_MARGIN = 0.0  # the handwriting reading wins only when its confidence beats the print line reader's by more than this (DEV, 12-09)
@@ -91,10 +94,13 @@ def _one_line(doc, page: Page, text: str, lines: int, image) -> dict | None:
         weak = score is not None and score < WEAK_SCORE
         return {"reason": "line_crop_weak" if weak else "line_crop", "weak": weak,
                 **({"print_score": score} if score is not None else {})}
-    if lines <= 1 and image.width >= MIN_LINE_ASPECT * image.height:
-        if not text.strip():
+    if not text.strip():
+        if image.width >= NO_TEXT_LINE_ASPECT * image.height:
             return {"reason": "line_image_no_text", "weak": True}
-        return {"reason": "line_image", "weak": "ocr_short_for_ink" in page.flags}
+        return None
+    if lines <= 1 and image.width >= MIN_LINE_ASPECT * image.height:
+        if "ocr_short_for_ink" in page.flags:
+            return {"reason": "line_image", "weak": True}
     return None
 
 

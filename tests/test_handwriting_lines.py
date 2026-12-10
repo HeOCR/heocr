@@ -150,9 +150,17 @@ class ReconsiderTest(TestCase):
         self.run_with(doc, reader)
         self.assertEqual(reader.calls, 0)
 
-    def test_one_line_page_reading_is_kept_unless_the_handwriting_reading_is_richer_or_sure(self):
+    def test_a_one_line_page_reading_that_holds_its_ink_is_not_read_again(self):
         doc = document()
         printed(doc, "ספר טוב", line_crop=False)
+        self.run_with(doc, StandIn("שלום רב לכם", 0.95))
+        self.assertEqual(doc.blocks[0].text, "ספר טוב")
+        self.assertNotIn("handwriting_lines", doc.pages[0].signals)
+
+    def test_a_one_line_page_reading_short_for_its_ink_is_kept_unless_the_handwriting_reading_is_richer_or_sure(self):
+        doc = document()
+        printed(doc, "ספר טוב", line_crop=False)
+        doc.pages[0].flags.append("ocr_short_for_ink")
         self.run_with(doc, StandIn("שלום", 0.8))
         self.assertEqual(doc.blocks[0].text, "ספר טוב")
         self.assertEqual(doc.pages[0].signals["handwriting_lines"]["reason"], "line_image")
