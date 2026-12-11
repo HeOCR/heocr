@@ -5,8 +5,33 @@ form's questions, answers and comments as loose lines. When the page has no vect
 for ruled grids as a scan's is (``ocrtables.tables_in``, faint rulings included), and the layer's characters fill
 their cells as they fill a vector grid's."""
 
-from heocr.pdf.ocrtables import cell_crop, cell_has_faint_ink, cell_has_ink, tables_in
-from heocr.pdf.tables import Table
+from heocr.ocr.regions import INK_LEVEL, paper_level
+from heocr.pdf.ocrtables import FAINT_DARK_SHARE, FAINT_INNER_DELTA, _tables_at, cell_crop, cell_has_faint_ink, cell_has_ink, tables_in
+from heocr.pdf.tables import SNAP, Table
+
+
+def _faint_siblings(gray, scale: float, known: list[Table]) -> list[Table]:
+    """A second, faint closed grid can repeat the columns of a grid the first pass read."""
+    level = paper_level(gray) - FAINT_INNER_DELTA
+    if level <= INK_LEVEL or not any(len(t.xs) >= 3 for t in known):
+        return []
+    counts = gray.histogram()
+    if sum(counts[:level]) > FAINT_DARK_SHARE * sum(counts):
+        return []
+    found = []
+    for table in _tables_at(gray, scale, level):
+        if len(table.rows) < 2 or not any(
+            len(grid.xs) >= 3 and len(table.xs) == len(grid.xs)
+            and all(abs(a - b) <= SNAP for a, b in zip(table.xs, grid.xs)) for grid in known
+        ):
+            continue
+        a = table.bbox
+        if any(a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
+               for b in (other.bbox for other in known + found)):
+            continue
+        table.flags.append("table_faint_sibling")
+        found.append(table)
+    return found
 
 
 def image_tables(page, render) -> tuple[list[Table], list[str]]:
@@ -15,6 +40,7 @@ def image_tables(page, render) -> tuple[list[Table], list[str]]:
     image, scale = render(page)
     found = tables_in(image, scale)
     gray = image.convert("L")
+    found.extend(_faint_siblings(gray, scale, found))
     for table in found:
         for row in table.rows:
             for cell in row:

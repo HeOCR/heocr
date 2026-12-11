@@ -70,6 +70,7 @@ Each slice is its own PR from main. None is stacked.
 | **D3g11** | **Opt-in multi-page table continuation. Link adjoining fragments with aligned columns and an exact repeated header. Join the CSV and XLSX exports while preserving the physical page record.** | D3g4, D3g8 |
 | **D3g12** | **Opt-in TableFormer region detection. Use a locally pinned phone-adapted detector to supply page boxes directly to TableFormer, and flag pages where it runs.** | D3g, D3g3 |
 | **D3g13** | **Opt-in PP-DocLayout_plus-L table detection. Supply pinned table boxes to stock TableFormer through the D3g12 proposer.** | D3g12 |
+| **D3g14** | **Preserve wrapped form questions.** Recover faint closed raster grids that repeat known columns in an OCR text layer. Keep aligned lines of a learned question together when their spacing shows a wrap before the answer. | D3b, D3g |
 
 **Order:** D3a and D3f first, since they are small and independent. Then D3b and D3d in parallel, then D3c and D3e.
 
