@@ -63,6 +63,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--crnn-sha256", metavar="HEX", help="expected SHA-256 of the ONNX model")
     parser.add_argument("--crnn-convention", choices=CONVENTIONS,
                         help="print convention for a convention-aware local CRNN model")
+    parser.add_argument("--nakdan-model", metavar="MODEL", help="use a local ONNX prior for printed Hebrew points")
+    parser.add_argument("--nakdan-sha256", metavar="HEX", help="expected SHA-256 of the pointing prior")
     parser.add_argument("--crnn-word-confidence", action="store_true", help="include CRNN word and letter confidence in JSON")
     parser.add_argument("--handwriting", metavar="MODEL", help="opt into Kraken on scan pages with a local .safetensors recognizer")
     parser.add_argument("--handwriting-sha256", metavar="HEX", help="expected SHA-256 of the handwriting recognizer")
@@ -419,6 +421,8 @@ def _main(argv: list[str] | None = None) -> int:
             crnn_model=args.crnn_model,
             crnn_sha256=args.crnn_sha256,
             crnn_convention=args.crnn_convention,
+            nakdan_model=args.nakdan_model,
+            nakdan_sha256=args.nakdan_sha256,
             crnn_word_confidence=args.crnn_word_confidence,
             handwriting=handwriting,
             vlm=vlm,

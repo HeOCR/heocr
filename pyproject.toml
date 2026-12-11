@@ -40,6 +40,7 @@ dependencies = [
 
 [project.optional-dependencies]
 crnn = ["numpy>=1.26", "onnxruntime>=1.20"]
+nakdan = ["tokenizers>=0.21,<1"]
 # Explicit heavyweight runtime for the experimental, off-by-default handwriting route.
 handwriting = ["kraken==7.2", "numpy>=1.26", "scipy>=1.11"]
 # Opt-in whole-page VLM (heocr.ocr.vlm): the runtime its DEV readings were made with. A GPU in practice.
