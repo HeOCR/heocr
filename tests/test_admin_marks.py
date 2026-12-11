@@ -1,0 +1,172 @@
+"""Scripted crop recognition on invented page geometry."""
+
+from dataclasses import replace
+from io import BytesIO
+import unittest
+from unittest.mock import Mock, patch
+
+from PIL import Image, ImageDraw
+
+import heocr
+from heocr.contract import Block, Document, Line
+from heocr.models import LINE_READER
+from heocr.ocr.admin_marks import MAX_CROPS, nominate, review
+from heocr.ocr.crnn import LineReading
+from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
+
+
+def source(text, y=10):
+    x, words = 345, []
+    for token in text.split():
+        width = max(8, 7 * len(token))
+        words.append(OcrWord(token, [x - width, y, x, y + 16], 98))
+        x -= width + 6
+    return OcrLine(text, [words[-1].bbox[0], y, words[0].bbox[2], y + 16], [98] * len(words), words=words)
+
+
+def page_image(lines):
+    image = Image.new("L", (380, 44 * len(lines) + 20), 255)
+    draw = ImageDraw.Draw(image)
+    for line in lines:
+        for word in line.words:
+            x0, y0, x1, y1 = word.bbox
+            draw.rectangle((x0, y0, x1 - 1, y1 - 1), fill=0)
+    return image
+
+
+def crop_reply(words, *, move=0, confidence=99):
+    x0 = min(word.bbox[0] for word in words)
+    y0 = min(word.bbox[1] for word in words)
+    origin = (x0 - 5 - move, y0 - 5 - move)
+    local = [replace(word, confidence=confidence, bbox=[v - origin[i % 2] for i, v in enumerate(word.bbox)])
+             for word in words]
+    return OcrResult([OcrLine(" ".join(word.text for word in local), [0, 0, 100, 30], words=local)])
+
+
+class AdminMarkRereadTest(unittest.TestCase):
+    def test_local_batch_restores_clause_date_and_separator(self):
+        cases = (
+            ("7. לשלוח עותק למחסן", "לשלוח עותק למחסן", slice(2)),
+            ("מועד מסירה 17.5.2038 במחסן הצפוני", "מועד מסירה 12.5.2038 במחסן הצפוני", slice(2, 3)),
+            ("הערה: להדק מכסה לפני מסירה", "הערה להדק מכסה לפני מסירה", slice(2)),
+            ("זכוכית / מתכת לאחסן במדף", "זכוכית מתכת לאחסן במדף", slice(3)),
+        )
+        sources = [source(printed, 10 + 44 * i) for i, (printed, _, _) in enumerate(cases)]
+        lines = [Line(draft, original.bbox, number_boxes=[]) for (_, draft, _), original in zip(cases, sources, strict=True)]
+        block = Block("text", "\n".join(line.text for line in lines), lines=lines, ocr={"engine": "crnn"})
+        doc = Document("0" * 64, 1, "png", "fixture")
+        engine = Mock()
+        engine.recognize_line_batch.return_value = [
+            crop_reply(original.words[piece]) for original, (_, _, piece) in zip(sources, cases, strict=True)
+        ]
+        image = page_image(sources)
+        self.assertEqual(review(doc, engine, [block], dict(zip(map(id, lines), sources)), image, 1, 0), (4, 4))
+        crops, dpi = engine.recognize_line_batch.call_args.args
+        self.assertEqual(dpi, 72)
+        self.assertEqual([line.text for line in lines], [printed for printed, _, _ in cases])
+        self.assertEqual(block.text, "\n".join(line.text for line in lines))
+        self.assertEqual({repair["rule"] for repair in block.repairs}, {"ocr_admin_marks"})
+        self.assertEqual(sum(repair["count"] for repair in block.repairs), len(cases))
+        self.assertEqual(lines[1].to_dict()["number_boxes"][0]["text"], "17.5.2038")
+        for crop, original, (_, _, piece) in zip(crops, sources, cases, strict=True):
+            words = original.words[piece]
+            self.assertEqual(crop.size, (words[0].bbox[2] - words[-1].bbox[0] + 10, 26))
+            self.assertEqual(crop.histogram()[0], sum(16 * (w.bbox[2] - w.bbox[0]) for w in words))
+
+    def test_ambiguous_anchors_and_other_numbers_are_ineligible(self):
+        for primary, kept in (
+            ("7. למסור עותק", "8. למסור עותק"),
+            ("7. למסור עותק", "לאסוף מסמך"),
+            ("הנחה 19.4% היום", "הנחה 12.4% היום"),
+            ("סכום −16.5 היום", "סכום −18.5 היום"),
+            ("רכיב AX-15 לארכיון", "רכיב AX-16 לארכיון"),
+            ("עדכון 31.2.2038 לעובדים", "עדכון 21.2.2038 לעובדים"),
+            ("עדכון 14.3.2038 היום", "עדכון 24.3.2038 היום עדכון 24.3.2038 היום"),
+            ("עדכון 14.3.2038 היום", "עדכון 19.5.2038 היום"),
+            ("הערה: להדק מכסה", "הערה להדק מכסה הערה להדק מכסה"),
+            ("7. לשלוח עותק: דחוף", "לשלוח עותק דחוף"),
+        ):
+            with self.subTest(primary=primary, kept=kept):
+                self.assertIsNone(nominate(source(primary), kept))
+
+    def test_no_edit_when_the_position_or_crop_reading_disagrees(self):
+        original = source("סימון: לשימוש במעבדה")
+        words = original.words[:2]
+        replies = (
+            crop_reply(words, move=25),
+            crop_reply(words, confidence=40),
+            crop_reply((replace(words[0], text="סימון."), words[1])),
+            crop_reply((replace(words[0], unconfirmed=True), words[1])),
+            OcrResult([]),
+            OcrUnavailable("fixture"),
+        )
+        for reply in replies:
+            with self.subTest(reply=reply):
+                text = "סימון לשימוש במעבדה"
+                line = Line(text, original.bbox)
+                block = Block("text", text, lines=[line], ocr={"engine": "crnn"})
+                doc = Document("0" * 64, 1, "png", "fixture")
+                engine = Mock()
+                if isinstance(reply, Exception):
+                    engine.recognize_line_batch.side_effect = reply
+                else:
+                    engine.recognize_line_batch.return_value = [reply]
+                self.assertEqual(review(doc, engine, [block], {id(line): original}, page_image([original]), 1, 0), (0, 0))
+                engine.recognize_line_batch.assert_called_once()
+                self.assertEqual((line.text, block.text, block.repairs), (text, text, []))
+
+    def test_bare_margin_dot_needs_ink_and_matching_independent_digits(self):
+        original = source("לשמור תיבה סגורה")
+        marker = OcrWord(".6", [339, 10, 358, 26], 93)
+        first, second = original.words[:2]
+        # The page word box includes part of the marker. The reread locates them separately.
+        localized = replace(first, bbox=[*first.bbox[:2], 337, first.bbox[3]])
+        draft = ". לשמור תיבה סגורה"
+        for ink, local, wanted in ((True, "6. לשמור תיבה", True),
+                                   (True, "8. לשמור תיבה", False),
+                                   (True, ".6 לשמור תיבה", False),
+                                   (False, "6. לשמור תיבה", False)):
+            with self.subTest(ink=ink, local=local):
+                line = Line(draft, original.bbox)
+                block = Block("text", draft, lines=[line], ocr={"engine": "crnn"})
+                doc = Document("0" * 64, 1, "png", "fixture")
+                doc._crnn = Mock()
+                doc._crnn.read_many.return_value = [LineReading(local)]
+                engine = Mock()
+                engine.recognize_line_batch.return_value = [crop_reply([marker, localized, second])]
+                image = page_image([original])
+                if ink:
+                    ImageDraw.Draw(image).rectangle((349, 10, 357, 25), fill=0)
+                self.assertEqual(review(doc, engine, [block], {id(line): original}, image, 1, 0),
+                                 (1, 1) if wanted else (0, 0))
+                self.assertEqual(line.text, "6. לשמור תיבה סגורה" if wanted else draft)
+                self.assertEqual(doc._crnn.read_many.called, ink)
+                self.assertEqual(engine.recognize_line_batch.called, ink)
+
+    def test_extract_caps_crop_batch_and_honors_repairs_setting(self):
+        raw = "הוראה להמתין ליד החלון"
+        printed = "הוראה: להמתין ליד החלון"
+        for apply in (True, False):
+            with self.subTest(repairs=apply):
+                rows = [source(printed, 10 + i * 44) for i in range(MAX_CROPS + 2)]
+                buf = BytesIO()
+                page_image(rows).save(buf, "PNG", dpi=(192, 192))
+                engine = Mock(lang="heocr_modern_measured", route=None, version="fixture", psm=3)
+                engine.recognize.return_value = OcrResult(rows)
+                engine.recognize_line_batch.return_value = [crop_reply(row.words[:2]) for row in rows[:MAX_CROPS]]
+                reader = Mock(sha256=LINE_READER.sha256, alphabet=tuple(printed), version="fixture", settles_words=False)
+                reader.read_many.return_value = [LineReading(raw)] * len(rows)
+                with (patch("heocr.pdf.reader.engine_for", return_value=engine),
+                      patch("heocr.ocr.crnn.line_reader_for", return_value=reader),
+                      patch("heocr.pdf.reader._taken_by_camera", return_value=False),
+                      patch("heocr.pdf.reader.short_for_ink", return_value=(False, 0))):
+                    doc = heocr.extract(buf.getvalue(), repairs=apply, check_numbers=False,
+                                        ocr_try_turns=False, ocr_recover_lines=False)
+                self.assertEqual(doc.text.count(printed), MAX_CROPS if apply else 0)
+                self.assertEqual(doc.text.count(raw), len(rows) - (MAX_CROPS if apply else 0))
+                self.assertEqual(heocr.validate(doc.to_dict()), [])
+                if apply:
+                    engine.recognize_line_batch.assert_called_once()
+                    self.assertEqual(len(engine.recognize_line_batch.call_args.args[0]), MAX_CROPS)
+                else:
+                    engine.recognize_line_batch.assert_not_called()

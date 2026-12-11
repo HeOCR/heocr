@@ -4633,6 +4633,14 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         from heocr.models import LINE_READER
 
         review_punctuation = getattr(doc._crnn, "sha256", None) == LINE_READER.sha256 and hasattr(engine, "recognize_line_batch")
+    review_admin_marks = (doc.options.get("repairs", True) and doc._rtl and page_class == "T5"
+                          and engine.lang == "heocr_modern_measured" and _line_model_reads(doc)
+                          and not (doc._photo or camera_jpeg or doc._hybrid or page_failed or gated or historical)
+                          and ("admin_marks_review", index) not in doc._ocr_engines)
+    if review_admin_marks:
+        from heocr.models import LINE_READER
+
+        review_admin_marks = getattr(doc._crnn, "sha256", None) == LINE_READER.sha256 and hasattr(engine, "recognize_line_batch")
     rtl_number_commas = (settings.get("rtl_number_commas") and doc.options.get("repairs", True) and doc._rtl
                          and page_class == "T5" and not (doc._photo or camera_jpeg or rectified or gated)
                          and is_hebrew(result.lines))
@@ -4647,7 +4655,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         cover_title = gazette_title_bottom(result.lines, gray.height)
         print_dot_leaders = cover_title is not None
     line_records = (_OcrLineRecords() if record_lines or gated or scan_marks or form_grid or form_before_table
-                    or review_punctuation or rtl_number_commas or print_dot_leaders else None)
+                    or review_punctuation or review_admin_marks or rtl_number_commas or print_dot_leaders else None)
     running = [line for line in result.lines if id(line) not in taken]
     late_rows = []
     if doc._rtl and not (doc._photo or camera_jpeg):
@@ -4825,6 +4833,14 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             if changes := numeric.apply(round(scale * 72)):
                 flags = flags + ["ocr_numeric_alternatives"]
                 signals["ocr_numeric_alternatives"] = changes
+        if review_admin_marks:
+            from heocr.ocr.admin_marks import review
+
+            changes, delta = review(doc, engine, doc.blocks[first:], line_records.by_line, page_image, scale, index)
+            if changes:
+                read += delta
+                flags = flags + ["ocr_admin_marks"]
+                signals["ocr_admin_marks"] = changes
     if verify_gutters and seams:
         from heocr.pdf.verified_gutters import split_notes
 
