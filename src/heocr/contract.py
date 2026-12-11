@@ -11,7 +11,7 @@ import math
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 SCHEMA_ID = "heocr_document.v1"
 
@@ -60,6 +60,17 @@ class BidiRun(TypedDict):
 class CachedField(TypedDict):
     kind: str
     value: str
+
+
+class PdfFormField(TypedDict):
+    kind: str
+    source: str
+    label: str
+    value: str | bool
+    page: int
+    bbox: list[float]
+    name: NotRequired[str]
+    display_value: NotRequired[str]
 
 
 class NoteReference(TypedDict):
@@ -387,6 +398,7 @@ class Document:
     _rtl: bool = field(default=True, repr=False, compare=False)  # the document's direction (PDF tables)
     # font_private_use_by_ocr: the maps learned for this document, with their evidence (no text).
     font_maps: list[dict[str, Any]] = field(default_factory=list)
+    form_fields: list[PdfFormField] = field(default_factory=list, kw_only=True)
 
     # -- views -------------------------------------------------------------
     @property
@@ -460,6 +472,8 @@ class Document:
         }
         if self.font_maps:
             payload["font_maps"] = [dict(m) for m in self.font_maps]
+        if self.form_fields:
+            payload["form_fields"] = [{**item, "bbox": _round_box(item["bbox"])} for item in self.form_fields]
         errors = validate(payload)
         if errors:
             raise ContractError("; ".join(errors))
@@ -510,6 +524,22 @@ def _is_box(value: Any) -> bool:
         and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in value)
         and value[2] >= value[0]
         and value[3] >= value[1]
+    )
+
+
+def _is_pdf_form_field(item: Any, page_count: int) -> bool:
+    if not isinstance(item, dict):
+        return False
+    kind, source = item.get("kind"), item.get("source")
+    page, box, value = item.get("page"), item.get("bbox"), item.get("value")
+    return (
+        (source == "acroform" and kind in ("text", "checkbox", "radio", "dropdown")
+         or source == "flattened" and kind == "text")
+        and isinstance(item.get("label"), str) and bool(item["label"].strip())
+        and (isinstance(value, bool) if kind == "checkbox" else isinstance(value, str))
+        and type(page) is int and 0 <= page < page_count
+        and _is_box(box) and box[0] < box[2] and box[1] < box[3]
+        and all(key not in item or isinstance(item[key], str) for key in ("name", "display_value"))
     )
 
 
@@ -795,9 +825,17 @@ def validate(payload: Any) -> list[str]:
     for i, entry in enumerate(payload.get("font_maps", [])):
         if not (isinstance(entry, dict) and isinstance(entry.get("font"), str) and isinstance(entry.get("map"), dict)):
             errors.append(f"font_maps[{i}] must have a font and a map")
+    fields = payload.get("form_fields", [])
+    if not isinstance(fields, list) or any(not _is_pdf_form_field(item, len(pages)) for item in fields):
+        errors.append("form_fields must have supported kinds, labels, typed values and page boxes")
 
     # Provenance must be path-free. Block text and cells are content, not provenance.
     provenance = {key: value for key, value in payload.items() if key != "blocks"}
+    if isinstance(fields, list) and "form_fields" in provenance:
+        provenance["form_fields"] = [
+            {key: value for key, value in item.items() if key not in {"label", "name", "value", "display_value"}}
+            if isinstance(item, dict) else item for item in fields
+        ]
     if isinstance(provenance.get("unread"), list):  # a reading is the page's content, like block text
         provenance["unread"] = [
             {**item, "readings": [{k: v for k, v in r.items() if k != "text"} if isinstance(r, dict) else r for r in item["readings"]]}

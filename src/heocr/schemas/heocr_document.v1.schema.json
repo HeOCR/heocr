@@ -47,6 +47,7 @@
     "blocks": {"type": "array", "items": {"$ref": "#/$defs/block"}},
     "unread": {"type": "array", "items": {"$ref": "#/$defs/unread"}},
     "flags": {"$ref": "#/$defs/flags"},
+    "form_fields": {"type": "array", "items": {"$ref": "#/$defs/pdf_form_field"}},
     "font_maps": {
       "type": "array",
       "items": {
@@ -57,6 +58,27 @@
     }
   },
   "$defs": {
+    "pdf_form_field": {
+      "type": "object",
+      "required": ["kind", "source", "label", "value", "page", "bbox"],
+      "properties": {
+        "kind": {"enum": ["text", "checkbox", "radio", "dropdown"]},
+        "source": {"enum": ["acroform", "flattened"]},
+        "label": {"type": "string", "minLength": 1},
+        "value": {"type": ["string", "boolean"]},
+        "page": {"type": "integer", "minimum": 0},
+        "bbox": {"$ref": "#/$defs/box"},
+        "name": {"type": "string"},
+        "display_value": {"type": "string"}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "checkbox"}}},
+         "then": {"properties": {"value": {"type": "boolean"}}},
+         "else": {"properties": {"value": {"type": "string"}}}},
+        {"if": {"properties": {"source": {"const": "flattened"}}},
+         "then": {"properties": {"kind": {"const": "text"}}}}
+      ]
+    },
     "box": {
       "description": "[x0, y0, x1, y1] in points from the top left of the record page. PDF boxes use the displayed frame unless the page has the text_sideways_on_screen flag, which indicates the unrotated frame.",
       "type": "array",

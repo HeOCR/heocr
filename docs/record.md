@@ -15,6 +15,7 @@ and how v1 may change is in [contract-v1.md](contract-v1.md).
 | `options` | The options the record was made with: `repairs`, `ocr`, `convert`, `max_pages`, `check_numbers`, `reading_order` (`by`: `network` with the order network's `model_sha256`, or `rules`), and `time_limit` when one is set |
 | `pages` | One entry per page, slide or image frame, in order (below) |
 | `blocks` | The text, in reading order (below) |
+| `form_fields` | Native PDF label/value records with a zero-based `page` and field `bbox`, when any |
 | `unread` | What was not read, and why (below) |
 | `flags` | Flags for the whole document |
 | `font_maps` | Learned code → letter maps for broken PDF fonts (T3), when any. An entry with `rule` `font_digit_glyphs` is a font whose text map swaps digits: `map` counts its digits by the layer's digit and the digit its glyph shows, `by_ocr` those OCR settled, and `unresolved` those left unmapped |
@@ -43,6 +44,26 @@ upright in PDF user space. HeOCR uses the visible page before applying
 unrotated frame, including boxes for OCR regions read alongside the layer.
 To overlay those boxes on a viewer's rotated page, apply the PDF page's
 `/Rotate`. Whole-page OCR uses the displayed frame.
+
+### Native PDF form fields
+
+Each `form_fields` entry has `source`, `kind`, `label`, `value`, `page` and
+`bbox`. A live `acroform` widget uses its alternate name as the label when
+available and carries its PDF `name`. Text, radio and dropdown values are
+strings, including an empty string for a blank field. Checkboxes use booleans.
+A dropdown can also include `display_value` when its selected label differs
+from the stored value. A radio group uses the selected widget's box when that
+widget was read, and the first available widget otherwise. Inherited button
+states use PDFium's form reading. Widget boxes are clipped to the visible page.
+
+A `flattened` field pairs an independent text-layer label with text inside a
+separate closed rectangle. The box belongs to the value. The existing blocks
+also carry their text. An explicit colon or aligned neighboring fields
+corroborates the association. Empty printed boxes have no value record.
+
+XFA documents carry `pdf_xfa_static_fallback` and an unread note for the XFA
+data. Static page content and available AcroForm widgets provide the fallback.
+An AcroForm initialization or page-read failure carries `pdf_acroform_unread`.
 
 ## Blocks
 

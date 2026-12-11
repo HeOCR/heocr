@@ -322,8 +322,9 @@ def _covered(rules: list[Rule], pos: float, lo: float, hi: float) -> bool:
     return covered >= need
 
 
-def find_tables(horizontal: list[Rule], vertical: list[Rule], *, require_closed: bool = False) -> list[Table]:
-    """Tables formed by intersecting rulings, optionally requiring a supported perimeter."""
+def find_tables(horizontal: list[Rule], vertical: list[Rule], *, require_closed: bool = False,
+                boxes: list[list[float]] | None = None) -> list[Table]:
+    """Tables from intersecting rulings, with optional isolated closed rectangles for forms."""
     lines = [("h", r) for r in horizontal] + [("v", r) for r in vertical]
     parent = list(range(len(lines)))
 
@@ -348,6 +349,10 @@ def find_tables(horizontal: list[Rule], vertical: list[Rule], *, require_closed:
         vs = [lines[i][1] for i in members if lines[i][0] == "v"]
         if len(hs) < 2 or len(vs) < 2:
             continue
+        if boxes is not None and len(hs) == len(vs) == 2:
+            closed = _grid(hs, vs, require_closed=True)
+            if closed is not None:
+                boxes.append(closed.bbox)
         opened = [] if require_closed else _open_sides(hs, vs)
         table = _grid(hs, vs + opened, require_closed=require_closed)
         if table is not None:
