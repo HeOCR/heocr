@@ -1,8 +1,10 @@
 """Invented raster form with a native text layer and a table crossing the page edge."""
 
+from contextlib import closing
 import unittest
 
 from PIL import Image, ImageDraw
+import pypdfium2
 
 import heocr
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
@@ -46,7 +48,12 @@ def form_page(second=False, edge_rule=True):
         if edge_rule:
             line(750, 239)
         lines += [text(LABEL, 548, 712, 14), text(FIRST, 538, 743), text("אושר", 310, 743)]
-    return PdfPage(lines=lines, rasters=[(0, 0, W, H, image)], invisible=True)
+    page = PdfPage(lines=lines, rasters=[(0, 0, W, H, image)])
+    with pypdfium2.PdfDocument(make_pdf([page])) as source, closing(source[0]) as visible:
+        with closing(visible.render(scale=2, grayscale=True)) as bitmap:
+            page.rasters = [(0, 0, W, H, bitmap.to_pil().copy())]
+    page.invisible = True
+    return page
 
 
 class TablePageEdgeTest(unittest.TestCase):
