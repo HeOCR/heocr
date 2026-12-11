@@ -1,8 +1,10 @@
 """Invented PDF form rows with independently drawn questions and answers."""
 
+from contextlib import closing
 import unittest
 
 from PIL import Image, ImageDraw
+import pypdfium2
 
 import heocr
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
@@ -39,7 +41,12 @@ def scanned_form():
     lines = questions()
     for i, y in enumerate(LOWER[:-1]):
         lines += [line(f"מדידה נוספת {i}", 538, y + 19), line("בוצע", 304, y + 19)]
-    return PdfPage(lines=lines, rasters=[(0, 0, 595, HEIGHT, image)], invisible=True)
+    page = PdfPage(lines=lines, rasters=[(0, 0, 595, HEIGHT, image)])
+    with pypdfium2.PdfDocument(make_pdf([page])) as source, closing(source[0]) as visible:
+        with closing(visible.render(scale=2, grayscale=True)) as bitmap:
+            page.rasters = [(0, 0, 595, HEIGHT, bitmap.to_pil().copy())]
+    page.invisible = True
+    return page
 
 
 class WrappedQuestionPdfTest(unittest.TestCase):
