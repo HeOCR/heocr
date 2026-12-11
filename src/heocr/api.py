@@ -144,6 +144,7 @@ def extract(
     force_ocr: bool = False,
     crnn_model: str | os.PathLike[str] | None = None,
     crnn_sha256: str | None = None,
+    crnn_convention: str | None = None,
     crnn_word_confidence: bool = False,
     handwriting: HandwritingConfig | None = None,
     vlm: VlmConfig | None = None,
@@ -325,6 +326,9 @@ def extract(
     ``tables_models`` naming the pinned local model directory.
 
     ``crnn_model`` and ``crnn_sha256`` opt OCR page prose into a local CPU ONNX line reader.
+    With a convention-aware line model, ``crnn_convention`` supplies the print convention
+    (``"biblical"``, ``"liturgical"`` or ``"modern"``). Without that metadata the reader
+    uses cantillation and meteg in first-pass OCR to resolve the tag.
     Tesseract supplies the ordered boxes and reads tables, form entries and image regions.
     This option needs Hebrew OCR and the ``crnn`` extra. Set ``crnn_word_confidence=True``
     to include word and letter confidence on the prose lines the CRNN reads.
@@ -539,6 +543,8 @@ def extract(
             raise ValueError("the VLM reader reads PDFs and image files only")
     if (crnn_model is None) != (crnn_sha256 is None):
         raise ValueError("supply both crnn_model and crnn_sha256")
+    if crnn_convention is not None and crnn_model is None:
+        raise ValueError("crnn_convention requires a local convention-aware crnn_model")
     if crnn_word_confidence and crnn_model is None:
         raise ValueError("crnn_word_confidence needs a CRNN model")
     if crnn_model is not None and (not ocr or ocr_lang != DEFAULT_LANG):
@@ -656,8 +662,10 @@ def extract(
     if crnn_model is not None:
         from heocr.ocr.crnn import CrnnReader
 
-        doc._crnn = CrnnReader(crnn_model, crnn_sha256)
+        doc._crnn = CrnnReader(crnn_model, crnn_sha256, convention=crnn_convention)
         doc.options["crnn"] = {"engine": "crnn", "model_sha256": doc._crnn.sha256}
+        if doc._crnn.convention_aware is True:
+            doc.options["crnn"]["convention"] = crnn_convention or "auto"
         if crnn_word_confidence:
             doc.options["crnn"]["word_confidence"] = True
     detector_pages: set[int] = set()
