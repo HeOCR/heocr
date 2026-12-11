@@ -76,7 +76,8 @@ class ArmsTest(unittest.TestCase):
         self.assertEqual(LIGHT, "v4")
         self.assertEqual(ARMS["v4"], Arm("heocr-vlm-documents v4",
                                          "8e3c3370874b27cd53c2234fbaa018a0d129df12640db29ea2b9aad3bf727f1a",
-                                         "48f3d213845a47caa94951780461c7b7841be83b8786c406da30cb508f1964e2"))
+                                         "48f3d213845a47caa94951780461c7b7841be83b8786c406da30cb508f1964e2",
+                                         number_share=0.9))  # the same adapter and decoding; router v03
         self.assertEqual((ARMS["v4"].engine, ARMS["v4"].base_model, ARMS["v4"].base_revision),
                          ("transformers", BASE_MODEL, BASE_REVISION))
         self.assertEqual(ARMS["v5"].engine, "transformers")
@@ -164,7 +165,7 @@ class SelectionTest(unittest.TestCase):
         read_pages(doc, tiff(), LIGHT_CONFIG)
         self.assertEqual(doc.options["vlm"], {
             "model": "heocr-vlm-documents v4", "arm": "v4", "base": BASE_MODEL, "base_revision": BASE_REVISION,
-            "adapter_sha256": ARMS["v4"].adapter_sha256, "prompt_sha256": PROMPT_SHA256, "router": "v02",
+            "adapter_sha256": ARMS["v4"].adapter_sha256, "prompt_sha256": PROMPT_SHA256, "router": "v03",
             "max_new_tokens": 8192})
 
 

@@ -6,10 +6,13 @@
   practice); the ``heocr[vlm]`` extra.
 
 heocr reads the document first, as it always does. Then every page that heocr read by OCR is read again by the
-model, and the v02 router keeps one of the two readings per page (no mixing of values):
+model, and the router keeps one of the two readings per page (no mixing of values):
 
 - heocr's page is kept when the model's reading has no table cell at all, or when it did not end cleanly
-  (status other than ``ok``) and has fewer than half as many words as heocr's page;
+  (status other than ``ok``) and has fewer than half as many words as heocr's page (router v02, both modes);
+- in the light mode (router v03), heocr's page is also kept when heocr's page has at least ``MIN_NUMBERS`` numbers
+  (tokens of two digits or more) and the model's reading has fewer than ``Arm.number_share`` (0.9) times as many:
+  the 8B arm can end cleanly yet leave out rows of a long table;
 - otherwise the model's page replaces heocr's.
 
 Pages with a text layer keep heocr's reading. Decoding is greedy, with a light repetition penalty and a stop on a
@@ -20,6 +23,7 @@ with a stronger penalty ("decode A"). Which model and adapter are used, and how 
 
 from dataclasses import dataclass
 import hashlib
+import html
 import json
 from pathlib import Path
 import re
@@ -48,6 +52,7 @@ RENDER_DPI = 200
 MIN_REPEATS, MAX_PERIOD, CHECK_EVERY, MIN_SPAN = 4, 256, 16, 256
 ROW_REPEATS, ROW_WINDOW = 3, 4096
 FALLBACK_SHARE = 0.5
+MIN_NUMBERS = 20  # router v03: heocr's page must show this many numbers before a count of numbers is compared
 
 
 @dataclass(frozen=True)
@@ -65,12 +70,18 @@ class Arm:
     base_model: str = BASE_MODEL
     base_revision: str = BASE_REVISION
     hub: str | None = None  # the adapter's default pinned hf:// reference, once it is published
+    number_share: float | None = None  # router v03: keep heocr's page when the reading has fewer numbers than this share
+
+    @property
+    def router(self) -> str:
+        return "v02" if self.number_share is None else "v03"
 
 
 ARMS = {
     # vlm-dev-v2 arms (restricted-eval #3223 and #3224). Both are LoRA adapters (r 16, q/v projections) on the 8B base.
+    # v4 is the light mode's arm and routes by v03 (a reading with under 0.9 of heocr's numbers keeps heocr's page).
     "v4": Arm("heocr-vlm-documents v4", "8e3c3370874b27cd53c2234fbaa018a0d129df12640db29ea2b9aad3bf727f1a",
-              "48f3d213845a47caa94951780461c7b7841be83b8786c406da30cb508f1964e2"),
+              "48f3d213845a47caa94951780461c7b7841be83b8786c406da30cb508f1964e2", number_share=0.9),
     "v5": Arm("heocr-vlm-documents v5", "c96d134af6328c540f4ccd3e72c0f0ee9c2857794b24e85c5458f490f67d71cf",
               "ea14896a9ba2154177e23e95038c9b036a32a431a7f127bd75474524914b440e", row_stop=True, decode_a=True),
     # The heavy arm: the v4 recipe (LoRA r 16, q/v projections) on the 32B base, merged into bf16 and served with vLLM
@@ -90,6 +101,7 @@ _ADAPTER_WEIGHTS = "adapter_model.safetensors"
 _CELL = re.compile(r"<t[dh]\b[^>]*>.*?</t[dh]>", re.S)
 _ROW = re.compile(r"<tr>.*?</tr>", re.S)
 _TAG = re.compile(r"<[^>]+>")
+_NUMBER = re.compile(r"[(\-]?\d[\d.,%]*\)?")
 _SKIPPED_ROUTES = ("text_layer", "none")
 
 
@@ -224,8 +236,22 @@ def cut_rows(text: str) -> str:
     return text[:rows[keep - 1].end()] + "</table>"
 
 
-def keeps_heocr(text: str, status: str, heocr_markdown: str) -> str | None:
-    """The v02 router: why heocr's page is kept (``no_table`` or ``short``), or None to keep the model's page."""
+def count_numbers(text: str) -> int:
+    """Number-like tokens with at least two digits, tags and table pipes removed (any script's digits count)."""
+    import unicodedata
+
+    count = 0
+    for token in re.sub(r"<[^>]+>|\|", " ", text).split():
+        token = "".join(str(unicodedata.digit(ch)) if unicodedata.category(ch) == "Nd" else ch
+                        for ch in unicodedata.normalize("NFKC", html.unescape(token)))
+        if _NUMBER.fullmatch(token) and sum(ch.isdigit() for ch in token) >= 2:
+            count += 1
+    return count
+
+
+def keeps_heocr(text: str, status: str, heocr_markdown: str, number_share: float | None = None) -> str | None:
+    """The router: why heocr's page is kept (``no_table``, ``short`` or, with ``number_share`` (v03),
+    ``fewer_numbers``), or None to keep the model's page."""
     if not _CELL.search(text):
         return "no_table"
     if status != "ok":
@@ -233,6 +259,10 @@ def keeps_heocr(text: str, status: str, heocr_markdown: str) -> str | None:
         heocr_words = len(re.sub(r"<[^>]+>|\|", " ", heocr_markdown).split())
         if words < FALLBACK_SHARE * heocr_words:
             return "short"
+    if number_share is not None:
+        heocr_numbers = count_numbers(heocr_markdown)
+        if heocr_numbers >= MIN_NUMBERS and count_numbers(text) < number_share * heocr_numbers:
+            return "fewer_numbers"
     return None
 
 
@@ -389,13 +419,14 @@ def _replace_page(doc: Document, page, text: str, status: str) -> None:
                      "status": "ocr" if status == "ok" and not invalid else "partial"}
 
 
-def _keep(doc: Document, page, index: int, status: str, text: str, seconds: float, record: dict) -> None:
-    """Route one page's reading by v02 and record it in ``signals.vlm``."""
+def _keep(doc: Document, page, index: int, status: str, text: str, seconds: float, record: dict,
+          arm: Arm | None = None) -> None:
+    """Route one page's reading by the arm's router (v02, or v03 for the light arm) and record it in ``signals.vlm``."""
     record.update(status=status, seconds=seconds, text_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
     if status.startswith("error:"):
         record["kept"] = "heocr"
         page.flags.append("vlm_inference_failed")
-    elif reason := keeps_heocr(text, status, _page_markdown(doc, index)):
+    elif reason := keeps_heocr(text, status, _page_markdown(doc, index), arm.number_share if arm else None):
         record.update(kept="heocr", reason=reason)
         page.flags.append("vlm_kept_heocr")
     else:
@@ -405,12 +436,12 @@ def _keep(doc: Document, page, index: int, status: str, text: str, seconds: floa
 
 
 def read_pages(doc: Document, body: bytes, config: VlmConfig) -> None:
-    """Read heocr's OCR pages with the arm's model and keep, per page, the reading the v02 router chooses."""
+    """Read heocr's OCR pages with the arm's model and keep, per page, the reading the arm's router chooses."""
     arm = ARMS[config.arm]
     heavy = arm.engine == "vllm"
     doc.options["vlm"] = {"model": arm.name, "arm": config.arm, "base": arm.base_model, "base_revision": arm.base_revision,
                           "adapter_sha256": arm.adapter_sha256, "prompt_sha256": PROMPT_SHA256,
-                          "router": "v02", "max_new_tokens": config.max_new_tokens}
+                          "router": arm.router, "max_new_tokens": config.max_new_tokens}
     if heavy:
         doc.options["vlm"].update(mode="heavy", engine="vllm", weights="merged-bf16", batch=config.batch)
     indexes = [page.index for page in doc.pages if page.route not in _SKIPPED_ROUTES]
@@ -451,7 +482,7 @@ def read_pages(doc: Document, body: bytes, config: VlmConfig) -> None:
                 record["decode"] = "A"
         except (OSError, RuntimeError, ValueError) as exc:
             status, text = f"error:{type(exc).__name__}", ""
-        _keep(doc, page, index, status, text, round(time.monotonic() - started, 2), record)
+        _keep(doc, page, index, status, text, round(time.monotonic() - started, 2), record, arm)
 
 
 def _read_batches(doc: Document, body: bytes, config: VlmConfig, reader, indexes, pages) -> None:
@@ -473,4 +504,5 @@ def _read_batches(doc: Document, body: bytes, config: VlmConfig, reader, indexes
             results = [(f"error:{type(exc).__name__}", "")] * len(images)
         seconds = round((time.monotonic() - started) / len(images), 2)
         for (index, _), (status, text) in zip(images, results):
-            _keep(doc, pages[index], index, status, text, seconds, {"decode": "first", "batch": len(images)})
+            _keep(doc, pages[index], index, status, text, seconds, {"decode": "first", "batch": len(images)},
+                  ARMS[config.arm])

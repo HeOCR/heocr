@@ -16,8 +16,8 @@ from heocr import VlmConfig, extract
 from heocr.cli import main
 from heocr.contract import Block, Document, Page, Unread
 from heocr.ocr import vlm
-from heocr.ocr.vlm import (ARMS, MODES, PROMPT, PROMPT_SHA256, VlmReader, _base_revision, _verified_adapter, cut_rows,
-                           keeps_heocr, periodic_tail, read_pages, repeated_rows, trim_loop)
+from heocr.ocr.vlm import (ARMS, MIN_NUMBERS, MODES, PROMPT, PROMPT_SHA256, VlmReader, _base_revision, _verified_adapter,
+                           count_numbers, cut_rows, keeps_heocr, periodic_tail, read_pages, repeated_rows, trim_loop)
 from heocr.table_export import table_grid
 
 TABLE = ('מסמך לדוגמה &amp; נספח\n\n<table dir="rtl"><tr><th rowspan="2">שם</th>'
@@ -62,6 +62,38 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(keeps_heocr(reading, "loop_stopped", "| א | ב | ג |\n|---|---|---|\n| ד | ה | ו | ז |"), "short")
         self.assertIsNone(keeps_heocr(reading, "truncated", "| א | ב |\n| ג | ד | ה | ו |"))  # 6 words: 3 is half
         self.assertIsNone(keeps_heocr(reading, "row_stopped", "א ב ג ד ה"))
+
+
+def number_table(values):
+    """An invented table reading with one number per cell."""
+    return "<table>" + "".join(f"<tr><td>שורה</td><td>{v}</td></tr>" for v in values) + "</table>"
+
+
+def number_markdown(values):
+    return "| שורה | ערך |\n|---|---|\n" + "\n".join(f"| שורה | {v} |" for v in values)
+
+
+class FewerNumbersTest(unittest.TestCase):
+    """Router v03 (the light arm): a clean reading with under 0.9 of heocr's numbers keeps heocr's page."""
+
+    def test_numbers_are_counted_with_two_digits_or_more_in_any_script(self):
+        self.assertEqual(count_numbers("<td>12</td> <td>3</td> | 4.5 | (67) -89 12% ١٢ abc12 1,234"), 7)
+
+    def test_the_share_rule_keeps_heocr_below_nine_tenths(self):
+        heocr = number_markdown(range(100, 140))  # 40 numbers
+        self.assertEqual(keeps_heocr(number_table(range(100, 135)), "ok", heocr, 0.9), "fewer_numbers")  # 35 < 36
+        self.assertIsNone(keeps_heocr(number_table(range(100, 136)), "ok", heocr, 0.9))  # 36 is not under 36
+        self.assertIsNone(keeps_heocr(number_table(range(100, 135)), "ok", heocr))  # v02: no share rule
+
+    def test_the_rule_needs_enough_numbers_on_heocrs_page(self):
+        few = number_markdown(range(10, 10 + MIN_NUMBERS - 1))
+        self.assertIsNone(keeps_heocr(number_table([10]), "ok", few, 0.9))
+        enough = number_markdown(range(10, 10 + MIN_NUMBERS))
+        self.assertEqual(keeps_heocr(number_table([10]), "ok", enough, 0.9), "fewer_numbers")
+
+    def test_only_the_light_arm_uses_it(self):
+        self.assertEqual({name: arm.router for name, arm in ARMS.items()}, {"v4": "v03", "v5": "v02", "v6-32b": "v02"})
+        self.assertEqual(MODES["light"], "v4")
 
 
 class StopsTest(unittest.TestCase):
@@ -230,6 +262,20 @@ class PassTest(unittest.TestCase):
         self.assertEqual(record["blocks"][1]["cells"][1][0], {"text": "", "flags": ["merged_above"]})
         self.assertNotIn("private-adapter", doc.to_json())
 
+    def test_a_light_reading_with_too_few_numbers_keeps_heocr_and_v5_keeps_it(self):
+        def run(config):
+            doc = heocr_doc(("ocr",))
+            doc.blocks[0].text = " ".join(str(n) for n in range(100, 140))  # heocr read 40 numbers on the page
+            with patch.object(VlmReader, "load", autospec=True, side_effect=stub_load), \
+                    patch.object(VlmReader, "generate", autospec=True, return_value=("ok", number_table(range(100, 120)))):
+                read_pages(doc, tiff(1), config)
+            return doc.pages[0]
+        light = run(CONFIG)
+        self.assertEqual((light.route, light.signals["vlm"]["kept"], light.signals["vlm"]["reason"]),
+                         ("ocr", "heocr", "fewer_numbers"))
+        self.assertIn("vlm_kept_heocr", light.flags)
+        self.assertEqual(run(replace(CONFIG, arm="v5")).route, "vlm")  # v5 routes by v02
+
     def test_a_short_unclean_reading_keeps_heocr(self):
         doc, _ = self.run_pass([("loop_stopped", "<table><tr><td>א</td></tr></table>")], routes=("ocr",))
         self.assertEqual(doc.pages[0].route, "ocr")
@@ -258,7 +304,7 @@ class PassTest(unittest.TestCase):
             doc = heocr_doc(("text_layer", "none"))
             read_pages(doc, tiff(2), CONFIG)
         load.assert_not_called()
-        self.assertEqual(doc.options["vlm"]["router"], "v02")
+        self.assertEqual(doc.options["vlm"]["router"], "v03")
         self.assertTrue(all("vlm" not in p.signals for p in doc.pages))
 
     def test_a_missing_runtime_or_a_failed_reading_keeps_heocrs_reading(self):

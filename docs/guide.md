@@ -1061,13 +1061,20 @@ page at community-cloud GPU prices and $0.020–0.022 on secure cloud, plus abou
 per base revision and adapter. vLLM is started again for each document (about 2 minutes), so a few pages at a time
 read at about 1–2.5 minutes per page.
 
-**Light mode.** The 8B reader of 0.4.10, unchanged. Its accuracy is not measured on a held-out set yet either.
+**Light mode.** The 8B reader of 0.4.10, routed by the *v03 router* (below). Its accuracy is not measured on a
+held-out set yet either. When it is, the card shows the share of table values read (value recall) and table
+structure (TEDS) side by side, never one without the other: v03 trades some structure for values.
 
-For each page one reading is kept, by the *v02 router*, in both modes:
+For each page one reading is kept. The *v02 router* (heavy mode, and arm `v5`):
 
 - heocr's page is kept when the model's reading has no table cell, or when the reading did not end cleanly (it hit
   the token limit, said `<incomplete/>`, or was stopped for looping) and has fewer than half as many words as heocr's page;
 - otherwise the model's page replaces heocr's, tables included.
+
+The *v03 router* (light mode, arm `v4`) adds one rule to v02: heocr's page is also kept when heocr's page shows at
+least 20 numbers (tokens with two digits or more) and the model's reading has fewer than 0.9 times as many. The 8B
+model can end a long table cleanly and still leave rows out. heocr's reading then keeps those values, with less of
+the table's structure. The page's `signals.vlm.reason` is `fewer_numbers`, and `options.vlm.router` names the router.
 
 Readings are greedy, with a repetition penalty of 1.05, at most 8,192 new tokens per page, and a stop when the end of
 the reading starts repeating itself. In the heavy mode that stop is a check on each finished reading: it is cut where
