@@ -1,0 +1,69 @@
+"""Invented administrative letter geometry for offline OCR segmentation fixtures."""
+
+from io import BytesIO
+
+from PIL import Image, ImageDraw
+
+from heocr.ocr.tesseract import OcrLine, OcrWord
+
+
+def row(text, y, *, right=330, paragraph=("1", "1")):
+    words = []
+    for token in text.split():
+        width = 7 * len(token)
+        words.append(OcrWord(token, [right - width, y, right, y + 16], 98))
+        right -= width + 6
+    return line(words, paragraph)
+
+
+def line(words, paragraph=("1", "1")):
+    return OcrLine(" ".join(w.text for w in words),
+                   [min(w.bbox[0] for w in words), min(w.bbox[1] for w in words),
+                    max(w.bbox[2] for w in words), max(w.bbox[3] for w in words)],
+                   [w.confidence for w in words], paragraph, words)
+
+
+def draw_page(lines):
+    image = Image.new("L", (380, 410), 255)
+    ink = ImageDraw.Draw(image)
+    for row in lines:
+        for word in row.words:
+            x0, y0, x1, y1 = word.bbox
+            for x in range(x0, x1, 7):
+                ink.rectangle((x, y0, min(x + 5, x1 - 1), y1 - 1), fill=0)
+    return image
+
+
+def letter():
+    title = row("מחלקת ציוד", 30)
+    subject = row("הזמנת חלפים", 54)
+    stacked = line(title.words + subject.words)
+    above = row("אישור מסירה למחסן", 112, right=225, paragraph=("1", "2"))
+    # The supporting word ends beyond the seam between the broken signature fragments.
+    left = row("אחראי ציוד", 138, right=153, paragraph=above.paragraph)
+    right = row("בברכת צוות", 138, right=228, paragraph=above.paragraph)
+    combined = line(right.words + left.words, above.paragraph)
+    amount = row("ברגי גלם לבדיקה", 224, paragraph=("1", "3"))
+    supplies = row("ניירת לאחסון", 261, paragraph=("1", "3"))
+    raw = [stacked, above, left, right, amount, supplies]
+    corrected = [title, subject, above, combined, amount, supplies]
+    drafts = {amount.text: "ברגיגלם לבדיקה", supplies.text: "ניי רת לאחסון"}
+    image = draw_page(raw)
+    return image, raw, corrected, drafts
+
+
+def thin_rule_rows():
+    top = row("כמות מסגרת", 44)
+    bottom = row("מידת אריזה", 70)
+    merged = line(top.words + bottom.words)
+    image = draw_page([merged])
+    draw = ImageDraw.Draw(image)
+    # One scan line of ink spans the two rows of an open-sided table.
+    draw.line((245, 65, 347, 65), fill=0)
+    return image, merged, [top, bottom]
+
+
+def png(image):
+    buf = BytesIO()
+    image.save(buf, "PNG", dpi=(192, 192))
+    return buf.getvalue()

@@ -1,0 +1,107 @@
+"""Regression cases for scan segmentation using invented OCR geometry."""
+
+from copy import deepcopy
+from dataclasses import replace
+import unittest
+from unittest.mock import Mock, patch
+
+from PIL import ImageDraw
+
+from heocr import extract, validate
+from heocr.contract import Block, Line
+from heocr.models import LINE_READER
+from heocr.ocr.crnn import LineReading
+from heocr.ocr.scan_segments import repair_lines, repair_words
+from heocr.ocr.tesseract import OcrResult
+from tests.synth.admin_scan_segments import draw_page, letter, line, png, row, thin_rule_rows
+
+
+class ScanSegmentsTest(unittest.TestCase):
+    def test_letterhead_and_signature_keep_all_words_in_printed_rows(self):
+        image, source, expected, _ = letter()
+        result, split, joined = repair_lines(image, OcrResult(source))
+        self.assertEqual((split, joined), (1, 1))
+        self.assertEqual(result.lines, expected)
+
+    def test_open_table_rows_split_across_a_thin_rule(self):
+        image, merged, expected = thin_rule_rows()
+        result, split, joined = repair_lines(image, OcrResult([merged]))
+        self.assertEqual((split, joined), (1, 0))
+        self.assertEqual(result.lines, expected)
+        # A stroke bridging the band leaves the original layout alone.
+        ImageDraw.Draw(image).line((300, 59, 300, 70), fill=0)
+        source = OcrResult([merged])
+        self.assertEqual(repair_lines(image, source), (source, 0, 0))
+
+    def test_distinct_signature_fields_and_a_vertical_rule_are_preserved(self):
+        image, lines, _, _ = letter()
+        first, left, right = lines[1:4]
+        for changed in (replace(left, paragraph=("2", "1")), replace(right, paragraph=("2", "2"))):
+            result = OcrResult([first, changed if changed.text == left.text else left,
+                                changed if changed.text == right.text else right])
+            self.assertEqual(repair_lines(image, result), (result, 0, 0))
+        result = OcrResult([first, left, right])
+        x = (left.bbox[2] + right.bbox[0]) // 2
+        ImageDraw.Draw(image).line((x, 135, x, 155), fill=0)
+        self.assertEqual(repair_lines(image, result), (result, 0, 0))
+
+    def test_fragments_with_mixed_script_at_the_join_stay_separate(self):
+        support = row("נדרש אישור למחסן", 112, right=225)
+        left = row("North אחראי ציוד", 138, right=158)
+        right = row("בברכת צוות Annex", 138, right=268)
+        right = line([*right.words[:-1], replace(right.words[-1], bbox=[165, 138, 193, 154])])
+        self.assertEqual(repair_lines(draw_page([support, left, right]), OcrResult([support, left, right]))[1:], (0, 0))
+        hebrew = [support, line([replace(left.words[0], text="מלאי"), *left.words[1:]]),
+                  line([*right.words[:-1], replace(right.words[-1], text="למדור")])]
+        self.assertEqual(repair_lines(draw_page(hebrew), OcrResult(hebrew))[1:], (0, 1))
+
+    def test_positions_and_matching_letters_are_needed_for_word_repairs(self):
+        first = row("ארגז חלק חדש", 30)
+        second = row("משלוח לבדיקה", 62)
+        for source, draft, block_gap in (
+            (first, "ארגזחלד חדש", False),
+            (first, "ארגזחלק חדש", True),
+            (second, "מש לוח לבדיקה", True),
+        ):
+            with self.subTest(draft=draft, obstructed=block_gap):
+                image = draw_page([source])
+                if block_gap and source is first:
+                    right, left = [word.bbox for word in first.words[:2]]
+                    ImageDraw.Draw(image).line((left[2], 39, right[0], 39), fill=0)
+                elif block_gap:
+                    box = second.words[0].bbox
+                    x = (box[0] + box[2]) // 2
+                    ImageDraw.Draw(image).rectangle((x - 3, box[1], x + 3, box[3]), fill=255)
+                kept = Line(draft, source.bbox)
+                block = Block("text", draft, ocr={"engine": "crnn"}, lines=[kept])
+                self.assertFalse(repair_words(image, [block], {id(kept): source}, 1))
+                self.assertEqual(kept.text, draft)
+
+    def test_extract_runs_both_repairs_only_when_enabled(self):
+        image, raw, corrected, drafts = letter()
+        for repairs, expected in ((False, [drafts.get(src.text, src.text) for src in raw]),
+                                  (True, [src.text for src in corrected])):
+            with self.subTest(repairs=repairs):
+                engine = Mock(lang="heocr_modern_measured", route=None, version="scripted OCR", psm=3)
+                engine.recognize.side_effect = lambda *_, **__: OcrResult(deepcopy(raw))
+                reader = Mock(sha256=LINE_READER.sha256, alphabet=(), version="scripted lines", convention_aware=True,
+                              settles_words=True)
+                reader.alphabet = tuple(set("".join(src.text for src in raw)))
+                reader.read_many.side_effect = lambda _images, *, convention_evidence: [
+                    LineReading(drafts.get(text, text)) for text in convention_evidence
+                ]
+                with (patch("heocr.pdf.reader.engine_for", return_value=engine),
+                      patch("heocr.ocr.crnn.line_reader_for", return_value=reader),
+                      patch("heocr.pdf.reader._taken_by_camera", return_value=False),
+                      patch("heocr.pdf.reader.short_for_ink", return_value=(False, 0))):
+                    doc = extract(png(image), repairs=repairs, ocr_recover_lines=False, ocr_try_turns=False,
+                                  ocr_ink_gap_split=False, check_numbers=False)
+                self.assertEqual([l.text for b in doc.blocks for l in b.lines or ()], expected)
+                self.assertEqual(validate(doc.to_dict()), [])
+                changes = doc.pages[0].signals
+                if repairs:
+                    self.assertEqual(changes["ocr_scan_line_segments"], {"split": 1, "joined": 1})
+                    self.assertEqual(changes["ocr_scan_word_boundaries"], {"split_words": 1, "joined_words": 1})
+                else:
+                    self.assertNotIn("ocr_scan_line_segments", changes)
+                    self.assertNotIn("ocr_scan_word_boundaries", changes)
