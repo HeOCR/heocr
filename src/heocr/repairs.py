@@ -188,6 +188,14 @@ OCR_ADMIN_MARKS = Rule(
              "The words used to locate the edit agree with the line reading.",
 )
 
+OCR_SCAN_WORD_BOUNDARIES = Rule(
+    rule_id="ocr_scan_word_boundaries",
+    reason="The scan line reader can join separate words or split one printed word.",
+    example=("מסמךחדש", "מסמך חדש"),
+    formats=("ocr",),
+    evidence="The page and line readers agree on the letters, and the positioned words and ink agree on the word boundary.",
+)
+
 OCR_RTL_NUMBER_COMMAS = Rule(
     rule_id="ocr_rtl_number_commas",
     reason="OCR can join adjacent numbers at a comma and change their order in an RTL list.",
@@ -352,7 +360,7 @@ RULES: dict[str, Rule] = {
     rule.rule_id: rule
     for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS, PDF_CELL_DATE_ORDER,
                  LATIN_WRAP_BRACKETS, HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
-                 OCR_ADMIN_MARKS, OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
+                 OCR_ADMIN_MARKS, OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
 }
 

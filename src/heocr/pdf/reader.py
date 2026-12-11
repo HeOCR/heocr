@@ -4404,6 +4404,21 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if historical is not None:
             engine, result = historical
             signals["ocr_old_print"] = "phist_v2"
+    check_scan_segments = (page_class == "T5" and doc._rtl and doc.options.get("repairs", True)
+                           and engine.lang == "heocr_modern_measured" and engine.psm == 3
+                           and not (doc._photo or camera_jpeg or doc._handwriting or hybrid or historical or page_failed
+                                    or time_up(doc)))
+    if check_scan_segments:
+        from heocr.models import LINE_READER
+
+        check_scan_segments = getattr(doc._crnn, "sha256", None) == LINE_READER.sha256
+    if check_scan_segments:
+        from heocr.ocr.scan_segments import repair_lines
+
+        result, split, joined = repair_lines(page_image.convert("L"), result)
+        if split or joined:
+            flags = flags + ["ocr_scan_line_segments"]
+            signals["ocr_scan_line_segments"] = {"split": split, "joined": joined}
     layout_angle = 0.0
     if (len(result.lines) >= shallow_skew.MIN_LINES
             and not (deskew or grids or rectified or learned_grids or doc._photo or camera_jpeg or page_failed or time_up(doc))):
@@ -4655,7 +4670,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         cover_title = gazette_title_bottom(result.lines, gray.height)
         print_dot_leaders = cover_title is not None
     line_records = (_OcrLineRecords() if record_lines or gated or scan_marks or form_grid or form_before_table
-                    or review_punctuation or review_admin_marks or rtl_number_commas or print_dot_leaders else None)
+                    or review_punctuation or review_admin_marks or check_scan_segments or rtl_number_commas or print_dot_leaders else None)
     running = [line for line in result.lines if id(line) not in taken]
     late_rows = []
     if doc._rtl and not (doc._photo or camera_jpeg):
@@ -4841,6 +4856,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 read += delta
                 flags = flags + ["ocr_admin_marks"]
                 signals["ocr_admin_marks"] = changes
+        if check_scan_segments and not time_up(doc):
+            from heocr.ocr.scan_segments import repair_words
+
+            if boundaries := repair_words(gray, doc.blocks[first:], line_records.by_line, scale):
+                flags = flags + ["ocr_scan_word_boundaries"]
+                signals["ocr_scan_word_boundaries"] = dict(boundaries)
     if verify_gutters and seams:
         from heocr.pdf.verified_gutters import split_notes
 
