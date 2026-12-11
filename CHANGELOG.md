@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Word tables expose their repeating headers.** The structured record counts the leading header rows declared in Word, including headers made of several rows.
+
 - **A printed line read without a weak score keeps its reading.** As in 0.4.8.4, a line crop that the router does not score weak (0.5 or more, or no score) is no longer replaced by the handwriting reader; 0.4.10's limit was 0.7. On printed lines in languages and typefaces unlike the handwriting reader's training, such as Yiddish, it read more "words" than the line holds. Weakly read lines, lines with no text and line images read short go to it as before.
 - **Record:** Word and PowerPoint table cells expose generated list prefixes in `list_label_spans`. Structured readers can separate labels from paragraph text while keeping the visible cell reading intact.
 

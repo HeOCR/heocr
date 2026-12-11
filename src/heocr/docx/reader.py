@@ -520,6 +520,7 @@ class _Reader:
         tblpr = tbl.find(W + "tblPr")
         rtl = bool(toggle(tblpr, "bidiVisual"))
         rows: list[list[Cell]] = []
+        header_rows = 0
         open_merges: dict[int, Cell] = {}
         flags: list[str] = []
         table_repairs: Counter = Counter()
@@ -529,6 +530,9 @@ class _Reader:
             row: list[Cell] = []
             column = 0
             trpr = tr.find(W + "trPr")
+            # Word repeats only the consecutive marked rows at the top of the table.
+            if header_rows == len(rows) and toggle(trpr, "tblHeader"):
+                header_rows += 1
             before = trpr.find(W + "gridBefore") if trpr is not None else None
             if before is not None and (before.get(W + "val") or "").isdigit():
                 column += int(before.get(W + "val"))
@@ -564,6 +568,7 @@ class _Reader:
         return Block(
             kind="table",
             cells=rows,
+            header_rows=header_rows or None,
             role=role,
             source="office_xml",
             tool=TOOL,

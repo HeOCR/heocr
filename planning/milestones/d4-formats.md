@@ -124,3 +124,8 @@ and unchanged control outputs on invented workbooks.
 Expose offsets for generated list prefixes in Word and PowerPoint cells so
 consumers can separate them from authored paragraph text. Preserve the
 rendered cell reading and the existing offset and grid conventions.
+
+## D4l — Preserve native Word table header rows
+
+Record the count of consecutive leading rows Word repeats across pages.
+Preserve the table's cell text, spans and order.

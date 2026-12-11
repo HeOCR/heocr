@@ -201,6 +201,7 @@
         "tool": {"type": "string"},
         "text": {"type": "string"},
         "cells": {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/cell"}}},
+        "header_rows": {"type": "integer", "minimum": 1},
         "level": {"type": "integer"},
         "label": {"type": "string"},
         "note_id": {"type": "string"},
@@ -223,7 +224,7 @@
         "flags": {"$ref": "#/$defs/flags"}
       },
       "allOf": [
-        {"if": {"properties": {"kind": {"const": "table"}}}, "then": {"required": ["cells"]}, "else": {"required": ["text"]}},
+        {"if": {"properties": {"kind": {"const": "table"}}}, "then": {"required": ["cells"]}, "else": {"required": ["text"], "not": {"required": ["header_rows"]}}},
         {"if": {"properties": {"source": {"const": "ocr"}}}, "then": {"required": ["ocr"]}}
       ]
     },
