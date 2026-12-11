@@ -9,7 +9,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 import heocr
-from heocr.ocr.overprint import covered, stamp_lines, take_out
+from heocr.contract import Block, Line
+from heocr.ocr.overprint import coalesce, covered, stamp_lines, take_out
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 
 WIDTH, HEIGHT = 1200, 900
@@ -121,6 +122,40 @@ class TakeOutTest(unittest.TestCase):
         _, places = take_out(page(), 300)
         words = [OcrWord("ברור", [700, 300, 800, 336], 92.0), OcrWord("מעורפל", [820, 300, 980, 336], 41.0), OcrWord("רחוק", [200, 300, 300, 336], 30.0)]
         self.assertEqual(covered([OcrLine("", [200, 300, 980, 336], [], words=words)], places), [[820, 300, 980, 336]])
+
+
+class ReconcileTest(unittest.TestCase):
+    @staticmethod
+    def block(texts, *, stamp=False, y=0):
+        lines = [Line(text, [10, top, 110, top + 15]) for text, top in zip(texts, (y, y + 20))]
+        flags = ["ocr_stamp_text"] if stamp else ["covered_by_stamp"]
+        return Block("text", "\n".join(texts), source="ocr", lines=lines, flags=flags,
+                     ocr={"mean_confidence": 95 if stamp else 60})
+
+    def test_complete_confident_read_replaces_the_weak_read_in_place(self):
+        weak = self.block(["דוח אדמ", "בדיקה חורשית 34"])
+        strong = self.block(["דוח אדם", "בדיקה חודשית 34"], stamp=True, y=1)
+        other = Block("text", "טקסט נפרד")
+        raw = [OcrLine(line.text, line.bbox, [62]) for line in weak.lines]
+        found, removed = coalesce([weak, other], [strong], raw, 1)
+        self.assertEqual(found, [strong, other])
+        self.assertEqual(removed, len("".join(weak.text.split())))
+        self.assertIn("ocr_stamp_text_reconciled", strong.flags)
+
+    def test_distinct_or_ambiguous_ink_keeps_both_readings(self):
+        weak = self.block(["דוח אדמ", "בדיקה חורשית 34"])
+        raw = [OcrLine(line.text, line.bbox, [62]) for line in weak.lines]
+        similar = self.block(["דוח אדם", "בדיקה חודשית 34"], stamp=True)
+        controls = (
+            (self.block(["דוח אדם", "בדיקה חודשית 43"], stamp=True), raw),
+            (self.block(["חתימת עובד", "התקבל בעירייה 34"], stamp=True), raw),
+            (self.block(["דוח אדם", "בדיקה חודשית 34"], stamp=True, y=6), raw),
+            (similar, [OcrLine(line.text, line.bbox, [90]) for line in weak.lines]),
+        )
+        for stamp, source in controls:
+            with self.subTest(stamp=stamp.text):
+                self.assertEqual(coalesce([weak], [stamp], source, 1), ([weak, stamp], 0))
+        self.assertEqual(coalesce([weak, weak], [similar], raw, 1), ([weak, weak, similar], 0))
 
 
 class ReaderTest(unittest.TestCase):
