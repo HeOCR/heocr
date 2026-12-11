@@ -28,6 +28,18 @@ ALTERNATIVE_MARGIN = 94  # try a second word when its weakest frame margin is be
 BATCH_SPREAD = 1.15   # the widest line of a run is at most this many times the narrowest (padding stays small)
 
 
+_HEBREW_MARKS = re.compile(r"[א-ת]([\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]{2,})")
+
+
+def _canonical_mark_order(text: str, order: list[int]) -> tuple[str, list[int]]:
+    """Sort Hebrew combining marks on each letter, with their CTC indices."""
+    indices = list(range(len(text)))
+    for match in _HEBREW_MARKS.finditer(text):
+        start, end = match.span(1)
+        indices[start:end] = sorted(range(start, end), key=lambda i: unicodedata.combining(text[i]))
+    return "".join(text[i] for i in indices), [order[i] for i in indices]
+
+
 def line_box(image, bbox, scale: float, margin_x: float = 0.0, margin_y: float = 0.0) -> tuple[int, int, int, int]:
     """Convert a working-raster box from points to clipped pixel bounds, grown by shares of its height."""
     x0, y0, x1, y1 = bbox
@@ -261,7 +273,7 @@ def ctc_characters(tokens, alphabet: tuple[str, ...], sure=None, wide: float = m
     return "".join(letters), certain
 
 
-def _second_word(probabilities, choices, alphabet, visual, left, right, text, start, end):
+def _second_word(probabilities, choices, alphabet, visual, left, right, text, start, end, logical):
     """Find a distinct word with a small top-two Viterbi beam in its frame span."""
     paths = {((), 0): 0.0}
     for frame, candidates in zip(probabilities, choices, strict=True):
@@ -278,7 +290,7 @@ def _second_word(probabilities, choices, alphabet, visual, left, right, text, st
         paths = dict(sorted(following.items(), key=lambda item: -item[1])[:4])
     for prefix, _ in paths:
         candidate = "".join(alphabet[token - 1] for token in prefix)
-        alternate, _ = logical_with_order(visual[:left] + candidate + visual[right:])
+        alternate, _ = logical(visual[:left] + candidate + visual[right:])
         suffix = len(text) - end
         word = alternate[start:len(alternate) - suffix]
         if (alternate.startswith(text[:start]) and alternate.endswith(text[end:])
@@ -291,7 +303,7 @@ def _second_word(probabilities, choices, alphabet, visual, left, right, text, st
 class CrnnReader:
     """A local SHA-256-pinned CRNN model with a dynamic-width, batch-one interface."""
 
-    def __init__(self, model, sha256: str):
+    def __init__(self, model, sha256: str, *, canonical_marks: bool = False):
         expected = pin_sha256(sha256)
         if expected is None:
             raise ValueError("CRNN needs a 64-character model SHA-256")
@@ -350,6 +362,7 @@ class CrnnReader:
             if self.min_confidence is None or not 0 < self.min_confidence <= 1:
                 raise ValueError("CRNN ONNX model has an invalid minimum-confidence metadata value")
         self.alphabet = tuple(alphabet)
+        self.canonical_marks = canonical_marks
         self._input, self._output = image.name, logits.name
         self._np = np
         self.version = f"onnxruntime {ort.__version__}"
@@ -384,8 +397,11 @@ class CrnnReader:
         unsure = frozenset(m.group()[::-1] for m in _HEBREW_WORD.finditer(characters) if min(sure[m.start():m.end()]) < UNSURE_LETTER)
         visual, _ = ctc_characters(tokens, self.alphabet)
         scored, words = self._words(tokens, probabilities, visual, alternatives) if word_confidence else (None, None)
+        left = logical_left_to_right(characters)
+        if self.canonical_marks:
+            left = _canonical_mark_order(left, list(range(len(left))))[0]
         return LineReading(samekh_in_words(self._logical(characters)[0]), found,
-                           samekh_in_words(logical_left_to_right(characters)), confidence, words, scored, unsure)
+                           samekh_in_words(left), confidence, words, scored, unsure)
 
     def _words(self, tokens, probabilities, visual: str, alternatives: bool) -> tuple[str, list[dict]]:
         """The model's own text, before any repair, and its words with their scores."""
@@ -417,16 +433,16 @@ class CrnnReader:
                     competitors = window.copy()
                     competitors[np.arange(len(chosen)), chosen] = -1
                     choices = zip(chosen, competitors.argmax(axis=-1), strict=True)
-                    alternative = _second_word(window, choices, self.alphabet, visual, left, right, text, start, end)
+                    alternative = _second_word(window, choices, self.alphabet, visual, left, right, text, start, end, self._logical)
                     if alternative:
                         word["alternative"] = alternative
             words.append(word)
         return text, words
 
-    @staticmethod
-    def _logical(visual: str) -> tuple[str, list[int]]:
+    def _logical(self, visual: str) -> tuple[str, list[int]]:
         """Reading order and the visual CTC index of each character."""
-        return logical_with_order(visual)
+        text, order = logical_with_order(visual)
+        return _canonical_mark_order(text, order) if self.canonical_marks else (text, order)
 
     def recognize_many(self, crops, *, word_confidence=False, alternatives=True):
         """Read lines as text, or return LineReading objects when scores are requested."""
@@ -479,13 +495,14 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
     """HeOCR's own line reader that goes with a Tesseract model (``heocr.models.LINE_READERS``), loaded once for the document; None
     when it cannot run here. The document then has a flag, and the command line says how to get the reader of older print.
     Old print without its reader gets the bundled modern reader instead (flag ``modern_line_reader_for_print``)."""
-    from heocr.models import LINE_READER, LINE_READERS, ModelError, locate
+    from heocr.models import LINE_READER, LINE_READERS, PRINT_LINE_READER, ModelError, locate
 
     model, limit = LINE_READERS[tesseract_model]
     key = ("line_reader", tesseract_model)
     if key not in doc._ocr_engines:
         try:
             reader = CrnnReader(locate(model), model.sha256)
+            reader.canonical_marks = model.name == PRINT_LINE_READER.name
             if limit is not None:
                 reader.min_confidence = limit
             reader.settles_words = model.name == LINE_READER.name  # ``settle_unsure_words`` was chosen on modern documents
