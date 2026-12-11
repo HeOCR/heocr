@@ -1006,6 +1006,18 @@ def clear_two_column_gutter(rendered_rows: list[list[BuiltLine]], median_height:
     return not short_paired_rows(rendered_rows)
 
 
+def _number_follows_latin(types: list[str], texts: list[str], index: int) -> bool:
+    """Whether the number word that holds ``index`` comes straight after Latin letters, with only spaces
+    and neutral marks between (a running number of a Latin clause, not a list label at the line's end)."""
+    k = index
+    while k > 0 and types[k - 1] in ("EN", "N") and texts[k - 1] != " ":
+        k -= 1
+    k -= 1
+    while k >= 0 and (types[k] == "N" or texts[k] == " "):
+        k -= 1
+    return k >= 0 and types[k] == "L"
+
+
 def _side_marks(component: list[Atom]) -> list[str]:
     """What the marks of a line that mixes scripts say of its direction: "L" (left to right), "R" (right to left).
 
@@ -1037,6 +1049,12 @@ def _side_marks(component: list[Atom]) -> list[str]:
             continue
         step = -1 if left_ink else 1
         near, far = strong(k + step, step, True), strong(k - step, -step, False)
+        if near is None and left_ink and k > 1 and texts[k - 2] == " " and unicodedata.category(texts[k - 1]) == "Sc":
+            # "84.90 ₪." : a currency sign between the number and the full stop at the line's right end.
+            near = strong(k - 2, -1, False)
+            if near is not None and types[near] == "EN" and far is None and _number_follows_latin(types, texts, near):
+                found += ["L", "L"]
+            continue
         if near is None:
             continue
         beside, beyond = types[near], types[far] if far is not None else ""
@@ -1047,6 +1065,9 @@ def _side_marks(component: list[Atom]) -> list[str]:
             if not beyond:
                 # Not a list label at a line's right end ("1.", "A.").
                 if beside == "R" or (beside == "L" and near > 0 and types[near - 1] == "L"):
+                    found += ["L", "L"]
+                elif beside == "EN" and _number_follows_latin(types, texts, near):
+                    # "... at 10:26." ends at the right: the number belongs to the Latin text before it.
                     found += ["L", "L"]
             elif (beside, beyond) == ("R", "L") or ((beside, beyond) == ("L", "R") and "R" in types[:near]):
                 found.append("L")
@@ -1159,7 +1180,7 @@ def _english_lines(lines: list[BuiltLine], ltr_document: bool) -> list[BuiltLine
         elif len(lines) > 1:
             starts_right = right_margin - rights[0] <= ALIGNED * median and lefts[0] - left_margin > RAGGED * median
         said = marks_of(i)
-        mostly = latin >= hebrew if ltr_document or english_beside else latin >= 2 * hebrew
+        mostly = latin >= hebrew if ltr_document or english_beside or (said.count("L") >= 2 and "R" not in said) else latin >= 2 * hebrew
         if not mostly and not (english_beside and "L" in said):
             continue
         if "R" in said or ("r" in said and not (ltr_document and english_beside)):

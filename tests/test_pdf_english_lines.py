@@ -73,6 +73,21 @@ class EnglishLinesTest(unittest.TestCase):
         lines = ["הספר The Slow Garden and Its Keeper, מאת Alice Ward."]
         self.same(("rtl", HEBREW * 3), ("rtl", lines))
 
+    def test_an_english_line_ending_in_a_number_and_full_stop_runs_left_to_right(self) -> None:
+        # The full stop stands right of "10:26" and right of "84.90 ₪": the end of a left-to-right line.
+        for line in ("Archive 2: תיק ידני [Ref P-8] was copied at 10:26.",
+                     "Notice (אזור ג) Route T-7 remains open until 18:02.",
+                     "Survey 12: העתק (North Row 6) costs 84.90 ₪."):
+            with self.subTest(line=line):
+                self.same(("rtl", HEBREW * 3), ("ltr", [line]))
+
+    def test_an_english_line_with_two_marks_and_a_longer_hebrew_phrase(self) -> None:
+        self.same(("rtl", HEBREW * 3), ("ltr", ["Run Lab Q-5 (בדיקה חוזרת), with 3 readings."]))
+
+    def test_a_hebrew_line_ending_in_a_number_and_full_stop_stays_right_to_left(self) -> None:
+        self.same(("rtl", HEBREW * 3), ("rtl", ["הוגש לתיק Annex R-14 ביום שני בשעה 10:26."]))
+        self.same(("rtl", HEBREW * 3), ("rtl", ["הקובץ Field Log Q-17 נשמר בעלות 84.90 ₪."]))
+
     def test_a_citation_wrapped_in_a_hebrew_paragraph_stays_right_to_left(self) -> None:
         self.same(("rtl", [HEBREW[0], "ראו Ward and Miller on the history of small gardens by the river", HEBREW[1]]))
 
