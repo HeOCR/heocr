@@ -3,7 +3,7 @@
 from contextlib import closing
 import unittest
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 import pypdfium2
 
 import heocr
@@ -41,10 +41,10 @@ def scanned_form():
     lines = questions()
     for i, y in enumerate(LOWER[:-1]):
         lines += [line(f"מדידה נוספת {i}", 538, y + 19), line("בוצע", 304, y + 19)]
-    page = PdfPage(lines=lines, rasters=[(0, 0, 595, HEIGHT, image)])
+    page = PdfPage(lines=lines)
     with pypdfium2.PdfDocument(make_pdf([page])) as source, closing(source[0]) as visible:
         with closing(visible.render(scale=2, grayscale=True)) as bitmap:
-            page.rasters = [(0, 0, 595, HEIGHT, bitmap.to_pil().copy())]
+            page.rasters = [(0, 0, 595, HEIGHT, ImageChops.darker(image, bitmap.to_pil()))]
     page.invisible = True
     return page
 
