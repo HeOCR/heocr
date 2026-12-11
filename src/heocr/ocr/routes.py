@@ -83,6 +83,7 @@ def candidates() -> dict[str, str | None]:
 
 # Reuse the first page OCR for geometry and the default-model scores.
 PROBE_LINES = 4
+OFFICE_PROBE_LINES = 24  # already recognized by the page reader
 PROBE_PAGES = 3
 PROBE_MIN_WORDS = 3
 # Probe scores use the same fixed-point scale as the fit. Each center is
@@ -105,6 +106,12 @@ _LETTER_AND_MARKS = re.compile(rf"[א-ת][{_MARKS}]*")
 # The vowels and meteg distinguish sustained pointing. Isolated dagesh,
 # shin/sin dots, cantillation and Hebrew punctuation do not.
 _POINT = re.compile(r"[ְ-ׇֻֽ]")
+_OFFICE_LABEL = re.compile(
+    r"(?<![א-ת])[והבלכמ]{0,2}(מספר|מכרז|סעיף|תקנה|טופס|תאריך|חשבונית|מציע|הצעה|התקשרות|ערבות|"
+    r"אספקה|ספק|מזמין|חתימה|מסמך|רכש|הצהרה|התחייבות)(?![א-ת])"
+)
+_OFFICE_VALUE = re.compile(r"(?<!\d)(?:\d{1,2}[./]\d{1,2}[./]20\d{2}|\d{2,}[/-]\d{2,}|\d[\d,.]*\s*₪|₪\s*\d)")
+_NUMBERED_ROW = re.compile(r"^\s*\d+(?:\.\d+)*[.)-]?\s+(?=[א-ת])")
 
 
 def _plain(text: str) -> str:
@@ -239,6 +246,8 @@ def observe(doc, image, result, dpi: int, last_page: bool = False) -> bool:
     """Keep a bounded sample. Return true when the chosen model differs from the default."""
     state = doc._route
     state["pages"] += 1
+    office_lines = state.setdefault("office_lines", [])
+    office_lines.extend(line.text for line in result.lines[:OFFICE_PROBE_LINES - len(office_lines)])
     for line in result.lines:
         if len(state["crops"]) >= PROBE_LINES:
             break
@@ -340,7 +349,8 @@ def _decide(doc) -> None:
             doc._route = _decision("pointed", "probe_niqqud", **evidence)
             return
 
-    scores = {DEFAULT_DOMAIN: _score([text for _, _, text, _ in crops], [c for _, _, _, cs in crops for c in cs])}
+    modern_texts = [text for _, _, text, _ in crops]
+    scores = {DEFAULT_DOMAIN: _score(modern_texts, [c for _, _, _, cs in crops for c in cs])}
     for domain in SCAN_DOMAINS[1:]:
         model = model_for(domain)
         if model == model_for(DEFAULT_DOMAIN):
@@ -353,4 +363,20 @@ def _decide(doc) -> None:
     if unavailable:
         evidence["probe_unavailable"] = unavailable
     domain, reason = _choose_scan_domain(scores)
+    # Short confidence probes conflate modern administrative print with books. Require repeated, distinct
+    # label-and-value evidence and keep clear specialist wins and the earlier niqqud decision.
+    lines = set(map(_plain, doc._route.get("office_lines", modern_texts)))
+    fields = sum(bool(_OFFICE_LABEL.search(text) and _OFFICE_VALUE.search(text)) for text in lines)
+    labels = {label for text in lines for label in _OFFICE_LABEL.findall(text)}
+    numbered = sum(bool(_NUMBERED_ROW.match(text)) for text in lines)
+    numeric_rows = sum(any(c.isdecimal() for c in text) for text in lines)
+    structured = fields >= 1 and (
+        len(labels) >= 3 and numbered >= 2 or len(labels) >= 4 and numeric_rows >= 4
+    )
+    if fields >= 2 or structured:
+        evidence.update(office_probe_rows=fields, office_probe_numbered_rows=numbered, office_probe_numeric_rows=numeric_rows)
+        gap = round((max(scores.values()) - scores[DEFAULT_DOMAIN]) * _PROBE_SCORE_SCALE)
+        if domain != DEFAULT_DOMAIN and gap < (_PROBE_MARGIN * 2 if structured else _PROBE_MARGIN):
+            domain = DEFAULT_DOMAIN
+            reason = "probe_office_structure" if structured else "probe_office_fields"
     doc._route = _decision(domain, reason, scores=scores, **evidence)

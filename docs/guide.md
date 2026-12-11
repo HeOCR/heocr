@@ -140,7 +140,11 @@ lines from at most three OCR pages. Sustained niqqud selects the pointed model.
 Otherwise the highest confidence and spelling score wins if it leads clearly
 or some models have no comparable reading. For a close three-way probe, the
 router matches the score gaps and highest score to the nearest domain's
-calibrated profile. The deciding page is reread if the choice changes.
+calibrated profile. Repeated administrative fields with a date, reference
+number or currency amount favor modern documents in a close probe. Multiple
+administrative labels and consistently numbered or numeric rows alongside such
+a field also favor modern documents within a bounded score gap. These signals use up to 24 lines
+the page reader already recognized. The deciding page is reread if the choice changes.
 Any earlier reads keep their own model and reason in the block record.
 
 The final decision appears in `options.ocr.model_route`, with the effective model on
