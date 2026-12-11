@@ -330,8 +330,12 @@ class CrnnReader:
 
     canonical_marks = False
     convention_aware = False
+    pointing_prior = None
 
-    def __init__(self, model, sha256: str, *, canonical_marks: bool = False, convention: str | None = None):
+    def __init__(
+        self, model, sha256: str, *, canonical_marks: bool = False, convention: str | None = None,
+        pointing_prior=None,
+    ):
         expected = pin_sha256(sha256)
         if expected is None:
             raise ValueError("CRNN needs a 64-character model SHA-256")
@@ -373,6 +377,9 @@ class CrnnReader:
         if convention is not None and (not self.convention_aware or convention not in CONVENTIONS):
             raise ValueError("CRNN convention requires a convention-aware model and a known convention")
         self.convention = convention
+        if pointing_prior is not None and not self.convention_aware:
+            raise ValueError("a pointing prior requires a convention-aware CRNN model")
+        self.pointing_prior = pointing_prior
         router = metadata.get("heocr.crnn.cantillation_router")
         if router is not None and not self.convention_aware:
             raise ValueError("a CRNN cantillation router requires a convention input")
@@ -539,9 +546,13 @@ class CrnnReader:
                 raise ValueError("CRNN ONNX line inference failed") from exc
             if logits.shape != (len(group), widest // STRIDE, len(self.alphabet) + 1):
                 raise ValueError("CRNN ONNX model returned incompatible line logits")
-            for row, i in enumerate(group):
-                results[i] = self._read(logits[row, :tensors[i][0] // STRIDE],
-                                        word_confidence=word_confidence, alternatives=alternatives)
+            frames = [logits[row, :tensors[i][0] // STRIDE] for row, i in enumerate(group)]
+            readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives)
+                        for line in frames]
+            if self.pointing_prior is not None:
+                readings = self.pointing_prior.reread(self, frames, readings, [tags[i] for i in group])
+            for i, reading in zip(group, readings, strict=True):
+                results[i] = reading
         return results
 
 

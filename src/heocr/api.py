@@ -145,6 +145,8 @@ def extract(
     crnn_model: str | os.PathLike[str] | None = None,
     crnn_sha256: str | None = None,
     crnn_convention: str | None = None,
+    nakdan_model: str | os.PathLike[str] | None = None,
+    nakdan_sha256: str | None = None,
     crnn_word_confidence: bool = False,
     handwriting: HandwritingConfig | None = None,
     vlm: VlmConfig | None = None,
@@ -337,6 +339,8 @@ def extract(
     ``handwriting`` opts image-only pages into the experimental Kraken route. Provide a local,
     SHA-256-pinned recognition model. Auto mode requires a segmenter with handwriting line tags.
     Use force mode for input known to be handwritten. Tesseract remains the fallback.
+    A local ``nakdan_model`` with its ``nakdan_sha256`` supplies a pointing prior. The
+    line reader scores proposed points against the same crop and keeps the base letters.
 
     ``check_numbers`` reads numbers a second time. By default (``None``) that is done for the numbers of
     scans and scanned PDF pages, with Tesseract's ``eng`` model, and for text-layer lines with a
@@ -549,6 +553,10 @@ def extract(
             check_runtime()  # before heocr's own reading, so a machine that cannot run it is told at once
     if (crnn_model is None) != (crnn_sha256 is None):
         raise ValueError("supply both crnn_model and crnn_sha256")
+    if (nakdan_model is None) != (nakdan_sha256 is None):
+        raise ValueError("supply both nakdan_model and nakdan_sha256")
+    if nakdan_model is not None and crnn_model is None:
+        raise ValueError("nakdan_model requires a local convention-aware crnn_model")
     if crnn_convention is not None and crnn_model is None:
         raise ValueError("crnn_convention requires a local convention-aware crnn_model")
     if crnn_word_confidence and crnn_model is None:
@@ -668,12 +676,20 @@ def extract(
     if crnn_model is not None:
         from heocr.ocr.crnn import CrnnReader
 
-        doc._crnn = CrnnReader(crnn_model, crnn_sha256, convention=crnn_convention)
+        pointing_prior = None
+        if nakdan_model is not None:
+            from heocr.ocr.nakdan import PointingPrior
+
+            pointing_prior = PointingPrior(nakdan_model, nakdan_sha256)
+        prior_option = {"pointing_prior": pointing_prior} if pointing_prior is not None else {}
+        doc._crnn = CrnnReader(crnn_model, crnn_sha256, convention=crnn_convention, **prior_option)
         doc.options["crnn"] = {"engine": "crnn", "model_sha256": doc._crnn.sha256}
         if doc._crnn.convention_aware is True:
             doc.options["crnn"]["convention"] = crnn_convention or "auto"
         if crnn_word_confidence:
             doc.options["crnn"]["word_confidence"] = True
+        if pointing_prior is not None:
+            doc.options["crnn"]["nakdan_sha256"] = pointing_prior.sha256
     detector_pages: set[int] = set()
     table_detector = None
     if tables is not None:

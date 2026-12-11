@@ -116,3 +116,14 @@ upstream [LICENSE](src/heocr/models_data/LICENSE.heb_rivok) and
 ## When to redo this audit
 
 Redo it whenever a dependency is added, or a minimum version raised, and before each release (D5f). A new runtime dependency must also pass the allow-list in `scripts/package_smoke.py`.
+
+## Optional Dicta pointing prior
+
+DICTA, The Israel Center for Text Analysis, publishes
+[DictaBERT-large-char-menaked and its tokenizer](https://huggingface.co/dicta-il/dictabert-large-char-menaked/tree/4dfc20b94565d7868e1c8c00bf039d38c071a062)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). HeOCR's export
+script converts the checkpoint to ONNX and can optionally quantize its weights
+to int8. The export carries the attribution, source, licence and changes in its
+metadata. The optional runtime uses [Hugging Face Tokenizers](https://github.com/huggingface/tokenizers/blob/main/LICENSE),
+licensed under Apache-2.0, for the tokenizer file. HeOCR uses stock Transformers
+to construct the export from safetensors and its own inference code to consume it.

@@ -922,6 +922,26 @@ small ink components as evidence. Use the edition tag when those cues are faint
 or absent. HeOCR keeps the first-pass reading when it found a cantillation mark
 or meteg outside the local model's alphabet.
 
+Install `heocr[nakdan]` to add an opt-in Dicta pointing prior to a convention-aware
+line reader. Supply a local export and its SHA-256. HeOCR combines the prior
+with the same crop's CTC scores on lines where the reader already sees points.
+The base letters, clear printed marks and unsupported signs stay as the line
+reader saw them. The document records the prior's digest with the CRNN options.
+
+```sh
+heocr scan.pdf -f json --crnn-model reader.onnx --crnn-sha256 "$READER_SHA256" \
+  --crnn-convention biblical --nakdan-model nakdan.onnx --nakdan-sha256 "$NAKDAN_SHA256"
+```
+
+In Python, pass `nakdan_model` and `nakdan_sha256`. To build the export, place
+`model.safetensors`, `config.json` and `tokenizer.json` from the
+[pinned Dicta release](https://huggingface.co/dicta-il/dictabert-large-char-menaked/tree/4dfc20b94565d7868e1c8c00bf039d38c071a062)
+in a local folder. In a separate export environment with PyTorch, Transformers,
+safetensors, ONNX and ONNX Runtime installed, run
+`python scripts/export_nakdan.py SOURCE_DIR nakdan.onnx`. Use the digest it
+prints. The optional prior runs offline. The export credits DICTA, The Israel
+Center for Text Analysis, under CC BY 4.0.
+
 Some lines keep Tesseract's text because the model cannot write them: lines with niqqud (three marks or more) or with a letter outside the model's alphabet. Lines where Tesseract read `<`, `>`, `≤` or `≥` beside a number and the model has other signs keep it too. So do lines with a sign or a number that another step put in. Their block says `crnn_characters_missing`. A zero the model reads between two Hebrew letters is written as a samekh, which it resembles in small print. Where its word differs from Tesseract's only in look-alikes, a 0 or a capital I is taken from Tesseract ("ltem-o1" for "Item-01"). Characters that stand one and a third line heights apart or more have a space between them, as two fields of a form do.
 
 Where the figures of the two readings differ, the output has the model's. The block, or the table cell, gets the flag `number_readers_differ`, and `checks.number_readings` of the block or table gives both: `first` is Tesseract's, `second` the model's (`second_model` is `crnn`), each with the confidence of its least sure part from 0 to 100, and the line's `bbox`. Only the figures that differ are listed, and a side that has none is an empty string. Two readings that agree can still both be wrong.
