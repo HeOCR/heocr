@@ -5846,6 +5846,27 @@ def _same_visible(first, this) -> bool:
     return True
 
 
+def _read_layer_scan_bands(doc, index, engine, gray, scale, scans, layer_boxes, bands):
+    """Recover missing rows from a retained scan without recognizing its text layer again."""
+    isolated = _without(gray, scale, layer_boxes)
+    unread = []
+    recovered = {}
+    for rank, band in enumerate(bands):
+        x0, y0, x1, y1 = [coord / scale for coord in band]
+        region = next((i for i, (left, top, right, bottom) in enumerate(scans)
+                       if left <= x0 and top <= y0 and right >= x1 and bottom >= y1), None)
+        line = None
+        if region is not None and rank < regiontext.MAX_MISSED_ROWS and not time_up(doc):
+            line = regiontext.read_uncovered_band(engine, isolated, round(scale * 72), band)
+        if line is None:
+            unread.append(band)
+            continue
+        flags = ("from_image_region", "layer_scan_row_recovered", "reading_order_region_appended")
+        chars = _ocr_blocks(doc, index, engine, OcrResult([line]), scale, flags=flags)
+        recovered[region] = recovered.get(region, 0) + chars
+    return unread, recovered
+
+
 def _ocr_regions(
     doc: Document, index: int, page, width: float, height: float, boxes: list[list[float]], drawn_boxes, ocr_wanted: bool = True,
     layer_is_ocr: bool = False,
@@ -5924,6 +5945,11 @@ def _ocr_regions(
                        for x0, y0, x1, y1 in covered]
             )
             dense_loss = outside >= SHORT_INK_MIN_PX and share >= LAYER_SCAN_SHORT_SHARE
+            if missed and not time_up(doc) and (engine := engine_for(doc)) is not None:
+                missed, recovered = _read_layer_scan_bands(doc, index, engine, grey, scale, scans, covered, missed)
+                counts["image_regions_no_ocr_needed"] -= len(recovered)
+                counts["image_regions_ocr"] += len(recovered)
+                counts["chars_ocr"] += sum(recovered.values())
             if missed or dense_loss:
                 counts["layer_scan_short_for_ink"] = 1
                 counts["image_regions_partial"] = len(scans)

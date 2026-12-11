@@ -239,6 +239,30 @@ class OcrRouteTest(unittest.TestCase):
         self.assertEqual((entry.reason, entry.page), ("ocr_short_for_ink", 0))
         self.assertGreaterEqual(page.coverage["layer_scan_ink_outside_share"], 0.10)
 
+    def test_a_partial_ocr_layer_recovers_only_uncovered_rows(self) -> None:
+        from heocr.ocr.tesseract import OcrLine, OcrResult, Tesseract
+
+        layer = [HEBREW[0]] * 5
+        original = Tesseract.recognize
+        recovered = []
+
+        def recognize(engine, image, *, dpi, psm=None, **options):
+            if psm == 7 and image.width > 1800:
+                box = image.convert("L").point(lambda x: 255 if x < 150 else 0).getbbox()
+                recovered.append(box)
+                return OcrResult([OcrLine("דוגמה של שורה נוספת", list(box), [96])])
+            return original(engine, image, dpi=dpi, psm=psm, **options)
+
+        with mock.patch.dict(os.environ, {"FAKE_LINE": HEBREW[0]}), mock.patch.object(Tesseract, "recognize", recognize):
+            doc = heocr.extract(make_pdf([self.sandwich(layer, extra_paragraph=True)]), tesseract=FAKE, ocr_model="heb")
+        self.assertEqual(doc.pages[0].route, "text_layer+ocr_regions")
+        self.assertEqual(doc.text.count(HEBREW[0]), len(layer))
+        blocks = [block for block in doc.blocks if "layer_scan_row_recovered" in block.flags]
+        self.assertEqual(len(blocks), len(recovered))
+        self.assertTrue(blocks)
+        self.assertTrue(all(block.bbox[1] > 600 for block in blocks))
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
     def ocr_layer_page(self) -> bytes:
         """An invisible Hebrew layer over a full-page image: someone's OCR, plausible letters."""
         return make_pdf([PdfPage(lines=lines_block(HEBREW), invisible=True, images=FULL_PAGE)])
