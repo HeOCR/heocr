@@ -1268,6 +1268,67 @@ class AutoRouteTest(unittest.TestCase):
         self.assertEqual(routes._choose_scan_domain({routes.DEFAULT_DOMAIN: 0.8, "old-print": 0.81}),
                          ("old-print", "probe"))
 
+    def test_close_scan_with_repeated_administrative_fields_stays_modern(self) -> None:
+        from types import SimpleNamespace
+
+        fields = ("טופס בדיקה מספר 812/34", "תאריך קבלת המסמך 04/05/2026", "אין הערות נוספות")
+        literature_score, old_score = 93.38, 92.69
+
+        def route_for(texts, modern_score):
+            doc = SimpleNamespace(_route={"crops": [(None, 300, text, [modern_score]) for text in texts]})
+            responses = [([], []), (list(texts), [literature_score]), (list(texts), [old_score])]
+            with mock.patch.object(routes, "_reread", side_effect=responses), \
+                    mock.patch("heocr.pdf.reader.misspelt_share", return_value=0):
+                routes._decide(doc)
+            return doc._route
+
+        office = route_for(fields, 92.74)
+        self.assertEqual((office["domain"], office["reason"], office["office_probe_rows"]),
+                         ("modern-documents", "probe_office_fields", 2))
+        for controls in (fields[:1] * 3, ("צללים ירדו על הגבעה", "טל השכים על פני האדמה", "קול נשמע בין העצים")):
+            with self.subTest(controls=controls):
+                self.assertEqual(route_for(controls, 92.74)["domain"], "old-print")
+        self.assertNotEqual(route_for(fields, 85)["domain"], "modern-documents")
+
+    def test_numbered_scan_uses_office_structure_outside_the_four_probe_crops(self) -> None:
+        from types import SimpleNamespace
+
+        lines = [
+            "המסמך הועבר לבדיקה ביום ראשון",
+            "יש לשמור עותק במקום נגיש",
+            "התשובות נבדקות על ידי האחראי",
+            "פרטים נוספים יישלחו בהמשך",
+            "טופס הרשמה מספר 174/28",
+            "1. ההצעה כוללת ערבות זמנית",
+            "2. הספק אחראי על האספקה",
+        ]
+        doc = SimpleNamespace(_route={"pages": 0, "crops": []})
+        image = mock.Mock()
+        page = SimpleNamespace(lines=[
+            SimpleNamespace(text=text, bbox=[0, 0, 120, 15], confidences=[88]) for text in lines
+        ])
+        probes = [([], []), (lines[:4], [93]), (lines[:4], [85])]
+        with mock.patch.object(routes, "_reread", side_effect=probes), \
+                mock.patch("heocr.pdf.reader.misspelt_share", return_value=0):
+            self.assertFalse(routes.observe(doc, image, page, 300))
+        self.assertEqual(image.crop.call_count, 4)
+        self.assertEqual((doc._route["domain"], doc._route["reason"], doc._route["office_probe_numbered_rows"]),
+                         ("modern-documents", "probe_office_structure", 2))
+
+    def test_office_structure_survives_when_row_numbers_are_lost(self) -> None:
+        from types import SimpleNamespace
+
+        lines = ["טופס בדיקה מספר 267/19", "הצעת הספק כוללת 22 יחידות", "ערבות זמנית מכסה 9 יחידות", "האספקה כוללת 5 ארגזים"]
+        sample = [(None, 300, text, [88]) for text in lines]
+        for context, expected in ((lines, "modern-documents"), (lines[:2], "modern-literature")):
+            with self.subTest(expected=expected):
+                doc = SimpleNamespace(_route={"crops": sample, "office_lines": context})
+                probes = [([], []), (lines, [93]), (lines, [85])]
+                with mock.patch.object(routes, "_reread", side_effect=probes), \
+                        mock.patch("heocr.pdf.reader.misspelt_share", return_value=0):
+                    routes._decide(doc)
+                self.assertEqual(doc._route["domain"], expected)
+
     def test_scan_with_clear_modern_evidence_keeps_the_document_model(self) -> None:
         pins = self.measured_models()
         with mock.patch.dict(models.MODELS, pins), mock.patch.dict(os.environ, self.line_reads(old="60", literature="70")):
