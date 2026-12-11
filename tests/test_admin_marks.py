@@ -143,6 +143,42 @@ class AdminMarkRereadTest(unittest.TestCase):
                 self.assertEqual(doc._crnn.read_many.called, ink)
                 self.assertEqual(engine.recognize_line_batch.called, ink)
 
+    def test_missing_marker_needs_an_aligned_list_and_two_crop_reads(self):
+        for problem in (None, "blank", "repeated", "other margin", "other digit"):
+            with self.subTest(problem=problem):
+                preceding = source("6. למסור טפסים", 28)
+                following = source("6. לסגור מגירה" if problem == "repeated" else "8. לסגור מגירה", 108)
+                if problem == "other margin":
+                    for word in following.words:
+                        word.bbox = [v - (24 if i % 2 == 0 else 0) for i, v in enumerate(word.bbox)]
+                bare = source("לאשר הזמנה 63", 68)
+                for word in bare.words:
+                    word.bbox = [v - (20 if i % 2 == 0 else 0) for i, v in enumerate(word.bbox)]
+                rows = [preceding, bare, following]
+                lines = [Line(row.text, row.bbox) for row in rows]
+                kept = lines[1]
+                digit_pos = kept.text.index("63")
+                kept.number_boxes = [{"text": "63", "start": digit_pos, "end": digit_pos + 2,
+                                      "bbox": bare.words[-1].bbox[:]}]
+                block = Block("text", "\n".join(line.text for line in lines), lines=lines, ocr={"engine": "crnn"})
+                doc = Document("0" * 64, 1, "png", "fixture")
+                doc._crnn = Mock()
+                digit = "4." if problem == "other digit" else "7."
+                doc._crnn.read_many.return_value = [LineReading(digit + " לאשר הזמנה")]
+                engine = Mock()
+                marker = OcrWord("7.", [331, 68, 345, 84], 95)
+                engine.recognize_line_batch.return_value = [crop_reply([marker, *bare.words[:2]])]
+                image = page_image(rows)
+                if problem != "blank":
+                    ImageDraw.Draw(image).rectangle((332, 68, 344, 83), fill=0)
+                wanted = problem is None
+                self.assertEqual(review(doc, engine, [block], dict(zip(map(id, lines), rows)), image, 1, 0),
+                                 (1, 2) if wanted else (0, 0))
+                self.assertEqual(kept.text, ("7. " if wanted else "") + bare.text)
+                self.assertEqual(kept.to_dict()["number_boxes"][0]["start"], digit_pos + (3 if wanted else 0))
+                self.assertEqual(engine.recognize_line_batch.called, problem in (None, "other digit"))
+                self.assertEqual(bool(block.repairs), wanted)
+
     def test_extract_caps_crop_batch_and_honors_repairs_setting(self):
         raw = "הוראה להמתין ליד החלון"
         printed = "הוראה: להמתין ליד החלון"
