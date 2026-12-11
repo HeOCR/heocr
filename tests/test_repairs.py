@@ -79,6 +79,7 @@ class RuleListTest(unittest.TestCase):
             before, after = rule.example
             if rule in (
                 repairs.OCR_MARK_SHAPE,
+                repairs.PDF_CELL_DATE_ORDER,
                 repairs.OCR_BOUNDARY_PUNCTUATION,
                 repairs.OCR_RTL_NUMBER_COMMAS,
                 repairs.OCR_NUMERIC_ALTERNATIVES,

@@ -315,6 +315,7 @@ def _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height=
             block.flags = sorted(set(block.flags) | set(other.flags))
             if other._cell_repairs is not None:
                 mine = block._cell_repairs
+                mine.date_order.update(other._cell_repairs.date_order)
                 mine.bullets.update(other._cell_repairs.bullets)
                 mine.eth += other._cell_repairs.eth
                 mine.pua.update(other._cell_repairs.pua)
