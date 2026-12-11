@@ -14,6 +14,7 @@ from typing import NamedTuple
 
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
+from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
 from heocr.ocr.settle import SURE, digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
 
 SCHEMA = "heocr.crnn.line.v1"
@@ -134,6 +135,15 @@ def unwritable(text: str, alphabet) -> bool:
     missing = [c for c in text if c not in alphabet and not c.isspace() and c not in _CONTROLS]
     marks = sum(unicodedata.category(c) == "Mn" for c in missing)
     return marks >= NIQQUD_LINE or any(c.isalpha() for c in missing)
+
+
+def _unwritable_for(reader, text: str) -> bool:
+    if getattr(reader, "convention_aware", False) is True and any(
+        ("\u0591" <= char <= "\u05af" or char == "\u05bd") and char not in reader.alphabet
+        for char in text
+    ):
+        return True
+    return unwritable(text, reader.alphabet)
 
 
 def comparison_lost(first: str, second: str) -> bool:
@@ -319,8 +329,9 @@ class CrnnReader:
     """A local SHA-256-pinned CRNN model with a dynamic-width, batch-one interface."""
 
     canonical_marks = False
+    convention_aware = False
 
-    def __init__(self, model, sha256: str, *, canonical_marks: bool = False):
+    def __init__(self, model, sha256: str, *, canonical_marks: bool = False, convention: str | None = None):
         expected = pin_sha256(sha256)
         if expected is None:
             raise ValueError("CRNN needs a 64-character model SHA-256")
@@ -349,9 +360,23 @@ class CrnnReader:
                 or len(set(alphabet)) != len(alphabet)):
             raise ValueError("CRNN ONNX model has invalid line-reader metadata")
         inputs, outputs = self._session.get_inputs(), self._session.get_outputs()
-        if len(inputs) != 1 or len(outputs) != 1:
-            raise ValueError("CRNN ONNX model needs one image input and one logits output")
+        conventions = metadata.get("heocr.crnn.conventions")
+        self.convention_aware = conventions is not None
+        if len(inputs) != 1 + self.convention_aware or len(outputs) != 1:
+            raise ValueError("CRNN ONNX model has unexpected inputs or outputs")
         image, logits = inputs[0], outputs[0]
+        if self.convention_aware:
+            tag = inputs[1]
+            if (json.loads(conventions) != list(CONVENTIONS) or tag.name != "convention"
+                    or tag.type != "tensor(int64)" or tag.shape != image.shape[:1]):
+                raise ValueError("CRNN ONNX model has invalid convention input or metadata")
+        if convention is not None and (not self.convention_aware or convention not in CONVENTIONS):
+            raise ValueError("CRNN convention requires a convention-aware model and a known convention")
+        self.convention = convention
+        router = metadata.get("heocr.crnn.cantillation_router")
+        if router is not None and not self.convention_aware:
+            raise ValueError("a CRNN cantillation router requires a convention input")
+        self._cantillation_router = CantillationRouter(router) if router is not None else None
         # The batch axis is either fixed to 1 or dynamic on both the image and the logits (a model that declares
         # it can read many lines of a page in one run; ``recognize_many`` uses that, ``recognize`` never needs it).
         batch_in, batch_out = image.shape[0] if len(image.shape) == 4 else None, logits.shape[0] if len(logits.shape) == 3 else None
@@ -379,7 +404,7 @@ class CrnnReader:
             if self.min_confidence is None or not 0 < self.min_confidence <= 1:
                 raise ValueError("CRNN ONNX model has an invalid minimum-confidence metadata value")
         self.alphabet = tuple(alphabet)
-        self.canonical_marks = canonical_marks
+        self.canonical_marks = canonical_marks or self.convention_aware
         self._input, self._output = image.name, logits.name
         self._np = np
         self.version = f"onnxruntime {ort.__version__}"
@@ -470,13 +495,25 @@ class CrnnReader:
         readings = self.read_many(crops, word_confidence=word_confidence, alternatives=alternatives)
         return readings if word_confidence else [None if reading is None else reading.text for reading in readings]
 
-    def read_many(self, crops, *, word_confidence=False, alternatives=True) -> list[LineReading | None]:
+    def read_many(self, crops, *, word_confidence=False, alternatives=True, convention_evidence=None) -> list[LineReading | None]:
         """Read many line crops: each line's text and figures, or None below the model's minimum confidence.
 
         Dynamic batches group at most BATCH_LINES crops of similar widths and
         keep scores inside each crop's unpadded frames.
         """
+        router = self._cantillation_router if self.convention_aware and self.convention is None else None
+        if router is not None:
+            crops = list(crops)
         tensors = [self._tensor(crop) for crop in crops]
+        tags = None
+        if self.convention_aware:
+            if convention_evidence is not None and len(convention_evidence) != len(tensors):
+                raise ValueError("CRNN convention evidence must match the line crops")
+            evidence = convention_evidence if convention_evidence is not None else ("",) * len(tensors)
+            if router is not None:
+                tags = [CONVENTIONS.index(router.classify(crop, text)) for crop, text in zip(crops, evidence, strict=True)]
+            else:
+                tags = [CONVENTIONS.index(self.convention or infer_convention(text)) for text in evidence]
         results: list[LineReading | None] = [None] * len(tensors)
         order = sorted(range(len(tensors)), key=lambda i: tensors[i][0])
         groups, current = [], []
@@ -493,8 +530,11 @@ class CrnnReader:
             batch = self._np.zeros((len(group), 1, self.height, widest), dtype=self._np.float32)
             for row, i in enumerate(group):
                 batch[row, 0, :, :tensors[i][0]] = tensors[i][1]
+            inputs = {self._input: batch}
+            if tags is not None:
+                inputs["convention"] = self._np.asarray([tags[i] for i in group], dtype=self._np.int64)
             try:
-                logits, = self._session.run([self._output], {self._input: batch})
+                logits, = self._session.run([self._output], inputs)
             except Exception as exc:
                 raise ValueError("CRNN ONNX line inference failed") from exc
             if logits.shape != (len(group), widest // STRIDE, len(self.alphabet) + 1):
@@ -560,6 +600,8 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
             continue
         work.append((block, boxes))
     options = {"word_confidence": True} if doc.options.get("crnn", {}).get("word_confidence") else {}
+    if getattr(reader, "convention_aware", False) is True:
+        options["convention_evidence"] = [line.text for block, _ in work for line in block.lines]
     everything = reader.read_many([image.crop(box) for _, boxes in work for box in boxes], **options)  # one pass over the page's lines
     position = 0
     for block, boxes in work:
@@ -576,7 +618,7 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
         if notes and NUMBER_FLAG not in block.flags:
             block.flags.append(NUMBER_FLAG)
         readings = [None if line else reading for line, reading in zip(latin, readings, strict=True)]
-        kept = [reading is not None and (line._inserted or unwritable(line.text, reader.alphabet)
+        kept = [reading is not None and (line._inserted or _unwritable_for(reader, line.text)
                                            or comparison_lost(line.text, reading.text))
                 for line, reading in zip(block.lines, readings, strict=True)]
         doubtful = any(reading is None and not line for line, reading in zip(latin, readings, strict=True))
@@ -663,7 +705,10 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
     gray = image.convert("L")
     paper = int(median(gray.resize((32, 32)).tobytes()))
     first = {i: line for line, i in read}
-    readings = reader.read_many([found.cut(gray, piece, found._near(pieces, i), paper)[0] for i, piece in enumerate(pieces)])
+    options = {}
+    if getattr(reader, "convention_aware", False) is True:
+        options["convention_evidence"] = [first[i].text if i in first else "" for i in range(len(pieces))]
+    readings = reader.read_many([found.cut(gray, piece, found._near(pieces, i), paper)[0] for i, piece in enumerate(pieces)], **options)
     out = []
     for i, (piece, reading) in enumerate(zip(pieces, readings)):
         line = first.get(i)
@@ -681,7 +726,7 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
             out.append((line, i))
             continue
         if (reading is None or not reading.text.strip() or line is not None and any(word.inserted for word in line.words)
-                or unwritable(before, reader.alphabet) or comparison_lost(before, reading.text)):
+                or _unwritable_for(reader, before) or comparison_lost(before, reading.text)):
             if line is not None:
                 out.append((line, i))
             continue
@@ -735,7 +780,8 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineRea
             return None
         boxes.append(box)
     to_read = [k for k, line in enumerate(lines) if line.text.strip()]
-    found = dict(zip(to_read, reader.read_many([image.crop(boxes[k]) for k in to_read])))
+    options = {"convention_evidence": [lines[k].text for k in to_read]} if getattr(reader, "convention_aware", False) is True else {}
+    found = dict(zip(to_read, reader.read_many([image.crop(boxes[k]) for k in to_read], **options)))
     readings = []
     read_any = False
     for k, line in enumerate(lines):
@@ -749,7 +795,7 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineRea
             read_any = read_any or latin.text != line.text or any(latin.signs)
             continue
         if reading is not None and line.text.strip() and (
-                any(word.inserted for word in line.words) or unwritable(line.text, reader.alphabet)
+                any(word.inserted for word in line.words) or _unwritable_for(reader, line.text)
                 or comparison_lost(line.text, reading.text) or not reading.text.strip()):
             reading = None
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))

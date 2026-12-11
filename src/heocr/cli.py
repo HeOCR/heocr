@@ -12,6 +12,7 @@ from heocr import __version__
 from heocr.api import DEFAULT_MODEL, PHOTO_PREPROCESS_MODES, extract
 from heocr.contract import MAX_PAGES
 from heocr.handwriting import HandwritingConfig
+from heocr.ocr.convention import CONVENTIONS
 from heocr.ocr.phone_profile import PHONE_PROFILES
 from heocr.ocr.routes import (
     CAPTURE_MODELS, DEFAULT_DOMAIN, DOMAINS, FAST_MIX_PROFILES, FAST_MIX_TABLE_PROFILES, candidates,
@@ -19,6 +20,7 @@ from heocr.ocr.routes import (
 from heocr.ocr.specialists import CATEGORIES
 from heocr.ocr.vlm import (ARMS as VLM_ARMS, BASE_MODEL as VLM_BASE, BASE_REVISION as VLM_REVISION,
                            DEFAULT_ARM as VLM_DEFAULT_ARM, MAX_NEW_TOKENS as VLM_MAX_NEW_TOKENS, VlmConfig)
+
 
 _FORMATS = ("text", "markdown", "json", "docx", "xlsx", "csv", "forms")
 _BY_SUFFIX = {".md": "markdown", ".markdown": "markdown", ".json": "json", ".txt": "text", ".docx": "docx", ".xlsx": "xlsx", ".csv": "csv"}
@@ -56,6 +58,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="recover brackets around witnessed native Latin identifiers inside Hebrew PDF text")
     parser.add_argument("--crnn-model", metavar="MODEL", help="read OCR page prose with a local CPU ONNX line model")
     parser.add_argument("--crnn-sha256", metavar="HEX", help="expected SHA-256 of the ONNX model")
+    parser.add_argument("--crnn-convention", choices=CONVENTIONS,
+                        help="print convention for a convention-aware local CRNN model")
     parser.add_argument("--crnn-word-confidence", action="store_true", help="include CRNN word and letter confidence in JSON")
     parser.add_argument("--handwriting", metavar="MODEL", help="opt into Kraken on scan pages with a local .safetensors recognizer")
     parser.add_argument("--handwriting-sha256", metavar="HEX", help="expected SHA-256 of the handwriting recognizer")
@@ -400,6 +404,7 @@ def _main(argv: list[str] | None = None) -> int:
             force_ocr=args.force_ocr,
             crnn_model=args.crnn_model,
             crnn_sha256=args.crnn_sha256,
+            crnn_convention=args.crnn_convention,
             crnn_word_confidence=args.crnn_word_confidence,
             handwriting=handwriting,
             vlm=vlm,

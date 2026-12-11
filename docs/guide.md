@@ -896,6 +896,15 @@ colored form entries (flag `crnn_form_entry_read`). Tesseract still reads embedd
 engine, the model checksum and unverified status. Missing readings from the model are flagged.
 A cell or entry whose line box is empty, or read after the time limit, keeps Tesseract's text. Each crop is cut with a margin of 15% of the line's height at both ends and 5% above and below. A model may also declare `heocr.crnn.min_confidence` (a number in (0, 1]) in its ONNX metadata: a line whose mean best-class probability over its character frames falls below it is not read, keeps Tesseract's text, and the block says `crnn_low_confidence` (all lines) or `crnn_low_confidence_lines` (some). A CRNN writes text for rules and specks; the gate is how a model says how doubtful a line has to be before Tesseract's reading is kept. Without the metadata nothing is gated. Entries are read from the blue-only crop they were found on; a cell line Tesseract read as blank is not re-read.
 
+For a convention-aware local model, pass `--crnn-convention biblical` when the
+edition is known, or set `crnn_convention="biblical"` in Python. The other tags
+are `liturgical` and `modern`. Without a tag, HeOCR checks the first-pass line
+for cantillation or meteg and defaults to modern when neither is seen. Models
+with a visual cantillation classifier can also use the shapes and positions of
+small ink components as evidence. Use the edition tag when those cues are faint
+or absent. HeOCR keeps the first-pass reading when it found a cantillation mark
+or meteg outside the local model's alphabet.
+
 Some lines keep Tesseract's text because the model cannot write them: lines with niqqud (three marks or more) or with a letter outside the model's alphabet. Lines where Tesseract read `<`, `>`, `≤` or `≥` beside a number and the model has other signs keep it too. So do lines with a sign or a number that another step put in. Their block says `crnn_characters_missing`. A zero the model reads between two Hebrew letters is written as a samekh, which it resembles in small print. Where its word differs from Tesseract's only in look-alikes, a 0 or a capital I is taken from Tesseract ("ltem-o1" for "Item-01"). Characters that stand one and a third line heights apart or more have a space between them, as two fields of a form do.
 
 Where the figures of the two readings differ, the output has the model's. The block, or the table cell, gets the flag `number_readers_differ`, and `checks.number_readings` of the block or table gives both: `first` is Tesseract's, `second` the model's (`second_model` is `crnn`), each with the confidence of its least sure part from 0 to 100, and the line's `bbox`. Only the figures that differ are listed, and a side that has none is an empty string. Two readings that agree can still both be wrong.

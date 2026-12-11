@@ -44,6 +44,31 @@ def tables_of(doc):
 
 
 class RuledTableTest(unittest.TestCase):
+    def test_native_amounts_keep_the_sign_on_its_drawn_side(self) -> None:
+        amounts = ["+31.64", "−8.07", "64.13-", "0", "+9"]
+        ys = [750.0 - 30 * i for i in range(len(amounts) + 1)]
+        for shaded in (False, True):
+            with self.subTest(shaded=shaded):
+                rules = [(x, ys[0], x, ys[-1]) for x in XS]
+                rules += [(XS[0], y, XS[-1], y) for y in (ys[0], ys[-1]) if shaded]
+                rules += [(XS[0], y, XS[-1], y) for y in ys if not shaded]
+                fills = [(XS[0], ys[i+1], XS[-1] - XS[0], ys[i] - ys[i+1])
+                         for i in range(0, len(amounts), 2)] if shaded else []
+                lines = [line for amount, y in zip(amounts, ys) for line in (
+                    TextLine("מדידה לדוגמה", XS[-1] - 8, y - 20),
+                    TextLine(amount, XS[0] + 12, y - 20, rtl=False, single_object=True),
+                )]
+                data = make_pdf([PdfPage(lines=lines, rules=rules, fills=fills)])
+                (raw,) = tables_of(heocr.extract(data, ocr=False, repairs=False))
+                (table,) = tables_of(heocr.extract(data, ocr=False))
+                self.assertEqual([row[-1].text for row in table.cells], amounts)
+                for r in (0, 1, 2, 4):
+                    cell = table.cells[r][-1]
+                    self.assertEqual(cell.readings[0]["text"], raw.cells[r][-1].text)
+                    self.assertEqual(cell.normalized_number["digits"], amounts[r].strip("+−-"))
+                self.assertIsNone(table.cells[3][-1].readings)
+                self.assertEqual(sum(r["count"] for r in table.repairs if r["rule"] == "pdf_cell_sign_order"), 4)
+
     def test_rtl_table_cells_in_logical_order(self) -> None:
         for rules_as in ("stroke", "rects"):
             with self.subTest(rules_as=rules_as):

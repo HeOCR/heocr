@@ -204,6 +204,15 @@ OCR_SIGN_ORDER = Rule(
     evidence="an isolated decimal or unit-bearing amount in an RTL OCR line, with one sign attached after the number",
 )
 
+PDF_CELL_SIGN_ORDER = Rule(
+    rule_id="pdf_cell_sign_order",
+    reason="Inverse bidi moves a sign around an isolated amount in a PDF table cell.",
+    example=("31.64+", "+31.64"),
+    formats=("pdf",),
+    evidence="A single native cell line has the exact same magnitude and unit in glyph order. "
+             "Its one sign is drawn tight to the opposite end from the inverse-bidi reading.",
+)
+
 
 OCR_HEBREW_ELLIPSIS = Rule(
     rule_id="ocr_hebrew_ellipsis",
@@ -317,7 +326,7 @@ RULES: dict[str, Rule] = {
     rule.rule_id: rule
     for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS,
                  LATIN_WRAP_BRACKETS, HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
-                 OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
+                 OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
 }
 

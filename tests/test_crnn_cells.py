@@ -70,14 +70,14 @@ def many_from_one(reader):
     return reader
 
 
-def reader_with(session, directory):
+def reader_with(session, directory, **options):
     model = Path(directory) / "reader.onnx"
     model.write_bytes(b"model bytes")
     digest = hashlib.sha256(b"model bytes").hexdigest()
     import onnxruntime
 
     with mock.patch.object(onnxruntime, "InferenceSession", return_value=session):
-        return crnn.CrnnReader(model, digest)
+        return crnn.CrnnReader(model, digest, **options)
 
 
 RUNTIME = all(importlib.util.find_spec(name) for name in ("numpy", "onnxruntime"))
@@ -89,6 +89,44 @@ class BatchTest(unittest.TestCase):
 
     def crops(self, widths):
         return [Image.new("L", (width, 40), 255) for width in widths]
+
+    def test_convention_metadata_overrides_the_first_pass_and_stays_with_each_crop(self):
+        import numpy as np
+        from heocr.ocr.convention import CANTILLATION_FEATURES, CONVENTIONS
+
+        class TaggedSession(FakeSession):
+            def get_inputs(self):
+                return [*super().get_inputs(), SimpleNamespace(name="convention", type="tensor(int64)", shape=[1])]
+
+            def run(self, outputs, feed):
+                self.tags.append(feed["convention"].tolist())
+                return super().run(outputs, feed)
+
+        session = TaggedSession(48, metadata={"heocr.crnn.conventions": json.dumps(CONVENTIONS)})
+        session.tags = []
+        with tempfile.TemporaryDirectory() as directory:
+            reader = reader_with(session, directory)
+            reader.read_many(self.crops([180, 60, 120]), convention_evidence=["ב\u0591", "ב\u05bd", "ב\u05b8"])
+            self.assertEqual(session.tags, [[2], [0], [1]])
+            session.tags.clear()
+            forced = reader_with(session, directory, convention="biblical")
+            forced.read_many(self.crops([100]), convention_evidence=["ב\u05bd"])
+            self.assertEqual(session.tags, [[1]])
+            with self.assertRaisesRegex(ValueError, "known convention"):
+                reader_with(session, directory, convention="unknown")
+            with self.assertRaisesRegex(ValueError, "match the line crops"):
+                forced.read_many(self.crops([100]), convention_evidence=[])
+            self.assertTrue(crnn._unwritable_for(forced, "ב\u0591"))
+            self.assertTrue(crnn._unwritable_for(forced, "ב\u05bd"))
+            self.assertFalse(crnn._unwritable_for(forced, "ב"))
+            session._meta["heocr.crnn.cantillation_router"] = json.dumps(
+                {"weights": [0.0] * CANTILLATION_FEATURES, "bias": 1.0, "threshold": 0.0}
+            )
+            visual = reader_with(session, directory)
+            session.tags.clear()
+            with mock.patch("heocr.ocr.convention.cantillation_features", return_value=np.zeros(CANTILLATION_FEATURES)):
+                visual.read_many(iter(self.crops([100])), convention_evidence=["ב"])
+            self.assertEqual(session.tags, [[1]])
 
     def test_crnn_orders_visual_text_without_python_bidi(self) -> None:
         import numpy as np
