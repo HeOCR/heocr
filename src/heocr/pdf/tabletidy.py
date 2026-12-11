@@ -155,6 +155,9 @@ def split_section_rows(block: Block) -> int:
         if not label or not rest:
             out.append(row)
             continue
+        if _same_question_pitch(label, rest):
+            out.append(row)
+            continue
         label_cell = Cell("\n".join(line[0] for line in label), _lines=label)
         out.append([label_cell] + [Cell("", colspan=c.colspan) for c in others])
         first.text = "\n".join(line[0] for line in rest)
@@ -163,6 +166,20 @@ def split_section_rows(block: Block) -> int:
         split += 1
     block.cells = out
     return split
+
+
+def _same_question_pitch(leading, rest) -> bool:
+    """Two more aligned lines at the same pitch witness a wrap before the answer."""
+    if len(rest) < 2:
+        return False
+    a, b, c = map(_line_box, (leading[-1], *rest[:2]))
+    if not all((a, b, c)):
+        return False
+    height = max(a[3] - a[1], b[3] - b[1], c[3] - c[1], 1.0)
+    first_gap, next_gap = _gap(a, b), _gap(b, c)
+    return (0 <= first_gap < WRAP_GAP * height and abs(first_gap - next_gap) <= LINE_BREAK * height
+            and any(max(a[edge], b[edge], c[edge]) - min(a[edge], b[edge], c[edge]) <= LINE_BREAK * height
+                    for edge in (0, 2)))
 
 
 LINE_BREAK = 0.3  # share of the line height: a label line this much closer than the row gap continues the next row
