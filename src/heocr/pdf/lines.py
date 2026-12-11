@@ -442,6 +442,7 @@ def _latin_around(types: list[str], texts: list[str], i: int, j: int, lead: bool
 SUB_LEVEL_UNITS = 3  # a sub-level in brackets after a number ("76(1)", "77(2)(a)", "(iv)") holds at most this many glyphs
 _SUB_LEVEL_PAIRS = {"(": ("(", ")"), ")": ("(", ")"), "[": ("[", "]"), "]": ("[", "]")}
 _SEPARATE_LATIN_LABEL = re.compile(r" *(?P<label>\([A-Z][A-Z0-9]+\)|\[[A-Z][A-Z0-9]+\]) (?P<word>[A-Za-z]+) *$")
+_REFERENCE_NUMBER = re.compile(r"[0-9]+(?:[.,:/-][0-9]+)*")
 
 
 def _separate_latin_label(units, texts, resolved, i: int, j: int) -> None:
@@ -487,6 +488,10 @@ def _latin_brackets(units, texts: list[str], types: list[str], resolved: list[st
         while j < n and types[j] not in ("R", "S"):
             j += 1
         if any(types[k] == "L" or "§" in texts[k] for k in range(i, j)) or (lead and j == n):
+            if (_separate_reference_number(texts, types, resolved, i, j)
+                    or _balanced_latin_group(units, texts, types, resolved, i, j)):
+                i = j
+                continue
             if i > 0 and types[i - 1] == "R":
                 _separate_latin_label(units, texts, resolved, i, j)
             attached: set[int] = set()
@@ -508,11 +513,84 @@ def _latin_brackets(units, texts: list[str], types: list[str], resolved: list[st
             core = [k for k in range(i, j) if types[k] in ("L", "EN") or k in attached]
             if core:
                 p, q = core[0] - 1, core[-1] + 1
-                if p >= i and q < j and texts[p] in "()" and texts[p] and texts[p] == texts[q]:
-                    texts[p], texts[q] = ")", "("
+                if p >= i and q < j and texts[p] in _SUB_LEVEL_PAIRS and texts[p] == texts[q]:
+                    opening, closing = _SUB_LEVEL_PAIRS[texts[p]]
+                    texts[p], texts[q] = closing, opening
                 else:
                     _number_beside_latin_pair(texts, types, resolved, i, j, attached)
         i = j
+
+
+def _separate_reference_number(texts: list[str], types: list[str], resolved: list[str], start: int, end: int) -> bool:
+    """Keep an adjacent numeric reference outside a simple Latin parenthetical in an RTL clause."""
+    positions = [k for k in range(start, end) if texts[k] in _SUB_LEVEL_PAIRS]
+    if len(positions) != 2:
+        return False
+    left, right = positions
+    pair = _SUB_LEVEL_PAIRS[texts[left]]
+    if texts[right] not in pair or not any(types[k] == "L" for k in range(left + 1, right)):
+        return False
+    before = "".join(texts[start:left]).strip()
+    after = "".join(texts[right + 1:end]).strip()
+    if end < len(types) and types[end] == "R" and texts[end - 1] == "'":
+        # A geresh drawn as ASCII apostrophe can hug the next Hebrew glyph,
+        # as in "מס'" before a reference number in logical order.
+        after = after.removesuffix("'").rstrip()
+    if not ((_REFERENCE_NUMBER.fullmatch(before) and not after.strip(".,;:!?"))
+            or (_REFERENCE_NUMBER.fullmatch(after) and not before.strip(".,;:!?"))):
+        return False
+    # The enclosing marks go with the Hebrew clause. The number and the
+    # parenthetical's contents retain their own left-to-right order.
+    texts[left], texts[right] = pair[1], pair[0]
+    resolved[left:right + 1] = ["R", *(["L"] * (right - left - 1)), "R"]
+    for k in (*range(start, left), *range(right + 1, end)):
+        if types[k] == "N":
+            resolved[k] = "R"
+    return True
+
+
+def _balanced_latin_group(units, texts: list[str], types: list[str], resolved: list[str], start: int, end: int) -> bool:
+    """Keep drawn, balanced Latin brackets with their contents at a Hebrew boundary."""
+    group = "".join(texts[start:end]).strip(" .,;:!?")
+    if not group or any(char in _QUOTES for char in group) or group[-1] not in _SUB_LEVEL_PAIRS:
+        return False
+    content = [k for k in range(start, end) if texts[k] and texts[k] not in " .,;:!?"]
+    first, final = content[0], content[-1]
+    if types[first] != "L" and texts[first] not in _SUB_LEVEL_PAIRS:
+        return False
+    if types[first] == "L":
+        opening = next(k for k in content if texts[k] in _SUB_LEVEL_PAIRS)
+        # A bracket snug against an identifier belongs to its own reading rule.
+        if texts[opening - 1] != " ":
+            return False
+    if not all(atom is not None and atom.run[0] for _, atom in (units[first], units[final])):
+        return False
+    outer = _SUB_LEVEL_PAIRS.get(texts[first])
+    # A nested literal pair identifies the visual inside. The outer pair may
+    # use mirrored text-map names (including the same one on both sides).
+    normalize = (outer is not None and texts[final] in outer and (texts[first], texts[final]) != outer
+                 and any(text in _SUB_LEVEL_PAIRS for text in texts[first + 1:final]))
+    closers: list[str] = []
+    found_latin = False
+    last = first
+    for index in range(first, end):
+        text = texts[index]
+        if normalize and index in (first, final):
+            text = outer[index == final]
+        if text in ("(", "["):
+            closers.append(_SUB_LEVEL_PAIRS[text][1])
+        elif text in (")", "]"):
+            if not closers or closers.pop() != text:
+                return False
+            last = index
+        elif closers and types[index] == "L":
+            found_latin = True
+    if closers or not found_latin or any(types[k] != "N" for k in range(last + 1, end)):
+        return False
+    if normalize:
+        texts[first], texts[final] = outer
+    resolved[first:last + 1] = ["L"] * (last - first + 1)
+    return True
 
 
 def _number_beside_latin_pair(texts: list[str], types: list[str], resolved: list[str], i: int, j: int, attached: set[int]) -> None:
