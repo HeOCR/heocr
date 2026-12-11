@@ -80,7 +80,7 @@ class RtlNumberCommasTest(unittest.TestCase):
                 reader.read_many.return_value = [LineReading(hebrew)] + [LineReading(BEFORE)] * (len(lines) - 1)
                 with (patch("heocr.pdf.reader.engine_for", return_value=engine),
                       patch("heocr.ocr.crnn.line_reader_for", return_value=reader),
-                      patch("heocr.ocr.crnn.ordered_as", side_effect=lambda reading, *_: reading),
+                      patch("heocr.ocr.crnn.ordered_as", side_effect=lambda reading, *_, **__: reading),
                       patch("heocr.pdf.reader._taken_by_camera", return_value=False),
                       patch("heocr.pdf.reader.short_for_ink", return_value=(False, 0))):
                     doc = heocr.extract(raster.getvalue(), ocr_rtl_number_commas=enabled, repairs=repairs,

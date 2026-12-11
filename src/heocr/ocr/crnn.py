@@ -15,7 +15,7 @@ from typing import NamedTuple
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
-from heocr.ocr.settle import digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
+from heocr.ocr.settle import SURE, digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
@@ -184,7 +184,20 @@ class LineReading(NamedTuple):
     signs: tuple[str, str] = ("", "")  # Tesseract's numbers and the model's where only a sign or a separator differs
 
 
-def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
+def _slash_between_words(text: str, first: str, words) -> str:
+    """Keep a confident slash where both readers agree on the two neighboring words."""
+    for match in re.finditer(r"(?<![א-ת])([א-ת]{2,})([ \t]*/[ \t]*)([א-ת]{2,})(?![א-ת])", first):
+        left, separator, right = match.groups()
+        source = next(word for word in match[0].split() if "/" in word)
+        if not any(word == source and confidence >= SURE for word, confidence in words):
+            continue
+        mistaken = re.compile(rf"(?<![א-ת]){left}[ \t]*ן[ \t]*{right}(?![א-ת])")
+        if len(mistaken.findall(text)) == 1:
+            text = mistaken.sub(lambda _: left + separator + right, text)
+    return text
+
+
+def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True) -> LineReading:
     """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction, and
     with its look-alikes settled by it."""
     if not first.strip():
@@ -202,6 +215,8 @@ def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
     if sorted(signs[0]) == sorted(signs[1]):
         signs = [], []
     text = settle(reading.text, first, words)
+    if restore_slashes:
+        text = _slash_between_words(text, first, words)
     seen, now = Counter(values(reading.text)), Counter(values(text))
     gone, new = list((seen - now).elements()), list((now - seen).elements())
     if sorted(re.sub(r"\D", "", number) for number in gone) == sorted(re.sub(r"\D", "", number) for number in new):  # "15.00" for the model's "1500"
@@ -593,7 +608,8 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
         readings = everything[position:position + len(boxes)]
         position += len(boxes)
         original = block.text
-        readings = [reading and ordered_as(reading, line.text, line._words) for line, reading in zip(block.lines, readings, strict=True)]
+        readings = [reading and ordered_as(reading, line.text, line._words, restore_slashes=_settles_words(reader))
+                    for line, reading in zip(block.lines, readings, strict=True)]
         readings = [reading and reading._replace(text=_settled_by(reader, reading, line._words)) for line, reading in zip(block.lines, readings, strict=True)]
         latin = [reading and _left_to_tesseract(line.text, reading) for line, reading in zip(block.lines, readings, strict=True)]
         readings = [entry if entry and entry.text != line.text else reading for entry, line, reading in zip(latin, block.lines, readings, strict=True)]
@@ -699,7 +715,7 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
         before = line.text if line is not None else ""
         if reading is not None:
             seen = [(word.text, word.confidence) for word in line.words] if line is not None else ()
-            reading = ordered_as(reading, before, seen)
+            reading = ordered_as(reading, before, seen, restore_slashes=_settles_words(reader))
             reading = reading._replace(text=_settled_by(reader, reading, seen)) if not _settles_words(reader) else reading
         latin = _left_to_tesseract(before, reading) if line is not None and reading is not None else None
         if latin and latin.text != before:
@@ -771,7 +787,7 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineRea
     for k, line in enumerate(lines):
         reading = found[k] if k in found else LineReading("")
         seen = [(word.text, word.confidence) for word in line.words]
-        reading = reading and ordered_as(reading, line.text, seen)
+        reading = reading and ordered_as(reading, line.text, seen, restore_slashes=_settles_words(reader))
         if reading and (whole_rows or not _settles_words(reader)):
             reading = reading._replace(text=_settled_by(reader, reading, seen))
         if reading is not None and line.text.strip() and (latin := _left_to_tesseract(line.text, reading)):
