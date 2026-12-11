@@ -273,7 +273,7 @@ def ctc_characters(tokens, alphabet: tuple[str, ...], sure=None, wide: float = m
     return "".join(letters), certain
 
 
-def _second_word(probabilities, choices, alphabet, visual, left, right, text, start, end, logical):
+def _second_word(probabilities, choices, alphabet, visual, left, right, text, start, end, logical=logical_with_order):
     """Find a distinct word with a small top-two Viterbi beam in its frame span."""
     paths = {((), 0): 0.0}
     for frame, candidates in zip(probabilities, choices, strict=True):
@@ -302,6 +302,8 @@ def _second_word(probabilities, choices, alphabet, visual, left, right, text, st
 
 class CrnnReader:
     """A local SHA-256-pinned CRNN model with a dynamic-width, batch-one interface."""
+
+    canonical_marks = False
 
     def __init__(self, model, sha256: str, *, canonical_marks: bool = False):
         expected = pin_sha256(sha256)
@@ -400,13 +402,13 @@ class CrnnReader:
         left = logical_left_to_right(characters)
         if self.canonical_marks:
             left = _canonical_mark_order(left, list(range(len(left))))[0]
-        return LineReading(samekh_in_words(self._logical(characters)[0]), found,
+        return LineReading(samekh_in_words(self._output_logical(characters)[0]), found,
                            samekh_in_words(left), confidence, words, scored, unsure)
 
     def _words(self, tokens, probabilities, visual: str, alternatives: bool) -> tuple[str, list[dict]]:
         """The model's own text, before any repair, and its words with their scores."""
         np = self._np
-        text, order = self._logical(visual)
+        text, order = self._output_logical(visual)
         if not order:
             return text, []
         # There is one emitted code point per nonblank run. Score its strongest
@@ -433,15 +435,19 @@ class CrnnReader:
                     competitors = window.copy()
                     competitors[np.arange(len(chosen)), chosen] = -1
                     choices = zip(chosen, competitors.argmax(axis=-1), strict=True)
-                    alternative = _second_word(window, choices, self.alphabet, visual, left, right, text, start, end, self._logical)
+                    alternative = _second_word(window, choices, self.alphabet, visual, left, right, text, start, end, self._output_logical)
                     if alternative:
                         word["alternative"] = alternative
             words.append(word)
         return text, words
 
-    def _logical(self, visual: str) -> tuple[str, list[int]]:
+    @staticmethod
+    def _logical(visual: str) -> tuple[str, list[int]]:
         """Reading order and the visual CTC index of each character."""
-        text, order = logical_with_order(visual)
+        return logical_with_order(visual)
+
+    def _output_logical(self, visual: str) -> tuple[str, list[int]]:
+        text, order = self._logical(visual)
         return _canonical_mark_order(text, order) if self.canonical_marks else (text, order)
 
     def recognize_many(self, crops, *, word_confidence=False, alternatives=True):
