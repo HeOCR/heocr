@@ -173,25 +173,29 @@ def manual_record(model: str) -> dict:
 
 def fixed_record(doc, model: str) -> dict:
     record = manual_record(model)
+    evidence = doc._pointed_evidence
+    if evidence and model == model_for("pointed"):
+        record.update(reason="sustained_vowel_marks", requested=model_for(DEFAULT_DOMAIN), **evidence)
+        return record
     suggestion = doc.options.get("ocr", {}).get("model_route", {}).get("suggestion")
     if suggestion:
         record.update(reason="default_model", suggestion=suggestion)
     return record
 
 
-def detect_pointed(doc, page_count, read_page) -> None:
-    """Leave a suggestion when a bounded raster sample has sustained niqqud."""
+def pointed_evidence(doc, page_count, read_page) -> dict | None:
+    """Sample a bounded set of raster pages; the evidence when the print has sustained niqqud, else None.
+
+    At most three previews of at most ``EDGE`` pixels, before any page is read; it reads no clock, so a time limit
+    is spent by the reading, which checks it page by page."""
     from PIL import Image
 
     from heocr.ocr import pointed_hint as hint
 
-    settings = doc._ocr_settings
-    if not settings or page_count < 2:
-        return
+    if page_count < 1:
+        return None
     totals = []
     for index in hint.page_indexes(page_count):
-        if time_up(doc):
-            return
         try:
             image = read_page(index)
             if image is not None:
@@ -201,14 +205,35 @@ def detect_pointed(doc, page_count, read_page) -> None:
             continue  # the regular reader accounts for unreadable pages
     checked = sum(count for _, count, _ in totals)
     marked = sum(count for _, _, count in totals)
-    if time_up(doc) or checked < hint.MIN_LINES or marked < 5 or marked / checked < hint.MIN_MARKED_SHARE:
+    if checked < hint.MIN_LINES or marked < 5 or marked / checked < hint.MIN_MARKED_SHARE:
+        return None
+    return {"sampled_pages": [index for index, _, _ in totals], "marked_lines": marked, "checked_lines": checked}
+
+
+def detect_pointed(doc, page_count, read_page) -> None:
+    """Before the pages are read: read sustained pointed print with the pointed model.
+
+    Runs only when the caller left the default model. Without the pointed model installed, the document keeps
+    the default model and the route record suggests the pointed one instead."""
+    settings = doc._ocr_settings
+    if not settings:
+        return
+    evidence = pointed_evidence(doc, page_count, read_page)
+    if evidence is None:
+        return
+    from heocr.ocr import _released_model_missing
+
+    pointed = model_for("pointed")
+    if not _released_model_missing(pointed, include_downloads=True):
+        settings["model"] = pointed
+        doc._pointed_evidence = evidence
         return
     record = manual_record(settings["model"])
     record.update(reason="default_model", suggestion={
         "model": "pointed", "reason": "sustained_vowel_marks",
         "message": "This looks like pointed print. Use --ocr-model pointed to read it. "
                    "To install its model, run heocr --download-model pointed.",
-        "sampled_pages": [index for index, _, _ in totals], "marked_lines": marked, "checked_lines": checked,
+        **evidence,
     })
     doc.options["ocr"]["model_route"] = record
 

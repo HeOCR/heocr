@@ -30,9 +30,9 @@ def raster(*images):
 
 
 class PointedHintTest(TestCase):
-    def test_pointed_pages_suggest_an_explicit_kind(self):
+    def test_pointed_pages_suggest_an_explicit_kind_without_the_model(self):
         shown = invented_page(range(17))
-        with patch('heocr.pdf.reader._ocr_page'):
+        with patch('heocr.pdf.reader._ocr_page'), patch('heocr.ocr._released_model_missing', return_value=True):
             doc = extract(raster(shown, shown))
         route = doc.options['ocr']['model_route']
         self.assertEqual(doc.options['ocr']['model'], 'heocr_modern_measured')
@@ -41,17 +41,38 @@ class PointedHintTest(TestCase):
         self.assertIn('--ocr-model pointed', route['suggestion']['message'])
         self.assertEqual(route['suggestion']['sampled_pages'], [0, 1])
 
-    def test_single_page_never_hints(self):
-        source = raster(invented_page(range(17)))
-        with patch("heocr.pdf.reader._ocr_page"), patch.object(pointed_hint, "sample") as sample:
-            doc = extract(source)
-        sample.assert_not_called()
-        self.assertNotIn("suggestion", doc.options["ocr"]["model_route"])
+    def test_pointed_pages_are_read_with_the_installed_pointed_model(self):
+        shown = invented_page(range(17))
+        for pages in ((shown,), (shown, shown)):
+            with (self.subTest(pages=len(pages)), patch('heocr.pdf.reader._ocr_page'),
+                  patch('heocr.ocr._released_model_missing', return_value=False)):
+                doc = extract(raster(*pages))
+            self.assertEqual(doc._ocr_settings['model'], 'heocr_pointed')  # chosen before any page is read
+            self.assertEqual(doc._pointed_evidence['sampled_pages'], list(range(len(pages))))
+            self.assertNotIn('suggestion', doc.options['ocr'].get('model_route', {}))
+
+    def test_routed_record_names_the_evidence(self):
+        from heocr.ocr import routes
+
+        doc = extract(raster(invented_page([])), ocr=False)
+        doc._ocr_settings = {'model': 'heocr_pointed'}
+        doc._pointed_evidence = {'sampled_pages': [0], 'marked_lines': 9, 'checked_lines': 9}
+        record = routes.fixed_record(doc, 'heocr_pointed')
+        self.assertEqual((record['domain'], record['reason'], record['requested']),
+                         ('pointed', 'sustained_vowel_marks', 'heocr_modern_measured'))
+        self.assertEqual(record['marked_lines'], 9)
+
+    def test_plain_page_keeps_the_default_model(self):
+        with patch('heocr.pdf.reader._ocr_page'), patch('heocr.ocr._released_model_missing', return_value=False):
+            doc = extract(raster(invented_page([])))
+        self.assertEqual(doc._ocr_settings['model'], 'heocr_modern_measured')
+        self.assertIsNone(doc._pointed_evidence)
 
     def test_hint_requires_five_marked_lines_in_the_sample(self):
         page = invented_page(range(17))
         for marks, shown in ((4, False), (5, True)):
             with (self.subTest(marks=marks), patch("heocr.pdf.reader._ocr_page"),
+                  patch("heocr.ocr._released_model_missing", return_value=True),
                   patch.object(pointed_hint, "sample", side_effect=[(6, 2), (6, marks - 2)])):
                 doc = extract(raster(page, page))
             self.assertEqual("suggestion" in doc.options["ocr"]["model_route"], shown)
@@ -80,39 +101,32 @@ class PointedHintTest(TestCase):
         def read_page(doc, index, _, width, height, page_class, signals, text, flags):
             doc.pages.append(Page(index, width, height, page_class, 'ocr', signals, {}, flags))
 
-        with patch('heocr.pdf.reader._ocr_page', side_effect=read_page):
+        with (patch('heocr.pdf.reader._ocr_page', side_effect=read_page),
+              patch('heocr.ocr._released_model_missing', return_value=True)):
             doc = extract(source.getvalue(), check_numbers=False)
         route = doc.options['ocr']['model_route']
         self.assertEqual(route['model'], 'heocr_modern_measured')
         self.assertEqual(route['suggestion']['model'], 'pointed')
 
-    def test_pdf_stops_optional_previews_when_its_budget_expires(self):
+    def test_the_sample_leaves_the_time_limit_to_the_reading(self):
         page = invented_page(range(17))
         source = BytesIO()
         page.save(source, "PDF", save_all=True, append_images=[page, page], resolution=300)
-
-        for expire_before, expected_previews in ((True, 0), (False, 1)):
-            now = 0.0
-
+        ticks = {}
+        for pointed in (False, True):
             def read(doc, index, *_):
-                nonlocal now
                 doc.pages.append(Page(index, 175, 205, "T5", "ocr", {}, {}, []))
-                if expire_before and index == 2:
-                    now = 1.0
 
-            def preview(*_):
-                nonlocal now
-                now = 1.0
-                return page.copy()
-
-            with (self.subTest(expire_before=expire_before),
-                  patch.object(contract, "_now", side_effect=lambda: now),
-                  patch.object(pointed_hint, "preview_pdf", side_effect=preview) as render,
+            with (self.subTest(pointed=pointed),
+                  patch.object(contract, "_now", return_value=0.0) as clock,
+                  patch.object(pointed_hint, "preview_pdf", return_value=page.copy()) as render,
+                  patch("heocr.ocr._released_model_missing", return_value=False),
                   patch("heocr.pdf.reader._read_page", side_effect=read)):
-                doc = extract(source.getvalue(), time_limit=1, check_numbers=False)
+                doc = extract(source.getvalue(), time_limit=1, check_numbers=False, ocr_pointed=pointed)
+            ticks[pointed] = clock.call_count
+            self.assertEqual(render.call_count, 3 if pointed else 0)
             self.assertEqual(len(doc.pages), 3)
-            self.assertEqual(render.call_count, expected_previews)
-            self.assertNotIn("suggestion", doc.options["ocr"]["model_route"])
+        self.assertEqual(ticks[True], ticks[False])  # the sample reads no clock
 
     def test_many_pages_sample_the_beginning_middle_and_end(self):
         self.assertEqual(pointed_hint.page_indexes(10), (0, 5, 9))

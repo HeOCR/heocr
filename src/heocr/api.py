@@ -179,7 +179,9 @@ def extract(
     ``ocr`` runs the OCR route on pages and regions that need it, through stock Tesseract
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
-    Set ``ocr_pointed=False`` to skip suggestions for raster pages with sustained vowel marks.
+    With the default model, raster pages with sustained vowel marks (a sample of up to three pages) are read with
+    the pointed model when it is installed (``model_route.reason`` is ``sustained_vowel_marks``); without it, the
+    route record suggests installing it. Set ``ocr_pointed=False`` to keep the default model and skip the sample.
     ``handwriting_lines`` (on by default) reads a one-line image again with the bundled handwriting reader
     (heocr-reader-handwriting v1.2) when the print readers read it badly or not at all, and keeps that reading when
     it holds more Hebrew (``heocr.ocr.handwriting_lines``). Set it to False to keep the print reading always.
