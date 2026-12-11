@@ -45,6 +45,27 @@ def line(width=600, height=60):
     return Image.new("L", (width, height), 250)
 
 
+def two_lines():
+    image = Image.new("L", (600, 120), 235)
+    for top in (20, 70):
+        image.paste(30, (40, top, 560, top + 25))
+    return image
+
+
+class LineBandsTest(TestCase):
+    def test_bands_top_down_one_per_line(self):
+        from heocr.ocr.line_crop import line_bands
+
+        bands = line_bands(two_lines())
+        self.assertEqual(len(bands), 2)
+        self.assertLess(bands[0][1], bands[1][1])
+        self.assertTrue(bands[0][0] <= 20 and bands[0][1] >= 45 and bands[1][0] <= 70 and bands[1][1] >= 95)
+        one = line()
+        one.paste(0, (40, 20, 560, 40))
+        self.assertEqual(len(line_bands(one)), 1)
+        self.assertEqual(line_bands(line()), [])
+
+
 class LineReading:
     def __init__(self, text, confidence):
         self.text, self.confidence = text, confidence
@@ -121,10 +142,47 @@ class ReconsiderTest(TestCase):
         for written, confidence, chosen in (("שלום רב לכם", 0.6, True), ("שלום", 0.9, True), ("שלום", 0.8, False)):
             with self.subTest(written=written, confidence=confidence):
                 doc = document()
-                printed(doc, "ספר טוב", line_crop=True, score=0.7)
+                printed(doc, "ספר טוב", line_crop=True, score=0.6)                  # under PRINT_SURE
                 self.run_with(doc, StandIn(written, confidence))
                 self.assertEqual(doc.blocks[0].text, written if chosen else "ספר טוב")
                 self.assertEqual(doc.pages[0].signals["handwriting_lines"]["chosen"], chosen)
+
+    def test_a_line_crop_reading_the_router_scores_sure_is_never_replaced(self):
+        # 0.4.10: a printed line read well (rendered fonts unlike the handwriting reader's training) keeps its reading,
+        # even when the handwriting reader reads more "words" or is sure
+        for written, confidence in (("ספר טוב מאוד היום", 0.7), ("שלום רב", 0.95)):
+            with self.subTest(written=written, confidence=confidence):
+                doc = document()
+                printed(doc, "ספר טוב", line_crop=True, score=handwriting_lines.PRINT_SURE)
+                self.run_with(doc, StandIn(written, confidence))
+                self.assertEqual(doc.blocks[0].text, "ספר טוב")
+                self.assertFalse(doc.pages[0].signals["handwriting_lines"]["chosen"])
+
+    def test_lines_the_paper_hid_from_the_page_reader_are_read_band_by_band(self):
+        doc = document()
+        page = printed(doc, "", line_crop=False)
+        bands = iter([LineReading("שורה ראשונה כאן", 0.9), LineReading("שורה שנייה כאן", 0.5)])
+        reader = StandIn("כתב יד", 0.7)
+        with patch.object(handwriting_lines, "_reader", return_value=reader), \
+                patch.object(handwriting_lines, "_print_line", side_effect=lambda doc, image: (next(bands), "onnxruntime stand-in")):
+            handwriting_lines.reconsider(doc, 0, two_lines(), 1.0, 0, 0, 0)
+        self.assertEqual([block.text for block in doc.blocks], ["שורה ראשונה כאן", "כתב יד"])  # top down; the surer reader per band
+        self.assertEqual([block.tool for block in doc.blocks], ["onnxruntime stand-in", handwriting_lines.TOOL])
+        self.assertLess(doc.blocks[0].bbox[3], doc.blocks[1].bbox[1] + 1)
+        self.assertEqual(reader.calls, 2)                                    # each band, never the whole image as one line
+        self.assertEqual(doc.unread, [])
+        self.assertNotIn("ocr_found_no_text", page.flags)
+        self.assertIn("ocr_line_bands", page.flags)
+        self.assertEqual(page.signals["handwriting_lines"]["bands"], 2)
+
+    def test_one_band_is_read_as_one_line_as_before(self):
+        doc = document()
+        printed(doc, "", line_crop=False)
+        image = line()
+        image.paste(0, (40, 20, 560, 40))
+        self.run_with(doc, StandIn("שלום רב לכם"), image)
+        self.assertEqual([block.text for block in doc.blocks], ["שלום רב לכם"])
+        self.assertNotIn("bands", doc.pages[0].signals["handwriting_lines"])
 
     def test_a_pointed_print_reading_is_never_replaced(self):
         doc = document()
