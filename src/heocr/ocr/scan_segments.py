@@ -91,6 +91,9 @@ def _join(image, first, second, neighbors):
     if first.paragraph != second.paragraph or not (_safe_words(first) and _safe_words(second)):
         return None
     left, right = sorted((first, second), key=lambda line: line.bbox[0])
+    # A mixed-script run across the join can need a different logical order.
+    if not (_HEBREW.fullmatch(right.words[-1].text) and _HEBREW.fullmatch(left.words[0].text)):
+        return None
     a, b = left.bbox, right.bbox
     h = min(_height(a), _height(b))
     if not _same_baseline(a, b) or not 1 <= b[0] - a[2] <= .6 * h:

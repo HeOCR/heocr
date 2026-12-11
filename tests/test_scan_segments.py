@@ -13,7 +13,7 @@ from heocr.models import LINE_READER
 from heocr.ocr.crnn import LineReading
 from heocr.ocr.scan_segments import repair_lines, repair_words
 from heocr.ocr.tesseract import OcrResult
-from tests.synth.admin_scan_segments import draw_page, letter, png, row, thin_rule_rows
+from tests.synth.admin_scan_segments import draw_page, letter, line, png, row, thin_rule_rows
 
 
 class ScanSegmentsTest(unittest.TestCase):
@@ -44,6 +44,16 @@ class ScanSegmentsTest(unittest.TestCase):
         x = (left.bbox[2] + right.bbox[0]) // 2
         ImageDraw.Draw(image).line((x, 135, x, 155), fill=0)
         self.assertEqual(repair_lines(image, result), (result, 0, 0))
+
+    def test_fragments_with_mixed_script_at_the_join_stay_separate(self):
+        support = row("נדרש אישור למחסן", 112, right=225)
+        left = row("North אחראי ציוד", 138, right=158)
+        right = row("בברכת צוות Annex", 138, right=268)
+        right = line([*right.words[:-1], replace(right.words[-1], bbox=[165, 138, 193, 154])])
+        self.assertEqual(repair_lines(draw_page([support, left, right]), OcrResult([support, left, right]))[1:], (0, 0))
+        hebrew = [support, line([replace(left.words[0], text="מלאי"), *left.words[1:]]),
+                  line([*right.words[:-1], replace(right.words[-1], text="למדור")])]
+        self.assertEqual(repair_lines(draw_page(hebrew), OcrResult(hebrew))[1:], (0, 1))
 
     def test_positions_and_matching_letters_are_needed_for_word_repairs(self):
         first = row("ארגז חלק חדש", 30)
