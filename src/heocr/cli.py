@@ -505,7 +505,9 @@ def _csv(doc, output: "Path | None") -> "str | None":
 
 
 def _model_warnings(doc) -> list[str]:
-    """Warnings for an OCR model that was asked for but is not installed, so stock Tesseract read instead."""
+    """Warnings when a local OCR model was unavailable and another model read instead."""
+    if "phone_model_fallback" in doc.flags:
+        return ["heocr: warning: Modern v1 is unavailable. The phone profile used Modern Documents."]
     if "bundled_model_unavailable" not in doc.flags and "routed_model_unavailable" not in doc.flags:
         return []
     model = (doc.options.get("ocr") or {}).get("model", "the default model")
