@@ -1108,7 +1108,7 @@ def _log_cell_repairs(doc: Document, table: Block) -> None:
         return
     by_ocr = Counter({(f"U+{ord(doc._font_codes[(font, letter)]):04X}", letter): n for (font, letter), n in ledger.pua.items()})
     shifted = Counter({(_shifted_code_of(doc, font, letter), letter): n for (font, letter), n in ledger.shifted.items()})
-    table.repairs += _logged(ledger.bullets, ledger.eth, by_ocr, shifted, ledger.digits) + repairs.record(repairs.PDF_BIDI_PUNCTUATION, ledger.signs)
+    table.repairs += _logged(ledger.bullets, ledger.eth, by_ocr, shifted, ledger.digits) + repairs.record(repairs.PDF_BIDI_PUNCTUATION, ledger.punctuation)
     table._cell_repairs = None
 
 
@@ -1477,11 +1477,8 @@ def _repair_witnessed_punctuation(doc: Document) -> None:
                 line.text, changed = repairs.pdf_bidi_punctuation(line.text, line._pdf_punctuation)
                 changes.update(changed)
             if line._pdf_brackets:
-                # Beside numbers and Latin letters the witnesses are taken when they leave fewer brackets without a partner.
-                text, changed = repairs.pdf_bidi_punctuation(line.text, line._pdf_brackets)
-                if changed and repairs.unpaired_brackets(text) < repairs.unpaired_brackets(line.text):
-                    line.text = text
-                    changes.update(changed)
+                line.text, changed = repairs.pdf_bidi_brackets(line.text, line._pdf_brackets)
+                changes.update(changed)
         if changes:
             block.text = "\n".join(line.text for line in block.lines)
             block.repairs += repairs.record(repairs.PDF_BIDI_PUNCTUATION, changes)
@@ -1509,6 +1506,23 @@ def _repair_latin_wraps(doc: Document) -> None:
                 changes.update(changed)
         if changes:
             block.repairs += repairs.record(repairs.LATIN_WRAP_BRACKETS, changes)
+    for first, second in zip(doc.blocks, doc.blocks[1:]):
+        if (first.page != second.page or first.half != second.half
+                or not all(block.source == "text_layer" and block.kind == "text" and block.role == "body"
+                           and block.lines and len(block.lines) == 1 and block.lines[0].direction == "rtl"
+                           for block in (first, second))):
+            continue
+        a, b = first.lines[0].bbox, second.lines[0].bbox
+        h = min(a[3] - a[1], b[3] - b[1])
+        # Adjacent baselines aligned like a continuation in the same column.
+        if not (h > 0 and -h / 4 <= b[1] - a[3] <= h / 3
+                and abs(a[2] - b[2]) <= h / 4 and abs(a[0] - b[0]) <= h / 2):
+            continue
+        readings = repairs.latin_slash_wrap(first.lines[0].text, second.lines[0].text)
+        for block, (text, changed) in zip((first, second), readings):
+            if changed:
+                block.text = block.lines[0].text = text
+                block.repairs += repairs.record(repairs.LATIN_WRAP_BRACKETS, changed)
 
 
 ROTATED_SNAP_DEG = 10  # rotated characters within this of 90 or 270 degrees are read as vertical lines

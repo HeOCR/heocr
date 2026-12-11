@@ -78,7 +78,7 @@ class CellRepairs:
     pua: Counter = field(default_factory=Counter)  # (font, letter)
     shifted: Counter = field(default_factory=Counter)  # (font, letter): cp1255_shifted_font
     digits: Counter = field(default_factory=Counter)  # (rule, layer digit, digit shown): font_digit_glyphs, font_digits_by_ocr
-    signs: Counter = field(default_factory=Counter)  # (as decoded, as shown): comparison signs (pdf_bidi_punctuation)
+    punctuation: Counter = field(default_factory=Counter)  # (as decoded, as read): pdf_bidi_punctuation
 
     def text(self, atoms: list[Atom], rtl: bool, lines: list | None = None) -> str:
         """The cell's text; with ``lines``, each line's [text, bbox] is appended to it (number checks)."""
@@ -87,13 +87,16 @@ class CellRepairs:
         carry_latin_context(built)  # a cell is one paragraph: a reference may wrap in a narrow column
         for n, line in enumerate(built):
             text = line.text
-            if self.on and any(a.pdf_punctuation and a.text in repairs.PDF_SIGN_PAIRS for a in line.atoms):
+            if self.on and any(a.pdf_punctuation for a in line.atoms):
                 seen: dict[int, str] = {}
+                brackets: dict[int, str] = {}
                 ltr = line.direction == "ltr"
                 lead = not ltr and n > 0 and repairs.continues_latin(built[n - 1].text)
-                if logical_text(line.atoms, True, lead, punctuation=seen, ltr=ltr)[0] == text:
+                if logical_text(line.atoms, True, lead, punctuation=seen, brackets=brackets, ltr=ltr)[0] == text:
                     text, changes = repairs.pdf_bidi_punctuation(text, {i: ch for i, ch in seen.items() if ch in repairs.PDF_SIGN_PAIRS})
-                    self.signs.update(changes)
+                    self.punctuation.update(changes)
+                    text, changes = repairs.pdf_bidi_brackets(text, brackets)
+                    self.punctuation.update(changes)
             if self.on:
                 text, changes = repairs.symbol_font_bullet(text)
                 self.bullets.update(changes)
