@@ -18,7 +18,15 @@ reading of the line wins (0.4.9):
 - when the print line reader gives no reading (under its own minimum confidence), the handwriting reading is kept when
   it is richer than the page reading, or, when it is not, only when it is sure (``HANDWRITING_SURE``);
 - a page reading with points on at least ``POINTED_SHARE`` of its letters is pointed print and is never replaced by
-  the handwriting reader, which writes no points.
+  the handwriting reader, which writes no points;
+- a line-crop reading that the router scores at least ``PRINT_SURE`` is print read well and is never replaced by the
+  handwriting reader either (0.4.10): on such lines in typefaces unlike the reader's training (rendered sans and serif
+  fonts) the handwriting reader can read more "words" than are there.
+
+An image in which the print readers found no text at all may hold several lines that textured or stained paper hid
+from the page reader. When the lines show once the paper is flattened (``line_crop.line_bands``), each band is read as
+one line instead of the whole image (0.4.10): the handwriting reader reads one line, so reading two as one loses one.
+In each band the print line reader's reading is kept when it is at least as sure as the handwriting reader's.
 
 A page read as more than one line never goes to the handwriting reader. The limits were set on development lines only
 (printed line panels of training scans, pointed and synthetic old print, lines of Rashi script, and handwritten lines of
@@ -42,6 +50,7 @@ ALPHABET_SHA256 = "d00ffb524423761a8aebeccce8be07ecda30cedbfb198c4b89428ef2526f5
 PRIORS_SHA256 = "5d68e8035eed29985d57ce0ee7a6382851083e25cd6a689ac648f0cfabd2e4cc"
 PRINT_LINE_MARGIN = 0.0  # the handwriting reading wins only when its confidence beats the print line reader's by more than this (DEV, 12-09)
 HANDWRITING_SURE = 0.86  # when the print line reader gives no reading, a handwriting reading that is not richer is kept only this sure (DEV, 12-10)
+PRINT_SURE = 0.7  # a line-crop reading the router scores at least this is not replaced by the handwriting reader (DEV, 12-11)
 POINTED_SHARE = 0.5  # a print reading with points on at least this share of its letters is pointed print, which the handwriting reader cannot write
 TOOL = "heocr-reader-handwriting v1.2"
 _LETTER = re.compile("[א-ת]")
@@ -124,6 +133,49 @@ def _print_line(doc, image):
     return reading, reader.version
 
 
+def _read_bands(doc, page, index, image, scale, first_block, first_unread, reader) -> bool:
+    """Read a frame of several lines in which the print readers found no text band by band, and keep the readings.
+    Return False, leaving the document as it was, when the paper shows fewer than two lines or no band reads."""
+    from heocr.ocr.line_crop import line_bands
+
+    bands = line_bands(image)
+    if len(bands) < 2:
+        return False
+    readings = []
+    for top, bottom in bands:
+        band = image.crop((0, top, image.width, bottom))
+        printed = _print_line(doc, band)
+        written, confidence = "", 0.0
+        if reader is not None:
+            try:
+                written, confidence = reader.read(band)
+            except Exception:
+                written, confidence = "", 0.0
+        if printed is not None and (printed[0].confidence >= confidence or _measure(written)[1] == 0):
+            readings.append((printed[0].text, printed[0].confidence, printed[1], "heocr-line-reader", "print_line_reader", top, bottom))
+        elif _measure(written)[1] > 0:
+            readings.append((written, confidence, TOOL, "heocr-reader-handwriting", "handwriting_reader", top, bottom))
+    page.signals["handwriting_lines"] = {"reason": "line_image_no_text", "bands": len(bands), "read": len(readings),
+                                         "readers": [reading[4] for reading in readings],
+                                         "chosen": any(reading[4] == "handwriting_reader" for reading in readings)}
+    if not readings:
+        return False
+    del doc.blocks[first_block:]
+    del doc.unread[first_unread:]
+    for text, confidence, tool, engine, flag, top, bottom in readings:
+        bbox = [0.0, top / scale, page.width, bottom / scale]
+        doc.blocks.append(Block(
+            kind="text", source="ocr", tool=tool, page=index, text=text, bbox=bbox, direction="rtl", lines=[Line(text, bbox)],
+            ocr={"status": "unverified", "engine": engine, "lang": "heb", "dpi": round(scale * 72, 1),
+                 "words": len(text.split()), "mean_confidence": round(100 * confidence, 2)},
+            flags=["ocr_unverified", "ocr_line_bands", flag]))
+    page.route = "ocr"
+    page.flags[:] = [f for f in page.flags if f != "ocr_found_no_text"] + ["ocr_line_bands"] + sorted({reading[4] for reading in readings})
+    page.coverage.update(chars_ocr=sum(len(reading[0]) for reading in readings), status="ocr")
+    page.signals["ocr_engine"] = ",".join(sorted({reading[3] for reading in readings}))
+    return True
+
+
 def _replace(doc, page, index, first_block, first_unread, scale, text, confidence, tool, engine, flag):
     del doc.blocks[first_block:]
     del doc.unread[first_unread:]
@@ -153,6 +205,8 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     if why is None:
         return
     reader = _reader(doc)
+    if why["reason"] == "line_image_no_text" and _read_bands(doc, page, index, image, scale, first_block, first_unread, reader):
+        return
     if reader is None:
         return
     try:
@@ -175,6 +229,8 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
         chosen = (words, letters) > (print_words, print_letters) or confidence >= HANDWRITING_SURE
     else:
         chosen = confidence > printed.confidence + PRINT_LINE_MARGIN
+    if why.get("print_score") is not None and why["print_score"] >= PRINT_SURE:
+        chosen = False  # print read well: the handwriting reader can read more "words" than such a line holds
     weak = why.pop("weak")
     page.signals["handwriting_lines"] = {**why, "words": words, "print_words": print_words, "letters": letters,
                                          "print_letters": print_letters, "confidence": round(confidence, 4),

@@ -114,6 +114,12 @@ def _lines_on_aged_paper(sample) -> bool:
     pixels within a tenth of the image's height, smoothed), and ink is what is clearly darker than the paper there.
     The lines then separate again; the cut edge of a neighbour line is set aside as in ``text_band``.
     """
+    return len(_flat_paper_lines(sample)) >= 2
+
+
+def _flat_paper_lines(sample):
+    """The row groups of the lines in ``sample`` once its paper is flattened (see ``_lines_on_aged_paper``), the cut
+    edges of neighbour lines set aside; each group is an array of the sample's rows."""
     import numpy as np
     from PIL import ImageFilter
 
@@ -124,11 +130,29 @@ def _lines_on_aged_paper(sample) -> bool:
     peak = int(rows.max())
     occupied = np.flatnonzero(rows >= max(2, .08 * peak))
     if peak < 2 or len(occupied) < 3:
-        return False
+        return []
     groups = np.split(occupied, np.flatnonzero(np.diff(occupied) > max(2, .06 * sample.height)) + 1)
     groups = [group for group in groups if rows[group].sum() >= .13 * rows[occupied].sum()]
     groups, _ = _without_cut_neighbours(groups, rows, sample.height)
-    return len(groups) >= 2
+    return groups
+
+
+def line_bands(image) -> list[tuple[int, int]]:
+    """The top and bottom rows, in the image's own pixels, of each line of text that shows once the paper is flattened,
+    from the top down, each with a quarter of its height around it for points and marks (0.4.10). An image of one
+    line gives one band; textured or stained paper does not join two lines into one band, as it can for the page
+    reader."""
+    from PIL import Image
+
+    sample = image.copy()
+    sample.thumbnail((1200, 400), Image.Resampling.BOX)
+    scale = image.height / sample.height
+    bands = []
+    for group in _flat_paper_lines(sample):
+        top, bottom = int(group[0]), int(group[-1]) + 1
+        pad = max(1, (bottom - top) // 4)
+        bands.append((max(0, math.floor((top - pad) * scale)), min(image.height, math.ceil((bottom + pad) * scale))))
+    return bands
 
 
 def _without_cut_neighbours(groups, rows, height):
