@@ -118,3 +118,9 @@ registered Office v1 read command and scoring projection.
 Offer opt-in preservation of otherwise empty axes inside populated native
 XLSX merges. Respect the sheet grid, merge and span limits. Verify exact spans
 and unchanged control outputs on invented workbooks.
+
+## D4k — Preserve generated list labels in Office table cells
+
+Expose offsets for generated list prefixes in Word and PowerPoint cells so
+consumers can separate them from authored paragraph text. Preserve the
+rendered cell reading and the existing offset and grid conventions.

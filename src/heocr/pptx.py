@@ -633,7 +633,8 @@ class _SlideReader:
                     continue
                 rowspan = cap_span(int(tc.get("rowSpan", "1")) if (tc.get("rowSpan") or "1").isdigit() else 1, cell_flags)
                 rowspan = min(rowspan, len(trs) - r)  # never beyond the table's last row
-                row.append(Cell(text, colspan=colspan, rowspan=rowspan, flags=cell_flags, bidi_runs=cell_text.bidi_runs or None))
+                row.append(Cell(text, colspan=colspan, rowspan=rowspan, flags=cell_flags,
+                                bidi_runs=cell_text.bidi_runs or None, list_label_spans=cell_text.list_label_spans or None))
             rows.append(row)
         if not any(c.text.strip() for row in rows for c in row):
             return None

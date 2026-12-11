@@ -170,6 +170,12 @@ overlap, the reader uses the regular compact grid for that sheet.
 
 ## Table cells
 
+**List labels.** Word and PowerPoint cells can carry `list_label_spans`.
+Each `start` and `end` pair marks a generated list prefix, including any
+separator added before the paragraph text. The offsets are half-open Unicode
+code point positions in the cell's `text`. They are sorted and do not overlap.
+The full cell reading still includes the labels.
+
 **Order.** A row's cells are in logical order: the first one is in the start column. That is the **rightmost**
 column in a table with `direction` `rtl`, and the leftmost in `ltr`. So along a row of an `rtl` table each cell
 lies to the left of the one before it. A cell's column is the sum of the `colspan`s before it in its row.
