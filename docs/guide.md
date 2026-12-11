@@ -886,6 +886,8 @@ It reads eligible full-page OCR on image files and PDFs with the default modern 
 
 On modern Hebrew scans, HeOCR can recover a missing clause marker, correct one character in a date, or restore a separator between words. A small crop must confirm the page OCR reading. When page OCR missed a partially read clause marker, both crop readers must agree on it. This repair honors `--no-repairs` and logs edits as `ocr_admin_marks`.
 
+If both page readers missed a clause marker, HeOCR uses aligned markers on nearby clauses to find where to look for it. It checks for ink there and requires the two crop readers to agree on the digit and nearby words.
+
 On modern Hebrew scans, HeOCR also checks line and word boundaries against the ink. It separates stacked rows when their word boxes and the gap between them agree. It joins close fragments only on the same text baseline with support from the surrounding paragraph. It restores word spaces when both recognizers agree on the letters. These repairs honor `--no-repairs`.
 
 `--ocr-rtl-number-commas` (`ocr_rtl_number_commas=True` in Python) keeps separate numbers in right-to-left lists on Hebrew scans. It requires separately boxed numbers and visible commas at the end of their numbers. It preserves the digit strings and writes the entries in right-to-left list order. The option is off by default, honors `--no-repairs`, and logs each repaired line as `ocr_rtl_number_commas`.

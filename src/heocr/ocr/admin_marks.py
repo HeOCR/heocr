@@ -26,8 +26,9 @@ _STOPS = ".,:;"
 class Edit:
     start: int
     end: int
-    replacement: str | None  # a bare mark at the margin needs both crop readers to identify its digit
+    replacement: str | None  # a missing margin digit needs both crop readers
     witnesses: tuple[OcrWord, ...]
+    margin: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,55 @@ class Job:
     edit: Edit
     crop: Image.Image
     boxes: list[tuple[float, ...]]
+
+
+def _clause_guides(blocks, sources):
+    """Known, positioned list markers from both page and line recognition."""
+    out = []
+    for block in blocks:
+        if (block.ocr or {}).get("engine") != "crnn":
+            continue
+        for line in block.lines or ():
+            source = sources.get(id(line))
+            if source is None or len(source.words) < 2 or line._inserted:
+                continue
+            marker, anchor = source.words[:2]
+            number = _margin_number(marker.text)
+            shared_height = min(marker.bbox[3], anchor.bbox[3]) - max(marker.bbox[1], anchor.bbox[1])
+            if (number and _HEBREW.fullmatch(anchor.text) and line.text.split()[:2] == [number, anchor.text]
+                    and marker.bbox[0] >= anchor.bbox[2]
+                    and shared_height >= .45 * (anchor.bbox[3] - anchor.bbox[1])
+                    and all(w.confidence >= 70 and not (w.inserted or w.unconfirmed) for w in (marker, anchor))):
+                out.append((marker, anchor, number))
+    return out
+
+
+def _missing_clause(source, text, guides):
+    if len(source.words) < 2:
+        return None
+    first, second = source.words[:2]
+    anchors = [first.text, second.text]
+    if not all(_HEBREW.fullmatch(word) for word in anchors) or text.split()[:2] != anchors:
+        return None
+    _, top, edge, bottom = first.bbox
+    height = bottom - top
+    if height < 6:
+        return None
+    nearby = [(marker, word, number) for marker, word, number in guides
+              if .8 * height <= abs(word.bbox[1] - top) <= 12 * height
+              and abs(word.bbox[2] - edge) <= .55 * height
+              and .65 * height <= word.bbox[3] - word.bbox[1] <= 1.4 * height
+              and .2 * height <= marker.bbox[0] - edge <= 2.5 * height]
+    if len({number for _, _, number in nearby}) < 2:
+        return None
+    ys = [word.bbox[1] for _, word, _ in nearby]
+    rights = [marker.bbox[2] for marker, _, _ in nearby]
+    if max(ys) - min(ys) < .8 * height or max(rights) - min(rights) > .6 * height:
+        return None
+    left = min(marker.bbox[0] for marker, _, _ in nearby) - .3 * height
+    right = max(rights) + .35 * height
+    start = len(text) - len(text.lstrip())
+    return Edit(start, start, None, (first, second), (max(left, edge), right))
 
 
 def _leading_clause(words, tokens):
@@ -143,13 +193,14 @@ def _crop(image, edit):
                     for a, b in zip(words, words[1:]))):
         return None
     if edit.replacement is None:
-        margin = min(image.width, x1 + 2 * height)
-        if margin - x1 < 4:
+        start, stop = edit.margin or (x1, x1 + 2 * height)
+        start, stop = max(x1, floor(start)), min(image.width, ceil(stop))
+        if stop - start < 4:
             return None
-        ink, paper = image.crop((x1, y0, margin, y1)).convert("L").getextrema()
+        ink, paper = image.crop((start, y0, stop, y1)).convert("L").getextrema()
         if paper - ink < 80:
             return None
-        x1 = margin
+        x1 = stop
     border = max(4, height // 3)
     crop = ImageOps.expand(image.crop((x0, y0, x1, y1)).convert("L"), border=border, fill=255)
     boxes = [tuple(v - (x0, y0)[i % 2] + border for i, v in enumerate(word.bbox)) for word in words]
@@ -174,10 +225,15 @@ def _confirmed(edit, boxes, result):
             return None
         marker, *words = words
         replacement = _margin_number(marker.text)
+        center = (marker.bbox[0] + marker.bbox[2]) / 2
         if (not replacement or marker.confidence < 70 or marker.inserted or marker.unconfirmed
                 or marker.bbox[0] < max(word.bbox[2] for word in words)
-                or (marker.bbox[0] + marker.bbox[2]) / 2 <= max(box[2] for box in boxes)):
+                or center <= max(box[2] for box in boxes)):
             return None
+        if edit.margin:
+            offset = boxes[0][0] - edit.witnesses[0].bbox[0]
+            if not edit.margin[0] <= center - offset <= edit.margin[1]:
+                return None
     if wanted == [word.text for word in words] and all(
         word.confidence >= 75 and not (word.unconfirmed or word.inserted) and _overlap(box, word.bbox)
         for word, box in zip(words, boxes, strict=True)
@@ -208,6 +264,7 @@ def _confirm_margin(doc, candidates):
 def review(doc, engine, blocks, sources, image, scale, page) -> tuple[int, int]:
     """Return the number of corroborated edits and the non-space character change."""
     jobs = []
+    guides = _clause_guides(blocks, sources)
     for block in blocks:
         if (block.ocr or {}).get("engine") != "crnn":
             continue
@@ -217,7 +274,7 @@ def review(doc, engine, blocks, sources, image, scale, page) -> tuple[int, int]:
             source = sources.get(id(line))
             if source is None or line._inserted:
                 continue
-            if edit := nominate(source, line.text):
+            if edit := nominate(source, line.text) or (guides and _missing_clause(source, line.text, guides)):
                 if located := _crop(image, edit):
                     jobs.append(Job(block, line, source, edit, *located))
 
@@ -239,9 +296,14 @@ def review(doc, engine, blocks, sources, image, scale, page) -> tuple[int, int]:
     for job, replacement in accepted:
         block, line, edit = job.block, job.line, job.edit
         before = line.text[edit.start:edit.end]
+        if edit.margin:
+            replacement += " "
+            if line.number_boxes is not None:
+                line.number_boxes = [{**box, "start": box["start"] + len(replacement), "end": box["end"] + len(replacement)}
+                                     for box in line.number_boxes if box["start"] >= edit.start]
         line.text = line.text[:edit.start] + replacement + line.text[edit.end:]
         line._align_words()
-        if line.number_boxes is not None:
+        if line.number_boxes is not None and not edit.margin:
             line.number_boxes = number_locations(line.text, job.source.words, lambda box: [v / scale for v in box])
         counts = touched.setdefault(id(block), (block, Counter()))[1]
         counts[before, replacement] += 1
