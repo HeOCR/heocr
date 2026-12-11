@@ -1721,7 +1721,11 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     if not tables and "text_layer_is_ocr" in flags and not layer.sideways and not page.get_rotation():
         # Someone's OCR over a scan: the rulings are in the image (an outside retest's light-ruled forms).
         from heocr.pdf.ocrlayertables import image_tables
-        tables, image_flags = image_tables(page, _render)
+        from heocr.pdf.table_edges import recover
+
+        image, scale = _render(page)
+        tables, image_flags = image_tables(page, lambda _: (image, scale))
+        tables.extend(recover(image.convert("L"), scale, tables, built.lines, doc, index, width, height))
         table_flags = table_flags + image_flags
     if doc._table_proposer is not None:
         # Learned proposals (D3g) for tables without rulings: native grids keep first claim, before arrange.
