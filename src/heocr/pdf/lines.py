@@ -558,6 +558,11 @@ def _balanced_latin_group(units, texts: list[str], types: list[str], resolved: l
     first, final = content[0], content[-1]
     if types[first] != "L" and texts[first] not in _SUB_LEVEL_PAIRS:
         return False
+    if types[first] == "L":
+        opening = next(k for k in content if texts[k] in _SUB_LEVEL_PAIRS)
+        # A bracket snug against an identifier belongs to its own reading rule.
+        if texts[opening - 1] != " ":
+            return False
     if not all(atom is not None and atom.run[0] for _, atom in (units[first], units[final])):
         return False
     outer = _SUB_LEVEL_PAIRS.get(texts[first])
