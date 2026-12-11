@@ -44,6 +44,23 @@ def engine_for(doc: "Document") -> Tesseract | None:
         fallback = settings.get("fallback_to_stock", False)
         specialist = settings.get("specialist")
         selection, route = specialist if specialist is not None else (None, None)
+        profile = (doc.options.get("ocr") or {}).get("profile")
+        from heocr.ocr.phone_profile import MODERN_MODEL, PHONE_PROFILES
+
+        phone = profile is not None and profile.get("name") in PHONE_PROFILES
+        if phone and model == MODERN_MODEL and _released_model_missing(model, include_downloads=True):
+            model = routes.model_for(routes.DEFAULT_DOMAIN)
+            if _released_model_missing(model, include_downloads=True):
+                raise ValueError("Phone OCR has no usable page model. Run: heocr --download-model phone-specialist")
+            from heocr.models import MODELS
+
+            if "phone_model" not in settings:
+                profile["line_model_sha256"] = MODELS[model].sha256
+            route = {
+                "mode": "capture", "capture_type": capture, "unavailable": requested_model,
+                "reason": "phone_model_fallback",
+            }
+            doc.flags.append("phone_model_fallback")
         engine = None
         if selection is not None and selection.name != model:
             try:
@@ -84,6 +101,8 @@ def engine_for(doc: "Document") -> Tesseract | None:
             doc._ocr_engine = engine
             doc.components.update(engine.provenance())
         except OcrUnavailable as exc:
+            if phone:
+                raise ValueError(f"Phone OCR could not start: {exc}") from exc
             doc._ocr_error = str(exc)
     return doc._ocr_engine
 

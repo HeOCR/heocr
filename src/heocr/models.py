@@ -23,6 +23,7 @@ import os
 import re
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import warnings
 from dataclasses import dataclass
@@ -240,9 +241,10 @@ def other_files() -> dict[str, ReleasedModel]:
 def files_for(name: str) -> tuple[str, ...]:
     """The files to download for a model or a kind of print (``old-print``, ``modern-literature``, ``pointed``): the Tesseract model, and
     the line reader that goes with it unless the wheel has it. In Python: ``for name in files_for("old-print"): download(name)``."""
-    from heocr.ocr.routes import candidates
+    from heocr.ocr.phone_profile import PHONE_PROFILES
+    from heocr.ocr.routes import DEFAULT_DOMAIN, candidates
 
-    model = candidates().get(name) or internal_model_name(name)
+    model = candidates().get(DEFAULT_DOMAIN if name in PHONE_PROFILES else name) or internal_model_name(name)
     reader = LINE_READERS.get(model)
     return (model,) if reader is None or reader[0].bundled else (model, reader[0].name)
 
@@ -354,9 +356,14 @@ def download(name: str, *, timeout: float = 120.0) -> Path:
                         raise ModelError(f"{name}: the download is larger than expected")
                     digest.update(chunk)
                     part.write(chunk)
-        except BaseException:
+        except BaseException as exc:
             part.close()
             Path(part.name).unlink(missing_ok=True)
+            if key == "heocr_modern_v1" and isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 404, 410):
+                raise ModelError(
+                    f"The Modern v1 archive is unavailable (HTTP {exc.code}). "
+                    "For the phone profile run: heocr --download-model phone-specialist"
+                ) from exc
             raise
     if digest.hexdigest() != model.sha256 or (model.size and size != model.size):
         Path(part.name).unlink(missing_ok=True)

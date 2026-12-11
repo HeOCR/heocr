@@ -390,6 +390,30 @@ class ModelRouteTest(unittest.TestCase):
             default = heocr.extract(SCAN, tesseract=FAKE, check_numbers=False)
             self.assertNotIn("router", default.options["ocr"])  # no router unless asked for
 
+    def test_phone_profile_uses_current_model_when_legacy_weights_are_missing(self) -> None:
+        from tests.test_phone_geometry import phone_page
+
+        image, _ = phone_page()
+        picture = io.BytesIO()
+        image.save(picture, format="PNG")
+        name, = models.files_for("phone-specialist")
+        self.assertEqual(name, routes.model_for(routes.DEFAULT_DOMAIN))
+        payload = b"synthetic modern document model"
+        self.cache.mkdir()
+        cached = self.cache / f"{name}.traineddata"
+        cached.write_bytes(payload)
+        pin = models.ReleasedModel(name, hashlib.sha256(payload).hexdigest(), len(payload), "https://example.invalid/model", None, "Apache-2.0")
+        options = dict(tesseract=FAKE, profile="phone-specialist", ocr_capture_type="phone", check_numbers=False)
+        with mock.patch.dict(models.MODELS, {name: pin}), mock.patch.object(models, "bundled_dir", return_value=self.cache / "empty"):
+            doc = heocr.extract(picture.getvalue(), **options)
+            self.assertTrue(doc.text.strip())
+            self.assertIn("phone_model_fallback", doc.flags)
+            self.assertEqual(doc.components["tesseract:lang"], name)
+            self.assertEqual(doc.options["ocr"]["profile"]["line_model_sha256"], pin.sha256)
+            cached.unlink()
+            with self.assertRaisesRegex(ValueError, "heocr --download-model phone-specialist"):
+                heocr.extract(picture.getvalue(), **options)
+
     def test_v2_routes_a_metadata_free_photo_with_page_perspective(self) -> None:
         from tests.test_phone_geometry import phone_page
 
@@ -718,6 +742,15 @@ class DownloadTest(unittest.TestCase):
         ):
             with self.assertRaises(models.ModelError):
                 models.download("heocr_test")
+        self.assertEqual(list(Path(self.tmp.name).iterdir()), [])
+
+    def test_unavailable_legacy_phone_download_points_to_the_supported_selector(self) -> None:
+        from urllib.error import HTTPError
+
+        failure = HTTPError(models.MODELS["heocr_modern_v1"].url, 401, "Unauthorized", {}, None)
+        with mock.patch("urllib.request.urlopen", side_effect=failure):
+            with self.assertRaisesRegex(models.ModelError, "heocr --download-model phone-specialist"):
+                models.download("heocr_modern_v1")
         self.assertEqual(list(Path(self.tmp.name).iterdir()), [])
 
     def test_registry_pins(self) -> None:

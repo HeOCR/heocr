@@ -103,7 +103,7 @@ where it needs to read pixels. Add a route when the input calls for one.
 | --- | --- | --- |
 | Readable PDF, office file or routine scan | No route flags | The default chooses the text layer, format reader or installed local OCR. |
 | Unknown printed Hebrew domain | `--ocr-model auto` | Experimental opt-in. Selects from four measured readers using a short local probe. [Automatic routing](#automatic-routing-for-the-app) |
-| Angled standalone phone photo of printed Hebrew | `--profile phone-specialist` | Adds layout and guarded perspective correction. Declare `--ocr-capture-type phone` if automatic detection misses the photo. Requires local modern_v1. [Phone specialist profile](#phone-specialist-profile) |
+| Angled standalone phone photo of printed Hebrew | `--profile phone-specialist` | Adds layout and guarded perspective correction. Declare `--ocr-capture-type phone` if automatic detection misses the photo. [Phone specialist profile](#phone-specialist-profile) |
 | Oblique phone photo of a ruled form or table | `--ocr-phone-tables --ocr-capture-type phone` | Recovers closed grids on the photographed paper plane. [Phone form and table grids](#phone-form-and-table-grids) |
 | Known scanner or issuer-render capture | `--ocr-router v2 --ocr-capture-type scanner` or `--ocr-router v2 --ocr-capture-type issuer-render` | Uses pinned Rivok Full where OCR is needed. [Capture router v2](#capture-router-v2) |
 | Scan with columns, mixed-direction lines or possible tables | `--ocr-layout v1 -f json` | Applies geometric layout to OCR. JSON keeps the structure and flags. [Geometric OCR layout](#geometric-ocr-layout) |
@@ -321,11 +321,12 @@ photo wrapped in a PDF,
 [declare the capture with router v2](#capture-router-v2) to select modern_v1
 for OCR. The profile applies its geometry only to standalone images.
 
-The profile needs the pinned modern_v1 model locally; it is not in the wheel.
-Run `heocr --download-model heocr_modern_v1`, or put
-`heocr_modern_v1.traineddata` in the model cache or point `HEOCR_MODELS` at
-its directory. The native page pass uses modern v1 (PSM 3). Supported rectified
-crops use modern v1 by default (PSM 7 at 300 DPI). Supply both the local
+The profile uses pinned Modern v1 weights when they are installed locally.
+Otherwise it uses the current Modern Documents model from the wheel or
+`heocr --download-model phone-specialist` and records `phone_model_fallback`.
+If neither model is available, extraction reports an error with the install command.
+The native page pass uses the selected model (PSM 3). Supported rectified
+crops use the same model by default (PSM 7 at 300 DPI). Supply both the local
 traineddata path and its full SHA-256 to swap only the crop recognizer. HeOCR
 checks the file on routed phone inputs and rechecks the staged copy before
 recognition.
