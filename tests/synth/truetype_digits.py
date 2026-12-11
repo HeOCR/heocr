@@ -42,7 +42,13 @@ def _glyphs(same_size: dict[str, str] | None = None) -> list[bytes]:
     return glyphs
 
 
-def _cmap() -> bytes:
+def _cmap(mac_slots: bool) -> bytes:
+    if mac_slots:
+        slots = bytearray(256)
+        for digit, glyph in DIGIT_GLYPH.items():
+            slots[ord(digit)] = glyph
+        slots[ord("0")], slots[ord("4")] = slots[ord("4")], slots[ord("0")]
+        return struct.pack(">HHHHIHHH", 0, 1, 1, 0, 12, 0, 262, 0) + slots
     segments = [(0x20, 0x20, SPACE_GLYPH - 0x20), (0x2F, 0x2F, SLASH_GLYPH - 0x2F), (0x30, 0x39, 1 - 0x30), (0xFFFF, 0xFFFF, 1)]
     n = len(segments)
     sub = struct.pack(">HHHHHHH", 4, 0, 0, 2 * n, 8, 2, 2 * n - 8)  # four segments
@@ -54,7 +60,7 @@ def _cmap() -> bytes:
     return struct.pack(">HHHHI", 0, 1, 3, 1, 12) + sub
 
 
-def font_program(same_size: dict[str, str] | None = None) -> bytes:
+def font_program(same_size: dict[str, str] | None = None, *, mac_slots: bool = False) -> bytes:
     glyphs = _glyphs(same_size)
     glyf, offsets = b"", []
     for g in glyphs:
@@ -63,7 +69,7 @@ def font_program(same_size: dict[str, str] | None = None) -> bytes:
     loca = b"".join(struct.pack(">I", o) for o in offsets)
     n = len(glyphs)
     tables = {
-        "cmap": _cmap(),
+        "cmap": _cmap(mac_slots),
         "glyf": glyf,
         "head": struct.pack(">IIIIHHQQhhhhHHhhh", 0x10000, 0x10000, 0, 0x5F0F3CF5, 0, UNITS, 0, 0, 0, -100, 700, 800, 0, 8, 2, 1, 0),
         "hhea": struct.pack(">IhhhHhhhhhhhhhhhH", 0x10000, 800, -200, 0, 600, 0, 0, 600, 1, 0, 0, 0, 0, 0, 0, 0, n),
@@ -85,10 +91,11 @@ def font_program(same_size: dict[str, str] | None = None) -> bytes:
 
 
 def digit_pdf(lines: list[str], tounicode: dict[int, str] | None = None, glyphs: dict[str, int] | None = None,
-              same_size: dict[str, str] | None = None) -> bytes:
+              same_size: dict[str, str] | None = None, *, mac_slots: bool = False) -> bytes:
     """One A4 page drawing each line (digits and spaces) in the rectangle font. ``glyphs`` overrides the
     glyph drawn for a character; ``tounicode`` (glyph -> text) overrides the ToUnicode map, which is
-    otherwise right; ``same_size`` (digit -> digit) draws a digit with another's rectangle."""
+    otherwise right; ``same_size`` (digit -> digit) draws a digit with another's rectangle.
+    ``mac_slots`` embeds only a Macintosh byte table with arbitrary subset slots."""
     glyph_of = {**DIGIT_GLYPH, " ": SPACE_GLYPH, "/": SLASH_GLYPH, **(glyphs or {})}
     used = sorted({glyph_of[ch] for line in lines for ch in line})
     to_text = {g: ch for ch, g in {**DIGIT_GLYPH, " ": SPACE_GLYPH, "/": SLASH_GLYPH}.items()}
@@ -102,7 +109,7 @@ def digit_pdf(lines: list[str], tounicode: dict[int, str] | None = None, glyphs:
         f"BT /F1 12 Tf 1 0 0 1 72 {760 - 20 * i} Tm <{''.join(f'{glyph_of[ch]:04X}' for ch in line)}> Tj ET\n"
         for i, line in enumerate(lines)
     ).encode()
-    program = font_program(same_size)
+    program = font_program(same_size, mac_slots=mac_slots)
     widths = " ".join(f"{g} [{250 if g == SPACE_GLYPH else 600}]" for g in used)
 
     def stream(data: bytes, extra: str = "") -> bytes:

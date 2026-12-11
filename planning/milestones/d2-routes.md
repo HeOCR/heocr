@@ -83,6 +83,8 @@
 
 **D2e25** adds opt-in punctuation repair on modern raster prose, building on D2b and D2e20. Visible ink and same-crop corroboration must agree at an unambiguous word boundary. The repair preserves signed figures and mixed-script codes.
 
+**D2d1** preserves decoded digits when the embedded subset supplies only a Macintosh Roman byte map. Glyph-based correction uses a Unicode or symbol character map as evidence.
+
 ## Repair rules (D2c)
 
 Each rule needs its evidence before it fires, and logs what it changed.

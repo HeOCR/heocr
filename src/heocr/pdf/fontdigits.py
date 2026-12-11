@@ -65,14 +65,17 @@ def _tables(data: bytes) -> dict[str, bytes] | None:
 
 
 def _cmap(table: bytes) -> dict[int, int]:
-    """Code point -> glyph from the first of the (3,1), (3,0), (1,0) subtables in format 4, 6 or 0."""
+    """Code point -> glyph from a Windows Unicode or symbol subtable."""
     try:
         count = struct.unpack(">H", table[2:4])[0]
         offsets = {}
         for i in range(count):
             platform, encoding, offset = struct.unpack(">HHI", table[4 + 8 * i : 12 + 8 * i])
             offsets.setdefault((platform, encoding), offset)
-        for key in ((3, 1), (3, 0), (1, 0)):
+        # A Macintosh Roman byte table can index a subset's PDF encoding slots.
+        # LibreOffice writes such tables next to a valid ToUnicode map. Their ASCII
+        # slots may point to unrelated glyphs and cannot independently name digits.
+        for key in ((3, 1), (3, 0)):
             if key not in offsets:
                 continue
             sub = table[offsets[key] :]
