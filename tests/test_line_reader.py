@@ -28,6 +28,9 @@ class WhereTest(unittest.TestCase):
     def test_a_scan_of_a_modern_document(self):
         self.assertEqual(self.reads(), ("ours for heocr_modern_measured", None))
 
+    def test_number_warnings_keep_the_scan_line_reader(self):
+        self.assertEqual(self.reads(settings={"flag_numbers": True}), self.reads())
+
     def test_official_folio_order_keeps_the_scan_line_reader(self):
         for punctuation in (False, True):
             with self.subTest(punctuation=punctuation):
