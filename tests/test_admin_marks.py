@@ -124,6 +124,7 @@ class AdminMarkRereadTest(unittest.TestCase):
         draft = ". לשמור תיבה סגורה"
         for ink, local, wanted in ((True, "6. לשמור תיבה", True),
                                    (True, "8. לשמור תיבה", False),
+                                   (True, ".6 לשמור תיבה", False),
                                    (False, "6. לשמור תיבה", False)):
             with self.subTest(ink=ink, local=local):
                 line = Line(draft, original.bbox)

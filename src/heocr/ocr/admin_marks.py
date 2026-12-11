@@ -198,7 +198,8 @@ def _confirm_margin(doc, candidates):
     accepted = []
     for (job, replacement), reading in zip(candidates, readings, strict=True):
         words = reading.text.split() if reading else []
-        if (words and _margin_number(words[0]) == replacement
+        # Require the logical clause form from CRNN. A leading dot can be a decimal point.
+        if (words and words[0] == replacement
                 and words[1:] == [w.text for w in job.edit.witnesses]):
             accepted.append((job, replacement))
     return accepted
