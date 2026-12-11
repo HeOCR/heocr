@@ -29,6 +29,7 @@ cell shifts column.
 from __future__ import annotations
 
 import ctypes
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -37,6 +38,8 @@ from heocr.contract import Block, Cell
 from heocr.pdf.lines import Atom, build_lines, carry_latin_context, logical_text
 
 TOOL = "heocr.pdf"
+AMOUNT_UNITS = frozenset("₪$€£%‰")
+AMOUNT_MARKS = AMOUNT_UNITS | frozenset("+−-")
 STRAIGHT = 0.6  # pt: a piece this close to horizontal or vertical is a ruling piece
 MIN_PIECE = 4.0  # pt: shorter pieces (dots, glyph-like paths) are ignored
 SNAP = 2.5  # pt: rulings this close are the same line (double lines, thin filled rectangles)
@@ -80,13 +83,32 @@ class CellRepairs:
     digits: Counter = field(default_factory=Counter)  # (rule, layer digit, digit shown): font_digit_glyphs, font_digits_by_ocr
     punctuation: Counter = field(default_factory=Counter)  # (as decoded, as read): pdf_bidi_punctuation
     sign_order: Counter = field(default_factory=Counter)
+    amount_order: Counter = field(default_factory=Counter)
 
-    def restore_amount_sign(self, cell: Cell, atoms: list[Atom]) -> None:
-        """Keep the drawn sign side for an isolated, left-to-right amount."""
+    def cell(self, atoms: list[Atom], rtl: bool, **properties) -> Cell:
+        """Read native cell text and retain the evidence for a corrected amount."""
+        lines: list = []
+        cell = Cell(self.text(atoms, rtl, lines), _lines=lines, **properties)
+        if self.on and len(lines) == 1:
+            self._restore_amount(cell, atoms)
+        return cell
+
+    def _restore_amount(self, cell: Cell, atoms: list[Atom]) -> None:
+        """Read an isolated amount's sign and unit at their witnessed positions."""
         text = cell.text
-        signs = "+−-"
-        if not self.on or not cell._lines or len(cell._lines) != 1 or len(text) < 2:
+        if AMOUNT_MARKS.isdisjoint(text):
             return
+        ordered = sorted(atoms, key=lambda a: a.cx)
+        ink = [a for a in ordered if not a.is_space]
+        if len(ink) < 2 or any(a.reflected_number is not None for a in ink):
+            return
+        if (reading := _drawn_unit_amount(text, ordered, ink)) is not None:
+            drawn, value = reading
+            _save_amount(cell, drawn, value)
+            self.amount_order[(text, drawn)] += 1
+            return
+
+        signs = "+−-"
         if text[0] in signs:
             drawn = text[1:] + text[0]
             edge, neighbour = -1, -2
@@ -95,11 +117,9 @@ class CellRepairs:
             edge, neighbour = 0, 1
         else:
             return
-        ordered = sorted((a for a in atoms if not a.is_space), key=lambda a: a.cx)
-        if (len(ordered) < 2 or any(a.reflected_number is not None for a in ordered)
-                or "".join(a.text for a in ordered) != drawn):
+        if "".join(a.text for a in ink) != drawn:
             return
-        mark, adjacent = ordered[edge], ordered[neighbour]
+        mark, adjacent = ink[edge], ink[neighbour]
         if max(mark.x0 - adjacent.x1, adjacent.x0 - mark.x1) > 0.5 * adjacent.em:
             return
         from heocr.ocr.plusminus import number_value
@@ -107,9 +127,7 @@ class CellRepairs:
         value = number_value(drawn)
         if value is None or not value["sign"]:
             return
-        cell.text = cell._lines[0][0] = drawn
-        cell.readings = [{"model": "pdf_text_layer", "text": text, "confidence": None}]
-        cell.normalized_number = value
+        _save_amount(cell, drawn, value)
         self.sign_order[(text, drawn)] += 1
 
     def text(self, atoms: list[Atom], rtl: bool, lines: list | None = None) -> str:
@@ -145,6 +163,35 @@ class CellRepairs:
             elif atom.repaired in (repairs.FONT_DIGIT_GLYPHS.rule_id, repairs.FONT_DIGITS_BY_OCR.rule_id):
                 self.digits[(atom.repaired, atom.layer_text, atom.text)] += 1
         return "\n".join(texts)
+
+
+def _drawn_unit_amount(text: str, ordered: list[Atom], ink: list[Atom]) -> tuple[str, dict[str, str]] | None:
+    if AMOUNT_UNITS.isdisjoint(text) or not ink[0].run[0] or any(a.run != ink[0].run for a in ink):
+        return None
+    from heocr.ocr.plusminus import number_value
+    from heocr.pdf.lines import _units
+
+    drawn = "".join(part for part, _ in _units(ordered)).strip()
+    amount = drawn
+    if text[0] + text[-1] in ("()", "[]") and {drawn[:1], drawn[-1:]} == {text[0], text[-1]}:
+        # PDFium can expose the brackets of the native object in mirrored order.
+        # Use the existing balanced pair and read the amount inside it by position.
+        amount = drawn[1:-1]
+        drawn = text[0] + amount + text[-1]
+    value = number_value(amount.replace(" ", ""))
+    if (drawn == text or value is None or value["unit"] not in AMOUNT_UNITS
+            or value["digits"] not in amount
+            or re.findall(r"[\d.,]+", text) != [value["digits"]]
+            or Counter(text.replace(" ", "")) != Counter(drawn.replace(" ", ""))):
+        return None
+    return drawn, value
+
+
+def _save_amount(cell: Cell, drawn: str, value: dict[str, str]) -> None:
+    cell.readings = [{"model": "pdf_text_layer", "text": cell.text, "confidence": None}]
+    cell.text = cell._lines[0][0] = drawn
+    if value["sign"]:
+        cell.normalized_number = value
 
 
 def rulings(page) -> tuple[list[Rule], list[Rule]]:
@@ -448,8 +495,6 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                     continue
                 mine = [a for a in inside if id(a) not in taken and _within_at(a, points.get(id(a)), cell["box"], INSIDE)]
                 taken.update(id(a) for a in mine)
-                cell_lines: list = []
-                text = ledger.text(mine, rtl, cell_lines)
                 placed += sum(1 for a in mine if not a.is_space)
                 narrow = cell["box"][2] - cell["box"][0] < NARROW_CELL and cell["rowspan"] == 1 and not mine
                 box = None if proposed else list(cell["box"])  # a learned grid's boxes are not lines the page draws
@@ -459,12 +504,11 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                     out_row[-1].bbox = _around(out_row[-1].bbox, box)
                     continue
                 flags = ["narrow"] if narrow else []
-                if "ink" in cell and not text.strip():
+                result = ledger.cell(mine, rtl, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=flags, bbox=box)
+                if "ink" in cell and not result.text.strip():
                     # A grid found in the page image under an OCR layer: an empty cell is blank paper, or ink the layer
                     # has no text for (a mark, a stamp, handwriting, or text its OCR missed). Never the same thing.
                     flags.append("layer_empty_with_ink" if cell["ink"] else "empty_no_ink")
-                result = Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=flags, _lines=cell_lines, bbox=box)
-                ledger.restore_amount_sign(result, mine)
                 out_row.append(result)
             # A leading sliver joins the cell after it.
             while len(out_row) > 1 and "narrow" in out_row[0].flags:
