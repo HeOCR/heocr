@@ -30,6 +30,7 @@ class CrnnTest(unittest.TestCase):
                 words = [(word, 95) for word in first.split()]
                 self.assertEqual(ordered_as(LineReading(seen), first, words).text, first)
                 self.assertEqual(ordered_as(LineReading(seen), first, [(word, 40) for word, _ in words]).text, seen)
+                self.assertEqual(ordered_as(LineReading(seen), first, words, restore_slashes=False).text, seen)
         self.assertEqual(
             ordered_as(LineReading("בדיקהן מסמך"), "בדיקה / מדגם", [("/", 95)]).text,
             "בדיקהן מסמך",
