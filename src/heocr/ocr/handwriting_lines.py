@@ -19,9 +19,10 @@ reading of the line wins (0.4.9):
   it is richer than the page reading, or, when it is not, only when it is sure (``HANDWRITING_SURE``);
 - a page reading with points on at least ``POINTED_SHARE`` of its letters is pointed print and is never replaced by
   the handwriting reader, which writes no points;
-- a line-crop reading that the router does not score weak (``WEAK_SCORE`` or more, or no score) is never replaced by
-  the handwriting reader either, as in 0.4.8.4: on printed lines in typefaces or languages unlike the reader's training
-  (rendered sans and serif fonts, Yiddish) the handwriting reader can read more "words" than are there.
+- a line-crop reading with no router score, or a score at least ``PRINT_SURE``, keeps its print reading. In the
+  interval from ``WEAK_SCORE`` up to ``PRINT_SURE``, the handwriting reader must also meet
+  ``SCORED_CROP_HANDWRITING_SURE``. A richer reading alone can come from splitting printed words in an unfamiliar
+  typeface or language.
 
 An image in which the print readers found no text at all may hold several lines that textured or stained paper hid
 from the page reader. When the lines show once the paper is flattened (``line_crop.line_bands``), each band is read as
@@ -50,6 +51,8 @@ ALPHABET_SHA256 = "d00ffb524423761a8aebeccce8be07ecda30cedbfb198c4b89428ef2526f5
 PRIORS_SHA256 = "5d68e8035eed29985d57ce0ee7a6382851083e25cd6a689ac648f0cfabd2e4cc"
 PRINT_LINE_MARGIN = 0.0  # the handwriting reading wins only when its confidence beats the print line reader's by more than this (DEV, 12-09)
 HANDWRITING_SURE = 0.86  # when the print line reader gives no reading, a handwriting reading that is not richer is kept only this sure (DEV, 12-10)
+PRINT_SURE = 0.7  # the upper router limit for a handwriting override of a scored crop (DEV, 12-11)
+SCORED_CROP_HANDWRITING_SURE = 0.86  # minimum handwriting confidence to override a non-weak, scored crop
 POINTED_SHARE = 0.5  # a print reading with points on at least this share of its letters is pointed print, which the handwriting reader cannot write
 TOOL = "heocr-reader-handwriting v1.2"
 _LETTER = re.compile("[א-ת]")
@@ -193,7 +196,8 @@ def _replace(doc, page, index, first_block, first_unread, scale, text, confidenc
 
 def reconsider(doc, index: int, image, scale: float, first_block: int, first_unread: int, first_page: int) -> None:
     """Look again at the frame just read (pages ``first_page:``) when it is one line that the print readers read
-    badly, and keep the handwriting reader's reading when it is richer. ``image`` is the frame in grey, as read."""
+    badly or when it is a line crop, and keep a handwriting reading that passes the confidence and print guards.
+    ``image`` is the frame in grey, as read."""
     if len(doc.pages) != first_page + 1 or time_up(doc):
         return
     page = doc.pages[first_page]
@@ -229,7 +233,8 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     else:
         chosen = confidence > printed.confidence + PRINT_LINE_MARGIN
     if why["reason"] == "line_crop":
-        chosen = False  # a line crop not read weakly is print: the handwriting reader can read more "words" than it holds
+        chosen = (chosen and why.get("print_score", PRINT_SURE) < PRINT_SURE
+                  and confidence >= SCORED_CROP_HANDWRITING_SURE)
     weak = why.pop("weak")
     page.signals["handwriting_lines"] = {**why, "words": words, "print_words": print_words, "letters": letters,
                                          "print_letters": print_letters, "confidence": round(confidence, 4),
