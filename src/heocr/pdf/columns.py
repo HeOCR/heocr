@@ -317,6 +317,7 @@ def _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height=
                 mine.bullets.update(other._cell_repairs.bullets)
                 mine.eth += other._cell_repairs.eth
                 mine.pua.update(other._cell_repairs.pua)
+                mine.sign_order.update(other._cell_repairs.sign_order)
             merged_into[follower] = t
         if "table_rows_unruled" not in block.flags:
             block.flags.append("table_rows_unruled")
