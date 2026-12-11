@@ -22,7 +22,7 @@ from heocr.identify import identify
 from heocr.ocr import routes
 from heocr.ocr.routes import FAST_MIX_DOC_V1, FAST_MIX_PROFILES, FAST_MIX_TABLE_PROFILES, FAST_MIX_V2
 from heocr.ocr.tesseract import DEFAULT_LANG, DEFAULT_PSM, _temporary_models, check_settings
-from heocr.ocr.vlm import VlmConfig
+from heocr.ocr.vlm import ARMS as VLM_ARMS, VlmConfig
 from heocr.tableformer import TableFormerSession
 
 class _DefaultModel(str):
@@ -181,9 +181,11 @@ def extract(
     ``handwriting_lines`` (on by default) reads a one-line image again with the bundled handwriting reader
     (heocr-reader-handwriting v1.2) when the print readers read it badly or not at all, and keeps that reading when
     it holds more Hebrew (``heocr.ocr.handwriting_lines``). Set it to False to keep the print reading always.
-    ``vlm`` (a ``VlmConfig``; opt-in heavy mode, a GPU in practice) reads every page heocr read by OCR again with
-    a whole-page vision model, Qwen3-VL-8B with a pinned HeOCR adapter, and keeps per page either that reading or
-    heocr's, by the v02 router (``heocr.ocr.vlm``). PDFs and image files only.
+    ``vlm`` (a ``VlmConfig``; opt-in) reads every page heocr read by OCR again with a whole-page vision model with a
+    pinned HeOCR adapter, and keeps per page either that reading or heocr's, by the v02 router (``heocr.ocr.vlm``).
+    Its heavy mode (the default) is Qwen3-VL-32B on vLLM, which needs ``heocr[heavy]`` and one 80 GB CUDA GPU, and is
+    refused up front (``VlmUnavailable``) without them; its light mode is Qwen3-VL-8B on transformers (``heocr[vlm]``,
+    a GPU in practice). PDFs and image files only.
     ``reading_order`` is ``"network"`` by default: a small network bundled in the wheel orders the lines and
     pieces of pages read by OCR (``heocr.ocr.ordernet``), and where it is unsure heocr's rules do. Pages with a
     text layer keep the rules' order. ``"rules"`` leaves the order to the rules.
@@ -541,6 +543,10 @@ def extract(
             raise ValueError("vlm needs OCR and a VlmConfig")
         if identify(body).format not in ("pdf", *IMAGE_FORMATS):
             raise ValueError("the VLM reader reads PDFs and image files only")
+        if VLM_ARMS[vlm.arm].engine == "vllm":
+            from heocr.ocr.vlm_vllm import check_runtime
+
+            check_runtime()  # before heocr's own reading, so a machine that cannot run it is told at once
     if (crnn_model is None) != (crnn_sha256 is None):
         raise ValueError("supply both crnn_model and crnn_sha256")
     if crnn_convention is not None and crnn_model is None:

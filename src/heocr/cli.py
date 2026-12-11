@@ -19,7 +19,10 @@ from heocr.ocr.routes import (
 )
 from heocr.ocr.specialists import CATEGORIES
 from heocr.ocr.vlm import (ARMS as VLM_ARMS, BASE_MODEL as VLM_BASE, BASE_REVISION as VLM_REVISION,
-                           DEFAULT_ARM as VLM_DEFAULT_ARM, MAX_NEW_TOKENS as VLM_MAX_NEW_TOKENS, VlmConfig)
+                           DEFAULT_MODE as VLM_DEFAULT_MODE, HEAVY_BASE_MODEL as VLM_HEAVY_BASE,
+                           HEAVY_BASE_REVISION as VLM_HEAVY_REVISION, MAX_NEW_TOKENS as VLM_MAX_NEW_TOKENS, MODES as VLM_MODES,
+                           VlmConfig)
+from heocr.ocr.vlm_vllm import VlmUnavailable
 
 
 _FORMATS = ("text", "markdown", "json", "docx", "xlsx", "csv", "forms")
@@ -224,12 +227,22 @@ def _parser() -> argparse.ArgumentParser:
                         help="select Otsu thresholding for phone photos, with optional 300 DPI retry for unread ink")
     parser.add_argument("-q", "--quiet", action="store_true", help="do not report unread parts on stderr (a missing OCR model is still reported)")
     parser.add_argument("--version", action="version", version=f"heocr {__version__}")
-    vlm = parser.add_argument_group("Whole-page VLM (opt-in heavy mode; needs heocr[vlm], a GPU in practice)")
-    vlm.add_argument("--vlm-base", type=Path, metavar="DIR", help=f"local snapshot of {VLM_BASE} (revision {VLM_REVISION[:12]})")
-    vlm.add_argument("--vlm-adapter", metavar="DIR_OR_HF_REF", help="the adapter: local directory or hf://OWNER/REPO@COMMIT")
-    vlm.add_argument("--vlm-arm", choices=sorted(VLM_ARMS), help=f"which pinned adapter and decoding (default: {VLM_DEFAULT_ARM})")
-    vlm.add_argument("--vlm-device", choices=("auto", "cpu", "cuda"), help="VLM device (default: CUDA when available, otherwise CPU)")
+    vlm = parser.add_argument_group("Whole-page VLM (opt-in; heavy: heocr[heavy] and an 80 GB CUDA GPU; light: heocr[vlm], a GPU in practice)")
+    vlm.add_argument("--vlm-base", metavar="DIR_OR_HF_REF",
+                     help=f"the base model: heavy, a local snapshot of {VLM_HEAVY_BASE} (revision {VLM_HEAVY_REVISION[:12]}) "
+                          f"or hf://{VLM_HEAVY_BASE}@{VLM_HEAVY_REVISION}; light, a local snapshot of {VLM_BASE} "
+                          f"(revision {VLM_REVISION[:12]})")
+    vlm.add_argument("--vlm-adapter", metavar="DIR_OR_HF_REF",
+                     help="the adapter: local directory or hf://OWNER/REPO@COMMIT (default: the arm's published adapter)")
+    vlm.add_argument("--vlm-mode", choices=sorted(VLM_MODES),
+                     help=f"heavy: the 32B reader on vLLM; light: the 8B reader on transformers (default: {VLM_DEFAULT_MODE})")
+    vlm.add_argument("--vlm-arm", choices=sorted(VLM_ARMS),
+                     help="which pinned model, adapter and decoding (default: the mode's, "
+                          + ", ".join(f"{mode} {arm}" for mode, arm in sorted(VLM_MODES.items())) + ")")
+    vlm.add_argument("--vlm-device", choices=("auto", "cpu", "cuda"), help="VLM device (default: CUDA when available, otherwise CPU; heavy: CUDA only)")
     vlm.add_argument("--vlm-max-new-tokens", type=int, metavar="N", help=f"generation limit per page (default: {VLM_MAX_NEW_TOKENS})")
+    vlm.add_argument("--vlm-batch", type=int, metavar="N", help="heavy: pages per vLLM batch (default: 32)")
+    vlm.add_argument("--vlm-merged-dir", metavar="DIR", help="heavy: where the merged bf16 model is kept (default: under the model cache)")
     return parser
 
 
@@ -314,13 +327,14 @@ def _main(argv: list[str] | None = None) -> int:
         parser.error(f"a {'Word' if fmt == 'docx' else 'workbook'} file is not shown on a terminal: give -o FILE.{fmt}, or redirect the output")
     try:
         vlm = None
-        if any(value is not None for value in (args.vlm_base, args.vlm_adapter, args.vlm_arm, args.vlm_device,
-                                               args.vlm_max_new_tokens)):
-            if args.vlm_base is None or args.vlm_adapter is None:
-                raise ValueError("the VLM reader needs --vlm-base and --vlm-adapter")
-            vlm = VlmConfig(args.vlm_base, args.vlm_adapter, arm=args.vlm_arm or VLM_DEFAULT_ARM,
+        if any(value is not None for value in (args.vlm_base, args.vlm_adapter, args.vlm_mode, args.vlm_arm, args.vlm_device,
+                                               args.vlm_max_new_tokens, args.vlm_batch, args.vlm_merged_dir)):
+            if args.vlm_base is None:
+                raise ValueError("the VLM reader needs --vlm-base")
+            vlm = VlmConfig(args.vlm_base, args.vlm_adapter, arm=args.vlm_arm, mode=args.vlm_mode,
                             device=args.vlm_device or "auto",
-                            max_new_tokens=VLM_MAX_NEW_TOKENS if args.vlm_max_new_tokens is None else args.vlm_max_new_tokens)
+                            max_new_tokens=VLM_MAX_NEW_TOKENS if args.vlm_max_new_tokens is None else args.vlm_max_new_tokens,
+                            batch=32 if args.vlm_batch is None else args.vlm_batch, merged_dir=args.vlm_merged_dir)
         handwriting = None
         if args.handwriting is not None:
             handwriting = HandwritingConfig(
@@ -430,7 +444,7 @@ def _main(argv: list[str] | None = None) -> int:
             raise
         print(f"heocr: {exc}", file=sys.stderr)
         return 1
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, VlmUnavailable) as exc:
         print(f"heocr: {exc}", file=sys.stderr)
         return 1
     if fmt == "csv":
