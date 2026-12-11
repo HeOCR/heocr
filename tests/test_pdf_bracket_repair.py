@@ -4,11 +4,43 @@ import unittest
 from unittest.mock import patch
 
 import heocr
+from heocr.contract import Block, Document, Line
 from heocr.pdf.reader import _repair_latin_wraps, _repair_rtl_brackets, _repair_witnessed_punctuation
+from heocr.pdf.tables import CellRepairs
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
+from tests.test_pdf_lines import WORD_SPACE, visual
 
 
 class PdfBracketRepairTest(unittest.TestCase):
+    def test_mixed_cell_uses_witnesses_only_when_the_brackets_balance(self):
+        atoms = visual(")FM", WORD_SPACE, "-", WORD_SPACE, "תורעה)")
+        atoms[0].pdf_punctuation = ")"
+        atoms[-1].pdf_punctuation = "("
+        ledger = CellRepairs()
+        self.assertEqual(ledger.text(atoms, True), "(הערות - FM)")
+        self.assertEqual(ledger.punctuation[(")", "(")], 1)
+        self.assertEqual(CellRepairs(on=False).text(atoms, True), ")הערות - FM)")
+        atoms[0].pdf_punctuation = "("
+        self.assertEqual(CellRepairs().text(atoms, True), ")הערות - FM)")
+
+    def test_slash_reference_can_cross_aligned_single_line_blocks(self):
+        first = "לפי הכתוב )/ABC"
+        second = "DEF( נוספה הערה"
+
+        def block(text, bbox):
+            return Block("text", text, source="text_layer", page=0, direction="rtl", bbox=bbox,
+                         lines=[Line(text, bbox)])
+
+        for next_bbox, expected in (([100, 111, 200, 123], ["לפי הכתוב (ABC/", "DEF) נוספה הערה"]),
+                                    ([100, 131, 200, 143], [first, second]),
+                                    ([220, 111, 320, 123], [first, second])):
+            with self.subTest(next_bbox=next_bbox):
+                blocks = [block(first, [100, 100, 200, 112]), block(second, next_bbox)]
+                doc = Document("0" * 64, 0, "pdf", "signature", blocks=blocks)
+                _repair_latin_wraps(doc)
+                self.assertEqual([item.text for item in blocks], expected)
+                self.assertEqual([item.lines[0].text for item in blocks], expected)
+
     def test_short_pdf_repairs_complete_inline_pairs_without_document_votes(self):
         expected = ["לפי השלט הישן (1746) התחיל המופע ליד הנהר.",
                     "הזמנו מקום (שורה 47) עבור הקבוצה הירוקה."]

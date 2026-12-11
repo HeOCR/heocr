@@ -35,6 +35,16 @@ def text(atoms, rtl=True) -> str:
 
 
 class PunctuationSpacingTest(unittest.TestCase):
+    def test_latin_label_in_separately_drawn_rtl_objects(self) -> None:
+        atoms = visual("ךשמה", WORD_SPACE, "(ABC)", WORD_SPACE, "Exports")
+        # Positions follow the drawing. Stream indices give each native object's position in the RTL phrase.
+        self.assertEqual(text(atoms), "ABC) Exports( המשך")
+        for atom, index, run in zip(atoms[4:], (19, 15, 16, 17, 13, 2, 3, 4, 5, 6, 7, 8),
+                                    (4, 3, 3, 3, 2, 1, 1, 1, 1, 1, 1, 1)):
+            atom.index = index
+            atom.run = (run, 1)
+        self.assertEqual(text(atoms), "Exports (ABC) המשך")
+
     def test_uniform_letter_spacing_in_justified_hebrew_keeps_word_breaks(self) -> None:
         for expected in ("פרחים מפוזרים בשביל הירוק", "החלון נשאר פתוח"):
             for tracking, word_gap in ((2.6, 8.5), (-1.2, 1.0), (-2.0, -1.3), (0, WORD_SPACE)):

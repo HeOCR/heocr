@@ -441,9 +441,30 @@ def _latin_around(types: list[str], texts: list[str], i: int, j: int, lead: bool
 
 SUB_LEVEL_UNITS = 3  # a sub-level in brackets after a number ("76(1)", "77(2)(a)", "(iv)") holds at most this many glyphs
 _SUB_LEVEL_PAIRS = {"(": ("(", ")"), ")": ("(", ")"), "[": ("[", "]"), "]": ("[", "]")}
+_SEPARATE_LATIN_LABEL = re.compile(r" *(?P<label>\([A-Z][A-Z0-9]+\)|\[[A-Z][A-Z0-9]+\]) (?P<word>[A-Za-z]+) *$")
 
 
-def _latin_brackets(texts: list[str], types: list[str], resolved: list[str], lead: bool) -> None:
+def _separate_latin_label(units, texts, resolved, i: int, j: int) -> None:
+    """A page can draw `Word (ABC)` as distinct runs in right-to-left order."""
+    match = _SEPARATE_LATIN_LABEL.fullmatch("".join(texts[i:j]))
+    if not match or any(len(text) != 1 for text in texts[i:j]):
+        return
+    start, end = i + match.start("label"), i + match.end("label") - 1
+    word_end = i + match.end("word") - 1
+    opening, closing = units[start][1], units[end][1]
+    label_start, label_end, word = units[start + 1][1], units[end - 1][1], units[word_end][1]
+    if (not all((opening, closing, label_start, label_end, word))
+            or len({opening.run, closing.run, label_start.run, word.run}) != 4
+            or not all(atom.run[0] for atom in (opening, closing, label_start, label_end, word))
+            or label_start.run != label_end.run
+            or not word.index < closing.index < label_start.index <= label_end.index < opening.index):
+        return
+    # Both brackets and the space between the Latin objects take the paragraph's direction.
+    texts[start], texts[end] = texts[end], texts[start]
+    resolved[start] = resolved[end] = resolved[end + 1] = "R"
+
+
+def _latin_brackets(units, texts: list[str], types: list[str], resolved: list[str], lead: bool) -> None:
     """Brackets of a Latin reference inside an RTL line ("Article 76(1)", "§75(1)", "(Annual Report)").
 
     The page shows them as written, but producers map their glyphs either way, sometimes both ways
@@ -466,6 +487,8 @@ def _latin_brackets(texts: list[str], types: list[str], resolved: list[str], lea
         while j < n and types[j] not in ("R", "S"):
             j += 1
         if any(types[k] == "L" or "§" in texts[k] for k in range(i, j)) or (lead and j == n):
+            if i > 0 and types[i - 1] == "R":
+                _separate_latin_label(units, texts, resolved, i, j)
             attached: set[int] = set()
             k = i + 1
             while k < j:
@@ -814,7 +837,7 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
     if rtl:
         runs = [atom.run if atom is not None else (0, 0) for _, atom in units]
         resolve_formulas(texts, types, resolved, runs)
-        _latin_brackets(texts, types, resolved, latin_lead)
+        _latin_brackets(units, texts, types, resolved, latin_lead)
         resolve_formulas(texts, types, resolved, runs)  # they are settled, whatever stands beside them
     elif "R" in types and "L" in types:
         _hebrew_in_ltr(texts, types, resolved)

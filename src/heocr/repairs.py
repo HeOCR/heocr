@@ -120,7 +120,9 @@ LATIN_WRAP_BRACKETS = Rule(
         "stretch with no Hebrew letter holding exactly one round bracket, with no letter or digit between "
         "the last Hebrew letter and it; the next starts with such a stretch holding exactly one, with no "
         "letter or digit between it and the first Hebrew letter; a Latin letter or § lies between the two; "
-        "the rest of each line holds an even number of round brackets; and the two do not read as a pair"
+        "the rest of each line holds an even number of round brackets; and the two do not read as a pair. "
+        "Across separately grouped, aligned lines, a leading slash misplaced by inverse bidi can also "
+        "be returned to the end of the first uppercase identifier when a second one completes the pair."
     ),
 )
 
@@ -625,6 +627,14 @@ def unpaired_brackets(text: str) -> int:
     return alone + len(opened)
 
 
+def pdf_bidi_brackets(text: str, witnessed: dict[int, str]) -> tuple[str, Counter]:
+    """Use mixed-direction bracket witnesses when they leave fewer unpaired brackets."""
+    revised, changes = pdf_bidi_punctuation(text, witnessed)
+    if changes and unpaired_brackets(revised) < unpaired_brackets(text):
+        return revised, changes
+    return text, Counter()
+
+
 def mirror_brackets(text: str, lead: bool = False) -> str:
     """Every bracket mirrored, except a Latin reference's sub-levels (``latin_sub_levels``)."""
     keep = latin_sub_levels(text, lead)
@@ -672,6 +682,8 @@ def continues_latin(previous: str) -> bool:
 _ROUND = re.compile(r"[()]")
 _HEBREW_LETTER = re.compile(r"[\u05d0-\u05ea]")
 _HEAD = re.compile(r"^[^\u05d0-\u05ea]*")
+_SLASH_WRAP_END = re.compile(r"[\u05d0-\u05ea] (?P<bracket>[()])/(?P<identifier>[A-Z]{2,8})$")
+_SLASH_WRAP_START = re.compile(r"[A-Z]{2,8}(?P<bracket>[()]) [\u05d0-\u05ea]")
 
 
 def latin_wrap_brackets(text: str) -> tuple[str, Counter]:
@@ -706,6 +718,26 @@ def latin_wrap_brackets(text: str) -> tuple[str, Counter]:
         lines[k] = first[: tail_at + o] + "(" + first[tail_at + o + 1 :]
         lines[k + 1] = second[:c] + ")" + second[c + 1 :]
     return "\n".join(lines), changes
+
+
+def latin_slash_wrap(first: str, second: str) -> tuple[tuple[str, Counter], tuple[str, Counter]]:
+    """Read a slash-delimited pair of Latin identifiers split between aligned Hebrew lines."""
+    end = _SLASH_WRAP_END.search(first)
+    start = _SLASH_WRAP_START.match(second)
+    if not (end and start and not unpaired_brackets(first[:end.start()])
+            and not unpaired_brackets(second[start.end():])):
+        return (first, Counter()), (second, Counter())
+
+    first_changes = Counter({("slash before Latin identifier", "slash after Latin identifier"): 1})
+    second_changes: Counter = Counter()
+    if end["bracket"] == ")":
+        first_changes[("U+0029", "(")] += 1
+    if start["bracket"] == "(":
+        second_changes[("U+0028", ")")] += 1
+    first = first[:end.start("bracket")] + "(" + end["identifier"] + "/"
+    at = start.start("bracket")
+    second = second[:at] + ")" + second[at + 1:]
+    return (first, first_changes), (second, second_changes)
 
 
 def brackets_mirrored_in(units: list[str]) -> bool:
