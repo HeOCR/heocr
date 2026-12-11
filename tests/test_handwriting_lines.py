@@ -142,21 +142,22 @@ class ReconsiderTest(TestCase):
         for written, confidence, chosen in (("שלום רב לכם", 0.6, True), ("שלום", 0.9, True), ("שלום", 0.8, False)):
             with self.subTest(written=written, confidence=confidence):
                 doc = document()
-                printed(doc, "ספר טוב", line_crop=True, score=0.6)                  # under PRINT_SURE
+                printed(doc, "ספר טוב", line_crop=True, score=0.4)                  # a weak line-crop reading
                 self.run_with(doc, StandIn(written, confidence))
                 self.assertEqual(doc.blocks[0].text, written if chosen else "ספר טוב")
                 self.assertEqual(doc.pages[0].signals["handwriting_lines"]["chosen"], chosen)
 
-    def test_a_line_crop_reading_the_router_scores_sure_is_never_replaced(self):
-        # 0.4.10: a printed line read well (rendered fonts unlike the handwriting reader's training) keeps its reading,
-        # even when the handwriting reader reads more "words" or is sure
-        for written, confidence in (("ספר טוב מאוד היום", 0.7), ("שלום רב", 0.95)):
-            with self.subTest(written=written, confidence=confidence):
-                doc = document()
-                printed(doc, "ספר טוב", line_crop=True, score=handwriting_lines.PRINT_SURE)
-                self.run_with(doc, StandIn(written, confidence))
-                self.assertEqual(doc.blocks[0].text, "ספר טוב")
-                self.assertFalse(doc.pages[0].signals["handwriting_lines"]["chosen"])
+    def test_a_line_crop_reading_not_scored_weak_is_never_replaced(self):
+        # as in 0.4.8.4: a printed line read without a weak score (rendered fonts, Yiddish, unlike the handwriting
+        # reader's training) keeps its reading, even when the handwriting reader reads more "words" or is sure
+        for score in (None, handwriting_lines.WEAK_SCORE, 0.6):
+            for written, confidence in (("ספר טוב מאוד היום", 0.7), ("שלום רב", 0.95)):
+                with self.subTest(score=score, written=written, confidence=confidence):
+                    doc = document()
+                    printed(doc, "ספר טוב", line_crop=True, score=score)
+                    self.run_with(doc, StandIn(written, confidence))
+                    self.assertEqual(doc.blocks[0].text, "ספר טוב")
+                    self.assertFalse(doc.pages[0].signals["handwriting_lines"]["chosen"])
 
     def test_lines_the_paper_hid_from_the_page_reader_are_read_band_by_band(self):
         doc = document()
