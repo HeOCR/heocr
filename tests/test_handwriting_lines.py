@@ -132,7 +132,7 @@ class ReconsiderTest(TestCase):
 
     def test_well_read_print_line_is_kept_when_the_print_line_reader_is_surer(self):
         doc = document()
-        printed(doc, "ספר טוב מאוד", line_crop=True, score=0.91)
+        printed(doc, "ספר טוב מאוד", line_crop=True, score=0.6)
         self.run_with(doc, StandIn("שלום רב לכם היום", 0.9), print_line=LineReading("ספר טוב מאוד", 0.97))
         self.assertEqual(doc.blocks[0].text, "ספר טוב מאוד")
         self.assertEqual(doc.pages[0].signals["handwriting_lines"]["reason"], "line_crop")
@@ -147,17 +147,22 @@ class ReconsiderTest(TestCase):
                 self.assertEqual(doc.blocks[0].text, written if chosen else "ספר טוב")
                 self.assertEqual(doc.pages[0].signals["handwriting_lines"]["chosen"], chosen)
 
-    def test_a_line_crop_reading_not_scored_weak_is_never_replaced(self):
-        # as in 0.4.8.4: a printed line read without a weak score (rendered fonts, Yiddish, unlike the handwriting
-        # reader's training) keeps its reading, even when the handwriting reader reads more "words" or is sure
-        for score in (None, handwriting_lines.WEAK_SCORE, 0.6):
-            for written, confidence in (("ספר טוב מאוד היום", 0.7), ("שלום רב", 0.95)):
-                with self.subTest(score=score, written=written, confidence=confidence):
-                    doc = document()
-                    printed(doc, "ספר טוב", line_crop=True, score=score)
-                    self.run_with(doc, StandIn(written, confidence))
-                    self.assertEqual(doc.blocks[0].text, "ספר טוב")
-                    self.assertFalse(doc.pages[0].signals["handwriting_lines"]["chosen"])
+    def test_a_scored_non_weak_crop_requires_sure_handwriting(self):
+        threshold = handwriting_lines.SCORED_CROP_HANDWRITING_SURE
+        for score, confidence, chosen in (
+            (None, 0.99, False),
+            (handwriting_lines.WEAK_SCORE, threshold - 0.001, False),
+            (handwriting_lines.WEAK_SCORE, threshold, True),
+            (0.6, threshold + 0.001, True),
+            (handwriting_lines.PRINT_SURE, 0.99, False),
+        ):
+            with self.subTest(score=score, confidence=confidence):
+                doc = document()
+                page = printed(doc, "ספר טוב", line_crop=True, score=score)
+                written = "שלום רב לכם היום"
+                self.run_with(doc, StandIn(written, confidence))
+                self.assertEqual(doc.blocks[0].text, written if chosen else "ספר טוב")
+                self.assertEqual(page.signals["handwriting_lines"]["chosen"], chosen)
 
     def test_lines_the_paper_hid_from_the_page_reader_are_read_band_by_band(self):
         doc = document()
@@ -187,7 +192,7 @@ class ReconsiderTest(TestCase):
 
     def test_a_pointed_print_reading_is_never_replaced(self):
         doc = document()
-        printed(doc, "שָׁלוֹם רַב לָכֶם", line_crop=True, score=0.3)
+        printed(doc, "שָׁלוֹם רַב לָכֶם", line_crop=True, score=0.6)
         self.run_with(doc, StandIn("ספר טוב מאוד היום", 0.99))
         self.assertEqual(doc.blocks[0].text, "שָׁלוֹם רַב לָכֶם")
         self.assertFalse(doc.pages[0].signals["handwriting_lines"]["chosen"])
