@@ -4821,7 +4821,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             _flag_blocks_at(doc, first, box, "covered_by_stamp")
         own = [] if page_failed else overprint.stamp_lines(engine, inked, reading_image, stamps, scale * 72, lambda: time_up(doc))
         if own:
+            stamp_start = len(doc.blocks)
             read += _ocr_blocks(doc, index, engine, OcrResult(own), scale, flags=["ocr_stamp_text"])
+            combined, removed = overprint.coalesce(doc.blocks[first:stamp_start], doc.blocks[stamp_start:], untabled.lines, scale)
+            doc.blocks[first:] = combined
+            read -= removed
     if digit_rows:
         signals["ocr_digit_boxes"] = {"read": sum(r.text is not None for r in digit_rows), "unsure": sum(r.text is None for r in digit_rows),
                                       "check_digit": [[round(v / scale, 1) for v in r.bbox] for r in digit_rows if not r.check]}

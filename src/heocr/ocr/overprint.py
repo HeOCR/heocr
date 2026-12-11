@@ -7,7 +7,9 @@ sure of are reported as covered.
 """
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
+from statistics import mean
 
 from heocr.ocr.tesseract import OcrLine, OcrUnavailable
 from heocr.ocr.tickboxes import _blobs
@@ -31,6 +33,7 @@ TOUCH_PT = 1.5  # ... or coloured ink lies against the print over this many squa
 AWAY = 0.4  # share of a patch's other ink that stands clear of the print
 STAMP_SURE = 85.0  # mean confidence from which the stamp's own text is given
 COVERED_BELOW = 70.0  # a word under a patch read with less confidence is reported
+ALTERNATIVE_GAIN = 15.0  # confidence points needed to replace a weak first reading
 BLOCK_PSM = 6
 
 
@@ -207,6 +210,61 @@ def stamp_lines(engine, image, cleaned, patches: list[Patch], dpi: float, stop=l
                 move = lambda b: [b[0] + x0, b[1] + y0, b[2] + x0, b[3] + y0]
                 found.append(replace(line, bbox=move(line.bbox), words=[replace(w, bbox=move(w.bbox)) for w in line.words]))
     return found
+
+
+def _same_row(a, b):
+    return all(
+        min(a[axis + 2], b[axis + 2]) - max(a[axis], b[axis])
+        >= share * max(a[axis + 2] - a[axis], b[axis + 2] - b[axis]) > 0
+        for axis, share in enumerate((0.90, 0.85))
+    )
+
+
+def coalesce(ordinary, stamps, first_lines, scale):
+    """Use a strong alternative in place when it rereads a complete weak paragraph."""
+    raw = defaultdict(list)
+    for line in first_lines:
+        if line.confidences:
+            raw[line.text].append(([v / scale for v in line.bbox], mean(line.confidences)))
+
+    def weak(line, stronger):
+        scores = [confidence for box, confidence in raw.get(line.text, ()) if _same_row(line.bbox, box)]
+        return len(scores) == 1 and scores[0] <= STAMP_SURE - 10 and stronger - scores[0] >= ALTERNATIVE_GAIN
+
+    def anchors(block):
+        return {word for word in block.text.split() if len(word) >= 3 and word.isalpha()}
+
+    def digits(text):
+        return [ch for ch in text if ch.isdecimal()]
+
+    matches = {}
+    for i, new in enumerate(stamps):
+        stronger = (new.ocr or {}).get("mean_confidence")
+        if not new.lines or len(new.lines) < 2 or stronger is None or stronger < STAMP_SURE:
+            continue
+        choices = [
+            j for j, old in enumerate(ordinary)
+            if old.kind == "text" and old.source == "ocr" and "covered_by_stamp" in old.flags
+            and old.lines and len(old.lines) == len(new.lines)
+            and len(anchors(old) & anchors(new)) >= 2
+            and all(_same_row(a.bbox, b.bbox) and weak(a, stronger) and digits(a.text) == digits(b.text)
+                    for a, b in zip(old.lines, new.lines))
+        ]
+        if len(choices) == 1:
+            matches[i] = choices[0]
+
+    use = Counter(matches.values())
+    replacements = {j: i for i, j in matches.items() if use[j] == 1}
+    if not replacements:
+        return ordinary + stamps, 0
+    expanded = list(ordinary)
+    removed = 0
+    for j, i in replacements.items():
+        removed += sum(not ch.isspace() for ch in ordinary[j].text)
+        expanded[j] = stamps[i]
+        expanded[j].flags.append("ocr_stamp_text_reconciled")
+    expanded.extend(stamp for i, stamp in enumerate(stamps) if i not in replacements.values())
+    return expanded, removed
 
 
 def covered(lines, patches: list[Patch]) -> list[list[float]]:

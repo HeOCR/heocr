@@ -1186,6 +1186,7 @@ A stamp over a name joins its letters, and OCR misreads the line or drops it. On
 - `all` (`ocr_under_stamps=True`): also ink that is paler than the print, and grey shading behind a value. On a page copied several times, a thin line can be paler than the rest too, and some of it can be lost.
 
 - What the stamp itself says is read on its own, and given after the page's text when it reads surely (block flag `ocr_stamp_text`).
+- A confident reading of the same complete multi-line paragraph replaces its weak first reading in place (block flag `ocr_stamp_text_reconciled`).
 - A word under such ink that was not read surely is listed in the page's signal `ocr_under_stamps`, and its block has the flag `covered_by_stamp`. Check such words and figures against the page.
 - Ink as dark as the print, such as a black pen or anything on a black-and-white scan or fax, cannot be told from it and stays.
 - `--ocr-under-stamps off` (`ocr_under_stamps=False`) turns it off. Photographs are not covered.
