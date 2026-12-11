@@ -608,6 +608,12 @@ For phone pages, enable the phone proposal route as well.
 
 ### Form label and value associations
 
+For native PDF forms, use `heocr application.pdf -f json`. Its `form_fields`
+array contains text, checkbox, radio and dropdown values from AcroForm and
+separately positioned values from supported flattened boxes. Every entry has
+the label, value, zero-based page index and field box. See the
+[JSON record](record.md#native-pdf-form-fields).
+
 Use `--form-fields -f json` (Python `form_fields=True`) to include
 `checks.form_fields` on supported form blocks. Each association gives the
 label, value, evidence method and originating row/column or line boxes.

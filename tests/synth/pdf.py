@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 ADVANCE = {" ": 250}
@@ -159,7 +160,8 @@ def lines_block(texts: list[str], *, right: float = 545.0, top: float = 780.0, l
     return [TextLine(text, right, top - i * leading, size) for i, text in enumerate(texts)]
 
 
-def make_pdf(pages: list[PdfPage]) -> bytes:
+def make_pdf(pages: list[PdfPage], *,
+             add_form: Callable[[dict[int, bytes], list[int], Callable[[bytes], int]], None] | None = None) -> bytes:
     objects: dict[int, bytes] = {}
     next_id = [3]
 
@@ -367,6 +369,8 @@ def make_pdf(pages: list[PdfPage]) -> bytes:
                 link = new(f"<< /Type /Annot /Subtype /Link /Rect [{rect}] /Dest [{page_id} 0 R /XYZ {x:g} {y:g} 0] >>".encode())
                 links.append(f"{link} 0 R")
             objects[page_id] = objects[page_id][:-2] + f" /Annots [{' '.join(links)}] >>".encode()
+    if add_form is not None:
+        add_form(objects, page_ids, new)
     out = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
     offsets = {}
     for oid in sorted(objects):

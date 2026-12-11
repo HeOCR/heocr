@@ -1119,6 +1119,8 @@ def read_pdf(body: bytes, doc: Document) -> None:
     import pypdfium2 as pdfium
     import pypdfium2.version as pdfium_version
 
+    from heocr.pdf.acroform import AcroForm
+
     doc.components["pypdfium2"] = str(pdfium_version.PYPDFIUM_INFO)
     doc.components["pdfium"] = str(pdfium_version.PDFIUM_INFO)
     try:
@@ -1128,7 +1130,9 @@ def read_pdf(body: bytes, doc: Document) -> None:
         doc.unread.append(Unread(scope="document", reason=reason, detail=str(exc)[:200]))
         doc.flags.append("not_read")
         return
+    forms = None
     try:
+        forms = AcroForm(pdf, doc)
         doc.page_count = len(pdf)
         if doc._table_proposer is not None:
             doc._pdf_body = body
@@ -1151,14 +1155,20 @@ def read_pdf(body: bytes, doc: Document) -> None:
                 break
             failed = call_failures(doc)
             first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
+            first_field = len(doc.form_fields)
             try:
                 page = pdf[index]
                 try:
                     _read_page(doc, index, page, eth_fonts, font_maps, doc._shifted_fonts, digit_fonts)
+                    try:
+                        forms.collect(doc, page, doc.pages[-1], first_field)
+                    except (pdfium.PdfiumError, MemoryError):
+                        doc.pages[-1].flags.append("pdf_acroform_unread")
                 finally:
                     page.close()
             except (pdfium.PdfiumError, MemoryError) as exc:  # one page that cannot be loaded or rendered does not lose the others
                 del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+                del doc.form_fields[first_field:]
                 _page_unreadable(doc, pdf, index, exc)
                 continue
             failed = call_failures(doc) - failed
@@ -1172,6 +1182,7 @@ def read_pdf(body: bytes, doc: Document) -> None:
                 record.flags.append("ocr_call_failed")
                 record.signals["ocr_calls_failed"] = failed
             _report_page_text_losses(doc, record, first_unread)
+        forms.finish(doc)
         doc.font_maps += digit_fonts.records()
         if doc.options.get("check_numbers"):
             _check_numbers(doc, pdf, doc.options["check_numbers"])
@@ -1193,6 +1204,8 @@ def read_pdf(body: bytes, doc: Document) -> None:
 
             routes.detect_pointed(doc, pages, preview)
     finally:
+        if forms is not None:
+            forms.close()
         pdf.close()
     if doc.options.get("repairs", True):
         _repair_rtl_brackets(doc)
@@ -1718,7 +1731,12 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         return
     # Ruled tables first: their characters go to cells, the rest to lines (D3b).
     rules = rulings(page) if stats.paths else ([], [])
-    tables = find_tables(*rules)
+    field_boxes = [] if not text.invisible and "text_layer_is_ocr" not in flags else None
+    tables = find_tables(*rules, boxes=field_boxes)
+    if field_boxes:
+        from heocr.pdf.form_fields import boxed_fields
+
+        doc.form_fields.extend(boxed_fields(index, text.atoms, field_boxes))
     table_flags = sorted({f for t in tables if not t.rows for f in t.flags if f == "table_grid_unresolved"})
     if not tables and "text_layer_is_ocr" in flags and not layer.sideways and not page.get_rotation():
         # Someone's OCR over a scan: the rulings are in the image (an outside retest's light-ruled forms).

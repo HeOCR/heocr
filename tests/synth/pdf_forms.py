@@ -1,0 +1,102 @@
+"""Invented Hebrew forms with explicit widget dictionaries and flat vector boxes."""
+
+from tests.synth.pdf import PdfPage, TextLine, make_pdf
+
+
+def _string(value: str) -> str:
+    return "<feff" + value.encode("utf-16-be").hex() + ">"
+
+
+def acro_form(*, xfa: bool = False, stale_check: bool = False, painted_value: bool = False) -> bytes:
+    def add(objects, pages, new):
+        page, continuation = pages
+
+        def stream(width, height, paint):
+            ink = paint.encode()
+            return new(f"<< /Subtype /Form /BBox [0 0 {width} {height}] /Length {len(ink)} >>\nstream\n".encode()
+                       + ink + b"\nendstream")
+
+        mark_frame = "0.5 w 1 1 12 12 re S"
+        off = stream(14, 14, mark_frame)
+        on = stream(14, 14, mark_frame + " 2 2 m 12 12 l 2 12 m 12 2 l S")
+        wide_frame = "0.5 w 1 1 138 18 re S"
+        word = " ".join(f"{x} 6 4 8 re f" for x in (108, 114, 120, 126, 132))
+        filled = stream(140, 20, wide_frame + " " + word)
+        empty = stream(140, 20, wide_frame)
+
+        def box(x, y, width=140, height=20):
+            return f"/Rect [{x} {y} {x + width} {y + height}]"
+
+        def appearance(export, selected):
+            return f"/AP << /N << /Off {off} 0 R /{export} {on} 0 R >> >> /AS /{export if selected else 'Off'}"
+
+        def widget(field: str, where: int, rect: str, ap: str = ""):
+            return new(f"<< /Type /Annot /Subtype /Widget /P {where} 0 R /F 4 {rect} {field} {ap} >>".encode())
+
+        text = widget(f"/FT /Tx /T (observer) /TU {_string('שם הצופה')} /V {_string('אלומה')} /DV (old)",
+                      page, box(200, 590), f"/AP << /N {filled} 0 R >>")
+        checked = widget(f"/FT /Btn /T (attach) /TU {_string('צרופה')} /V /Sent", page, box(324, 552, 14, 14),
+                         appearance("Sent", not stale_check))
+        unchecked = widget(f"/FT /Btn /T (loan) /TU {_string('השאלה')} /V /Off", page, box(324, 522, 14, 14),
+                           appearance("Borrow", False))
+        combo = widget(f"/FT /Ch /Ff 131072 /T (area) /TU {_string('אזור')} /V (south) /I [1] "
+                       f"/Opt [[(north) {_string('צפון')}] [(south) {_string('דרום')}]]", page, box(200, 480),
+                       f"/AP << /N {filled} 0 R >>")
+        blank = widget("/FT /Tx /T (remarks) /DV (default)", page, box(200, 440), f"/AP << /N {empty} 0 R >>")
+        radio = new(b"")
+        east = widget(f"/Parent {radio} 0 R", page, box(324, 408, 14, 14), appearance("East", False))
+        west = widget(f"/Parent {radio} 0 R", continuation, box(70, 510, 14, 14), appearance("West", True))
+        objects[radio] = (f"<< /FT /Btn /Ff 32768 /T (track) /TU {_string('מסלול')} /V /West "
+                          f"/Kids [{east} 0 R {west} 0 R] >>").encode()
+        xfa_entry = " /XFA [ (template) " + str(new(b"<< /Length 11 >>\nstream\n<template/>\nendstream")) + " 0 R ]" if xfa else ""
+        font = new(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+        form = new((f"<< /DA (/Helv 10 Tf 0 g) /DR << /Font << /Helv {font} 0 R >> >> "
+                    f"/Fields [{text} 0 R {checked} 0 R {unchecked} 0 R {combo} 0 R "
+                    f"{blank} 0 R {radio} 0 R]{xfa_entry} >>").encode())
+        objects[1] = objects[1][:-2] + f" /AcroForm {form} 0 R >>".encode()
+        for where, widgets in ((page, [text, checked, unchecked, combo, blank, east]), (continuation, [west])):
+            refs = " ".join(f"{item} 0 R" for item in widgets)
+            objects[where] = objects[where][:-2] + f" /Annots [{refs}] >>".encode()
+
+    top = PdfPage(width=500, height=700, crop=(20, 30, 480, 680), lines=[
+        TextLine(label, 444, y) for label, y in (("טופס מצפה", 640), ("שם הצופה:", 597), ("צרופה", 556),
+                                              ("השאלה", 526), ("אזור", 487), ("הערות", 447), ("מסלול מזרח", 411))
+    ])
+    if painted_value:
+        top.lines.append(TextLine("שם קודם", 327, 597, single_object=True))
+        top.vector_paths.append("200 590 140 20 re S")
+    return make_pdf([
+        top,
+        PdfPage(width=500, height=700, rotate=90, lines=[TextLine("המשך", 100, 548)]),
+    ], add_form=add)
+
+
+def xfa_shell() -> bytes:
+    def add(objects, pages, new):
+        packet = new(b"<< /Length 11 >>\nstream\n<template/>\nendstream")
+        form = new(f"<< /Fields [] /XFA {packet} 0 R >>".encode())
+        objects[1] = objects[1][:-2] + f" /AcroForm {form} 0 R /NeedsRendering true >>".encode()
+
+    return make_pdf([PdfPage(lines=[TextLine("העתק מודפס", 499, 760)])], add_form=add)
+
+
+def flat_form() -> bytes:
+    lines = [TextLine("רישום מדידות", 535, 752, 18)]
+    rows = [
+        ("שם האתר:", "גבעת אור", 683, True),
+        ("מזהה:", "R-402", 645, False),
+        ("כיוון", "מערב", 607, True),
+        ("סבב", "07", 569, False),
+    ]
+    frames = []
+    for label, value, y, rtl in rows:
+        lines.append(TextLine(label, 470, y + 6, single_object=True))
+        lines.append(TextLine(value, 352 if rtl else 286, y + 6, rtl=rtl, single_object=True))
+        frames.append(f"250 {y} 118 22 re S")
+    # An unrelated boxed caption, a blank field and an unmatched text run.
+    lines += [TextLine("תצוגה", 140, 500), TextLine("הערה:", 509, 499), TextLine("נמדד בבוקר", 510, 454)]
+    frames += ["64 492 95 24 re S", "250 492 118 22 re S"]
+    stacked = PdfPage(lines=[TextLine("מיקום:", 365, 650), TextLine("רכס מערבי", 353, 625, single_object=True),
+                             TextLine("קומה שנייה", 353, 607, single_object=True)],
+                      vector_paths=["250 600 118 40 re S"])
+    return make_pdf([PdfPage(lines=lines, vector_paths=frames), stacked])
