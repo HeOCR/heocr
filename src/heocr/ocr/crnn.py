@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
-from heocr.ocr.settle import digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
+from heocr.ocr.settle import SURE, digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
@@ -174,6 +174,19 @@ class LineReading(NamedTuple):
     signs: tuple[str, str] = ("", "")  # Tesseract's numbers and the model's where only a sign or a separator differs
 
 
+def _slash_between_words(text: str, first: str, words) -> str:
+    """Keep a confident slash where both readers agree on the two neighboring words."""
+    for match in re.finditer(r"(?<![א-ת])([א-ת]{2,})([ \t]*/[ \t]*)([א-ת]{2,})(?![א-ת])", first):
+        left, separator, right = match.groups()
+        source = next(word for word in match[0].split() if "/" in word)
+        if not any(word == source and confidence >= SURE for word, confidence in words):
+            continue
+        mistaken = re.compile(rf"(?<![א-ת]){left}[ \t]*ן[ \t]*{right}(?![א-ת])")
+        if len(mistaken.findall(text)) == 1:
+            text = mistaken.sub(lambda _: left + separator + right, text)
+    return text
+
+
 def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
     """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction, and
     with its look-alikes settled by it."""
@@ -191,7 +204,7 @@ def ordered_as(reading: LineReading, first: str, words=()) -> LineReading:
     signs = signed(first), signed(reading.text)
     if sorted(signs[0]) == sorted(signs[1]):
         signs = [], []
-    text = settle(reading.text, first, words)
+    text = _slash_between_words(settle(reading.text, first, words), first, words)
     seen, now = Counter(values(reading.text)), Counter(values(text))
     gone, new = list((seen - now).elements()), list((now - seen).elements())
     if sorted(re.sub(r"\D", "", number) for number in gone) == sorted(re.sub(r"\D", "", number) for number in new):  # "15.00" for the model's "1500"

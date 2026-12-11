@@ -20,6 +20,22 @@ from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
 class CrnnTest(unittest.TestCase):
+    def test_slash_mistaken_for_final_nun_requires_matching_words_and_confidence(self):
+        for seen, first in (
+            ("בדיקהן מדגם", "בדיקה / מדגם"),
+            ("בדיקה ןמדגם", "בדיקה /מדגם"),
+            ("בדיקהןמדגם", "בדיקה/מדגם"),
+        ):
+            with self.subTest(first=first):
+                words = [(word, 95) for word in first.split()]
+                self.assertEqual(ordered_as(LineReading(seen), first, words).text, first)
+                self.assertEqual(ordered_as(LineReading(seen), first, [(word, 40) for word, _ in words]).text, seen)
+        self.assertEqual(
+            ordered_as(LineReading("בדיקהן מסמך"), "בדיקה / מדגם", [("/", 95)]).text,
+            "בדיקהן מסמך",
+        )
+        self.assertEqual(ordered_as(LineReading("שעון כבד"), "שעון כבד", [("שעון", 95)]).text, "שעון כבד")
+
     def test_crop_and_ctc_alignment(self):
         self.assertEqual(line_box(Image.new("L", (100, 75)), [-0.5, 3.1, 105, 9.6], 2), (0, 6, 100, 20))
         self.assertEqual([input_width(w, h) for w, h in [(1, 400), (13, 8), (900, 1)]], [4, 52, 2048])
