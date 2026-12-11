@@ -8,11 +8,114 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **The light VLM mode keeps heocr's page when the 8B reading leaves numbers out (router v03).** The 8B arm `v4` can end a long table cleanly and still drop rows. With `mode="light"`, heocr's page is now kept when it shows at least 20 numbers (two digits or more) and the model's reading has fewer than 0.9 times as many (`signals.vlm.reason`: `fewer_numbers`; `options.vlm.router`: `v03`). This keeps more table values at some cost in table structure; a measured figure will show both. The heavy mode (`v6-32b`) and arm `v5` keep the v02 router. The default reading, without the VLM pass, is unchanged.
 - **Pointed print is read with the pointed model by default.** With the default model, a raster document whose first, middle and last pages show sustained vowel marks (a sample of up to nine lines a page, at least seven checked, five marked and a third marked) is read with `heocr-tess-pointed` and the print line reader, as `--ocr-model pointed` reads it, when that model is installed (`heocr --download-model pointed`). The sample now runs before the pages are read, and single-page images are sampled too. `options.ocr.model_route` records `reason: sustained_vowel_marks`, the requested default model and the sample's counts. Without the pointed model the record and the command line suggest it, as before. `--no-ocr-pointed` (`ocr_pointed=False`) keeps the default model. The sample reads at most three small previews and does not count against `time_limit` checks.
+
+## 0.4.11 (2026-12-12)
+
+- **Native PDF form fields are in the JSON record.** A fillable PDF form's text, checkbox, radio and dropdown values
+  are now in a new `form_fields` array of the document JSON, each with its label, value, zero-based page index and
+  field box (`heocr form.pdf -f json`). A checkbox's stored value wins over a stale drawn appearance, a radio group
+  gives the box of the selected option, and a dropdown also gives `display_value` when its label differs from its
+  stored value. On a flattened form, a value printed inside its own closed box is paired with its label when a colon
+  or a row of aligned fields supports it. An XFA form is read from its static page content and any AcroForm widgets,
+  and flagged `pdf_xfa_static_fallback`. PDFs without form fields are unchanged.
 - **English lines with a Hebrew phrase in a Hebrew PDF run left to right when their end says so.** A line of English text that ends in a number and a full stop ("... at 10:26.", "... costs 84.90 ₪."), or that carries two such marks with Hebrew words nearly as long as its English ones, is a left-to-right line even when it stands alone on a page of a Hebrew document. It was read right to left and came out reversed. Hebrew lines that end in a number and a full stop are unchanged.
 - **The opt-in heavy mode is the 32B table reader on vLLM; the 8B reader stays as the light mode.** `VlmConfig(base, adapter)` and `--vlm-base`/`--vlm-adapter` now read with heocr-vlm-documents v6 (arm `v6-32b`): Qwen3-VL-32B-Instruct (revision `0cfaf481`) with a HeOCR LoRA adapter (SHA-256 `fa1ccc7a…`), merged once into a bf16 copy that is kept on disk (keyed by the base revision and the adapter's SHA-256) and served with vLLM 0.11.0, pages in batches of 32. Greedy decoding, repetition penalty 1.05, at most 8,192 new tokens, stop only at the end token; the loop stop is a check on each finished reading, cut where the light mode would have stopped, then trimmed as before; router v02 as before. Accuracy is not measured on a held-out set yet (a registered test read on real scanned tables is pending). On one A100 80GB: 0.56–0.58 min/page, about $0.011–0.014 per page on community cloud and $0.020–0.022 on secure cloud, plus about 20–30 min of one-off start-up. Needs `heocr[heavy]` and one 80 GB CUDA GPU; without them `extract` raises `VlmUnavailable` before reading. The base may be a local snapshot or its pinned revision on Hugging Face (`hf://Qwen/Qwen3-VL-32B-Instruct@0cfaf481…`), checked file by file. The v6 adapter is published as `HeOCR/heocr-vlm-documents` (tag `v6.0`) after a memorization check, and its pinned commit is the heavy mode's default adapter. The GPU check reads the GPU's memory with `nvidia-smi`, so CUDA is not started before vLLM; scripts that call `extract` in heavy mode should still use an `if __name__ == "__main__":` guard. The light mode (`mode="light"`, `--vlm-mode light`) is the 8B arm `v4` on transformers, unchanged; `v5` stays available. New options: `--vlm-mode`, `--vlm-batch`, `--vlm-merged-dir`. The model card is in the guide.
 - **Word tables expose their repeating headers.** The structured record counts the leading header rows declared in Word, including headers made of several rows.
 - **Record:** Word and PowerPoint table cells expose generated list prefixes in `list_label_spans`. Structured readers can separate labels from paragraph text while keeping the visible cell reading intact.
 - **Mixed Hebrew and Latin PDF text keeps brackets with their labels.** A parenthesized Latin label drawn in separate native runs keeps its position in the phrase when the text stream gives the reading order. Mixed-direction table cells use witnessed bracket glyphs when they complete a pair. When two tightly aligned Hebrew lines split a slash-delimited pair of Latin identifiers, the slash stays after the first identifier and the brackets enclose both.
+- **Amounts in PDF tables keep their sign, currency and percent marks where they are drawn.** In a right-to-left
+  table of a PDF with a text layer, the text map can move an amount's minus or plus sign, currency sign, percent or
+  per-mille mark to the wrong side of the number. heocr now reads the order from the glyphs' positions when a single
+  text object shows the whole amount with the same digits, separators and marks, in ruled, shaded and borderless
+  tables; accounting brackets stay balanced. The cell keeps its original reading in `readings[]`, a corrected signed
+  amount carries `normalized_number`, and the repairs are logged as `pdf_cell_sign_order` and
+  `pdf_cell_amount_order` (off with `repairs=False`). Amounts already in the drawn order are unchanged.
+- **Dates in PDF tables keep their drawn order.** A year-first date written with spaces around its separators (such
+  as "2024 / 03 / 15") in a right-to-left table of a PDF could come out with its fields reversed. heocr restores the
+  drawn order when one text object shows the same fields and separator and they form a valid calendar date, keeps
+  the drawn spaces, and logs the change as `pdf_cell_date_order` (off with `repairs=False`). Compact dates and dates
+  drawn in separate text objects are unchanged.
+- **The phone profile works without the retired Modern v1 model.** `--profile phone-specialist` needed a local copy
+  of the Modern v1 model, which can no longer be downloaded. It still uses verified local Modern v1 weights when they
+  are installed; otherwise it reads with the pinned Modern Documents model, warns, and flags the document
+  `phone_model_fallback`. `heocr --download-model phone-specialist` installs that model, and a request for the old
+  model points to this command. If neither model is available, extraction stops with an error naming the install
+  command.
+- **Number warnings no longer turn off the line reader.** With `--ocr-flag-numbers` (`ocr_flag_numbers=True`) a
+  scanned page was read without heocr's line reader and its usual line recovery, so the option meant to annotate
+  numbers could change the text. The option now only adds its warnings; the text is read as without it.
+- **Text rows in a PDF's backing image that its text layer misses are read.** On a PDF page whose kept text layer
+  covers only part of the scanned image behind it, rows of text that show only in the image were reported unread.
+  heocr now reads just those rows, one line at a time with the layer's text and rulings masked, and adds a row when
+  the reading is confident and covers its band (flag `layer_scan_row_recovered`). The text layer's own lines are kept
+  as they were, and blank regions are not read.
+- **Line and word boundaries on modern Hebrew scans are checked against the ink.** Two rows read as one line are split
+  when each has its own words and the gap between them is white or a thin rule; a line read as two fragments is
+  rejoined when they share a baseline and the paragraph around them spans the join. A missing word space is restored,
+  or a split word rejoined, when both recognizers agree on the letters and the word boxes match the ink. This runs on
+  scans read with the bundled modern line reader; changes are logged as `ocr_scan_line_segments` and
+  `ocr_scan_word_boundaries`, and `--no-repairs` turns it off. Where the evidence is unclear the reading is kept.
+- **Clause numbers, dates and separators on modern Hebrew scans are confirmed on a close crop.** Where page OCR is in
+  doubt about a clause marker, one character of a date, or a colon or slash between words, heocr rereads a tight crop
+  and takes the new reading only when it matches the positioned OCR and the neighbouring words. A bare mark in the
+  margin becomes a clause number only when there is ink there and Tesseract and the line reader read the same thing.
+  At most eight crops are read per page. Accepted edits are logged as `ocr_admin_marks`; `--no-repairs` turns them
+  off.
+- **A clause number missed on a modern Hebrew scan is recovered from its neighbours.** When two nearby clause markers
+  share a printed margin and a row between them has ink at that place but no number, heocr reads that spot on its own
+  crop and inserts the number when Tesseract and the line reader agree on the digit and the words beside it. Under
+  the same crop limit and repair record (`ocr_admin_marks`) as above; `--no-repairs` turns it off.
+- **Administrative scans stay with the modern documents model.** A scanned form or official letter whose page holds
+  repeated administrative fields (a date, a reference number, an amount), or such labels with numbered rows, could be
+  routed to the old-print or literary model and read worse. When the models score close, these signals in up to 24
+  already-read lines now keep the page on the modern documents model. Pages with sustained vowel points, and pages
+  where a specialist model is clearly better, are routed as before.
+- **A paragraph under a stamp is no longer given twice.** When the reading with the stamp's ink removed was sure but
+  the page's first reading of the same paragraph was weak, both appeared, the second one out of reading order. The
+  sure reading now replaces the weak one in place (block flag `ocr_stamp_text_reconciled`) when it covers the same
+  rows, shares words and digits with it and is surer on every row. Distinct or ambiguous readings are kept as before.
+- **Questions that wrap over several lines keep their answers in scanned form tables.** On a PDF of a scanned form
+  with an OCR text layer, a grid with faint rulings beside a darker one was missed, and the first line of a question
+  that wraps could be split off into its own row, away from its answer. heocr now looks once more for faint closed
+  grids that match a grid it already found, and keeps a wrapped question's lines in one cell. A separate section
+  label still gets its own row.
+- **A form table row cut by a page break is kept as a table row.** On a scanned form PDF with a text layer, a single
+  question-and-answer row between faint rules at the foot of a page, and its continuation at the head of the next
+  page, were read as loose text. heocr now keeps them as table rows when the rules and columns agree with a grid on
+  the page (flag `table_page_edge_fragment`); text after the closing rule flows as ordinary text. `join_tables`
+  (`--join-tables`) links the two parts as one table.
+- **Bracketed Latin references in Hebrew PDF lines keep their place.** In a right-to-left line of a PDF with a text
+  layer, a reference number next to a Latin phrase in brackets could move inside the brackets, and nested or square
+  bracket groups could come out broken. A reference number now stays outside the Latin phrase, digits inside the
+  brackets stay with it, and balanced groups, nested ones included, keep their pairs. A compact identifier written
+  without a space before its bracket is unchanged.
+- **Numbers in PDFs saved by LibreOffice keep their digits.** LibreOffice can embed a font subset whose only character
+  table is an old Macintosh one, whose slots name unrelated glyphs. heocr's check of digit glyphs read that table as
+  evidence and could turn a correct number into other characters or leave its digits unread. Only Windows Unicode or
+  symbol tables now count as evidence. PDFs whose fonts really contradict their text map are corrected as before.
+- **A slash between two Hebrew words is no longer read as a final nun.** heocr's modern line reader could read a slash
+  between two Hebrew words (as in "and/or") as the letter ן. The slash is restored when Tesseract confidently reads it
+  in the same place, both neighbouring words agree exactly and the place is unique; the spacing around it is kept. An
+  ordinary final nun is unchanged.
+- **Clearly handwritten line crops with a middling print score go to the handwriting reader again.** Since 0.4.10 a
+  one-line image that the router scores 0.5 or more kept its print reading. Between 0.5 and 0.7, a handwriting
+  reading now replaces it when it reaches a confidence of 0.86 and wins the usual choice between the two readers.
+  Weakly scored and unscored crops, crops scored 0.7 or more, and pointed print are read as before.
+- **Opt-in print conventions for local line models.** A local line model built for print conventions (none ships with
+  heocr) can be told whether a page is `biblical`, `liturgical` or `modern` print with `--crnn-convention` (Python
+  `crnn_convention`). Without it, heocr infers the convention from cantillation marks and meteg in the first reading,
+  or from the model's own visual cue if it has one. A first reading that found a cantillation mark or meteg the model
+  cannot write is kept. The tag (or `auto`) is recorded in the document's CRNN options. Other models are unchanged.
+- **Opt-in pointing prior for printed vowel points.** With `heocr[nakdan]` installed, `--nakdan-model` and
+  `--nakdan-sha256` (Python `nakdan_model`, `nakdan_sha256`) add a local ONNX export of the CC BY 4.0
+  DictaBERT-large-char-menaked pointing model to a print-convention line model. On lines that already show points it
+  proposes vowel points, weighed against the line image; base letters, clear printed marks, meteg and rafe stay as
+  read. `scripts/export_nakdan.py` builds the export from the pinned release with its attribution, and the document
+  records its SHA-256. Off by default; it runs offline and slows the lines it reads.
+- **Pointed text from the print line reader has its marks in standard order.** The bundled print line reader could
+  write a dagesh before a vowel point on the same letter. Marks on each letter now come out in Unicode's canonical
+  order, in the text, the word records and the alternatives, with each mark's confidence kept. The letters and points
+  read are unchanged.
 
 ## 0.4.10 (2026-12-11)
 
