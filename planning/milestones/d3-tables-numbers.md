@@ -73,6 +73,8 @@ Each slice is its own PR from main. None is stacked.
 
 **Order:** D3a and D3f first, since they are small and independent. Then D3b and D3d in parallel, then D3c and D3e.
 
+**D3g15.** Recover one-row raster form fragments at a page edge when their rules and text agree with a closed grid's columns. Keep later prose in the page flow and make the recovered fragments eligible for D3g11 links.
+
 ## Measures
 
 Evaluation measures on D-bench, at pinned commits, following the proposal's §5.4. The relevant measures:

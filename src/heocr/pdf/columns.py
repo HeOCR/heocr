@@ -265,7 +265,7 @@ def _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height=
     moved = 0
     merged_into: dict[int, int] = {}
     for t, (block, xs) in enumerate(zip(blocks, grids)):
-        if t in merged_into or len(xs) < 3:
+        if t in merged_into or len(xs) < 3 or "table_page_edge_fragment" in block.flags:
             continue
         bottom = block.bbox[3]
         taken: list[int] = []
@@ -283,6 +283,7 @@ def _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height=
                 u
                 for u in range(t + 1, len(blocks))
                 if u not in merged_into
+                and "table_page_edge_fragment" not in blocks[u].flags
                 and len(grids[u]) == len(xs)
                 and all(abs(a - b) <= EDGE for a, b in zip(grids[u], xs))
                 and -2.0 <= blocks[u].bbox[1] - bottom <= near
