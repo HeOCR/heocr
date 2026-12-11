@@ -16,13 +16,14 @@ from heocr import VlmConfig, extract
 from heocr.cli import main
 from heocr.contract import Block, Document, Page, Unread
 from heocr.ocr import vlm
-from heocr.ocr.vlm import (ARMS, DEFAULT_ARM, PROMPT, PROMPT_SHA256, VlmReader, _base_revision, _verified_adapter, cut_rows,
+from heocr.ocr.vlm import (ARMS, MODES, PROMPT, PROMPT_SHA256, VlmReader, _base_revision, _verified_adapter, cut_rows,
                            keeps_heocr, periodic_tail, read_pages, repeated_rows, trim_loop)
 from heocr.table_export import table_grid
 
 TABLE = ('מסמך לדוגמה &amp; נספח\n\n<table dir="rtl"><tr><th rowspan="2">שם</th>'
          '<td colspan="2">סכום<br>בשקלים</td></tr><tr><td>17</td><td></td></tr></table>\n\nסוף')
-CONFIG = VlmConfig("private-base", "private-adapter", device="cpu")
+LIGHT = MODES["light"]  # the 8B arm on transformers (v4)
+CONFIG = VlmConfig("private-base", "private-adapter", mode="light", device="cpu")
 
 
 def tiff(pages=2):
@@ -104,7 +105,7 @@ class GenerateTest(unittest.TestCase):
 
     EOS, PREFIX = 99, 5
 
-    def reader(self, produced, arm=DEFAULT_ARM, max_new_tokens=8192):
+    def reader(self, produced, arm=LIGHT, max_new_tokens=8192):
         test = self
 
         class Tokenizer:
@@ -221,8 +222,8 @@ class PassTest(unittest.TestCase):
         self.assertIn("vlm_kept_heocr", second.flags)
         self.assertEqual(first.coverage["status"], "ocr")
         record = doc.to_dict()
-        self.assertEqual(record["options"]["vlm"]["arm"], DEFAULT_ARM)
-        self.assertEqual(record["options"]["vlm"]["adapter_sha256"], ARMS[DEFAULT_ARM].adapter_sha256)
+        self.assertEqual(record["options"]["vlm"]["arm"], LIGHT)
+        self.assertEqual(record["options"]["vlm"]["adapter_sha256"], ARMS[LIGHT].adapter_sha256)
         self.assertEqual(record["options"]["vlm"]["prompt_sha256"], hashlib.sha256(PROMPT.encode()).hexdigest())
         self.assertEqual(PROMPT_SHA256, hashlib.sha256(PROMPT.encode()).hexdigest())
         self.assertTrue(all(b["ocr"]["status"] == "unverified" for b in record["blocks"][:3]))
@@ -328,19 +329,19 @@ class PinsTest(unittest.TestCase):
             root = Path(tmp)
             (root / "adapter_config.json").write_text(json.dumps({"peft_type": "LORA"}))
             (root / "adapter_model.safetensors").write_bytes(b"weights")
-            config = VlmConfig("base", root)
+            config = VlmConfig("base", root, mode="light")
             with self.assertRaisesRegex(ValueError, "not the pinned"):
                 _verified_adapter(config)
-            arm = replace(ARMS[DEFAULT_ARM], adapter_sha256=hashlib.sha256(b"weights").hexdigest(),
+            arm = replace(ARMS[LIGHT], adapter_sha256=hashlib.sha256(b"weights").hexdigest(),
                           adapter_config_sha256=hashlib.sha256((root / "adapter_config.json").read_bytes()).hexdigest())
-            with patch.dict(vlm.ARMS, {DEFAULT_ARM: arm}):
+            with patch.dict(vlm.ARMS, {LIGHT: arm}):
                 self.assertEqual(_verified_adapter(config), root)
 
     def test_arms_are_complete_pins(self):
         for arm in ARMS.values():
             self.assertRegex(arm.adapter_sha256, r"\A[0-9a-f]{64}\Z")
             self.assertRegex(arm.adapter_config_sha256, r"\A[0-9a-f]{64}\Z")
-        self.assertIn(DEFAULT_ARM, ARMS)
+        self.assertIn(LIGHT, ARMS)
 
     def test_a_cache_snapshot_names_its_revision(self):
         rev = "0c351dd01ed87e9c1b53cbc748cba10e6187ff3b"

@@ -1000,48 +1000,115 @@ In Python, pass `handwriting=heocr.HandwritingConfig(model, sha256, mode="force"
 
 Successful lines are emitted in Kraken's reading order as `source: ocr` and `ocr.engine: kraken`, with page-point boxes and unverified confidence. Kraken and both model digests appear in the record. Wide images receive white padding below the original pixels to bound the segmenter's internal width. Boxes are clipped to the original image. The `handwriting_*` flags record the route or its fallback. Backend failure, an empty or incomplete reading, and padding beyond the pixel budget fall back to ordinary OCR. Ink outside recognized lines can mark a successful reading partial.
 
-## Whole-page VLM reading (opt-in heavy mode)
+## Whole-page VLM reading (opt-in heavy and light modes)
 
-**What it is for: table structure.** On HeOCR's development pages of tables it rebuilt the rows, columns and
-merged cells much more faithfully than heocr alone, while reading the cell values about as well as heocr does, not
-better. Use it when you need a table's layout; it does not make the text itself more accurate.
+**What it is for: table structure.** heocr first reads the document as it always does. Then every page it read by
+OCR, of a PDF or an image file, is read again by a whole-page vision model with a HeOCR LoRA adapter trained to write
+Hebrew pages as paragraphs and HTML tables, and one reading is kept per page. Pages with a text layer keep heocr's
+reading and are not sent to the model. Nothing of this is on by default, and neither mode runs on a laptop CPU in
+reasonable time.
 
-This is not on by default and does not run on a laptop CPU in reasonable time: it needs the `heocr[vlm]` extra
-(PyTorch, transformers 4.57.6, peft 0.18.1) and in practice one GPU with about 20 GB of memory (bf16). heocr first reads
-the document as it always does. Then every page it read by OCR, of a PDF or an image file, is read again by a
-whole-page vision model: Qwen3-VL-8B-Instruct (revision `0c351dd0`) with a HeOCR LoRA adapter trained to write
-Hebrew pages as paragraphs and HTML tables. For each page one reading is kept, by the *v02 router*:
+| | **heavy** (the default mode) | **light** |
+|---|---|---|
+| Model | heocr-vlm-documents v6: Qwen3-VL-32B-Instruct (revision `0cfaf481`) + LoRA adapter, merged into bf16 | heocr-vlm-documents v4: Qwen3-VL-8B-Instruct (revision `0c351dd0`) + LoRA adapter |
+| Engine | vLLM 0.11.0, pages in batches | HF transformers, one page at a time |
+| Arm | `v6-32b` | `v4` (or `v5`) |
+| Install | `pip install "heocr[heavy]"` (Linux, CUDA) | `pip install "heocr[vlm]"` |
+| Hardware | one CUDA GPU with 80 GB (A100 or H100 80GB); refused below 78 GiB | in practice one GPU with about 20 GB (bf16) |
+| Disk | the base (66.7 GB) and one merged copy of it (about 67 GB) | the base (about 17 GB) |
+
+**Heavy mode.** On HeOCR's development (DEV) table pages, on vlm-dev-v3 (42 real scanned CBS pages, DEV, with family
+overlap disclosed) value recall 97.9 vs 96.9 heocr; on vlm-dev-v2 value recall 86.1/83.2 (clean/scan) vs heocr
+80.3/79.7, TEDS about 45 vs about 19; merged-bf16 vLLM build. Measured on one A100 80GB with batches of 32 pages: 0.56–0.58 minutes per page, about $0.011–0.014 per
+page at community-cloud GPU prices and $0.020–0.022 on secure cloud, plus about 20–30 minutes of one-off start-up
+(downloading the base, merging the adapter, loading vLLM). The merged copy is kept on disk, so the merge is done once
+per base revision and adapter.
+
+**Light mode.** The 8B reader of 0.4.10, unchanged: on development table pages it rebuilds rows, columns and merged
+cells much more faithfully than heocr alone, and reads the cell values about as well as heocr does, not better.
+
+For each page one reading is kept, by the *v02 router*, in both modes:
 
 - heocr's page is kept when the model's reading has no table cell, or when the reading did not end cleanly (it hit
   the token limit, said `<incomplete/>`, or was stopped for looping) and has fewer than half as many words as heocr's page;
 - otherwise the model's page replaces heocr's, tables included.
 
-Pages with a text layer keep heocr's reading and are not sent to the model. Readings are greedy (the same input gives
-the same output), with a repetition penalty of 1.05 and a stop when the end of the reading starts repeating itself.
-Which adapter is used, and how it decodes, is a pinned *arm*: `--vlm-arm v4` (the default) or `v5`, which also stops on
-three identical table rows and reads a page that did not end cleanly a second time with a stronger penalty.
-The adapter files are checked against the arm's SHA-256 pins before they load.
+Readings are greedy, with a repetition penalty of 1.05, at most 8,192 new tokens per page, and a stop when the end of
+the reading starts repeating itself. In the heavy mode that stop is a check on each finished reading: it is cut where
+the light mode would have stopped (the first multiple of 16 tokens at which the tail repeats), then trimmed to one
+copy of the repeated part as in the light mode. A heavy reading can differ slightly with the other pages in its batch
+(vLLM's batched GPU kernels), not with the order of the pages. Arm `v5` (light) also stops on three identical table
+rows and reads a page that did not end cleanly a second time with a stronger penalty.
 
 ```sh
-heocr scan.pdf -f markdown --vlm-base /path/to/Qwen3-VL-8B-Instruct --vlm-adapter /path/to/adapter
+# heavy: a local snapshot of the 32B base, or its pinned revision from Hugging Face
+heocr scan.pdf -f markdown --vlm-base /path/to/Qwen3-VL-32B-Instruct --vlm-adapter /path/to/v6-adapter
+heocr scan.pdf -f markdown --vlm-base hf://Qwen/Qwen3-VL-32B-Instruct@0cfaf48183f594c314753d30a4c4974bc75f3ccb \
+    --vlm-adapter /path/to/v6-adapter --vlm-merged-dir /scratch/heocr-merged
+# light
+heocr scan.pdf -f markdown --vlm-mode light --vlm-base /path/to/Qwen3-VL-8B-Instruct --vlm-adapter /path/to/v4-adapter
 ```
 
 ```python
 from heocr import VlmConfig, extract
 
-document = extract("scan.pdf", vlm=VlmConfig(base=base_directory, adapter=adapter_directory))
+heavy = extract("scan.pdf", vlm=VlmConfig(base=base_32b, adapter=adapter_v6))
+light = extract("scan.pdf", vlm=VlmConfig(base=base_8b, adapter=adapter_v4, mode="light"))
 ```
 
-The adapter can also be a Hugging Face reference with a full commit, `hf://OWNER/REPO@COMMIT`; only its two adapter files
-are fetched. The base must be a local snapshot; when it is a Hugging Face cache snapshot its revision is checked.
-In the record, `options.vlm` names the arm, the base revision, the adapter and prompt SHA-256 and the router, and each
-page read by the model has `signals.vlm`: its status, whether the second reading was used, which reading was kept and
-why, the time and the SHA-256 of the model's text. A page the model's reading replaced has route `vlm` and the flag
-`vlm_unverified`; its blocks carry no word or cell coordinates, and heocr's notes on that page go with heocr's reading.
-A model reading that was kept although it did not end cleanly is an unread entry (`vlm_truncated`, `vlm_incomplete`,
-`vlm_loop_stopped`, `vlm_row_stopped`); a page where the model failed keeps heocr's reading with `vlm_inference_failed`;
-a missing runtime or a wrong adapter is one `vlm_unavailable` entry and heocr's reading stays as it is.
-`time_limit` covers the model's pages too.
+The adapter files are checked against the arm's SHA-256 pins before they load. The adapter can be a local directory
+or a Hugging Face reference with a full commit, `hf://OWNER/REPO@COMMIT`; only its two adapter files are fetched. The
+v6 adapter is not on Hugging Face yet: it will be published after a memorization check, and from then on it is the
+heavy mode's default when `--vlm-adapter` is left out. Until then heocr refuses to run the heavy mode without one.
+
+In the heavy mode the base is a local directory or `hf://Qwen/Qwen3-VL-32B-Instruct@0cfaf48183f594c314753d30a4c4974bc75f3ccb`,
+downloaded into the Hugging Face cache. Its config and weight index are checked by SHA-256 on every run and its
+other files by size; before a merge every weight shard is checked by SHA-256. The merge runs in its own process and
+writes the merged copy under `--vlm-merged-dir` (`VlmConfig(merged_dir=...)`; by default `vlm-merged` in heocr's model
+cache, `$HEOCR_MODELS` or `~/.cache/heocr/models`), keyed by the base revision and the adapter's SHA-256; it needs
+about 70 GB free there. `--vlm-batch N` sets the pages per vLLM batch (default 32). Without vLLM, without a CUDA GPU,
+or with a GPU under 78 GiB, `extract` raises `heocr.VlmUnavailable` (the command line prints the reason and exits with 1)
+before heocr reads the document. In the light mode the base must be a local snapshot; when it is a Hugging Face cache
+snapshot its revision is checked.
+
+In the record, `options.vlm` names the arm, the model, the base and its revision, the adapter and prompt SHA-256 and
+the router; in the heavy mode also `mode`, `engine` (`vllm`), `weights` (`merged-bf16`) and `batch`. Each page read by
+the model has `signals.vlm`: its status, whether the second reading was used, which reading was kept and why, the
+time and the SHA-256 of the model's text; in the heavy mode the time is the batch's time per page and `batch` is the
+batch's size. A page the model's reading replaced has route `vlm` and the flag `vlm_unverified`; its blocks carry no
+word or cell coordinates, and heocr's notes on that page go with heocr's reading. A model reading that was kept
+although it did not end cleanly is an unread entry (`vlm_truncated`, `vlm_incomplete`, `vlm_loop_stopped`,
+`vlm_row_stopped`); a page where the model failed keeps heocr's reading with `vlm_inference_failed`; a missing runtime
+or a wrong adapter found while loading is one `vlm_unavailable` entry and heocr's reading stays as it is.
+`time_limit` covers the model's pages too; in the heavy mode a batch that has started runs to its end.
+
+### Model card: heocr-vlm-documents v6 (the heavy mode's model)
+
+- **What it is:** a LoRA adapter (rank 16, alpha 32, on the language model's q and v projections, 128 modules) for
+  Qwen3-VL-32B-Instruct at revision `0cfaf48183f594c314753d30a4c4974bc75f3ccb`. heocr merges it into a bf16 copy of
+  the base and serves that with vLLM. Adapter files: `adapter_model.safetensors` SHA-256
+  `fa1ccc7a706df8356661f3757ab4cd1a4a2a03947120b37cd7812d2b6f4a5458`, `adapter_config.json`
+  `ea14896a9ba2154177e23e95038c9b036a32a431a7f127bd75474524914b440e`.
+- **Task:** a Hebrew document page image in; its text in reading order out, as paragraphs and HTML tables (row and
+  column spans), or `<incomplete/>` when it cannot read the page. One fixed prompt (SHA-256 `56151a1b…`).
+- **Licence:** the base is Apache-2.0 (Qwen); the adapter is Apache-2.0. vLLM is Apache-2.0.
+- **Training:** the v4 recipe of heocr-vlm-documents v4 on the 32B base: one epoch, context 12,288 tokens, target up to
+  8,192 tokens, learning rate 1e-4, pages with long targets (2,000 tokens or more) seen twice.
+- **Training data:** 1,242 page images; no DEV or test page, and no row sharing a DEV v3 reference value.
+  - 738 invented documents rendered by HeOCR's document generator (CC0);
+  - 24 rendered pages of HeOCR's own Hebrew text corpus (CC0);
+  - 412 rendered table pages from Central Bureau of Statistics spreadsheets (CBS Open Licence);
+  - 6 pages of enacted law (no copyright, Israel Copyright Act 5768-2007 s.6);
+  - 62 page views (31 table excerpts, 2 views each) from 11 public PDF documents published without an open licence
+    (NGO 7, academic 4), used under fair use. They come from a collection of 150 public documents (government and
+    municipal 37, NGO 79, academic 34) that went through four screens: commercial publisher, personal data,
+    robots.txt and text-and-data-mining opt-outs, and terms of use; 96 passed. Only page images and text are kept, in
+    private storage, and the documents are not redistributed. To have a document left out of future training, open
+    an issue at https://github.com/HeOCR/heocr/issues.
+  - Validation: 47 invented pages.
+- **Evaluation:** the development figures above (vlm-dev-v3 and vlm-dev-v2, router v02, merged-bf16 vLLM build).
+- **Limits:** trained and checked on table-heavy document pages; its readings are unverified (no coordinates) and
+  routed against heocr's own page; one 80 GB GPU.
 
 ## Reading the record
 

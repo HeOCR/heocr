@@ -44,6 +44,9 @@ crnn = ["numpy>=1.26", "onnxruntime>=1.20"]
 handwriting = ["kraken==7.2", "numpy>=1.26", "scipy>=1.11"]
 # Opt-in whole-page VLM (heocr.ocr.vlm): the runtime its DEV readings were made with. A GPU in practice.
 vlm = ["torch>=2.8", "torchvision>=0.23", "transformers==4.57.6", "peft==0.18.1", "huggingface_hub>=0.34"]
+# Opt-in heavy mode (heocr.ocr.vlm_vllm): the 32B reader merged into bf16 and served with vLLM (Apache-2.0), the
+# runtime its DEV readings were made with (vllm 0.11.0 brings torch 2.8.0). One 80 GB CUDA GPU; Linux only.
+heavy = ["vllm==0.11.0", "transformers==4.57.6", "peft==0.18.1", "huggingface_hub>=0.34"]
 # Opt-in learned table structure (D3g): Docling (MIT) with TableFormer and its layout model; weights fetched by the
 # user at pinned revisions and checked by sha256 (heocr.tableformer). Brings PyTorch.
 tables = ["docling==2.152.0"]

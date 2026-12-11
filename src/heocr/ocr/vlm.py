@@ -1,16 +1,21 @@
-"""Opt-in heavy mode: a whole-page vision reader (Qwen3-VL-8B with a HeOCR LoRA adapter) behind heocr's own reading.
+"""Opt-in whole-page vision reading behind heocr's own reading, in two modes.
 
-heocr reads the document first, as it always does. Then every page that heocr read by OCR is read again by the 8B
+- **heavy** (the default when the pass is asked for): Qwen3-VL-32B with a HeOCR LoRA adapter merged into a bf16 copy
+  of the base, served with vLLM, pages read in batches. One CUDA GPU with 80 GB of memory; the ``heocr[heavy]`` extra.
+- **light**: Qwen3-VL-8B with a HeOCR LoRA adapter through HF transformers, one page at a time (bf16, about 20 GB in
+  practice); the ``heocr[vlm]`` extra.
+
+heocr reads the document first, as it always does. Then every page that heocr read by OCR is read again by the
 model, and the v02 router keeps one of the two readings per page (no mixing of values):
 
-- heocr's page is kept when the 8B reading has no table cell at all, or when the 8B reading did not end cleanly
+- heocr's page is kept when the model's reading has no table cell at all, or when it did not end cleanly
   (status other than ``ok``) and has fewer than half as many words as heocr's page;
-- otherwise the 8B page replaces heocr's.
+- otherwise the model's page replaces heocr's.
 
 Pages with a text layer keep heocr's reading. Decoding is greedy, with a light repetition penalty and a stop on a
 looping tail; an arm may also stop on repeated table rows and read a page that did not end cleanly a second time
-with a stronger penalty ("decode A"). Which adapter is used, and how it decodes, is one pinned arm in ``ARMS``.
-It needs a GPU in practice (bf16, about 20 GB) and the ``heocr[vlm]`` extra; it is never on by default.
+with a stronger penalty ("decode A"). Which model and adapter are used, and how they decode, is one pinned arm in
+``ARMS``; ``MODES`` names the arm of each mode. Neither mode is ever on by default.
 """
 
 from dataclasses import dataclass
@@ -28,8 +33,14 @@ PROMPT = ("Transcribe every visible word in this Hebrew document page in logical
           "tables in their original position, with cells from the start of each row and row/column spans. "
           "Return only the transcription. If you cannot read the full page, return <incomplete/>.")
 PROMPT_SHA256 = "56151a1b171d3ee3a5c1d97e0c73be6fac2c043fb2f28818e92d65e354829b49"
-BASE_MODEL = "Qwen/Qwen3-VL-8B-Instruct"
+BASE_MODEL = "Qwen/Qwen3-VL-8B-Instruct"  # the light arms' base
 BASE_REVISION = "0c351dd01ed87e9c1b53cbc748cba10e6187ff3b"
+HEAVY_BASE_MODEL = "Qwen/Qwen3-VL-32B-Instruct"
+HEAVY_BASE_REVISION = "0cfaf48183f594c314753d30a4c4974bc75f3ccb"
+# TODO(adapter publication): the 32B adapter goes to Hugging Face only after its memorization check. Then set this to
+# its pinned reference, "hf://HeOCR/<repo>@<40-hex commit>". While it is None, heavy mode has no default adapter and
+# refuses to run unless the caller gives one (a local directory or a pinned hf:// reference).
+HEAVY_ADAPTER_HUB: str | None = None
 EOS = "<|im_end|>"
 MAX_PIXELS = 2_352_000
 MAX_NEW_TOKENS = 8192
@@ -52,16 +63,28 @@ class Arm:
     row_stop: bool = False
     decode_a: bool = False  # read a page that did not end cleanly again, with the settings below
     decode_a_repetition_penalty: float = 1.1
+    engine: str = "transformers"  # "transformers": one page at a time; "vllm": the adapter merged, pages in batches
+    base_model: str = BASE_MODEL
+    base_revision: str = BASE_REVISION
+    hub: str | None = None  # the adapter's default pinned hf:// reference, once it is published
 
 
 ARMS = {
-    # vlm-dev-v2 arms (restricted-eval #3223 and #3224). Both are LoRA adapters (r 16, q/v projections) on the base above.
+    # vlm-dev-v2 arms (restricted-eval #3223 and #3224). Both are LoRA adapters (r 16, q/v projections) on the 8B base.
     "v4": Arm("heocr-vlm-documents v4", "8e3c3370874b27cd53c2234fbaa018a0d129df12640db29ea2b9aad3bf727f1a",
               "48f3d213845a47caa94951780461c7b7841be83b8786c406da30cb508f1964e2"),
     "v5": Arm("heocr-vlm-documents v5", "c96d134af6328c540f4ccd3e72c0f0ee9c2857794b24e85c5458f490f67d71cf",
               "ea14896a9ba2154177e23e95038c9b036a32a431a7f127bd75474524914b440e", row_stop=True, decode_a=True),
+    # The heavy arm: the v4 recipe (LoRA r 16, q/v projections) on the 32B base, merged into bf16 and served with vLLM
+    # ("32B merged-bf16 vLLM + v02"). Loop stop only, as a post-check equal to the light arms' stopping criterion.
+    "v6-32b": Arm("heocr-vlm-documents v6", "fa1ccc7a706df8356661f3757ab4cd1a4a2a03947120b37cd7812d2b6f4a5458",
+                  "ea14896a9ba2154177e23e95038c9b036a32a431a7f127bd75474524914b440e", engine="vllm",
+                  base_model=HEAVY_BASE_MODEL, base_revision=HEAVY_BASE_REVISION, hub=HEAVY_ADAPTER_HUB),
 }
-DEFAULT_ARM = "v4"  # the standing arm until eval's v4-vs-v5 decision; a new arm is a new entry here
+MODES = {"heavy": "v6-32b", "light": "v4"}  # each mode's arm; a mode is an engine: heavy = vllm, light = transformers
+DEFAULT_MODE = "heavy"
+DEFAULT_ARM = MODES[DEFAULT_MODE]
+MAX_BATCH = 256
 
 _HF = re.compile(r"hf://([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)@([0-9a-f]{40})\Z")
 _ADAPTER_CONFIG = "adapter_config.json"
@@ -72,29 +95,65 @@ _TAG = re.compile(r"<[^>]+>")
 _SKIPPED_ROUTES = ("text_layer", "none")
 
 
+def mode_of(arm: str) -> str:
+    """The mode an arm belongs to: ``heavy`` for vLLM arms, ``light`` for transformers arms."""
+    return "heavy" if ARMS[arm].engine == "vllm" else "light"
+
+
 @dataclass(frozen=True)
 class VlmConfig:
-    """Where the base model and the adapter are. Their identities are the pinned arm's, checked on load."""
+    """Where the base model and the adapter are, and which arm reads. Their identities are the arm's, checked on load.
+
+    ``mode`` (``heavy``, the default, or ``light``) picks the mode's arm; ``arm`` picks one by name and must belong
+    to the mode when both are given. Without ``adapter``, the arm's published default is used, and an arm with no
+    published adapter is refused. ``batch`` (pages per vLLM batch) and ``merged_dir`` (where merged bf16 copies are
+    cached; default under the model cache) apply to the heavy mode only.
+    """
 
     base: str | Path
-    adapter: str | Path
-    arm: str = DEFAULT_ARM
+    adapter: str | Path | None = None
+    arm: str | None = None
     device: str = "auto"
     max_new_tokens: int = MAX_NEW_TOKENS
+    mode: str | None = None
+    batch: int = 32
+    merged_dir: str | Path | None = None
 
     def __post_init__(self):
-        if not isinstance(self.base, (str, Path)) or not str(self.base) or "://" in str(self.base):
-            raise ValueError("VLM base must be a local snapshot directory of " + BASE_MODEL)
+        if self.mode is not None and self.mode not in MODES:
+            raise ValueError(f"VLM mode must be one of {', '.join(sorted(MODES))}")
+        if self.arm is None:
+            object.__setattr__(self, "arm", MODES[self.mode or DEFAULT_MODE])
+        if self.arm not in ARMS:
+            raise ValueError(f"VLM arm must be one of {', '.join(sorted(ARMS))}")
+        if self.mode is not None and mode_of(self.arm) != self.mode:
+            raise ValueError(f"VLM arm {self.arm} is not a {self.mode} arm")
+        arm = ARMS[self.arm]
+        heavy = arm.engine == "vllm"
+        if not isinstance(self.base, (str, Path)) or not str(self.base):
+            raise ValueError("VLM base must be a local snapshot directory of " + arm.base_model)
+        if "://" in str(self.base) and (not heavy or str(self.base) != f"hf://{arm.base_model}@{arm.base_revision}"):
+            raise ValueError("VLM base must be a local snapshot directory of " + arm.base_model + (
+                f", or hf://{arm.base_model}@{arm.base_revision}" if heavy else ""))
+        if self.adapter is None:
+            if arm.hub is None:
+                raise ValueError(f"{arm.name}'s adapter is not published yet: give a local adapter directory "
+                                 "or a pinned hf://OWNER/REPO@COMMIT")
+            object.__setattr__(self, "adapter", arm.hub)
         if not isinstance(self.adapter, (str, Path)) or not str(self.adapter):
             raise ValueError("VLM adapter needs a local directory or a pinned hf://OWNER/REPO@COMMIT")
         if "://" in str(self.adapter) and not _HF.fullmatch(str(self.adapter)):
             raise ValueError("VLM Hub adapter needs hf://OWNER/REPO@COMMIT")
-        if self.arm not in ARMS:
-            raise ValueError(f"VLM arm must be one of {', '.join(sorted(ARMS))}")
         if self.device not in ("auto", "cpu", "cuda"):
             raise ValueError("VLM device must be 'auto', 'cpu' or 'cuda'")
+        if heavy and self.device == "cpu":
+            raise ValueError("the heavy VLM mode runs on a CUDA GPU only; use mode='light' on other machines")
         if type(self.max_new_tokens) is not int or not 1 <= self.max_new_tokens <= MAX_NEW_TOKENS:
             raise ValueError(f"VLM max_new_tokens must be between 1 and {MAX_NEW_TOKENS}")
+        if type(self.batch) is not int or not 1 <= self.batch <= MAX_BATCH:
+            raise ValueError(f"VLM batch must be between 1 and {MAX_BATCH}")
+        if self.merged_dir is not None and (not isinstance(self.merged_dir, (str, Path)) or not str(self.merged_dir)):
+            raise ValueError("VLM merged_dir must be a directory")
 
 
 def _adapter_files(config):
@@ -168,7 +227,7 @@ def cut_rows(text: str) -> str:
 
 
 def keeps_heocr(text: str, status: str, heocr_markdown: str) -> str | None:
-    """The v02 router: why heocr's page is kept (``no_table`` or ``short``), or None to keep the 8B page."""
+    """The v02 router: why heocr's page is kept (``no_table`` or ``short``), or None to keep the model's page."""
     if not _CELL.search(text):
         return "no_table"
     if status != "ok":
@@ -274,7 +333,7 @@ class VlmReader:
 
 
 def _page_images(body: bytes, fmt: str, indexes):
-    """The page images the 8B reads: image frames as stored, PDF pages rendered at RENDER_DPI."""
+    """The page images the model reads: image frames as stored, PDF pages rendered at RENDER_DPI."""
     if fmt == "pdf":
         import pypdfium2
 
@@ -332,27 +391,53 @@ def _replace_page(doc: Document, page, text: str, status: str) -> None:
                      "status": "ocr" if status == "ok" and not invalid else "partial"}
 
 
+def _keep(doc: Document, page, index: int, status: str, text: str, seconds: float, record: dict) -> None:
+    """Route one page's reading by v02 and record it in ``signals.vlm``."""
+    record.update(status=status, seconds=seconds, text_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+    if status.startswith("error:"):
+        record["kept"] = "heocr"
+        page.flags.append("vlm_inference_failed")
+    elif reason := keeps_heocr(text, status, _page_markdown(doc, index)):
+        record.update(kept="heocr", reason=reason)
+        page.flags.append("vlm_kept_heocr")
+    else:
+        record["kept"] = "vlm"
+        _replace_page(doc, page, text, status)
+    page.signals["vlm"] = record
+
+
 def read_pages(doc: Document, body: bytes, config: VlmConfig) -> None:
-    """Read heocr's OCR pages with the 8B and keep, per page, the reading the v02 router chooses."""
+    """Read heocr's OCR pages with the arm's model and keep, per page, the reading the v02 router chooses."""
     arm = ARMS[config.arm]
-    doc.options["vlm"] = {"model": arm.name, "arm": config.arm, "base": BASE_MODEL, "base_revision": BASE_REVISION,
+    heavy = arm.engine == "vllm"
+    doc.options["vlm"] = {"model": arm.name, "arm": config.arm, "base": arm.base_model, "base_revision": arm.base_revision,
                           "adapter_sha256": arm.adapter_sha256, "prompt_sha256": PROMPT_SHA256,
                           "router": "v02", "max_new_tokens": config.max_new_tokens}
+    if heavy:
+        doc.options["vlm"].update(mode="heavy", engine="vllm", weights="merged-bf16", batch=config.batch)
     indexes = [page.index for page in doc.pages if page.route not in _SKIPPED_ROUTES]
     if not indexes:
         return
-    reader = VlmReader(config)
+    if heavy:
+        from heocr.ocr.vlm_vllm import VllmReader
+
+        reader = VllmReader(config)
+    else:
+        reader = VlmReader(config)
     try:
         reader.load(doc)
     except ImportError:
         doc.unread.append(Unread(scope="document", reason="vlm_unavailable",
-                                 detail="VLM runtime unavailable. Install heocr[vlm]."))
+                                 detail=f"VLM runtime unavailable. Install heocr[{'heavy' if heavy else 'vlm'}]."))
         return
     except (OSError, RuntimeError, ValueError) as exc:
         doc.unread.append(Unread(scope="document", reason="vlm_unavailable",
                                  detail=f"VLM model setup failed ({type(exc).__name__}). Check the model files and device."))
         return
     pages = {page.index: page for page in doc.pages}
+    if heavy:
+        _read_batches(doc, body, config, reader, indexes, pages)
+        return
     for index, image in _page_images(body, doc.format, indexes):
         page = pages[index]
         if time_up(doc):
@@ -368,15 +453,26 @@ def read_pages(doc: Document, body: bytes, config: VlmConfig) -> None:
                 record["decode"] = "A"
         except (OSError, RuntimeError, ValueError) as exc:
             status, text = f"error:{type(exc).__name__}", ""
-        record.update(status=status, seconds=round(time.monotonic() - started, 2),
-                      text_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
-        if status.startswith("error:"):
-            record["kept"] = "heocr"
-            page.flags.append("vlm_inference_failed")
-        elif reason := keeps_heocr(text, status, _page_markdown(doc, index)):
-            record.update(kept="heocr", reason=reason)
-            page.flags.append("vlm_kept_heocr")
-        else:
-            record["kept"] = "vlm"
-            _replace_page(doc, page, text, status)
-        page.signals["vlm"] = record
+        _keep(doc, page, index, status, text, round(time.monotonic() - started, 2), record)
+
+
+def _read_batches(doc: Document, body: bytes, config: VlmConfig, reader, indexes, pages) -> None:
+    """The heavy mode: pages go to the engine ``config.batch`` at a time. A batch that has started runs to its end;
+    batches not started when the time limit is reached are left to heocr's reading. ``seconds`` is the batch's wall
+    time over its pages (a page's own time is not defined in a batch)."""
+    for at in range(0, len(indexes), config.batch):
+        chunk = indexes[at:at + config.batch]
+        if time_up(doc):
+            for index in chunk:
+                pages[index].flags.append("time_limit_reached")
+                time_limit_reached(doc, "VLM reading was not started", scope="page", page=index)
+            continue
+        started = time.monotonic()
+        images = list(_page_images(body, doc.format, chunk))
+        try:
+            results = reader.read([image for _, image in images])
+        except (OSError, RuntimeError, ValueError) as exc:
+            results = [(f"error:{type(exc).__name__}", "")] * len(images)
+        seconds = round((time.monotonic() - started) / len(images), 2)
+        for (index, _), (status, text) in zip(images, results):
+            _keep(doc, pages[index], index, status, text, seconds, {"decode": "first", "batch": len(images)})
