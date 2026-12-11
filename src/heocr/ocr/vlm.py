@@ -37,10 +37,8 @@ BASE_MODEL = "Qwen/Qwen3-VL-8B-Instruct"  # the light arms' base
 BASE_REVISION = "0c351dd01ed87e9c1b53cbc748cba10e6187ff3b"
 HEAVY_BASE_MODEL = "Qwen/Qwen3-VL-32B-Instruct"
 HEAVY_BASE_REVISION = "0cfaf48183f594c314753d30a4c4974bc75f3ccb"
-# TODO(adapter publication): the 32B adapter goes to Hugging Face only after its memorization check. Then set this to
-# its pinned reference, "hf://HeOCR/<repo>@<40-hex commit>". While it is None, heavy mode has no default adapter and
-# refuses to run unless the caller gives one (a local directory or a pinned hf:// reference).
-HEAVY_ADAPTER_HUB: str | None = None
+# The heavy adapter, heocr-vlm-documents v6.0 on Hugging Face (tag v6.0), at its commit: the default when no adapter is given.
+HEAVY_ADAPTER_HUB: str | None = "hf://HeOCR/heocr-vlm-documents@9f560cf768a9018c768e1bb78195d05905a41382"
 EOS = "<|im_end|>"
 MAX_PIXELS = 2_352_000
 MAX_NEW_TOKENS = 8192

@@ -1017,15 +1017,14 @@ reasonable time.
 | Hardware | one CUDA GPU with 80 GB (A100 or H100 80GB); refused below 78 GiB | in practice one GPU with about 20 GB (bf16) |
 | Disk | the base (66.7 GB) and one merged copy of it (about 67 GB) | the base (about 17 GB) |
 
-**Heavy mode.** On HeOCR's development (DEV) table pages, on vlm-dev-v3 (42 real scanned CBS pages, DEV, with family
-overlap disclosed) value recall 97.9 vs 96.9 heocr; on vlm-dev-v2 value recall 86.1/83.2 (clean/scan) vs heocr
-80.3/79.7, TEDS about 45 vs about 19; merged-bf16 vLLM build. Measured on one A100 80GB with batches of 32 pages: 0.56–0.58 minutes per page, about $0.011–0.014 per
+**Heavy mode.** Its accuracy is not measured on a held-out set yet: a registered test read on real scanned tables is
+pending. Measured on one A100 80GB with batches of 32 pages: 0.56–0.58 minutes per page, about $0.011–0.014 per
 page at community-cloud GPU prices and $0.020–0.022 on secure cloud, plus about 20–30 minutes of one-off start-up
 (downloading the base, merging the adapter, loading vLLM). The merged copy is kept on disk, so the merge is done once
-per base revision and adapter.
+per base revision and adapter. vLLM is started again for each document (about 2 minutes), so a few pages at a time
+read at about 1–2.5 minutes per page.
 
-**Light mode.** The 8B reader of 0.4.10, unchanged: on development table pages it rebuilds rows, columns and merged
-cells much more faithfully than heocr alone, and reads the cell values about as well as heocr does, not better.
+**Light mode.** The 8B reader of 0.4.10, unchanged. Its accuracy is not measured on a held-out set yet either.
 
 For each page one reading is kept, by the *v02 router*, in both modes:
 
@@ -1036,15 +1035,15 @@ For each page one reading is kept, by the *v02 router*, in both modes:
 Readings are greedy, with a repetition penalty of 1.05, at most 8,192 new tokens per page, and a stop when the end of
 the reading starts repeating itself. In the heavy mode that stop is a check on each finished reading: it is cut where
 the light mode would have stopped (the first multiple of 16 tokens at which the tail repeats), then trimmed to one
-copy of the repeated part as in the light mode. A heavy reading can differ slightly with the other pages in its batch
-(vLLM's batched GPU kernels), not with the order of the pages. Arm `v5` (light) also stops on three identical table
+copy of the repeated part as in the light mode. A heavy reading can differ slightly from run to run and with the
+other pages in its batch (vLLM's GPU kernels), not with the order of the pages. Arm `v5` (light) also stops on three identical table
 rows and reads a page that did not end cleanly a second time with a stronger penalty.
 
 ```sh
 # heavy: a local snapshot of the 32B base, or its pinned revision from Hugging Face
-heocr scan.pdf -f markdown --vlm-base /path/to/Qwen3-VL-32B-Instruct --vlm-adapter /path/to/v6-adapter
+heocr scan.pdf -f markdown --vlm-base /path/to/Qwen3-VL-32B-Instruct
 heocr scan.pdf -f markdown --vlm-base hf://Qwen/Qwen3-VL-32B-Instruct@0cfaf48183f594c314753d30a4c4974bc75f3ccb \
-    --vlm-adapter /path/to/v6-adapter --vlm-merged-dir /scratch/heocr-merged
+    --vlm-merged-dir /scratch/heocr-merged
 # light
 heocr scan.pdf -f markdown --vlm-mode light --vlm-base /path/to/Qwen3-VL-8B-Instruct --vlm-adapter /path/to/v4-adapter
 ```
@@ -1052,14 +1051,21 @@ heocr scan.pdf -f markdown --vlm-mode light --vlm-base /path/to/Qwen3-VL-8B-Inst
 ```python
 from heocr import VlmConfig, extract
 
-heavy = extract("scan.pdf", vlm=VlmConfig(base=base_32b, adapter=adapter_v6))
-light = extract("scan.pdf", vlm=VlmConfig(base=base_8b, adapter=adapter_v4, mode="light"))
+if __name__ == "__main__":  # needed in a script: vLLM may start its engine in a new process that imports it
+    heavy = extract("scan.pdf", vlm=VlmConfig(base=base_32b))
+    light = extract("scan.pdf", vlm=VlmConfig(base=base_8b, adapter=adapter_v4, mode="light"))
 ```
+
+heocr checks the GPU without starting CUDA in the calling process, so vLLM can start its engine process by forking.
+If CUDA is already started there (by the caller, or because `nvidia-smi` is missing), vLLM starts a new Python
+process instead, which imports the caller's script again; the `if __name__ == "__main__":` guard keeps that import
+from reading the document a second time.
 
 The adapter files are checked against the arm's SHA-256 pins before they load. The adapter can be a local directory
 or a Hugging Face reference with a full commit, `hf://OWNER/REPO@COMMIT`; only its two adapter files are fetched. The
-v6 adapter is not on Hugging Face yet: it will be published after a memorization check, and from then on it is the
-heavy mode's default when `--vlm-adapter` is left out. Until then heocr refuses to run the heavy mode without one.
+v6 adapter is published as [HeOCR/heocr-vlm-documents](https://huggingface.co/HeOCR/heocr-vlm-documents) (tag
+`v6.0`, commit `9f560cf768a9018c768e1bb78195d05905a41382`), and that commit is the heavy mode's default when
+`--vlm-adapter` is left out. The light mode needs `--vlm-adapter`.
 
 In the heavy mode the base is a local directory or `hf://Qwen/Qwen3-VL-32B-Instruct@0cfaf48183f594c314753d30a4c4974bc75f3ccb`,
 downloaded into the Hugging Face cache. Its config and weight index are checked by SHA-256 on every run and its
@@ -1106,7 +1112,12 @@ or a wrong adapter found while loading is one `vlm_unavailable` entry and heocr'
     private storage, and the documents are not redistributed. To have a document left out of future training, open
     an issue at https://github.com/HeOCR/heocr/issues.
   - Validation: 47 invented pages.
-- **Evaluation:** the development figures above (vlm-dev-v3 and vlm-dev-v2, router v02, merged-bf16 vLLM build).
+- **Memorization check:** before release, all 62 page views from the documents without an open licence were cut to
+  their top third and read by the merged model. No reading went on beyond what the crop shows: the longest run of
+  words not visible in the crop was 49 (threshold 50), and no paragraph was reproduced; on 20 unseen control pages it
+  was 4.
+- **Evaluation:** not measured on a held-out set yet; a registered test read on real scanned tables is pending.
+- **Weights:** [HeOCR/heocr-vlm-documents](https://huggingface.co/HeOCR/heocr-vlm-documents), tag `v6.0`.
 - **Limits:** trained and checked on table-heavy document pages; its readings are unverified (no coordinates) and
   routed against heocr's own page; one 80 GB GPU.
 

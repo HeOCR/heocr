@@ -81,8 +81,28 @@ def _quiet_vllm() -> None:
     os.environ.setdefault("DO_NOT_TRACK", "1")
 
 
+def _gpu_memory() -> tuple[str, int] | None:
+    """The first visible GPU's name and memory in bytes, from ``nvidia-smi``; None when it cannot say.
+
+    Asked outside this process so that CUDA is not started here: vLLM then starts its engine process by forking, and a
+    caller's script is not run a second time in that process (with CUDA started, vLLM switches to spawning it)."""
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",")[0].strip()
+    command = ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]
+    if visible:
+        command[1:1] = ["-i", visible]
+    try:
+        out = subprocess.run(command, capture_output=True, text=True, timeout=60, check=True).stdout
+        name, mib = out.strip().splitlines()[0].rsplit(",", 1)
+        return name.strip(), int(mib.strip()) * 2**20
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
 def check_runtime() -> None:
-    """Refuse, with a message saying what is missing, when vLLM or a suitable GPU is not here."""
+    """Refuse, with a message saying what is missing, when vLLM or a suitable GPU is not here.
+
+    It does not start CUDA in this process (``torch.cuda.is_available`` and ``device_count`` do not), unless
+    ``nvidia-smi`` cannot be run; then the GPU's memory is read through torch."""
     if importlib.util.find_spec("vllm") is None or importlib.util.find_spec("torch") is None:
         raise VlmUnavailable("the heavy VLM mode needs vLLM: install heocr[heavy] on a machine with an 80 GB CUDA GPU "
                              "(or use the light mode, --vlm-mode light)")
@@ -91,10 +111,14 @@ def check_runtime() -> None:
     if not torch.cuda.is_available() or torch.cuda.device_count() < 1:
         raise VlmUnavailable(f"the heavy VLM mode needs a CUDA GPU with at least {MIN_GPU_GIB} GiB of memory "
                              "(an 80 GB A100 or H100); no CUDA GPU was found")
-    props = torch.cuda.get_device_properties(0)
-    if props.total_memory < MIN_GPU_GIB * 2**30:
+    gpu = _gpu_memory()
+    if gpu is None:
+        props = torch.cuda.get_device_properties(0)
+        gpu = props.name, props.total_memory
+    name, memory = gpu
+    if memory < MIN_GPU_GIB * 2**30:
         raise VlmUnavailable(f"the heavy VLM mode needs a CUDA GPU with at least {MIN_GPU_GIB} GiB of memory "
-                             f"(an 80 GB A100 or H100); {props.name} has {props.total_memory / 2**30:.0f} GiB")
+                             f"(an 80 GB A100 or H100); {name} has {memory / 2**30:.0f} GiB")
 
 
 def loop_cut(tokens, eos: int, finish_reason: str | None) -> tuple[list[int], bool]:

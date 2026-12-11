@@ -12,7 +12,7 @@ import random
 from tempfile import TemporaryDirectory
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw
 
@@ -451,7 +451,8 @@ class RefusalTest(unittest.TestCase):
 
     def test_no_gpu_or_a_small_one(self):
         spec = object()
-        with patch.object(vlm_vllm.importlib.util, "find_spec", return_value=spec):
+        with patch.object(vlm_vllm.importlib.util, "find_spec", return_value=spec), \
+                patch.object(vlm_vllm, "_gpu_memory", return_value=None):
             with patch.dict("sys.modules", {"torch": fake_torch(cuda=False)}):
                 with self.assertRaisesRegex(VlmUnavailable, "no CUDA GPU"):
                     check_runtime()
@@ -461,6 +462,26 @@ class RefusalTest(unittest.TestCase):
             for gib in (79.2, 80.0, 139.8):  # an H100 80GB, an A100 80GB, an H200
                 with patch.dict("sys.modules", {"torch": fake_torch(memory_gib=gib)}):
                     check_runtime()
+
+    def test_the_gpu_check_does_not_start_cuda_when_nvidia_smi_answers(self):
+        torch = fake_torch(memory_gib=10)
+        torch.cuda.get_device_properties = Mock(side_effect=AssertionError("starts CUDA"))
+        with patch.object(vlm_vllm.importlib.util, "find_spec", return_value=object()), \
+                patch.dict("sys.modules", {"torch": torch}), patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "3,1"}), \
+                patch.object(vlm_vllm.subprocess, "run") as run:
+            run.return_value = types.SimpleNamespace(stdout="NVIDIA A100-SXM4-80GB, 81920\n")
+            check_runtime()
+            self.assertEqual(run.call_args.args[0][:3], ["nvidia-smi", "-i", "3"])
+            run.return_value = types.SimpleNamespace(stdout="NVIDIA L40S, 46068\n")
+            with self.assertRaisesRegex(VlmUnavailable, "NVIDIA L40S has 45 GiB"):
+                check_runtime()
+        torch.cuda.get_device_properties.assert_not_called()
+
+    def test_without_nvidia_smi_the_memory_comes_from_torch(self):
+        with patch.object(vlm_vllm.subprocess, "run", side_effect=FileNotFoundError("nvidia-smi")):
+            self.assertIsNone(vlm_vllm._gpu_memory())
+        with patch.object(vlm_vllm.subprocess, "run", return_value=types.SimpleNamespace(stdout="")):
+            self.assertIsNone(vlm_vllm._gpu_memory())
 
     def test_extract_refuses_before_reading(self):
         with patch.object(vlm_vllm, "check_runtime", side_effect=VlmUnavailable("needs vLLM")), \
