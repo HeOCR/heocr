@@ -13,8 +13,8 @@ from heocr import xlsx
 from tests.synth.xlsx import Sheet, Workbook, c, row
 
 
-def extract(book: Workbook, **kwargs) -> heocr.Document:
-    doc = heocr.extract(book.build(), **kwargs)
+def extract(book: Workbook | bytes, **kwargs) -> heocr.Document:
+    doc = heocr.extract(book.build() if isinstance(book, Workbook) else book, **kwargs)
     assert heocr.validate(doc.to_dict()) == [], heocr.validate(doc.to_dict())
     return doc
 
@@ -176,19 +176,20 @@ class MergeAndHiddenTest(unittest.TestCase):
         control_rows = [row(2, [c("B2", inline="גוון")]), row(3, [c("C3", inline="סימון")])]
         for merges in ([], ["A1:B1"], ["B2:C2"], ["B2:D4", "C3:E5"], ["B2:XFD1048576"]):
             with self.subTest(merges=merges):
-                book = Workbook(sheets=[Sheet("מדגם", rows=control_rows, merges=merges)])
-                before = extract(book)
-                after = extract(book, xlsx_merge_spans=True)
+                # Compare against the same archive. Rebuilding can change ZIP timestamps and the document hash.
+                source = Workbook(sheets=[Sheet("מדגם", rows=control_rows, merges=merges)]).build()
+                before = extract(source)
+                after = extract(source, xlsx_merge_spans=True)
                 self.assertEqual((after.to_json(), after.markdown, after.text),
                                  (before.to_json(), before.markdown, before.text))
 
     def test_merge_span_opt_in_keeps_the_sheet_and_merge_budgets(self) -> None:
-        book = Workbook(sheets=[Sheet("מדגם", merges=["B2:D4"], rows=[
+        source = Workbook(sheets=[Sheet("מדגם", merges=["B2:D4"], rows=[
             row(2, [c("B2", inline="גוון")]), row(8, [c("F8", inline="סיכום")]),
-        ])])
+        ])]).build()
         for limit, cap in (("MAX_SHEET_CELLS", 15), ("MAX_MERGE_POSITIONS", 8), ("MAX_SPAN", 2)):
             with self.subTest(limit=limit), mock.patch.object(xlsx, limit, cap):
-                self.assertEqual(extract(book, xlsx_merge_spans=True).to_json(), extract(book).to_json())
+                self.assertEqual(extract(source, xlsx_merge_spans=True).to_json(), extract(source).to_json())
 
     def test_hidden_sheets_rows_and_columns_are_read_and_flagged(self) -> None:
         book = Workbook(sheets=[
