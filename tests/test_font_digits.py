@@ -66,6 +66,12 @@ class FontDigitsTest(unittest.TestCase):
         self.assertNotIn("font_digits_contradict_text_map", doc.pages[0].flags)
         self.assertEqual(doc.font_maps, [])
 
+    def test_macintosh_subset_slots_do_not_override_a_valid_text_map(self) -> None:
+        doc = heocr.extract(digit_pdf(LINES, mac_slots=True), ocr=False)
+        self.assertEqual(doc.text.split(), "7031 4250 96 18".split())
+        self.assertEqual(doc.font_maps, [])
+        self.assertNotIn("font_digits_contradict_text_map", doc.pages[0].flags)
+
 
 class GlyphDigitsTest(unittest.TestCase):
     def test_each_digit_is_read_from_its_glyph(self) -> None:
