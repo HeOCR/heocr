@@ -87,6 +87,14 @@ def read_image(body: bytes, doc: Document) -> None:
     doc.page_count = frames
     pages = page_limit(doc, frames)
     suggest_pointed = (doc._ocr_settings or {}).pop("detect_pointed", False)
+    if suggest_pointed:  # before the pages are read: pointed print is read with the pointed model
+        from heocr.ocr import routes
+
+        def preview(index):
+            image.seek(index)
+            return _oriented(image)
+
+        routes.detect_pointed(doc, pages, preview)
     for index in range(pages):
         if time_up(doc):
             pages_left_unread(doc, index, pages)
@@ -178,11 +186,3 @@ def read_image(body: bytes, doc: Document) -> None:
         if line_frame is not None and doc._handwriting is None:
             handwriting_lines.reconsider(doc, index, line_frame, scale, first_block, first_unread, first_page)
 
-    if suggest_pointed:
-        from heocr.ocr import routes
-
-        def preview(index):
-            image.seek(index)
-            return _oriented(image)
-
-        routes.detect_pointed(doc, pages, preview)

@@ -141,7 +141,7 @@ def _parser() -> argparse.ArgumentParser:
     official.add_argument("--no-ocr-official-order", dest="ocr_official_order", action="store_false",
                         help="keep detached gazette folios where OCR placed them")
     parser.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
-                        help="skip the pointed-print suggestion")
+                        help="read pointed print with the default model too: no pointed sample, no switch, no suggestion")
     parser.add_argument("--no-handwriting-lines", dest="handwriting_lines", action="store_false",
                         help="never read a one-line image again with the handwriting reader; keep the print reading")
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,

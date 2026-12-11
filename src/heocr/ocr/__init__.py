@@ -90,7 +90,8 @@ def engine_for(doc: "Document") -> Tesseract | None:
                                 "reason": settings["capture_reason"]}
             elif requested_model is not None:
                 domain_model = requested_model if model is None and fallback else engine.lang
-                engine.route = routes.manual_record(domain_model)
+                engine.route = (routes.fixed_record(doc, domain_model) if doc._pointed_evidence
+                                else routes.manual_record(domain_model))
                 if model is None:
                     engine.route.update(model=engine.lang, unavailable=requested_model,
                                         **routes.model_switch(requested_model, engine))

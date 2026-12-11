@@ -1149,6 +1149,23 @@ def read_pdf(body: bytes, doc: Document) -> None:
             doc.flags.append("font_cp1255_shifted")
         font_maps = _learn_font_maps(doc, pdf) if doc.options.get("repairs", True) else {}
         digit_fonts = DigitFonts()
+        if suggest_pointed:  # before the pages are read: pointed print is read with the pointed model
+            from contextlib import closing
+
+            from heocr.ocr import pointed_hint
+
+            def preview(index):
+                try:
+                    with closing(pdf[index]) as page:
+                        if not doc.options.get("force_ocr"):
+                            with closing(page.get_textpage()) as text:
+                                if text.count_chars():
+                                    return None
+                        return pointed_hint.preview_pdf(page, pointed_hint.EDGE)
+                except (pdfium.PdfiumError, MemoryError) as exc:
+                    raise OSError("PDF page could not be sampled") from exc
+
+            routes.detect_pointed(doc, pages, preview)
         for index in range(pages):
             if time_up(doc):
                 pages_left_unread(doc, index, pages)
@@ -1186,23 +1203,6 @@ def read_pdf(body: bytes, doc: Document) -> None:
         doc.font_maps += digit_fonts.records()
         if doc.options.get("check_numbers"):
             _check_numbers(doc, pdf, doc.options["check_numbers"])
-        if suggest_pointed:
-            from contextlib import closing
-
-            from heocr.ocr import pointed_hint
-
-            def preview(index):
-                try:
-                    with closing(pdf[index]) as page:
-                        if not doc.options.get("force_ocr"):
-                            with closing(page.get_textpage()) as text:
-                                if text.count_chars():
-                                    return None
-                        return pointed_hint.preview_pdf(page, pointed_hint.EDGE)
-                except (pdfium.PdfiumError, MemoryError) as exc:
-                    raise OSError("PDF page could not be sampled") from exc
-
-            routes.detect_pointed(doc, pages, preview)
     finally:
         if forms is not None:
             forms.close()
