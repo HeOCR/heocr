@@ -109,6 +109,17 @@ def _edge_sliver(gray, band):
     return False
 
 
+def read_uncovered_band(engine, gray, dpi, band):
+    """Read one uncovered row only if OCR locates its usable text across the ink."""
+    line = _read_line(engine, gray, dpi, band)
+    tol = max(2, .07 * (band[3] - band[1]))
+    if (line is None or not any(ch.isalnum() for ch in line.text) or not _same_line(band, line.bbox)
+            or band[0] < line.bbox[0] - tol or band[2] > line.bbox[2] + tol
+            or _edge_sliver(gray, band) or _bad_hebrew_end(line.text)):
+        return None
+    return line
+
+
 def check_lines(gray, result, engine, dpi, stop):
     """Reread clipped ends and wholly missed rows where a region has visible line ink."""
     lines = list(result.lines)
@@ -122,10 +133,8 @@ def check_lines(gray, result, engine, dpi, stop):
             line = None
             if missing_reads < MAX_MISSED_ROWS and not stop():
                 missing_reads += 1
-                line = _read_line(engine, gray, dpi, band)
-            if (line is None or not any(ch.isalnum() for ch in line.text) or not _same_line(band, line.bbox)
-                    or band[0] < line.bbox[0] - tol or band[2] > line.bbox[2] + tol
-                    or _edge_sliver(gray, band) or _bad_hebrew_end(line.text)):
+                line = read_uncovered_band(engine, gray, dpi, band)
+            if line is None:
                 unread.append(band)
                 continue
             # Insert without reordering the first pass's other lines.

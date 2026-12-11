@@ -103,7 +103,7 @@ where it needs to read pixels. Add a route when the input calls for one.
 | --- | --- | --- |
 | Readable PDF, office file or routine scan | No route flags | The default chooses the text layer, format reader or installed local OCR. |
 | Unknown printed Hebrew domain | `--ocr-model auto` | Experimental opt-in. Selects from four measured readers using a short local probe. [Automatic routing](#automatic-routing-for-the-app) |
-| Angled standalone phone photo of printed Hebrew | `--profile phone-specialist` | Adds layout and guarded perspective correction. Declare `--ocr-capture-type phone` if automatic detection misses the photo. Requires local modern_v1. [Phone specialist profile](#phone-specialist-profile) |
+| Angled standalone phone photo of printed Hebrew | `--profile phone-specialist` | Adds layout and guarded perspective correction. Declare `--ocr-capture-type phone` if automatic detection misses the photo. [Phone specialist profile](#phone-specialist-profile) |
 | Oblique phone photo of a ruled form or table | `--ocr-phone-tables --ocr-capture-type phone` | Recovers closed grids on the photographed paper plane. [Phone form and table grids](#phone-form-and-table-grids) |
 | Known scanner or issuer-render capture | `--ocr-router v2 --ocr-capture-type scanner` or `--ocr-router v2 --ocr-capture-type issuer-render` | Uses pinned Rivok Full where OCR is needed. [Capture router v2](#capture-router-v2) |
 | Scan with columns, mixed-direction lines or possible tables | `--ocr-layout v1 -f json` | Applies geometric layout to OCR. JSON keeps the structure and flags. [Geometric OCR layout](#geometric-ocr-layout) |
@@ -140,7 +140,11 @@ lines from at most three OCR pages. Sustained niqqud selects the pointed model.
 Otherwise the highest confidence and spelling score wins if it leads clearly
 or some models have no comparable reading. For a close three-way probe, the
 router matches the score gaps and highest score to the nearest domain's
-calibrated profile. The deciding page is reread if the choice changes.
+calibrated profile. Repeated administrative fields with a date, reference
+number or currency amount favor modern documents in a close probe. Multiple
+administrative labels and consistently numbered or numeric rows alongside such
+a field also favor modern documents within a bounded score gap. These signals use up to 24 lines
+the page reader already recognized. The deciding page is reread if the choice changes.
 Any earlier reads keep their own model and reason in the block record.
 
 The final decision appears in `options.ocr.model_route`, with the effective model on
@@ -321,11 +325,12 @@ photo wrapped in a PDF,
 [declare the capture with router v2](#capture-router-v2) to select modern_v1
 for OCR. The profile applies its geometry only to standalone images.
 
-The profile needs the pinned modern_v1 model locally; it is not in the wheel.
-Run `heocr --download-model heocr_modern_v1`, or put
-`heocr_modern_v1.traineddata` in the model cache or point `HEOCR_MODELS` at
-its directory. The native page pass uses modern v1 (PSM 3). Supported rectified
-crops use modern v1 by default (PSM 7 at 300 DPI). Supply both the local
+The profile uses pinned Modern v1 weights when they are installed locally.
+Otherwise it uses the current Modern Documents model from the wheel or
+`heocr --download-model phone-specialist` and records `phone_model_fallback`.
+If neither model is available, extraction reports an error with the install command.
+The native page pass uses the selected model (PSM 3). Supported rectified
+crops use the same model by default (PSM 7 at 300 DPI). Supply both the local
 traineddata path and its full SHA-256 to swap only the crop recognizer. HeOCR
 checks the file on routed phone inputs and rechecks the staged copy before
 recognition.
@@ -1185,6 +1190,7 @@ A stamp over a name joins its letters, and OCR misreads the line or drops it. On
 - `all` (`ocr_under_stamps=True`): also ink that is paler than the print, and grey shading behind a value. On a page copied several times, a thin line can be paler than the rest too, and some of it can be lost.
 
 - What the stamp itself says is read on its own, and given after the page's text when it reads surely (block flag `ocr_stamp_text`).
+- A confident reading of the same complete multi-line paragraph replaces its weak first reading in place (block flag `ocr_stamp_text_reconciled`).
 - A word under such ink that was not read surely is listed in the page's signal `ocr_under_stamps`, and its block has the flag `covered_by_stamp`. Check such words and figures against the page.
 - Ink as dark as the print, such as a black pen or anything on a black-and-white scan or fax, cannot be told from it and stays.
 - `--ocr-under-stamps off` (`ocr_under_stamps=False`) turns it off. Photographs are not covered.

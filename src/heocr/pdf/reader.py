@@ -1110,6 +1110,7 @@ def _log_cell_repairs(doc: Document, table: Block) -> None:
     shifted = Counter({(_shifted_code_of(doc, font, letter), letter): n for (font, letter), n in ledger.shifted.items()})
     table.repairs += _logged(ledger.bullets, ledger.eth, by_ocr, shifted, ledger.digits) + repairs.record(repairs.PDF_BIDI_PUNCTUATION, ledger.punctuation)
     table.repairs += repairs.record(repairs.PDF_CELL_SIGN_ORDER, ledger.sign_order)
+    table.repairs += repairs.record(repairs.PDF_CELL_AMOUNT_ORDER, ledger.amount_order)
     table._cell_repairs = None
 
 
@@ -1721,7 +1722,11 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     if not tables and "text_layer_is_ocr" in flags and not layer.sideways and not page.get_rotation():
         # Someone's OCR over a scan: the rulings are in the image (an outside retest's light-ruled forms).
         from heocr.pdf.ocrlayertables import image_tables
-        tables, image_flags = image_tables(page, _render)
+        from heocr.pdf.table_edges import recover
+
+        image, scale = _render(page)
+        tables, image_flags = image_tables(page, lambda _: (image, scale))
+        tables.extend(recover(image.convert("L"), scale, tables, built.lines, doc, index, width, height))
         table_flags = table_flags + image_flags
     if doc._table_proposer is not None:
         # Learned proposals (D3g) for tables without rulings: native grids keep first claim, before arrange.
@@ -3156,7 +3161,8 @@ PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "re
                          "rtl_number_commas", "numeric_alternatives", "wrapped_rule_tables", "print_dot_leaders",
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
-                         "official_order", "verified_gutters", "gutter_reread", "ink_gap_split"}
+                         "official_order", "verified_gutters", "gutter_reread", "ink_gap_split",
+                         "flag_numbers"}  # annotations only
 BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
@@ -4816,7 +4822,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             _flag_blocks_at(doc, first, box, "covered_by_stamp")
         own = [] if page_failed else overprint.stamp_lines(engine, inked, reading_image, stamps, scale * 72, lambda: time_up(doc))
         if own:
+            stamp_start = len(doc.blocks)
             read += _ocr_blocks(doc, index, engine, OcrResult(own), scale, flags=["ocr_stamp_text"])
+            combined, removed = overprint.coalesce(doc.blocks[first:stamp_start], doc.blocks[stamp_start:], untabled.lines, scale)
+            doc.blocks[first:] = combined
+            read -= removed
     if digit_rows:
         signals["ocr_digit_boxes"] = {"read": sum(r.text is not None for r in digit_rows), "unsure": sum(r.text is None for r in digit_rows),
                                       "check_digit": [[round(v / scale, 1) for v in r.bbox] for r in digit_rows if not r.check]}
@@ -5847,6 +5857,27 @@ def _same_visible(first, this) -> bool:
     return True
 
 
+def _read_layer_scan_bands(doc, index, engine, gray, scale, scans, layer_boxes, bands):
+    """Recover missing rows from a retained scan without recognizing its text layer again."""
+    isolated = _without(gray, scale, layer_boxes)
+    unread = []
+    recovered = {}
+    for rank, band in enumerate(bands):
+        x0, y0, x1, y1 = [coord / scale for coord in band]
+        region = next((i for i, (left, top, right, bottom) in enumerate(scans)
+                       if left <= x0 and top <= y0 and right >= x1 and bottom >= y1), None)
+        line = None
+        if region is not None and rank < regiontext.MAX_MISSED_ROWS and not time_up(doc):
+            line = regiontext.read_uncovered_band(engine, isolated, round(scale * 72), band)
+        if line is None:
+            unread.append(band)
+            continue
+        flags = ("from_image_region", "layer_scan_row_recovered", "reading_order_region_appended")
+        chars = _ocr_blocks(doc, index, engine, OcrResult([line]), scale, flags=flags)
+        recovered[region] = recovered.get(region, 0) + chars
+    return unread, recovered
+
+
 def _ocr_regions(
     doc: Document, index: int, page, width: float, height: float, boxes: list[list[float]], drawn_boxes, ocr_wanted: bool = True,
     layer_is_ocr: bool = False,
@@ -5925,6 +5956,11 @@ def _ocr_regions(
                        for x0, y0, x1, y1 in covered]
             )
             dense_loss = outside >= SHORT_INK_MIN_PX and share >= LAYER_SCAN_SHORT_SHARE
+            if missed and not time_up(doc) and (engine := engine_for(doc)) is not None:
+                missed, recovered = _read_layer_scan_bands(doc, index, engine, grey, scale, scans, covered, missed)
+                counts["image_regions_no_ocr_needed"] -= len(recovered)
+                counts["image_regions_ocr"] += len(recovered)
+                counts["chars_ocr"] += sum(recovered.values())
             if missed or dense_loss:
                 counts["layer_scan_short_for_ink"] = 1
                 counts["image_regions_partial"] = len(scans)

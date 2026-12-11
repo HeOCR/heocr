@@ -265,7 +265,7 @@ def _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height=
     moved = 0
     merged_into: dict[int, int] = {}
     for t, (block, xs) in enumerate(zip(blocks, grids)):
-        if t in merged_into or len(xs) < 3:
+        if t in merged_into or len(xs) < 3 or "table_page_edge_fragment" in block.flags:
             continue
         bottom = block.bbox[3]
         taken: list[int] = []
@@ -283,6 +283,7 @@ def _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height=
                 u
                 for u in range(t + 1, len(blocks))
                 if u not in merged_into
+                and "table_page_edge_fragment" not in blocks[u].flags
                 and len(grids[u]) == len(xs)
                 and all(abs(a - b) <= EDGE for a, b in zip(grids[u], xs))
                 and -2.0 <= blocks[u].bbox[1] - bottom <= near
@@ -318,6 +319,7 @@ def _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height=
                 mine.eth += other._cell_repairs.eth
                 mine.pua.update(other._cell_repairs.pua)
                 mine.sign_order.update(other._cell_repairs.sign_order)
+                mine.amount_order.update(other._cell_repairs.amount_order)
             merged_into[follower] = t
         if "table_rows_unruled" not in block.flags:
             block.flags.append("table_rows_unruled")
@@ -344,9 +346,7 @@ def _ruled_rows(rows: list[_Row], xs: list[float], rtl: bool, median_height: flo
         c = 0
         for first, last, atoms in merged:
             cells.extend(Cell("") for _ in range(first - c))
-            cell_lines: list = []
-            text = ledger.text(atoms, rtl, cell_lines)
-            cells.append(Cell(text, colspan=last - first + 1, _lines=cell_lines))
+            cells.append(ledger.cell(atoms, rtl, colspan=last - first + 1))
             c = last + 1
         cells.extend(Cell("") for _ in range(columns - c))
         out.append(list(reversed(cells)) if rtl else cells)
@@ -446,8 +446,8 @@ def _decide(rows, run, consumed, median_height, gap_limit, rtl, page_index, repa
         placed = 0
         ledger = CellRepairs(repairs_on)
         for group in groups:
-            texts = _cell_texts(group, count, rtl, ledger)
-            cells.append([Cell(text, _lines=lines) for text, lines in (reversed(texts) if rtl else texts)])
+            row = _cells(group, count, rtl, ledger)
+            cells.append(list(reversed(row)) if rtl else row)
         if sum(1 for row in cells for cell in row if not cell.text.strip()) > SPARSE * sum(len(row) for row in cells):
             return unresolved  # mostly empty: labels scattered over a chart, not a table's records
         placed = _ink(atoms)
@@ -542,15 +542,11 @@ def _table_rows(members: list[_Row], bands_of: list[list[int]]) -> list[list[tup
     return groups
 
 
-def _cell_texts(group: list[tuple[_Row, list[int]]], count: int, rtl: bool, ledger: CellRepairs) -> list[tuple[str, list]]:
-    """Cell texts of one table row, left to right, each with its lines' [text, bbox]."""
+def _cells(group: list[tuple[_Row, list[int]]], count: int, rtl: bool, ledger: CellRepairs) -> list[Cell]:
+    """Cells of one table row, left to right."""
     per_band: list[list[Atom]] = [[] for _ in range(count)]
     for row, bands in group:
         for line, band in zip(row.lines, bands):
             if 0 <= band < count:
                 per_band[band].extend(line.atoms)
-    out = []
-    for atoms in per_band:
-        lines: list = []
-        out.append((ledger.text(atoms, rtl, lines) if atoms else "", lines))
-    return out
+    return [ledger.cell(atoms, rtl) if atoms else Cell("", _lines=[]) for atoms in per_band]
