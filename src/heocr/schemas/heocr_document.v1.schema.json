@@ -162,6 +162,17 @@
         "direction": {"enum": ["rtl", "ltr"]},
         "bidi_runs": {"type": "array", "items": {"$ref": "#/$defs/bidi_run"}},
         "note_refs": {"type": "array", "items": {"$ref": "#/$defs/note_ref"}},
+        "list_label_spans": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["start", "end"],
+            "properties": {
+              "start": {"type": "integer", "minimum": 0},
+              "end": {"type": "integer", "minimum": 1}
+            }
+          }
+        },
         "colspan": {"type": "integer", "minimum": 1, "maximum": 1000},
         "rowspan": {"type": "integer", "minimum": 1, "maximum": 1000},
         "flags": {"$ref": "#/$defs/flags"},

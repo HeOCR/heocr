@@ -506,13 +506,15 @@ class _Reader:
                     for i, cell in enumerate(row):
                         if i:
                             body.append(" | ")
-                        body.append(cell.text.replace("\n", " "), cell.bidi_runs or (), cell.note_refs or ())
+                        body.append(cell.text.replace("\n", " "), cell.bidi_runs or (), cell.note_refs or (),
+                                    list_label_spans=cell.list_label_spans or ())
             elif block.kind == "figure":
                 flags.append("image_not_read")
             else:
                 body.append_paragraph(block)
             flags.extend(f for f in block.flags if f in ("hidden_text_dropped", "white_text_dropped"))
-        return Cell(body.text, flags=flags, bidi_runs=body.bidi_runs or None, note_refs=body.note_refs or None)
+        return Cell(body.text, flags=flags, bidi_runs=body.bidi_runs or None, note_refs=body.note_refs or None,
+                    list_label_spans=body.list_label_spans or None)
 
     def table(self, tbl, role: str, note_id: str | None) -> Block:
         tblpr = tbl.find(W + "tblPr")

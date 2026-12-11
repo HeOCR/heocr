@@ -68,6 +68,11 @@ class NoteReference(TypedDict):
     offset: int
 
 
+class ListLabelSpan(TypedDict):
+    start: int
+    end: int
+
+
 @dataclass
 class Cell:
     text: str
@@ -84,6 +89,7 @@ class Cell:
     direction: str | None = field(default=None, kw_only=True)
     bidi_runs: list[BidiRun] | None = field(default=None, kw_only=True)
     note_refs: list[NoteReference] | None = field(default=None, kw_only=True)
+    list_label_spans: list[ListLabelSpan] | None = field(default=None, kw_only=True)
     _scan_box: list[float] | None = field(default=None, repr=False, compare=False, kw_only=True)
     _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)
 
@@ -105,6 +111,8 @@ class Cell:
             out["bidi_runs"] = [dict(run) for run in self.bidi_runs]
         if self.note_refs:
             out["note_refs"] = [dict(ref) for ref in self.note_refs]
+        if self.list_label_spans:
+            out["list_label_spans"] = [dict(span) for span in self.list_label_spans]
         if self.bbox is not None:
             out["bbox"] = _round_box(self.bbox)
         boxes = _number_boxes_for_text(self.text, self.number_boxes)
@@ -588,6 +596,20 @@ def _is_cached_fields(value: Any) -> bool:
     )
 
 
+def _is_list_label_spans(value: Any, text: Any) -> bool:
+    if not isinstance(value, list) or not isinstance(text, str):
+        return False
+    previous_end = 0
+    for span in value:
+        if not isinstance(span, dict):
+            return False
+        start, end = span.get("start"), span.get("end")
+        if type(start) is not int or type(end) is not int or not previous_end <= start < end <= len(text):
+            return False
+        previous_end = end
+    return True
+
+
 def _is_note_refs(value: Any, text: Any) -> bool:
     return isinstance(text, str) and isinstance(value, list) and all(
         isinstance(ref, dict)
@@ -712,6 +734,8 @@ def validate(payload: Any) -> list[str]:
                         errors.append(f"{where}.cells bidi_runs must be sorted spans inside the text")
                     if isinstance(c, dict) and "note_refs" in c and not _is_note_refs(c["note_refs"], c.get("text")):
                         errors.append(f"{where}.cells note_refs must have a kind and an offset inside the text")
+                    if isinstance(c, dict) and "list_label_spans" in c and not _is_list_label_spans(c["list_label_spans"], c.get("text")):
+                        errors.append(f"{where}.cells list_label_spans must be sorted nonoverlapping spans inside the text")
         elif not isinstance(block.get("text"), str):
             errors.append(f"{where}.text must be a string")
         if "slide" in block and not (isinstance(block["slide"], int) and not isinstance(block["slide"], bool) and block["slide"] >= 1):
