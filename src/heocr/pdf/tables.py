@@ -79,6 +79,38 @@ class CellRepairs:
     shifted: Counter = field(default_factory=Counter)  # (font, letter): cp1255_shifted_font
     digits: Counter = field(default_factory=Counter)  # (rule, layer digit, digit shown): font_digit_glyphs, font_digits_by_ocr
     punctuation: Counter = field(default_factory=Counter)  # (as decoded, as read): pdf_bidi_punctuation
+    sign_order: Counter = field(default_factory=Counter)
+
+    def restore_amount_sign(self, cell: Cell, atoms: list[Atom]) -> None:
+        """Keep the drawn sign side for an isolated, left-to-right amount."""
+        text = cell.text
+        signs = "+−-"
+        if not self.on or not cell._lines or len(cell._lines) != 1 or len(text) < 2:
+            return
+        if text[0] in signs:
+            drawn = text[1:] + text[0]
+            edge, neighbour = -1, -2
+        elif text[-1] in signs:
+            drawn = text[-1] + text[:-1]
+            edge, neighbour = 0, 1
+        else:
+            return
+        ordered = sorted((a for a in atoms if not a.is_space), key=lambda a: a.cx)
+        if (len(ordered) < 2 or any(a.reflected_number is not None for a in ordered)
+                or "".join(a.text for a in ordered) != drawn):
+            return
+        mark, adjacent = ordered[edge], ordered[neighbour]
+        if max(mark.x0 - adjacent.x1, adjacent.x0 - mark.x1) > 0.5 * adjacent.em:
+            return
+        from heocr.ocr.plusminus import number_value
+
+        value = number_value(drawn)
+        if value is None or not value["sign"]:
+            return
+        cell.text = cell._lines[0][0] = drawn
+        cell.readings = [{"model": "pdf_text_layer", "text": text, "confidence": None}]
+        cell.normalized_number = value
+        self.sign_order[(text, drawn)] += 1
 
     def text(self, atoms: list[Atom], rtl: bool, lines: list | None = None) -> str:
         """The cell's text; with ``lines``, each line's [text, bbox] is appended to it (number checks)."""
@@ -431,7 +463,9 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                     # A grid found in the page image under an OCR layer: an empty cell is blank paper, or ink the layer
                     # has no text for (a mark, a stamp, handwriting, or text its OCR missed). Never the same thing.
                     flags.append("layer_empty_with_ink" if cell["ink"] else "empty_no_ink")
-                out_row.append(Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=flags, _lines=cell_lines, bbox=box))
+                result = Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=flags, _lines=cell_lines, bbox=box)
+                ledger.restore_amount_sign(result, mine)
+                out_row.append(result)
             # A leading sliver joins the cell after it.
             while len(out_row) > 1 and "narrow" in out_row[0].flags:
                 sliver = out_row.pop(0)
