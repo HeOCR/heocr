@@ -170,6 +170,11 @@ overlap, the reader uses the regular compact grid for that sheet.
 
 ## Table cells
 
+**Header rows.** Word tables with explicit repeating headers carry
+`header_rows`, the number of consecutive rows at the start of `cells` that
+Word repeats at the top of each page. Each row appears once. When the first
+row has no active repeat marker, the field is omitted.
+
 **List labels.** Word and PowerPoint cells can carry `list_label_spans`.
 Each `start` and `end` pair marks a generated list prefix, including any
 separator added before the paragraph text. The offsets are half-open Unicode

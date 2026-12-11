@@ -187,6 +187,7 @@ class Block:
     note_id: str | None = None
     direction: str | None = None
     cells: list[list[Cell]] | None = None
+    header_rows: int | None = field(default=None, kw_only=True)
     lines: list[Line] | None = None
     ocr: dict[str, Any] | None = None  # for source "ocr": engine, settings, status "unverified", confidence
     note_refs: list[NoteReference] | None = None
@@ -205,7 +206,7 @@ class Block:
             out["cells"] = [[cell.to_dict() for cell in row] for row in (self.cells or [])]
         else:
             out["text"] = self.text
-        for key in ("level", "label", "note_id", "direction", "page", "half", "slide"):
+        for key in ("level", "label", "note_id", "direction", "page", "half", "slide", "header_rows"):
             value = getattr(self, key)
             if value is not None:
                 out[key] = value
@@ -738,6 +739,12 @@ def validate(payload: Any) -> list[str]:
                         errors.append(f"{where}.cells list_label_spans must be sorted nonoverlapping spans inside the text")
         elif not isinstance(block.get("text"), str):
             errors.append(f"{where}.text must be a string")
+        if "header_rows" in block:
+            headers = block["header_rows"]
+            cells = block.get("cells")
+            if not (block.get("kind") == "table" and isinstance(cells, list)
+                    and type(headers) is int and 1 <= headers <= len(cells)):
+                errors.append(f"{where}.header_rows must count one or more leading table rows")
         if "slide" in block and not (isinstance(block["slide"], int) and not isinstance(block["slide"], bool) and block["slide"] >= 1):
             errors.append(f"{where}.slide must be a positive integer")
         if "half" in block and block["half"] not in ("right", "left"):

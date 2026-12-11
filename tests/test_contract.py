@@ -27,6 +27,18 @@ def _doc() -> Document:
 
 
 class ContractTest(unittest.TestCase):
+    def test_header_rows_count_must_fit_a_table(self) -> None:
+        payload = _doc().to_dict()
+        payload["blocks"][1]["header_rows"] = 1
+        self.assertEqual(validate(payload), [])
+        for invalid in (False, True, 0, 2, "1"):
+            with self.subTest(invalid=invalid):
+                payload["blocks"][1]["header_rows"] = invalid
+                self.assertTrue(any("header_rows" in e for e in validate(payload)))
+        del payload["blocks"][1]["header_rows"]
+        payload["blocks"][0]["header_rows"] = 1
+        self.assertTrue(any("header_rows" in e for e in validate(payload)))
+
     def test_round_trip_is_valid(self) -> None:
         payload = json.loads(_doc().to_json())
         self.assertEqual(payload["schema"], SCHEMA_ID)

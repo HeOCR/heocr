@@ -92,6 +92,20 @@ class DocxReaderTest(unittest.TestCase):
         self.assertEqual(heocr.validate(self.payload), [])
         self.assertIn("defusedxml", self.payload["producer"]["components"])
 
+    def test_only_leading_rows_repeat_as_table_headers(self) -> None:
+        rows = ["<w:tblHeader/>", '<w:tblHeader w:val="true"/>',
+                '<w:tblHeader w:val="0"/>', "<w:tblHeader/>"]
+        authored = [f'<w:tr><w:trPr>{props}</w:trPr><w:tc>{para(f"Row {n}")}</w:tc></w:tr>'
+                    for n, props in enumerate(rows, 1)]
+        source = Docx()
+        source.body = [f'<w:tbl>{"".join(authored)}</w:tbl>', f'<w:tbl>{"".join(authored[2:])}</w:tbl>']
+        payload = heocr.extract(source.build(), ocr=False).to_dict()
+        first, second = payload["blocks"]
+        self.assertEqual(first["header_rows"], 2)
+        self.assertEqual([row[0]["text"] for row in first["cells"]], ["Row 1", "Row 2", "Row 3", "Row 4"])
+        self.assertNotIn("header_rows", second)
+        self.assertEqual(heocr.validate(payload), [])
+
     def test_heading_numbers_from_styles(self) -> None:
         headings = [(b.label, b.text, b.level) for b in self.body if b.kind == "heading"]
         self.assertEqual(
