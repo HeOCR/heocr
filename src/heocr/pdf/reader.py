@@ -1106,6 +1106,7 @@ def _log_cell_repairs(doc: Document, table: Block) -> None:
     ledger = table._cell_repairs
     if ledger is None:
         return
+    table.repairs += repairs.record(repairs.PDF_CELL_DATE_ORDER, ledger.date_order)
     by_ocr = Counter({(f"U+{ord(doc._font_codes[(font, letter)]):04X}", letter): n for (font, letter), n in ledger.pua.items()})
     shifted = Counter({(_shifted_code_of(doc, font, letter), letter): n for (font, letter), n in ledger.shifted.items()})
     table.repairs += _logged(ledger.bullets, ledger.eth, by_ocr, shifted, ledger.digits) + repairs.record(repairs.PDF_BIDI_PUNCTUATION, ledger.punctuation)

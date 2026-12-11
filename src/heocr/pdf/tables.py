@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 
 from heocr import repairs
 from heocr.contract import Block, Cell
+from heocr.pdf.celldates import drawn_date
 from heocr.pdf.lines import Atom, build_lines, carry_latin_context, logical_text
 
 TOOL = "heocr.pdf"
@@ -78,6 +79,7 @@ class CellRepairs:
     on: bool = True
     bullets: Counter = field(default_factory=Counter)
     eth: int = 0
+    date_order: Counter = field(default_factory=Counter)
     pua: Counter = field(default_factory=Counter)  # (font, letter)
     shifted: Counter = field(default_factory=Counter)  # (font, letter): cp1255_shifted_font
     digits: Counter = field(default_factory=Counter)  # (rule, layer digit, digit shown): font_digit_glyphs, font_digits_by_ocr
@@ -150,6 +152,9 @@ class CellRepairs:
             if self.on:
                 text, changes = repairs.symbol_font_bullet(text)
                 self.bullets.update(changes)
+                if len(built) == 1 and (drawn := drawn_date(text, line.atoms)) != text:
+                    self.date_order[(text, drawn)] += 1
+                    text = drawn
             texts.append(text)
             if lines is not None:
                 lines.append([text, list(line.bbox)])

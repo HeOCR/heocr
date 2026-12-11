@@ -107,6 +107,15 @@ def other_of_pair(char: str) -> str:
     return pair[pair.index(char) ^ 1]
 
 
+PDF_CELL_DATE_ORDER = Rule(
+    rule_id="pdf_cell_date_order",
+    reason="Inverse bidi can reverse the fields of a spaced date in a native table cell.",
+    example=("26 / 02 / 2032", "2032 / 02 / 26"),
+    formats=("pdf",),
+    evidence="One native text object draws a whole calendar date in year-first order, with the same fields as the cell reading.",
+)
+
+
 LATIN_WRAP_BRACKETS = Rule(
     rule_id="latin_wrap_brackets",
     reason=(
@@ -332,7 +341,7 @@ def cp1255_letter(code: int) -> str | None:
 
 RULES: dict[str, Rule] = {
     rule.rule_id: rule
-    for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS,
+    for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS, PDF_CELL_DATE_ORDER,
                  LATIN_WRAP_BRACKETS, HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
                  OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
