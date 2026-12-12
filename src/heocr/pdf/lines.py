@@ -550,11 +550,19 @@ def _separate_reference_number(texts: list[str], types: list[str], resolved: lis
 
 
 def _balanced_latin_group(units, texts: list[str], types: list[str], resolved: list[str], start: int, end: int) -> bool:
-    """Keep drawn, balanced Latin brackets with their contents at a Hebrew boundary."""
-    group = "".join(texts[start:end]).strip(" .,;:!?")
-    if not group or any(char in _QUOTES for char in group) or group[-1] not in _SUB_LEVEL_PAIRS:
+    """Keep drawn, balanced Latin brackets with their contents at a Hebrew boundary.
+
+    A quotation mark that closes the stretch on its Hebrew side belongs to the Hebrew clause (it opens the
+    quotation there: ``"Gate 12" (Final)`` is drawn ``Gate 12" (Final)"``), so it does not stop the group. Numbers
+    inside the brackets follow the Latin letters before them, as UAX #9 W7 settles them (``“Track C” (03:24)``).
+    """
+    marks = " .,;:!?"
+    group = "".join(texts[start:end]).strip(marks).rstrip("".join(_QUOTES)).rstrip(marks)
+    if not group or group[-1] not in _SUB_LEVEL_PAIRS:
         return False
-    content = [k for k in range(start, end) if texts[k] and texts[k] not in " .,;:!?"]
+    content = [k for k in range(start, end) if texts[k] and texts[k] not in marks]
+    while content and texts[content[-1]] in _QUOTES:
+        content.pop()
     first, final = content[0], content[-1]
     if types[first] != "L" and texts[first] not in _SUB_LEVEL_PAIRS:
         return False
@@ -570,25 +578,37 @@ def _balanced_latin_group(units, texts: list[str], types: list[str], resolved: l
     # use mirrored text-map names (including the same one on both sides).
     normalize = (outer is not None and texts[final] in outer and (texts[first], texts[final]) != outer
                  and any(text in _SUB_LEVEL_PAIRS for text in texts[first + 1:final]))
+    # Some producers name both brackets of a lone pair by the same character ("(Final(" for "(Final)"), or by the
+    # mirrored ones (")03:24(") in a line they mirror: the pair that the group's last bracket ends is as drawn.
+    drawn = [k for k in range(first, final + 1) if texts[k] in _SUB_LEVEL_PAIRS]
+    same_name = (len(drawn) == 2 and drawn[1] == final and not normalize
+                 and _SUB_LEVEL_PAIRS[texts[drawn[0]]] == _SUB_LEVEL_PAIRS[texts[final]]
+                 and (texts[drawn[0]] == texts[final] or (texts[drawn[0]] in (")", "]") and texts[final] in ("(", "["))))
     closers: list[str] = []
     found_latin = False
+    latin_before = False
     last = first
-    for index in range(first, end):
+    for index in range(first, final + 1):
         text = texts[index]
         if normalize and index in (first, final):
             text = outer[index == final]
+        elif same_name and index in drawn:
+            text = _SUB_LEVEL_PAIRS[text][index == final]
         if text in ("(", "["):
             closers.append(_SUB_LEVEL_PAIRS[text][1])
         elif text in (")", "]"):
             if not closers or closers.pop() != text:
                 return False
             last = index
-        elif closers and types[index] == "L":
+        elif closers and (types[index] == "L" or (types[index] == "EN" and latin_before)):
             found_latin = True
+        latin_before = latin_before or types[index] == "L"
     if closers or not found_latin or any(types[k] != "N" for k in range(last + 1, end)):
         return False
     if normalize:
         texts[first], texts[final] = outer
+    elif same_name:
+        texts[drawn[0]], texts[final] = _SUB_LEVEL_PAIRS[texts[final]]
     resolved[first:last + 1] = ["L"] * (last - first + 1)
     return True
 
@@ -606,21 +626,27 @@ def _number_beside_latin_pair(texts: list[str], types: list[str], resolved: list
     if not latin:
         return
     p, q = latin[0] - 1, latin[-1] + 1
-    if not (p >= i and q < j and texts[p] in ("(", ")") and texts[q] in ("(", ")")):
+    # Numbers and spaces inside the brackets, past the last Latin letter ("[Step 4]"), still belong to them.
+    while q < j and texts[q] not in _SUB_LEVEL_PAIRS and (types[q] == "EN" or texts[q] in " .,:/-"):
+        q += 1
+    if not (p >= i and q < j and texts[p] in ("(", ")", "[", "]") and texts[q] in ("(", ")", "[", "]")
+            and _SUB_LEVEL_PAIRS[texts[p]] == _SUB_LEVEL_PAIRS[texts[q]]):
         return
     if any(texts[k] in _BRACKETS for k in range(p + 1, q) if k not in attached):
         return  # another bracket inside: not one parenthetical
     outside = [k for k in range(i, j) if not p <= k <= q]
     if not any(types[k] == "EN" for k in outside) or any(types[k] == "L" for k in outside):
         return
-    texts[p], texts[q] = ")", "("
+    texts[p], texts[q] = _SUB_LEVEL_PAIRS[texts[p]][::-1]
     resolved[p] = resolved[q] = "R"
     # The neutrals between a bracket and the number take the paragraph's direction too.
     for k in outside:
         if types[k] != "N":
             continue
-        # A hyphen between adjacent digits stays in its numeric run.
-        if texts[k] == "-" and i < k < j - 1 and types[k - 1] == types[k + 1] == "EN":
+        # A hyphen between adjacent digits stays in its numeric run. So does a dash between the digits of a range that
+        # stands left of the pair, after the Latin text in reading order: UAX #9 W7 makes those digits Latin ones.
+        if (i < k < j - 1 and types[k - 1] == types[k + 1] == "EN"
+                and (texts[k] == "-" or (texts[k] in _NEUTRAL_DASHES and k < p))):
             continue
         resolved[k] = "R"
 
@@ -956,6 +982,8 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
                 a = max(b, a + 1)
         out.extend(run)
         k = m
+    if rtl:
+        _same_name_pair(out, texts, units)
     joined = "".join(texts[x] for x in out).replace("\t", " ")
     text = joined.strip()
     if punctuation is not None:
@@ -980,6 +1008,30 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
         # Whether the layer maps mirrored bracket glyphs to the logical character is producer-specific.
         flags.append("rtl_brackets_unverified")
     return text, ("rtl" if rtl else "ltr"), flags
+
+
+def _same_name_pair(out: list[int], texts: list[str], units: list[tuple[str, Atom | None]]) -> bool:
+    """The two brackets of a right-to-left line that a producer names by one character ("]לוח Bridge A-2]" for
+    "[לוח Bridge A-2]"): the first in reading order opens and the last closes. The only two in the line, no glyph
+    evidence for either, the first with a space or the line's start before it and text straight after it, the last
+    with text straight before it and a space, a mark or the line's end after it, and words between them: a pair of
+    list labels ("א) ... ב)") hugs its text on its left side only. Changes ``texts`` and says whether it did."""
+    slots = [k for k, x in enumerate(out) if len(texts[x]) == 1 and texts[x] in "()[]"]
+    if len(slots) != 2 or texts[out[slots[0]]] != texts[out[slots[1]]]:
+        return False
+    if any(units[out[k]][1] is None or units[out[k]][1].pdf_punctuation for k in slots):
+        return False
+    a, b = slots
+    around = [texts[x] for x in out]
+    before = around[a - 1] if a else " "
+    after = around[b + 1] if b + 1 < len(out) else " "
+    inside = "".join(around[a + 1:b])
+    if not (b - a > 2 and before in (" ", "\t") and around[a + 1] not in (" ", "\t") and around[b - 1] not in (" ", "\t")
+            and (after in " .,;:!?\t") and any(ch.isalnum() for ch in inside)):
+        return False
+    opener, closer = _SUB_LEVEL_PAIRS[texts[out[a]]]
+    texts[out[a]], texts[out[b]] = opener, closer
+    return True
 
 
 def short_paired_rows(rows: list[list[BuiltLine]]) -> bool:
