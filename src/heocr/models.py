@@ -61,6 +61,7 @@ MODEL_IDENTITIES = {
     "order.onnx": ("heocr-order", "v1.0", "order.onnx"),
     "orient-v1.onnx": ("heocr-orient", "v1.0", "orient-v1.onnx"),
     "heocr_lines_handwriting": ("heocr-reader-handwriting", "v1.2", "heocr_lines_handwriting"),
+    "heocr_lines_pointed": ("heocr-reader-pointed", "v1.0", "heocr-lines-pointed"),
 }
 _MODEL_NAMES = {
     alias: name
@@ -142,6 +143,13 @@ PRINT_LINE_READER = ReleasedModel(
     name="heocr_lines_print", sha256="5575f751902fc9095c83d5ea8aaff2692ae770585e180a789f901690e8b9796d", size=16_630_109,
     url="https://huggingface.co/HeOCR/heocr-reader-print/resolve/b273382ed4cdfe4c8939ed9f3192dbf9f1c366af/heocr-reader-print-v1.1.onnx",
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="b273382ed4cdfe4c8939ed9f3192dbf9f1c366af", suffix=".onnx")
+
+# The line reader of pointed print (heocr.ocr.crnn): heocr-reader-print v1.1 continued on pointed lines, with the print
+# convention (modern, biblical, liturgical) as a second input. A download; without it pointed print is read by the print reader.
+POINTED_LINE_READER = ReleasedModel(
+    name="heocr_lines_pointed", sha256="6c9e37bdc6703603ff6ba27cd9e6a1ca09298f36574bbf8ae870611d38d0bc69", size=17_897_531,
+    url="https://huggingface.co/HeOCR/heocr-reader-pointed/resolve/d3434bc477926c51e1901ecef1af48beb744ba66/heocr-reader-pointed-v1.0.onnx",
+    doi=None, licence="Apache-2.0", bundled=False, hf_revision="d3434bc477926c51e1901ecef1af48beb744ba66", suffix=".onnx")
 
 # The reader of handwritten lines (heocr.ocr.handwriting_lines): HeOCR's own. A one-line image that the print readers
 # read badly is read by it as well, and the reading that looks like Hebrew is kept. Bundled in the release wheel.
@@ -228,14 +236,15 @@ LINE_READERS: dict[str, tuple[ReleasedModel, float | None]] = {
     "heocr_modern_measured": (LINE_READER, None),
     "heocr_phist_measured": (PRINT_LINE_READER, None),
     "heocr_literature": (PRINT_LINE_READER, None),
-    "heocr_pointed": (PRINT_LINE_READER, 0.80),  # its own limit comes from unpointed lines; on pointed ones Tesseract is far behind the reader
+    "heocr_pointed": (POINTED_LINE_READER, 0.80),  # the print reader's limit comes from unpointed lines; on pointed ones Tesseract is far behind
 }
 _MAX_BYTES = 200_000_000
 
 
 def other_files() -> dict[str, ReleasedModel]:
     """The files that are no Tesseract models but are downloaded and bundled like them, by name."""
-    return {model.name: model for model in (PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER, HANDWRITING_READER)}
+    return {model.name: model for model in (PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER, POINTED_LINE_READER,
+                                                 HANDWRITING_READER)}
 
 
 def files_for(name: str) -> tuple[str, ...]:

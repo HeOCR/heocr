@@ -1381,7 +1381,6 @@ class AutoRouteTest(unittest.TestCase):
 
     def test_a_kind_of_print_needs_only_its_model_since_its_line_reader_is_bundled(self) -> None:
         for asked, files in (("old-print", ["heocr_phist_measured"]), ("modern-literature", ["heocr_literature"]),
-                             ("pointed", ["heocr_pointed"]), ("heocr_pointed", ["heocr_pointed"]),
                              ("modern-documents", ["heocr_modern_measured"]), ("heocr_lines_print", ["heocr_lines_print"]), ("heocr_r7", ["heocr_r7"])):
             err = io.StringIO()
             with self.subTest(asked), mock.patch("heocr.models.download", side_effect=lambda name: Path(f"{name}.traineddata")) as download, contextlib.redirect_stderr(err):
@@ -1389,8 +1388,15 @@ class AutoRouteTest(unittest.TestCase):
                 self.assertEqual([call.args[0] for call in download.call_args_list], files)
                 self.assertNotIn("also fetching", err.getvalue())
 
+    def test_pointed_print_fetches_its_line_reader_too(self) -> None:
+        for asked in ("pointed", "heocr_pointed"):
+            with self.subTest(asked), mock.patch("heocr.models.download", side_effect=lambda name: Path(f"{name}.traineddata")) as download, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["--download-model", asked]), 0)
+                self.assertEqual([call.args[0] for call in download.call_args_list], ["heocr_pointed", "heocr_lines_pointed"])
+
     def test_cli_can_install_all_measured_models_explicitly(self) -> None:
         with mock.patch("heocr.models.download", side_effect=lambda name: Path(f"{name}.traineddata")) as download:
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(main(["--download-model", "auto"]), 0)
-        self.assertEqual(download.call_args_list, [mock.call(name) for name in (*routes.candidates().values(), "ppocrv5_mobile_det", "uvdoc_flat_int8", "heocr_lines_modern", "heocr_lines_print", "heocr_lines_handwriting")])
+        self.assertEqual(download.call_args_list, [mock.call(name) for name in (*routes.candidates().values(), "ppocrv5_mobile_det", "uvdoc_flat_int8", "heocr_lines_modern", "heocr_lines_print", "heocr_lines_pointed", "heocr_lines_handwriting")])

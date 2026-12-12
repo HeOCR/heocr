@@ -73,13 +73,13 @@ class LoadTest(unittest.TestCase):
             self.assertEqual(doc.flags, ["line_reader_unavailable"])
             self.assertIsNone(line_reader_for(doc, "heocr_pointed"))
             self.assertIsNone(line_reader_for(doc, "heocr_literature"))
-        self.assertEqual(doc.flags, ["line_reader_unavailable", "print_line_reader_unavailable"])
+        self.assertEqual(doc.flags, ["line_reader_unavailable", "pointed_line_reader_unavailable", "print_line_reader_unavailable"])
 
     def test_without_the_print_reader_old_print_gets_the_modern_one(self):
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
 
         def locate(model):
-            if model is models.PRINT_LINE_READER:
+            if model in (models.PRINT_LINE_READER, models.POINTED_LINE_READER):
                 raise models.ModelError("not downloaded")
             return "file"
 
@@ -90,8 +90,25 @@ class LoadTest(unittest.TestCase):
             self.assertIsNone(line_reader_for(doc, "heocr_literature"))  # it read a modern sans worse than Tesseract there
             self.assertIsNone(line_reader_for(doc, "heocr_pointed"))  # it writes no vowel marks
         self.assertEqual(modern.sha256, models.LINE_READER.sha256)
-        self.assertEqual(doc.flags, ["print_line_reader_unavailable", "modern_line_reader_for_print"])
+        self.assertEqual(doc.flags, ["print_line_reader_unavailable", "modern_line_reader_for_print", "pointed_line_reader_unavailable"])
         self.assertEqual(list(doc.components), ["line_reader:" + models.LINE_READER.name])
+
+    def test_without_the_pointed_reader_pointed_print_gets_the_print_one(self):
+        doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
+
+        def locate(model):
+            if model is models.POINTED_LINE_READER:
+                raise models.ModelError("not downloaded")
+            return "file"
+
+        with mock.patch.object(models, "locate", side_effect=locate), \
+                mock.patch("heocr.ocr.crnn.CrnnReader", side_effect=lambda path, sha256: SimpleNamespace(min_confidence=0.927, sha256=sha256)):
+            pointed = line_reader_for(doc, "heocr_pointed")
+            self.assertIs(line_reader_for(doc, "heocr_pointed"), pointed)
+        self.assertEqual((pointed.sha256, pointed.min_confidence, pointed.canonical_marks, pointed.settles_words),
+                         (models.PRINT_LINE_READER.sha256, 0.80, True, False))
+        self.assertEqual(doc.flags, ["pointed_line_reader_unavailable"])
+        self.assertEqual(list(doc.components), ["line_reader:" + models.PRINT_LINE_READER.name])
 
     def test_pointed_print_has_its_own_limit(self):
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
@@ -101,7 +118,7 @@ class LoadTest(unittest.TestCase):
         self.assertEqual({model: r.min_confidence for model, r in readers.items()},
                          {"heocr_modern_measured": 0.927, "heocr_phist_measured": 0.927, "heocr_literature": 0.927, "heocr_pointed": 0.80})
         self.assertEqual([model for model, r in readers.items() if r.settles_words], ["heocr_modern_measured"])
-        self.assertEqual(readers["heocr_pointed"].sha256, models.PRINT_LINE_READER.sha256)
+        self.assertEqual(readers["heocr_pointed"].sha256, models.POINTED_LINE_READER.sha256)
 
     def test_the_switch(self):
         page = b"<p>\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d</p>"
@@ -117,6 +134,9 @@ class LoadTest(unittest.TestCase):
         self.assertIs(models.other_files()[models.LINE_READER.name], models.LINE_READER)
         self.assertTrue(models.PRINT_LINE_READER.bundled)  # since 0.4.10, the int8 v1.1
         self.assertIs(models.other_files()[models.PRINT_LINE_READER.name], models.PRINT_LINE_READER)
+        self.assertFalse(models.POINTED_LINE_READER.bundled)  # a download; pointed print falls back to the print reader
+        self.assertIs(models.other_files()[models.POINTED_LINE_READER.name], models.POINTED_LINE_READER)
+        self.assertEqual(models.public_model_id(models.POINTED_LINE_READER.name), "heocr-reader-pointed-v1.0")
 
 
 if __name__ == "__main__":
