@@ -11,6 +11,20 @@ Every decision is recorded in the output. Text that could not be read is reporte
 
 The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face and Zenodo.
 
+<div dir="rtl">
+
+## עברית
+
+**heocr** הוא צינור פתוח להוצאת טקסט עברי ממסמכים: PDF, קובצי Word ו־Excel, דפי אינטרנט ותמונות. הטקסט מוחזר בסדר קריאה נכון, ומה שלא נקרא מדווח ולא נעלם בשקט.
+
+התקנה: `pip install heocr`, וגם Tesseract עם מודל השפה העברית (`heb`) כדי לקרוא סריקות ותמונות. פרטים ב[מדריך למשתמש](docs/guide.md#install).
+
+דוגמה: `heocr tender.pdf` (הטקסט ל־stdout), או `heocr tender.docx -o tender.md`.
+
+המשך התיעוד באנגלית: [Quickstart](#quickstart) ו[פורמטים ונתיבים](#formats-and-routes).
+
+</div>
+
 ## Quickstart
 
 ```sh
