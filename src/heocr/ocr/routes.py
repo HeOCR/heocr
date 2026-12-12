@@ -210,6 +210,11 @@ def pointed_evidence(doc, page_count, read_page) -> dict | None:
     return {"sampled_pages": [index for index, _, _ in totals], "marked_lines": marked, "checked_lines": checked}
 
 
+# Whether sustained pointed print switches to the installed pointed model by default (#528). Off in 0.4.12: the
+# sample still runs and the route record suggests the pointed model; --ocr-model pointed reads with it.
+POINTED_SWITCH = False
+
+
 def detect_pointed(doc, page_count, read_page) -> None:
     """Before the pages are read: read sustained pointed print with the pointed model.
 
@@ -224,7 +229,7 @@ def detect_pointed(doc, page_count, read_page) -> None:
     from heocr.ocr import _released_model_missing
 
     pointed = model_for("pointed")
-    if not _released_model_missing(pointed, include_downloads=True):
+    if POINTED_SWITCH and not _released_model_missing(pointed, include_downloads=True):
         settings["model"] = pointed
         doc._pointed_evidence = evidence
         return

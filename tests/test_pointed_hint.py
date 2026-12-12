@@ -45,11 +45,20 @@ class PointedHintTest(TestCase):
         shown = invented_page(range(17))
         for pages in ((shown,), (shown, shown)):
             with (self.subTest(pages=len(pages)), patch('heocr.pdf.reader._ocr_page'),
+                  patch('heocr.ocr.routes.POINTED_SWITCH', True),
                   patch('heocr.ocr._released_model_missing', return_value=False)):
                 doc = extract(raster(*pages))
             self.assertEqual(doc._ocr_settings['model'], 'heocr_pointed')  # chosen before any page is read
             self.assertEqual(doc._pointed_evidence['sampled_pages'], list(range(len(pages))))
             self.assertNotIn('suggestion', doc.options['ocr'].get('model_route', {}))
+
+    def test_installed_pointed_model_is_only_suggested_while_the_switch_is_off(self):
+        shown = invented_page(range(17))
+        with patch('heocr.pdf.reader._ocr_page'), patch('heocr.ocr._released_model_missing', return_value=False):
+            doc = extract(raster(shown, shown))
+        self.assertEqual(doc._ocr_settings['model'], 'heocr_modern_measured')
+        route = doc.options['ocr']['model_route']
+        self.assertEqual(route['suggestion']['model'], 'pointed')
 
     def test_routed_record_names_the_evidence(self):
         from heocr.ocr import routes
