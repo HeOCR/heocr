@@ -40,6 +40,8 @@ _MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _MEASURE = re.compile(r"\d[\d.,]*\s*[°\"'*9]*[A-Za-z]{1,3}(?![A-Za-z])")  # "24°C", "8 kg"
 _GRADE = re.compile(r"[A-Za-z]{1,3}[+-]{1,2}|[+-]{1,2}[A-Za-z]{1,3}|[A-Za-z]#|#[A-Za-z]")
 _SIGN_FIRST = re.compile(r"(?<![^\s(\"־-])(\+{1,2})([A-Za-z]{1,3})(?![\w+-])")  # a Hebrew line has "C++" as "++C"
+_HASH_FIRST = re.compile(r"(?<![^\s(\"'־-])#([ACDFGJQ](?:#\s?,\s?[ACDFGJQ])*)#?(?![\w+#-])")  # "C#", "F#" and the notes, as a Hebrew line has them; "C#, F#" is "#C# ,F"
+_UNIT_NUMBER = re.compile(r"([A-Za-zµ]*)(\d+)([A-Za-zµ]*)")  # "L43"
 _NUMBER_AFTER = re.compile(r"(?P<word>[A-Za-z][A-Za-z0-9&+.-]*),?\s,(?P<number>\d(?:[\d.,]*\d)?%?)(?P<end>[.,;:]?)(?=\s|$)")  # "R8D ,12.5%,"
 _ONE_NUMBER = re.compile(r"[*+±(-]*(?:4[*+±-]+)?\d(?:[\d.,]*\d)?[%°]?[₪$€£]?[)*+±-]*4?")  # and not "+4,-4"
 _PLUS_AS_LETTER = re.compile(r"(?<=[\d%-])ד$|^[Hידן](?=-?\d)|^[<>](?=\d)")
@@ -277,6 +279,8 @@ def _latin(core: str, known: str, sure: float) -> str | None:
         return known if known[0] not in "+-" else known.lstrip("+-") + known[:len(known) - len(known.lstrip("+-"))]  # a Hebrew line has it as "+A"
     if not _LATIN.search(core):
         return None
+    if _GRADE.fullmatch(core) and core.strip("+-#") == known:  # the sign is the model's: Tesseract misses it
+        return core
     if known.isalpha():  # "NaCI" is "NaCl", but "qroup" is no better than "group"
         alike = len(core) == len(known) and all(a == b or {a, b} <= set("Il1|") or {a, b} <= set("O0") for a, b in zip(core, known))
         return known if alike or sure >= SURE and not core.isalnum() and not re.search(r"\d", core) and _near(core, known) else None  # "MP3" keeps its digit
@@ -399,6 +403,10 @@ def _word(token: str, other: str, sure: float) -> str:
     if (prefix := _PREFIX.match(core)) and known.startswith(prefix[0]) and _LATIN.search(known):  # "ב-C#"
         rest = _word(core[prefix.end():], known[prefix.end():], sure)
         return token if rest == core[prefix.end():] else _as_written(before + prefix[0] + rest + after, token)
+    if (glued := _UNIT_NUMBER.fullmatch(core)) and _unit(glued[1] + glued[3]):  # a decimal point that Tesseract has, in a number with its unit
+        number = known.strip("".join(filter(str.isalpha, known)) + "/")
+        if sure >= SURE and re.fullmatch(r"\d+\.\d+", number) and number.replace(".", "") == glued[2]:
+            return _as_written(before + core.replace(glued[2], number) + after, token)
     if _LATIN.search(known) and not _HEBREW.search(core + known) and not _ZONE.search(core):
         new = _latin(core, known, sure)
         if new is not None:
@@ -588,6 +596,8 @@ def settle(text: str, first: str, words=()) -> str:
         out = [_PLUS_SEEN.sub(lambda m: (m[1] or m[2] or "") + ("-" if minus else "+"), word) for word in out]
     if _HEBREW.search(first):
         out = [_SIGN_FIRST.sub(r"\2\1", word) for word in out]
+        if "#" in text:
+            out = _HASH_FIRST.sub(lambda m: ", ".join(letter + "#" for letter in re.findall("[A-Z]", m[1])), " ".join(out)).split()
     return samekh(" ".join(out) if out != text.split() else text, first)
 
 
