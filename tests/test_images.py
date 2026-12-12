@@ -177,6 +177,62 @@ class ImageInputTest(unittest.TestCase):
         self.assertTrue(doc.text)
         self.assertNotIn("ocr_skipped_no_ink", [u.reason for u in doc.unread])
 
+    def test_a_page_of_pale_print_on_unevenly_lit_paper_is_read_with_its_light_evened(self) -> None:
+        from PIL import Image, ImageDraw
+
+        page = Image.linear_gradient("L").resize((1240, 1754)).point(lambda v: 200 + v * 30 // 255)  # grey paper, lighter below
+        draw = ImageDraw.Draw(page)
+        for row in range(8):
+            for column in range(12):
+                x, y = 200 + 70 * column, 300 + 60 * row
+                draw.rectangle((x, y, x + 13, y + 21), outline=175, width=3)  # letters a little darker than the paper, as on the faded scans
+        doc = heocr.extract(encoded(page, "PNG", dpi=(150, 150)), tesseract=FAKE, ocr_model="heb")
+        record, = doc.pages
+        self.assertEqual((record.page_class, record.route), ("T5", "ocr"))
+        self.assertIn("ocr_faded_print_evened", record.flags)
+        self.assertNotIn("ocr_skipped_no_ink", [u.reason for u in doc.unread])
+
+    def test_a_pale_page_that_shows_no_table_is_read_again_evened_and_kept_only_with_a_table(self) -> None:
+        from PIL import Image, ImageDraw
+
+        from heocr.contract import Block, Page
+
+        page = Image.linear_gradient("L").resize((1240, 1754)).point(lambda v: 215 + v * 30 // 255)
+        draw = ImageDraw.Draw(page)
+        for row in range(8):
+            for column in range(12):
+                x, y = 200 + 70 * column, 300 + 60 * row
+                draw.rectangle((x, y, x + 13, y + 21), outline=162, width=3)  # pale, but some letters show as they are
+        body = encoded(page, "PNG", dpi=(150, 150))
+
+        def reading(table_when_evened):
+            def read(doc, index, _page, width, height, page_class, signals, text, flags, *, rendered, **options):
+                evened = "ocr_faded_print_evened" in flags
+                doc.pages.append(Page(index, width, height, page_class, "ocr", signals, {}, list(flags)))
+                doc.blocks.append(Block("table" if evened and table_when_evened else "paragraph", "evened" if evened else "as it is",
+                                        page=index))
+            return read
+
+        for table_when_evened, expected in ((True, ["table"]), (False, ["paragraph"])):
+            with self.subTest(table_when_evened=table_when_evened), mock.patch("heocr.pdf.reader._ocr_page", reading(table_when_evened)):
+                doc = heocr.extract(body, tesseract=FAKE, ocr_model="heb")
+                self.assertEqual([b.kind for b in doc.blocks], expected)
+                self.assertEqual(len(doc.pages), 1)
+                self.assertEqual("ocr_faded_print_evened" in doc.pages[0].flags, table_when_evened)
+                self.assertEqual("few_text_marks" in doc.pages[0].signals, not table_when_evened)
+
+    def test_grainy_or_unevenly_lit_blank_paper_is_no_pale_print(self) -> None:
+        from PIL import Image
+
+        from heocr.ocr.regions import faded_print
+
+        for name, page in (
+            ("graded light", Image.linear_gradient("L").resize((1240, 1754)).point(lambda v: 180 + v * 60 // 255)),
+            ("grain", Image.effect_noise((1240, 1754), 12).point(lambda v: max(0, min(255, v + 80)))),
+        ):
+            with self.subTest(name):
+                self.assertIsNone(faded_print(page))
+
     def test_what_is_on_a_blank_scan_is_no_text(self) -> None:
         from PIL import ImageDraw
 
