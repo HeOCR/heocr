@@ -405,7 +405,8 @@ class ModelRouteTest(unittest.TestCase):
         pin = models.ReleasedModel(name, hashlib.sha256(payload).hexdigest(), len(payload), "https://example.invalid/model", None, "Apache-2.0")
         options = dict(tesseract=FAKE, profile="phone-specialist", ocr_capture_type="phone", check_numbers=False)
         with mock.patch.dict(models.MODELS, {name: pin}), mock.patch.object(models, "bundled_dir", return_value=self.cache / "empty"):
-            doc = heocr.extract(picture.getvalue(), **options)
+            with self.assertWarnsRegex(RuntimeWarning, "phone profile's model .* is not installed"):
+                doc = heocr.extract(picture.getvalue(), **options)
             self.assertTrue(doc.text.strip())
             self.assertIn("phone_model_fallback", doc.flags)
             self.assertEqual(doc.components["tesseract:lang"], name)
