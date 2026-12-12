@@ -27,6 +27,26 @@ class CliTest(unittest.TestCase):
         self.assertNotIn("input.bin", out.read_text(encoding="utf-8"))
         self.assertIn("unread: format_not_supported", err.getvalue())
 
+    def test_pdf_from_standard_input(self) -> None:
+        from unittest import mock
+
+        from tests.synth.pdf import PdfPage, lines_block, make_pdf
+
+        pdf = make_pdf([PdfPage(lines=lines_block(["מסמך לדוגמה"]))])
+        with io.TextIOWrapper(io.BytesIO(pdf)) as stdin, mock.patch("sys.stdin", stdin), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main(["-", "--no-ocr"]), 0)
+        self.assertEqual(out.getvalue(), "מסמך לדוגמה\n")
+
+    def test_oversized_standard_input_stops_at_the_limit_plus_one(self) -> None:
+        from unittest import mock
+
+        with io.TextIOWrapper(io.BytesIO(b"abcdefgh")) as stdin, mock.patch("sys.stdin", stdin), \
+                mock.patch("heocr.api.MAX_FILE_BYTES", 4), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(main(["-"]), 1)
+            self.assertEqual(stdin.buffer.tell(), 5)
+        self.assertIn("limit", err.getvalue())
+
     def test_max_pages(self) -> None:
         from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
