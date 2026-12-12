@@ -7,6 +7,7 @@ engine, settings and confidence.
 
 from __future__ import annotations
 
+import warnings
 from typing import TYPE_CHECKING
 
 from heocr.ocr.tesseract import OcrUnavailable, Tesseract
@@ -61,6 +62,9 @@ def engine_for(doc: "Document") -> Tesseract | None:
                 "reason": "phone_model_fallback",
             }
             doc.flags.append("phone_model_fallback")
+            warnings.warn(
+                f"the phone profile's model {requested_model} is not installed; reading with {model}. "
+                f"Run: heocr --download-model {requested_model}", RuntimeWarning, stacklevel=2)
         engine = None
         if selection is not None and selection.name != model:
             try:
