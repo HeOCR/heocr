@@ -10,7 +10,7 @@ heocr needs Python 3.11 or later and, for OCR, [Tesseract](#tesseract) with its 
 pip install heocr
 ```
 
-The release wheel is about 89 MB and includes six model files, so a first read needs no further model download: the default Hebrew recognizer (`heocr-tess-modern-v1.0`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`), the network that flattens photographed sheets (`heocr-flatten-uvdoc-v1.0`), the [line reader of scans](#the-line-reader-of-scans) (`heocr-reader-modern-v1.0`), the line reader of old, pointed and literary print (`heocr-reader-print-v1.1`) and the handwriting line reader. They are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. For the other models, run `heocr --download-model auto` once (`--download-model NAME` also accepts a packaged model or a named print kind).
+The release wheel is about 97 MB and includes nine model files, so a first read needs no further model download: the default Hebrew recognizer (`heocr-tess-modern-v1.0`), the recognizers of old print, modern literature and pointed print (`heocr-tess-oldprint-v1.1`, `heocr-tess-literature-v1.0`, `heocr-tess-pointed-v1.0`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`), the network that flattens photographed sheets (`heocr-flatten-uvdoc-v1.0`), the [line reader of scans](#the-line-reader-of-scans) (`heocr-reader-modern-v1.0`), the line reader of old, pointed and literary print (`heocr-reader-print-v1.1`) and the handwriting line reader. They are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. Other models are downloads: `heocr --download-model NAME` (it also accepts a packaged model or a named print kind).
 
 An install from GitHub (`pip install git+https://github.com/HeOCR/heocr`) has none of these files, because the repository does not hold them. The CLI then warns, uses installed stock Tesseract and records `routed_model_unavailable`; photos are read the ordinary way and flagged `photo_detector_unavailable`. `heocr --download-model` with `heocr-tess-modern-v1.0`, `ppocrv5_mobile_det` and `heocr-reader-modern-v1.0` adds the files one by one. With the recognizer but without the line reader, Tesseract reads scans alone, and the document is flagged `line_reader_unavailable`.
 
@@ -115,14 +115,9 @@ where it needs to read pixels. Add a route when the input calls for one.
 ### Automatic routing for the app
 
 Automatic routing for whole pages is experimental and opt-in. Use `heocr file.pdf --ocr-model auto`
-or `heocr.extract("file.pdf", ocr_model="auto")`. Install the four local models once:
-
-```sh
-heocr --download-model auto
-```
-
-The download is about 75 MB (the four models, the photo detector and the two [line readers](#the-line-reader-of-scans)) and checks each model's SHA-256 and size before saving
-it to the model cache. Extraction runs offline. The models use Apache-2.0.
+or `heocr.extract("file.pdf", ocr_model="auto")`. The four local models, the photo detector and the
+[line readers](#the-line-reader-of-scans) it uses are in the release wheel, so it needs no download. Extraction runs
+offline. The models use Apache-2.0.
 Each pinned release includes its own licence and attribution notices.
 
 | Manual `--ocr-model` value | Release |
@@ -171,10 +166,9 @@ matrix and routing decisions without saving recognized text. Keep the results lo
 ### Cropped line images
 
 A standalone image with one horizontal band of text is read as a single line.
-With the default model setting, heocr can choose among the installed print
-models for that line. A close print-kind probe keeps the modern documents reader.
-Install the optional readers with
-`heocr --download-model auto`. An explicit model such as `--ocr-model old-print`
+With the default model setting, heocr can choose among the print models (all
+four are in the release wheel) for that line. A close print-kind probe keeps the
+modern documents reader. An explicit model such as `--ocr-model old-print`
 takes precedence. The record shows `ocr_line_crop`, the effective segmentation
 mode and the selected model. If single-line OCR finds no text, heocr reads the
 image as a page instead and marks it `ocr_line_crop_page_fallback`: a short

@@ -2,12 +2,17 @@
 lines that stand or are upside down (`heocr/ocr/wayup.py`, which pins its sha256), Apache-2.0 like heocr.
 Notice: `NOTICE.orient-v1`. It is not fetched at build time.
 
-The release wheel bundles five more files here, and nothing else. The release build fetches them by their
+The release wheel bundles nine more files here, and nothing else. The release build fetches them by their
 pinned revision (`scripts/fetch_models.py`), checks their size and sha256 against `heocr/models.py`, and
 the repository does not hold them. A GitHub install has none of them.
 
 - `heocr_modern_measured.traineddata`: the default recognizer for Hebrew OCR (HeOCR modern MEASURED, a
   Tesseract model). Licence: `LICENSE.heocr_modern_measured`. Notice: `NOTICE.heocr_modern_measured`.
+- `heocr_phist_measured.traineddata`, `heocr_literature.traineddata` and `heocr_pointed.traineddata`: the
+  recognizers of old print (heocr-tess-oldprint v1.1), modern literature (heocr-tess-literature v1.0) and pointed
+  print (heocr-tess-pointed v1.0), HeOCR's own Tesseract models, which the routes choose for those kinds of page.
+  Licences: `LICENSE.heocr_phist_measured`, `LICENSE.heocr_literature`, `LICENSE.heocr_pointed`. Notices:
+  `NOTICE.heocr_phist_measured`, `NOTICE.heocr_literature`, `NOTICE.heocr_pointed`.
 - `ppocrv5_mobile_det.onnx`: the text detector that reads photographed pages piece by piece, PaddlePaddle's
   PP-OCRv5_mobile_det in its own ONNX release. Licence: `LICENSE.ppocrv5_mobile_det`. Notice:
   `NOTICE.ppocrv5_mobile_det`.
@@ -48,7 +53,7 @@ Rivok Full and Lite v2.0 int8 are optional downloads from Rivok Labs. See their
 [component model card](MODEL_CARD.heb_rivok.md),
 [licence](LICENSE.heb_rivok) and [notice](NOTICE.heb_rivok).
 
-The four measured models used by `--ocr-model auto` (one of them is the bundled default) are installed
-with `heocr --download-model auto`. Their immutable revisions, SHA-256 pins, DOIs
+The four measured models used by `--ocr-model auto` are all bundled, so `auto` needs no download;
+`heocr --download-model auto` still fetches them into the cache. Their immutable revisions, SHA-256 pins, DOIs
 and Apache-2.0 licence are in `heocr/models.py`. The Hugging Face releases
 include each model's licence and notices.

@@ -7,9 +7,10 @@ The registry includes HeOCR's releases and optional upstream components.
   the user supplies by path, or one downloaded on purpose with ``heocr --download-model NAME``
   (``download()``). The download is checked against the pinned sha256 and size before it is
   kept.
-- **Bundled files.** Four files ship inside the wheel (``heocr/models_data/``) and need no download:
-  the default recognizer ``heocr_modern_measured``, the photo detector ``ppocrv5_mobile_det``, the
-  network that flattens photographed sheets ``uvdoc_flat_int8`` and the line reader of scans ``heocr_lines_modern``.
+- **Bundled files.** These ship inside the wheel (``heocr/models_data/``) and need no download:
+  the four Tesseract recognizers of the routes (``heocr_modern_measured``, the default; ``heocr_phist_measured``,
+  old print; ``heocr_literature``; ``heocr_pointed``), the photo detector ``ppocrv5_mobile_det``, the
+  network that flattens photographed sheets ``uvdoc_flat_int8`` and the line readers of scans, print and handwriting.
   They are the ones flagged ``bundled``; every other model is a download. The release build fetches
   them by their pins (``scripts/fetch_models.py``); they are never committed, so a source
   install (for example from GitHub) has none of them and falls back as documented.
@@ -166,13 +167,13 @@ MODELS: dict[str, ReleasedModel] = {
                   "17b957f3998d334efda3208bdd49e334e7c4d4da760291e73fec7b013d5ca680", "24615080", bundled=True),
         _measured("heocr_phist_measured", "old-print", "heocr-tess-oldprint",
                   "d0b76e181a541ff8f94fab0b00fe95bd95a4f284", "heocr-tess-oldprint-v1.1",
-                  "d30f49a830390e90177240b55515c3ba4cd2646250dc34799bc2b4963f3fddd8", "24581274"),
+                  "d30f49a830390e90177240b55515c3ba4cd2646250dc34799bc2b4963f3fddd8", "24581274", bundled=True),
         _measured("heocr_literature", "modern-literature", "heocr-tess-literature",
                   "3d0ac705c1160de30655d981e66474e9c396e2b2", "heocr-tess-literature-v1.0",
-                  "98e460d2b7de924371d94dccd16e6b6803537b31892e3830979c97ddb7d58c50", "24620176"),
+                  "98e460d2b7de924371d94dccd16e6b6803537b31892e3830979c97ddb7d58c50", "24620176", bundled=True),
         _measured("heocr_pointed", "pointed", "heocr-tess-pointed",
                   "729d1dd7202b29dae8985bcaa229788aa13c0256", "heocr-tess-pointed-v1.0",
-                  "55440680250a183c875211ae18d5b502cccfe761ef3fbd9121a1fda236418bdb", "24620184"),
+                  "55440680250a183c875211ae18d5b502cccfe761ef3fbd9121a1fda236418bdb", "24620184", bundled=True),
         ReleasedModel(
             name="heocr_r8b",
             sha256="8cb22dbeb195c3c0ffbe9c66cf956d8c2052d3b1c4a872234a85c975c4526117",
