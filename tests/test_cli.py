@@ -17,6 +17,25 @@ class CliTest(unittest.TestCase):
         self.input = Path(self.tmp.name) / "input.bin"
         self.input.write_bytes(b"not a document")
 
+    def test_stdin_input_is_read_as_bytes(self) -> None:
+        from types import SimpleNamespace
+        from unittest import mock
+
+        import heocr.cli
+
+        self.assertIn("standard input", heocr.cli._parser().format_help())
+        payload = b"document bytes from standard input"
+        doc = heocr.cli.extract(self.input, ocr=False)
+        stdin = SimpleNamespace(buffer=io.BytesIO(payload))
+        with mock.patch.object(heocr.cli.sys, "stdin", stdin), mock.patch.object(
+            heocr.cli, "extract", return_value=doc
+        ) as extract, contextlib.redirect_stdout(
+            io.StringIO()
+        ), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["-"]), 0)
+        extract.assert_called_once()
+        self.assertEqual(extract.call_args.args, (payload,))
+
     def test_json_to_file_by_suffix(self) -> None:
         out = Path(self.tmp.name) / "out.json"
         err = io.StringIO()
