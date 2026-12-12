@@ -5913,20 +5913,31 @@ def _same_visible(first, this) -> bool:
     return True
 
 
-def _read_layer_scan_bands(doc, index, engine, gray, scale, scans, layer_boxes, bands):
-    """Recover missing rows from a retained scan without recognizing its text layer again."""
+def _read_layer_scan_bands(doc, index, engine, gray, scale, scans, layer_boxes, bands, extra=(), layer_lines=()):
+    """Recover missing rows from a retained scan without recognizing its text layer again.
+
+    ``extra`` holds (band, bar) pairs for short words and light-on-dark bar text (``bar`` is the dark bar,
+    read inverted): each is recovered when a confident line read confirms it and dropped silently otherwise,
+    as it is not evidence that text was lost.
+    """
     isolated = _without(gray, scale, layer_boxes)
+    # The extra bands read with only the layer's lines blanked: a bar's edges are rulings, and blanking them takes the bar.
+    isolated_lines = _without(gray, scale, layer_lines) if extra else isolated
     unread = []
     recovered = {}
-    for rank, band in enumerate(bands):
+    items = [(band, False, None) for band in bands] + [(band, True, bar) for band, bar in extra]
+    # The row limit counts the plain rows first; the rows are read top to bottom, so recovered blocks keep that order.
+    for rank, (band, optional, bar) in sorted(enumerate(items), key=lambda item: (item[1][0][1], item[1][0][0])):
         x0, y0, x1, y1 = [coord / scale for coord in band]
         region = next((i for i, (left, top, right, bottom) in enumerate(scans)
                        if left <= x0 and top <= y0 and right >= x1 and bottom >= y1), None)
         line = None
         if region is not None and rank < regiontext.MAX_MISSED_ROWS and not time_up(doc):
-            line = regiontext.read_uncovered_band(engine, isolated, round(scale * 72), band)
+            source = regiontext.inverted_bar(isolated_lines, bar) if bar else isolated_lines if optional else isolated
+            line = regiontext.read_uncovered_band(engine, source, round(scale * 72), band)
         if line is None:
-            unread.append(band)
+            if not optional:
+                unread.append(band)
             continue
         flags = ("from_image_region", "layer_scan_row_recovered", "reading_order_region_appended")
         chars = _ocr_blocks(doc, index, engine, OcrResult([line]), scale, flags=flags)
@@ -6012,8 +6023,12 @@ def _ocr_regions(
                        for x0, y0, x1, y1 in covered]
             )
             dense_loss = outside >= SHORT_INK_MIN_PX and share >= LAYER_SCAN_SHORT_SHARE
-            if missed and not time_up(doc) and (engine := engine_for(doc)) is not None:
-                missed, recovered = _read_layer_scan_bands(doc, index, engine, grey, scale, scans, covered, missed)
+            extra = regiontext.uncovered_extra_bands(  # the layer's lines only: a bar's edge is a ruling too
+                grey, [[x0 * scale - pad, y0 * scale - pad, x1 * scale + pad, y1 * scale + pad]
+                       for x0, y0, x1, y1 in lines], missed
+            )
+            if (missed or extra) and not time_up(doc) and (engine := engine_for(doc)) is not None:
+                missed, recovered = _read_layer_scan_bands(doc, index, engine, grey, scale, scans, covered, missed, extra, lines)
                 counts["image_regions_no_ocr_needed"] -= len(recovered)
                 counts["image_regions_ocr"] += len(recovered)
                 counts["chars_ocr"] += sum(recovered.values())
