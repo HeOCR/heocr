@@ -846,6 +846,7 @@ The options, all keyword-only:
 
 ```sh
 heocr notice.pdf                     # text to standard output
+heocr - < notice.pdf                 # read the document from standard input
 heocr letter.docx -o letter.md       # the format follows the suffix: .md, .json, .docx, else text
 heocr scan.pdf -o scan.docx          # a Word file (or -f docx > scan.docx)
 heocr scan.pdf -o tables.xlsx        # the tables, a sheet each (or -f xlsx > tables.xlsx)
