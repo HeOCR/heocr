@@ -56,10 +56,29 @@ class ImageInputTest(unittest.TestCase):
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
     def test_a_missing_dpi_is_assumed_and_flagged(self) -> None:
-        doc = heocr.extract(encoded(page_image().convert("RGB"), "JPEG"), tesseract=FAKE)
+        wide = page_image().crop((0, 0, 1240, 1240)).convert("RGB")  # square: no sheet of paper
+        doc = heocr.extract(encoded(wide, "JPEG"), tesseract=FAKE)
         self.assertEqual(doc.format, "jpeg")
         self.assertIn("dpi_assumed", doc.pages[0].flags)
+        self.assertNotIn("dpi_from_paper_size", doc.pages[0].flags)
         self.assertEqual(doc.pages[0].signals["dpi"], 300.0)
+
+    def test_a_sheet_of_paper_with_no_dpi_has_the_sheets_resolution(self) -> None:
+        doc = heocr.extract(encoded(page_image().convert("RGB"), "JPEG"), tesseract=FAKE)  # 1240 x 1754: A4 at 150 dpi
+        (page,) = doc.pages
+        self.assertEqual(page.flags[:2], ["dpi_assumed", "dpi_from_paper_size"])  # still assumed: the file names none
+        self.assertEqual(page.signals["dpi"], 150.0)
+        self.assertEqual((page.width, page.height), (595.2, 841.92))
+
+    def test_paper_dpi(self) -> None:
+        from heocr.images import paper_dpi
+
+        for size, dpi in (((1240, 1754), 150.0), ((1754, 1240), 150.0), ((2480, 3508), 300.0), ((1700, 2200), 200.0),
+                          ((1768, 2500), 213.8), ((4960, 7016), 600.0),  # A4 at 150/300, Letter at 200, A4 at an odd scale
+                          ((3024, 4032), None), ((2000, 3000), None), ((1080, 1920), None),  # 4:3, 3:2 and 16:9 photos
+                          ((500, 707), None), ((10_000, 14_142), None), ((0, 10), None)):  # too coarse, too fine, empty
+            with self.subTest(size=size):
+                self.assertEqual(paper_dpi(*size), dpi)
 
     def test_a_blue_tick_needs_a_frame_and_companion_empty_boxes(self) -> None:
         from PIL import Image, ImageDraw
