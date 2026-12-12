@@ -35,7 +35,8 @@ def _parser() -> argparse.ArgumentParser:
         description="Extract Hebrew text from documents.",
         epilog="For local release engineering QA, use heocr regress --help.",
     )
-    parser.add_argument("file", type=Path, nargs="?", help="input document: PDF, DOCX, DOC, RTF, ODT, XLSX, ODS, XLS, PPTX, ODP, PPT, HTML or an image")
+    parser.add_argument("file", nargs="?", help="input document: PDF, DOCX, DOC, RTF, ODT, XLSX, ODS, XLS, PPTX, ODP, PPT, HTML or an image; "
+                        "use - to read from standard input")
     parser.add_argument("-o", "--output", type=Path, help="write here instead of standard output")
     parser.add_argument(
         "-f",
@@ -251,6 +252,21 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _input_source(file: str) -> Path | bytes:
+    if file != "-":
+        return Path(file)
+    from heocr.api import MAX_FILE_BYTES
+
+    stream = getattr(sys.stdin, "buffer", None)
+    if stream is None:
+        raise ValueError("binary standard input is unavailable")
+    # Read one extra byte to reject oversized input without buffering the rest.
+    body = stream.read(MAX_FILE_BYTES + 1)
+    if len(body) > MAX_FILE_BYTES:
+        raise ValueError(f"standard input exceeds the limit of {MAX_FILE_BYTES} bytes")
+    return body
+
+
 def _terminate(signum, frame) -> None:
     # Python's default for SIGTERM ends the process at once; leaving through SystemExit runs the context managers
     # and atexit handlers that remove temporary folders (and subprocess.run kills a running Tesseract on the way).
@@ -313,7 +329,8 @@ def _main(argv: list[str] | None = None) -> int:
         try:
             confidence = parse_confidence(args.ocr_hybrid_confidence, router=args.ocr_router,
                                           old_print=args.ocr_hybrid_old_print or args.ocr_old_print_model is not None)
-            estimate = estimate_cost(args.file, max_pages=args.max_pages, cap=parse_cap(args.ocr_hybrid_max_usd))
+            cap = parse_cap(args.ocr_hybrid_max_usd)
+            estimate = estimate_cost(_input_source(args.file), max_pages=args.max_pages, cap=cap)
             if confidence is not None:
                 estimate["confidence_below"] = confidence
                 if confidence == 0:
@@ -365,7 +382,7 @@ def _main(argv: list[str] | None = None) -> int:
             print(f"heocr: {notice}", file=sys.stderr)
         ocr_model = DEFAULT_MODEL if args.ocr_model is None else args.ocr_model
         doc = extract(
-            args.file,
+            _input_source(args.file),
             repairs=not args.no_repairs,
             ocr=not args.no_ocr,
             ocr_lang=args.ocr_lang,
