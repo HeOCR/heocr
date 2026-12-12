@@ -4,6 +4,7 @@ from dataclasses import replace
 from itertools import groupby
 from math import ceil
 
+import numpy as np
 from PIL import Image
 
 from heocr.ocr.regions import INK_LEVEL
@@ -11,10 +12,16 @@ from heocr.ocr.tesseract import OcrUnavailable
 
 MAX_MISSED_ROWS = 8  # read at most this many extra rows per image region
 MIN_LINE_REREAD_CONFIDENCE = 80
+SHORT_WORD_MIN_ASPECT = .6  # a short word's ink is at least this wide for its height
+SHORT_WORD_ROW_PX = 2  # ink pixels that make a row of a short word
+SHORT_WORD_MIN_HEIGHT_PX = 10
+SHORT_WORD_FILL = (.12, .6)  # a word's ink fills this share of its box: less is speckle, more a solid mark
+LIGHT_LEVEL = 200  # pixels lighter than this inside a solid dark bar are its text
+LIGHT_TEXT_SHARE = (.03, .45)  # the share of a bar's interior that its text may light
 
 
-def text_bands(gray):
-    """Tight pixel boxes for narrow rows of separated ink, excluding solid fills and rules."""
+def _row_strips(gray):
+    """Each run of rows holding ink, as (ink strip, tight left, top, right, bottom) in pixels."""
     ink = gray.point(lambda value: 255 if value < INK_LEVEL else 0)
     rows = ink.resize((1, gray.height), Image.Resampling.BOX).tobytes()
     for dark, group in groupby(enumerate(rows), key=lambda row: row[1] >= 2):
@@ -29,20 +36,113 @@ def text_bands(gray):
         bounds = strip.getbbox()
         if bounds is None:
             continue
-        left, _, right, _ = bounds
-        width = right - left
+        yield strip, bounds[0], top, bounds[2], bottom
+
+
+def _separated_groups(strip, left, right):
+    columns = strip.resize((strip.width, 1), Image.Resampling.BOX).tobytes()
+    return sum(dark for dark, _ in groupby(columns[left:right], key=bool))
+
+
+def text_bands(gray):
+    """Tight pixel boxes for narrow rows of separated ink, excluding solid fills and rules."""
+    for strip, left, top, right, bottom in _row_strips(gray):
+        height, width = bottom - top, right - left
         if width < 2 * height or strip.histogram()[255] >= .6 * height * width:
             continue
-        columns = strip.resize((gray.width, 1), Image.Resampling.BOX).tobytes()
-        groups = sum(dark for dark, _ in groupby(columns[left:right], key=bool))
-        if groups >= 3:
+        if _separated_groups(strip, left, right) >= 3:
             yield [left, top, right, bottom]
+
+
+def short_word_bands(gray):
+    """Tight boxes for a short word's ink: wider than tall but narrower than a text row's two heights.
+
+    ``text_bands`` leaves these out: a one-word answer (a yes beside its question) is only about as wide
+    as tall, and its rows hold too little of the page's width to count as ink rows. Alone such ink is also
+    a stamp or a mark, so a reader accepts one only on a confident line read.
+    """
+    ink = np.asarray(gray) < INK_LEVEL
+    counts = ink.sum(axis=1)
+    start = None
+    for row in range(len(counts) + 1):
+        inked = row < len(counts) and counts[row] >= SHORT_WORD_ROW_PX
+        if inked and start is None:
+            start = row
+        elif not inked and start is not None:
+            top, bottom, start = start, row, None
+            height = bottom - top
+            if height < SHORT_WORD_MIN_HEIGHT_PX or height > gray.height / 4:
+                continue
+            columns = np.flatnonzero(ink[top:bottom].any(axis=0))
+            if not len(columns):
+                continue
+            left, right = int(columns[0]), int(columns[-1]) + 1
+            width = right - left
+            fill = ink[top:bottom, left:right].mean()
+            groups = int(1 + (np.diff(columns) > 1).sum())
+            if SHORT_WORD_MIN_ASPECT * height <= width < 2 * height and SHORT_WORD_FILL[0] <= fill < SHORT_WORD_FILL[1] and groups >= 2:
+                yield [left, top, right, bottom]
+
+
+def light_text_bands(gray):
+    """(text box, bar box) pairs for light text on a solid dark bar (a white heading on a coloured band).
+
+    The bar is a solid fill, so ``text_bands`` skips it. Its text is the lighter pixels inside the fill:
+    they must make a text-shaped row, a minor part of the bar, clear of its edges.
+    """
+    for strip, left, top, right, bottom in _row_strips(gray):
+        height, width = bottom - top, right - left
+        if width < 2 * height or strip.histogram()[255] < .6 * height * width:
+            continue
+        inset = max(2, height // 12)
+        if width <= 2 * inset or height <= 2 * inset:
+            continue
+        inner = gray.crop((left + inset, top + inset, right - inset, bottom - inset))
+        light = inner.point(lambda value: 255 if value > LIGHT_LEVEL else 0)
+        total = inner.width * inner.height
+        box = light.getbbox()
+        if box is None or not LIGHT_TEXT_SHARE[0] <= light.histogram()[255] / total <= LIGHT_TEXT_SHARE[1]:
+            continue
+        box_height, box_width = box[3] - box[1], box[2] - box[0]
+        if box_height < 4 or box_width < 2 * box_height or _separated_groups(light, box[0], box[2]) < 3:
+            continue
+        yield ([left + inset + box[0], top + inset + box[1], left + inset + box[2], top + inset + box[3]],
+               [left, top, right, bottom])
 
 
 def uncovered_bands(gray, covered):
     """Rows that do not meet any of the covered box's lines vertically."""
-    return [band for band in text_bands(gray)
-            if not any(bottom > band[1] and top < band[3] for _, top, _, bottom in covered)]
+    return [band for band in text_bands(gray) if _clear_of(band, covered)]
+
+
+def uncovered_extra_bands(gray, covered, rows):
+    """(band, bar) pairs for short words and light-on-dark bar text that no covered line meets.
+
+    ``bar`` is the dark bar to read inverted, or None for a short word. The plain detector skips these, so
+    rows that ``uncovered_bands`` already lists (``rows``) are not repeated. A band here is evidence only
+    if a confident line read confirms it; a failed read is not reported as lost text.
+    """
+    found = [(band, None) for band in short_word_bands(gray)] + list(light_text_bands(gray))
+    return sorted((item for item in found
+                   if _clear_of(item[0], covered) and not any(_overlaps(item[0], row) for row in rows)),
+                  key=lambda item: (item[0][1], item[0][0]))
+
+
+def inverted_bar(gray, bar):
+    """A copy of ``gray`` with the dark bar's box inverted, so its light text reads dark on light."""
+    from PIL import ImageOps
+
+    copy = gray.copy()
+    copy.paste(ImageOps.invert(gray.crop(tuple(bar))), (bar[0], bar[1]))
+    return copy
+
+
+def _clear_of(band, covered):
+    return not any(bottom > band[1] and top < band[3] for _, top, _, bottom in covered)
+
+
+def _overlaps(first, second):
+    return first[0] < second[2] and second[0] < first[2] and first[1] < second[3] and second[1] < first[3]
 
 
 def _same_line(band, box):
