@@ -1,8 +1,8 @@
-"""Fill heocr/models_data/ with the six bundled files (D6), before a wheel is built.
+"""Fill heocr/models_data/ with the nine bundled files (D6), before a wheel is built.
 
-The bundled files are the models flagged ``bundled`` in heocr.models: the default recognizer
-(heocr_modern_measured.traineddata), the photo detector (ppocrv5_mobile_det.onnx), the
-flattener of photographed sheets (uvdoc_flat_int8.onnx), the line reader of scans (heocr_lines_modern.onnx),
+The bundled files are the models flagged ``bundled`` in heocr.models: the four Tesseract recognizers of the routes
+(heocr_modern_measured, the default; heocr_phist_measured, old print; heocr_literature; heocr_pointed), the photo
+detector (ppocrv5_mobile_det.onnx), the flattener of photographed sheets (uvdoc_flat_int8.onnx), the line reader of scans (heocr_lines_modern.onnx),
 the line reader of old, pointed and literary print (heocr_lines_print.onnx) and the handwriting line reader
 (heocr_lines_handwriting.onnx).
 

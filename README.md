@@ -84,33 +84,29 @@ A PDF page with a good text layer, and an office or web file, is read by heocr's
 ## Automatic OCR routing
 
 When no model is named, raster Hebrew with sustained vowel marks is read with
-the pointed model if it is installed. heocr samples up to three pages before
+the pointed model, which is in the release wheel. heocr samples up to three pages before
 reading (first, middle and last) and needs five marked lines, at least a third
 of those checked. `options.ocr.model_route` then says `sustained_vowel_marks`
-and names the requested default model. Without the pointed model, the record
-and the command line suggest `--ocr-model pointed` instead. Run
-`heocr --download-model pointed` to install the pointed page model (its line
-reader is in the release wheel). Use `--no-ocr-pointed` or `ocr_pointed=False`
+and names the requested default model. `heocr --download-model pointed` adds
+pointed print's own line reader (18 MB); without it the print line reader
+reads pointed lines. Use `--no-ocr-pointed` or `ocr_pointed=False`
 to keep the default model.
 
-Automatic routing is experimental. Opt in with `--ocr-model auto`. Install the
-four measured models once, then use Automatic or a manual selector:
+Automatic routing is experimental. Opt in with `--ocr-model auto`, or name a
+print kind. The four measured models are in the release wheel, so neither needs
+a download:
 
 ```sh
-heocr --download-model auto
 heocr scan.pdf --ocr-model auto
-heocr --download-model old-print
 heocr book.pdf --ocr-model old-print
 ```
 
 In Python, pass the same selector to `heocr.extract("scan.pdf", ocr_model="auto")`.
 On eligible OCR pages, Automatic uses the line reader for the chosen model.
-For a named print kind, use `heocr --download-model old-print`,
-`modern-literature` or `pointed` before selecting it. Each download brings
-the kind's 5.7 MB Tesseract model; the line reader they share is in the release
-wheel. `--download-model auto` fetches all four measured
-models and shared OCR files, up to about 75 MB with an empty cache. Downloads
-are checked against their pinned sizes and SHA-256 digests. Extraction runs
+Each print kind's 5.7 MB Tesseract model and the line reader they share are in
+the release wheel; only pointed print's own line reader is a download
+(`heocr --download-model pointed`). Downloads are checked against their pinned
+sizes and SHA-256 digests. Extraction runs
 offline. On an Apple M4 core the modern line reader adds about 0.5 to 1 second
 per scan page. See the [guide](docs/guide.md#the-line-reader-of-scans).
 
