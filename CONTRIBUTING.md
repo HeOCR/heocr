@@ -2,6 +2,17 @@
 
 `heocr` is part of [HeOCR](https://github.com/HeOCR), an open Hebrew OCR project. Contributions are welcome: bug reports with a way to reproduce them, documents heocr reads badly (see "Test data" first), and pull requests.
 
+## Your first contribution
+
+1. Pick an issue labelled [good first issue](https://github.com/HeOCR/heocr/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22). Each one says what to change and where. Comment on it to say you're working on it, so two people don't do the same work.
+2. Set up the code and run the tests (see "Working on the code" below). You don't need an OCR engine: the suite uses a fake Tesseract.
+3. Make the change on a branch, with a test that fails before it and passes after.
+4. Open a pull request that links the issue. CI runs the suite, and a maintainer reviews and merges it.
+
+Questions are welcome in the issue itself. To report a bug, describe what you ran, what you expected and what heocr printed. Use an invented document, never a real one (see "Test data").
+
+HeOCR is built by one person who directs AI coding agents. A person reviews every pull request and decides on data, rights, evaluation and releases.
+
 ## Licences
 
 - **heocr is Apache-2.0.** By contributing you agree your contribution is licensed the same way.
