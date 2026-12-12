@@ -6,6 +6,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Pointed print has its own line reader, `heocr-reader-pointed` v1.0.** It continues `heocr-reader-print` v1.1 on
+  pointed lines and is told each line's print convention (modern, biblical or liturgical; biblical and liturgical lines
+  are told by their accent marks unless the convention is named). `heocr --download-model pointed` fetches it with the
+  pointed Tesseract model (17.9 MB, `sha256:6c9e37bd…`, HF `HeOCR/heocr-reader-pointed@d3434bc4`). Without it pointed
+  print is read by the print reader as before, flagged `pointed_line_reader_unavailable`.
 - **On a CUDA GPU with its models already installed, the VLM table reader runs by itself on pages with a table.** The
   default reading (`vlm="auto"` in `extract`, the command line without `--vlm-*` options) now reads again, with the
   heavy or light VLM mode, only the pages on which heocr found a table, and only when a CUDA GPU with enough memory

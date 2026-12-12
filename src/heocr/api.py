@@ -301,6 +301,8 @@ def extract(
     source without ``scripts/fetch_models.py``) the
     bundled modern reader stands in for old print (``modern_line_reader_for_print``), Tesseract reads literary and pointed print
     alone, and the document is flagged ``print_line_reader_unavailable``.
+    Pointed print has a reader of its own (heocr-reader-pointed v1.0, a download that ``files_for("pointed")`` includes);
+    without it the print reader reads pointed print and the document is flagged ``pointed_line_reader_unavailable``.
     ``ocr_line_reader=False`` leaves the reading to Tesseract.
     ``join_paragraphs`` (on by default) makes the text, Markdown and Word views join the printed lines of an OCR
     paragraph into one paragraph (``heocr.paragraphs``); ``False`` keeps every line as Tesseract read it. The record

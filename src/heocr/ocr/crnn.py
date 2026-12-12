@@ -567,14 +567,14 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
     """HeOCR's own line reader that goes with a Tesseract model (``heocr.models.LINE_READERS``), loaded once for the document; None
     when it cannot run here. The document then has a flag, and the command line says how to get the reader of older print.
     Old print without its reader gets the bundled modern reader instead (flag ``modern_line_reader_for_print``)."""
-    from heocr.models import LINE_READER, LINE_READERS, PRINT_LINE_READER, ModelError, locate
+    from heocr.models import LINE_READER, LINE_READERS, POINTED_LINE_READER, PRINT_LINE_READER, ModelError, locate
 
     model, limit = LINE_READERS[tesseract_model]
     key = ("line_reader", tesseract_model)
     if key not in doc._ocr_engines:
         try:
             reader = CrnnReader(locate(model), model.sha256)
-            reader.canonical_marks = model.name == PRINT_LINE_READER.name
+            reader.canonical_marks = getattr(reader, "canonical_marks", False) or model.name == PRINT_LINE_READER.name  # convention readers set it
             if limit is not None:
                 reader.min_confidence = limit
             reader.settles_words = model.name == LINE_READER.name  # ``settle_unsure_words`` was chosen on modern documents
@@ -582,6 +582,11 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
             doc.components[f"line_reader:{model.name}"] = f"sha256:{model.sha256}"
         except (ModelError, ValueError):  # its file, onnxruntime or numpy is missing
             doc._ocr_engines[key] = None
+            if model.name == POINTED_LINE_READER.name:  # pointed print falls back to the print reader, as before it had its own
+                if "pointed_line_reader_unavailable" not in doc.flags:
+                    doc.flags.append("pointed_line_reader_unavailable")
+                doc._ocr_engines[key] = _print_reader_for_pointed(doc, limit)
+                return doc._ocr_engines[key]
             flag = "line_reader_unavailable" if model.name == LINE_READER.name else "print_line_reader_unavailable"
             if flag not in doc.flags:
                 doc.flags.append(flag)
@@ -592,6 +597,24 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
                     if "modern_line_reader_for_print" not in doc.flags:
                         doc.flags.append("modern_line_reader_for_print")
     return doc._ocr_engines[key]
+
+
+def _print_reader_for_pointed(doc, limit: float | None) -> CrnnReader | None:
+    """The print reader with the pointed limit, for pointed print when heocr-reader-pointed is not installed."""
+    from heocr.models import PRINT_LINE_READER, ModelError, locate
+
+    try:
+        reader = CrnnReader(locate(PRINT_LINE_READER), PRINT_LINE_READER.sha256)
+    except (ModelError, ValueError):
+        if "print_line_reader_unavailable" not in doc.flags:
+            doc.flags.append("print_line_reader_unavailable")
+        return None
+    reader.canonical_marks = True
+    if limit is not None:
+        reader.min_confidence = limit
+    reader.settles_words = False
+    doc.components[f"line_reader:{PRINT_LINE_READER.name}"] = f"sha256:{PRINT_LINE_READER.sha256}"
+    return reader
 
 
 def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None) -> int:

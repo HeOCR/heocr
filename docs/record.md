@@ -311,6 +311,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `line_reader_unavailable` (document flag: a scan was read by Tesseract alone, because the file of the line reader is not installed)
   - `print_line_reader_unavailable` (document flag: the line reader of old, literary and pointed print, a download, is not installed; literary and pointed print were read by Tesseract alone)
   - `modern_line_reader_for_print` (document flag: without that reader, old print was read by the bundled modern line reader in its place)
+  - `pointed_line_reader_unavailable` (document flag: the line reader of pointed print, `heocr-reader-pointed`, a download, is not installed; pointed print was read by the print line reader in its place)
   - `pages[].signals.ocr_line_reader_refused` gives the effective page `model` and a `reason` when Automatic or an explicit line-reader request cannot use its matching reader.
   - `number_readers_differ` (with the line reader of scans or `crnn_model`: Tesseract and the line model read different figures in a line or a table cell; the text has the model's, and the block's `checks.number_readings` has both);
   - `digit_groups_suspect`, `digit_groups_confirmed`.
