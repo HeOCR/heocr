@@ -15,7 +15,9 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   grey levels under its paper, had no pixel dark enough for the ink test and no mark dark enough for the page-number test,
   so it was reported `ocr_skipped_no_ink` and nothing was read. Such a page is now measured again with the paper's light
   taken out place by place; when that shows a page of letters, it is read from that evened copy, flagged
-  `ocr_faded_print_evened`. Grain and graded paper show no letters and stay unread; pages with marks to read are unchanged.
+  `ocr_faded_print_evened`. Grain and graded paper show no letters and stay unread. A pale page that does show a few
+  marks is read as it is first; when that reading has no table, the page is read again evened, and the second reading is
+  kept only if it finds one (a grid that wear left too faint). Other pages are unchanged.
 - **Pointed print has its own line reader, `heocr-reader-pointed` v1.0.** It continues `heocr-reader-print` v1.1 on
   pointed lines and is told each line's print convention (modern, biblical or liturgical; biblical and liturgical lines
   are told by their accent marks unless the convention is named). `heocr --download-model pointed` fetches it with the

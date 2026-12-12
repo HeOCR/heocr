@@ -24,6 +24,7 @@ PDF page: ruled tables cell by cell (D3e), ink accounting, the number model for 
 
 from __future__ import annotations
 
+import copy
 import io
 
 from heocr.contract import Document, Page, Unread, page_limit, pages_left_unread, time_up
@@ -200,8 +201,13 @@ def read_image(body: bytes, doc: Document) -> None:
         if "colour_image" in options and options["colour_image"].size != frame.size:
             options["colour_image"] = options["colour_image"].resize(frame.size, Image.Resampling.BICUBIC)
         first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
+        before = (copy.deepcopy(signals), list(flags)) if few else None  # print too pale for has_ink, with some marks
         _ocr_page(doc, index, None, round(width, 2), round(height, 2), "T5", signals, PageText(), flags,
                   rendered=(frame, scale), camera_jpeg=camera_jpeg, hybrid_image=hybrid_image, **options)
+        if before is not None and not time_up(doc) and not any(block.kind == "table" for block in doc.blocks[first_block:]):
+            _evened_reread(doc, index, frame, scale, (round(width, 2), round(height, 2)), before,
+                           (first_block, first_unread, first_page), camera_jpeg=camera_jpeg, hybrid_image=hybrid_image,
+                           **{name: value for name, value in options.items() if name != "form_image"})
         if doc._handwriting is None and "form_image" in options and signals.get("ocr_hybrid") != "hosted":
             from heocr.pdf.checkboxes import append_checkmarks
 
@@ -216,3 +222,24 @@ def read_image(body: bytes, doc: Document) -> None:
         if line_frame is not None and doc._handwriting is None:
             handwriting_lines.reconsider(doc, index, line_frame, scale, first_block, first_unread, first_page)
 
+
+def _evened_reread(doc: Document, index: int, frame, scale: float, size, before, first, **options) -> None:
+    """A page of pale print, read as it is, shows no table: read it again with the paper's light evened, and keep that
+    reading when it finds one. Wear can leave a grid's rules and figures too faint to be told from the paper; evening a page
+    that reads well costs it detail, so it is never the first reading."""
+    from heocr.pdf.reader import PageText, _ocr_page
+
+    evened = faded_print(frame)
+    if evened is None:
+        return
+    first_block, first_unread, first_page = first
+    kept = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+    del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+    signals, flags = copy.deepcopy(before[0]), before[1] + ["ocr_faded_print_evened"]
+    signals.pop("few_text_marks", None)  # evened, the page is no longer one of a few marks
+    _ocr_page(doc, index, None, *size, "T5", signals, PageText(), flags, rendered=(evened, scale), **options)
+    if not any(block.kind == "table" for block in doc.blocks[first_block:]):
+        del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+        doc.blocks.extend(kept[0])
+        doc.unread.extend(kept[1])
+        doc.pages.extend(kept[2])
