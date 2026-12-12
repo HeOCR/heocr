@@ -220,6 +220,53 @@ def _gutters(rows: list[list[Piece]], width: float, lean: float = 0.0) -> list[t
     return [g for g in out if g[0] > left and g[1] < right]
 
 
+CROSSING_ROWS = 0.1  # a gap between columns that this share of a table's rows crosses is still a gutter ...
+CROSSING_MOST = 2  # ... when no more rows than this cross it
+
+
+def _open_gutters(rows: list[list[Piece]], width: float, lean: float = 0.0) -> list[tuple[float, float]]:
+    """The gaps between columns that all but a few rows leave open: a piece read across two columns (amounts set close in
+    one row) closes a gap for ``_gutters``, not here."""
+    spans = [_across(p, lean) for row in rows for p in row]
+    left, right = min(s[0] for s in spans), max(s[1] for s in spans)
+    most = min(CROSSING_MOST, int(CROSSING_ROWS * len(rows)))
+    edges = sorted({x for span in spans for x in span})
+    out, start = [], None
+    for x0, x1 in zip(edges, edges[1:]):
+        middle = (x0 + x1) / 2
+        open_ = sum(1 for a, b in spans if a < middle < b) <= most
+        if open_ and start is None:
+            start = x0
+        elif not open_ and start is not None:
+            out.append((start, x0))
+            start = None
+    return [g for g in out if g[1] - g[0] >= width and g[0] > left and g[1] < right]
+
+
+def _cut_at(piece: Piece, gutters, lean: float = 0.0) -> list[Piece]:
+    """A piece cut where it crosses a gutter: at the space between two of its words that overlaps the gutter most. Whole when
+    no such space overlaps it (a word lies across the whole gutter)."""
+    words = sorted(piece.words, key=lambda w: w.bbox[0])
+    shift = lean * (piece.bbox[1] + piece.bbox[3]) / 2
+    x0, x1 = _across(piece, lean)
+    cuts = set()
+    for a, b in gutters:
+        if not x0 < (a + b) / 2 < x1 and not (x0 < a and b < x1):
+            continue
+        spaces = [(min(b, words[i + 1].bbox[0] + shift) - max(a, words[i].bbox[2] + shift), i) for i in range(len(words) - 1)]
+        best = max(spaces, default=(0.0, None))
+        if best[0] > 0:
+            cuts.add(best[1])
+    if not cuts:
+        return [piece]
+    parts, start = [], 0
+    for i in sorted(cuts) + [len(words) - 1]:
+        part = words[start:i + 1]
+        parts.append(Piece(piece.line, [w for w in piece.words if any(w is k for k in part)]))
+        start = i + 1
+    return parts
+
+
 def _band(piece: Piece, gutters, lean: float = 0.0) -> int:
     x0, x1 = _across(piece, lean)
     centre = (x0 + x1) / 2
@@ -309,6 +356,24 @@ def place_column_lists(lines: list[OcrLine], lists: list[list[Piece]]) -> list[O
     return lines
 
 
+def _grid(run: list[list[list[Piece]]], gutters, rtl: bool, lean: float = 0.0) -> list[list[list[Piece]]] | None:
+    """The run's pieces in the columns between the gutters; None when two pieces of one row fall in one column."""
+    count = len(gutters) + 1
+    grid = []
+    for logical in run:
+        cells: list[list[Piece]] = [[] for _ in range(count)]
+        for row in logical:
+            seen = set()
+            for piece in row:
+                band = _band(piece, gutters, lean)
+                if band in seen:
+                    return None
+                seen.add(band)
+                cells[band].append(piece)
+        grid.append(cells[::-1] if rtl else cells)
+    return grid
+
+
 def _table(run: list[list[list[Piece]]], width: float, rtl: bool, layout: bool = False, lean: float = 0.0,
            column_lists: list[list[Piece]] | None = None) -> TableRows | None:
     """``run`` holds logical rows, each a list of visual rows (more than one when a cell goes on in a second line)."""
@@ -322,19 +387,17 @@ def _table(run: list[list[list[Piece]]], width: float, rtl: bool, layout: bool =
     gutters = _gutters(visual, width, lean)
     if not gutters:
         return None
-    count = len(gutters) + 1
-    grid = []
-    for logical in run:
-        cells: list[list[Piece]] = [[] for _ in range(count)]
-        for row in logical:
-            seen = set()
-            for piece in row:
-                band = _band(piece, gutters, lean)
-                if band in seen:
-                    return None  # two pieces of one row in one column: the columns are not stable
-                seen.add(band)
-                cells[band].append(piece)
-        grid.append(cells[::-1] if rtl else cells)
+    grid = _grid(run, gutters, rtl, lean)
+    if grid is None and len(visual) > 1 / CROSSING_ROWS:
+        # A few pieces read across two columns hide a gutter that the other rows keep open: cut them there, between their words.
+        wider = _open_gutters(visual, width, lean)
+        if len(wider) > len(gutters):
+            run = [[[part for piece in row for part in _cut_at(piece, wider, lean)] for row in logical] for logical in run]
+            visual = [row for logical in run for row in logical]
+            gutters = wider
+            grid = _grid(run, gutters, rtl, lean)
+    if grid is None:
+        return None  # two pieces of one row in one column: the columns are not stable
     if column_lists is not None and _ordered_list(grid):
         column_lists.append([cell[0] for column in zip(*grid, strict=True) for cell in column])
         return None

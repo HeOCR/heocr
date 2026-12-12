@@ -6,6 +6,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **An unruled table survives a row read across two of its columns.** On a photographed page, where the cells of an
+  unruled table are read as separate pieces, one piece that runs over a gap between columns (amounts set close in one row)
+  used to hide that gap for the whole table, and the table fell apart into short pieces with rows left as paragraphs. A
+  gap that all but a few rows keep open is now a column gap all the same, and such a piece is cut there, between its words.
+  Tables built before are unchanged.
 - **Pointed print has its own line reader, `heocr-reader-pointed` v1.0.** It continues `heocr-reader-print` v1.1 on
   pointed lines and is told each line's print convention (modern, biblical or liturgical; biblical and liturgical lines
   are told by their accent marks unless the convention is named). `heocr --download-model pointed` fetches it with the

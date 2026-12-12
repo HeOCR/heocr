@@ -775,6 +775,19 @@ class CellLinesTest(unittest.TestCase):
         tables = table_rows(grid(rows), SCALE, rtl=True, cell_lines=True)
         self.assertNotIn("סיכום", [cell for table in tables for row in texts(table) for cell in row if "\n" in cell])
 
+    def test_a_piece_read_across_two_columns_is_cut_where_the_other_rows_leave_a_gutter(self) -> None:
+        rows = [[[f"שורה {r}"], [f"{r}.0{r}.2021"], [f"{r},250"]] for r in range(1, 13)]
+        pieces = grid(rows)
+        crossing = pieces[3 * 6 + 1]  # the date of the seventh row, read with its amount as one line: the amount runs into the gutter
+        top = crossing.bbox[1]
+        words = [OcrWord("7.07.2021", [1600, top, 1850, top + H], 90.0), OcrWord("7,250", [1250, top, 1590, top + H], 90.0)]
+        pieces[3 * 6 + 1] = OcrLine("7.07.2021 7,250", [1250, top, 1850, top + H], [90.0, 90.0], crossing.paragraph, words)
+        del pieces[3 * 6 + 2]
+        tables = table_rows(pieces, SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(len(tables), 1)
+        self.assertEqual(len(tables[0].rows), 12)
+        self.assertEqual(texts(tables[0])[6], ["שורה 7", "7.07.2021", "7,250"])
+
     def test_columns_that_lean_are_found(self) -> None:
         tables = table_rows(grid(self.ROWS, lean=0.12), SCALE, rtl=True, cell_lines=True)
         self.assertEqual(len(tables), 1)
