@@ -6,6 +6,12 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **On a CUDA GPU with its models already installed, the VLM table reader runs by itself on pages with a table.** The
+  default reading (`vlm="auto"` in `extract`, the command line without `--vlm-*` options) now reads again, with the
+  heavy or light VLM mode, only the pages on which heocr found a table, and only when a CUDA GPU with enough memory
+  (78 GiB heavy, 22 GiB light), the mode's packages and its pinned models are all already on the machine; nothing
+  is downloaded or merged for it. On CPUs and Apple's MPS nothing changes. `--no-vlm`, `vlm=None` or `HEOCR_VLM=off`
+  turns it off. See the guide, "Whole-page VLM reading".
 - **Three published Tesseract models moved to `heocr-tess-<domain>` repositories, and are public.** `heocr_modern_v1` is at `HeOCR/heocr-tess-phone` (the phone profile's model), `heocr_oldprint_v1` at `HeOCR/heocr-tess-oldprint-r7` and `heocr_r8b` at `HeOCR/heocr-tess-oldprint-r8b`. Their sha256 pins are unchanged, and the old addresses redirect. `heocr --download-model` no longer answers 401 for them.
 
 ## 0.4.12 (2026-12-12)

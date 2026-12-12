@@ -149,7 +149,7 @@ def extract(
     nakdan_sha256: str | None = None,
     crnn_word_confidence: bool = False,
     handwriting: HandwritingConfig | None = None,
-    vlm: VlmConfig | None = None,
+    vlm: VlmConfig | str | None = "auto",
     check_numbers: str | bool | None = None,
     form_fields: bool = False,
     form_scan_marks: bool = False,
@@ -189,7 +189,10 @@ def extract(
     pinned HeOCR adapter, and keeps per page either that reading or heocr's, by the v02 router (``heocr.ocr.vlm``).
     Its heavy mode (the default) is Qwen3-VL-32B on vLLM, which needs ``heocr[heavy]`` and one 80 GB CUDA GPU, and is
     refused up front (``VlmUnavailable``) without them; its light mode is Qwen3-VL-8B on transformers (``heocr[vlm]``,
-    a GPU in practice). PDFs and image files only.
+    a GPU in practice). PDFs and image files only. By default (``"auto"``, ``heocr.ocr.vlm.auto_config``) the pass runs
+    by itself only on a CUDA GPU with the memory the arm needs and its packages and pinned models already on the
+    machine, and then reads again only the pages on which heocr found a table; elsewhere nothing changes, and nothing
+    is downloaded. ``None`` (or ``$HEOCR_VLM=off``) turns that off.
     ``reading_order`` is ``"network"`` by default: a small network bundled in the wheel orders the lines and
     pieces of pages read by OCR (``heocr.ocr.ordernet``), and where it is unsure heocr's rules do. Pages with a
     text layer keep the rules' order. ``"rules"`` leaves the order to the rules.
@@ -544,7 +547,20 @@ def extract(
         raise ValueError("force_ocr needs OCR: it cannot be combined with ocr=False (--no-ocr)")
     if handwriting is not None and (not ocr or not isinstance(handwriting, HandwritingConfig)):
         raise ValueError("handwriting needs OCR and a HandwritingConfig")
-    if vlm is not None:
+    if vlm == "auto":
+        vlm = None
+        if ocr and identify(body).format in ("pdf", *IMAGE_FORMATS):
+            from heocr.ocr.vlm import auto_config
+
+            vlm = auto_config()
+            if vlm is not None and VLM_ARMS[vlm.arm].engine == "vllm":
+                from heocr.ocr.vlm_vllm import VlmUnavailable, check_runtime
+
+                try:
+                    check_runtime()
+                except VlmUnavailable:
+                    vlm = None
+    elif vlm is not None:
         if not ocr or not isinstance(vlm, VlmConfig):
             raise ValueError("vlm needs OCR and a VlmConfig")
         if identify(body).format not in ("pdf", *IMAGE_FORMATS):

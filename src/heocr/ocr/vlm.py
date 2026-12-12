@@ -15,7 +15,8 @@ model, and the router keeps one of the two readings per page (no mixing of value
   the 8B arm can end cleanly yet leave out rows of a long table;
 - otherwise the model's page replaces heocr's.
 
-Pages with a text layer keep heocr's reading. Decoding is greedy, with a light repetition penalty and a stop on a
+Pages with a text layer keep heocr's reading. With ``tables_only`` (the automatic pass, ``auto_config``), only pages on
+which heocr found a table are read again. Decoding is greedy, with a light repetition penalty and a stop on a
 looping tail; an arm may also stop on repeated table rows and read a page that did not end cleanly a second time
 with a stronger penalty ("decode A"). Which model and adapter are used, and how they decode, is one pinned arm in
 ``ARMS``; ``MODES`` names the arm of each mode. Neither mode is ever on by default.
@@ -24,7 +25,9 @@ with a stronger penalty ("decode A"). Which model and adapter are used, and how 
 from dataclasses import dataclass
 import hashlib
 import html
+import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -117,7 +120,8 @@ class VlmConfig:
     ``mode`` (``heavy``, the default, or ``light``) picks the mode's arm; ``arm`` picks one by name and must belong
     to the mode when both are given. Without ``adapter``, the arm's published default is used, and an arm with no
     published adapter is refused. ``batch`` (pages per vLLM batch) and ``merged_dir`` (where merged bf16 copies are
-    cached; default under the model cache) apply to the heavy mode only.
+    cached; default under the model cache) apply to the heavy mode only. ``tables_only`` reads again only the pages on
+    which heocr found a table.
     """
 
     base: str | Path
@@ -128,6 +132,7 @@ class VlmConfig:
     mode: str | None = None
     batch: int = 32
     merged_dir: str | Path | None = None
+    tables_only: bool = False
 
     def __post_init__(self):
         if self.mode is not None and self.mode not in MODES:
@@ -164,6 +169,73 @@ class VlmConfig:
             raise ValueError(f"VLM batch must be between 1 and {MAX_BATCH}")
         if self.merged_dir is not None and (not isinstance(self.merged_dir, (str, Path)) or not str(self.merged_dir)):
             raise ValueError("VLM merged_dir must be a directory")
+        if type(self.tables_only) is not bool:
+            raise ValueError("VLM tables_only must be True or False")
+
+
+AUTO_ENV = "HEOCR_VLM"  # "off" (or 0, false, no) turns the automatic pass off
+LIGHT_ADAPTER_ENV = "HEOCR_VLM_ADAPTER"  # the light arm's adapter directory (the 8B adapter is not published)
+LIGHT_MIN_GPU_GIB = 22  # the 8B reads in bf16 in about 20 GB
+
+
+def _hub_cache() -> Path:
+    """The Hugging Face hub cache, as huggingface_hub finds it (HF_HUB_CACHE, HF_HOME, the user's cache)."""
+    if os.environ.get("HF_HUB_CACHE"):
+        return Path(os.environ["HF_HUB_CACHE"]).expanduser()
+    if os.environ.get("HF_HOME"):
+        return Path(os.environ["HF_HOME"]).expanduser() / "hub"
+    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")).expanduser() / "huggingface" / "hub"
+
+
+def _cached_snapshot(repo: str, revision: str, names=None) -> Path | None:
+    """A complete local snapshot of ``repo`` at ``revision`` in the hub cache, or None. Without ``names``, a model
+    snapshot: its config, its weight index and every shard the index names. Nothing is downloaded."""
+    snapshot = _hub_cache() / ("models--" + repo.replace("/", "--")) / "snapshots" / revision
+    if names is None:
+        try:
+            index = json.loads((snapshot / "model.safetensors.index.json").read_text(encoding="utf-8"))
+            names = {"config.json", *index["weight_map"].values()}
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            return None
+    return snapshot if all((snapshot / name).is_file() for name in names) else None
+
+
+def auto_config(merged_dir: str | Path | None = None) -> VlmConfig | None:
+    """The automatic VLM pass for heocr's default reading, or None when it does not apply: only on a CUDA GPU with
+    the memory the arm needs, with the arm's packages installed, and with its pinned base and adapter already on this
+    machine (nothing is downloaded or merged for it). The heavy arm is preferred when its merged copy is on disk; then
+    the light arm, when ``$HEOCR_VLM_ADAPTER`` names its adapter. Either way only pages on which heocr found a table
+    are read again (``tables_only``). ``$HEOCR_VLM=off`` turns it off. The model files are looked for before torch is
+    imported, so a machine without them pays nothing. On CPU the light arm takes minutes and about 38 GB per page,
+    and Apple's MPS is not a supported device, so neither is used automatically."""
+    if os.environ.get(AUTO_ENV, "").strip().lower() in ("0", "off", "false", "no"):
+        return None
+    candidates = []
+    heavy = ARMS[MODES["heavy"]]
+    hub = _HF.fullmatch(heavy.hub) if heavy.hub else None
+    base = _cached_snapshot(heavy.base_model, heavy.base_revision)
+    adapter = hub and _cached_snapshot(hub.group(1), hub.group(2), (_ADAPTER_CONFIG, _ADAPTER_WEIGHTS))
+    if base and adapter and importlib.util.find_spec("vllm") is not None:
+        from heocr.ocr import vlm_vllm
+
+        config = VlmConfig(base, adapter, mode="heavy", merged_dir=merged_dir, tables_only=True)
+        if vlm_vllm._cached(vlm_vllm.merged_root(config) / vlm_vllm.merged_key(config), config):
+            candidates.append((vlm_vllm.MIN_GPU_GIB, config))
+    light = ARMS[MODES["light"]]
+    base = _cached_snapshot(light.base_model, light.base_revision)
+    adapter = os.environ.get(LIGHT_ADAPTER_ENV, "").strip()
+    if (base and adapter and all((Path(adapter).expanduser() / name).is_file() for name in (_ADAPTER_CONFIG, _ADAPTER_WEIGHTS))
+            and all(importlib.util.find_spec(name) is not None for name in ("transformers", "peft"))):
+        candidates.append((LIGHT_MIN_GPU_GIB, VlmConfig(base, Path(adapter).expanduser(), mode="light", device="cuda",
+                                                        tables_only=True)))
+    if not candidates or importlib.util.find_spec("torch") is None:
+        return None
+    import torch
+
+    if not torch.cuda.is_available():
+        return None
+    gib = torch.cuda.get_device_properties(0).total_memory / 2**30
+    return next((config for need, config in candidates if gib >= need), None)
 
 
 def _adapter_files(config):
@@ -439,12 +511,19 @@ def read_pages(doc: Document, body: bytes, config: VlmConfig) -> None:
     """Read heocr's OCR pages with the arm's model and keep, per page, the reading the arm's router chooses."""
     arm = ARMS[config.arm]
     heavy = arm.engine == "vllm"
+    indexes = [page.index for page in doc.pages if page.route not in _SKIPPED_ROUTES]
+    if config.tables_only:  # the automatic pass leaves no trace on a document without a table
+        tabled = {block.page for block in doc.blocks if block.kind == "table"}
+        indexes = [index for index in indexes if index in tabled]
+        if not indexes:
+            return
     doc.options["vlm"] = {"model": arm.name, "arm": config.arm, "base": arm.base_model, "base_revision": arm.base_revision,
                           "adapter_sha256": arm.adapter_sha256, "prompt_sha256": PROMPT_SHA256,
                           "router": arm.router, "max_new_tokens": config.max_new_tokens}
+    if config.tables_only:
+        doc.options["vlm"]["pages"] = "tables"
     if heavy:
         doc.options["vlm"].update(mode="heavy", engine="vllm", weights="merged-bf16", batch=config.batch)
-    indexes = [page.index for page in doc.pages if page.route not in _SKIPPED_ROUTES]
     if not indexes:
         return
     if heavy:

@@ -229,7 +229,10 @@ def _parser() -> argparse.ArgumentParser:
                         help="select Otsu thresholding for phone photos, with optional 300 DPI retry for unread ink")
     parser.add_argument("-q", "--quiet", action="store_true", help="do not report unread parts on stderr (a missing OCR model is still reported)")
     parser.add_argument("--version", action="version", version=f"heocr {__version__}")
-    vlm = parser.add_argument_group("Whole-page VLM (opt-in; heavy: heocr[heavy] and an 80 GB CUDA GPU; light: heocr[vlm], a GPU in practice)")
+    vlm = parser.add_argument_group("Whole-page VLM (opt-in; heavy: heocr[heavy] and an 80 GB CUDA GPU; light: heocr[vlm], a GPU in practice; "
+                                    "used by itself only on pages with a table, on a CUDA GPU with the models already here)")
+    vlm.add_argument("--no-vlm", action="store_true",
+                     help="never use the VLM by itself (it runs only on a CUDA GPU with its models on this machine; also $HEOCR_VLM=off)")
     vlm.add_argument("--vlm-base", metavar="DIR_OR_HF_REF",
                      help=f"the base model: heavy, a local snapshot of {VLM_HEAVY_BASE} (revision {VLM_HEAVY_REVISION[:12]}) "
                           f"or hf://{VLM_HEAVY_BASE}@{VLM_HEAVY_REVISION}; light, a local snapshot of {VLM_BASE} "
@@ -328,11 +331,13 @@ def _main(argv: list[str] | None = None) -> int:
     if fmt in ("docx", "xlsx") and not args.output and sys.stdout.isatty():
         parser.error(f"a {'Word' if fmt == 'docx' else 'workbook'} file is not shown on a terminal: give -o FILE.{fmt}, or redirect the output")
     try:
-        vlm = None
+        vlm = None if args.no_vlm else "auto"
         if any(value is not None for value in (args.vlm_base, args.vlm_adapter, args.vlm_mode, args.vlm_arm, args.vlm_device,
                                                args.vlm_max_new_tokens, args.vlm_batch, args.vlm_merged_dir)):
             if args.vlm_base is None:
                 raise ValueError("the VLM reader needs --vlm-base")
+            if args.no_vlm:
+                raise ValueError("--no-vlm cannot be combined with the VLM options")
             vlm = VlmConfig(args.vlm_base, args.vlm_adapter, arm=args.vlm_arm, mode=args.vlm_mode,
                             device=args.vlm_device or "auto",
                             max_new_tokens=VLM_MAX_NEW_TOKENS if args.vlm_max_new_tokens is None else args.vlm_max_new_tokens,
