@@ -28,7 +28,7 @@ import io
 
 from heocr.contract import Document, Page, Unread, page_limit, pages_left_unread, time_up
 from heocr.ocr import handwriting_lines, line_crop
-from heocr.ocr.regions import MAX_RENDER_PIXELS, RENDER_DPI, has_ink, text_marks
+from heocr.ocr.regions import MAX_RENDER_PIXELS, RENDER_DPI, faded_print, has_ink, text_marks
 
 MIN_DPI = 50  # a smaller declared resolution is a placeholder (JFIF's 1:1 aspect, 72 by default in some tools)
 MAX_DPI = 2400
@@ -152,9 +152,13 @@ def read_image(body: bytes, doc: Document) -> None:
             if line_frame is not None:
                 handwriting_lines.reconsider(doc, index, line_frame, scale, first_block, first_unread, first_page)
             continue
-        few = None
+        few, faded = None, None
         if not has_ink(frame):
             few = len(text_marks(frame))  # a page number or one short line is far less ink than has_ink asks for
+            if few == 0 and (faded := faded_print(frame)) is not None:
+                frame, few = faded, None  # a page of pale print, else left unread: read with its light evened (never a page
+                # that has marks to read as it is: evening costs a readable page its table)
+                flags.append("ocr_faded_print_evened")
         if few == 0:
             if doc._ocr_settings is not None:
                 doc.unread.append(Unread(scope="page", reason="ocr_skipped_no_ink", page=index,
@@ -176,7 +180,7 @@ def read_image(body: bytes, doc: Document) -> None:
             signals["ocr_pixels"] = list(frame.size)
             flags.append("image_ocr_upsampled")
         options = {}
-        if (image_format in ("png", "tiff") and copied.mode == "RGB"
+        if (image_format in ("png", "tiff") and copied.mode == "RGB" and faded is None
                 and frame.size == copied.size and min(width, height) >= MIN_SCAN_EDGE_PT):
             from PIL import ImageOps
 

@@ -80,7 +80,29 @@ SPARSE_HEIGHT = (.005, .03)  # of the page's long side: how high a letter or dig
 SPARSE_RIM = .012  # of the page's width and height
 
 
-def text_marks(image) -> list[float]:
+FADED_SQUARE = 72  # the paper's light is measured in squares this many to the page's long side
+FADED_DELTA = 25  # grey levels under the paper's own light, once that light is taken out
+FADED_MARKS = 40  # letters: more than a page number, a date or a short line has
+
+
+def faded_print(image):
+    """A grey page whose print is too pale for ``has_ink`` (a scan faded all over, or lit unevenly), with the paper's light
+    taken out and the ink stretched to black; None when no page of letters shows once the light is out. Paper is the
+    lightest level near each place, so print does not darken it; grain and an even or graded paper leave no letter shapes."""
+    import numpy as np
+    from PIL import Image, ImageFilter, ImageOps
+
+    gray = image.convert("L")
+    square = max(1.0, max(gray.size) / FADED_SQUARE)
+    small = gray.resize((max(1, round(gray.width / square)), max(1, round(gray.height / square))), Image.Resampling.BOX)
+    paper = np.asarray(small.filter(ImageFilter.MaxFilter(3)).resize(gray.size, Image.Resampling.BILINEAR), np.float32)
+    evened = Image.fromarray(np.clip(255 * np.asarray(gray, np.float32) / np.maximum(paper, 8), 0, 255).astype(np.uint8))
+    if len(text_marks(evened, FADED_DELTA)) < FADED_MARKS:
+        return None
+    return ImageOps.autocontrast(evened, cutoff=(0.1, 0))
+
+
+def text_marks(image, delta: int = SPARSE_DELTA) -> list[float]:
     """The heights, in pixels, of the marks shaped like letters or digits in an image with too little ink for ``has_ink``: a
     page number, a short line, a stamped date. Dust, hairs, rules, punch holes, the paper's edge and print that shows through
     are none."""
@@ -92,7 +114,7 @@ def text_marks(image) -> list[float]:
     factor = min(1.0, SPARSE_EDGE / max(gray.size))
     if factor < 1:
         gray = gray.resize((max(1, round(gray.width * factor)), max(1, round(gray.height * factor))), Image.Resampling.BOX)
-    cut = paper_level(gray) - SPARSE_DELTA
+    cut = paper_level(gray) - delta
     low, high = (share * max(gray.size) for share in SPARSE_HEIGHT)
     open_, others = [], []
     for outline in _outlines(gray.point(lambda v: 0 if v < cut else 255)):

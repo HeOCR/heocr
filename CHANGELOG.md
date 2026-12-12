@@ -11,6 +11,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   used to hide that gap for the whole table, and the table fell apart into short pieces with rows left as paragraphs. A
   gap that all but a few rows keep open is now a column gap all the same, and such a piece is cut there, between its words.
   Tables built before are unchanged.
+- **A scan whose print is pale all over is read, not skipped as blank.** A faded or unevenly lit scan, with print a few
+  grey levels under its paper, had no pixel dark enough for the ink test and no mark dark enough for the page-number test,
+  so it was reported `ocr_skipped_no_ink` and nothing was read. Such a page is now measured again with the paper's light
+  taken out place by place; when that shows a page of letters, it is read from that evened copy, flagged
+  `ocr_faded_print_evened`. Grain and graded paper show no letters and stay unread; pages with marks to read are unchanged.
 - **Pointed print has its own line reader, `heocr-reader-pointed` v1.0.** It continues `heocr-reader-print` v1.1 on
   pointed lines and is told each line's print convention (modern, biblical or liturgical; biblical and liturgical lines
   are told by their accent marks unless the convention is named). `heocr --download-model pointed` fetches it with the

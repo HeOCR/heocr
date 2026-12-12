@@ -177,6 +177,33 @@ class ImageInputTest(unittest.TestCase):
         self.assertTrue(doc.text)
         self.assertNotIn("ocr_skipped_no_ink", [u.reason for u in doc.unread])
 
+    def test_a_page_of_pale_print_on_unevenly_lit_paper_is_read_with_its_light_evened(self) -> None:
+        from PIL import Image, ImageDraw
+
+        page = Image.linear_gradient("L").resize((1240, 1754)).point(lambda v: 200 + v * 30 // 255)  # grey paper, lighter below
+        draw = ImageDraw.Draw(page)
+        for row in range(8):
+            for column in range(12):
+                x, y = 200 + 70 * column, 300 + 60 * row
+                draw.rectangle((x, y, x + 13, y + 21), outline=175, width=3)  # letters a little darker than the paper, as on the faded scans
+        doc = heocr.extract(encoded(page, "PNG", dpi=(150, 150)), tesseract=FAKE, ocr_model="heb")
+        record, = doc.pages
+        self.assertEqual((record.page_class, record.route), ("T5", "ocr"))
+        self.assertIn("ocr_faded_print_evened", record.flags)
+        self.assertNotIn("ocr_skipped_no_ink", [u.reason for u in doc.unread])
+
+    def test_grainy_or_unevenly_lit_blank_paper_is_no_pale_print(self) -> None:
+        from PIL import Image
+
+        from heocr.ocr.regions import faded_print
+
+        for name, page in (
+            ("graded light", Image.linear_gradient("L").resize((1240, 1754)).point(lambda v: 180 + v * 60 // 255)),
+            ("grain", Image.effect_noise((1240, 1754), 12).point(lambda v: max(0, min(255, v + 80)))),
+        ):
+            with self.subTest(name):
+                self.assertIsNone(faded_print(page))
+
     def test_what_is_on_a_blank_scan_is_no_text(self) -> None:
         from PIL import ImageDraw
 
