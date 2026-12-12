@@ -1408,3 +1408,14 @@ replacements are flagged `latin_from_second_reading` on the affected block.
 - **Brackets, numbers or labels look wrong:** look at the block's `repairs`, `flags` and `checks`, and try `repairs=False` to see the text exactly as extracted.
 
 To report a problem, see [the release notes](release-notes-0.1.0.md#reporting-issues). Never attach a real document or paste its text.
+
+## Exit status
+
+- `0`: success.
+- `1`: the input could not be read, or an optional component is missing.
+- `2`: a usage error.
+- `143`: ended by SIGTERM.
+
+
+
+
