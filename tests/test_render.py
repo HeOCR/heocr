@@ -51,6 +51,15 @@ class SpanClampTest(unittest.TestCase):
         doc.blocks.append(Block(kind="table", cells=[[Cell("א", colspan=2_000_000_000)]], source="office_xml"))
         self.assertLess(len(doc.markdown), 10 * MAX_SPAN)
 
+    def test_a_cell_under_a_row_span_keeps_its_column(self) -> None:
+        doc = Document(sha256="0" * 64, size=1, format="docx", format_evidence="test")
+        doc.blocks.append(Block(kind="table", source="office_xml", cells=[
+            [Cell("שם", rowspan=2), Cell("סכום"), Cell("שנה")],
+            [Cell("17"), Cell("2026")],
+            [Cell("סך הכול", colspan=2), Cell("3")]]))
+        self.assertEqual(doc.markdown.strip().splitlines(), [
+            "| שם | סכום | שנה |", "|---|---|---|", "|  | 17 | 2026 |", "| סך הכול |  | 3 |"])
+
 
 if __name__ == "__main__":
     unittest.main()
