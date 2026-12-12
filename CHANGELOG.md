@@ -27,7 +27,21 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   (78 GiB heavy, 22 GiB light), the mode's packages and its pinned models are all already on the machine; nothing
   is downloaded or merged for it. On CPUs and Apple's MPS nothing changes. `--no-vlm`, `vlm=None` or `HEOCR_VLM=off`
   turns it off. See the guide, "Whole-page VLM reading".
-- **Three published Tesseract models moved to `heocr-tess-<domain>` repositories, and are public.** `heocr_modern_v1` is at `HeOCR/heocr-tess-phone` (the phone profile's model), `heocr_oldprint_v1` at `HeOCR/heocr-tess-oldprint-r7` and `heocr_r8b` at `HeOCR/heocr-tess-oldprint-r8b`. Their sha256 pins are unchanged, and the old addresses redirect. `heocr --download-model` no longer answers 401 for them.
+
+## 0.4.13 (2026-12-12)
+
+- **Scanned PDF pages whose OCR text layer holds only a header no longer lose their body text.** On a page with an
+  OCR text layer over its scan, heocr also reads the scan rows that the layer misses. Two kinds of row were skipped:
+  white text on a solid coloured bar (a section heading) and a one-word answer such as a yes beside its question. A
+  page whose layer held only a running header and a page number therefore came out with its body missing. Both kinds
+  are now read, inverted for a bar, and come out in page order. A row that does not read confidently is still left out,
+  and adds no flag. (#532)
+- **The phone profile warns when it reads with the default model instead of its own.** When `profile="phone-specialist"`
+  finds its model `heocr_modern_v1` missing and falls back to Modern Documents, `heocr.extract` now raises a
+  `RuntimeWarning` that names the missing model and the command that installs it. The command line already printed
+  it. The output and the
+  `phone_model_fallback` flag are unchanged. (#533)
+- **Three published Tesseract models moved to `heocr-tess-<domain>` repositories, and are public.** `heocr_modern_v1` is at `HeOCR/heocr-tess-phone` (the phone profile's model), `heocr_oldprint_v1` at `HeOCR/heocr-tess-oldprint-r7` and `heocr_r8b` at `HeOCR/heocr-tess-oldprint-r8b`. Their sha256 pins are unchanged, and the old addresses redirect. `heocr --download-model` no longer answers 401 for them. (#534)
 
 ## 0.4.12 (2026-12-12)
 
