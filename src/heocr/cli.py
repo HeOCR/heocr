@@ -35,7 +35,7 @@ def _parser() -> argparse.ArgumentParser:
         description="Extract Hebrew text from documents.",
         epilog="For local release engineering QA, use heocr regress --help.",
     )
-    parser.add_argument("file", type=Path, nargs="?", help="input document: PDF, DOCX, DOC, RTF, ODT, XLSX, ODS, XLS, PPTX, ODP, PPT, HTML or an image")
+    parser.add_argument("file", type=Path, nargs="?", help="input document, or - to read the document from standard input: PDF, DOCX, DOC, RTF, ODT, XLSX, ODS, XLS, PPTX, ODP, PPT, HTML or an image")
     parser.add_argument("-o", "--output", type=Path, help="write here instead of standard output")
     parser.add_argument(
         "-f",
@@ -365,7 +365,7 @@ def _main(argv: list[str] | None = None) -> int:
             print(f"heocr: {notice}", file=sys.stderr)
         ocr_model = DEFAULT_MODEL if args.ocr_model is None else args.ocr_model
         doc = extract(
-            args.file,
+            sys.stdin.buffer.read() if args.file == Path("-") else args.file,
             repairs=not args.no_repairs,
             ocr=not args.no_ocr,
             ocr_lang=args.ocr_lang,
