@@ -424,6 +424,83 @@ def _centre(row) -> float:
     return (_top(row) + _bottom(row)) / 2
 
 
+HEADER_LINES = 3  # lines of column names over a table read in pieces
+HEADER_WORDS = 5  # words of one column's name in one line
+HEADER_GAP = 1.5  # line heights between a line of names and the row under it
+
+
+def with_header_lines(tables: list[TableRows], lines: list[OcrLine], rtl: bool) -> list[TableRows]:
+    """Tables read in pieces, with the lines of column names just above them as their first rows. Names set close together
+    are read as one line across the columns, too many words for a row of cells: a line whose words each stand over the
+    figures of one column at most (a name is often wider than its figures) is a row of names, each word in the column it
+    stands over, or the nearest. The climb starts at the line just above the table and stops at the first line that is
+    not one (a title, a paragraph). A line that names fewer columns than the line above it goes on that line's cells (a
+    wrapped name); the topmost line must name two columns at least. A line with figures in two of its cells is a row of
+    the table that was read as one line, and joins it as a body row; above a line of names the climb stops at one."""
+    heights = [line.bbox[3] - line.bbox[1] for line in lines if line.bbox[3] > line.bbox[1]]
+    if not tables or not heights:
+        return tables
+    height = statistics.median(heights)
+    taken = {id(line) for table in tables for line in table.lines}
+    for table in sorted(tables, key=lambda t: t.bbox[1]):
+        width = max(len(row) for row in table.rows)
+        full = [row for row in table.rows if len(row) == width]
+        spans = []
+        for c in range(width):
+            boxes = [p.bbox for row in full for p in row[c]]
+            if not boxes:
+                break
+            spans.append((min(b[0] for b in boxes), max(b[2] for b in boxes)))
+        if width < 2 or len(spans) < width:
+            continue
+        order = sorted(range(width), key=lambda c: spans[c][0])
+        if any(spans[a][1] > spans[b][0] for a, b in zip(order, order[1:])):
+            continue  # columns that overlap give no gap to read names by
+        left, right = min(s[0] for s in spans) - height, max(s[1] for s in spans) + height
+        above = [line for line in lines if id(line) not in taken and line.words and line.bbox[3] <= table.bbox[1] + height / 2
+                 and line.bbox[0] < right and line.bbox[2] > left]
+        found, top = [], table.bbox[1]
+        for row in reversed(_rows([Piece(line, list(line.words)) for line in above])):
+            if len(found) == HEADER_LINES or top - max(p.bbox[3] for p in row) > HEADER_GAP * height:
+                break
+            words = [w for p in row for w in p.words]
+            over = [[min(w.bbox[2], b) - max(w.bbox[0], a) for a, b in spans] for w in words]
+            if any(w.bbox[0] < left or w.bbox[2] > right or sum(o > height / 2 for o in o_) > 1 for w, o_ in zip(words, over)):
+                break  # a word well over the figures of two columns: no name of one column
+            cells: dict[int, list[OcrWord]] = {}
+            for w, o_ in zip(words, over):
+                cells.setdefault(max(range(width), key=lambda c: o_[c]), []).append(w)  # its column, or the nearest
+            if any(len(ws) > HEADER_WORDS for ws in cells.values()):
+                break
+            figures = sum(any(_AMOUNT.fullmatch(w.text.strip('()"\'׳״')) for w in ws) for ws in cells.values()) >= 2
+            if figures and any(not f for _, _, f in found):
+                break  # figures above the names: another table, or none
+            found.append((row, cells, figures))
+            top = min(p.bbox[1] for p in row)
+        while found and len(found[-1][1]) < 2:
+            found.pop()  # a line of one cell is the wrapped end of a line above it, or nothing of the table
+        if not found:
+            continue
+        added: list[list[list[Piece]]] = []
+        names = 0
+        for row, cells, figures in reversed(found):  # top down
+            pieces = {c: [Piece(p.line, [w for w in p.words if any(w is k for k in ws)]) for p in row
+                          if any(w is k for w in p.words for k in ws)] for c, ws in cells.items()}
+            if added and not figures and len(cells) < sum(bool(cell) for cell in added[-1]):
+                for c, ps in pieces.items():
+                    added[-1][c] += ps
+                continue
+            added.append([pieces.get(c, []) for c in range(width)])
+            names += not figures
+        table.rows[:0] = added
+        table.spans = {(r + len(added), c): n for (r, c), n in table.spans.items()}
+        # The names are the first rows; rows of figures under them push the table's own heading rows into its body.
+        table.header_rows = names + (table.header_rows if names == len(added) else 0)
+        table.lines += [p.line for row, _, _ in found for p in row]
+        taken.update(id(p.line) for row, _, _ in found for p in row)
+    return tables
+
+
 def split_table_sidebar(table: TableRows, scale: float, rtl: bool) -> tuple[TableRows, list[OcrLine]] | None:
     """Refit a piece-read grid whose sparse trailing text follows its own baselines."""
     if len(table.rows) < 4 or len(table.rows[0]) < 4 or table.duplicates:

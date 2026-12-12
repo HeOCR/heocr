@@ -15,6 +15,18 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   89 MB to about 97 MB. Pointed print's own line reader stays a download (`heocr --download-model pointed`).
 - **The release build fails if the wheel or the sdist is over 98 MB** (`scripts/check_dist_size.py`), before any
   upload. PyPI refuses files over 100 MiB, so the next bundled model is a decision, not a failed release.
+- **The old-print, literature and pointed Tesseract models are in the release wheel, so a fresh install reads those kinds of
+  print with them.** `heocr-tess-oldprint` v1.1, `heocr-tess-literature` v1.0 and `heocr-tess-pointed` v1.0 (5.7 MB
+  each, about 2.7 MB compressed) ship in `heocr/models_data/` with the default recognizer, pinned by the same SHA-256.
+  Before, they were downloads, and without them heocr read old print with the modern model: the line-crop choice of
+  print model, the pointed switch and `--ocr-model auto` or a named print kind now need no download. The wheel grows
+  from about 89 MB to about 97 MB. `heocr --download-model old-print` (or `modern-literature`, `pointed`) still copies
+  a kind's files into the cache; pointed print's own line reader stays a download.
+- **A table read in pieces keeps its column names.** On a photographed page, names set close together over an unruled
+  table were read as one line across its columns, too many words for a row of cells, so they came out as a paragraph
+  above the table. A line just above such a table whose words each stand over one of its columns (a wrapped name on the
+  line below joins its cell) is now the table's first row, flagged `wrapped_table_headings` as on scans; a line with
+  figures in its cells joins it as a body row. Titles and prose, whose words run over two columns, stay above it.
 - **An unruled table survives a row read across two of its columns.** On a photographed page, where the cells of an
   unruled table are read as separate pieces, one piece that runs over a gap between columns (amounts set close in one row)
   used to hide that gap for the whole table, and the table fell apart into short pieces with rows left as paragraphs. A
