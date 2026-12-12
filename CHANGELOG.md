@@ -17,7 +17,9 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   taken out place by place; when that shows a page of letters, it is read from that evened copy, flagged
   `ocr_faded_print_evened`. Grain and graded paper show no letters and stay unread. A pale page that does show a few
   marks is read as it is first; when that reading has no table, the page is read again evened, and the second reading is
-  kept only if it finds one (a grid that wear left too faint). Other pages are unchanged.
+  kept only if it finds one (a grid that wear left too faint). Other pages are unchanged. Cost: only those pale pages
+  with no table are read twice (2–3× their reading time); on a set of rendered table scans with wear, about 20% more
+  time in all. A page that was skipped as blank now takes as long as any page to read.
 - **Pointed print has its own line reader, `heocr-reader-pointed` v1.0.** It continues `heocr-reader-print` v1.1 on
   pointed lines and is told each line's print convention (modern, biblical or liturgical; biblical and liturgical lines
   are told by their accent marks unless the convention is named). `heocr --download-model pointed` fetches it with the
