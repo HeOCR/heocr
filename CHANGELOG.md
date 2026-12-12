@@ -30,6 +30,9 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   image is A4 at 150 dpi, not a third of A4 at the assumed 300. Its text sizes, ruled cells and tables are then measured
   in the right points. The page keeps `dpi_assumed` and adds `dpi_from_paper_size`; `signals.dpi` gives the value.
   Other images are still read at 300 dpi.
+- **Markdown tables keep a cell under a row span in its own column.** A cell that spans rows used to leave the rows
+  below it one cell short, so their cells moved one column over. The Markdown view now repeats the grid that the Word
+  and HTML exports use (`table_grid`), with the spanned places left empty.
 - **On a CUDA GPU with its models already installed, the VLM table reader runs by itself on pages with a table.** The
   default reading (`vlm="auto"` in `extract`, the command line without `--vlm-*` options) now reads again, with the
   heavy or light VLM mode, only the pages on which heocr found a table, and only when a CUDA GPU with enough memory

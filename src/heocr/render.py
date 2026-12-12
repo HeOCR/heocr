@@ -9,7 +9,6 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from heocr.contract import MAX_SPAN
 from heocr.paragraphs import view_blocks
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -90,18 +89,15 @@ def _md_escape_cell(text: str) -> str:
 
 
 def _md_table(block: "Block") -> str:
-    rows = []
-    for row in block.cells or []:
-        out: list[str] = []
-        for cell in row:
-            # Keep grid columns aligned: a spanned cell is followed by empty cells.
-            out.append(_md_escape_cell(cell.text))
-            out.extend([""] * (min(max(cell.colspan, 1), MAX_SPAN) - 1))  # clamped: no reader's bug can blow up the view
-        rows.append(out)
-    if not rows:
+    # The full grid (heocr.table_export.table_grid): a cell under a row span keeps its own column, and the positions a
+    # span covers are empty cells. Markdown has no spans; HTML exports keep them.
+    from heocr.table_export import table_grid  # heocr.docx.writer imports this module
+
+    grid, _ = table_grid(block)
+    if not grid or not grid[0]:
         return ""
-    width = max(len(row) for row in rows)
-    rows = [row + [""] * (width - len(row)) for row in rows]
+    rows = [[_md_escape_cell(text) for text in row] for row in grid]
+    width = len(rows[0])
     lines = ["| " + " | ".join(rows[0]) + " |", "|" + "---|" * width]
     lines += ["| " + " | ".join(row) + " |" for row in rows[1:]]
     return "\n".join(lines)
