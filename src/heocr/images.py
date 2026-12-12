@@ -6,8 +6,10 @@ PDF page: ruled tables cell by cell (D3e), ink accounting, the number model for 
 - **Pages:** every frame of a TIFF is a page, in file order. An animated GIF is read as its
   first frame only, and says so (``image_frames_skipped``): its frames are animation, not pages.
 - **Orientation:** EXIF orientation is applied before reading, as a viewer shows the image.
-- **Resolution:** the file's own DPI when it gives one; otherwise 300 is assumed and the page is
-  flagged ``dpi_assumed`` (Tesseract's results depend on it). Boxes are in points at that DPI.
+- **Resolution:** the file's own DPI when it gives one; otherwise the page is flagged ``dpi_assumed``
+  (Tesseract's results depend on it) and 300 is assumed, except for a picture with the shape of an
+  A4 or Letter sheet, which is that sheet (``dpi_from_paper_size``: a 1754-pixel A4 scan is 150 dpi).
+  Boxes are in points at that DPI.
 - **Size:** a frame over ``MAX_RENDER_PIXELS`` is scaled down to it before OCR and flagged
   ``image_downscaled``; a hostile size cannot allocate unbounded memory, and Pillow's own
   decompression-bomb limit stays on. Page-sized continuous-tone PNG and TIFF scans with a
@@ -64,6 +66,27 @@ def _dpi(frame) -> tuple[float, bool]:
     return float(ASSUMED_DPI), True
 
 
+PAPER_SHAPES = (841.89 / 595.28, 792.0 / 612.0)  # longer side over shorter: A4, Letter
+PAPER_SHAPE_NEAR = 0.02  # a picture this near a paper's shape is that sheet; 4:3 and 3:2 photos are not
+PAPER_DPI = (100.0, 600.0)  # the resolutions at which a sheet's pixel size is believed
+
+
+def paper_dpi(width: int, height: int) -> float | None:
+    """The resolution of a picture that names none but has the shape of an A4 or Letter sheet: the one at which it is that
+    sheet, when that is a scanner's (``PAPER_DPI``); None for any other picture."""
+    short, long = sorted((width, height))
+    if short <= 0:
+        return None
+    for shape, sheet in zip(PAPER_SHAPES, (841.89, 792.0), strict=True):
+        if abs(long / short / shape - 1) <= PAPER_SHAPE_NEAR:
+            dpi = long / (sheet / 72)
+            for usual in (150.0, 200.0, 300.0, 400.0, 600.0):  # a usual resolution, give or take the shape's slack
+                if abs(dpi / usual - 1) <= PAPER_SHAPE_NEAR:
+                    return usual
+            return round(dpi, 1) if PAPER_DPI[0] <= dpi <= PAPER_DPI[1] else None
+    return None
+
+
 def read_image(body: bytes, doc: Document) -> None:
     """Fill ``doc`` with the pages of an image file, each read by OCR."""
     from PIL import Image, UnidentifiedImageError
@@ -110,6 +133,9 @@ def read_image(body: bytes, doc: Document) -> None:
             continue
         dpi, assumed = _dpi(image)
         flags = ["dpi_assumed"] if assumed else []
+        if assumed and (sheet := paper_dpi(*frame.size)) is not None:  # still "assumed": the file names no resolution
+            dpi = sheet
+            flags.append("dpi_from_paper_size")
         scale = dpi / 72  # pixels per point
         width, height = frame.size[0] / scale, frame.size[1] / scale
         if frame.size[0] * frame.size[1] > MAX_RENDER_PIXELS:

@@ -70,7 +70,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `ocr_short_for_ink`, `table_cells_ink_unread`, `coverage_mismatch` | Detected ink, text found on a photo, or layer characters may be missing from output; review the page and `unread`. |
 | `render_dpi_reduced`, `deskewed`, `ocr_rest_blank` | OCR render resolution was reduced, image deskewed, or the non-table remainder found blank; check image and resulting text. |
 | `ocr_short_text_recovered`, `ocr_short_text_unread` | Short pieces of a scan's text that the page layout had left out were read by themselves, or look like text and could not be read; look at the boxes in `unread`. |
-| `dpi_assumed`, `image_downscaled` | Image DPI was assumed or the image downscaled; check OCR and coordinates. |
+| `dpi_assumed`, `image_downscaled` | Image DPI was assumed or the image downscaled; check OCR and coordinates. With `dpi_from_paper_size` too, the DPI is the one at which the image is an A4 or Letter sheet. |
 | `page_size_corrected` | The PDF's stated page size could not be right; sizes and boxes are in a plausible one. Scale the boxes by `signals.page_size_corrected.stated_size` to draw them on the original. |
 | `pdf_page_unreadable` | The page could not be loaded or rendered and has no text; inspect `unread`. |
 | `page_rotated`, `text_sideways_on_screen`, `rotated_text_read`, `rotated_text_not_read`, `text_outside_page` | Rotation or text outside the displayed page affected reading; inspect the original and `unread`. |

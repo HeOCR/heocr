@@ -11,6 +11,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   are told by their accent marks unless the convention is named). `heocr --download-model pointed` fetches it with the
   pointed Tesseract model (17.9 MB, `sha256:6c9e37bd…`, HF `HeOCR/heocr-reader-pointed@d3434bc4`). Without it pointed
   print is read by the print reader as before, flagged `pointed_line_reader_unavailable`.
+- **An image that names no resolution but has the shape of a sheet of paper is read at that sheet's resolution.** A
+  PNG, TIFF or JPEG with no DPI, shaped like an A4 or Letter page (within 2%), is taken to be that page: a 1240×1754
+  image is A4 at 150 dpi, not a third of A4 at the assumed 300. Its text sizes, ruled cells and tables are then measured
+  in the right points. The page keeps `dpi_assumed` and adds `dpi_from_paper_size`; `signals.dpi` gives the value.
+  Other images are still read at 300 dpi.
 - **On a CUDA GPU with its models already installed, the VLM table reader runs by itself on pages with a table.** The
   default reading (`vlm="auto"` in `extract`, the command line without `--vlm-*` options) now reads again, with the
   heavy or light VLM mode, only the pages on which heocr found a table, and only when a CUDA GPU with enough memory
