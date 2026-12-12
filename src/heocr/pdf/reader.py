@@ -69,7 +69,7 @@ from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
 from heocr.pdf.ocrmargins import attach_margin_numbers
 from heocr.pdf.ocrorder import order_across_disjoint_gaps
 from heocr.pdf.ocrpanels import TextPanels, headed_panels
-from heocr.pdf.ocrrows import TableRows, page_columns, place_column_lists, split_table_sidebar, table_rows
+from heocr.pdf.ocrrows import TableRows, page_columns, place_column_lists, split_table_sidebar, table_rows, with_header_lines
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
 from heocr.pdf.ocrpixel import recover_pixel_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
@@ -3893,7 +3893,8 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     running = {id(line) for line in found.running_columns([[*line.bbox, line] for line in lines], doc._rtl, level.lean)} if OCR_TABLE_ROWS else set()
     place(level.rows())
     columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
-    found_tables = [table_rows([line for line in column if id(line) not in running], scale, doc._rtl, cell_lines=True) if OCR_TABLE_ROWS else []
+    found_tables = [with_header_lines(table_rows([line for line in column if id(line) not in running], scale, doc._rtl, cell_lines=True),
+                                      column, doc._rtl) if OCR_TABLE_ROWS else []
                     for column in columns]
     panels = {id(table): panel for column, tables in zip(columns, found_tables)
               for table in tables if (panel := headed_panels(table, column, doc._rtl)) is not None}
