@@ -852,6 +852,7 @@ The options, all keyword-only:
 
 ```sh
 heocr notice.pdf                     # text to standard output
+cat notice.pdf | heocr -             # read the document from standard input
 heocr letter.docx -o letter.md       # the format follows the suffix: .md, .json, .docx, else text
 heocr scan.pdf -o scan.docx          # a Word file (or -f docx > scan.docx)
 heocr scan.pdf -o tables.xlsx        # the tables, a sheet each (or -f xlsx > tables.xlsx)
@@ -864,7 +865,7 @@ heocr scan.pdf --no-join-paragraphs  # OCR text one printed line to a line, not 
 heocr --help                         # every option
 ```
 
-The CLI prints each `unread` entry on standard error, and `-q` silences them. It exits with 1 only when the file cannot be opened or an option is invalid. A document read only in part, or not at all, exits with 0, and its `unread` entries say why.
+Use `-` as the input file to read the document from standard input, as in `cat notice.pdf | heocr -`. The CLI prints each `unread` entry on standard error, and `-q` silences them. It exits with 1 only when the file cannot be opened or an option is invalid. A document read only in part, or not at all, exits with 0, and its `unread` entries say why.
 
 
 ## The line reader of scans
