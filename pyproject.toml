@@ -70,6 +70,7 @@ include = ["heocr*"]
 
 [tool.setuptools.package-data]
 heocr = [
+    "py.typed",
   "schemas/*.json",
   "models_data/*.traineddata",
   "models_data/*.onnx",
