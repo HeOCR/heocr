@@ -864,8 +864,18 @@ heocr scan.pdf --no-join-paragraphs  # OCR text one printed line to a line, not 
 heocr --help                         # every option
 ```
 
-The CLI prints each `unread` entry on standard error, and `-q` silences them. It exits with 1 only when the file cannot be opened or an option is invalid. A document read only in part, or not at all, exits with 0, and its `unread` entries say why.
+The CLI prints each `unread` entry on standard error. Use `-q` to hide those messages, or `-f json` to inspect the entries in the record.
 
+### Exit status
+
+| Status | Meaning |
+| --- | --- |
+| `0` | The command completed successfully (including `--help`). A document read only in part, or not at all, can still return `0`; check its `unread` entries to tell the difference. |
+| `1` | The CLI reported an error, such as an unreadable input, a missing optional component, an invalid option combination detected during processing, or a failed model download. |
+| `2` | The argument parser rejected the command, for example because the input file argument was omitted or a flag was not recognized. |
+| `143` | The CLI caught `SIGTERM` and exited through its normal cleanup path (on systems that support this signal). |
+
+The [`heocr regress`](release-regress.md) subcommand has its own result codes.
 
 ## The line reader of scans
 
