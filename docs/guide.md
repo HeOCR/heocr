@@ -1042,8 +1042,23 @@ Successful lines are emitted in Kraken's reading order as `source: ocr` and `ocr
 **What it is for: table structure.** heocr first reads the document as it always does. Then every page it read by
 OCR, of a PDF or an image file, is read again by a whole-page vision model with a HeOCR LoRA adapter trained to write
 Hebrew pages as paragraphs and HTML tables, and one reading is kept per page. Pages with a text layer keep heocr's
-reading and are not sent to the model. Nothing of this is on by default, and neither mode runs on a laptop CPU in
-reasonable time.
+reading and are not sent to the model. Neither mode runs on a laptop CPU in reasonable time: the light mode took
+about 8 minutes and 38 GB of memory for one table page on a laptop CPU.
+
+**When it runs by itself.** heocr uses the VLM without being asked only when all of this holds, and then reads again
+only the pages on which heocr itself found a table (`options.vlm.pages` is `"tables"`):
+
+- a CUDA GPU is present, with at least 78 GiB for the heavy mode or 22 GiB for the light mode (Apple's MPS and CPUs
+  are never used by themselves);
+- the mode's packages are installed (`heocr[heavy]` or `heocr[vlm]`);
+- its pinned models are already on the machine, so nothing is downloaded or merged for it: for the heavy mode the
+  base and adapter in the Hugging Face cache and the merged copy under the model cache; for the light mode the base
+  in the Hugging Face cache and the adapter in the folder named by `$HEOCR_VLM_ADAPTER` (the 8B adapter is not
+  published).
+
+The heavy mode is preferred when both qualify. Everywhere else heocr's reading is unchanged, byte for byte, and the
+model files are looked for before torch is imported, so a machine without them pays nothing. `--no-vlm`,
+`vlm=None` in `extract`, or `HEOCR_VLM=off` turns it off; the `--vlm-*` options choose a mode explicitly, as before.
 
 | | **heavy** (the default mode) | **light** |
 |---|---|---|

@@ -331,8 +331,19 @@ class WiringTest(unittest.TestCase):
         pass_.assert_called_once()
         self.assertIs(pass_.call_args.args[0], doc)
         self.assertEqual(pass_.call_args.args[2], CONFIG)
-        with patch("heocr.ocr.vlm.read_pages") as pass_:
+        with patch("heocr.ocr.vlm.read_pages") as pass_, patch("heocr.ocr.vlm.auto_config", return_value=None):
             extract(tiff(1))
+        pass_.assert_not_called()
+        auto = replace(CONFIG, tables_only=True)
+        with patch("heocr.ocr.vlm.read_pages") as pass_, patch("heocr.ocr.vlm.auto_config", return_value=auto) as found:
+            extract(tiff(1))
+        pass_.assert_called_once()
+        self.assertEqual(pass_.call_args.args[2], auto)
+        with patch("heocr.ocr.vlm.read_pages") as pass_, patch("heocr.ocr.vlm.auto_config", return_value=auto) as found:
+            extract(tiff(1), vlm=None)
+            extract(tiff(1), ocr=False)
+            extract("שלום".encode())
+        found.assert_not_called()
         pass_.assert_not_called()
 
     def test_extract_refuses_what_the_pass_cannot_read(self):
@@ -364,9 +375,14 @@ class WiringTest(unittest.TestCase):
             with patch("heocr.cli.extract", return_value=Document("0" * 64, 1, "tiff", "magic")) as call, \
                     redirect_stdout(StringIO()), redirect_stderr(StringIO()):
                 main([str(path), "-q"])
+            self.assertEqual(call.call_args.kwargs["vlm"], "auto")
+            with patch("heocr.cli.extract", return_value=Document("0" * 64, 1, "tiff", "magic")) as call, \
+                    redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                main([str(path), "--no-vlm", "-q"])
             self.assertIsNone(call.call_args.kwargs["vlm"])
             with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
                 self.assertNotEqual(main([str(path), "--vlm-base", "base", "-q"]), 0)
+                self.assertNotEqual(main([str(path), "--no-vlm", "--vlm-base", "base", "--vlm-adapter", "a", "-q"]), 0)
 
 
 class PinsTest(unittest.TestCase):
