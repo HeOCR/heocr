@@ -8,6 +8,7 @@ import unittest
 import heocr
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
 from tests.test_faint_rulings import ROW, ROWS, TEXTS, TOP, XS, form
+from tests.test_ocr_tables import px
 
 
 def layered(image, *, rows=ROWS):
@@ -74,6 +75,84 @@ class OcrLayerTablesTest(unittest.TestCase):
         doc = heocr.extract(layered(Image.new("L", form().size, 255)), ocr=False)
         self.assertEqual([b for b in doc.blocks if "ruled_table" in b.flags], [])  # aligned text may still be an unruled table
         self.assertNotIn("ocr_layer_image_tables", doc.pages[0].flags)
+
+
+# A question / answer / comment form scanned under someone's OCR layer that put part of a line some points off its print:
+# the question and the answer's first word sit 25 pt right of their ink, the answer's other words where they are printed.
+SHIFT = 25
+SIZE = 10  # the synthetic font: every letter half an em wide, a space a quarter
+FORM_XS = [40, 220, 320, 555]  # comment | answer | question
+FORM_TOP, FORM_ROW = 300, 30
+FORM = [("קיים לוח תורנויות", "כן", "תקין"),
+        ("מספר הפריטים שנבדקו", "לא נבדק בביקור", ""),
+        ("נמצאה רשימה חתומה", "לא", "חסרה חתימה")]
+
+
+def _words(text, right):
+    """Each word of a right-to-left line set from ``right``, with its left and right edges."""
+    words, x = [], right
+    for word in text.split(" "):
+        words.append((word, x - SIZE / 2 * len(word), x))
+        x -= SIZE / 2 * len(word) + SIZE / 4
+    return words
+
+
+def misplaced_layer_form(*, shifted: bool = True) -> bytes:
+    from PIL import Image, ImageDraw
+
+    image = Image.new("L", (px(595), px(842)), 255)
+    draw = ImageDraw.Draw(image)
+    bottom = FORM_TOP + FORM_ROW * len(FORM)
+    for j in range(len(FORM) + 1):
+        draw.line([px(FORM_XS[0]), px(FORM_TOP + j * FORM_ROW), px(FORM_XS[-1]), px(FORM_TOP + j * FORM_ROW)], fill=0, width=2)
+    for x in FORM_XS:
+        draw.line([px(x), px(FORM_TOP), px(x), px(bottom)], fill=0, width=2)
+    lines = []
+    for r, row in enumerate(FORM):
+        baseline = FORM_TOP + r * FORM_ROW + 20
+        for c, text in enumerate(row):  # c = 0 is the rightmost column
+            if not text:
+                continue
+            right = FORM_XS[3 - c] - 12
+            for word, x0, x1 in _words(text, right):
+                draw.rectangle([px(x0 + 0.5), px(baseline - 7), px(x1 - 0.5), px(baseline)], fill=30)  # the word's print
+            off = SHIFT if shifted and r == 1 else 0
+            if r == 1 and c == 1:
+                first, rest = text.split(" ", 1)
+                lines.append(TextLine(first, right + off, 842 - baseline, size=SIZE))
+                lines.append(TextLine(rest, right - SIZE / 2 * len(first) - SIZE / 4, 842 - baseline, size=SIZE))
+            else:
+                lines.append(TextLine(text, right + (off if c == 0 else 0), 842 - baseline, size=SIZE))
+    return make_pdf([PdfPage(lines=lines, invisible=True, rasters=[(0, 0, 595, 842, image)])])
+
+
+class MisplacedLayerWordsTest(unittest.TestCase):
+    """The layer's words go to the cells whose print they stand for: a short answer stays whole, a comment in its column."""
+
+    def test_an_answers_first_word_misplaced_into_the_question_stays_in_the_answer(self) -> None:
+        doc = heocr.extract(misplaced_layer_form(), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        cells = [[c.text for c in row] for row in table.cells]
+        self.assertEqual(cells[1], ["מספר הפריטים שנבדקו", "לא נבדק בביקור", ""])
+        self.assertNotIn("לא", cells[1][0])
+        self.assertEqual(cells[0], ["קיים לוח תורנויות", "כן", "תקין"])  # the comment keeps its own column
+        self.assertEqual(cells[2], ["נמצאה רשימה חתומה", "לא", "חסרה חתימה"])
+        self.assertIn("table_layer_words_placed_by_image", table.flags)
+        self.assertEqual([b.text for b in doc.blocks if b.kind != "table"], [])  # no word left beside the grid
+        self.assertNotIn("coverage_mismatch", doc.pages[0].flags)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_a_layer_over_its_own_print_is_read_as_before(self) -> None:
+        doc = heocr.extract(misplaced_layer_form(shifted=False), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual([[c.text for c in row] for row in table.cells], [list(row) for row in FORM])
+        self.assertNotIn("table_layer_words_placed_by_image", table.flags)
+
+    def test_the_light_ruled_form_moves_no_word(self) -> None:
+        # Its ink patches are narrower than the layer's long questions: words over paper beside their own cell's text stay.
+        doc = heocr.extract(layered(form()), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertNotIn("table_layer_words_placed_by_image", table.flags)
 
 
 if __name__ == "__main__":

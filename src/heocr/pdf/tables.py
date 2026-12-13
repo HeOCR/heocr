@@ -65,6 +65,8 @@ class Table:
     rows: list[list[dict]]  # per row, cells: {"box": [...], "colspan", "rowspan", "placeholder"}
     flags: list[str] = field(default_factory=list)
     xs: list[float] = field(default_factory=list)  # the grid's column positions, left to right
+    # A grid found in the page image under someone's OCR layer: that image's ink, to check the layer's words against.
+    ink: object | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass
@@ -488,6 +490,18 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
             rejected.append(table)
             continue
         points: dict[int, tuple[float, float]] = {}
+        originals: dict[int, int] = {}  # a character moved onto its ink: its copy's id, and the layer character's
+        if table.ink is not None:
+            # An OCR layer's word over blank paper is out of place: it goes to the cell whose printed text it is.
+            from heocr.pdf.ocrlayertables import layer_points
+
+            points, moved, beside = layer_points(table, inside, [a for a in remaining if not _within(a, table.bbox, 0.0)])
+            if moved:
+                originals.update((id(copy), key) for key, copy in moved.items())
+                inside = [moved.get(id(a), a) for a in inside]
+            inside += beside
+            if (points or moved) and "table_layer_words_placed_by_image" not in table.flags:
+                table.flags.append("table_layer_words_placed_by_image")
         if proposed:
             # A learned grid is cut where the fewest characters are; a word it still cuts goes whole to one cell.
             points = _whole_words(inside, [cell["box"] for row in table.rows for cell in row if cell["box"]])
@@ -503,8 +517,8 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                 if cell["placeholder"]:
                     out_row.append(Cell("", colspan=cell["colspan"], flags=["merged_above"]))
                     continue
-                mine = [a for a in inside if id(a) not in taken and _within_at(a, points.get(id(a)), cell["box"], INSIDE)]
-                taken.update(id(a) for a in mine)
+                mine = [a for a in inside if originals.get(id(a), id(a)) not in taken and _within_at(a, points.get(id(a)), cell["box"], INSIDE)]
+                taken.update(originals.get(id(a), id(a)) for a in mine)
                 placed += sum(1 for a in mine if not a.is_space)
                 narrow = cell["box"][2] - cell["box"][0] < NARROW_CELL and cell["rowspan"] == 1 and not mine
                 box = None if proposed else list(cell["box"])  # a learned grid's boxes are not lines the page draws
