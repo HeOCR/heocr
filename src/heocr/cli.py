@@ -80,7 +80,8 @@ def _parser() -> argparse.ArgumentParser:
                              "path with a local .safetensors model from --hw-page-segmenter; heocr: a local ONNX segmenter, "
                              "provisional) and read each with the bundled handwriting line reader")
     parser.add_argument("--hw-page-mode", choices=("force", "auto"),
-                        help="force (default) reads every image-only page this way; auto only pages the geometry gate finds handwritten")
+                        help="force (default) reads every image-only page this way; auto reads every page as today and "
+                             "reads a page again this way when the geometry gate finds it handwritten and its print reading is weak")
     parser.add_argument("--hw-page-segmenter", metavar="MODEL",
                         help="local segmentation model: .safetensors for kraken-own, ONNX for heocr")
     parser.add_argument("--hw-page-segmenter-sha256", metavar="HEX", help="expected SHA-256 of --hw-page-segmenter")

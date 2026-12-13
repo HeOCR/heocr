@@ -29,8 +29,10 @@ of a handwritten page. This path finds the lines first and reads each with the h
 It behaves as the forced Kraken route does (``heocr.handwriting``). A line that reads as nothing is left out and
 counted (page flag ``handwriting_lines_unread``); it never voids the page. ``mode="force"`` (the default) reads every
 image-only page this way, and a page where no line reads is reported unread (``handwriting_forced_unread``), never
-read by print OCR instead. ``mode="auto"`` reads only the pages the geometry gate (``heocr.handwriting_geometry``)
-finds handwritten, and a page it cannot read takes ordinary OCR, flagged.
+read by print OCR instead. ``mode="auto"`` routes page by page (``gate``, ``print_weak``, ``reconsider``): every
+page is read as it is without this option, and a page is read again line by line only when the geometry gate
+(``heocr.handwriting_geometry``) finds it handwritten and its print reading is weak; that reading replaces the print
+reading when at least one line reads. Automatic mode uses our own segmenter only (``AUTO_SEGMENTERS``).
 
 Use it with ``extract(..., handwriting=HandwritingPageConfig("kraken-blla"))`` or ``heocr --hw-page-path kraken-blla``.
 Nothing here runs unless asked for: no segmenter cleared as a default exists yet.
@@ -291,7 +293,8 @@ class HandwritingPageConfig:
     ``segmenter`` is ``"kraken-blla"`` (Kraken's bundled blla, the ``[handwriting]`` extra; probe only),
     ``"kraken-own"`` (the same Kraken path with a local ``.safetensors`` segmentation model, ``segmenter_model`` pinned
     by ``segmenter_sha256``) or ``"heocr"`` (a local ONNX segmenter, pinned the same way; provisional contract). ``mode`` is ``"force"`` (every image-only
-    page is handwritten) or ``"auto"`` (the geometry gate decides per page). ``reader_model`` and ``reader_sha256``
+    page is handwritten) or ``"auto"`` (page by page: handwritten-looking pages whose print reading is weak; our own
+    segmenter only). ``reader_model`` and ``reader_sha256``
     replace the bundled line reader with a local ONNX file of the same inputs and outputs.
     """
 
@@ -426,10 +429,11 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> Pa
     return page
 
 
-def _is_handwritten(image) -> bool:
-    from heocr.handwriting_geometry import is_handwritten  # SciPy: the handwriting extra
+def _gate_score(image) -> tuple[float | None, float]:
+    """The geometry gate's score of a page and its threshold (SciPy: the handwriting extra)."""
+    from heocr.handwriting_geometry import MIN_HANDWRITING_SCORE, handwriting_score
 
-    return is_handwritten(image)
+    return handwriting_score(image), MIN_HANDWRITING_SCORE
 
 
 def _bbox(line: TextLine, size) -> list[float]:
@@ -468,15 +472,6 @@ class HandwritingPageReader:
             return "hw_page_input_too_wide", []
         if time_up(doc):
             return "hw_page_time_limit", []
-        if self.config.mode == "auto":
-            if self.config.segmenter not in AUTO_SEGMENTERS:
-                return "hw_page_auto_needs_own_segmenter", []  # kraken-blla is never selected automatically
-            try:
-                detected = _is_handwritten(image)
-            except Exception:
-                return "hw_page_detector_unavailable", []
-            if not detected:
-                return "hw_page_not_detected", []
         self._load()
         if self.segmenter is None:
             return "hw_page_segmenter_unavailable", []
@@ -498,12 +493,10 @@ class HandwritingPageReader:
 
 
 def read_page(doc: Document, image, page: Page, scale: float) -> bool:
-    """Read an image-only page line by line and append it. When nothing is read: in force mode the page is reported
-    unread (``heocr.handwriting._forced_unread``), never read by print OCR; in auto mode False, the page's flags
-    annotated, for the ordinary OCR to read it."""
+    """Force mode: read an image-only page line by line and append it. When nothing is read the page is reported
+    unread (``heocr.handwriting._forced_unread``), never read by print OCR."""
     from heocr.handwriting import _forced_unread
-    from heocr.ocr.regions import has_ink, short_for_ink
-    from heocr.ocr.tesseract import OcrResult
+    from heocr.ocr.regions import has_ink
 
     reader: HandwritingPageReader = doc._handwriting
     force = reader.config.mode == "force"
@@ -526,6 +519,15 @@ def read_page(doc: Document, image, page: Page, scale: float) -> bool:
             doc.unread.append(Unread(scope="page", reason="time_limit", page=page.index))
             return True
         return False
+    _append(doc, page, gray, scale, reader, readings)
+    return True
+
+
+def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPageReader, readings) -> None:
+    """Append the page read line by line: one block per line, the counts in the page's signals."""
+    from heocr.ocr.regions import short_for_ink
+    from heocr.ocr.tesseract import OcrResult
+
     config, segmenter = reader.config, reader.segmenter
     doc.components[f"handwriting_segmenter:{segmenter.name}"] = f"sha256:{segmenter.sha256}"
     if getattr(segmenter, "version", None):
@@ -563,4 +565,70 @@ def read_page(doc: Document, image, page: Page, scale: float) -> bool:
                          ink_outside_ocr_share=outside, status="partial" if short else "ocr")
     page.route = "ocr"
     doc.pages.append(page)
-    return True
+
+
+# --- page-level routing (mode="auto") -----------------------------------------------------------------------------------
+
+PRINT_WEAK_CONFIDENCE = 50.0  # a print reading whose Tesseract words average under this confidence (0-100) is weak
+
+
+def gate(doc: Document, image, signals: dict) -> bool:
+    """The first test of automatic routing, before the page is read: the geometry gate (``heocr.handwriting_geometry``:
+    stroke widths, baseline regularity, glyph-shape novelty) finds the page handwritten. Recorded in
+    ``signals.hw_page_auto``. A page it cannot measure is not handwritten; without SciPy every page reads as print."""
+    try:
+        score, threshold = _gate_score(image.convert("L"))
+    except Exception:
+        if "hw_page_detector_unavailable" not in doc.flags:
+            doc.flags.append("hw_page_detector_unavailable")
+        signals["hw_page_auto"] = {"gate": None, "handwritten": False}
+        return False
+    handwritten = score is not None and score >= threshold
+    signals["hw_page_auto"] = {"gate": None if score is None else round(score, 3), "handwritten": handwritten}
+    return handwritten
+
+
+def print_weak(page: Page, blocks) -> tuple[bool, float | None]:
+    """The second test, after the print reading: it holds no text, leaves much of the page's ink outside every line
+    it read (``ocr_short_for_ink``), or its Tesseract words average under ``PRINT_WEAK_CONFIDENCE``. Blocks read by
+    the print line reader carry no Tesseract confidence and count only through the first two."""
+    texts = [block for block in blocks if block.text and block.text.strip()]
+    scored = [(len(block.text), (block.ocr or {}).get("mean_confidence")) for block in texts]
+    scored = [(n, c) for n, c in scored if c is not None]
+    confidence = sum(n * c for n, c in scored) / sum(n for n, _ in scored) if scored else None
+    weak = (not texts or "ocr_short_for_ink" in page.flags
+            or (confidence is not None and confidence < PRINT_WEAK_CONFIDENCE))
+    return weak, None if confidence is None else round(confidence, 1)
+
+
+def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], before: tuple[dict, list],
+               chars_total: int) -> None:
+    """After a page the gate found handwritten was read as print: when that reading is weak, read the page line by
+    line and keep that reading when at least one line reads; otherwise the print reading stays, flagged."""
+    first_block, first_unread, first_page = first
+    if len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or time_up(doc):
+        return
+    printed = doc.pages[-1]
+    weak, confidence = print_weak(printed, doc.blocks[first_block:])
+    decision = {**printed.signals.get("hw_page_auto", {}), "print_weak": weak, "print_confidence": confidence}
+    printed.signals["hw_page_auto"] = {**decision, "routed": False}
+    if not weak:
+        return
+    reader: HandwritingPageReader = doc._hw_page_auto
+    gray = image.convert("L")
+    status, readings = reader.read(doc, gray)
+    if not readings:
+        printed.flags.append(status)
+        if reader.last is not None:
+            printed.signals["handwriting_page"] = {"segmenter": reader.config.segmenter, **reader.last.counts()}
+        return
+    del doc.blocks[first_block:]
+    del doc.unread[first_unread:]
+    del doc.pages[first_page:]
+    signals, flags = before
+    page = Page(printed.index, printed.width, printed.height, printed.page_class, "ocr", signals,
+                {"chars_total": chars_total}, flags + [status])
+    page.signals["hw_page_auto"] = {**decision, "routed": True}
+    if reader.last is not None:
+        page.signals["handwriting_page"] = {"segmenter": reader.config.segmenter, **reader.last.counts()}
+    _append(doc, page, gray, scale, reader, readings)

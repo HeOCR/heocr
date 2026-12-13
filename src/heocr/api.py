@@ -18,7 +18,7 @@ from heocr import contract
 from heocr.contract import MAX_PAGES, Document, Unread
 from heocr.convert import CONVERSIONS, CONVERT_TIMEOUT
 from heocr.handwriting import HandwritingConfig, HandwritingReader
-from heocr.handwriting_page import HandwritingPageConfig, HandwritingPageReader
+from heocr.handwriting_page import AUTO_SEGMENTERS, HandwritingPageConfig, HandwritingPageReader
 from heocr.identify import identify
 from heocr.ocr import routes
 from heocr.ocr.routes import FAST_MIX_DOC_V1, FAST_MIX_PROFILES, FAST_MIX_TABLE_PROFILES, FAST_MIX_V2
@@ -350,7 +350,9 @@ def extract(
     ``handwriting=HandwritingPageConfig(segmenter)`` instead reads image-only pages whole, line by line: a line
     segmenter (``"kraken-blla"``, Kraken's bundled blla through the ``handwriting`` extra, probe only; or ``"heocr"``,
     HeOCR's own from a local pinned model) finds the lines, and the bundled handwriting line reader reads each
-    (``heocr.handwriting_page``). Pages where no line reads take ordinary OCR. Off unless asked for.
+    (``heocr.handwriting_page``). Off unless asked for. With ``mode="auto"`` every page is read as today, and a page
+    is read again line by line only when the geometry gate finds it handwritten and its print reading is weak; the
+    line-by-line reading replaces it when at least one line reads.
     A local ``nakdan_model`` with its ``nakdan_sha256`` supplies a pointing prior. The
     line reader scores proposed points against the same crop and keeps the base letters.
 
@@ -389,6 +391,13 @@ def extract(
     ``time_limit_reached``. Numbers left unchecked flag ``numbers_not_checked``.
     """
     started = contract._now()
+    hw_page_auto = None
+    if isinstance(handwriting, HandwritingPageConfig) and handwriting.mode == "auto":
+        # Page-level routing keeps every other page on the ordinary pipeline: it is not a handwriting route for the
+        # whole document, so none of the options that exclude one apply.
+        if not ocr:
+            raise ValueError("handwriting needs OCR and a HandwritingConfig or HandwritingPageConfig")
+        hw_page_auto, handwriting = handwriting, None
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
         raise ValueError("max_pages must be a positive integer")
     if tables is not None and (tables != "tableformer" or tables_models is None):
@@ -731,6 +740,13 @@ def extract(
         doc._handwriting = (HandwritingPageReader(handwriting) if isinstance(handwriting, HandwritingPageConfig)
                             else HandwritingReader(handwriting))
         doc.options["handwriting"] = handwriting.provenance()
+    if hw_page_auto is not None:
+        doc.options["handwriting"] = hw_page_auto.provenance()
+        if hw_page_auto.segmenter in AUTO_SEGMENTERS:
+            doc._hw_page_auto = HandwritingPageReader(hw_page_auto)
+        else:  # kraken-blla is a probe option: never selected automatically
+            doc.options["handwriting"]["routing"] = "off"
+            doc.flags.append("hw_page_auto_needs_own_segmenter")
     doc._max_pages = max_pages
     doc.options["max_pages"] = max_pages
     if time_limit is not None:

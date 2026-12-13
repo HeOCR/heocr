@@ -31,6 +31,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   handwriting route cannot read at all is reported unread with the route's status (`unread` reason and document
   flag `handwriting_forced_unread`), never read by print OCR; the command says so on stderr and exits with 1.
   Automatic mode is unchanged: a doubtful page keeps its ordinary OCR.
+- **Handwritten pages can be routed to the line-by-line path automatically (opt-in, off by default).** With
+  `--hw-page-mode auto` and our own segmenter (`kraken-own` or `heocr`), every page is read as before; a page the
+  geometry gate finds handwritten and whose print reading is weak (no text, ink outside its lines, or Tesseract
+  confidence under 50) is read again line by line, and that reading replaces it when a line reads. Printed pages keep
+  the ordinary pipeline. `signals.hw_page_auto` records each decision. Kraken's blla is never used this way.
 - **Whole handwritten pages can be read line by line (experimental, opt-in).** `--hw-page-path kraken-blla` (or
   `handwriting=HandwritingPageConfig("kraken-blla")`) finds the lines of an image-only page with Kraken's blla
   segmenter (the `handwriting` extra; a probe option only, never a default or used by automatic mode, as its weights

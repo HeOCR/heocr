@@ -300,34 +300,6 @@ class PagePathTest(unittest.TestCase):
                                                        config)
         self.assertNotIn("/private/", doc.to_json())
 
-    def test_auto_mode_failures_take_ordinary_ocr(self):
-        config = OWN_AUTO
-        for flag, segmenter, reader in self.failures():
-            with self.subTest(flag=flag):
-                load_segmenter, load_reader = patched(segmenter, reader)
-                with load_segmenter, load_reader, patch("heocr.handwriting_page._is_handwritten", return_value=True):
-                    self.assert_ordinary_ocr(config, flag)
-
-    def test_auto_mode_reads_only_pages_the_geometry_gate_accepts(self):
-        config = OWN_AUTO
-        load_segmenter, load_reader = patched()
-        with (load_segmenter as loaded, load_reader,
-              patch("heocr.handwriting_page._is_handwritten", return_value=False)):
-            self.assert_ordinary_ocr(config, "hw_page_not_detected")
-        loaded.assert_not_called()
-        load_segmenter, load_reader = patched()
-        with load_segmenter, load_reader, patch("heocr.handwriting_page._is_handwritten", return_value=True):
-            doc = heocr.extract(png(invented_page()), handwriting=config)
-        self.assertIn("hw_page_lines", doc.pages[0].flags)
-
-    def test_auto_mode_never_uses_the_probe_segmenter(self):
-        load_segmenter, load_reader = patched()
-        with (load_segmenter as loaded, load_reader,
-              patch("heocr.handwriting_page._is_handwritten", return_value=True) as gate):
-            self.assert_ordinary_ocr(HandwritingPageConfig("kraken-blla", mode="auto"), "hw_page_auto_needs_own_segmenter")
-        loaded.assert_not_called()
-        gate.assert_not_called()
-
     def test_default_extraction_never_takes_the_page_path(self):
         with patch("heocr.handwriting_page.load_segmenter") as load:
             engine = Mock(lang="heb", psm=3, version="tesseract invented", route=None)
@@ -354,6 +326,126 @@ class PagePathTest(unittest.TestCase):
             reader = HandwritingPageReader(HandwritingPageConfig("kraken-blla"))
             self.assertEqual(reader.read(doc, Image.new("L", (7000, 50), 255)), ("hw_page_input_too_wide", []))
         load.assert_not_called()
+
+
+def print_engine(*confidences):
+    """A stand-in Tesseract: one reading per page, each one line at the given confidence."""
+    engine = Mock(lang="heb", psm=3, version="tesseract invented", route=None)
+    engine.recognize.side_effect = [OcrResult([OcrLine("הטקסט הרגיל", [75, 30, 320, 105], [c])]) for c in confidences]
+    return engine
+
+
+def tiff(*images) -> bytes:
+    out = BytesIO()
+    images[0].save(out, format="TIFF", save_all=True, append_images=list(images[1:]), dpi=(144, 144))
+    return out.getvalue()
+
+
+AUTO = OWN_AUTO
+
+
+class AutoRoutingTest(unittest.TestCase):
+    """mode="auto": every page is read as today; the gate and a weak print reading send a page line by line."""
+
+    def extract(self, data, scores, confidences, handwriting=AUTO, segmenter=None, reader=None):
+        load_segmenter, load_reader = patched(segmenter, reader)
+        with (load_segmenter as loaded, load_reader,
+              patch("heocr.handwriting_page._gate_score", side_effect=[(score, 1.7) for score in scores]),
+              patch("heocr.pdf.reader.engine_for", return_value=print_engine(*confidences)),
+              patch("heocr.pdf.reader.number_engine_for", return_value=None)):
+            doc = heocr.extract(data, handwriting=handwriting, check_numbers=False)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+        return doc, loaded
+
+    def plain(self, data, confidences):
+        with (patch("heocr.pdf.reader.engine_for", return_value=print_engine(*confidences)),
+              patch("heocr.pdf.reader.number_engine_for", return_value=None)):
+            return heocr.extract(data, check_numbers=False)
+
+    def assert_as_today(self, doc, plain, page=0):
+        self.assertEqual([(b.text, b.bbox, b.ocr) for b in doc.blocks if b.page == page],
+                         [(b.text, b.bbox, b.ocr) for b in plain.blocks if b.page == page])
+        self.assertEqual(doc.pages[page].flags, plain.pages[page].flags)
+
+    def test_a_page_the_gate_finds_printed_is_read_as_today(self):
+        doc, loaded = self.extract(png(invented_page()), [0.2], [30])
+        loaded.assert_not_called()
+        self.assert_as_today(doc, self.plain(png(invented_page()), [30]))
+        self.assertEqual(doc.pages[0].signals["hw_page_auto"], {"gate": 0.2, "handwritten": False})
+
+    def test_a_handwritten_looking_page_read_well_as_print_keeps_its_print_reading(self):
+        doc, loaded = self.extract(png(invented_page()), [2.5], [91])
+        loaded.assert_not_called()
+        self.assert_as_today(doc, self.plain(png(invented_page()), [91]))
+        self.assertEqual(doc.pages[0].signals["hw_page_auto"],
+                         {"gate": 2.5, "handwritten": True, "print_weak": False, "print_confidence": 91.0,
+                          "routed": False})
+
+    def test_a_handwritten_page_read_badly_as_print_is_read_line_by_line(self):
+        doc, _ = self.extract(png(invented_page()), [2.5], [30])
+        (page,) = doc.pages
+        self.assertEqual(doc.text.strip().split("\n"), ["שורה ראשונה", "שורה שנייה", "שורה שלישית"])
+        self.assertIn("hw_page_lines", page.flags)
+        self.assertEqual(page.signals["hw_page_auto"]["routed"], True)
+        self.assertEqual(page.signals["hw_page_auto"]["print_confidence"], 30.0)
+        self.assertEqual(page.signals["handwriting_page"]["lines_detected"], 3)
+        self.assertEqual(doc.options["handwriting"]["mode"], "auto")
+
+    def test_when_no_line_reads_the_print_reading_stays_flagged(self):
+        doc, _ = self.extract(png(invented_page()), [2.5], [30], reader=FakeReader(("", "", "")))
+        self.assertEqual(doc.text.strip(), "הטקסט הרגיל")
+        self.assertIn("hw_page_no_text", doc.pages[0].flags)
+        self.assertFalse(doc.pages[0].signals["hw_page_auto"]["routed"])
+        self.assertNotIn("handwriting_forced_unread", doc.flags)
+
+    def test_mixed_document_printed_pages_do_not_change(self):
+        pages = tiff(invented_page(), invented_page(), invented_page())
+        reader = FakeReader(["שורה"] * 3)
+        doc, _ = self.extract(pages, [0.1, 2.5, None], [88, 30, 85], reader=reader)
+        plain = self.plain(pages, [88, 30, 85])
+        self.assert_as_today(doc, plain, 0)
+        self.assert_as_today(doc, plain, 2)
+        self.assertEqual([b.text for b in doc.blocks if b.page == 1], ["שורה"] * 3)
+        self.assertEqual([p.signals["hw_page_auto"]["handwritten"] for p in doc.pages], [False, True, False])
+
+    def test_auto_keeps_the_ordinary_pipeline_on(self):
+        doc, _ = self.extract(png(invented_page()), [0.2], [80])
+        self.assertIsNone(doc._handwriting)
+        self.assertTrue(doc._handwriting_lines)
+        forced, _ = self.extract(png(invented_page()), [], [], handwriting=HandwritingPageConfig("kraken-blla"))
+        self.assertFalse(forced._handwriting_lines)
+
+    def test_the_probe_segmenter_is_never_routed_to(self):
+        doc, loaded = self.extract(png(invented_page()), [], [30], handwriting=HandwritingPageConfig("kraken-blla", mode="auto"))
+        loaded.assert_not_called()
+        self.assertIn("hw_page_auto_needs_own_segmenter", doc.flags)
+        self.assertEqual(doc.options["handwriting"]["routing"], "off")
+        self.assert_as_today(doc, self.plain(png(invented_page()), [30]))
+        self.assertNotIn("hw_page_auto", doc.pages[0].signals)
+
+    def test_without_the_detector_every_page_reads_as_print(self):
+        with (patch("heocr.handwriting_page._gate_score", side_effect=ImportError("scipy")),
+              patch("heocr.pdf.reader.engine_for", return_value=print_engine(30)),
+              patch("heocr.pdf.reader.number_engine_for", return_value=None)):
+            doc = heocr.extract(png(invented_page()), handwriting=AUTO, check_numbers=False)
+        self.assertIn("hw_page_detector_unavailable", doc.flags)
+        self.assertEqual(doc.text.strip(), "הטקסט הרגיל")
+
+    @unittest.skipUnless(__import__("importlib").util.find_spec("scipy"), "the geometry gate needs SciPy")
+    def test_the_real_gate_on_invented_print_and_scribbles(self):
+        from heocr.handwriting_geometry import handwriting_score
+        from heocr.handwriting_page import gate
+
+        regular = Image.new("L", (900, 1200), 255)
+        draw = ImageDraw.Draw(regular)
+        for y in range(200, 1000, 31):
+            for x in range(160, 755, 26):
+                draw.rectangle((x, y, x + 2, y + 10), fill=0)
+                draw.rectangle((x, y + 8, x + 7, y + 10), fill=0)
+        signals = {}
+        self.assertFalse(gate(heocr.Document("", 0, "png", "invented"), regular, signals))
+        score = handwriting_score(regular)
+        self.assertEqual(signals["hw_page_auto"]["gate"], None if score is None else round(score, 3))
 
 
 class ConfigTest(unittest.TestCase):
