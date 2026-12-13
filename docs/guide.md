@@ -10,7 +10,7 @@ heocr needs Python 3.11 or later and, for OCR, [Tesseract](#tesseract) with its 
 pip install heocr
 ```
 
-The release wheel is about 97 MB and includes nine model files, so a first read needs no further model download: the default Hebrew recognizer (`heocr-tess-modern-v1.0`), the recognizers of old print, modern literature and pointed print (`heocr-tess-oldprint-v1.1`, `heocr-tess-literature-v1.1`, `heocr-tess-pointed-v1.1`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`), the network that flattens photographed sheets (`heocr-flatten-uvdoc-v1.0`), the [line reader of scans](#the-line-reader-of-scans) (`heocr-reader-modern-v1.0`), the line reader of old, pointed and literary print (`heocr-reader-print-v1.1`) and the handwriting line reader. They are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. Other models are downloads: `heocr --download-model NAME` (it also accepts a packaged model or a named print kind).
+The release wheel is about 97 MB and includes nine model files, so a first read needs no further model download: the default Hebrew recognizer (`heocr-tess-modern-v1.0`), the recognizers of old print, modern literature and pointed print (`heocr-tess-oldprint-v1.2`, `heocr-tess-literature-v1.1`, `heocr-tess-pointed-v1.1`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`), the network that flattens photographed sheets (`heocr-flatten-uvdoc-v1.0`), the [line reader of scans](#the-line-reader-of-scans) (`heocr-reader-modern-v1.0`), the line reader of old, pointed and literary print (`heocr-reader-print-v1.1`) and the handwriting line reader. They are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. Other models are downloads: `heocr --download-model NAME` (it also accepts a packaged model or a named print kind).
 
 An install from GitHub (`pip install git+https://github.com/HeOCR/heocr`) has none of these files, because the repository does not hold them. The CLI then warns, uses installed stock Tesseract and records `routed_model_unavailable`; photos are read the ordinary way and flagged `photo_detector_unavailable`. `heocr --download-model` with `heocr-tess-modern-v1.0`, `ppocrv5_mobile_det` and `heocr-reader-modern-v1.0` adds the files one by one. With the recognizer but without the line reader, Tesseract reads scans alone, and the document is flagged `line_reader_unavailable`.
 
@@ -123,11 +123,11 @@ Each pinned release includes its own licence and attribution notices.
 | Manual `--ocr-model` value | Release |
 | --- | --- |
 | `modern-documents` | [heocr-tess-modern v1.0](https://huggingface.co/HeOCR/heocr-tess-modern/tree/d3a9c4214bfd04ff9701e724057853d272703c92) |
-| `old-print` | [heocr-tess-oldprint v1.1](https://huggingface.co/HeOCR/heocr-tess-oldprint/tree/d0b76e181a541ff8f94fab0b00fe95bd95a4f284) |
+| `old-print` | [heocr-tess-oldprint v1.2](https://huggingface.co/HeOCR/heocr-tess-oldprint/tree/57d1addb7dd5bfc4c1ef94c0862f4a75990a75ba) |
 | `modern-literature` | [heocr-tess-literature v1.1](https://huggingface.co/HeOCR/heocr-tess-literature/tree/ccac07846d66dcf6d408df3633a561916ea0b6b8) |
 | `pointed` | [heocr-tess-pointed v1.1](https://huggingface.co/HeOCR/heocr-tess-pointed/tree/ff87060aa2e54c916e5bafb0a847051f7151a692) |
 
-Use the versioned identifier with `--ocr-model`, `--download-model` or Python's `ocr_model`, for example `heocr-tess-oldprint-v1.1`. The print-kind names in the table still work. The former IDs, such as `heocr_phist_measured`, work with a deprecation notice in 0.4.6 and 0.4.7. Existing cached weights are checked against the same SHA-256 pins and can be used offline.
+Use the versioned identifier with `--ocr-model`, `--download-model` or Python's `ocr_model`, for example `heocr-tess-oldprint-v1.2`. The print-kind names in the table still work. The former IDs, such as `heocr_phist_measured`, work with a deprecation notice in 0.4.6 and 0.4.7. Existing cached weights are checked against the same SHA-256 pins and can be used offline.
 
 The modern documents model handles born-digital inputs. Native text layers still
 supply their own text. For a raster document, Automatic samples up to four Hebrew

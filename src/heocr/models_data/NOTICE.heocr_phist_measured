@@ -1,7 +1,7 @@
-heocr_phist_measured.traineddata (heocr-tess-oldprint v1.1), bundled in the heocr wheel.
-sha256 d30f49a830390e90177240b55515c3ba4cd2646250dc34799bc2b4963f3fddd8, 5,678,607 bytes.
+heocr_phist_measured.traineddata (heocr-tess-oldprint v1.2), bundled in the heocr wheel.
+sha256 a60a51ca5764d02b632d43dde2dd04dd307d4e055f44eab098a5daca2c927ebf, 5,678,607 bytes.
 The notice below is the model release's own NOTICE file, unchanged, from
-https://huggingface.co/HeOCR/heocr-tess-oldprint at revision d0b76e181a541ff8f94fab0b00fe95bd95a4f284.
+https://huggingface.co/HeOCR/heocr-tess-oldprint at revision 57d1addb7dd5bfc4c1ef94c0862f4a75990a75ba.
 The model is licensed under the Apache License, Version 2.0 (LICENSE.heocr_phist_measured).
 
 ----
@@ -38,7 +38,7 @@ The example pages in examples/ use public-domain scans from Wikimedia Commons (N
 of Israel) with reference text from Hebrew Wikisource (CC BY-SA 4.0). Examples are generated
 locally by the scripts and not distributed in this repository.
 
-HeOCR P-hist MEASURED, a modified fine-tune of Rivok Full by HeOCR.
+heocr-tess-oldprint v1.2 (formerly HeOCR P-hist MEASURED), a modified fine-tune of Rivok Full by HeOCR.
 Rivok Labs model and source: https://github.com/RivoksLab/tesseract-heb-rivok
 Rivok model and weights: https://huggingface.co/Rivok/tesseract-heb-rivok
 HeOCR distributes these weights under Apache-2.0.
@@ -51,7 +51,7 @@ https://doi.org/10.5281/zenodo.24571580
 https://doi.org/10.5281/zenodo.24572438
 https://creativecommons.org/licenses/by-sa/4.0/
 
-The v1.1 revision uses HeOCR Hebrew Print Line Pairs v1.1 and v2 part 1,
+The v1.1 and v1.2 revisions use HeOCR Hebrew Print Line Pairs v1.1 and v2 part 1,
 together with Rivok v2 replay and HeOCR synthetic historical print.
 Credits for archive sources and paired public text are listed with the data.
 https://huggingface.co/datasets/HeOCR/hebrew-print-line-pairs/tree/v2-p1/v2/p1-ops707

@@ -52,7 +52,7 @@ class ReleasedModel:
 # Public names are versioned independently from the engine and bundle filenames.
 MODEL_IDENTITIES = {
     "heocr_modern_measured": ("heocr-tess-modern", "v1.0", "heocr-modern-measured"),
-    "heocr_phist_measured": ("heocr-tess-oldprint", "v1.1", "heocr-p-hist-measured"),
+    "heocr_phist_measured": ("heocr-tess-oldprint", "v1.2", "heocr-p-hist-measured"),
     "heocr_literature": ("heocr-tess-literature", "v1.1", "heocr-literature-measured"),
     "heocr_pointed": ("heocr-tess-pointed", "v1.1", "heocr-pointed-measured"),
     "heocr_lines_modern": ("heocr-reader-modern", "v1.0", "heocr-lines-modern"),
@@ -166,8 +166,8 @@ MODELS: dict[str, ReleasedModel] = {
                   "e1467be8efaba0b2878a31d878eb2085eb70548c", "heocr-tess-modern-v1.0",
                   "17b957f3998d334efda3208bdd49e334e7c4d4da760291e73fec7b013d5ca680", "24615080", bundled=True),
         _measured("heocr_phist_measured", "old-print", "heocr-tess-oldprint",
-                  "d0b76e181a541ff8f94fab0b00fe95bd95a4f284", "heocr-tess-oldprint-v1.1",
-                  "d30f49a830390e90177240b55515c3ba4cd2646250dc34799bc2b4963f3fddd8", "24581274", bundled=True),
+                  "57d1addb7dd5bfc4c1ef94c0862f4a75990a75ba", "heocr-tess-oldprint-v1.2",
+                  "a60a51ca5764d02b632d43dde2dd04dd307d4e055f44eab098a5daca2c927ebf", None, bundled=True),
         _measured("heocr_literature", "modern-literature", "heocr-tess-literature",
                   "ccac07846d66dcf6d408df3633a561916ea0b6b8", "heocr-tess-literature-v1.1",
                   "bd371300fb4b33c13a5c9cf17f40da9e36e1cc05e2430ced3ddb92ac7fc95083", None, bundled=True),
