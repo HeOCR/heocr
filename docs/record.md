@@ -377,6 +377,7 @@ Reasons are an open list. Those in use:
 | `pdf_page_no_text` | A PDF page produced no text and has no more specific page diagnostic. Every PDF page without text gets a page flag of this name. The document flag `pdf_pages_without_text` summarizes their presence. |
 | `rotated_text_not_read` | Characters drawn at an angle other than vertical |
 | `image_region_line_incomplete` | The box locates a raster text line whose visible ink or ending could not be confirmed |
+| `layer_scan_line_unconfirmed` | On a page with an OCR text layer over its scan, a short word or light text on a dark bar that the layer lacks and that no confident line read confirmed (or that a row or time limit left unread), and that the reading of the rest of the scan does not cover either. `scope` `line`, with its box; the text is left out, the page's status is `partial`, and the page is not flagged `ocr_short_for_ink` for it |
 | `text_outside_page` | Characters drawn outside the page's visible box |
 | `html_rendered_by_script`, `html_too_large`, `html_truncated` | A web page filled in by JavaScript, or over a limit |
 | `page_limit`, `sheet_truncated`, `merges_not_applied`, `sheet_missing`, `sheet_not_read`, `slide_missing` | A limit reached, or a part missing |
