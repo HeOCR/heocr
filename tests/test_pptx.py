@@ -40,6 +40,18 @@ class SlideTest(unittest.TestCase):
         self.assertIn("\f", doc.text)
         self.assertIn("<!-- slide 2 -->", doc.markdown)
 
+    def test_every_slide_is_in_the_page_inventory_including_a_blank_one(self) -> None:
+        deck = Deck(slides=[Slide([shape([para("Operations briefing", rtl=False)], (50, 50, 300, 40))]), Slide([])])
+        doc = extract(deck)
+        self.assertEqual(doc.page_count, 2)
+        self.assertEqual(doc.to_dict()["document"]["page_count"], 2)
+        self.assertEqual(
+            [(p.index, p.width, p.height, p.page_class, p.route, p.coverage["status"]) for p in doc.pages],
+            [(0, 720.0, 540.0, "T1", "office_xml", "read"), (1, 720.0, 540.0, "empty", "office_xml", "nothing_to_read")],
+        )
+        self.assertEqual(doc.pages[0].coverage["chars_read"], len("Operationsbriefing"))
+        self.assertEqual(doc.pages[1].coverage["chars_read"], 0)
+
     def test_reading_order_rows_right_to_left_in_an_rtl_deck(self) -> None:
         shapes = [
             shape([para("שמאל למטה")], (50, 300, 200, 40)),
@@ -129,6 +141,8 @@ class AroundTheSlideTest(unittest.TestCase):
         self.assertEqual([(u.reason, u.detail[:8]) for u in doc.unread], [("hidden_slide_not_read", "slide 2:")])
         self.assertIn("hidden_slides_not_read", doc.flags)
         self.assertNotIn("hidden_slides_read", doc.flags)
+        self.assertEqual(doc.page_count, 2)
+        self.assertEqual([(p.route, p.coverage["status"], p.flags) for p in doc.pages], [("office_xml", "read", []), ("none", "unread", ["hidden_slide"])])
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
     def test_hidden_slides_are_read_and_flagged_on_request(self) -> None:
@@ -165,6 +179,7 @@ class AroundTheSlideTest(unittest.TestCase):
         deck = Deck(slides=[Slide([shape([para(f"שקף {n}")], (50, 50, 300, 40))]) for n in range(1, 6)])
         doc = extract(deck, max_pages=2)
         self.assertEqual(body(doc), ["שקף 1", "שקף 2"])
+        self.assertEqual((doc.page_count, len(doc.pages)), (5, 2))
         self.assertEqual([u.reason for u in doc.unread], ["page_limit"])
         broken = heocr.extract(Deck(slides=[Slide(["<p:sp>"])]).build())
         self.assertEqual([u.reason for u in broken.unread], ["pptx_unreadable"])
