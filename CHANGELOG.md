@@ -9,6 +9,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 - **The command line reads several files in one call.** `heocr a.png b.png c.pdf -o out/` writes one result per
   input into the folder (`out/a.txt`, `out/b.txt`, `out/c.txt`; the suffix follows `-f`). One file behaves exactly
   as before. A file that fails is reported and the rest still read; the exit status is then 1.
+- **An XLSX timestamp keeps its fractional seconds.** A cell formatted `yyyy-mm-dd hh:mm:ss.000` holding
+  `11:47:53.527` came out as `11:47:54.000`: the serial was rounded to a whole second and the fraction printed as
+  zeros. The fraction now shows as stored, rounded to the digits the format asks for; a format without a fraction
+  still rounds to the nearest second.
 - **With `--join-tables`, a table cut by the page's bottom margin is joined even when its next part opens with a row
   of words alone.** Such a row (a question, its answer and a comment, all filled in) looked like a new header, so the
   parts were kept apart. When the first part runs into the bottom margin, the row now goes on with it if it repeats a

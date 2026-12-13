@@ -246,7 +246,7 @@ def serial_to_datetime(value: float, date1904: bool) -> dt.datetime:
             raise _Unknown("serial 60")  # Excel's 29 February 1900, which never was
         base = dt.datetime(1899, 12, 31) if value < 60 else dt.datetime(1899, 12, 30)
     try:
-        return base + dt.timedelta(days=int(value), seconds=round((value - int(value)) * 86400))
+        return base + dt.timedelta(days=int(value), microseconds=round((value - int(value)) * 86_400_000_000))
     except OverflowError:
         raise _Unknown("date out of range") from None
 
@@ -267,6 +267,14 @@ def _date(tokens, value: float, date1904: bool, hebrew: bool) -> str:
         code = ""
         if text:
             parts.append(("lit", text))
+    # Round to the precision the format shows: the fraction's digits, or whole seconds without one.
+    fraction = next((len(t) - 1 for kind, t in parts if kind == "tok" and t.startswith(".")), 0)
+    if fraction:
+        if fraction < 6:
+            quantum = 10 ** (6 - fraction)
+            moment += dt.timedelta(microseconds=round(moment.microsecond / quantum) * quantum - moment.microsecond)
+    else:
+        moment += dt.timedelta(microseconds=round(moment.microsecond / 1_000_000) * 1_000_000 - moment.microsecond)
     twelve = any(kind == "tok" and t.lower() in ("am/pm", "a/p") for kind, t in parts)
     if value < 1 and any(kind == "tok" and t.lower()[0] in "yd" for kind, t in parts):
         raise _Unknown("a date before 1 January 1900")  # time-only values have no date to show
@@ -304,7 +312,8 @@ def _date(tokens, value: float, date1904: bool, hebrew: bool) -> str:
         elif low == "a/p":
             out.append("A" if moment.hour < 12 else "P")
         else:  # fractions of a second
-            out.append("." + "0" * (len(token) - 1))
+            digits = len(token) - 1
+            out.append("." + (f"{moment.microsecond:06d}" + "0" * digits)[:digits])
     return "".join(out)
 
 
