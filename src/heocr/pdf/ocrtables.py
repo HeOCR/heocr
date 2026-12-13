@@ -217,7 +217,48 @@ def _tables_at(image, scale: float, level: int = INK_LEVEL) -> list[Table]:
     ]
     tables = [_with_open_sides(table, horizontal, vertical) or table for table in tables]
     _open_sided_rows(horizontal, vertical, tables, min_extent)
+    tables += _short_grids(image, scale, level, horizontal, vertical, tables, min_extent)
     return [table for table in tables if not _grid_continues(table, horizontal, vertical, min_extent) and _on_paper(image, table.bbox, scale)]
+
+
+SHORT_ROW_PT = 10.0  # a row of a grid shorter than a ruling's least length is this tall, at least
+
+
+def _short_grids(image, scale: float, level: int, horizontal: list[Rule], vertical: list[Rule], tables: list[Table],
+                 min_extent: float) -> list[Table]:
+    """Closed grids shorter than a ruling's least length: a table of one row, or a row of column names and one row. Their
+    upright lines are too short to be told from letters' strokes alone, so here an upright line counts only where it
+    runs from one long horizontal ruling to the next, both ends on them, and the grid it closes is new and wider than a
+    ruling's least length."""
+    pairs = [(top, bottom) for top in horizontal for bottom in horizontal
+             if SHORT_ROW_PT <= bottom.pos - top.pos < min_extent and min(top.end, bottom.end) - max(top.start, bottom.start) >= min_extent]
+    if not pairs:
+        return []
+    # Only the part of the page these pairs of rulings span is searched.
+    left = max(0, int(min(min(top.start, bottom.start) for top, bottom in pairs) * scale) - 2)
+    upper = max(0, int(min(top.pos for top, _ in pairs) * scale) - 2 * OPEN_END_PT * scale)
+    right = int(max(max(top.end, bottom.end) for top, bottom in pairs) * scale) + 3
+    lower = int(max(bottom.pos for _, bottom in pairs) * scale + 2 * OPEN_END_PT * scale) + 1
+    band = image.convert("L").crop((left, int(upper), right, lower))
+    binary = band.point(lambda v: 0 if v < level else 255).transpose(method=_TRANSPOSE)
+    width, height = binary.size
+    short = [Rule((left + x) / scale, (int(upper) + y0) / scale, (int(upper) + y1) / scale)
+             for x, y0, y1 in _lines(_runs(binary.tobytes(), width, height, max(int(SHORT_ROW_PT * scale), 4)))]
+    closing = [rule for rule in _merge(short) if rule.end - rule.start < min_extent and any(
+        abs(rule.start - top.pos) <= OPEN_END_PT and abs(rule.end - bottom.pos) <= OPEN_END_PT
+        and all(line.start - SNAP <= rule.pos <= line.end + SNAP for line in (top, bottom)) for top, bottom in pairs)]
+    if not closing:
+        return []
+    found = []
+    for table in find_tables(horizontal, _merge(vertical + closing), require_closed=True):
+        left, top, right, bottom = table.bbox
+        if not table.rows or bottom - top >= min_extent or right - left < min_extent or any(
+                min(right, other.bbox[2]) > max(left, other.bbox[0]) and min(bottom, other.bbox[3]) > max(top, other.bbox[1])
+                for other in tables):
+            continue
+        table.flags.append("table_short_grid")
+        found.append(table)
+    return found
 
 
 OPEN_TRACKS = 3  # rulings that run past a grid's outer line, at least, for the cells beyond it to be the table's
