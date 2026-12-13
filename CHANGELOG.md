@@ -6,6 +6,16 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **With `--join-tables`, a table cut by the page's bottom margin is joined even when its next part opens with a row
+  of words alone.** Such a row (a question, its answer and a comment, all filled in) looked like a new header, so the
+  parts were kept apart. When the first part runs into the bottom margin, the row now goes on with it if it repeats a
+  value the first part holds in the same column, such as a yes or no answer: `basis` is `page_bottom` in
+  `checks.table_continuation`. A table ending mid-page, other columns or a header of labels the first part never held
+  still keep the parts apart.
+- **With `--join-tables`, a heading at the very bottom of a page is linked to the paragraph that opens the next page.**
+  Both blocks get `checks.heading_continuation` (`group`, `part`) and the flag `heading_continuation`, in the style of a
+  table continuation; their text and place are unchanged. A heading mid-page, a heading with text below it, or a next
+  page that does not open with a paragraph get no link. Without `--join-tables` nothing changes.
 - **A short answer in a scanned question / answer form stays whole in its answer cell.** On a scan whose text layer is
   someone else's OCR, that OCR can put a word some points off where it is printed: the first word of a three-word answer
   landed in the question's cell, and a question's first word fell just past the table's side and came out as a line of

@@ -113,6 +113,14 @@ Only `body` (and `textbox`) make up `doc.text`'s main flow. The other roles foll
 | `ocr` | OCR (`tool` names the engine; `ocr` gives its settings and confidence) |
 | `none` | Nothing was read (with an unread entry) |
 
+**Headings across a page break.** With `join_tables` (`--join-tables`), a heading left at the very bottom of a page
+is linked to the paragraph that opens the next page, which it introduces. The heading is a `heading` block, or one
+short line of words that does not end as a sentence does; it is the page's lowest `body` or `textbox` block and ends in
+the page's bottom fifth. The paragraph (`text` or `list_item`) is the next page's highest such block and starts in its
+top fifth. Both blocks keep their place and text and get the flag `heading_continuation` and
+`checks.heading_continuation`, in the style of `checks.table_continuation`: `group` (`heading-p` and the heading's page
+number, from 1) and `part` (0 for the heading, 1 for the paragraph). It is not a table: no CSV or XLSX changes.
+
 With document roles enabled, a PDF margin footnote can also link through
 reciprocal on-page number annotations. The structured record holds the marker
 as a `note_refs` entry. The plain reading keeps the original printed text.
@@ -230,7 +238,9 @@ the same columns.
 
 **Pages.** A cell has no page field of its own: it is on its table block's `page`. A table that runs over several
 pages stays **one block per page**, each with its own `page` and its cells' boxes on that page; a repeated header,
-or the same columns at the page edges, links them in `checks.table_continuation` (`basis` says which). On a split spread (`half`), boxes are in the coordinates of the whole
+or the same columns at the page edges, links them in `checks.table_continuation` (`basis` says which: `header`,
+`columns`, or `page_bottom` for a part cut by the page's bottom margin whose next part opens with a row that only
+looks like a header, every cell holding words, and repeats a value of the earlier part's column). On a split spread (`half`), boxes are in the coordinates of the whole
 page. The joined view that `join_tables` gives the CSV and XLSX exports has no single page, so its cells carry no
 boxes: take positions from the record's blocks. CSV and XLSX hold no positions.
 
