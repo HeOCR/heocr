@@ -1,7 +1,7 @@
 {
  "heocr-models-handwriting": {"hold": true, "sdist": null, "version": "1.0.0", "wheel": null},
  "heocr-models-modern": {"sdist": {"filename": "heocr_models_modern-1.0.0.tar.gz", "sha256": "28f038f66793871f212f25eeb6dc7fcba6f1a7a3d2d891447a59139b1bd20c04", "size": 18255650}, "version": "1.0.0", "wheel": {"filename": "heocr_models_modern-1.0.0-py3-none-any.whl", "sha256": "507e33e6b5f28e51e6c06fa617a0d10abcda8cebb63e7eddfe48120f177d6882", "size": 18307993}},
- "heocr-models-photo": {"hold": true, "sdist": null, "version": "1.0.0", "wheel": null},
+ "heocr-models-photo": {"sdist": null, "version": "1.0.0", "wheel": null},
  "heocr-models-pointed": {"sdist": {"filename": "heocr_models_pointed-1.0.0.tar.gz", "sha256": "44b2e52249d6b18079fb411e86505dd3ad9d4fa51573482c819dd732e48bdd85", "size": 18616240}, "version": "1.0.0", "wheel": {"filename": "heocr_models_pointed-1.0.0-py3-none-any.whl", "sha256": "3384cb192cfdcb0be5030d0069a671c0d8ec3ada87c3c81562aa54748bba3ea8", "size": 18682080}},
  "heocr-models-print": {"sdist": {"filename": "heocr_models_print-1.0.0.tar.gz", "sha256": "a78ef25f885913f657516a0ac924b6857980291deb4b9157f65f18a8683d6c90", "size": 20400005}, "version": "1.0.0", "wheel": {"filename": "heocr_models_print-1.0.0-py3-none-any.whl", "sha256": "9616dca3c67daf9e25a00972a76490659038ff6dbbc93d33aba2600306aeeed9", "size": 20491882}}
 }
