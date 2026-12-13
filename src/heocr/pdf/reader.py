@@ -3181,7 +3181,8 @@ PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "re
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
                          "official_order", "verified_gutters", "gutter_reread", "ink_gap_split",
-                         "flag_numbers"}  # annotations only
+                         "flag_numbers",  # annotations only
+                         "scans_not_photos"}  # only which pages count as photos
 BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
@@ -3329,7 +3330,8 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
     if page is not None and rendered is None and page_class in OCR_CLASSES and _reads_photos(doc):
         rendered = _photo_in_pdf(page, signals)  # a phone scanning app's page: one photo and no text layer
         photo_in_pdf = rendered is not None
-    doc._photo = ((page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height)
+    scans = bool((doc._ocr_settings or {}).get("scans_not_photos"))
+    doc._photo = ((page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height, scans=scans)
                   and not _ruled_straight(rendered, signals, flags))
     with _own_line_reader(doc, page_class, signals) as select_line_reader:
         _ocr_page_as_found(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn,
@@ -3515,12 +3517,18 @@ def _scanned(signals, flags, width, height) -> bool:
             or any(abs(short / a - 1) <= PAPER_NEAR and abs(long / b - 1) <= PAPER_NEAR for a, b in PAPERS))
 
 
-def _taken_by_camera(image, signals, flags, width, height) -> bool:
+def _taken_by_camera(image, signals, flags, width, height, *, scans: bool = False) -> bool:
     """Whether an image file is a photo: by its light, or a JPEG that names no resolution. A scanner writes one; a chat or
     scanning app on a phone, which may also clean the paper to white, does not. A scan whose paper has tinted parts is uneven
-    too, but in even tones."""
+    too, but in even tones.
+
+    ``scans`` (``ocr_scans_not_photos``): an image file that says it comes from a scanner (``_scanned``) is a scan whatever its
+    light. A crumpled, creased or worn sheet lies unevenly lit on the glass too, and read as a photo it loses the scan's
+    straightening, its table grid and the line reader."""
     if signals.get("image_format") == "jpeg" and "dpi_assumed" in flags:
         return True
+    if scans and _scanned(signals, flags, width, height):
+        return False
     return is_photo(image) and not (_scanned(signals, flags, width, height) and in_flat_tones(image))
 
 
@@ -4578,7 +4586,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     # Whether the page is read once more, plainly, and which reading stays, goes by its own reading, not by what is found beside it.
     mostly_unread = not result.lines or short and round(outside_share, 2) >= PLAIN_REREAD_INK
     if (extend_recovery and doc._rtl and engine.psm == 3 and _ordinary_reading(doc) and not page_failed
-            and not (_taken_by_camera(gray, signals, flags, width, height) if page is None
+            and not (_taken_by_camera(gray, signals, flags, width, height, scans=bool(settings.get("scans_not_photos"))) if page is None
                      else is_photo(gray) and not in_flat_tones(gray))):
         spot_tables = [[v * scale for v in t.bbox] for t in grids]
         spot_tables += [[f(p[k] for p in c.mask) for f in (min, max) for k in (0, 1)] for c in rectified]

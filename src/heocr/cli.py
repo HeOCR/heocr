@@ -202,6 +202,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: read a page again with a local threshold when it comes out with no word")
     parser.add_argument("--ocr-straighten-photos", action="store_true",
                         help="experimental: straighten image inputs turned by more than 3 degrees before OCR")
+    parser.add_argument("--ocr-scans-not-photos", action="store_true",
+                        help="experimental: read an image a scanner wrote as a scan even where its paper is unevenly lit")
     parser.add_argument("--ocr-flag-numbers", action="store_true",
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
     parser.add_argument("--pptx-text-boxes", action="store_true",
@@ -475,6 +477,7 @@ def _main(argv: list[str] | None = None) -> int:
                 ocr_wrapped_rule_tables=args.ocr_wrapped_rule_tables,
                 ocr_retry_empty=args.ocr_retry_empty,
                 ocr_straighten_photos=args.ocr_straighten_photos,
+                ocr_scans_not_photos=args.ocr_scans_not_photos,
                 ocr_flag_numbers=args.ocr_flag_numbers,
                 ocr_drop_leaders=args.ocr_drop_leaders,
                 ocr_print_dot_leaders=args.ocr_print_dot_leaders,

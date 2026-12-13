@@ -6,6 +6,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Experimental `ocr_scans_not_photos` (`--ocr-scans-not-photos`, off by default).** An image file that says it comes
+  from a scanner (a scanner's resolution at which it is a paper sheet, or a PNG or TIFF) is read as a scan even where its
+  paper is unevenly lit. By default a crumpled, creased or worn sheet is taken for a photo by its light and read piece by
+  piece, without the scan's straightening, the cell-by-cell reading of its ruled tables and the line reader; on invented
+  table scans that cost figures (DEV A/B in the pull request).
 - **A PPTX record now carries its slide inventory.** `pages` was empty and `document.page_count`
   absent, so a deck ending in a blank slide looked like the same deck without it. Every slide read
   now has a `pages` entry with the slide size (blank, hidden and missing slides included, the
