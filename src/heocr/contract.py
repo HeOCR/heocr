@@ -382,7 +382,7 @@ class Document:
     _pointed_evidence: Any = field(default=None, repr=False, compare=False)  # default model: why pointed print was read with the pointed model
     _hybrid: Any = field(default=None, repr=False, compare=False)  # optional hosted page reader
     _crnn: Any = field(default=None, repr=False, compare=False)  # optional CPU line recognizer
-    _handwriting: Any = field(default=None, repr=False, compare=False)  # optional Kraken reader and local pins
+    _handwriting: Any = field(default=None, repr=False, compare=False)  # optional handwriting route: Kraken, or whole-page lines (handwriting_page)
     _handwriting_lines: bool = field(default=False, repr=False, compare=False)  # one-line images may go to the handwriting reader (0.4.8.4)
     _table_proposer: Any = field(default=None, repr=False, compare=False)  # optional TableFormer proposer (D3g)
     _pdf_inline_brackets: bool = field(default=False, repr=False, compare=False, kw_only=True)
