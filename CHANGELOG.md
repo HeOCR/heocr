@@ -82,6 +82,12 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   comes after the body. The warning stays only when ink is still left outside every line
   (`layer_scan_ink_outside_after_ocr` in the page's coverage). Pages whose layer covers its scan, and born-digital
   pages, are read as before.
+- **A row on a scan under an OCR text layer that is not read with confidence is reported, not dropped.** On a page
+  whose OCR layer lacks some of its scan's rows, a short word (a yes or no beside its question) or light text on a dark
+  heading bar that no confident line read confirmed was left out with no trace. Its text still stays out, and now it
+  has an `unread` entry of its own, `layer_scan_line_unconfirmed` (`scope` `line`, with its box), and the page's
+  status is `partial`, unless the reading of the rest of the scan covers it. It is not counted as lost body ink: the
+  page gets no `ocr_short_for_ink` for it.
 
 ## 0.4.14 (2026-12-13)
 
