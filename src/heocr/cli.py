@@ -76,11 +76,13 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--handwriting-segmenter-sha256", metavar="HEX", help="expected SHA-256 of the supplied segmenter")
     parser.add_argument("--hw-page-path", choices=HW_PAGE_SEGMENTERS, metavar="SEGMENTER",
                         help="read image-only pages whole as handwriting: find the lines with SEGMENTER (kraken-blla: "
-                             "Kraken's bundled blla, needs the handwriting extra, probe only; heocr: HeOCR's own, from "
-                             "--hw-page-segmenter) and read each with the bundled handwriting line reader")
+                             "Kraken's bundled blla, needs the handwriting extra, probe only; kraken-own: the same Kraken "
+                             "path with a local .safetensors model from --hw-page-segmenter; heocr: a local ONNX segmenter, "
+                             "provisional) and read each with the bundled handwriting line reader")
     parser.add_argument("--hw-page-mode", choices=("force", "auto"),
                         help="force (default) reads every image-only page this way; auto only pages the geometry gate finds handwritten")
-    parser.add_argument("--hw-page-segmenter", metavar="MODEL", help="local ONNX file of the heocr segmenter")
+    parser.add_argument("--hw-page-segmenter", metavar="MODEL",
+                        help="local segmentation model: .safetensors for kraken-own, ONNX for heocr")
     parser.add_argument("--hw-page-segmenter-sha256", metavar="HEX", help="expected SHA-256 of --hw-page-segmenter")
     parser.add_argument("--hw-page-reader", metavar="MODEL",
                         help="local ONNX handwriting line reader to use instead of the bundled one (same inputs and outputs)")

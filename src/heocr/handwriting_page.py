@@ -11,8 +11,11 @@ of a handwritten page. This path finds the lines first and reads each with the h
      ``[handwriting]`` extra, Kraken 7.2, the same checksum-pinned weights as the experimental Kraken route). Its lines
      come in Kraken's own reading order for ``horizontal-rl`` text. Probe only: it runs only when the user selects it,
      and it is not a default, because its training data include a non-commercial set.
-   - ``"heocr"``: HeOCR's own segmenter, loaded from a local ONNX file pinned by SHA-256 (``HeocrSegmenter``). It is
-     being trained; this is the hook it plugs into, and its input and output contract is provisional.
+   - ``"kraken-own"``: the same Kraken code path (loader, inference settings, polygons and reading order) with a
+     segmentation model of our own, a local Kraken ``.safetensors`` file (as ``ketos`` 7.2 writes it) pinned by
+     SHA-256 and checked before it is loaded. Only the weights differ from ``"kraken-blla"``.
+   - ``"heocr"``: a segmenter from a local ONNX file pinned by SHA-256 (``HeocrSegmenter``). Its input and output
+     contract is provisional.
 
 2. **Line crops** (``crop_line``): the greyscale page cut to the integer bounding box of the line's polygon (the far
    edges one pixel past the last polygon pixel), white outside the polygon, at the page's own resolution. This is how
@@ -43,7 +46,7 @@ from typing import Literal, Protocol, Sequence
 
 from heocr.contract import Block, Document, Line, Page, Unread, time_up
 
-SEGMENTERS = ("kraken-blla", "heocr")
+SEGMENTERS = ("kraken-blla", "kraken-own", "heocr")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 TOOL = "heocr-reader-handwriting v1.2"
 ENGINE = "heocr-reader-handwriting"
@@ -121,28 +124,35 @@ def _check_pin(path, expected: str) -> None:
         raise ValueError("model checksum mismatch")
 
 
-# --- backend 1: Kraken blla (probe only, opt-in) ---------------------------------------------------------------------
+# --- backend 1: Kraken (blla, probe only; or our own Kraken weights) ----------------------------------------------------
 
 class KrakenBllaSegmenter:
-    """Kraken's bundled ``blla`` baseline segmenter (Kraken 7.2, the ``[handwriting]`` extra), CPU, one thread."""
+    """Kraken's baseline segmenter (Kraken 7.2, the ``[handwriting]`` extra), CPU, one thread: the bundled ``blla``
+    weights, or with ``model`` and ``sha256`` a local ``.safetensors`` segmentation model of our own (``kraken-own``),
+    checked against its pin before it is loaded, as ``heocr.handwriting`` checks a custom segmenter."""
 
-    name = "kraken-blla"
-
-    def __init__(self):
+    def __init__(self, model=None, sha256: str | None = None):
         from importlib.metadata import version
         from importlib.resources import as_file, files
 
-        from heocr.handwriting import BUNDLED_SEGMENTER_SHA256, KRAKEN_VERSION, RTL
+        from heocr.handwriting import BUNDLED_SEGMENTER_SHA256, KRAKEN_VERSION, RTL, _check_pin as check_kraken_pin
 
         if version("kraken") != KRAKEN_VERSION:
             raise ValueError("unsupported Kraken version")
         from kraken.configs import SegmentationInferenceConfig
         from kraken.tasks import SegmentationTaskModel
 
-        with as_file(files("kraken").joinpath("blla.mlmodel")) as bundled:
-            _check_pin(bundled, BUNDLED_SEGMENTER_SHA256)
-            self.model = SegmentationTaskModel.load_model(bundled)
-        self.sha256 = BUNDLED_SEGMENTER_SHA256
+        if model is None:
+            self.name = "kraken-blla"
+            with as_file(files("kraken").joinpath("blla.mlmodel")) as bundled:
+                _check_pin(bundled, BUNDLED_SEGMENTER_SHA256)
+                self.model = SegmentationTaskModel.load_model(bundled)
+            self.sha256 = BUNDLED_SEGMENTER_SHA256
+        else:
+            self.name = "kraken-own"
+            check_kraken_pin(model, sha256)
+            self.model = SegmentationTaskModel.load_model(model)
+            self.sha256 = sha256
         self.version = f"kraken {KRAKEN_VERSION}"
         # As the board's Kraken row and the line-reader probe ran it: a line whose polygon cannot be made is kept
         # without one (and skipped here, counted) rather than failing the page.
@@ -160,7 +170,7 @@ class KrakenBllaSegmenter:
         return [TextLine(tuple(map(tuple, line.baseline or ())), tuple(map(tuple, line.boundary or ()))) for line in lines]
 
 
-# --- backend 2: HeOCR's own segmenter (placeholder hook) ---------------------------------------------------------------
+# --- backend 2: an ONNX segmenter (provisional hook) ---------------------------------------------------------------
 
 LONG_EDGE = 1280  # the page is scaled down (never up) to this long edge for the ONNX segmenter
 STRIDE = 32  # ... and padded with paper on the right and bottom to a multiple of this
@@ -274,13 +284,14 @@ class HeocrSegmenter:
 class HandwritingPageConfig:
     """Opt into the whole-page handwriting path on image-only pages.
 
-    ``segmenter`` is ``"kraken-blla"`` (Kraken's bundled blla, the ``[handwriting]`` extra; probe only) or ``"heocr"``
-    (HeOCR's own, from ``segmenter_model`` pinned by ``segmenter_sha256``). ``mode`` is ``"force"`` (every image-only
+    ``segmenter`` is ``"kraken-blla"`` (Kraken's bundled blla, the ``[handwriting]`` extra; probe only),
+    ``"kraken-own"`` (the same Kraken path with a local ``.safetensors`` segmentation model, ``segmenter_model`` pinned
+    by ``segmenter_sha256``) or ``"heocr"`` (a local ONNX segmenter, pinned the same way; provisional contract). ``mode`` is ``"force"`` (every image-only
     page is handwritten) or ``"auto"`` (the geometry gate decides per page). ``reader_model`` and ``reader_sha256``
     replace the bundled line reader with a local ONNX file of the same inputs and outputs.
     """
 
-    segmenter: Literal["kraken-blla", "heocr"]
+    segmenter: Literal["kraken-blla", "kraken-own", "heocr"]
     mode: Literal["force", "auto"] = "force"
     segmenter_model: str | Path | None = None
     segmenter_sha256: str | None = None
@@ -296,7 +307,11 @@ class HandwritingPageConfig:
             value = getattr(self, name)
             if isinstance(value, str):
                 object.__setattr__(self, name, value.removeprefix("sha256:"))
-        if self.segmenter == "heocr":
+        if self.segmenter == "kraken-own":
+            if (self.segmenter_model is None or Path(self.segmenter_model).suffix != ".safetensors"
+                    or not SHA256.fullmatch(self.segmenter_sha256 or "")):
+                raise ValueError("the kraken-own segmenter needs a local .safetensors model and its lowercase SHA-256")
+        elif self.segmenter == "heocr":
             if self.segmenter_model is None or not SHA256.fullmatch(self.segmenter_sha256 or ""):
                 raise ValueError("the heocr segmenter needs a local model file and its lowercase SHA-256")
         elif self.segmenter_model is not None or self.segmenter_sha256 is not None:
@@ -323,6 +338,8 @@ class HandwritingPageConfig:
 def load_segmenter(config: HandwritingPageConfig) -> Segmenter:
     if config.segmenter == "kraken-blla":
         return KrakenBllaSegmenter()
+    if config.segmenter == "kraken-own":
+        return KrakenBllaSegmenter(config.segmenter_model, config.segmenter_sha256)
     return HeocrSegmenter(config.segmenter_model, config.segmenter_sha256)
 
 

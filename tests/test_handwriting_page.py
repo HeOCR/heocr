@@ -168,6 +168,63 @@ class KrakenAdapterTest(unittest.TestCase):
         self.assertEqual(out[1].boundary, ())
 
 
+def fake_kraken():
+    """Stand-ins for the kraken modules the segmenter imports (kraken is an optional extra, absent in CI)."""
+    import sys
+    from types import ModuleType
+
+    configs, tasks, root = ModuleType("kraken.configs"), ModuleType("kraken.tasks"), ModuleType("kraken")
+    configs.SegmentationInferenceConfig = lambda **kwargs: SimpleNamespace(**kwargs)
+    tasks.SegmentationTaskModel = Mock()
+    root.configs, root.tasks = configs, tasks
+    return tasks.SegmentationTaskModel, patch.dict(sys.modules, {"kraken": root, "kraken.configs": configs,
+                                                                 "kraken.tasks": tasks})
+
+
+class KrakenOwnTest(unittest.TestCase):
+    def test_own_weights_take_the_kraken_path_after_their_pin_is_checked(self):
+        loader, modules = fake_kraken()
+        with TemporaryDirectory() as directory, modules, patch("importlib.metadata.version", return_value="7.2"):
+            model = Path(directory) / "segmenter.safetensors"
+            model.write_bytes(b"invented segmentation weights")
+            sha = hashlib.sha256(model.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                KrakenBllaSegmenter(model, PIN)
+            loader.load_model.assert_not_called()
+            segmenter = KrakenBllaSegmenter(model, sha)
+        loader.load_model.assert_called_once_with(model)
+        self.assertEqual((segmenter.name, segmenter.sha256), ("kraken-own", sha))
+        self.assertEqual((segmenter.config.text_direction, segmenter.config.accelerator, segmenter.config.raise_on_error),
+                         ("horizontal-rl", "cpu", False))
+
+    def test_kraken_own_settings_and_loader(self):
+        with self.assertRaisesRegex(ValueError, ".safetensors"):
+            HandwritingPageConfig("kraken-own", segmenter_model="seg.onnx", segmenter_sha256=PIN)
+        with self.assertRaisesRegex(ValueError, ".safetensors"):
+            HandwritingPageConfig("kraken-own")
+        config = HandwritingPageConfig("kraken-own", segmenter_model="/local/seg.safetensors", segmenter_sha256=PIN)
+        self.assertEqual(config.provenance()["segmenter"], "kraken-own")
+        self.assertNotIn("/local/", json.dumps(config.provenance()))
+        from heocr.handwriting_page import load_segmenter
+
+        with patch("heocr.handwriting_page.KrakenBllaSegmenter") as segmenter:
+            load_segmenter(config)
+        segmenter.assert_called_once_with("/local/seg.safetensors", PIN)
+
+    def test_cli_kraken_own(self):
+        stdout = StringIO()
+        with (TemporaryDirectory() as directory, patch("heocr.handwriting_page.load_segmenter",
+                                                       return_value=FakeSegmenter()) as load,
+              patch("heocr.handwriting_page.load_line_reader", return_value=FakeReader()),
+              contextlib.redirect_stdout(stdout)):
+            path = Path(directory) / "page.png"
+            path.write_bytes(png(invented_page()))
+            self.assertEqual(main([str(path), "-f", "json", "--hw-page-path", "kraken-own", "--hw-page-segmenter",
+                                   "seg.safetensors", "--hw-page-segmenter-sha256", PIN]), 0)
+        self.assertEqual(load.call_args.args[0].segmenter_model, "seg.safetensors")
+        self.assertEqual(json.loads(stdout.getvalue())["options"]["handwriting"]["segmenter"], "kraken-own")
+
+
 class ReadLinesTest(unittest.TestCase):
     def test_lines_are_cut_read_and_counted(self):
         lines = [box_line(50, 34, 370, 58), TextLine(((1, 1), (2, 1)), ()), box_line(50, 94, 370, 118),

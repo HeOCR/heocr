@@ -1069,12 +1069,16 @@ It is off unless asked for, and nothing changes by default. Two segmenters can b
 - `kraken-blla`: Kraken's bundled `blla` baseline segmenter, through Kraken 7.2 (`pip install '.[handwriting]'`, the
   same checksum-pinned weights the Kraken route above uses). Its lines keep Kraken's own reading order. It is for
   probes only and never a default: the data it was trained on include a set under a non-commercial licence.
-- `heocr`: HeOCR's own segmenter, from a local ONNX file pinned by SHA-256. It is being trained; the hook and its
-  provisional input and output contract are described in `heocr.handwriting_page.HeocrSegmenter`.
+- `kraken-own`: the same Kraken path (loader, inference settings, polygons and reading order) with a segmentation
+  model of our own: a local Kraken `.safetensors` file, as `ketos` 7.2 writes it, given with
+  `--hw-page-segmenter MODEL.safetensors --hw-page-segmenter-sha256 HEX` and checked against that pin before it is
+  loaded. Only the weights differ from `kraken-blla`.
+- `heocr`: a segmenter from a local ONNX file pinned by SHA-256. Its input and output contract is provisional; it is
+  described in `heocr.handwriting_page.HeocrSegmenter`.
 
 ```sh
 heocr manuscript.jpg -f json --hw-page-path kraken-blla
-heocr manuscript.jpg -f json --hw-page-path heocr --hw-page-segmenter segmenter.onnx --hw-page-segmenter-sha256 "$SEGMENTER_SHA256"
+heocr manuscript.jpg -f json --hw-page-path kraken-own --hw-page-segmenter segmenter.safetensors --hw-page-segmenter-sha256 "$SEGMENTER_SHA256"
 ```
 
 `--hw-page-mode auto` reads only the pages the geometry gate (see above) finds handwritten; the default, `force`,
@@ -1082,7 +1086,7 @@ reads every image-only page this way. `--hw-page-reader MODEL.onnx --hw-page-rea
 line reader with a local one of the same inputs and outputs, for example a smaller model for phones.
 
 In Python: `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("kraken-blla"))`, or
-`HandwritingPageConfig("heocr", segmenter_model=..., segmenter_sha256=...)`; `mode="auto"`, `reader_model` and
+`HandwritingPageConfig("kraken-own", segmenter_model=..., segmenter_sha256=...)` (or `"heocr"` with an ONNX file); `mode="auto"`, `reader_model` and
 `reader_sha256` as on the command line. `heocr.handwriting_page.read_lines(image, segmenter, reader)` runs the three
 steps on one image without a document.
 

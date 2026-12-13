@@ -29,7 +29,9 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 - **Whole handwritten pages can be read line by line (experimental, opt-in).** `--hw-page-path kraken-blla` (or
   `handwriting=HandwritingPageConfig("kraken-blla")`) finds the lines of an image-only page with Kraken's blla
   segmenter (the `handwriting` extra) and reads each with the bundled handwriting line reader, cut as its training
-  lines were cut; `--hw-page-path heocr` takes HeOCR's own segmenter from a pinned ONNX file once it exists. The page's
+  lines were cut; `--hw-page-path kraken-own --hw-page-segmenter MODEL.safetensors --hw-page-segmenter-sha256 HEX`
+  runs the same Kraken path with a segmentation model of our own (checked against its pin before loading), and
+  `--hw-page-path heocr` takes a pinned ONNX segmenter (provisional). The page's
   `signals.handwriting_page` counts the lines found and read. It behaves as forced handwriting does: a line read as
   nothing is left out and counted, and in force mode a page with no line read is left unread, never read by print OCR.
   Nothing changes by default.
