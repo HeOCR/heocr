@@ -14,5 +14,13 @@ A heocr release goes out with figures on every held-out set of the [benchmark pa
 - [ ] Push the annotated tag `vX.Y.Z` on the merge commit. The Publish workflow builds and smoke-tests heocr and its five companions, checks each companion already on PyPI against the lock, then uploads the new companions and then heocr to TestPyPI and PyPI (Trusted Publishing).
 - [ ] Check that the files on PyPI equal the workflow's artifacts by SHA-256; the `readback` job does this and writes the full `companions.lock.json` and `requirements-X.Y.Z.txt` (with `--hash` lines).
 - [ ] If a companion was new, commit the read-back `companions.lock.json` to main.
+
+### Companions ahead of heocr
+
+Main must never pin a companion version PyPI does not have, or `pip install` from main fails. So a change that bumps or
+adds a companion goes up first: push the tag `vmodels-<n>` (the next number) on the pull request's head. The Publish
+workflow then builds and checks everything as for a release but uploads only the new companions, TestPyPI first, and
+its read-back writes the lock with their files. Commit that lock to the pull request, then merge it. A new companion
+needs its pending trusted publishers on PyPI and TestPyPI first.
 - [ ] Install from PyPI in a fresh environment and run `scripts/package_smoke.py --require-models`.
 - [ ] Create the GitHub release from `docs/releases/X.Y.Z.md`, with the wheel, the sdist and `requirements-X.Y.Z.txt` attached.

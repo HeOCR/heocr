@@ -274,6 +274,22 @@ class LockResolveTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "the lock says"):
             self.resolve(lambda name, version: pypi.get(name))
 
+    def test_a_companions_only_readback_records_their_files_and_skips_heocr(self) -> None:
+        def pypi(name, version):
+            self.assertNotEqual(name, "heocr")
+            stem = f"{name.replace('-', '_')}-{version}"
+            return {"wheel": {"filename": f"{stem}-py3-none-any.whl", "sha256": "a" * 64, "size": 1, "url": "u"},
+                    "sdist": {"filename": f"{stem}.tar.gz", "sha256": "b" * 64, "size": 2, "url": "u"}}
+
+        out = Path(self.tmp.name)
+        with mock.patch.object(self.lock_module, "pypi_files", side_effect=pypi), contextlib.redirect_stdout(io.StringIO()):
+            self.lock_module.readback(self.built, out / "lock.json", out / "req.txt", "", lock=self.lock)
+        lock = json.loads((out / "lock.json").read_text(encoding="utf-8"))
+        self.assertEqual(lock["heocr-models-pointed"]["wheel"]["sha256"], "a" * 64)
+        lines = (out / "req.txt").read_text(encoding="utf-8").splitlines()[1:]
+        self.assertEqual(len(lines), len(models.COMPANIONS))
+        self.assertFalse(any(line.startswith("heocr==") for line in lines))
+
 
 if __name__ == "__main__":
     unittest.main()
