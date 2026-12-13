@@ -2,9 +2,9 @@
 
 Invented pages: an invisible layer holds only a header and a footer line, and the scan under it also shows
 a ruled table and a paragraph below it that the layer lacks, a page the layer is short for. The offline
-tests answer with the fake engine (cells by grey level, the page from a TSV), so every reading is known;
-the last test reads a made-up page with a real Tesseract when one is installed. No page here comes from a
-real document.
+tests answer with the fake engine (cells by grey level, the page from a TSV), so every reading is known.
+The last test builds a made-up page with an open Hebrew font and reads it with a real Tesseract, when both
+are supplied. No page here comes from a real document.
 """
 
 import json
@@ -144,30 +144,71 @@ class LayerScanRestTests(unittest.TestCase):
         self.assertFalse([call for call in calls if "--psm" in call and call[call.index("--psm") + 1] == "3"])
 
 
-# The made-up page in tests/fixtures/partial_ocr_layer_table.pdf: a scan whose invisible layer holds only its first and
-# last lines; under it, a heading in light letters on a dark bar, two rows, a ruled table of signed sums, a sentence and a
-# round mark. Every string here is visible on that page.
-FIXTURE = Path(__file__).parent / "fixtures" / "partial_ocr_layer_table.pdf"
-FIXTURE_LAYER = ["מכרז דוגמה לבדיקת סריקה", "עמוד לדוגמה מספר שלוש"]
-FIXTURE_ANCHORS = [*FIXTURE_LAYER, "דרישות ותנאי סף", "הצעות יתקבלו עד יום חמישי", "האם נדרש אישור מוקדם", "כן",
-                   "יש להגיש את המסמכים לפי ההנחיות", "הסעה מקומית", "הוצאות ציוד", "+12.75", "-7.25"]
+# A made-up page for a real Tesseract, built here: a scan whose invisible layer holds only its first and last lines;
+# under it, a heading in light letters on a dark bar, two rows and a one-word answer, a ruled table of signed sums, a
+# sentence and a round mark. Every string is invented.
+REAL_LAYER = ["דוח בדיקה לדוגמה בלבד", "סוף העמוד הראשון"]
+REAL_BAR = "פרטי הבקשה"
+REAL_ROWS = ["הבקשה התקבלה ביום שני בבוקר", "האם צורפו כל המסמכים"]
+REAL_ANSWER = "כן"
+REAL_TABLE = [("נושא", "סכום"), ("הדפסת טפסים", "+14.60"), ("משלוח בדואר", "-5.30")]
+REAL_SENTENCE = "התשובה תישלח בתוך שבועיים"
+REAL_ANCHORS = [*REAL_LAYER, REAL_BAR, *REAL_ROWS, REAL_ANSWER, *(text for row in REAL_TABLE[1:] for text in row), REAL_SENTENCE]
 
 
-@unittest.skipUnless(os.environ.get("HEOCR_TEST_MODELS") and tesseract_with_heb(),
-                     "set HEOCR_TEST_MODELS to a folder of the released models, with Tesseract installed")
+def real_page(font_path: str) -> bytes:
+    """The page above at 300 dpi; the layer's two lines are drawn in the scan under their own boxes."""
+    from PIL import ImageFont
+
+    dpi = 300 / 72
+    layer_lines = [TextLine(REAL_LAYER[0], 520, 780, 16), TextLine(REAL_LAYER[1], 520, 64, 12)]
+    probe = heocr.extract(make_pdf([PdfPage(lines=layer_lines)]), ocr=False)
+    image = Image.new("L", (round(595 * dpi), round(842 * dpi)), 255)
+    draw = ImageDraw.Draw(image)
+
+    def write(text, right, top, size, fill=0):
+        font = ImageFont.truetype(font_path, round(size * dpi), layout_engine=ImageFont.Layout.BASIC)
+        shown = text if text[0] in "+-0123456789" else text[::-1]  # Hebrew in visual order, numbers as they are
+        width = draw.textlength(shown, font=font)
+        draw.text((right * dpi - width, top * dpi), shown, font=font, fill=fill)
+
+    for block, size in zip(probe.blocks, (16, 12)):
+        write(block.text, block.bbox[2], block.bbox[1] - size * 0.15, size)
+    draw.rectangle([150 * dpi, 150 * dpi, 520 * dpi, 192 * dpi], fill=40)
+    write(REAL_BAR, 505, 158, 17, fill=255)
+    write(REAL_ROWS[0], 510, 230, 15)
+    write(REAL_ROWS[1], 510, 290, 15)
+    write(REAL_ANSWER, 300, 290, 15)
+    xs, ys = (170, 320, 510), (360, 397, 434, 471)
+    for x in xs:
+        draw.rectangle([x * dpi - 2, ys[0] * dpi, x * dpi + 2, ys[-1] * dpi], fill=0)
+    for y in ys:
+        draw.rectangle([xs[0] * dpi, y * dpi - 2, xs[-1] * dpi, y * dpi + 2], fill=0)
+    for (label, amount), y in zip(REAL_TABLE, ys):
+        write(label, 496, y + 10, 15)
+        write(amount, 306, y + 10, 15)
+    write(REAL_SENTENCE, 510, 540, 15)
+    draw.ellipse([90 * dpi, 560 * dpi, 134 * dpi, 604 * dpi], fill=80)
+    return make_pdf([PdfPage(lines=layer_lines, invisible=True, rasters=[(0, 0, 595, 842, image)])])
+
+
+@unittest.skipUnless(os.environ.get("HEOCR_TEST_MODELS") and os.environ.get("HEOCR_TEST_HEBREW_FONT") and tesseract_with_heb(),
+                     "set HEOCR_TEST_MODELS to a folder of the released models and HEOCR_TEST_HEBREW_FONT to an open Hebrew "
+                     "font, with Tesseract installed")
 class RealLayerScanRestTest(unittest.TestCase):
     """The default reading of a partial layer finds what a forced OCR of the page finds, keeping the layer's text."""
 
     def test_the_default_reading_finds_every_line(self) -> None:
+        pdf = real_page(os.environ["HEOCR_TEST_HEBREW_FONT"])
         with mock.patch.dict(os.environ, {"HEOCR_MODELS": os.environ["HEOCR_TEST_MODELS"]}):
-            doc = heocr.extract(FIXTURE.read_bytes())
-        self.assertEqual([anchor for anchor in FIXTURE_ANCHORS if anchor not in doc.text], [])
+            doc = heocr.extract(pdf)
+        self.assertEqual([anchor for anchor in REAL_ANCHORS if anchor not in doc.text], [])
         self.assertEqual(sum(block.kind == "table" for block in doc.blocks), 1)
-        self.assertEqual(doc.blocks[-1].text, FIXTURE_LAYER[1])  # the footer comes last
+        self.assertEqual(doc.blocks[-1].text, REAL_LAYER[1])  # the footer comes last
         layer = [block for block in doc.blocks if block.source == "text_layer"]
-        self.assertEqual([block.text for block in layer], FIXTURE_LAYER)  # kept, not replaced by OCR
-        self.assertEqual(doc.blocks[0].text, FIXTURE_LAYER[0])
-        self.assertEqual(sum(doc.text.count(text) for text in FIXTURE_LAYER), 2)
+        self.assertEqual([block.text for block in layer], REAL_LAYER)  # kept, not replaced by OCR
+        self.assertEqual(doc.blocks[0].text, REAL_LAYER[0])
+        self.assertEqual(sum(doc.text.count(text) for text in REAL_LAYER), 2)
 
 if __name__ == "__main__":
     unittest.main()
