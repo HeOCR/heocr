@@ -136,6 +136,13 @@ class FormatTest(unittest.TestCase):
             with self.subTest(code=code, value=value):
                 self.assertEqual(xlsx.format_number(value, code), expected)
 
+    def test_fractional_seconds_are_shown_not_rounded_away(self) -> None:
+        # 2031-09-24 11:47:53.527 as an Excel serial (days since 1899-12-30).
+        serial = 48115 + (11 * 3600 + 47 * 60 + 53.527) / 86400
+        self.assertEqual(xlsx.format_number(serial, "yyyy-mm-dd hh:mm:ss.000"), "2031-09-24 11:47:53.527")
+        self.assertEqual(xlsx.format_number(serial, "hh:mm:ss.00"), "11:47:53.53")
+        self.assertEqual(xlsx.format_number(serial, "hh:mm:ss"), "11:47:54")
+
     def test_codes_beyond_the_renderer(self) -> None:
         for value, code in ((1.25, "# ?/?"), (12345678, "#,##0,"), (5, "[>100]0;0"), (1.5, "[h]:mm"), (1e5, "0.00E+00"), (0.5, "dd/mm/yyyy"), (60, "dd/mm/yyyy")):
             with self.subTest(code=code):
