@@ -160,6 +160,11 @@ def _parser() -> argparse.ArgumentParser:
                         help="read pointed print with the default model too: no pointed sample, no switch, no suggestion")
     parser.add_argument("--no-handwriting-lines", dest="handwriting_lines", action="store_false",
                         help="never read a one-line image again with the handwriting reader; keep the print reading")
+    parser.add_argument("--hw-nc", action="store_true",
+                        help="read handwriting with the NON-COMMERCIAL reader heocr-reader-handwriting-nc (CC BY-NC-SA "
+                             "4.0, based on Mishkefet-v1 by Itay Inbar); download it first")
+    parser.add_argument("--hw-nc-bundle", metavar="DIR", type=Path,
+                        help="like --hw-nc, with a local NC bundle: DIR holds its five files and PINS.json")
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
                         help="opt into experimental OCR routing for a declared capture")
     parser.add_argument("--ocr-router", choices=("v2", "specialist"),
@@ -397,10 +402,13 @@ def _main(argv: list[str] | None = None) -> int:
                 raise ValueError("--hw-page-path and --handwriting are two routes: choose one")
             handwriting = HandwritingPageConfig(
                 args.hw_page_path, args.hw_page_mode or "force", args.hw_page_segmenter, args.hw_page_segmenter_sha256,
-                args.hw_page_reader, args.hw_page_reader_sha256)
+                args.hw_page_reader, args.hw_page_reader_sha256, reader_nc=args.hw_nc_bundle or args.hw_nc or None)
         elif any(value is not None for value in (args.hw_page_mode, args.hw_page_segmenter, args.hw_page_segmenter_sha256,
                                                  args.hw_page_reader, args.hw_page_reader_sha256)):
             raise ValueError("the --hw-page-* options require --hw-page-path SEGMENTER")
+        if args.hw_nc or args.hw_nc_bundle:
+            print("heocr: --hw-nc reads handwriting with a model licensed CC BY-NC-SA 4.0 (based on Mishkefet-v1 by "
+                  "Itay Inbar): non-commercial use only.", file=sys.stderr)
         if args.ocr_hybrid and not args.no_ocr:
             if args.ocr_hybrid_confidence is not None:
                 content = "Selected line images and their local OCR drafts"
@@ -441,6 +449,7 @@ def _main(argv: list[str] | None = None) -> int:
                 ocr_model=ocr_model,
                 ocr_pointed=args.ocr_pointed,
                 handwriting_lines=args.handwriting_lines,
+                handwriting_nc=args.hw_nc_bundle or args.hw_nc or None,
                 reading_order=args.reading_order,
                 pdf_inline_brackets=args.pdf_inline_brackets,
                 ocr_router=args.ocr_router,

@@ -159,6 +159,32 @@ HANDWRITING_READER = ReleasedModel(
     url="https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/72cf80e96d29636979009efa5e55132e67104677/heocr-reader-handwriting-v1.2.onnx",
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="72cf80e96d29636979009efa5e55132e67104677", suffix=".onnx")
 
+# The optional non-commercial handwriting line reader (heocr.ocr.handwriting_nc): an unchanged copy of the ONNX bundle of
+# Mishkefet-v1 by Itay Inbar, licensed CC BY-NC-SA 4.0 (non-commercial use only). Five files. Never bundled and never part
+# of "auto": downloaded only by `heocr --download-model heocr-reader-handwriting-nc`, read only with --hw-nc.
+HANDWRITING_NC = "heocr-reader-handwriting-nc"
+HANDWRITING_NC_VERSION = "v1.0"
+HANDWRITING_NC_LICENCE = "CC-BY-NC-SA-4.0"
+_NC_REVISION = "a8439bc6a9ab392b0fd89a84385c5cc62c753aa4"
+
+
+def _nc_file(role: str, sha256: str, size: int) -> ReleasedModel:
+    stem, suffix = role.rsplit(".", 1)
+    return ReleasedModel(
+        name=f"{HANDWRITING_NC}-{HANDWRITING_NC_VERSION}-{stem}", sha256=sha256, size=size,
+        url=f"https://huggingface.co/HeOCR/{HANDWRITING_NC}/resolve/{_NC_REVISION}/{role}",
+        doi=None, licence=HANDWRITING_NC_LICENCE, hf_revision=_NC_REVISION, suffix=f".{suffix}")
+
+
+# role (the file's name in the bundle) -> its released file
+HANDWRITING_NC_FILES: dict[str, ReleasedModel] = {
+    "backbone.fp16.onnx": _nc_file("backbone.fp16.onnx", "d7cf4fb3c89016c52038ea6405e6080da62742eb75a589b6ad6d5388bdb48630", 63_034_046),
+    "head.bin": _nc_file("head.bin", "0460fa2c2abf6033efb192dce3da639513878f191d3da302db6b665a493dc687", 406_308),
+    "charlm.bin": _nc_file("charlm.bin", "085190280be0bd967cb0013ef29a6e2d3451d425a8a0f3d30344d8092e0763f4", 8_367_336),
+    "words.bin": _nc_file("words.bin", "25de5455bc73a79d7cc63c205e0bc137ceab0f9c2dfe1496e93aef8abc7ebe61", 2_654_282),
+    "charset.json": _nc_file("charset.json", "e366e47b758c0174cf281a502d4e7e8ec2953795e7b29506bff0292a44bfa9a1", 1_096),
+}
+
 MODELS: dict[str, ReleasedModel] = {
     model.name: model
     for model in (
@@ -254,6 +280,8 @@ def files_for(name: str) -> tuple[str, ...]:
     from heocr.ocr.phone_profile import PHONE_PROFILES
     from heocr.ocr.routes import DEFAULT_DOMAIN, candidates
 
+    if name in (HANDWRITING_NC, f"{HANDWRITING_NC}-{HANDWRITING_NC_VERSION}"):
+        return tuple(model.name for model in HANDWRITING_NC_FILES.values())
     model = candidates().get(DEFAULT_DOMAIN if name in PHONE_PROFILES else name) or internal_model_name(name)
     reader = LINE_READERS.get(model)
     return (model,) if reader is None or reader[0].bundled else (model, reader[0].name)
@@ -345,7 +373,7 @@ def resolve(spec: str) -> tuple[Path, str, ReleasedModel | None]:
 def download(name: str, *, timeout: float = 120.0) -> Path:
     """Download a released model on purpose, check it against its pin, and keep it in the cache."""
     key = internal_model_name(name)
-    model = other_files().get(key) or MODELS.get(key)
+    model = other_files().get(key) or MODELS.get(key) or {m.name: m for m in HANDWRITING_NC_FILES.values()}.get(key)
     if model is None:
         raise ModelError(f"unknown model {name!r}; known: {', '.join(sorted(map(public_model_id, [*MODELS, *other_files()])))}")
     cache = cache_dir()

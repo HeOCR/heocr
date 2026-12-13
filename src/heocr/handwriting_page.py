@@ -295,7 +295,9 @@ class HandwritingPageConfig:
     by ``segmenter_sha256``) or ``"heocr"`` (a local ONNX segmenter, pinned the same way; provisional contract). ``mode`` is ``"force"`` (every image-only
     page is handwritten) or ``"auto"`` (page by page: handwritten-looking pages whose print reading is weak; our own
     segmenter only). ``reader_model`` and ``reader_sha256``
-    replace the bundled line reader with a local ONNX file of the same inputs and outputs.
+    replace the bundled line reader with a local ONNX file of the same inputs and outputs. ``reader_nc`` (opt-in)
+    replaces it with the non-commercial line reader instead: ``True`` for heocr-reader-handwriting-nc (CC BY-NC-SA
+    4.0), or the folder of a local NC bundle (``heocr.ocr.handwriting_nc.load``).
     """
 
     segmenter: Literal["kraken-blla", "kraken-own", "heocr"]
@@ -304,6 +306,7 @@ class HandwritingPageConfig:
     segmenter_sha256: str | None = None
     reader_model: str | Path | None = None
     reader_sha256: str | None = None
+    reader_nc: bool | str | Path | None = None
 
     def __post_init__(self):
         if self.segmenter not in SEGMENTERS:
@@ -326,6 +329,8 @@ class HandwritingPageConfig:
         if (self.reader_model is None) != (self.reader_sha256 is None) or (
                 self.reader_model is not None and not SHA256.fullmatch(self.reader_sha256)):
             raise ValueError("a local handwriting line reader needs its model file and its lowercase SHA-256 together")
+        if self.reader_nc and self.reader_model is not None:
+            raise ValueError("give either a local handwriting line reader or the NC reader, not both")
 
     def provenance(self) -> dict:
         from heocr.models import HANDWRITING_READER
@@ -333,7 +338,16 @@ class HandwritingPageConfig:
         pins = {"path": "page_lines", "mode": self.mode, "segmenter": self.segmenter}
         if self.segmenter_sha256:
             pins["segmenter_sha256"] = f"sha256:{self.segmenter_sha256}"
-        if self.reader_model is None:
+        if self.reader_nc:
+            from heocr.models import HANDWRITING_NC, HANDWRITING_NC_FILES, HANDWRITING_NC_VERSION
+
+            if self.reader_nc is True:
+                pins["reader"] = f"{HANDWRITING_NC}-{HANDWRITING_NC_VERSION}"
+                pins["reader_sha256"] = f"sha256:{HANDWRITING_NC_FILES['backbone.fp16.onnx'].sha256}"
+            else:
+                pins["reader"] = "local-nc"
+            pins["reader_licence"] = "CC-BY-NC-SA-4.0"
+        elif self.reader_model is None:
             pins["reader"] = HANDWRITING_READER.public_id
             pins["reader_sha256"] = f"sha256:{HANDWRITING_READER.sha256}"
         else:
@@ -453,12 +467,20 @@ class HandwritingPageReader:
     load_failed: bool = False
     lines_unread: int = 0
     last: PageReading | None = None
+    nc_tool: str | None = None
+    nc_pins: dict | None = None
 
     def _load(self) -> None:
         if self.segmenter is None and not self.load_failed:
             try:
                 self.segmenter = load_segmenter(self.config)
-                self.reader = load_line_reader(self.config.reader_model, self.config.reader_sha256)
+                if self.config.reader_nc:
+                    from heocr.ocr.handwriting_nc import load
+
+                    self.reader, self.nc_tool, self.nc_pins = load(
+                        None if self.config.reader_nc is True else self.config.reader_nc)
+                else:
+                    self.reader = load_line_reader(self.config.reader_model, self.config.reader_sha256)
             except Exception:
                 # Backend import, version and weight errors: the page is unread (force) or takes ordinary OCR (auto).
                 self.segmenter, self.reader, self.load_failed = None, None, True
@@ -532,7 +554,11 @@ def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPa
     doc.components[f"handwriting_segmenter:{segmenter.name}"] = f"sha256:{segmenter.sha256}"
     if getattr(segmenter, "version", None):
         doc.components["kraken"] = segmenter.version
-    if config.reader_model is None:
+    if config.reader_nc:
+        doc.components[f"handwriting_reader:{reader.nc_tool}"] = reader.nc_pins["backbone.fp16.onnx"]
+        doc.components["handwriting_reader_licence"] = "CC-BY-NC-SA-4.0"
+        tool = reader.nc_tool
+    elif config.reader_model is None:
         from heocr.models import HANDWRITING_READER
 
         doc.components[f"handwriting_reader:{HANDWRITING_READER.public_id}"] = f"sha256:{HANDWRITING_READER.sha256}"

@@ -94,6 +94,7 @@ def extract(
     ocr_model: str | None = DEFAULT_MODEL,
     ocr_pointed: bool = True,
     handwriting_lines: bool = True,
+    handwriting_nc: bool | str | Path | None = None,
     reading_order: str = "network",
     pdf_inline_brackets: bool = False,
     ocr_router: str | None = None,
@@ -186,6 +187,10 @@ def extract(
     ``handwriting_lines`` (on by default) reads a one-line image again with the bundled handwriting reader
     (heocr-reader-handwriting v1.2) when the print readers read it badly or not at all, and keeps that reading when
     it holds more Hebrew (``heocr.ocr.handwriting_lines``). Set it to False to keep the print reading always.
+    ``handwriting_nc`` (opt-in, off by default) puts the non-commercial handwriting line reader in its place:
+    ``True`` for heocr-reader-handwriting-nc (download it first with ``heocr --download-model
+    heocr-reader-handwriting-nc``), or the folder of a local NC bundle (``heocr.ocr.handwriting_nc.load``). Its model
+    files are licensed CC BY-NC-SA 4.0: non-commercial use only. The record names the reader and its licence.
     ``vlm`` (a ``VlmConfig``; opt-in) reads every page heocr read by OCR again with a whole-page vision model with a
     pinned HeOCR adapter, and keeps per page either that reading or heocr's, by the v02 router (``heocr.ocr.vlm``).
     Its heavy mode (the default) is Qwen3-VL-32B on vLLM, which needs ``heocr[heavy]`` and one 80 GB CUDA GPU, and is
@@ -762,6 +767,8 @@ def extract(
             and all(option is None for option in (ocr_old_print_model, ocr_line_v6, crnn_model, handwriting, hybrid))):
         if handwriting_lines:
             doc._handwriting_lines = True
+            if handwriting_nc:
+                doc._handwriting_nc = handwriting_nc
         else:
             doc.options["ocr"]["handwriting_lines"] = False
     if ocr and _ocr_fallback_to_stock:
