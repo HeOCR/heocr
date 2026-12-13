@@ -1,7 +1,7 @@
 {
- "heocr-models-handwriting": {"sdist": null, "version": "1.0.0", "wheel": null},
+ "heocr-models-handwriting": {"hold": true, "sdist": null, "version": "1.0.0", "wheel": null},
  "heocr-models-modern": {"sdist": null, "version": "1.0.0", "wheel": null},
- "heocr-models-photo": {"sdist": null, "version": "1.0.0", "wheel": null},
+ "heocr-models-photo": {"hold": true, "sdist": null, "version": "1.0.0", "wheel": null},
  "heocr-models-pointed": {"sdist": null, "version": "1.0.0", "wheel": null},
  "heocr-models-print": {"sdist": null, "version": "1.0.0", "wheel": null}
 }

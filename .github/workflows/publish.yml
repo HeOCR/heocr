@@ -64,7 +64,12 @@ jobs:
           for f in dist-companions/*.whl; do python scripts/fetch_models.py --check-wheel "$f"; done
           for f in dist-companions/*.tar.gz; do python scripts/fetch_models.py --check-sdist "$f"; done
       - name: Companions already on PyPI are the locked files; only new versions are uploaded
-        run: python scripts/companions_lock.py resolve --built dist-companions --upload upload-companions --published published-companions
+        shell: bash
+        run: |
+          release=()  # a v<version> tag releases heocr: then no companion may be held back (companions.lock.json "hold")
+          if [ "$GITHUB_REF_TYPE" = tag ] && [[ "$GITHUB_REF_NAME" != vmodels-* ]]; then release=(--release); fi
+          python scripts/companions_lock.py resolve --built dist-companions --upload upload-companions \
+            --published published-companions --held held-companions "${release[@]}"
       - name: The build did not change the tracked files or leave the model files for a commit
         shell: bash
         run: |
@@ -75,7 +80,7 @@ jobs:
           for kind in whl tar.gz; do
             venv="smoke-$kind"
             python -m venv "$venv"
-            "$venv/bin/python" -m pip install --quiet --find-links upload-companions --find-links published-companions dist/*."$kind"
+            "$venv/bin/python" -m pip install --quiet --find-links upload-companions --find-links published-companions --find-links held-companions dist/*."$kind"
             "$venv/bin/python" -m pip check
             PATH="$PWD/$venv/bin:$PATH" "$venv/bin/python" scripts/package_smoke.py --require-models
           done
