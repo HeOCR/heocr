@@ -201,6 +201,10 @@ class _Reader:
         self.part_rels = {rid: target for rid, _, target in self.rels}
         self.styles = Styles.parse(self._part("styles"))
         self.numbering = Numbering.parse(self._part("numbering"))
+        # The body page explicit breaks have reached (0-based). Natural flow is not
+        # calculated, so this counts only the breaks the markup itself states.
+        self.page = 0
+        self.page_breaks = False
 
     def _part(self, rel_type: str) -> bytes | None:
         for _, typ, target in self.rels:
@@ -220,20 +224,20 @@ class _Reader:
             else:
                 yield child
 
-    def blocks(self, container, role: str, note_id: str | None = None, shaded: bool = False) -> list[Block]:
+    def blocks(self, container, role: str, note_id: str | None = None, shaded: bool = False, paged: bool = False) -> list[Block]:
         out: list[Block] = []
         for child in self._children(container):
             tag = child.tag
             if tag == W + "p":
-                out.extend(self.paragraph(child, role, note_id, shaded))
+                out.extend(self.paragraph(child, role, note_id, shaded, paged))
             elif tag == W + "tbl":
-                out.append(self.table(child, role, note_id))
+                out.append(self.table(child, role, note_id, paged))
             elif tag in (W + "sdt",):
                 content = child.find(W + "sdtContent")
                 if content is not None:
-                    out.extend(self.blocks(content, role, note_id, shaded))
+                    out.extend(self.blocks(content, role, note_id, shaded, paged))
             elif tag in (W + "customXml", W + "ins", W + "moveTo"):
-                out.extend(self.blocks(child, role, note_id, shaded))
+                out.extend(self.blocks(child, role, note_id, shaded, paged))
             elif tag == W + "altChunk":
                 self.doc.unread.append(Unread(scope="block", reason="docx_altchunk_not_read", detail="embedded foreign content (altChunk)"))
         return out
@@ -314,6 +318,8 @@ class _Reader:
                 pieces.append(child.text or "")
             elif tag == W + "tab" or tag == W + "ptab":
                 pieces.append("\t")
+            elif tag == W + "br" and child.get(W + "type") == "page":
+                pieces.append("\f")  # an explicit page break; paragraph() splits the block there
             elif tag in (W + "br", W + "cr"):
                 pieces.append("\n")
             elif tag == W + "noBreakHyphen":
@@ -395,10 +401,17 @@ class _Reader:
                     break
         return self.numbering.next_label(num_id, ilvl or 0)
 
-    def paragraph(self, p, role: str, note_id: str | None, shaded: bool) -> list[Block]:
+    def paragraph(self, p, role: str, note_id: str | None, shaded: bool, paged: bool = False) -> list[Block]:
         ppr = p.find(W + "pPr")
         style_el = ppr.find(W + "pStyle") if ppr is not None else None
         pstyle = style_el.get(W + "val") if style_el is not None else None
+        if paged:
+            break_before = toggle(ppr, "pageBreakBefore")
+            if break_before is None:
+                break_before = self.styles.page_break_before(pstyle)
+            if break_before:
+                self.page += 1
+                self.page_breaks = True
         para = _Paragraph(field_events=[] if self.doc._docx_fields else None)
         self._runs(p, pstyle, para, shaded or self._shaded(ppr), [])
         text = para.text
@@ -453,30 +466,60 @@ class _Reader:
                 if label.suffix == "nothing":
                     flags.append("label_suffix_nothing")
             kind = "heading" if heading else ("list_item" if label_text else "text")
-            out.append(
-                Block(
-                    kind=kind,
-                    text=text,
-                    role=role,
-                    source="office_xml",
-                    tool=TOOL,
-                    level=(outline + 1) if heading else None,
-                    label=label_text or None,
-                    note_id=note_id,
-                    direction=direction,
-                    note_refs=para.note_refs or None,
-                    fields=cached_fields(para.field_events) if para.field_events else None,
-                    bidi_runs=para.bidi_runs or None,
-                    repairs=block_repairs,
-                    flags=flags,
-                )
-            )
+            if not paged:
+                text = text.replace("\f", "\n")  # a break in a note or a cell is only a line break there
+            # An explicit page break splits the paragraph: each part is a block on its own
+            # page, the label and heading stay with the first part.
+            segments = text.split("\f")
+            start = 0
+            for index, segment in enumerate(segments):
+                end = start + len(segment)
+                refs = [
+                    {**ref, "offset": ref["offset"] - start}
+                    for ref in para.note_refs
+                    if start <= ref["offset"] < end or (index == len(segments) - 1 and ref["offset"] == end)
+                ]
+                runs = [
+                    {**run, "start": max(run["start"], start) - start, "end": min(run["end"], end) - start}
+                    for run in para.bidi_runs
+                    if max(run["start"], start) < min(run["end"], end)
+                ]
+                if segment or refs or (index == 0 and label is not None):
+                    out.append(
+                        Block(
+                            kind=kind if index == 0 else "text",
+                            text=segment,
+                            role=role,
+                            source="office_xml",
+                            tool=TOOL,
+                            page=self.page + index if paged else None,
+                            level=(outline + 1) if heading and index == 0 else None,
+                            label=(label_text or None) if index == 0 else None,
+                            note_id=note_id,
+                            direction=direction,
+                            note_refs=refs or None,
+                            fields=cached_fields(para.field_events) if para.field_events and index == 0 else None,
+                            bidi_runs=runs or None,
+                            repairs=block_repairs if index == 0 else [],
+                            flags=flags if index == 0 else [],
+                        )
+                    )
+                start = end + 1
+            if paged and len(segments) > 1:
+                self.page += len(segments) - 1
+                self.page_breaks = True
         for box in para.textboxes:
             for block in self.blocks(box, "textbox" if role == "body" else role, note_id):
                 block.flags.append("from_text_box")
+                if paged:
+                    block.page = self.page
                 out.append(block)
         for rel_id in para.figures:
-            out.extend(self.image(rel_id, role, note_id))
+            figures = self.image(rel_id, role, note_id)
+            if paged:
+                for block in figures:
+                    block.page = self.page
+            out.extend(figures)
         return out
 
     # -- embedded images --------------------------------------------------------
@@ -516,7 +559,7 @@ class _Reader:
         return Cell(body.text, flags=flags, bidi_runs=body.bidi_runs or None, note_refs=body.note_refs or None,
                     list_label_spans=body.list_label_spans or None)
 
-    def table(self, tbl, role: str, note_id: str | None) -> Block:
+    def table(self, tbl, role: str, note_id: str | None, paged: bool = False) -> Block:
         tblpr = tbl.find(W + "tblPr")
         rtl = bool(toggle(tblpr, "bidiVisual"))
         rows: list[list[Cell]] = []
@@ -572,6 +615,7 @@ class _Reader:
             role=role,
             source="office_xml",
             tool=TOOL,
+            page=self.page if paged else None,
             note_id=note_id,
             direction="rtl" if rtl else "ltr",
             repairs=[
@@ -589,7 +633,13 @@ class _Reader:
             raise DocxError("no main document part")
         root = ElementTree.fromstring(xml)
         body = root.find(W + "body")
-        return self.blocks(body, "body") if body is not None else []
+        blocks = self.blocks(body, "body", paged=True) if body is not None else []
+        if not self.page_breaks:
+            # No explicit break anywhere: where Word's own flow puts the pages is not
+            # known, so the blocks carry no page, as before.
+            for block in blocks:
+                block.page = None
+        return blocks
 
     def _use_part(self, part: str | None) -> None:
         self.part_rels = {rid: target for rid, _, target in self.pkg.rels(part)} if part else {}
