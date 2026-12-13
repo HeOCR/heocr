@@ -59,6 +59,12 @@ _LETTER = re.compile("[א-ת]")
 _POINT = re.compile("[\u05b0-\u05bc\u05c1\u05c2\u05c7]")
 
 
+# The handwriting reader's confidence on a one-line image at or above which the default model's line-crop route keeps the
+# modern model rather than reading the line with every kind (0.4.15, chosen on DEV: restricted-eval#3344). -inf keeps the
+# modern model always (0.4.14), inf reads every line with every kind (0.4.14 rc1).
+LINE_KIND_GATE = float("-inf")
+
+
 def enabled(doc) -> bool:
     return bool(doc._handwriting_lines and doc._ocr_settings is not None)
 
@@ -82,6 +88,31 @@ def _reader(doc):
             doc.flags.append("handwriting_reader_unavailable")
         doc.__dict__[key] = reader
     return doc.__dict__[key]
+
+
+def _read_cached(doc, reader, image):
+    """The handwriting reader's (text, confidence) for ``image``, read once per document and image."""
+    cache = doc.__dict__.setdefault("_handwriting_line_readings", {})
+    if id(image) not in cache:
+        cache[id(image)] = (image, reader.read(image))  # the image is kept, so its id is not reused
+    return cache[id(image)][1]
+
+
+def keeps_modern(doc, image) -> bool:
+    """Whether the default model's line-crop route reads ``image`` with the modern model alone (``LINE_KIND_GATE``):
+    when the handwriting reader is sure enough that the line is handwritten, or cannot tell."""
+    if LINE_KIND_GATE == float("-inf"):
+        return True
+    if LINE_KIND_GATE == float("inf"):
+        return False
+    reader = _reader(doc) if enabled(doc) else None
+    if reader is None:
+        return True
+    try:
+        _, confidence = _read_cached(doc, reader, image)
+    except Exception:
+        return True
+    return confidence >= LINE_KIND_GATE
 
 
 def _measure(text: str) -> tuple[int, int]:
@@ -213,7 +244,7 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     if reader is None:
         return
     try:
-        written, confidence = reader.read(image)
+        written, confidence = _read_cached(doc, reader, image)
     except Exception:
         page.flags.append("handwriting_reader_failed")
         return

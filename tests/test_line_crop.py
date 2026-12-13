@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import heocr
@@ -233,6 +234,21 @@ class LineCropTest(unittest.TestCase):
         self.assertNotIn(old, instances)
         self.assertEqual(doc.text.strip(), "שנינו")
         self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_the_line_kind_gate_lets_a_line_the_handwriting_reader_doubts_be_read_with_every_kind(self):
+        from heocr.ocr import handwriting_lines
+
+        old, modern = (routes.model_for(k) for k in ("old-print", routes.DEFAULT_DOMAIN))
+        inputs = {(old, 7): result("שנינו", 97), (modern, 7): result("שנינו", 48)}
+        for gate, confidence, expected in ((float("inf"), 0.99, old), (float("-inf"), 0.1, modern),
+                                           (0.6, 0.3, old), (0.6, 0.9, modern)):
+            with self.subTest(gate=gate, confidence=confidence):
+                _, mocked = engines(inputs)
+                reader = SimpleNamespace(read=lambda image, c=confidence: ("טקסט", c))
+                with mocked, patch.object(handwriting_lines, "LINE_KIND_GATE", gate), \
+                        patch.object(handwriting_lines, "_reader", return_value=reader):
+                    doc = heocr.extract(encoded(picture()), ocr_line_reader=False)
+                self.assertEqual(doc.options["ocr"]["model_route"]["model"], expected)
 
     def test_explicit_auto_chooses_old_print_on_a_short_line(self):
         old, modern = (routes.model_for(k) for k in ("old-print", routes.DEFAULT_DOMAIN))

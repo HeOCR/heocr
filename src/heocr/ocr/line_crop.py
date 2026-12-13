@@ -8,7 +8,7 @@ import math
 import re
 
 from heocr.contract import Page, Unread, time_up
-from heocr.ocr import OcrUnavailable, engine_for, engine_for_model, routes, unavailable_reason
+from heocr.ocr import OcrUnavailable, engine_for, engine_for_model, handwriting_lines, routes, unavailable_reason
 from heocr.ocr.regions import MAX_RENDER_PIXELS, paper_level
 from heocr.ocr.tesseract import DEFAULT_PSM, OcrResult
 
@@ -242,7 +242,7 @@ def _read(engine, image, dpi, stop):
     return None
 
 
-def _engine_and_reading(doc, crop, dpi, automatic):
+def _engine_and_reading(doc, crop, dpi, automatic, image=None):
     settings = doc._ocr_settings
     asked = settings["model"] == "auto"  # ocr_model="auto"; otherwise the default model, which falls back as it always has
     if automatic:
@@ -254,12 +254,13 @@ def _engine_and_reading(doc, crop, dpi, automatic):
         return main, first
     readings = {routes.DEFAULT_DOMAIN: first} if first else {}
     missing, skipped = [], []
+    # The default model reads a one-line image with the modern model alone when it may be handwritten
+    # (handwriting_lines.LINE_KIND_GATE): read with the other kinds, handwritten lines lost characters (restricted-eval#3342).
+    modern_only = not asked and handwriting_lines.keeps_modern(doc, image if image is not None else crop)
     for domain, model in routes.candidates().items():
         if domain == routes.DEFAULT_DOMAIN or stop():
             continue
-        if not asked:
-            # The default model reads a one-line image with the modern model alone, as 0.4.13 did once the other kinds'
-            # models were bundled (0.4.14): read with them, handwritten lines lost characters (ivrit.ai, restricted-eval#3342).
+        if modern_only:
             skipped.append(domain)
             continue
         engine = engine_for_model(doc, model)
@@ -365,7 +366,7 @@ def read_line_crop(doc, index, image, scale, width, height, signals, flags, band
     dpi = min(2400, max(1, round(scale * zoom * 72)))
     snapshot = (len(doc.blocks), dict(doc.components), dict(signals), list(doc.flags), settings["model"],
                 deepcopy(getattr(doc, "_route", None)), deepcopy(doc.options.get("ocr", {}).get("model_route")))
-    engine, reading = _engine_and_reading(doc, crop, dpi, automatic)
+    engine, reading = _engine_and_reading(doc, crop, dpi, automatic, image)
     signals.update(ocr_line_crop=True, ocr_line_crop_dpi=dpi)
     flags = [*flags, "ocr_line_crop"]
     chars = 0
