@@ -261,14 +261,53 @@ class LockResolveTest(unittest.TestCase):
         self.built, self.upload, self.published = root / "built", root / "upload", root / "published"
         self.built.mkdir()
         self.lock = companions_lock.load()
+        for entry in self.lock.values():
+            entry.pop("hold", None)  # the committed lock may hold some back while their publishers wait; tested below
         for name, entry in self.lock.items():
             stem = f"{name.replace('-', '_')}-{entry['version']}"
             (self.built / f"{stem}-py3-none-any.whl").write_bytes(b"wheel")
             (self.built / f"{stem}.tar.gz").write_bytes(b"sdist")
 
-    def resolve(self, pypi):
+    def resolve(self, pypi, **options):
         with mock.patch.object(self.lock_module, "pypi_files", side_effect=pypi):
-            return self.lock_module.resolve(self.built, self.upload, self.published, lock=self.lock)
+            return self.lock_module.resolve(self.built, self.upload, self.published, lock=self.lock, **options)
+
+    def test_a_held_companion_is_built_and_smoke_tested_but_not_uploaded(self) -> None:
+        self.lock["heocr-models-photo"]["hold"] = True
+        held = Path(self.tmp.name) / "held"
+        notes = self.resolve(lambda name, version: None, held=held)
+        self.assertEqual(sorted(p.name for p in held.iterdir()),
+                         ["heocr_models_photo-1.0.0-py3-none-any.whl", "heocr_models_photo-1.0.0.tar.gz"])
+        self.assertEqual(len(list(self.upload.iterdir())), 2 * (len(models.COMPANIONS) - 1))
+        self.assertIn("heocr-models-photo 1.0.0: new but held, built and checked, not uploaded", notes)
+
+    def test_a_heocr_release_refuses_a_held_companion(self) -> None:
+        self.lock["heocr-models-photo"]["hold"] = True
+        with self.assertRaisesRegex(SystemExit, "is held"):
+            self.resolve(lambda name, version: None, held=Path(self.tmp.name) / "held", release=True)
+
+    def test_hold_is_the_only_extra_field_and_only_true(self) -> None:
+        self.lock["heocr-models-photo"]["hold"] = False
+        with self.assertRaisesRegex(SystemExit, "only version, wheel, sdist and hold: true"):
+            self.lock_module.check(self.lock)
+
+    def test_a_companions_only_readback_skips_a_held_companion(self) -> None:
+        self.lock["heocr-models-photo"]["hold"] = True
+
+        def pypi(name, version):
+            if name == "heocr-models-photo":
+                return None
+            stem = f"{name.replace('-', '_')}-{version}"
+            return {"wheel": {"filename": f"{stem}-py3-none-any.whl", "sha256": "a" * 64, "size": 1, "url": "u"},
+                    "sdist": {"filename": f"{stem}.tar.gz", "sha256": "b" * 64, "size": 2, "url": "u"}}
+
+        out = Path(self.tmp.name)
+        with mock.patch.object(self.lock_module, "pypi_files", side_effect=pypi), contextlib.redirect_stdout(io.StringIO()):
+            self.lock_module.readback(self.built, out / "lock.json", out / "req.txt", "", lock=self.lock)
+        lock = json.loads((out / "lock.json").read_text(encoding="utf-8"))
+        self.assertEqual(lock["heocr-models-photo"], {"hold": True, "sdist": None, "version": "1.0.0", "wheel": None})
+        self.assertEqual(lock["heocr-models-print"]["sdist"]["sha256"], "b" * 64)
+        self.assertEqual(len((out / "req.txt").read_text(encoding="utf-8").splitlines()[1:]), len(models.COMPANIONS) - 1)
 
     def test_new_companions_are_uploaded_from_this_build(self) -> None:
         notes = self.resolve(lambda name, version: None)

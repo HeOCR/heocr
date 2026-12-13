@@ -95,6 +95,9 @@ def _local(folder: Path, name: str, version: str, kind: str) -> Path:
 
 def check(lock: dict | None = None, workflow: str | None = None) -> None:
     lock = load() if lock is None else lock
+    for name, entry in lock.items():
+        if not set(entry) <= {"version", "wheel", "sdist", "hold"} or entry.get("hold", True) is not True:
+            fail(f"the lock's {name} entry has fields {sorted(entry)}; only version, wheel, sdist and hold: true")
     wanted = {c.name: c.version for c in COMPANIONS.values()}
     if {name: entry["version"] for name, entry in lock.items()} != wanted:
         fail(f"the lock names {sorted((n, e['version']) for n, e in lock.items())}, heocr.models {sorted(wanted.items())}")
@@ -133,8 +136,12 @@ def _download(file: dict, folder: Path) -> Path:
     return target
 
 
-def resolve(built: Path, upload: Path, published: Path, lock: dict | None = None) -> list[str]:
-    """Sort each companion into published (checked, not uploaded again) or upload (its new build). Returns the notes."""
+def resolve(built: Path, upload: Path, published: Path, lock: dict | None = None, held: Path | None = None,
+            release: bool = False) -> list[str]:
+    """Sort each companion into published (checked, not uploaded again), upload (its new build) or held (new, but
+    ``"hold": true`` in the lock: built and smoke-tested, not uploaded; PyPI lets a pending trusted publisher wait only
+    for a few projects at once). A heocr release (``release``) refuses a held companion: heocr would pin a version PyPI
+    lacks. Returns the notes."""
     from scripts.fetch_models import check_companion_sdist, check_companion_wheel
 
     lock = load() if lock is None else lock
@@ -148,6 +155,14 @@ def resolve(built: Path, upload: Path, published: Path, lock: dict | None = None
         if files is None:
             if entry["wheel"] or entry["sdist"]:
                 fail(f"the lock records {name} {version} as published, but PyPI has no such version")
+            if entry.get("hold"):
+                if release or held is None:
+                    fail(f"{name} {version} is held (not on PyPI): publish it with a vmodels-<n> tag before releasing heocr")
+                held.mkdir(parents=True, exist_ok=True)
+                for kind in KINDS:
+                    shutil.copy2(_local(built, name, version, kind), held)
+                notes.append(f"{name} {version}: new but held, built and checked, not uploaded")
+                continue
             for kind in KINDS:
                 shutil.copy2(_local(built, name, version, kind), upload)
             notes.append(f"{name} {version}: new, uploaded from this build")
@@ -178,8 +193,12 @@ def readback(dist: Path, lock_out: Path, requirements: Path, version: str, lock:
             if (local.name, sha256_of(local)) != (heocr[kind]["filename"], heocr[kind]["sha256"]):
                 fail(f"PyPI's {heocr[kind]['filename']} is not the {local.name} built here")
         lines.append(f"heocr=={version} " + " ".join(f"--hash=sha256:{heocr[k]['sha256']}" for k in KINDS))
+    skipped = []
     for name, entry in sorted(lock.items()):
         files = pypi_files(name, entry["version"])
+        if files is None and entry.get("hold") and not version:
+            skipped.append(name)  # a vmodels-<n> tag that held it back
+            continue
         if files is None:
             fail(f"PyPI has no {name} {entry['version']}")
         for kind in KINDS:
@@ -189,7 +208,8 @@ def readback(dist: Path, lock_out: Path, requirements: Path, version: str, lock:
         lines.append(f"{name}=={entry['version']} " + " ".join(f"--hash=sha256:{files[k]['sha256']}" for k in KINDS))
     lock_out.write_text(dump(lock), encoding="utf-8")
     requirements.write_text("# pip install --require-hashes -r this file\n" + "\n".join(lines) + "\n", encoding="utf-8")
-    print(f"companions_lock: PyPI holds {'heocr ' + version + ' and ' if version else ''}the five companions as built and locked")
+    print(f"companions_lock: PyPI holds {'heocr ' + version + ' and ' if version else ''}{len(lock) - len(skipped)} companions as "
+          f"built and locked" + (f"; held, not on PyPI: {', '.join(skipped)}" if skipped else ""))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -200,6 +220,8 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--built", type=Path, required=True)
     one.add_argument("--upload", type=Path, required=True)
     one.add_argument("--published", type=Path, required=True)
+    one.add_argument("--held", type=Path, help="where new companions held back in the lock go (for the smoke test)")
+    one.add_argument("--release", action="store_true", help="a heocr release: no companion may be held")
     two = commands.add_parser("readback")
     two.add_argument("--dist", type=Path, required=True)
     two.add_argument("--lock-out", type=Path, required=True)
@@ -210,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
         check()
         print("companions_lock: the lock, heocr.models and pyproject.toml agree")
     elif args.command == "resolve":
-        for note in resolve(args.built, args.upload, args.published):
+        for note in resolve(args.built, args.upload, args.published, held=args.held, release=args.release):
             print(f"companions_lock: {note}")
     else:
         readback(args.dist, args.lock_out, args.requirements, args.version)

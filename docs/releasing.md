@@ -22,5 +22,11 @@ adds a companion goes up first: push the tag `vmodels-<n>` (the next number) on 
 workflow then builds and checks everything as for a release but uploads only the new companions, TestPyPI first, and
 its read-back writes the lock with their files. Commit that lock to the pull request, then merge it. A new companion
 needs its pending trusted publishers on PyPI and TestPyPI first.
+
+PyPI and TestPyPI each allow only a few pending trusted publishers at once (3 in 2026-12). To publish some new
+companions while the others wait for theirs, mark the others `"hold": true` in `companions/companions.lock.json`: they
+are still built, checked and smoke-tested, but not uploaded, and the read-back skips them and keeps the hold. Remove the
+hold, and push the next `vmodels-<n>`, once their publishers exist. A heocr release (`v<version>` tag) stops if any
+companion is still held.
 - [ ] Install from PyPI in a fresh environment and run `scripts/package_smoke.py --require-models`.
 - [ ] Create the GitHub release from `docs/releases/X.Y.Z.md`, with the wheel, the sdist and `requirements-X.Y.Z.txt` attached.
