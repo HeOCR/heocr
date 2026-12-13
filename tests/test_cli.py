@@ -224,6 +224,55 @@ class CliTest(unittest.TestCase):
             self.assertEqual(main([str(Path(self.tmp.name) / "missing.pdf")]), 1)
         self.assertIn("heocr:", err.getvalue())
 
+    def _pdf(self, name: str, text: str) -> Path:
+        from tests.synth.pdf import PdfPage, lines_block, make_pdf
+
+        source = Path(self.tmp.name) / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(make_pdf([PdfPage(lines=lines_block([text]))]))
+        return source
+
+    def test_several_files_write_one_output_each_into_the_folder(self) -> None:
+        first = self._pdf("one.pdf", "מסמך ראשון")
+        second = self._pdf("two.pdf", "מסמך שני")
+        out = Path(self.tmp.name) / "out"
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main([str(first), str(second), "--no-ocr", "-o", str(out)]), 0)
+        self.assertEqual((out / "one.txt").read_text(encoding="utf-8"), "מסמך ראשון\n")
+        self.assertEqual((out / "two.txt").read_text(encoding="utf-8"), "מסמך שני\n")
+
+    def test_several_files_in_json_use_the_format_suffix(self) -> None:
+        first = self._pdf("one.pdf", "מסמך ראשון")
+        second = self._pdf("two.pdf", "מסמך שני")
+        out = Path(self.tmp.name) / "out"
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main([str(first), str(second), "--no-ocr", "-f", "json", "-o", str(out)]), 0)
+        self.assertEqual(validate(json.loads((out / "one.json").read_text(encoding="utf-8"))), [])
+        self.assertTrue((out / "two.json").exists())
+
+    def test_several_files_without_an_output_folder_is_an_error(self) -> None:
+        first = self._pdf("one.pdf", "מסמך ראשון")
+        second = self._pdf("two.pdf", "מסמך שני")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            main([str(first), str(second), "--no-ocr"])
+
+    def test_several_files_with_the_same_stem_is_an_error(self) -> None:
+        first = self._pdf("a/same.pdf", "מסמך ראשון")
+        second = self._pdf("b/same.pdf", "מסמך שני")
+        out = Path(self.tmp.name) / "out"
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            main([str(first), str(second), "--no-ocr", "-o", str(out)])
+
+    def test_one_missing_file_does_not_stop_the_others(self) -> None:
+        good = self._pdf("good.pdf", "מסמך טוב")
+        missing = Path(self.tmp.name) / "missing.pdf"
+        out = Path(self.tmp.name) / "out"
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(main([str(missing), str(good), "--no-ocr", "-o", str(out)]), 1)
+        self.assertEqual((out / "good.txt").read_text(encoding="utf-8"), "מסמך טוב\n")
+        self.assertIn("missing.pdf", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,6 +6,9 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **The command line reads several files in one call.** `heocr a.png b.png c.pdf -o out/` writes one result per
+  input into the folder (`out/a.txt`, `out/b.txt`, `out/c.txt`; the suffix follows `-f`). One file behaves exactly
+  as before. A file that fails is reported and the rest still read; the exit status is then 1.
 - **An XLSX timestamp keeps its fractional seconds.** A cell formatted `yyyy-mm-dd hh:mm:ss.000` holding
   `11:47:53.527` came out as `11:47:54.000`: the serial was rounded to a whole second and the fraction printed as
   zeros. The fraction now shows as stored, rounded to the digits the format asks for; a format without a fraction
@@ -44,12 +47,6 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   comes after the body. The warning stays only when ink is still left outside every line
   (`layer_scan_ink_outside_after_ocr` in the page's coverage). Pages whose layer covers its scan, and born-digital
   pages, are read as before.
-- **A row on a scan under an OCR text layer that is not read with confidence is reported, not dropped.** On a page
-  whose OCR layer lacks some of its scan's rows, a short word (a yes or no beside its question) or light text on a dark
-  heading bar that no confident line read confirmed was left out with no trace. Its text still stays out, and now it
-  has an `unread` entry of its own, `layer_scan_line_unconfirmed` (`scope` `line`, with its box), and the page's
-  status is `partial`, unless the reading of the rest of the scan covers it. It is not counted as lost body ink: the
-  page gets no `ocr_short_for_ink` for it.
 - **The default model reads a one-line image with the modern model alone, as 0.4.13 did.** Once the other kinds' models
   were bundled, the default's line-crop route read such images with all four and kept the best-scoring one; handwritten
   lines lost characters that way. Pages are routed as before, and `ocr_model="auto"` still reads a line with every kind;
