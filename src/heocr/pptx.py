@@ -1,8 +1,10 @@
 """The PPTX route (D4e): our own reading of PresentationML, slide by slide.
 
 - **Slides in order** (the presentation's slide list). Every block carries its slide's number
-  (``slide``, from 1). A slide hidden in the presentation is not read, as PowerPoint leaves it out when it
-  prints or exports: it is one ``unread`` entry (``hidden_slide_not_read``). With ``pptx_hidden_slides`` it is read,
+  (``slide``, from 1), and every slide read has a ``pages`` entry (blank, hidden and missing
+  slides included), with ``document.page_count`` the length of the slide list. A slide hidden in
+  the presentation is not read, as PowerPoint leaves it out when it prints or exports: it is one
+  ``unread`` entry (``hidden_slide_not_read``). With ``pptx_hidden_slides`` it is read,
   and its blocks are flagged ``hidden_slide``.
 - **Reading order by position:** a slide's shapes are grouped into rows (shapes whose vertical
   extents overlap by half the smaller one), rows top to bottom, and within a row right to left
@@ -35,7 +37,7 @@ import defusedxml
 from defusedxml import ElementTree
 
 from heocr import repairs
-from heocr.contract import Block, Cell, Document, Unread, cap_span, page_limit
+from heocr.contract import Block, Cell, Document, Page, Unread, cap_span, page_limit
 from heocr.docx.numformat import hebrew_letter, hebrew_numeral, latin_letter, roman
 from heocr.docx.reader import DocxError, _Package, image_blocks
 from heocr.office_text import OfficeText
@@ -155,6 +157,11 @@ class _Deck:
             typ, target = rels.get(sld.get(R + "id", ""), ("", ""))
             if typ.endswith("/slide"):
                 self.slides.append(target)
+        size = root.find(P + "sldSz")
+        self.size = (
+            max(_num(size.get("cx")) if size is not None else 0.0, 0.0) / 12700,
+            max(_num(size.get("cy")) if size is not None else 0.0, 0.0) / 12700,
+        )
         self.rtl_attr = (root.get("rtl") or "").lower() in ("1", "true")
         self.default_style = root.find(P + "defaultTextStyle")
         self._layout_boxes: dict[str, dict] = {}
@@ -486,6 +493,8 @@ class _SlideReader:
         self.number = number
         self.part = part
         self.rtl = rtl
+        self.hidden = False
+        self.missing = False
         self.part_rels = {rid: target for rid, _, target in deck.pkg.rels(part)}
 
     def direction(self, text: str, rtl: bool | None) -> str | None:
@@ -549,9 +558,11 @@ class _SlideReader:
     def read(self) -> list[Block]:
         root = self.deck.xml(self.part)
         if root is None:
+            self.missing = True
             self.doc.unread.append(Unread(scope="block", reason="slide_missing", detail=f"slide {self.number}: its part is missing"))
             return []
         hidden = (root.get("show") or "1").lower() in ("0", "false")
+        self.hidden = hidden
         if hidden and not self.doc._pptx_hidden_slides:
             self.doc.unread.append(Unread(scope="block", reason="hidden_slide_not_read",
                                           detail=f"slide {self.number}: hidden in the presentation (read it with pptx_hidden_slides)"))
@@ -716,6 +727,25 @@ def _deck_is_rtl(deck: _Deck) -> bool:
     return votes[True] > votes[False]
 
 
+def _slide_page(deck: _Deck, index: int, reader: _SlideReader, blocks: list[Block]) -> Page:
+    """The slide's entry in the page inventory, blank and unread slides included."""
+    width, height = deck.size
+    flags = ["hidden_slide"] if reader.hidden else []
+    if reader.missing:
+        return Page(index, width, height, "empty", "none", {}, {"chars_total": 0, "chars_read": 0, "status": "unread"}, flags + ["slide_missing"])
+    if reader.hidden and not deck.doc._pptx_hidden_slides:
+        return Page(index, width, height, "empty", "none", {}, {"chars_total": 0, "chars_read": 0, "status": "unread"}, flags)
+    chars = 0
+    for block in blocks:
+        if block.role == "notes":
+            continue
+        texts = [cell.text for row in block.cells for cell in row] if block.kind == "table" else [block.text]
+        chars += sum(len("".join(text.split())) for text in texts)
+    if not blocks:
+        return Page(index, width, height, "empty", "office_xml", {}, {"chars_total": 0, "chars_read": 0, "status": "nothing_to_read"}, flags)
+    return Page(index, width, height, "T1", "office_xml", {}, {"chars_total": chars, "chars_read": chars, "status": "read"}, flags)
+
+
 def read_pptx(body: bytes, doc: Document) -> None:
     """Fill ``doc`` with the slides of a PPTX presentation."""
     doc.components["defusedxml"] = defusedxml.__version__
@@ -724,14 +754,19 @@ def read_pptx(body: bytes, doc: Document) -> None:
         rtl = _deck_is_rtl(deck)
         doc._rtl = rtl
         count = page_limit(doc, len(deck.slides))
-        doc.page_count = None
+        doc.page_count = len(deck.slides)
         blocks: list[Block] = []
+        pages: list[Page] = []
         for number, part in enumerate(deck.slides[:count], 1):
-            blocks += _SlideReader(deck, number, part, rtl).read()
+            reader = _SlideReader(deck, number, part, rtl)
+            slide_blocks = reader.read()
+            blocks += slide_blocks
+            pages.append(_slide_page(deck, number - 1, reader, slide_blocks))
     except (zipfile.BadZipFile, DocxError, PptxError, ElementTree.ParseError, defusedxml.DefusedXmlException) as exc:
         doc.unread.append(Unread(scope="document", reason="pptx_unreadable", detail=f"{type(exc).__name__}: {exc}"[:300]))
         doc.flags.append("not_read")
         return
+    doc.pages.extend(pages)
     doc.blocks.extend(blocks)
     doc.flags.append("deck_rtl" if rtl else "deck_ltr")
     if any("hidden_slide" in b.flags for b in blocks):
