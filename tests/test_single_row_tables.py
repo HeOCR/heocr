@@ -24,7 +24,7 @@ ROW = 26
 FIRST = [[40, 50, None], [60, 70, 80], [90, 50, None]]
 CONTINUED = [[100, 110, 120]]
 TEXTS = {40: "קיים לוח תורנויות", 50: "כן", 60: "נמצאה רשימה חתומה", 70: "לא", 80: "חסרה חתימה",
-         90: "מספר החדרים", 100: "הדלתות נעולות בלילה", 110: "לא נבדק בביקור", 120: "תקין", 130: "סיכום ביקור לדוגמה",
+         90: "מספר החדרים", 100: "הדלתות נעולות בלילה", 110: "לא נבדק השנה", 120: "תקין", 130: "סיכום ביקור לדוגמה",
          140: "המשך הדוח", 150: "בעמוד הבא"}
 
 
@@ -82,7 +82,7 @@ class SingleRowScanTablesTest(unittest.TestCase):
         tables = [b for b in doc.blocks if b.kind == "table"]
         self.assertEqual([t.page for t in tables], [0, 1])
         (continued,) = [t for t in tables if t.page == 1]
-        self.assertEqual(cells(continued), [["הדלתות נעולות בלילה", "לא נבדק בביקור", "תקין"]])
+        self.assertEqual(cells(continued), [["הדלתות נעולות בלילה", "לא נבדק השנה", "תקין"]])
         self.assertIn("table_short_grid", continued.flags)
         self.assertEqual(cells(tables[0])[1], ["נמצאה רשימה חתומה", "לא", "חסרה חתימה"])
         self.assertNotIn("table_short_grid", tables[0].flags)  # a grid as tall as a ruling is found as before
@@ -91,14 +91,14 @@ class SingleRowScanTablesTest(unittest.TestCase):
     def test_a_light_ruled_single_row_is_a_table_too(self) -> None:
         doc = heocr.extract(scans(page_image(CONTINUED, top=60, ruling=200)), tesseract=FAKE)
         (table,) = [b for b in doc.blocks if b.kind == "table"]
-        self.assertEqual(cells(table), [["הדלתות נעולות בלילה", "לא נבדק בביקור", "תקין"]])
+        self.assertEqual(cells(table), [["הדלתות נעולות בלילה", "לא נבדק השנה", "תקין"]])
 
     def test_a_row_of_column_names_and_one_row_is_one_table(self) -> None:
         # Two rows of 18 pt: the whole grid is shorter than a ruling's least length.
         doc = heocr.extract(scans(page_image([[130, 140, 150], CONTINUED[0]], top=80, row=18)), tesseract=FAKE)
         (table,) = [b for b in doc.blocks if b.kind == "table"]
         self.assertEqual(len(table.cells), 2)
-        self.assertEqual(cells(table)[1], ["הדלתות נעולות בלילה", "לא נבדק בביקור", "תקין"])
+        self.assertEqual(cells(table)[1], ["הדלתות נעולות בלילה", "לא נבדק השנה", "תקין"])
 
     def test_two_short_lines_side_by_side_at_the_top_of_a_page_stay_text(self) -> None:
         image = page_image(lines=[(400, 60, 540, 130), (120, 60, 300, 140), (400, 80, 540, 150), (120, 80, 300, 40)])
@@ -136,7 +136,7 @@ class SingleRowTextLayerTablesTest(unittest.TestCase):
                  for c, grey in enumerate(CONTINUED[0])]
         doc = heocr.extract(make_pdf([PdfPage(lines=lines, invisible=True, rasters=[(0, 0, 595, 842, image)])]), ocr=False)
         (table,) = [b for b in doc.blocks if b.kind == "table"]
-        self.assertEqual(cells(table), [["הדלתות נעולות בלילה", "לא נבדק בביקור", "תקין"]])
+        self.assertEqual(cells(table), [["הדלתות נעולות בלילה", "לא נבדק השנה", "תקין"]])
 
 
 if __name__ == "__main__":

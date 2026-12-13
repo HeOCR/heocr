@@ -84,7 +84,7 @@ SIZE = 10  # the synthetic font: every letter half an em wide, a space a quarter
 FORM_XS = [40, 220, 320, 555]  # comment | answer | question
 FORM_TOP, FORM_ROW = 300, 30
 FORM = [("קיים לוח תורנויות", "כן", "תקין"),
-        ("מספר הפריטים שנבדקו", "לא נבדק בביקור", ""),
+        ("מספר הפריטים שנבדקו", "לא נבדק השנה", ""),
         ("נמצאה רשימה חתומה", "לא", "חסרה חתימה")]
 
 
@@ -133,7 +133,7 @@ class MisplacedLayerWordsTest(unittest.TestCase):
         doc = heocr.extract(misplaced_layer_form(), ocr=False)
         (table,) = [b for b in doc.blocks if b.kind == "table"]
         cells = [[c.text for c in row] for row in table.cells]
-        self.assertEqual(cells[1], ["מספר הפריטים שנבדקו", "לא נבדק בביקור", ""])
+        self.assertEqual(cells[1], ["מספר הפריטים שנבדקו", "לא נבדק השנה", ""])
         self.assertNotIn("לא", cells[1][0])
         self.assertEqual(cells[0], ["קיים לוח תורנויות", "כן", "תקין"])  # the comment keeps its own column
         self.assertEqual(cells[2], ["נמצאה רשימה חתומה", "לא", "חסרה חתימה"])
