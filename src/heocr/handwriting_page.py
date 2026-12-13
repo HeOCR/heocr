@@ -22,9 +22,11 @@ of a handwritten page. This path finds the lines first and reads each with the h
    default, or a local ONNX line reader with the same inputs and outputs (for example a smaller model for phones),
    pinned by SHA-256. The lines are joined in reading order.
 
-A line that reads empty is reported unread (``handwriting_line_unread``); it never voids the page. When no line reads,
-the page takes ordinary OCR, flagged. ``mode="auto"`` reads only pages the geometry gate
-(``heocr.handwriting_geometry``) finds handwritten; ``"force"`` reads every image-only page this way.
+It behaves as the forced Kraken route does (``heocr.handwriting``). A line that reads as nothing is left out and
+counted (page flag ``handwriting_lines_unread``); it never voids the page. ``mode="force"`` (the default) reads every
+image-only page this way, and a page where no line reads is reported unread (``handwriting_forced_unread``), never
+read by print OCR instead. ``mode="auto"`` reads only the pages the geometry gate (``heocr.handwriting_geometry``)
+finds handwritten, and a page it cannot read takes ordinary OCR, flagged.
 
 Use it with ``extract(..., handwriting=HandwritingPageConfig("kraken-blla"))`` or ``heocr --hw-page-path kraken-blla``.
 Nothing here runs unless asked for: no segmenter cleared as a default exists yet.
@@ -359,16 +361,22 @@ class PageReading:
 
     @property
     def read(self) -> list[LineReading]:
-        return [reading for reading in self.lines if reading.text.strip()]
+        return [reading for reading in self.lines if reading.text]
 
     @property
     def text(self) -> str:
         return "\n".join(reading.text for reading in self.read)
 
+    @property
+    def lines_unread(self) -> int:
+        """Lines the segmenter found that gave no text, for any reason."""
+        return self.lines_detected - len(self.read)
+
     def counts(self) -> dict:
         return {"lines_detected": self.lines_detected, "lines_read": len(self.read),
-                "lines_empty": len(self.lines) - len(self.read), "lines_skipped": len(self.lines_skipped),
-                "lines_failed": len(self.lines_failed), "lines_unread_time_limit": len(self.lines_unread_time),
+                "lines_unread": self.lines_unread, "lines_empty": len(self.lines) - len(self.read),
+                "lines_skipped": len(self.lines_skipped), "lines_failed": len(self.lines_failed),
+                "lines_unread_time_limit": len(self.lines_unread_time),
                 "chars": sum(len(reading.text) for reading in self.read)}
 
 
@@ -392,7 +400,7 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> Pa
         except Exception:
             page.lines_failed.append(line)
             continue
-        page.lines.append(LineReading(line, text.strip(), confidence))
+        page.lines.append(LineReading(line, " ".join(text.split()), confidence))
     page.seconds_read = time.perf_counter() - started
     return page
 
@@ -403,14 +411,23 @@ def _is_handwritten(image) -> bool:
     return is_handwritten(image)
 
 
+def _bbox(line: TextLine, size) -> list[float]:
+    x0, y0, x1, y1 = line.bbox
+    return [max(0.0, x0), max(0.0, y0), min(float(size[0]), x1 + 1), min(float(size[1]), y1 + 1)]
+
+
 @dataclass
 class HandwritingPageReader:
-    """Keep the loaded segmenter and line reader, or their load failure, for one document."""
+    """Keep the loaded segmenter and line reader, or their load failure, for one document. ``read`` has the shape of
+    ``heocr.handwriting.HandwritingReader.read``: ``(status, OcrLine readings in reading order)``, an empty list when
+    the route failed; ``lines_unread`` counts the lines of the last reading that gave no text, ``last`` holds it."""
 
     config: HandwritingPageConfig
     segmenter: Segmenter | None = None
     reader: object | None = None
     load_failed: bool = False
+    lines_unread: int = 0
+    last: PageReading | None = None
 
     def _load(self) -> None:
         if self.segmenter is None and not self.load_failed:
@@ -418,61 +435,66 @@ class HandwritingPageReader:
                 self.segmenter = load_segmenter(self.config)
                 self.reader = load_line_reader(self.config.reader_model, self.config.reader_sha256)
             except Exception:
-                # Backend import, version and weight errors keep the ordinary OCR fallback.
+                # Backend import, version and weight errors: the page is unread (force) or takes ordinary OCR (auto).
                 self.segmenter, self.reader, self.load_failed = None, None, True
 
-    def read(self, doc, image) -> tuple[str, PageReading | None]:
+    def read(self, doc, image) -> tuple[str, list]:
         from heocr.ocr.regions import MAX_RENDER_PIXELS
+        from heocr.ocr.tesseract import OcrLine
 
+        self.lines_unread, self.last = 0, None
         if image.width > image.height and image.width ** 2 > MAX_RENDER_PIXELS:
-            return "handwriting_input_too_wide", None
+            return "hw_page_input_too_wide", []
         if time_up(doc):
-            return "handwriting_time_limit", None
+            return "hw_page_time_limit", []
         if self.config.mode == "auto":
             try:
                 detected = _is_handwritten(image)
             except Exception:
-                return "handwriting_detector_unavailable", None
+                return "hw_page_detector_unavailable", []
             if not detected:
-                return "handwriting_not_detected", None
+                return "hw_page_not_detected", []
         self._load()
         if self.segmenter is None:
-            return "handwriting_backend_unavailable", None
+            return "hw_page_segmenter_unavailable", []
         if time_up(doc):
-            return "handwriting_time_limit", None
+            return "hw_page_time_limit", []
         try:
             reading = read_lines(image, self.segmenter, self.reader, stop=lambda: time_up(doc))
         except Exception:
             # Do not include backend messages, which can contain paths or document text.
-            return "handwriting_backend_failed", None
+            return "hw_page_failed", []
+        self.last = reading
         if not reading.lines_detected:
-            return "handwriting_no_lines", None
+            return "hw_page_no_lines", []
         if not reading.read:
-            return "handwriting_page_no_text", None
-        return "handwriting_page_lines", reading
-
-
-def _bbox(line: TextLine, size) -> list[float]:
-    x0, y0, x1, y1 = line.bbox
-    return [max(0.0, x0), max(0.0, y0), min(float(size[0]), x1 + 1), min(float(size[1]), y1 + 1)]
+            return "hw_page_no_text", []
+        self.lines_unread = reading.lines_unread
+        return "hw_page_lines", [OcrLine(r.text, _bbox(r.line, image.size), [round(100 * r.confidence, 2)])
+                                 for r in reading.read]
 
 
 def read_page(doc: Document, image, page: Page, scale: float) -> bool:
-    """Read an image-only page line by line and append it; False (the page's flags annotated) to fall back to the
-    ordinary OCR."""
+    """Read an image-only page line by line and append it. When nothing is read: in force mode the page is reported
+    unread (``heocr.handwriting._forced_unread``), never read by print OCR; in auto mode False, the page's flags
+    annotated, for the ordinary OCR to read it."""
+    from heocr.handwriting import _forced_unread
     from heocr.ocr.regions import has_ink, short_for_ink
-    from heocr.ocr.tesseract import OcrLine, OcrResult
+    from heocr.ocr.tesseract import OcrResult
 
+    reader: HandwritingPageReader = doc._handwriting
+    force = reader.config.mode == "force"
     gray = image.convert("L")
     if not has_ink(gray):
-        page.flags.append("handwriting_no_ink")
-        return False
-    reader: HandwritingPageReader = doc._handwriting
-    status, reading = reader.read(doc, gray)
+        page.flags.append("hw_page_no_ink")
+        return _forced_unread(doc, page, "hw_page_no_ink") if force else False
+    status, readings = reader.read(doc, gray)
     page.flags.append(status)
-    if reading is not None:
-        page.signals["handwriting_page"] = {"segmenter": reader.config.segmenter, **reading.counts()}
-    if reading is None:
+    if reader.last is not None:
+        page.signals["handwriting_page"] = {"segmenter": reader.config.segmenter, **reader.last.counts()}
+    if not readings:
+        if force and not time_up(doc):
+            return _forced_unread(doc, page, status)
         if time_up(doc):
             page.route = "none"
             page.coverage.update(chars_read=0, status="unread")
@@ -494,36 +516,28 @@ def read_page(doc: Document, image, page: Page, scale: float) -> bool:
         doc.components["handwriting_reader:local"] = f"sha256:{config.reader_sha256}"
         tool = LOCAL_TOOL
     dpi = round(scale * 72, 1)
-
-    def points(line):
-        x0, y0, x1, y1 = (v / scale for v in _bbox(line, gray.size))
-        return [x0, y0, min(x1, page.width), min(y1, page.height)]
-
-    for line_reading in reading.read:
-        bbox = points(line_reading.line)
+    for read in readings:
+        x0, y0, x1, y1 = (v / scale for v in read.bbox)
+        bbox = [x0, y0, min(x1, page.width), min(y1, page.height)]
         doc.blocks.append(Block(
-            kind="text", source="ocr", tool=tool, page=page.index, text=line_reading.text, bbox=bbox, direction="rtl",
-            lines=[Line(line_reading.text, bbox)],
-            ocr={"status": "unverified", "engine": ENGINE, "lang": "heb", "dpi": dpi,
-                 "words": len(line_reading.text.split()), "mean_confidence": round(100 * line_reading.confidence, 2)},
-            flags=["ocr_unverified", "handwriting_page_lines"]))
-    unread = ([(line, "handwriting_line_unread") for line in
-               [r.line for r in reading.lines if not r.text.strip()] + reading.lines_skipped + reading.lines_failed]
-              + [(line, "time_limit") for line in reading.lines_unread_time])
-    for line, reason in unread:
-        doc.unread.append(Unread(scope="line", reason=reason, page=page.index, bbox=points(line)))
-    if unread:
+            kind="text", source="ocr", tool=tool, page=page.index, text=read.text, bbox=bbox, direction="rtl",
+            lines=[Line(read.text, bbox)],
+            ocr={"status": "unverified", "engine": ENGINE, "lang": "heb", "dpi": dpi, "words": len(read.text.split()),
+                 "mean_confidence": read.confidences[0]},
+            flags=["ocr_unverified", "hw_page_lines"]))
+    if reader.lines_unread:
         page.flags.append("handwriting_lines_unread")
-    if reading.lines_unread_time:
+        page.signals["handwriting_lines_unread"] = reader.lines_unread
+    if reader.last.lines_unread_time and "time_limit_reached" not in doc.flags:
         doc.flags.append("time_limit_reached")
-    short, outside = short_for_ink(gray, OcrResult([OcrLine(r.text, _bbox(r.line, gray.size)) for r in reading.read]))
+    short, outside = short_for_ink(gray, OcrResult(readings))
     if short:
         page.flags.append("ocr_short_for_ink")
         doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=page.index,
                                  detail=f"{outside:.0%} of the ink lies outside every OCR line"))
     page.signals.update(render_dpi=dpi, ocr_engine=ENGINE)
-    page.coverage.update(chars_read=0, chars_ocr=sum(len(r.text) for r in reading.read), ink_outside_ocr_share=outside,
-                         status="partial" if short or unread else "ocr")
+    page.coverage.update(chars_read=0, chars_ocr=sum(len(read.text) for read in readings),
+                         ink_outside_ocr_share=outside, status="partial" if short else "ocr")
     page.route = "ocr"
     doc.pages.append(page)
     return True

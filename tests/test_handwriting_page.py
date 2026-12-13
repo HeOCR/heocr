@@ -20,6 +20,7 @@ from heocr.handwriting_page import (
 )
 from heocr.ocr.tesseract import OcrLine, OcrResult
 from tests.synth.onnx_identity import identity_model
+from tests.test_handwriting import HandwritingTest
 
 PIN = "c" * 64
 ROWS = (40, 100, 160)  # invented line positions on the invented page
@@ -174,8 +175,9 @@ class ReadLinesTest(unittest.TestCase):
         reader = FakeReader(("שורה ראשונה", "", RuntimeError("invented")))
         reading = read_lines(invented_page(), FakeSegmenter(lines), reader)
         self.assertEqual(reading.text, "שורה ראשונה")
-        self.assertEqual(reading.counts(), {"lines_detected": 4, "lines_read": 1, "lines_empty": 1, "lines_skipped": 1,
-                                            "lines_failed": 1, "lines_unread_time_limit": 0, "chars": 11})
+        self.assertEqual(reading.counts(), {"lines_detected": 4, "lines_read": 1, "lines_unread": 3, "lines_empty": 1,
+                                            "lines_skipped": 1, "lines_failed": 1, "lines_unread_time_limit": 0,
+                                            "chars": 11})
         self.assertEqual(reader.crops[0].size, (321, 25))
 
 
@@ -187,7 +189,7 @@ class PagePathTest(unittest.TestCase):
         self.assertEqual(doc.text.strip().split("\n"), ["שורה ראשונה", "שורה שנייה", "שורה שלישית"])
         (page,) = doc.pages
         self.assertEqual((page.route, page.page_class), ("ocr", "T5"))
-        self.assertIn("handwriting_page_lines", page.flags)
+        self.assertIn("hw_page_lines", page.flags)
         self.assertEqual(page.signals["handwriting_page"]["lines_detected"], 3)
         self.assertEqual(page.signals["handwriting_page"]["lines_read"], 3)
         self.assertEqual(page.signals["ocr_engine"], "heocr-reader-handwriting")
@@ -200,15 +202,17 @@ class PagePathTest(unittest.TestCase):
         self.assertEqual(heocr.validate(record), [])
         self.assertEqual(record["pages"][0]["signals"]["handwriting_page"]["lines_detected"], 3)
 
-    def test_an_empty_line_is_reported_unread_and_does_not_void_the_page(self):
-        segmenter, reader = patched(reader=FakeReader(("שורה ראשונה", "", "שורה שלישית")))
+    def test_a_line_read_as_nothing_is_counted_and_does_not_void_the_page(self):
+        segmenter, reader = patched(reader=FakeReader(("שורה ראשונה", "  ", "שורה שלישית")))
         with segmenter, reader, patch("heocr.pdf.reader.engine_for", side_effect=AssertionError("no page OCR")):
             doc = heocr.extract(png(invented_page()), handwriting=HandwritingPageConfig("kraken-blla"))
         self.assertEqual(doc.text.strip().split("\n"), ["שורה ראשונה", "שורה שלישית"])
-        (unread,) = doc.unread
-        self.assertEqual((unread.scope, unread.reason), ("line", "handwriting_line_unread"))
-        self.assertIn("handwriting_lines_unread", doc.pages[0].flags)
-        self.assertEqual(doc.pages[0].coverage["status"], "partial")
+        (page,) = doc.pages
+        self.assertEqual(page.route, "ocr")
+        self.assertIn("handwriting_lines_unread", page.flags)
+        self.assertEqual(page.signals["handwriting_lines_unread"], 1)
+        self.assertEqual(page.signals["handwriting_page"]["lines_unread"], 1)
+        self.assertNotIn("handwriting_forced_unread", doc.flags)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
     def assert_ordinary_ocr(self, handwriting, flag):
@@ -222,32 +226,41 @@ class PagePathTest(unittest.TestCase):
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         return doc
 
-    def test_fallbacks_take_ordinary_ocr(self):
+    def failures(self):
+        return (("hw_page_no_text", FakeSegmenter(), FakeReader(("", "", ""))),
+                ("hw_page_no_lines", FakeSegmenter([]), FakeReader()))
+
+    def test_forced_page_with_nothing_read_is_unread_never_print_ocr(self):
         config = HandwritingPageConfig("kraken-blla")
-        cases = (
-            ("handwriting_page_no_text", FakeSegmenter(), FakeReader(("", "", ""))),
-            ("handwriting_no_lines", FakeSegmenter([]), FakeReader()),
-        )
-        for flag, segmenter, reader in cases:
+        for flag, segmenter, reader in self.failures():
             with self.subTest(flag=flag):
                 load_segmenter, load_reader = patched(segmenter, reader)
                 with load_segmenter, load_reader:
-                    self.assert_ordinary_ocr(config, flag)
+                    HandwritingTest.assert_forced_unread(self, png(invented_page()), flag, config)
         with patch("heocr.handwriting_page.load_segmenter", side_effect=RuntimeError("/private/model/path")):
-            doc = self.assert_ordinary_ocr(config, "handwriting_backend_unavailable")
+            doc = HandwritingTest.assert_forced_unread(self, png(invented_page()), "hw_page_segmenter_unavailable",
+                                                       config)
         self.assertNotIn("/private/", doc.to_json())
+
+    def test_auto_mode_failures_take_ordinary_ocr(self):
+        config = HandwritingPageConfig("kraken-blla", mode="auto")
+        for flag, segmenter, reader in self.failures():
+            with self.subTest(flag=flag):
+                load_segmenter, load_reader = patched(segmenter, reader)
+                with load_segmenter, load_reader, patch("heocr.handwriting_page._is_handwritten", return_value=True):
+                    self.assert_ordinary_ocr(config, flag)
 
     def test_auto_mode_reads_only_pages_the_geometry_gate_accepts(self):
         config = HandwritingPageConfig("kraken-blla", mode="auto")
         load_segmenter, load_reader = patched()
         with (load_segmenter as loaded, load_reader,
               patch("heocr.handwriting_page._is_handwritten", return_value=False)):
-            self.assert_ordinary_ocr(config, "handwriting_not_detected")
+            self.assert_ordinary_ocr(config, "hw_page_not_detected")
         loaded.assert_not_called()
         load_segmenter, load_reader = patched()
         with load_segmenter, load_reader, patch("heocr.handwriting_page._is_handwritten", return_value=True):
             doc = heocr.extract(png(invented_page()), handwriting=config)
-        self.assertIn("handwriting_page_lines", doc.pages[0].flags)
+        self.assertIn("hw_page_lines", doc.pages[0].flags)
 
     def test_default_extraction_never_takes_the_page_path(self):
         with patch("heocr.handwriting_page.load_segmenter") as load:
@@ -273,7 +286,7 @@ class PagePathTest(unittest.TestCase):
         doc = heocr.Document("", 0, "png", "invented")
         with patch("heocr.handwriting_page.load_segmenter") as load:
             reader = HandwritingPageReader(HandwritingPageConfig("kraken-blla"))
-            self.assertEqual(reader.read(doc, Image.new("L", (7000, 50), 255)), ("handwriting_input_too_wide", None))
+            self.assertEqual(reader.read(doc, Image.new("L", (7000, 50), 255)), ("hw_page_input_too_wide", []))
         load.assert_not_called()
 
 
@@ -336,7 +349,14 @@ class CliTest(unittest.TestCase):
             self.assertEqual(main([str(path), "--hw-page-path", "kraken-blla", "--handwriting", "x.safetensors",
                                    "--handwriting-sha256", PIN, "--handwriting-mode", "force"]), 1)
             self.assertEqual(main([str(path), "--hw-page-path", "heocr"]), 1)
+        with (TemporaryDirectory() as directory, contextlib.redirect_stdout(StringIO()), contextlib.redirect_stderr(stderr),
+              patch("heocr.handwriting_page.load_segmenter", side_effect=RuntimeError("unavailable")),
+              patch("heocr.pdf.reader.engine_for", side_effect=AssertionError("print OCR must not run"))):
+            path = Path(directory) / "page.png"
+            path.write_bytes(png(invented_page()))
+            self.assertEqual(main([str(path), "-f", "json", "--hw-page-path", "kraken-blla"]), 1)
         errors = stderr.getvalue()
+        self.assertIn("handwriting mode is force", errors)
         self.assertIn("require --hw-page-path", errors)
         self.assertIn("choose one", errors)
         self.assertIn("local model", errors)

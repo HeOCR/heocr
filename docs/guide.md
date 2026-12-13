@@ -1086,14 +1086,16 @@ In Python: `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("kraken-
 `reader_sha256` as on the command line. `heocr.handwriting_page.read_lines(image, segmenter, reader)` runs the three
 steps on one image without a document.
 
-Each line read is a block with `ocr.engine: heocr-reader-handwriting` and the flag `handwriting_page_lines`, its box
-the line's. The page's `signals.handwriting_page` holds the counts: `lines_detected` (the segmenter's lines),
-`lines_read`, `lines_empty`, `lines_skipped` (no usable polygon), `lines_failed`, `lines_unread_time_limit` and
-`chars`. A line that reads empty is reported in `unread` (`handwriting_line_unread`, with its box) and does not void
-the page. When the segmenter finds no line or no line reads, or the segmenter cannot be loaded, the page takes the
-ordinary OCR, and its flags say why (`handwriting_no_lines`, `handwriting_page_no_text`,
-`handwriting_backend_unavailable`). The segmenter's and the reader's checksums are in `producer.components`; no path
-is recorded.
+Each line read is a block with `ocr.engine: heocr-reader-handwriting` and the flag `hw_page_lines`, its box the
+line's. The page's `signals.handwriting_page` holds the counts: `lines_detected` (the segmenter's lines),
+`lines_read`, `lines_unread`, and of those `lines_empty`, `lines_skipped` (no usable polygon), `lines_failed` and
+`lines_unread_time_limit`, and `chars`. It behaves as forced handwriting does above: a line read as nothing is left
+out and counted (page flag `handwriting_lines_unread`, `signals.handwriting_lines_unread`) and never voids the page.
+In force mode a page where no line reads, or whose segmenter cannot be loaded, is reported unread
+(`handwriting_forced_unread`, with the route's status: `hw_page_no_lines`, `hw_page_no_text`,
+`hw_page_segmenter_unavailable`, ...), never read by print OCR instead, and the command exits with 1. In auto mode such
+a page takes the ordinary OCR, flagged with the same status. The segmenter's and the reader's checksums are in
+`producer.components`; no path is recorded.
 
 ## Whole-page VLM reading (opt-in heavy and light modes)
 
