@@ -28,5 +28,18 @@ companions while the others wait for theirs, mark the others `"hold": true` in `
 are still built, checked and smoke-tested, but not uploaded, and the read-back skips them and keeps the hold. Remove the
 hold, and push the next `vmodels-<n>`, once their publishers exist. A heocr release (`v<version>` tag) stops if any
 companion is still held.
+
+### A new model in a companion
+
+A published companion version is never changed or uploaded again. A retrained model goes out as the companion's next
+minor version (1.0.0 → 1.1.0):
+
+1. In `heocr.models`, set the model's new `sha256`, `size` and `url`, and the companion's new version in `COMPANIONS`.
+2. Set the same version in the companion's own `pyproject.toml`, in heocr's pin, and in `companions.lock.json` (files
+   `null`). `scripts/companions_lock.py check` must pass.
+3. Push the next `vmodels-<n>`, commit its read-back lock to the pull request, and merge it. The heocr release that
+   follows pins the new version.
+4. When an old version must be withdrawn (with its model's Hugging Face version), yank it on PyPI and TestPyPI. pip then
+   no longer picks it, except for an exact `==` pin; delete it only if even exact pins must stop working.
 - [ ] Install from PyPI in a fresh environment and run `scripts/package_smoke.py --require-models`.
 - [ ] Create the GitHub release from `docs/releases/X.Y.Z.md`, with the wheel, the sdist and `requirements-X.Y.Z.txt` attached.
