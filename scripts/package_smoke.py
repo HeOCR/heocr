@@ -7,14 +7,15 @@ Run from the repository root with the installed ``heocr`` (a wheel in a fresh ve
 The fixtures are the synthetic ones of the test suite (invented text only). The script checks:
 
 - **the installed package is the one under test,** not ``src/``;
-- **its declared dependencies** are exactly the core five;
+- **its declared dependencies** are exactly the core five and the five model companions, each at its pinned version;
 - **its licence files** (LICENSE and NOTICE) ship with it;
 - **the ``heocr`` entry point** reads a synthetic DOCX, PDF, HTML, XLSX and PPTX, and JSON output is a valid ``heocr_document.v1`` record;
 - **every runtime dependency's licence** is on the allow-list;
-- **the bundled model files** (the default recognizer, the photo detector, the flattener of photographed sheets and the line reader, heocr.models) match their pins, nothing
-  else of that kind rides along, and each file's licence and notice ship with the package. Without ``--require-models``
-  the files may be absent (a build from the source tree has none); with it, which the release build uses,
-  both must be there, and a clean model cache must not stop them from being found.
+- **the bundled model files** (the route recognizers, the photo detector, the flattener of photographed sheets and the line
+  readers, heocr.models) are in their companion packages (heocr.models.COMPANIONS) and match their pins, nothing else
+  of that kind rides along in heocr, and each file's licence and notice ship next to it. Without ``--require-models``
+  the files may be absent (companions built without them, as in CI); with it, which the release build uses, all must
+  be there, and a clean model cache must not stop them from being found.
 
 No OCR and no LibreOffice are needed. Exit code 0 means every check passed.
 """
@@ -54,12 +55,12 @@ def licence_of(dist) -> str:
 
 
 def check_models(require: bool) -> str:
-    """The bundled files: pinned, alone, and found with an empty model cache. Returns a line for the summary."""
+    """The bundled files: pinned, in their companions, and found with an empty model cache. Returns a line for the summary."""
     import heocr
     from heocr import models
 
     folder = Path(heocr.__file__).resolve().parent / "models_data"
-    bundled = [m for m in (*models.MODELS.values(), models.PHOTO_DETECTOR, models.SHEET_FLATTENER, models.LINE_READER, models.PRINT_LINE_READER, models.HANDWRITING_READER) if m.bundled]
+    bundled = [m for m in (*models.MODELS.values(), *models.other_files().values()) if m.bundled]
     from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256
     from heocr.ocr.ordernet import SHA256 as order_sha256
     from heocr.ocr.wayup import SHA256 as orient_sha256
@@ -73,27 +74,43 @@ def check_models(require: bool) -> str:
             fail(f"{name} is missing from the installed package or is not the pinned file")
         if not (folder / notice).is_file():
             fail(f"{notice} does not ship with the package")
-    names = {f"{m.name}{m.suffix}" for m in bundled} | set(own)
-    for stray in sorted(p.name for p in folder.iterdir() if p.suffix in (".traineddata", ".onnx", ".part") and p.name not in names):
-        fail(f"{stray} is in models_data but is not a bundled file")
+    heocr_own = {f"{m.name}{m.suffix}" for m in bundled if m.package is None} | set(own)
+    for stray in sorted(p.name for p in folder.iterdir() if p.suffix in (".traineddata", ".onnx", ".part") and p.name not in heocr_own):
+        fail(f"{stray} is in models_data but is not a file of heocr's own")
     present = []
+    homes = {}
+    for package, companion in sorted(models.COMPANIONS.items()):
+        try:
+            installed = metadata.version(companion.name)
+        except metadata.PackageNotFoundError:
+            fail(f"{companion.name} is not installed")
+        if installed != companion.version:
+            fail(f"{companion.name} {installed} is installed; heocr requires {companion.version}")
+        home = models.companion_dir(package)
+        if home is None or not (home / "manifest.json").is_file():
+            fail(f"{companion.name} has no manifest.json")
+        for path in home.iterdir():
+            if path.suffix in (".traineddata", ".onnx", ".part") and path.name not in {f"{m.name}{m.suffix}" for m in models.companion_models(package)}:
+                fail(f"{path.name} is in {companion.name} but is not one of its files")
+        homes[package] = home
     for model in bundled:
+        home = homes.get(model.package, folder)
         for kind in ("LICENSE", "NOTICE"):
-            if not (folder / f"{kind}.{model.name}").is_file():
-                fail(f"{kind}.{model.name} does not ship with the package")
-        path = folder / f"{model.name}{model.suffix}"
+            if not (home / f"{kind}.{model.name}").is_file():
+                fail(f"{kind}.{model.name} does not ship next to {model.name}")
+        path = home / f"{model.name}{model.suffix}"
         if not path.is_file():
             if require:
-                fail(f"{path.name} is not in the installed package")
+                fail(f"{path.name} is not installed in {path.parent.name}")
             continue
         if path.stat().st_size != model.size or models.sha256_of(path) != model.sha256:
             fail(f"{path.name} is not the pinned file")
-        present.append(model)
+        present.append((model, home))
     with tempfile.TemporaryDirectory() as empty:
-        os.environ["HEOCR_MODELS"] = empty  # nothing downloaded: the packaged copy must be found
-        for model in present:
-            if models.locate(model).parent != folder:
-                fail(f"{model.name} was not found in the package with an empty model cache")
+        os.environ["HEOCR_MODELS"] = empty  # nothing downloaded: the installed copy must be found
+        for model, home in present:
+            if models.locate(model).parent != home:
+                fail(f"{model.name} was not found in {home.name} with an empty model cache")
         if require:  # the handwriting reader, from the installed files only, must load
             from types import SimpleNamespace
 
@@ -101,9 +118,9 @@ def check_models(require: bool) -> str:
 
             doc = SimpleNamespace(flags=[], components={})
             if _reader(doc) is None:
-                fail("the handwriting reader does not load from the installed package")
-    return (f"{len(present)} of {len(bundled)} fetched model files, orient-v1.onnx, order.onnx, and the handwriting"
-            " reader's alphabet and priors")
+                fail("the handwriting reader does not load from the installed packages")
+    return (f"{len(present)} of {len(bundled)} model files in {len(homes)} companions, orient-v1.onnx, order.onnx, and the"
+            " handwriting reader's alphabet and priors")
 
 
 def main() -> None:
@@ -116,14 +133,21 @@ def main() -> None:
     if ROOT / "src" in location.parents:
         fail(f"heocr was imported from the source tree ({location}), not from the installed package")
     dist = metadata.distribution("heocr")
-    requires = {re.split(r"[ ;<>=!~\[]", r, maxsplit=1)[0].lower() for r in dist.requires or [] if "extra ==" not in r}
-    if requires != CORE:
-        fail(f"declared dependencies {sorted(requires)} are not the core {sorted(CORE)}")
+    from heocr.models import COMPANIONS
+
+    requirements = [r for r in dist.requires or [] if "extra ==" not in r]
+    requires = {re.split(r"[ ;<>=!~\[]", r, maxsplit=1)[0].lower() for r in requirements}
+    companions = {c.name for c in COMPANIONS.values()}
+    if requires != CORE | companions:
+        fail(f"declared dependencies {sorted(requires)} are not the core {sorted(CORE)} and the companions {sorted(companions)}")
+    for companion in COMPANIONS.values():
+        if f"{companion.name}=={companion.version}" not in requirements:
+            fail(f"heocr does not pin {companion.name}=={companion.version}")
     files = {Path(str(f)).name for f in dist.files or []}
     for name in ("LICENSE", "NOTICE"):
         if name not in files:
             fail(f"{name} does not ship with the package")
-    for name in sorted(CORE):
+    for name in sorted(CORE | companions):
         text = licence_of(metadata.distribution(name))
         if not ALLOWED.search(text) or re.search(r"\bGPL\b|General Public", text):
             fail(f"{name}'s licence is not on the allow-list: {text!r}")

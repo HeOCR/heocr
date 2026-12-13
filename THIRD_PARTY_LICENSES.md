@@ -94,9 +94,9 @@ heocr runs these when they are installed. It never bundles them. See NOTICE.
 | Tesseract OCR | Apache-2.0 | OCR (optional) |
 | LibreOffice | MPL-2.0 | DOC, RTF, ODT, ODS, XLS, ODP and PPT conversion (optional) |
 
-## Model files inside the wheel
+## Model files installed with heocr
 
-The release wheel holds three more model files by others or with parts by others besides HeOCR's own `orient-v1.onnx` above, which every install has. They are fetched at pinned revisions and checked by size and sha256 when the wheel is built; the repository does not hold them, so an install from GitHub has none of them. Each has its licence and notice next to it in `heocr/models_data/`. These facts are from the models' own Hugging Face pages; where a page gives no copyright line, none is written here.
+`pip install heocr` installs three more model files by others or with parts by others besides HeOCR's own `orient-v1.onnx` above, which every install has. Since 0.4.15 they are in heocr's companion packages (`heocr-models-modern`, `heocr-models-photo`), fetched at pinned revisions and checked by size and sha256 when the packages are built; the repository does not hold them. Each has its licence and notice next to it in its companion package, and in `heocr/models_data/`. These facts are from the models' own Hugging Face pages; where a page gives no copyright line, none is written here.
 
 | File | By | Licence | Source |
 |---|---|---|---|

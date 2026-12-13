@@ -134,7 +134,7 @@ class LoadTest(unittest.TestCase):
         self.assertIs(models.other_files()[models.LINE_READER.name], models.LINE_READER)
         self.assertTrue(models.PRINT_LINE_READER.bundled)  # since 0.4.10, the int8 v1.1
         self.assertIs(models.other_files()[models.PRINT_LINE_READER.name], models.PRINT_LINE_READER)
-        self.assertFalse(models.POINTED_LINE_READER.bundled)  # a download; pointed print falls back to the print reader
+        self.assertTrue(models.POINTED_LINE_READER.bundled)  # since 0.4.15, in heocr-models-pointed
         self.assertIs(models.other_files()[models.POINTED_LINE_READER.name], models.POINTED_LINE_READER)
         self.assertEqual(models.public_model_id(models.POINTED_LINE_READER.name), "heocr-reader-pointed-v1.0")
 

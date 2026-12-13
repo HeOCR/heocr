@@ -506,14 +506,14 @@ def _main(argv: list[str] | None = None) -> int:
         print(line, file=sys.stderr)
     if "photo_detector_unavailable" in doc.flags:
         print("heocr: this page looks like a photo, but the photo reader's file (ppocrv5_mobile_det.onnx) is not installed, "
-              "so it was read the ordinary way. Release wheels of heocr include it; otherwise run "
+              "so it was read the ordinary way. pip install heocr installs it (heocr-models-photo); otherwise run "
               "heocr --download-model ppocrv5_mobile_det once.", file=sys.stderr)
     if "print_line_reader_unavailable" in doc.flags:
         print("heocr: old, literary and pointed print is read better with its line reader, which is not installed. "
-              "Release wheels of heocr include it; otherwise run heocr --download-model heocr_lines_print once (17 MB).", file=sys.stderr)
+              "pip install heocr installs it (heocr-models-print); otherwise run heocr --download-model heocr_lines_print once (17 MB).", file=sys.stderr)
     if "pointed_line_reader_unavailable" in doc.flags:
         print("heocr: pointed print is read better with its own line reader, which is not installed, so the print line reader "
-              "read it. Run heocr --download-model pointed once (18 MB).", file=sys.stderr)
+              "read it. pip install heocr installs it (heocr-models-pointed); otherwise run heocr --download-model pointed once (18 MB).", file=sys.stderr)
     if "ocr_old_print_model_unavailable" in doc.flags:
         print("heocr: warning: the local P-hist v2 model is missing or failed its pin. Using router v2.", file=sys.stderr)
     if "ocr_hybrid_local_fallback" in doc.flags:

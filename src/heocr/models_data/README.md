@@ -2,9 +2,12 @@
 lines that stand or are upside down (`heocr/ocr/wayup.py`, which pins its sha256), Apache-2.0 like heocr.
 Notice: `NOTICE.orient-v1`. It is not fetched at build time.
 
-The release wheel bundles nine more files here, and nothing else. The release build fetches them by their
-pinned revision (`scripts/fetch_models.py`), checks their size and sha256 against `heocr/models.py`, and
-the repository does not hold them. A GitHub install has none of them.
+Since 0.4.15 the bundled model files are not here but in five companion packages on PyPI, which heocr requires
+at exact versions (`heocr.models.COMPANIONS`; `pip install heocr` installs them): `heocr-models-modern`,
+`heocr-models-print`, `heocr-models-pointed`, `heocr-models-photo` and `heocr-models-handwriting`. The release build
+fetches the files by their pinned revision (`scripts/fetch_models.py`), checks their size and sha256 against
+`heocr/models.py`, and stages each with its licence, notice and credits in `companions/<package>/`; the repository does
+not hold them. The licences and notices stay here too, the source of the companions' copies, and ship with heocr.
 
 - `heocr_modern_measured.traineddata`: the default recognizer for Hebrew OCR (HeOCR modern MEASURED, a
   Tesseract model). Licence: `LICENSE.heocr_modern_measured`. Notice: `NOTICE.heocr_modern_measured`.
@@ -29,9 +32,12 @@ the repository does not hold them. A GitHub install has none of them.
 - `heocr_lines_print.onnx`: the line reader of old, pointed and literary print, HeOCR's own (heocr-reader-print v1.1,
   an int8 copy of v1.0). Licence: `LICENSE.heocr_lines_print`. Notice: `NOTICE.heocr_lines_print`. Credits for the
   texts of its training sheets: `CREDITS.heocr_lines_print.txt`.
+- `heocr_lines_pointed.onnx`: the line reader of pointed print, HeOCR's own (heocr-reader-pointed v1.0, which continues
+  heocr-reader-print v1.1; in `heocr-models-pointed` with the print reader's notice and credits). Licence:
+  `LICENSE.heocr_lines_pointed`. Notice: `NOTICE.heocr_lines_pointed`.
 
-The cache (`$HEOCR_MODELS`, or the user's cache folder) is looked at first, then these files; the sha256
-of each is checked, and a wrong file in the cache does not hide a good one here.
+heocr looks for each file in its companion package first, then here, then in the cache (`$HEOCR_MODELS`, or the
+user's cache folder); the sha256 of each is checked, and a wrong file in one place does not hide a good one in another.
 
 When the default recognizer is missing (an install without the file), heocr falls back to stock
 Tesseract and records `routed_model_unavailable` (or `bundled_model_unavailable` when the model was
@@ -39,7 +45,8 @@ asked for by name). Without the detector, photos are read the old way and the do
 `photo_detector_unavailable`. Without the flattener, photos are read as the sheet lies and the document is
 flagged `sheet_flattener_unavailable`. Without the line reader, Tesseract reads scans alone and the document is
 flagged `line_reader_unavailable`. Without the line reader of old print, the modern one reads old print in its place, Tesseract
-reads literary and pointed print alone, and the document is flagged `print_line_reader_unavailable`. Without the handwriting reader, one-line images keep their print reading and the document is flagged
+reads literary and pointed print alone, and the document is flagged `print_line_reader_unavailable`. Without the line
+reader of pointed print, the print reader reads pointed print and the document is flagged `pointed_line_reader_unavailable`. Without the handwriting reader, one-line images keep their print reading and the document is flagged
 `handwriting_reader_unavailable`.
 
 These notices document models that are not in the wheel. They are optional downloads

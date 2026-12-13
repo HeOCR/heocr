@@ -1,7 +1,10 @@
 # Build and smoke-test a tagged release before publishing through PyPI Trusted Publishing.
 # Pull requests that change this workflow exercise the build without publishing.
-# Both indexes bind their publisher to this repository, workflow file, and environment.
-# TestPyPI must succeed before the same distributions are uploaded to PyPI.
+# Both indexes bind their publisher to this repository, workflow file, and environment: heocr's and, since 0.4.15,
+# those of its five model companions (heocr.models.COMPANIONS), which heocr requires at exact versions.
+# On each index the new companions go up before heocr, so no heocr is ever there without its models; a companion
+# version already on PyPI is checked against companions/companions.lock.json and never uploaded again.
+# TestPyPI must succeed before the same distributions are uploaded to PyPI; then the files on PyPI are read back.
 name: Publish
 
 on:
@@ -31,27 +34,35 @@ jobs:
           version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
       - run: python -m pip install build==1.6.1 twine==7.0.0
-      - name: Fetch the nine bundled model files at their pinned revisions
-        # The four Tesseract recognizers of the routes, the photo detector, the flattener of photographed sheets, the line readers of scans and of old print and the handwriting line reader go into the wheel and
-        # the sdist. They are never committed (git-ignored): the script fails if a download differs from its pinned size or sha256
-        # (heocr.models).
+      - name: The companion lock, heocr.models and pyproject.toml name the same companion versions
+        run: python scripts/companions_lock.py check
+      - name: Fetch the ten bundled model files at their pinned revisions into the companions
+        # The four Tesseract recognizers of the routes, the photo detector, the flattener of photographed sheets and the
+        # line readers of scans, old print, pointed print and handwriting go into the five companion packages, with
+        # their licences and manifests. They are never committed (git-ignored): the script fails if a download differs
+        # from its pinned size or sha256 (heocr.models).
         run: python scripts/fetch_models.py
-      - name: Build the wheel and source distribution
+      - name: Build heocr and the five companions, each a wheel and a source distribution
         shell: bash
         run: |
           export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           python -m build
-      - name: Each file stays under 98 MB, below PyPI's 100 MiB upload limit
-        # The bundled models make the wheel and the sdist about 97 MB. Fail here, before any upload, so that the next
-        # model is a decision (fetch on first need, or a limit raise) and not a release PyPI refuses.
+          python scripts/build_companions.py --out dist-companions
+      - name: Each file stays under 98 MB, below PyPI's 100 MiB upload limit (a warning above 60 MB)
+        # Fail here, before any upload, so that a growing model is a decision (split a companion, or a limit raise)
+        # and not a release PyPI refuses.
         shell: bash
-        run: python scripts/check_dist_size.py dist/*.whl dist/*.tar.gz
-      - run: python -m twine check --strict dist/*
-      - name: The wheel and the sdist hold exactly the pinned model files
+        run: python scripts/check_dist_size.py dist/* dist-companions/*
+      - run: python -m twine check --strict dist/* dist-companions/*
+      - name: heocr holds none of the model files; each companion holds exactly its pinned files
         shell: bash
         run: |
           python scripts/fetch_models.py --check-wheel dist/*.whl
           python scripts/fetch_models.py --check-sdist dist/*.tar.gz
+          for f in dist-companions/*.whl; do python scripts/fetch_models.py --check-wheel "$f"; done
+          for f in dist-companions/*.tar.gz; do python scripts/fetch_models.py --check-sdist "$f"; done
+      - name: Companions already on PyPI are the locked files; only new versions are uploaded
+        run: python scripts/companions_lock.py resolve --built dist-companions --upload upload-companions --published published-companions
       - name: The build did not change the tracked files or leave the model files for a commit
         shell: bash
         run: |
@@ -62,7 +73,7 @@ jobs:
           for kind in whl tar.gz; do
             venv="smoke-$kind"
             python -m venv "$venv"
-            "$venv/bin/python" -m pip install --quiet dist/*."$kind"
+            "$venv/bin/python" -m pip install --quiet --find-links upload-companions --find-links published-companions dist/*."$kind"
             "$venv/bin/python" -m pip check
             PATH="$PWD/$venv/bin:$PATH" "$venv/bin/python" scripts/package_smoke.py --require-models
           done
@@ -71,6 +82,11 @@ jobs:
           name: dist
           path: dist/
           if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: companions
+          path: upload-companions/
+          if-no-files-found: ignore  # none when every companion version is already on PyPI
 
   testpypi:
     needs: build
@@ -86,7 +102,23 @@ jobs:
         with:
           name: dist
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: companions
+          path: upload-companions/
+        continue-on-error: true  # absent when no companion is new
+      - id: new
+        shell: bash
+        run: echo "companions=$(ls upload-companions 2>/dev/null | wc -l | tr -d ' ')" >> "$GITHUB_OUTPUT"
+      - name: The new companions first
+        if: steps.new.outputs.companions != '0'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: upload-companions/
+          skip-existing: true  # a re-run after a partial upload; the read-back checks what PyPI holds
+      - name: Then heocr
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
 
@@ -104,4 +136,54 @@ jobs:
         with:
           name: dist
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: companions
+          path: upload-companions/
+        continue-on-error: true  # absent when no companion is new
+      - id: new
+        shell: bash
+        run: echo "companions=$(ls upload-companions 2>/dev/null | wc -l | tr -d ' ')" >> "$GITHUB_OUTPUT"
+      - name: The new companions first
+        if: steps.new.outputs.companions != '0'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          packages-dir: upload-companions/
+          skip-existing: true  # a re-run after a partial upload; the read-back checks what PyPI holds
+      - name: Then heocr
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+
+  readback:
+    # PyPI's heocr is the one built here, and its five companions are the locked or newly uploaded files. Writes the
+    # lock with every file recorded (commit it after the release) and requirements-<version>.txt with --hash lines (a
+    # GitHub release asset, for pip install --require-hashes).
+    needs: pypi
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: Read back from PyPI (its index can lag the upload by a minute)
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p readback
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            python scripts/companions_lock.py readback --dist dist --version "$version" \
+              --lock-out readback/companions.lock.json --requirements "readback/requirements-$version.txt" && exit 0
+            sleep 30
+          done
+          exit 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: readback
+          path: readback/
+          if-no-files-found: error

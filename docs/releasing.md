@@ -5,12 +5,14 @@ A heocr release goes out with figures on every held-out set of the [benchmark pa
 ## Release pull request
 
 - [ ] Open a release PR that changes only the version (`src/heocr/__init__.py`, `pyproject.toml`) and docs: README, guide, `CHANGELOG.md`, and Hebrew and English notes in `docs/releases/X.Y.Z.md`.
-- [ ] Run the full test suite on Linux, macOS and Windows, and `scripts/package_smoke.py --require-models` on a fresh install of a wheel built with the bundled models (`scripts/fetch_models.py`).
+- [ ] Run the full test suite on Linux, macOS and Windows, and `scripts/package_smoke.py --require-models` on a fresh install of a wheel built with the bundled models in its companions (`scripts/fetch_models.py`, `scripts/build_companions.py`, then `pip install --find-links dist-companions`).
+- [ ] If a bundled model changed, bump its companion's version in `heocr.models.COMPANIONS`, its `companions/<package>/pyproject.toml` and `__init__.py`, heocr's pin in `pyproject.toml`, and `companions/companions.lock.json` (the new version with `"wheel": null, "sdist": null`); `python scripts/companions_lock.py check` must pass. Minor for a file replaced or added, major for one removed or renamed. A new companion needs a pending trusted publisher on PyPI and TestPyPI before its first upload.
 - [ ] Squash-merge the release PR on green CI. Check that the merge commit's tree equals the PR head's tree.
 
 ## Publish
 
-- [ ] Push the annotated tag `vX.Y.Z` on the merge commit. The Publish workflow builds and smoke-tests the distributions, then uploads them to TestPyPI and PyPI (Trusted Publishing).
-- [ ] Check that the files on PyPI equal the workflow's artifacts by SHA-256.
+- [ ] Push the annotated tag `vX.Y.Z` on the merge commit. The Publish workflow builds and smoke-tests heocr and its five companions, checks each companion already on PyPI against the lock, then uploads the new companions and then heocr to TestPyPI and PyPI (Trusted Publishing).
+- [ ] Check that the files on PyPI equal the workflow's artifacts by SHA-256; the `readback` job does this and writes the full `companions.lock.json` and `requirements-X.Y.Z.txt` (with `--hash` lines).
+- [ ] If a companion was new, commit the read-back `companions.lock.json` to main.
 - [ ] Install from PyPI in a fresh environment and run `scripts/package_smoke.py --require-models`.
-- [ ] Create the GitHub release from `docs/releases/X.Y.Z.md`, with the wheel and sdist attached.
+- [ ] Create the GitHub release from `docs/releases/X.Y.Z.md`, with the wheel, the sdist and `requirements-X.Y.Z.txt` attached.

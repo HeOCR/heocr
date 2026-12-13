@@ -20,6 +20,25 @@ class CheckDistSizeTest(unittest.TestCase):
             self.assertEqual(check_dist_size.main([str(ok)]), 0)
             self.assertEqual(check_dist_size.main([str(ok), str(big)]), 1)
 
+    def test_a_file_over_60_mb_warns_but_passes(self) -> None:
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as folder:
+            big = Path(folder) / "heocr_models_x-1.0.0-py3-none-any.whl"
+            with big.open("wb") as f:
+                f.truncate(check_dist_size.WARN + 1)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(check_dist_size.main([str(big)]), 0)
+            self.assertIn("::warning title=Package over 60 MB::", out.getvalue())
+            with big.open("wb") as f:
+                f.truncate(check_dist_size.WARN)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(check_dist_size.main([str(big)]), 0)
+            self.assertNotIn("::warning", out.getvalue())
+
     def test_the_margin_is_below_pypis_limit(self) -> None:
         self.assertLess(check_dist_size.LIMIT, check_dist_size.PYPI_LIMIT)
         self.assertEqual(check_dist_size.main([]), 2)

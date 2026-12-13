@@ -40,6 +40,18 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   comes after the body. The warning stays only when ink is still left outside every line
   (`layer_scan_ink_outside_after_ocr` in the page's coverage). Pages whose layer covers its scan, and born-digital
   pages, are read as before.
+- **`pip install heocr` installs every default model, and heocr then works offline.** The bundled models moved out of
+  the heocr wheel into five data-only companion packages on PyPI, which heocr requires at exact versions:
+  `heocr-models-modern` (the default recognizer and the line reader of scans), `heocr-models-print` (the old-print and
+  literature recognizers and the print line reader), `heocr-models-pointed` (the pointed recognizer and
+  `heocr-reader-pointed` v1.0), `heocr-models-photo` (the photo detector and the sheet flattener) and
+  `heocr-models-handwriting` (the handwriting reader). Each is at most about 41 MB; the heocr wheel drops from about
+  97 MB to about 3 MB, so a growing model no longer threatens PyPI's 100 MiB limit. **Pointed print's own line reader
+  is now installed too**, so `heocr --download-model pointed` is no longer needed. heocr looks for a model in its
+  companion package first, then in `heocr/models_data/`, then in the download cache, and uses a file only if its SHA-256
+  is the one pinned in `heocr.models`. `companions/companions.lock.json` records the companions' files on PyPI; the
+  release build uploads a new companion version before heocr and checks one already on PyPI against the lock. An
+  install from GitHub now gets the models too, from PyPI. The release build warns when a package passes 60 MB.
 - **The default model reads a one-line image with the modern model alone, as 0.4.13 did.** Once the other kinds' models
   were bundled, the default's line-crop route read such images with all four and kept the best-scoring one; handwritten
   lines lost characters that way. Pages are routed as before, and `ocr_model="auto"` still reads a line with every kind;

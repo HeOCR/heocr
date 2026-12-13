@@ -62,7 +62,7 @@ The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with
 
 ## Photos of pages
 
-heocr reads a photographed page piece by piece, with a small text detector that finds the lines and table cells, and turns sideways pages upright. The detector's file is in the wheel; an install from GitHub lacks it, reads photos the ordinary way and says `photo_detector_unavailable` (`heocr --download-model ppocrv5_mobile_det` adds it). See [the guide](docs/guide.md#photographed-pages).
+heocr reads a photographed page piece by piece, with a small text detector that finds the lines and table cells, and turns sideways pages upright. The detector's file is installed with heocr (`heocr-models-photo`); an install without it reads photos the ordinary way and says `photo_detector_unavailable` (`heocr --download-model ppocrv5_mobile_det` adds it). See [the guide](docs/guide.md#photographed-pages).
 
 ## What a default run uses
 
@@ -70,10 +70,10 @@ heocr 0.4.6 from PyPI reads page images with these parts by default.
 
 | Part | Photos of pages, also inside PDFs | Scans, and images in documents |
 | --- | --- | --- |
-| **Finding the text** | PP-OCRv5 mobile detector, by PaddlePaddle (`ppocrv5_mobile_det.onnx`, in the wheel) | Tesseract's page segmentation; heocr finds the short pieces it leaves out |
-| **Bent sheets** | UVDoc (`uvdoc_flat_int8.onnx`, in the wheel) tells how a curled or steeply seen sheet lies; it is also read flat, and the surer reading stays | — |
+| **Finding the text** | PP-OCRv5 mobile detector, by PaddlePaddle (`ppocrv5_mobile_det.onnx`, installed with heocr) | Tesseract's page segmentation; heocr finds the short pieces it leaves out |
+| **Bent sheets** | UVDoc (`uvdoc_flat_int8.onnx`, installed with heocr) tells how a curled or steeply seen sheet lies; it is also read flat, and the surer reading stays | — |
 | **Which way up** | heocr's own classifier (`orient-v1.onnx`, in the package); the four quarter turns if the page still reads badly | The four quarter turns, when a page reads badly |
-| **Reading the letters** | `heocr-tess-modern-v1.0` (in the wheel), run by your Tesseract; heocr first levels each line and evens out the light | Tesseract lays out the scan and reads it with Modern MEASURED; `heocr-reader-modern-v1.0` rereads the lines it can handle |
+| **Reading the letters** | `heocr-tess-modern-v1.0` (installed with heocr), run by your Tesseract; heocr first levels each line and evens out the light | Tesseract lays out the scan and reads it with Modern MEASURED; `heocr-reader-modern-v1.0` rereads the lines it can handle |
 | **Numbers** | Doubtful ones are cut out and read again by the same recognizer and by Tesseract's `eng` model | Read a second time with Tesseract's `eng` model |
 | **Order of the text** | heocr's rules: columns from the right, an open book's right page first | Tesseract's order and heocr's rules; heocr reads the two pages of a PDF spread one after the other. On scans a small order network (`order.onnx`, in the package) puts the lines in order, the rules where it is unsure; `--reading-order rules` leaves it to the rules |
 | **Tables** | heocr's rules: rows and columns from the places of the pieces | heocr finds ruled tables and reads them cell by cell; a page whose tables come out misread is read again as a photo is |
@@ -84,16 +84,16 @@ A PDF page with a good text layer, and an office or web file, is read by heocr's
 ## Automatic OCR routing
 
 When no model is named, raster Hebrew with sustained vowel marks is read with
-the pointed model, which is in the release wheel. heocr samples up to three pages before
+the pointed model, which is installed with heocr. heocr samples up to three pages before
 reading (first, middle and last) and needs five marked lines, at least a third
 of those checked. `options.ocr.model_route` then says `sustained_vowel_marks`
-and names the requested default model. `heocr --download-model pointed` adds
-pointed print's own line reader (18 MB); without it the print line reader
+and names the requested default model. Pointed print's own line reader
+(18 MB) is installed with heocr too; without it the print line reader
 reads pointed lines. Use `--no-ocr-pointed` or `ocr_pointed=False`
 to keep the default model.
 
 Automatic routing is experimental. Opt in with `--ocr-model auto`, or name a
-print kind. The four measured models are in the release wheel, so neither needs
+print kind. The four measured models are installed with heocr, so neither needs
 a download:
 
 ```sh
@@ -103,10 +103,10 @@ heocr book.pdf --ocr-model old-print
 
 In Python, pass the same selector to `heocr.extract("scan.pdf", ocr_model="auto")`.
 On eligible OCR pages, Automatic uses the line reader for the chosen model.
-Each print kind's 5.7 MB Tesseract model and the line reader they share are in
-the release wheel; only pointed print's own line reader is a download
-(`heocr --download-model pointed`). Downloads are checked against their pinned
-sizes and SHA-256 digests. Extraction runs
+Each print kind's 5.7 MB Tesseract model, the line reader they share and pointed
+print's own line reader are installed with heocr, in its model companion packages
+(`heocr-models-*` on PyPI, which `pip install heocr` brings). Every model file is
+checked against its pinned size and SHA-256 digest. Extraction runs
 offline. On an Apple M4 core the modern line reader adds about 0.5 to 1 second
 per scan page. See the [guide](docs/guide.md#the-line-reader-of-scans).
 

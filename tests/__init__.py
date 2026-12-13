@@ -23,6 +23,11 @@ for _file in PACKAGED_DIR.iterdir():
     if _file.is_file() and _file.name not in _FETCHED and not _file.name.endswith(".part"):
         shutil.copyfile(_file, Path(_NO_PACKAGED_FILES) / _file.name)
 models.bundled_dir = lambda: Path(_NO_PACKAGED_FILES)
+# Since 0.4.15 the bundled files are in the companion packages (heocr.models.COMPANIONS), which a developer may have
+# installed with their files: while the suite runs, none is found. Tests of the companion lookup patch
+# ``heocr.models.companion_dir`` themselves; COMPANION_DIR is the real lookup.
+COMPANION_DIR = models.companion_dir
+models.companion_dir = lambda package: None
 # Likewise the download cache: the default model is now one a developer may well have downloaded, so a test that
 # does not set HEOCR_MODELS itself reads an empty cache, not the user's. (A subprocess started by a test inherits it.)
 _NO_CACHED_FILES = tempfile.mkdtemp(prefix="heocr-no-cached-files-")

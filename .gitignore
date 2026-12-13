@@ -11,3 +11,11 @@ src/heocr/models_data/*.onnx
 !src/heocr/models_data/orient-v1.onnx
 !src/heocr/models_data/order.onnx
 src/heocr/models_data/*.part
+# The companion packages' model files, notices and manifest are staged by scripts/fetch_models.py, never committed.
+companions/*/src/*/*
+!companions/*/src/*/__init__.py
+companions/*/build/
+dist-companions/
+upload-companions/
+published-companions/
+readback/
