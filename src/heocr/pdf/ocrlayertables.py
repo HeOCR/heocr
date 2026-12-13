@@ -21,7 +21,7 @@ def _faint_siblings(gray, scale: float, known: list[Table]) -> list[Table]:
         return []
     found = []
     for table in _tables_at(gray, scale, level):
-        if len(table.rows) < 2 or not any(
+        if (len(table.rows) < 2 and "table_short_grid" not in table.flags) or not any(
             len(grid.xs) >= 3 and len(table.xs) == len(grid.xs)
             and all(abs(a - b) <= SNAP for a, b in zip(table.xs, grid.xs)) for grid in known
         ):

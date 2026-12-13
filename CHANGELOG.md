@@ -13,6 +13,14 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   over blank paper goes to the cell where its print is, the ink no other layer word covers. Comments stay in their own
   column, and words over their print are placed as before. Such a table is flagged `table_layer_words_placed_by_image`.
   The layer's own missing spaces are not restored.
+- **A ruled table of one row on a scan is a table.** A ruling found in a page image is at least 40 pt long, so that
+  letters' strokes are not taken for rulings; the upright lines of a table shorter than that, such as one row under a
+  heading or the last row of a table carried over to the top of the next page, were never found, and its cells came out
+  as loose lines. Such an upright line now counts where it runs from one long horizontal ruling to the next, for a
+  closed grid of two columns or more that no taller table already holds. The grid is flagged `table_short_grid`. This
+  applies to scans and to scans under someone else's OCR layer, light-ruled forms included; PDFs that draw their
+  rulings as paths found such tables already. Text between two rules with no upright line, a box of one cell and short
+  lines side by side stay text.
 - **The default model reads a one-line image with the modern model alone, as 0.4.13 did.** Once the other kinds' models
   were bundled, the default's line-crop route read such images with all four and kept the best-scoring one; handwritten
   lines lost characters that way. Pages are routed as before, and `ocr_model="auto"` still reads a line with every kind;
