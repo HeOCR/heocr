@@ -540,6 +540,12 @@ def _main(argv: list[str] | None = None) -> int:
         if "print_line_reader_unavailable" in doc.flags:
             print("heocr: old, literary and pointed print is read better with its line reader, which is not installed. "
                   "Release wheels of heocr include it; otherwise run heocr --download-model heocr_lines_print once (17 MB).", file=sys.stderr)
+        if "handwriting_forced_unread" in doc.flags:
+            pages = sorted({item.page + 1 for item in doc.unread if item.reason == "handwriting_forced_unread" and item.page is not None})
+            print(f"heocr: {name + ': ' if len(outputs) > 1 else ''}handwriting mode is force, and the handwriting route could not read page(s) "
+                  f"{', '.join(map(str, pages))}; they are left unread, not read with print OCR (see unread in the JSON record).",
+                  file=sys.stderr)
+            status = 1
         if "pointed_line_reader_unavailable" in doc.flags:
             print("heocr: pointed print is read better with its own line reader, which is not installed, so the print line reader "
                   "read it. Run heocr --download-model pointed once (18 MB).", file=sys.stderr)
