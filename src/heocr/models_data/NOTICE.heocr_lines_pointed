@@ -1,0 +1,21 @@
+heocr-reader-pointed v1.0 (heocr-reader-pointed-v1.0.onnx), HeOCR's line reader for printed Hebrew with niqqud.
+sha256 6c9e37bdc6703603ff6ba27cd9e6a1ca09298f36574bbf8ae870611d38d0bc69, 17,897,531 bytes.
+The weights are licensed under the Apache License, Version 2.0.
+
+It continues heocr-reader-print v1.1 (https://huggingface.co/HeOCR/heocr-reader-print, Apache-2.0), whose training
+data and credits are listed in that model's NOTICE.
+
+Further training used:
+- lines drawn by HeOCR's generators with open fonts (no font is distributed with the model), with texts from:
+  - Project Ben-Yehuda (https://benyehuda.org) and its volunteers: public-domain works, through HeOCR's htext
+    collection (CC0 1.0);
+  - Sefaria (https://www.sefaria.org): texts marked public domain or CC0;
+  - the plenary records of the Knesset and the laws of the State of Israel, which Israeli law excludes from
+    copyright (section 6 of the Copyright Act, 2007);
+  - niqqud added by Dicta's dicta-il/dictabert-large-char-menaked (https://huggingface.co/dicta-il/dictabert-large-char-menaked),
+    CC BY 4.0, credit Dicta - The Israel Center for Text Analysis;
+- line images cut from private photos of a printed Bible, with the text of the Westminster Leningrad Codex
+  (public domain). The photos and line images are not distributed;
+- lines cut from public-domain scans of the Letteris Bible;
+- lines cut from public-domain scans of prayer books on Wikimedia Commons (https://commons.wikimedia.org):
+  Siddur Farḥi (1917), Siddur Torah Ohr (5656), Siddur Seder HaAvodah, and the Vilna Gaon's siddur (1895).

@@ -1,0 +1,36 @@
+# A data-only companion of heocr: model files, their licences and a manifest. heocr requires it at this exact
+# version; heocr's release build fetches the files by their pins in heocr.models and builds this package
+# (scripts/fetch_models.py, docs/releasing.md). The version is kept equal to heocr.models.COMPANIONS by a test.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "heocr-models-modern"
+version = "1.0.0"
+description = "HeOCR's models for modern documents: the Tesseract recognizer and the line reader"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["src/heocr_models_modern/LICENSE.*", "src/heocr_models_modern/NOTICE.*"]
+authors = [
+  { name = "HeOCR maintainers" },
+]
+keywords = ["hebrew", "ocr", "heocr", "model"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Natural Language :: Hebrew",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Text Processing :: Linguistic",
+]
+
+[project.urls]
+Source = "https://github.com/HeOCR/heocr/tree/main/companions/heocr_models_modern"
+Models = "https://huggingface.co/HeOCR"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+heocr_models_modern = ["*.traineddata", "*.onnx", "manifest.json", "LICENSE.*", "NOTICE.*", "CREDITS.*", "MODEL_CARD.*"]

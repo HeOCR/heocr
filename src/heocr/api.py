@@ -296,12 +296,12 @@ def extract(
     its text stays where the reader is unsure. That holds for pages without a usable text layer that are
     no photos, read with the default model (not with ``auto``, which may choose another). It needs the reader (``heocr --download-model heocr_lines_modern``).
     Old, literary and pointed print (``ocr_model="old-print"``, ``"modern-literature"``, ``"pointed"``) has a reader of its own, also for pages that
-    look like photos. The release wheel includes it (heocr-reader-print v1.1) and each kind's model; ``heocr --download-model old-print`` (or ``modern-literature``, ``pointed``)
-    fetches the kind's files into the cache, in Python ``for name in heocr.models.files_for("old-print"): heocr.models.download(name)``. Without the reader (an install from
-    source without ``scripts/fetch_models.py``) the
+    look like photos. ``pip install heocr`` installs it (heocr-reader-print v1.1) and each kind's model, in the companion packages; ``heocr --download-model old-print`` (or ``modern-literature``, ``pointed``)
+    fetches the kind's files into the cache, in Python ``for name in heocr.models.files_for("old-print"): heocr.models.download(name)``. Without the reader (an install with the
+    companions built without their files) the
     bundled modern reader stands in for old print (``modern_line_reader_for_print``), Tesseract reads literary and pointed print
     alone, and the document is flagged ``print_line_reader_unavailable``.
-    Pointed print has a reader of its own (heocr-reader-pointed v1.0, a download that ``files_for("pointed")`` includes);
+    Pointed print has a reader of its own (heocr-reader-pointed v1.0, installed with heocr since 0.4.15, in heocr-models-pointed);
     without it the print reader reads pointed print and the document is flagged ``pointed_line_reader_unavailable``.
     ``ocr_line_reader=False`` leaves the reading to Tesseract.
     ``join_paragraphs`` (on by default) makes the text, Markdown and Word views join the printed lines of an OCR

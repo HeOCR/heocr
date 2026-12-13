@@ -30,12 +30,20 @@ classifiers = [
 ]
 # The core stays permissive (decision 0020): no copyleft dependency in the default install.
 # numpy and onnxruntime read photos (heocr.ocr.pieces) and are imported only then.
+# The heocr-models-* companions hold the bundled model files (heocr.models.COMPANIONS), each a data-only wheel well under
+# PyPI's 100 MiB limit; pinned exactly, and every file is checked against its sha256 in heocr.models before use. Their
+# wheel hashes on PyPI are in companions/companions.lock.json; scripts/companions_lock.py check keeps the three in step.
 dependencies = [
   "defusedxml>=0.7",
   "numpy>=1.26",
   "onnxruntime>=1.20",
   "pypdfium2>=5.14",
   "Pillow>=10",
+  "heocr-models-handwriting==1.0.0",
+  "heocr-models-modern==1.0.0",
+  "heocr-models-photo==1.0.0",
+  "heocr-models-pointed==1.0.0",
+  "heocr-models-print==1.0.0",
 ]
 
 [project.optional-dependencies]
@@ -72,8 +80,9 @@ include = ["heocr*"]
 heocr = [
     "py.typed",
   "schemas/*.json",
-  "models_data/*.traineddata",
-  "models_data/*.onnx",
+  # heocr's own small models; the bundled ones are in the companion packages since 0.4.15.
+  "models_data/order.onnx",
+  "models_data/orient-v1.onnx",
   "models_data/LICENSE.*",
   "models_data/NOTICE.*",
   "models_data/CREDITS.*",

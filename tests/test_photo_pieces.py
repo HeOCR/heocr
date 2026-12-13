@@ -901,10 +901,10 @@ class DetectorFileTest(unittest.TestCase):
             self.assertEqual(found[0], Path(folder) / "packaged" / "ppocrv5_mobile_det.onnx")
             self.assertEqual(doc.flags, [])
 
-    def test_the_cache_comes_first_and_a_wrong_file_in_it_does_not_hide_the_packaged_one(self):
+    def test_the_packaged_copy_comes_first_and_a_wrong_file_in_the_cache_does_not_hide_it(self):
         with tempfile.TemporaryDirectory() as folder:
             _, found, _ = self.detector_in(Path(folder) / "cache", Path(folder) / "packaged", b"made up detector", b"made up detector")
-            self.assertEqual(found[0].parent.name, "cache")
+            self.assertEqual(found[0].parent.name, "packaged")
         with tempfile.TemporaryDirectory() as folder:
             doc, found, _ = self.detector_in(Path(folder) / "cache", Path(folder) / "packaged", b"a partial download", b"made up detector")
             self.assertEqual(found[0].parent.name, "packaged")
