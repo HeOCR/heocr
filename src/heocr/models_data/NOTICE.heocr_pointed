@@ -1,7 +1,7 @@
-heocr_pointed.traineddata (heocr-tess-pointed v1.0), bundled in the heocr wheel.
-sha256 55440680250a183c875211ae18d5b502cccfe761ef3fbd9121a1fda236418bdb, 5,678,607 bytes.
+heocr_pointed.traineddata (heocr-tess-pointed v1.1), bundled in the heocr wheel.
+sha256 6a549f83591f43c5b4f0311aa343f896b8504cfda8a1b03406ba9ea4feed9649, 5,678,607 bytes.
 The notice below is the model release's own NOTICE file, unchanged, from
-https://huggingface.co/HeOCR/heocr-tess-pointed at revision 729d1dd7202b29dae8985bcaa229788aa13c0256.
+https://huggingface.co/HeOCR/heocr-tess-pointed at revision ff87060aa2e54c916e5bafb0a847051f7151a692.
 The model is licensed under the Apache License, Version 2.0 (LICENSE.heocr_pointed).
 
 ----
@@ -38,8 +38,8 @@ The example pages in examples/ use public-domain scans from Wikimedia Commons (N
 of Israel) with reference text from Hebrew Wikisource (CC BY-SA 4.0). Examples are generated
 locally by the scripts and not distributed in this repository.
 
-HeOCR Pointed MEASURED v1.0, modified Tesseract weights distributed by HeOCR under Apache-2.0.
-Training continued from HeOCR P-hist v1.1, a derivative of Rivok Full.
+heocr-tess-pointed v1.1 (formerly HeOCR Pointed MEASURED), modified Tesseract weights distributed by HeOCR under Apache-2.0.
+Training continued from an unreleased HeOCR retrain of the old-print model, a derivative of Rivok Full.
 Rivok Full model and code: https://github.com/RivoksLab/tesseract-heb-rivok
 Rivok Full model card and weights: https://huggingface.co/Rivok/tesseract-heb-rivok
 Rivok v2 line-pair replay: https://huggingface.co/datasets/Rivok/tesseract-heb-rivok-v2-lines

@@ -11,7 +11,14 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   The blocks after an explicit break now carry their page, the text shows the form feed between the pages, and the
   export writes the break back. A document with no explicit break still carries no page: where Word's own flow
   breaks is not calculated.
-
+- **The literature and pointed Tesseract models are retrained: `heocr-tess-literature` v1.1 and `heocr-tess-pointed`
+  v1.1** (`sha256:bd371300…` and `sha256:6a549f83…`, bundled in the wheel as before). Both were retrained after every
+  training line cut from the scanned pages of the Rivok benchmark was removed, and lines from one book whose
+  public-domain status in Israel could not be confirmed with them; the removed lines were replaced from the same public
+  sources. Pointed v1.1 now continues a retrain of the old-print model done with the same cleaning, not P-hist v1.1.
+  The model IDs are `heocr-tess-literature-v1.1` and `heocr-tess-pointed-v1.1`; the print-kind names
+  (`modern-literature`, `pointed`) and the former IDs still work. These versions have no Zenodo DOI yet. See the
+  model cards on Hugging Face.
 - **The command line reads several files in one call.** `heocr a.png b.png c.pdf -o out/` writes one result per
   input into the folder (`out/a.txt`, `out/b.txt`, `out/c.txt`; the suffix follows `-f`). One file behaves exactly
   as before. A file that fails is reported and the rest still read; the exit status is then 1.

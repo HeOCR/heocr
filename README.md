@@ -115,8 +115,8 @@ per scan page. See the [guide](docs/guide.md#the-line-reader-of-scans).
 | --- | --- | --- |
 | `modern-documents` | [heocr-tess-modern v1.0](https://huggingface.co/HeOCR/heocr-tess-modern/tree/d3a9c4214bfd04ff9701e724057853d272703c92) | [10.5281/zenodo.24615080](https://doi.org/10.5281/zenodo.24615080) |
 | `old-print` | [heocr-tess-oldprint v1.1](https://huggingface.co/HeOCR/heocr-tess-oldprint/tree/d0b76e181a541ff8f94fab0b00fe95bd95a4f284) | [10.5281/zenodo.24581274](https://doi.org/10.5281/zenodo.24581274) |
-| `modern-literature` | [heocr-tess-literature v1.0](https://huggingface.co/HeOCR/heocr-tess-literature/tree/3d0ac705c1160de30655d981e66474e9c396e2b2) | [10.5281/zenodo.24620176](https://doi.org/10.5281/zenodo.24620176) |
-| `pointed` | [heocr-tess-pointed v1.0](https://huggingface.co/HeOCR/heocr-tess-pointed/tree/729d1dd7202b29dae8985bcaa229788aa13c0256) | [10.5281/zenodo.24620184](https://doi.org/10.5281/zenodo.24620184) |
+| `modern-literature` | [heocr-tess-literature v1.1](https://huggingface.co/HeOCR/heocr-tess-literature/tree/ccac07846d66dcf6d408df3633a561916ea0b6b8) | none yet |
+| `pointed` | [heocr-tess-pointed v1.1](https://huggingface.co/HeOCR/heocr-tess-pointed/tree/ff87060aa2e54c916e5bafb0a847051f7151a692) | none yet |
 
 The model cards describe the held-out measurements for the individual weights.
 Automatic uses modern documents for born-digital inputs. For scans, it checks
