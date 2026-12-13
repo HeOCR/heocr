@@ -90,9 +90,52 @@ jobs:
           path: upload-companions/
           if-no-files-found: ignore  # none when every companion version is already on PyPI
 
-  testpypi:
+  testpypi-companions:
+    # Each new companion version, uploaded under its own environment (skip-existing: a re-run after a partial upload;
+    # the read-back checks what PyPI holds). A companion already on PyPI is in published-companions, never uploaded.
     needs: build
     if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        # One GitHub environment per companion: PyPI's pending trusted publishers must differ in their configuration.
+        # heocr-models-modern shares heocr's (pypi, testpypi). companions_lock.py check keeps this list to COMPANIONS.
+        include:
+          - {package: heocr_models_handwriting, pypi: pypi-models-handwriting, testpypi: testpypi-models-handwriting}
+          - {package: heocr_models_modern, pypi: pypi, testpypi: testpypi}
+          - {package: heocr_models_photo, pypi: pypi-models-photo, testpypi: testpypi-models-photo}
+          - {package: heocr_models_pointed, pypi: pypi-models-pointed, testpypi: testpypi-models-pointed}
+          - {package: heocr_models_print, pypi: pypi-models-print, testpypi: testpypi-models-print}
+    environment:
+      name: ${{ matrix.testpypi }}
+      url: https://test.pypi.org/p/${{ matrix.package }}
+    permissions:
+      id-token: write  # Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: companions
+          path: upload-companions/
+        continue-on-error: true  # absent when no companion is new
+      - id: new
+        shell: bash
+        run: |
+          mkdir -p upload
+          find upload-companions -maxdepth 1 -name "${{ matrix.package }}-*" -exec cp {} upload/ \; 2>/dev/null || true
+          echo "files=$(ls upload | wc -l | tr -d ' ')" >> "$GITHUB_OUTPUT"
+      - name: Upload ${{ matrix.package }}
+        if: steps.new.outputs.files != '0'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: upload/
+          skip-existing: true
+
+  testpypi:
+    # heocr itself, after its companions; skipped for a vmodels-<n> tag (the companions alone).
+    needs: testpypi-companions
+    if: github.ref_type == 'tag' && !startsWith(github.ref_name, 'vmodels-')
     runs-on: ubuntu-latest
     environment:
       name: testpypi
@@ -104,6 +147,33 @@ jobs:
         with:
           name: dist
           path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  pypi-companions:
+    # Each new companion version, uploaded under its own environment (skip-existing: a re-run after a partial upload;
+    # the read-back checks what PyPI holds). A companion already on PyPI is in published-companions, never uploaded.
+    needs: [testpypi-companions, testpypi]
+    if: always() && github.ref_type == 'tag' && needs.testpypi-companions.result == 'success' && (needs.testpypi.result == 'success' || (needs.testpypi.result == 'skipped' && startsWith(github.ref_name, 'vmodels-')))
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        # One GitHub environment per companion: PyPI's pending trusted publishers must differ in their configuration.
+        # heocr-models-modern shares heocr's (pypi, testpypi). companions_lock.py check keeps this list to COMPANIONS.
+        include:
+          - {package: heocr_models_handwriting, pypi: pypi-models-handwriting, testpypi: testpypi-models-handwriting}
+          - {package: heocr_models_modern, pypi: pypi, testpypi: testpypi}
+          - {package: heocr_models_photo, pypi: pypi-models-photo, testpypi: testpypi-models-photo}
+          - {package: heocr_models_pointed, pypi: pypi-models-pointed, testpypi: testpypi-models-pointed}
+          - {package: heocr_models_print, pypi: pypi-models-print, testpypi: testpypi-models-print}
+    environment:
+      name: ${{ matrix.pypi }}
+      url: https://pypi.org/p/${{ matrix.package }}
+    permissions:
+      id-token: write  # Trusted Publishing
+    steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: companions
@@ -111,23 +181,21 @@ jobs:
         continue-on-error: true  # absent when no companion is new
       - id: new
         shell: bash
-        run: echo "companions=$(ls upload-companions 2>/dev/null | wc -l | tr -d ' ')" >> "$GITHUB_OUTPUT"
-      - name: The new companions first
-        if: steps.new.outputs.companions != '0'
+        run: |
+          mkdir -p upload
+          find upload-companions -maxdepth 1 -name "${{ matrix.package }}-*" -exec cp {} upload/ \; 2>/dev/null || true
+          echo "files=$(ls upload | wc -l | tr -d ' ')" >> "$GITHUB_OUTPUT"
+      - name: Upload ${{ matrix.package }}
+        if: steps.new.outputs.files != '0'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
         with:
-          repository-url: https://test.pypi.org/legacy/
-          packages-dir: upload-companions/
-          skip-existing: true  # a re-run after a partial upload; the read-back checks what PyPI holds
-      - name: Then heocr
-        if: ${{ !startsWith(github.ref_name, 'vmodels-') }}
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
-        with:
-          repository-url: https://test.pypi.org/legacy/
+          packages-dir: upload/
+          skip-existing: true
 
   pypi:
-    needs: testpypi
-    if: github.ref_type == 'tag'
+    # heocr itself, after its companions; skipped for a vmodels-<n> tag (the companions alone).
+    needs: [pypi-companions, testpypi]
+    if: github.ref_type == 'tag' && !startsWith(github.ref_name, 'vmodels-')
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -139,30 +207,14 @@ jobs:
         with:
           name: dist
           path: dist/
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with:
-          name: companions
-          path: upload-companions/
-        continue-on-error: true  # absent when no companion is new
-      - id: new
-        shell: bash
-        run: echo "companions=$(ls upload-companions 2>/dev/null | wc -l | tr -d ' ')" >> "$GITHUB_OUTPUT"
-      - name: The new companions first
-        if: steps.new.outputs.companions != '0'
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
-        with:
-          packages-dir: upload-companions/
-          skip-existing: true  # a re-run after a partial upload; the read-back checks what PyPI holds
-      - name: Then heocr
-        if: ${{ !startsWith(github.ref_name, 'vmodels-') }}
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
 
   readback:
     # PyPI's heocr is the one built here, and its five companions are the locked or newly uploaded files. Writes the
     # lock with every file recorded (commit it after the release) and requirements-<version>.txt with --hash lines (a
-    # GitHub release asset, for pip install --require-hashes).
-    needs: pypi
-    if: github.ref_type == 'tag'
+    # GitHub release asset, for pip install --require-hashes). For vmodels-<n>, the pypi job is skipped: hence always().
+    needs: [pypi-companions, pypi]
+    if: always() && github.ref_type == 'tag' && needs.pypi-companions.result == 'success' && (needs.pypi.result == 'success' || (needs.pypi.result == 'skipped' && startsWith(github.ref_name, 'vmodels-')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

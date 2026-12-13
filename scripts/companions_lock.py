@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import sys
 import tomllib
@@ -92,7 +93,7 @@ def _local(folder: Path, name: str, version: str, kind: str) -> Path:
     return found[0]
 
 
-def check(lock: dict | None = None) -> None:
+def check(lock: dict | None = None, workflow: str | None = None) -> None:
     lock = load() if lock is None else lock
     wanted = {c.name: c.version for c in COMPANIONS.values()}
     if {name: entry["version"] for name, entry in lock.items()} != wanted:
@@ -105,6 +106,21 @@ def check(lock: dict | None = None) -> None:
         project = tomllib.loads((ROOT / "companions" / name.replace("-", "_") / "pyproject.toml").read_text(encoding="utf-8"))["project"]
         if (project["name"], project["version"]) != (name, version):
             fail(f"companions/{name.replace('-', '_')}/pyproject.toml is {project['name']} {project['version']}, not {name} {version}")
+    if workflow is None:
+        workflow = (ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
+    listed = re.findall(r"^\s*- \{package: (\w+), pypi: ([\w-]+), testpypi: ([\w-]+)\}$", workflow, re.M)
+    expected = sorted(2 * [(package, *environments(package)) for package in COMPANIONS])  # the TestPyPI and PyPI jobs
+    if sorted(listed) != expected:
+        fail(f"publish.yml uploads {sorted(listed)}, expected {expected}")
+
+
+def environments(package: str) -> tuple[str, str]:
+    """The GitHub environments (PyPI, TestPyPI) a companion uploads under. PyPI's pending trusted publishers must differ in
+    their configuration, so each companion has its own; heocr-models-modern, the first registered, shares heocr's."""
+    if package == "heocr_models_modern":
+        return "pypi", "testpypi"
+    kind = package.removeprefix("heocr_models_")
+    return f"pypi-models-{kind}", f"testpypi-models-{kind}"
 
 
 def _download(file: dict, folder: Path) -> Path:
