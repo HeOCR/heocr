@@ -221,10 +221,23 @@ class LineCropTest(unittest.TestCase):
             draw.line((x + 9, 61, x + 12, 74), fill=0, width=2)
         self.assertIsNone(text_band(image))
 
-    def test_default_and_explicit_auto_choose_old_print_on_a_short_line(self):
+    def test_the_default_reads_a_short_line_with_the_modern_model_alone(self):
+        # Since 0.4.14 rc2 (restricted-eval#3342): read with the other kinds, handwritten lines lost characters.
+        old, modern = (routes.model_for(k) for k in ("old-print", routes.DEFAULT_DOMAIN))
+        instances, mocked = engines({(old, 7): result("שנינו", 97), (modern, 7): result("שנינו", 48)})
+        with mocked:
+            doc = heocr.extract(encoded(picture()), ocr_line_reader=False, handwriting_lines=False)
+        route = doc.options["ocr"]["model_route"]
+        self.assertEqual((route["scope"], route["model"]), ("line_crop", modern))
+        self.assertEqual(route["probe_skipped"], [d for d in routes.candidates() if d != routes.DEFAULT_DOMAIN])
+        self.assertNotIn(old, instances)
+        self.assertEqual(doc.text.strip(), "שנינו")
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_explicit_auto_chooses_old_print_on_a_short_line(self):
         old, modern = (routes.model_for(k) for k in ("old-print", routes.DEFAULT_DOMAIN))
         inputs = {(old, 7): result("שנינו", 97), (modern, 7): result("שנינו", 48)}
-        for options in ({}, {"ocr_model": "auto"}):
+        for options in ({"ocr_model": "auto"},):
             with self.subTest(options=options):
                 instances, mocked = engines(inputs)
                 with mocked:
@@ -275,7 +288,7 @@ class LineCropTest(unittest.TestCase):
         _, mocked = engines({(modern, 7): result("טקסט", 91), (literature, 7): result("טקסט", 94),
                             (old, 7): result("טקסט", 94.1)})
         with mocked:
-            doc = heocr.extract(encoded(picture()), ocr_line_reader=False)
+            doc = heocr.extract(encoded(picture()), ocr_model="auto", ocr_line_reader=False)
         route = doc.options["ocr"]["model_route"]
         self.assertEqual((route["domain"], route["reason"]), (routes.DEFAULT_DOMAIN, "line_crop_probe_close"))
 
@@ -284,7 +297,7 @@ class LineCropTest(unittest.TestCase):
         inputs = {(modern, 7): result("דוגמה", 88), (old, 7): result("דוגמה אחרת", 99)}
         instances, mocked = engines(inputs, missing=(old,))
         with mocked:
-            doc = heocr.extract(encoded(picture()), ocr_line_reader=False, handwriting_lines=False)
+            doc = heocr.extract(encoded(picture()), ocr_model="auto", ocr_line_reader=False, handwriting_lines=False)
         route = doc.options["ocr"]["model_route"]
         self.assertEqual(route["model"], modern)
         self.assertIn("old-print", route["probe_unavailable"])
