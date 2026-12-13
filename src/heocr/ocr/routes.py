@@ -296,11 +296,13 @@ def _score(texts: list[str], confidences: list[float]) -> float:
 
 
 
-def choose_line_crop(doc, readings, unavailable) -> str:
-    """Choose among same-crop line reads without the page probe's word floor."""
+def choose_line_crop(doc, readings, unavailable, skipped=()) -> str:
+    """Choose among same-crop line reads without the page probe's word floor. ``skipped``: kinds not read, by design."""
     evidence = {"scope": "line_crop"}
     if unavailable:
         evidence["probe_unavailable"] = unavailable
+    if skipped:
+        evidence["probe_skipped"] = list(skipped)
     if "pointed" in readings:
         letters, density = point_density(readings["pointed"].lines[0].text)
         evidence.update(niqqud_letters=letters, niqqud_density=round(density, 4))

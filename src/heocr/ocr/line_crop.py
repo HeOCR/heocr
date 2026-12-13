@@ -244,6 +244,7 @@ def _read(engine, image, dpi, stop):
 
 def _engine_and_reading(doc, crop, dpi, automatic):
     settings = doc._ocr_settings
+    asked = settings["model"] == "auto"  # ocr_model="auto"; otherwise the default model, which falls back as it always has
     if automatic:
         settings["model"] = "auto"
     main = engine_for(doc)
@@ -252,16 +253,21 @@ def _engine_and_reading(doc, crop, dpi, automatic):
     if not automatic:
         return main, first
     readings = {routes.DEFAULT_DOMAIN: first} if first else {}
-    missing = []
+    missing, skipped = [], []
     for domain, model in routes.candidates().items():
         if domain == routes.DEFAULT_DOMAIN or stop():
+            continue
+        if not asked:
+            # The default model reads a one-line image with the modern model alone, as 0.4.13 did once the other kinds'
+            # models were bundled (0.4.14): read with them, handwritten lines lost characters (ivrit.ai, restricted-eval#3342).
+            skipped.append(domain)
             continue
         engine = engine_for_model(doc, model)
         if engine is None:
             missing.append(domain)
         elif (result := _read(engine, crop, dpi, stop)) is not None:
             readings[domain] = result
-    domain = routes.choose_line_crop(doc, {key: value[0] for key, value in readings.items()}, missing)
+    domain = routes.choose_line_crop(doc, {key: value[0] for key, value in readings.items()}, missing, skipped)
     return engine_for(doc), readings.get(domain)
 
 
