@@ -177,15 +177,16 @@ def short_for_ink(image, result) -> tuple[bool, float]:
 
 
 SKEW_MAX_DEG = 3.0  # skew searched within this many degrees either way
+SKEW_WIDE_DEG = 8.0  # ... or this many, with ``ocr_deskew_wide``: a sheet laid on the glass by hand lies 3-8 degrees askew
 SKEW_STEP_DEG = 0.1
 SKEW_MIN_DEG = 0.3  # a smaller skew is left alone: OCR and ruling detection cope with it
 SKEW_WIDTH_PX = 600  # the skew is measured on a copy this wide
 
 
-def skew_angle(image) -> float:
+def skew_angle(image, max_deg: float = SKEW_MAX_DEG) -> float:
     """The angle (degrees, counter-clockwise, as ``Image.rotate`` takes it) that makes a scanned
     page's text rows and rulings horizontal: the one whose row profile of ink is sharpest (highest
-    variance), searched within ``SKEW_MAX_DEG``. 0.0 below ``SKEW_MIN_DEG``, or for a blank page."""
+    variance), searched within ``max_deg`` (``SKEW_MAX_DEG``). 0.0 below ``SKEW_MIN_DEG``, or for a blank page."""
     from PIL import Image
 
     gray = image.convert("L")
@@ -203,9 +204,9 @@ def skew_angle(image) -> float:
         mean = sum(rows) / len(rows)
         return sum((v - mean) ** 2 for v in rows)
 
-    steps = round(SKEW_MAX_DEG / SKEW_STEP_DEG)
+    steps = round(max_deg / SKEW_STEP_DEG)
     best = max((k * SKEW_STEP_DEG for k in range(-steps, steps + 1)), key=lambda a: (sharpness(a), -abs(a)))
-    if abs(best) >= SKEW_MAX_DEG - SKEW_STEP_DEG / 2:
+    if abs(best) >= max_deg - SKEW_STEP_DEG / 2:
         # At the edge of the search: no peak was found within it. On dev, pages that are mostly
         # pictures came out at exactly 3 degrees, and turning them lost most of their words.
         return 0.0

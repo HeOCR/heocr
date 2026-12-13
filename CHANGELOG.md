@@ -6,6 +6,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Two experimental options for tilted and faint table scans, off by default.** `ocr_deskew_wide`
+  (`--ocr-deskew-wide`) looks for a scanned page's turn up to 8 degrees, not 3. `ocr_scan_pieces` (`--ocr-scan-pieces`)
+  reads every scan piece by piece too, as photos are read, and keeps the reading with more sure letters. DEV A/B in the
+  pull request.
 - **A PPTX record now carries its slide inventory.** `pages` was empty and `document.page_count`
   absent, so a deck ending in a blank slide looked like the same deck without it. Every slide read
   now has a `pages` entry with the slide size (blank, hidden and missing slides included, the

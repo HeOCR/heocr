@@ -129,6 +129,8 @@ def extract(
     ocr_wrapped_rule_tables: bool | None = None,
     ocr_retry_empty: bool = False,
     ocr_straighten_photos: bool = False,
+    ocr_scan_pieces: bool = False,
+    ocr_deskew_wide: bool = False,
     ocr_flag_numbers: bool = False,
     ocr_drop_leaders: bool = False,
     ocr_print_dot_leaders: bool | None = None,
@@ -275,6 +277,13 @@ def extract(
     than the 3 degrees heocr already straightens, up to 44 degrees, and reads the image straightened.
     Either option's reading is kept only if its words' confidence averages at least 50; otherwise the page is
     read as without it.
+    ``ocr_scan_pieces=True`` (experimental, off by default) reads every scanned page that is not a photo piece by piece too,
+    as a photo is read (``heocr.ocr.pieces``: each line found by the text detector, cut level at its own angle and bend, its
+    light evened), and keeps that reading by the rule that already applies to scans whose table cells came out misread
+    (``ocr_pieces_for_misread_tables``). By default only those pages are read so. It costs about half again the time.
+    ``ocr_deskew_wide=True`` (experimental, off by default) looks for a scanned page's turn up to 8 degrees either way instead
+    of 3 (``heocr.ocr.regions.SKEW_WIDE_DEG``) before it is turned straight: a sheet laid on the glass by hand often lies
+    further askew than one fed through a scanner.
     ``ocr_flag_numbers=True`` (experimental, off by default) asks the number model about scanned table cells and
     about ink outside every word read, and flags ``number_possibly_missed`` where it reads a number the text does
     not have. It only adds flags and readings: no text changes. It costs one more Tesseract call per cell or region.
@@ -451,7 +460,7 @@ def extract(
     if fast_mix and (
         not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != DEFAULT_PSM or ocr_model != FIXED_PROFILE_MODEL
         or check_numbers != "suspect" or ocr_number_batch or ocr_line_batch or ocr_phone_geometry
-        or ocr_retry_empty or ocr_straighten_photos or ocr_drop_leaders or ocr_tick_boxes
+        or ocr_retry_empty or ocr_straighten_photos or ocr_scan_pieces or ocr_deskew_wide or ocr_drop_leaders or ocr_tick_boxes
         or ocr_digit_boxes or ocr_under_stamps or ocr_try_turns or ocr_photo_pieces or ocr_line_reader
         or any(value is not None for value in (crnn_model, handwriting, ocr_hybrid, ocr_old_print_model,
               ocr_line_v6, photo_preprocess, phone_model, phone_model_sha256, ocr_phone_max_edge))
@@ -459,6 +468,10 @@ def extract(
         raise ValueError(f"{fast_mix_profile} fixes the Hebrew PSM 3 reader, layout, and reread settings")
     if (ocr_retry_empty or ocr_straighten_photos) and not ocr:
         raise ValueError("ocr_retry_empty and ocr_straighten_photos need OCR")
+    if ocr_scan_pieces and not ocr:
+        raise ValueError("ocr_scan_pieces needs OCR")
+    if ocr_deskew_wide and not ocr:
+        raise ValueError("ocr_deskew_wide needs OCR")
     if ocr_flag_numbers and not ocr:
         raise ValueError("ocr_flag_numbers needs OCR")
     if ocr_drop_leaders and not ocr:
@@ -816,6 +829,7 @@ def extract(
         if not ocr_recover_lines and not fast_mix:
             doc.options["ocr"]["recover_lines"] = False
     for name, enabled in (("retry_empty", ocr_retry_empty), ("straighten_photos", ocr_straighten_photos),
+                          ("scan_pieces", ocr_scan_pieces), ("deskew_wide", ocr_deskew_wide),
                           ("flag_numbers", ocr_flag_numbers),
                           ("boundary_punctuation", ocr_boundary_punctuation),
                           ("rtl_number_commas", ocr_rtl_number_commas),

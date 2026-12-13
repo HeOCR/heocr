@@ -39,6 +39,8 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     REGION_MIN_PAGE_SHARE,
     SHORT_INK_MIN_PX,
     SHORT_INK_SHARE,
+    SKEW_MAX_DEG,
+    SKEW_WIDE_DEG,
     RENDER_DPI,
     border_level,
     dense_ink_outside,
@@ -3181,7 +3183,9 @@ PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "re
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
                          "official_order", "verified_gutters", "gutter_reread", "ink_gap_split",
-                         "flag_numbers"}  # annotations only
+                         "flag_numbers",  # annotations only
+                         "scan_pieces",  # a second reading the ordinary one must lose to
+                         "deskew_wide"}  # only how far the page's turn is looked for
 BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
@@ -3426,7 +3430,8 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
     first_block, first_unread, first_page = first
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc)
             or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)  # the other reading would lose them
-            or not (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:]))
+            or not ((doc._ocr_settings or {}).get("scan_pieces")
+                    or _misread_tables(doc.blocks[first_block:], doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:]))
             or time_up(doc)):
         return
     ordinary = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
@@ -4222,7 +4227,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     # A page with ruled tables is turned from SKEW_MIN_DEG: its cells are read one by one and need
     # straight rows. Ordinary OCR turns running text and unruled tables only from
     # DESKEW_TEXT_MIN_DEG. The dropout repair below can corroborate a smaller turn.
-    deskew = skew_angle(image)
+    deskew = skew_angle(image, SKEW_WIDE_DEG if (doc._ocr_settings or {}).get("deskew_wide") else SKEW_MAX_DEG)
     shallow_turn = None
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     grids = tables_in(image, scale)
