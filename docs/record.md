@@ -378,4 +378,6 @@ The CLI prints unread entries to stderr unless `--quiet` is set. A successful ex
 
 On mixed PDF pages, `coverage.image_regions_partial` counts regions with a localized omission or an uncertain raster line. `coverage.selection_safe` is false when a page has unread content or needs OCR for its image regions.
 
+When a kept OCR layer is short for its scan's ink, the rest of the scan is read around the layer (`coverage.layer_scan_rest_read`, blocks flagged `layer_scan_rest_read`), and `ocr_short_for_ink` is reported only if `coverage.layer_scan_ink_outside_after_ocr`, the share of the scan's dense ink still outside every line, stays at 10% or more, or a row stays unread.
+
 What is **no loss** is counted in `coverage`, not listed here: an image region whose text is already in the layer (`image_regions_text_in_layer`), a blank one (`image_regions_blank`), the scan under a kept OCR layer (`image_regions_layer_scan`), and a repeated image (`image_regions_repeated`).
