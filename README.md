@@ -54,6 +54,7 @@ heocr scan.pdf -o tables.xlsx         # the tables as a workbook (or -o t.csv: t
 heocr scan.pdf -f json --ocr-lang heb+eng
 heocr report.pdf --no-ocr             # never run OCR; pages that need it are reported unread
 heocr report.pdf --force-ocr          # read every page by OCR, ignoring its text layer
+heocr a.png b.png c.pdf -o out/       # several files in one call: out/a.txt, out/b.txt, out/c.txt
 ```
 
 A one-line image of handwriting is read by the bundled handwriting line reader when the print readers read it badly ([handwritten lines](docs/guide.md#handwritten-lines); `--no-handwriting-lines` turns this off). Image-only pages can also use the [experimental opt-in Kraken handwriting route](docs/guide.md#experimental-handwriting-ocr) with local pinned weights.
