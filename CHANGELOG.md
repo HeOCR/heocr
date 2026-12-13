@@ -31,6 +31,16 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   handwriting route cannot read at all is reported unread with the route's status (`unread` reason and document
   flag `handwriting_forced_unread`), never read by print OCR; the command says so on stderr and exits with 1.
   Automatic mode is unchanged: a doubtful page keeps its ordinary OCR.
+- **Whole handwritten pages can be read line by line (experimental, opt-in).** `--hw-page-path kraken-blla` (or
+  `handwriting=HandwritingPageConfig("kraken-blla")`) finds the lines of an image-only page with Kraken's blla
+  segmenter (the `handwriting` extra; a probe option only, never a default or used by automatic mode, as its weights
+  were trained on data that include a non-commercial set) and reads each with the bundled handwriting line reader, cut as its training
+  lines were cut; `--hw-page-path kraken-own --hw-page-segmenter MODEL.safetensors --hw-page-segmenter-sha256 HEX`
+  runs the same Kraken path with a segmentation model of our own (checked against its pin before loading), and
+  `--hw-page-path heocr` takes a pinned ONNX segmenter (provisional). The page's
+  `signals.handwriting_page` counts the lines found and read. It behaves as forced handwriting does: a line read as
+  nothing is left out and counted, and in force mode a page with no line read is left unread, never read by print OCR.
+  Nothing changes by default.
 - **The command line reads several files in one call.** `heocr a.png b.png c.pdf -o out/` writes one result per
   input into the folder (`out/a.txt`, `out/b.txt`, `out/c.txt`; the suffix follows `-f`). One file behaves exactly
   as before. A file that fails is reported and the rest still read; the exit status is then 1.

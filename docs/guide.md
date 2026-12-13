@@ -1052,6 +1052,57 @@ In Python, pass `handwriting=heocr.HandwritingConfig(model, sha256, mode="force"
 
 Successful lines are emitted in Kraken's reading order as `source: ocr` and `ocr.engine: kraken`, with page-point boxes and unverified confidence. Kraken and both model digests appear in the record. Wide images receive white padding below the original pixels to bound the segmenter's internal width. Boxes are clipped to the original image. The `handwriting_*` flags record the route or its fallback. In automatic mode, backend failure, an empty or incomplete reading, and padding beyond the pixel budget fall back to ordinary OCR. In force mode the page never falls back: segmented lines that read as nothing are left out and counted (page flag `handwriting_lines_unread`, `signals.handwriting_lines_unread`), and a page the route cannot read at all is reported unread (`unread` reason `handwriting_forced_unread`, whose detail names the route's status; document flag `handwriting_forced_unread`). The command then says so on stderr and exits with 1. Ink outside recognized lines can mark a successful reading partial.
 
+## Whole handwritten pages, line by line (experimental, opt-in)
+
+The ordinary page OCR finds little of the ink of a whole handwritten page, so most of its lines are lost. This path
+finds the lines first and reads each with heocr's own handwriting line reader (heocr-reader-handwriting v1.2, the one
+[handwritten lines](#handwritten-lines) uses):
+
+1. a **line segmenter** turns the page image into text lines (a baseline and a boundary polygon each) in reading
+   order, right to left and top to bottom;
+2. each line is **cut as the reader's training lines were cut**: the greyscale page cropped to the bounding box of the
+   line's polygon, at the page's own resolution, white outside the polygon;
+3. the **handwriting line reader** reads each crop, and the lines are joined in reading order.
+
+It is off unless asked for, and nothing changes by default. Two segmenters can be selected:
+
+- `kraken-blla`: Kraken's bundled `blla` baseline segmenter, through Kraken 7.2 (`pip install '.[handwriting]'`, the
+  same checksum-pinned weights the Kraken route above uses). Its lines keep Kraken's own reading order. It is a probe
+  option only: its weights were trained on data that include a set under a non-commercial licence, so it is not used
+  by default and automatic mode never uses it. It runs only when selected in force mode.
+- `kraken-own`: the same Kraken path (loader, inference settings, polygons and reading order) with a segmentation
+  model of our own: a local Kraken `.safetensors` file, as `ketos` 7.2 writes it, given with
+  `--hw-page-segmenter MODEL.safetensors --hw-page-segmenter-sha256 HEX` and checked against that pin before it is
+  loaded. Only the weights differ from `kraken-blla`.
+- `heocr`: a segmenter from a local ONNX file pinned by SHA-256. Its input and output contract is provisional; it is
+  described in `heocr.handwriting_page.HeocrSegmenter`.
+
+```sh
+heocr manuscript.jpg -f json --hw-page-path kraken-blla
+heocr manuscript.jpg -f json --hw-page-path kraken-own --hw-page-segmenter segmenter.safetensors --hw-page-segmenter-sha256 "$SEGMENTER_SHA256"
+```
+
+`--hw-page-mode auto` reads only the pages the geometry gate (see above) finds handwritten, and only with our own
+segmenter (`kraken-own` or `heocr`): with `kraken-blla` it reads nothing this way and flags the page
+`hw_page_auto_needs_own_segmenter`. The default, `force`, reads every image-only page this way. `--hw-page-reader MODEL.onnx --hw-page-reader-sha256 HEX` replaces the bundled
+line reader with a local one of the same inputs and outputs, for example a smaller model for phones.
+
+In Python: `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("kraken-blla"))`, or
+`HandwritingPageConfig("kraken-own", segmenter_model=..., segmenter_sha256=...)` (or `"heocr"` with an ONNX file); `mode="auto"`, `reader_model` and
+`reader_sha256` as on the command line. `heocr.handwriting_page.read_lines(image, segmenter, reader)` runs the three
+steps on one image without a document.
+
+Each line read is a block with `ocr.engine: heocr-reader-handwriting` and the flag `hw_page_lines`, its box the
+line's. The page's `signals.handwriting_page` holds the counts: `lines_detected` (the segmenter's lines),
+`lines_read`, `lines_unread`, and of those `lines_empty`, `lines_skipped` (no usable polygon), `lines_failed` and
+`lines_unread_time_limit`, and `chars`. It behaves as forced handwriting does above: a line read as nothing is left
+out and counted (page flag `handwriting_lines_unread`, `signals.handwriting_lines_unread`) and never voids the page.
+In force mode a page where no line reads, or whose segmenter cannot be loaded, is reported unread
+(`handwriting_forced_unread`, with the route's status: `hw_page_no_lines`, `hw_page_no_text`,
+`hw_page_segmenter_unavailable`, ...), never read by print OCR instead, and the command exits with 1. In auto mode such
+a page takes the ordinary OCR, flagged with the same status. The segmenter's and the reader's checksums are in
+`producer.components`; no path is recorded.
+
 ## Whole-page VLM reading (opt-in heavy and light modes)
 
 **What it is for: table structure.** heocr first reads the document as it always does. Then every page it read by

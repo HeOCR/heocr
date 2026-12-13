@@ -12,6 +12,7 @@ from heocr import __version__
 from heocr.api import DEFAULT_MODEL, PHOTO_PREPROCESS_MODES, extract
 from heocr.contract import MAX_PAGES
 from heocr.handwriting import HandwritingConfig
+from heocr.handwriting_page import SEGMENTERS as HW_PAGE_SEGMENTERS, HandwritingPageConfig
 from heocr.ocr.convention import CONVENTIONS
 from heocr.ocr.phone_profile import PHONE_PROFILES
 from heocr.ocr.routes import (
@@ -73,6 +74,19 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--handwriting-detector", choices=("tags", "geometry"), help="automatic handwriting gate (default: tags)")
     parser.add_argument("--handwriting-segmenter", metavar="MODEL", help="local .safetensors segmentation model, required for the tags detector")
     parser.add_argument("--handwriting-segmenter-sha256", metavar="HEX", help="expected SHA-256 of the supplied segmenter")
+    parser.add_argument("--hw-page-path", choices=HW_PAGE_SEGMENTERS, metavar="SEGMENTER",
+                        help="read image-only pages whole as handwriting: find the lines with SEGMENTER (kraken-blla: "
+                             "Kraken's bundled blla, needs the handwriting extra, probe only; kraken-own: the same Kraken "
+                             "path with a local .safetensors model from --hw-page-segmenter; heocr: a local ONNX segmenter, "
+                             "provisional) and read each with the bundled handwriting line reader")
+    parser.add_argument("--hw-page-mode", choices=("force", "auto"),
+                        help="force (default) reads every image-only page this way; auto only pages the geometry gate finds handwritten")
+    parser.add_argument("--hw-page-segmenter", metavar="MODEL",
+                        help="local segmentation model: .safetensors for kraken-own, ONNX for heocr")
+    parser.add_argument("--hw-page-segmenter-sha256", metavar="HEX", help="expected SHA-256 of --hw-page-segmenter")
+    parser.add_argument("--hw-page-reader", metavar="MODEL",
+                        help="local ONNX handwriting line reader to use instead of the bundled one (same inputs and outputs)")
+    parser.add_argument("--hw-page-reader-sha256", metavar="HEX", help="expected SHA-256 of --hw-page-reader")
     parser.add_argument(
         "--check-numbers",
         choices=("suspect", "tables", "all", "off"),
@@ -377,6 +391,15 @@ def _main(argv: list[str] | None = None) -> int:
         elif any((args.handwriting_sha256, args.handwriting_mode, args.handwriting_segmenter,
                   args.handwriting_segmenter_sha256, args.handwriting_detector)):
             raise ValueError("handwriting options require --handwriting MODEL")
+        if args.hw_page_path is not None:
+            if handwriting is not None:
+                raise ValueError("--hw-page-path and --handwriting are two routes: choose one")
+            handwriting = HandwritingPageConfig(
+                args.hw_page_path, args.hw_page_mode or "force", args.hw_page_segmenter, args.hw_page_segmenter_sha256,
+                args.hw_page_reader, args.hw_page_reader_sha256)
+        elif any(value is not None for value in (args.hw_page_mode, args.hw_page_segmenter, args.hw_page_segmenter_sha256,
+                                                 args.hw_page_reader, args.hw_page_reader_sha256)):
+            raise ValueError("the --hw-page-* options require --hw-page-path SEGMENTER")
         if args.ocr_hybrid and not args.no_ocr:
             if args.ocr_hybrid_confidence is not None:
                 content = "Selected line images and their local OCR drafts"
