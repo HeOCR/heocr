@@ -114,7 +114,7 @@ class HeaderlessContinuationTest(unittest.TestCase):
     def test_a_part_cut_by_the_page_bottom_goes_on_with_a_row_of_labels(self):
         # Every cell of the next page's first row holds words, as a header's would; its answer is one the earlier
         # part already gave in that column, and the earlier part runs into the bottom margin.
-        doc = self.joined(form_part(150, FIRST), form_part(803, [("אין הערות", "כן", "המטבח נקי"), *SECOND]))
+        doc = self.joined(form_part(150, FIRST), form_part(803, [("אין הערות", "כן", "החדר מסודר"), *SECOND]))
         self.assertEqual(self.links(doc), [
             {"group": "table-p1", "part": 0, "repeated_header_rows": 0},
             {"group": "table-p1", "part": 1, "repeated_header_rows": 0, "basis": "page_bottom"},
@@ -125,13 +125,13 @@ class HeaderlessContinuationTest(unittest.TestCase):
 
     def test_a_row_of_labels_after_a_part_ending_mid_page_abstains(self):
         # The same rows, but the earlier table ends in the middle of its page: an unrelated table follows.
-        doc = self.joined(form_part(500, FIRST), form_part(803, [("אין הערות", "כן", "המטבח נקי"), *SECOND]))
+        doc = self.joined(form_part(500, FIRST), form_part(803, [("אין הערות", "כן", "החדר מסודר"), *SECOND]))
         self.assertEqual(self.links(doc), [None, None])
         doc = self.joined(form_part(500, FIRST), form_part(803, SECOND))
         self.assertEqual(self.links(doc), [None, None])
 
     def test_without_join_tables_nothing_is_linked(self):
-        pages = [form_part(150, FIRST), form_part(803, [("אין הערות", "כן", "המטבח נקי"), *SECOND])]
+        pages = [form_part(150, FIRST), form_part(803, [("אין הערות", "כן", "החדר מסודר"), *SECOND])]
         doc = heocr.extract(make_pdf(pages), ocr=False)
         self.assertFalse([b for b in doc.blocks if b.checks and ("table_continuation" in b.checks or "heading_continuation" in b.checks)])
 
