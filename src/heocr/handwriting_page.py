@@ -9,8 +9,9 @@ of a handwritten page. This path finds the lines first and reads each with the h
 
    - ``"kraken-blla"``: Kraken's bundled ``blla`` baseline segmenter through Kraken's API (the optional
      ``[handwriting]`` extra, Kraken 7.2, the same checksum-pinned weights as the experimental Kraken route). Its lines
-     come in Kraken's own reading order for ``horizontal-rl`` text. Probe only: it runs only when the user selects it,
-     and it is not a default, because its training data include a non-commercial set.
+     come in Kraken's own reading order for ``horizontal-rl`` text. A probe option only: its weights were trained on
+     data that include a non-commercial set, so it is never a default and automatic mode never uses it; it runs only
+     when the user selects it in force mode.
    - ``"kraken-own"``: the same Kraken code path (loader, inference settings, polygons and reading order) with a
      segmentation model of our own, a local Kraken ``.safetensors`` file (as ``ketos`` 7.2 writes it) pinned by
      SHA-256 and checked before it is loaded. Only the weights differ from ``"kraken-blla"``.
@@ -47,6 +48,9 @@ from typing import Literal, Protocol, Sequence
 from heocr.contract import Block, Document, Line, Page, Unread, time_up
 
 SEGMENTERS = ("kraken-blla", "kraken-own", "heocr")
+# Segmenters automatic mode may use. kraken-blla is a probe option only: its weights were trained on data that
+# include a non-commercial set, so nothing selects it but an explicit force-mode request.
+AUTO_SEGMENTERS = ("kraken-own", "heocr")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 TOOL = "heocr-reader-handwriting v1.2"
 ENGINE = "heocr-reader-handwriting"
@@ -465,6 +469,8 @@ class HandwritingPageReader:
         if time_up(doc):
             return "hw_page_time_limit", []
         if self.config.mode == "auto":
+            if self.config.segmenter not in AUTO_SEGMENTERS:
+                return "hw_page_auto_needs_own_segmenter", []  # kraken-blla is never selected automatically
             try:
                 detected = _is_handwritten(image)
             except Exception:

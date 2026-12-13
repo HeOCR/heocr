@@ -28,7 +28,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   Automatic mode is unchanged: a doubtful page keeps its ordinary OCR.
 - **Whole handwritten pages can be read line by line (experimental, opt-in).** `--hw-page-path kraken-blla` (or
   `handwriting=HandwritingPageConfig("kraken-blla")`) finds the lines of an image-only page with Kraken's blla
-  segmenter (the `handwriting` extra) and reads each with the bundled handwriting line reader, cut as its training
+  segmenter (the `handwriting` extra; a probe option only, never a default or used by automatic mode, as its weights
+  were trained on data that include a non-commercial set) and reads each with the bundled handwriting line reader, cut as its training
   lines were cut; `--hw-page-path kraken-own --hw-page-segmenter MODEL.safetensors --hw-page-segmenter-sha256 HEX`
   runs the same Kraken path with a segmentation model of our own (checked against its pin before loading), and
   `--hw-page-path heocr` takes a pinned ONNX segmenter (provisional). The page's

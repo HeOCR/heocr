@@ -1067,8 +1067,9 @@ finds the lines first and reads each with heocr's own handwriting line reader (h
 It is off unless asked for, and nothing changes by default. Two segmenters can be selected:
 
 - `kraken-blla`: Kraken's bundled `blla` baseline segmenter, through Kraken 7.2 (`pip install '.[handwriting]'`, the
-  same checksum-pinned weights the Kraken route above uses). Its lines keep Kraken's own reading order. It is for
-  probes only and never a default: the data it was trained on include a set under a non-commercial licence.
+  same checksum-pinned weights the Kraken route above uses). Its lines keep Kraken's own reading order. It is a probe
+  option only: its weights were trained on data that include a set under a non-commercial licence, so it is not used
+  by default and automatic mode never uses it. It runs only when selected in force mode.
 - `kraken-own`: the same Kraken path (loader, inference settings, polygons and reading order) with a segmentation
   model of our own: a local Kraken `.safetensors` file, as `ketos` 7.2 writes it, given with
   `--hw-page-segmenter MODEL.safetensors --hw-page-segmenter-sha256 HEX` and checked against that pin before it is
@@ -1081,8 +1082,9 @@ heocr manuscript.jpg -f json --hw-page-path kraken-blla
 heocr manuscript.jpg -f json --hw-page-path kraken-own --hw-page-segmenter segmenter.safetensors --hw-page-segmenter-sha256 "$SEGMENTER_SHA256"
 ```
 
-`--hw-page-mode auto` reads only the pages the geometry gate (see above) finds handwritten; the default, `force`,
-reads every image-only page this way. `--hw-page-reader MODEL.onnx --hw-page-reader-sha256 HEX` replaces the bundled
+`--hw-page-mode auto` reads only the pages the geometry gate (see above) finds handwritten, and only with our own
+segmenter (`kraken-own` or `heocr`): with `kraken-blla` it reads nothing this way and flags the page
+`hw_page_auto_needs_own_segmenter`. The default, `force`, reads every image-only page this way. `--hw-page-reader MODEL.onnx --hw-page-reader-sha256 HEX` replaces the bundled
 line reader with a local one of the same inputs and outputs, for example a smaller model for phones.
 
 In Python: `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("kraken-blla"))`, or

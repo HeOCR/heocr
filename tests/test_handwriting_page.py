@@ -23,6 +23,7 @@ from tests.synth.onnx_identity import identity_model
 from tests.test_handwriting import HandwritingTest
 
 PIN = "c" * 64
+OWN_AUTO = HandwritingPageConfig("kraken-own", mode="auto", segmenter_model="/local/own.safetensors", segmenter_sha256=PIN)
 ROWS = (40, 100, 160)  # invented line positions on the invented page
 
 
@@ -300,7 +301,7 @@ class PagePathTest(unittest.TestCase):
         self.assertNotIn("/private/", doc.to_json())
 
     def test_auto_mode_failures_take_ordinary_ocr(self):
-        config = HandwritingPageConfig("kraken-blla", mode="auto")
+        config = OWN_AUTO
         for flag, segmenter, reader in self.failures():
             with self.subTest(flag=flag):
                 load_segmenter, load_reader = patched(segmenter, reader)
@@ -308,7 +309,7 @@ class PagePathTest(unittest.TestCase):
                     self.assert_ordinary_ocr(config, flag)
 
     def test_auto_mode_reads_only_pages_the_geometry_gate_accepts(self):
-        config = HandwritingPageConfig("kraken-blla", mode="auto")
+        config = OWN_AUTO
         load_segmenter, load_reader = patched()
         with (load_segmenter as loaded, load_reader,
               patch("heocr.handwriting_page._is_handwritten", return_value=False)):
@@ -318,6 +319,14 @@ class PagePathTest(unittest.TestCase):
         with load_segmenter, load_reader, patch("heocr.handwriting_page._is_handwritten", return_value=True):
             doc = heocr.extract(png(invented_page()), handwriting=config)
         self.assertIn("hw_page_lines", doc.pages[0].flags)
+
+    def test_auto_mode_never_uses_the_probe_segmenter(self):
+        load_segmenter, load_reader = patched()
+        with (load_segmenter as loaded, load_reader,
+              patch("heocr.handwriting_page._is_handwritten", return_value=True) as gate):
+            self.assert_ordinary_ocr(HandwritingPageConfig("kraken-blla", mode="auto"), "hw_page_auto_needs_own_segmenter")
+        loaded.assert_not_called()
+        gate.assert_not_called()
 
     def test_default_extraction_never_takes_the_page_path(self):
         with patch("heocr.handwriting_page.load_segmenter") as load:
