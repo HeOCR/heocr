@@ -10,7 +10,7 @@ heocr needs Python 3.11 or later and, for OCR, [Tesseract](#tesseract) with its 
 pip install heocr
 ```
 
-The release wheel is about 89 MB and includes six model files, so a first read needs no further model download: the default Hebrew recognizer (`heocr-tess-modern-v1.0`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`), the network that flattens photographed sheets (`heocr-flatten-uvdoc-v1.0`), the [line reader of scans](#the-line-reader-of-scans) (`heocr-reader-modern-v1.0`), the line reader of old, pointed and literary print (`heocr-reader-print-v1.1`) and the handwriting line reader. They are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. For the other models, run `heocr --download-model auto` once (`--download-model NAME` also accepts a packaged model or a named print kind).
+The release wheel is about 97 MB and includes nine model files, so a first read needs no further model download: the default Hebrew recognizer (`heocr-tess-modern-v1.0`), the recognizers of old print, modern literature and pointed print (`heocr-tess-oldprint-v1.1`, `heocr-tess-literature-v1.0`, `heocr-tess-pointed-v1.0`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`), the network that flattens photographed sheets (`heocr-flatten-uvdoc-v1.0`), the [line reader of scans](#the-line-reader-of-scans) (`heocr-reader-modern-v1.0`), the line reader of old, pointed and literary print (`heocr-reader-print-v1.1`) and the handwriting line reader. They are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. Other models are downloads: `heocr --download-model NAME` (it also accepts a packaged model or a named print kind).
 
 An install from GitHub (`pip install git+https://github.com/HeOCR/heocr`) has none of these files, because the repository does not hold them. The CLI then warns, uses installed stock Tesseract and records `routed_model_unavailable`; photos are read the ordinary way and flagged `photo_detector_unavailable`. `heocr --download-model` with `heocr-tess-modern-v1.0`, `ppocrv5_mobile_det` and `heocr-reader-modern-v1.0` adds the files one by one. With the recognizer but without the line reader, Tesseract reads scans alone, and the document is flagged `line_reader_unavailable`.
 
@@ -115,14 +115,9 @@ where it needs to read pixels. Add a route when the input calls for one.
 ### Automatic routing for the app
 
 Automatic routing for whole pages is experimental and opt-in. Use `heocr file.pdf --ocr-model auto`
-or `heocr.extract("file.pdf", ocr_model="auto")`. Install the four local models once:
-
-```sh
-heocr --download-model auto
-```
-
-The download is about 75 MB (the four models, the photo detector and the two [line readers](#the-line-reader-of-scans)) and checks each model's SHA-256 and size before saving
-it to the model cache. Extraction runs offline. The models use Apache-2.0.
+or `heocr.extract("file.pdf", ocr_model="auto")`. The four local models, the photo detector and the
+[line readers](#the-line-reader-of-scans) it uses are in the release wheel, so it needs no download. Extraction runs
+offline. The models use Apache-2.0.
 Each pinned release includes its own licence and attribution notices.
 
 | Manual `--ocr-model` value | Release |
@@ -171,10 +166,9 @@ matrix and routing decisions without saving recognized text. Keep the results lo
 ### Cropped line images
 
 A standalone image with one horizontal band of text is read as a single line.
-With the default model setting, heocr can choose among the installed print
-models for that line. A close print-kind probe keeps the modern documents reader.
-Install the optional readers with
-`heocr --download-model auto`. An explicit model such as `--ocr-model old-print`
+With the default model setting, heocr can choose among the print models (all
+four are in the release wheel) for that line. A close print-kind probe keeps the
+modern documents reader. An explicit model such as `--ocr-model old-print`
 takes precedence. The record shows `ocr_line_crop`, the effective segmentation
 mode and the selected model. If single-line OCR finds no text, heocr reads the
 image as a page instead and marks it `ocr_line_crop_page_fallback`: a short
@@ -508,11 +502,19 @@ of a supported table as one CSV or XLSX sheet. The join requires matching
 side bounds, continuity at the page edges (each part is the only table at its
 edge, with no text between it and the edge), and either a repeated header or,
 for a table that runs on without one, the same columns at the same places
-with a first row that is not a header of its own. The first header stays in
+with a first row that is not a header of its own. When the first part runs
+into the bottom margin of its page, a first row of words alone still goes on
+with it if it repeats a value of the same column (an answer such as yes or
+no). The first header stays in
 the logical export. JSON retains each physical table, including a repeated
-header, with its group, part, `repeated_header_rows` and `basis` (`header` or
-`columns`) in `checks.table_continuation`. The ordinary text view preserves the physical
+header, with its group, part, `repeated_header_rows` and `basis` (`header`,
+`columns` or `page_bottom`) in `checks.table_continuation`. The ordinary text view preserves the physical
 page reading.
+
+The same option links a heading left at the very bottom of a page to the
+paragraph that opens the next page (`checks.heading_continuation`, flag
+`heading_continuation`), so a reader of the JSON knows which heading that
+paragraph belongs to. Both blocks stay where they are; see [the record](record.md#blocks).
 
 ### Learned tables extra
 
@@ -852,6 +854,7 @@ The options, all keyword-only:
 
 ```sh
 heocr notice.pdf                     # text to standard output
+heocr - < notice.pdf                 # read the document from standard input
 heocr letter.docx -o letter.md       # the format follows the suffix: .md, .json, .docx, else text
 heocr scan.pdf -o scan.docx          # a Word file (or -f docx > scan.docx)
 heocr scan.pdf -o tables.xlsx        # the tables, a sheet each (or -f xlsx > tables.xlsx)
@@ -864,8 +867,18 @@ heocr scan.pdf --no-join-paragraphs  # OCR text one printed line to a line, not 
 heocr --help                         # every option
 ```
 
-The CLI prints each `unread` entry on standard error, and `-q` silences them. It exits with 1 only when the file cannot be opened or an option is invalid. A document read only in part, or not at all, exits with 0, and its `unread` entries say why.
+The CLI prints each `unread` entry on standard error. Use `-q` to hide those messages, or `-f json` to inspect the entries in the record.
 
+### Exit status
+
+| Status | Meaning |
+| --- | --- |
+| `0` | The command completed successfully (including `--help`). A document read only in part, or not at all, can still return `0`; check its `unread` entries to tell the difference. |
+| `1` | The CLI reported an error, such as an unreadable input, a missing optional component, an invalid option combination detected during processing, or a failed model download. |
+| `2` | The argument parser rejected the command, for example because the input file argument was omitted or a flag was not recognized. |
+| `143` | The CLI caught `SIGTERM` and exited through its normal cleanup path (on systems that support this signal). |
+
+The [`heocr regress`](release-regress.md) subcommand has its own result codes.
 
 ## The line reader of scans
 

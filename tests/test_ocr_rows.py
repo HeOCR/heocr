@@ -729,6 +729,51 @@ def texts(table):
     return [["\n".join(p.text for p in cell) for cell in row] for row in table.rows]
 
 
+def spread(words_at, top: float, block: str = "names") -> OcrLine:
+    """One OCR line read across a table: ``words_at`` holds each word with the pixels it spans."""
+    ws = [OcrWord(text, [x0, top, x1, top + H], 90.0) for text, x0, x1 in words_at]
+    return OcrLine(" ".join(w.text for w in ws), [min(w.bbox[0] for w in ws), top, max(w.bbox[2] for w in ws), top + H],
+                   [90.0] * len(ws), (block, "1"), ws)
+
+
+class HeaderLinesTest(unittest.TestCase):
+    BODY = [[[f"שורה {r}"], [f"{r}.03.2021"], [f"{r},250"]] for r in range(1, 7)]
+
+    def tables(self, extra):
+        lines = grid(self.BODY) + extra
+        return ocrrows.with_header_lines(table_rows(lines, SCALE, rtl=True, cell_lines=True), lines, rtl=True)
+
+    def test_a_line_of_names_read_across_the_columns_is_the_tables_first_row(self) -> None:
+        # Names set close, wider than the figures under them: one piece across the columns, too long for a row of cells.
+        names = spread([("שם", 1960, 2060), ("תאריך", 1700, 1920), ("סכום", 1360, 1620)], 250)
+        title = spread([("דוח", 1900, 2000), ("שנתי", 1700, 1860), ("ההוצאות", 1400, 1650)], 150, "title")  # over two columns
+        table, = self.tables([names, title])
+        self.assertEqual(table.header_rows, 1)
+        self.assertEqual(texts(table)[0], ["שם", "תאריך", "סכום"])
+        self.assertEqual(len(table.rows), 7)
+        self.assertNotIn(title, table.lines)
+
+    def test_a_name_wrapped_onto_a_second_line_stays_in_its_cell(self) -> None:
+        names = spread([("שם", 1960, 2060), ("תאריך", 1700, 1920), ("סכום", 1450, 1560), ("כולל", 1340, 1430)], 200)
+        wrapped = spread([("מע\"מ", 1300, 1400)], 250, "wrapped")
+        table, = self.tables([names, wrapped])
+        self.assertEqual(table.header_rows, 1)
+        self.assertEqual(texts(table)[0], ["שם", "תאריך", "סכום כולל\nמע\"מ"])
+
+    def test_a_row_of_figures_read_as_one_line_above_the_table_joins_it_as_a_body_row(self) -> None:
+        row = spread([("שורה", 2100, 2200), ("0", 2060, 2090), ("0.03.2021", 1700, 1850), ("0,250", 1360, 1450)], 250)
+        table, = self.tables([row])
+        self.assertEqual(table.header_rows, 0)
+        self.assertEqual(texts(table)[0], ["שורה 0", "0.03.2021", "0,250"])
+        self.assertEqual(len(table.rows), 7)
+
+    def test_a_line_over_two_columns_figures_is_no_row_of_names(self) -> None:
+        prose = spread([("הערה", 1900, 2060), ("כללית", 1400, 1820)], 250)  # its second word lies over two columns
+        table, = self.tables([prose])
+        self.assertEqual(table.header_rows, 0)
+        self.assertEqual(len(table.rows), 6)
+
+
 class CellLinesTest(unittest.TestCase):
     ROWS = [
         [["מספר"], ["תאריך"], ["סכום"]],
@@ -774,6 +819,19 @@ class CellLinesTest(unittest.TestCase):
         rows = self.ROWS[:3] + [[["סיכום"], [], []]] + self.ROWS[3:]
         tables = table_rows(grid(rows), SCALE, rtl=True, cell_lines=True)
         self.assertNotIn("סיכום", [cell for table in tables for row in texts(table) for cell in row if "\n" in cell])
+
+    def test_a_piece_read_across_two_columns_is_cut_where_the_other_rows_leave_a_gutter(self) -> None:
+        rows = [[[f"שורה {r}"], [f"{r}.0{r}.2021"], [f"{r},250"]] for r in range(1, 13)]
+        pieces = grid(rows)
+        crossing = pieces[3 * 6 + 1]  # the date of the seventh row, read with its amount as one line: the amount runs into the gutter
+        top = crossing.bbox[1]
+        words = [OcrWord("7.07.2021", [1600, top, 1850, top + H], 90.0), OcrWord("7,250", [1250, top, 1590, top + H], 90.0)]
+        pieces[3 * 6 + 1] = OcrLine("7.07.2021 7,250", [1250, top, 1850, top + H], [90.0, 90.0], crossing.paragraph, words)
+        del pieces[3 * 6 + 2]
+        tables = table_rows(pieces, SCALE, rtl=True, cell_lines=True)
+        self.assertEqual(len(tables), 1)
+        self.assertEqual(len(tables[0].rows), 12)
+        self.assertEqual(texts(tables[0])[6], ["שורה 7", "7.07.2021", "7,250"])
 
     def test_columns_that_lean_are_found(self) -> None:
         tables = table_rows(grid(self.ROWS, lean=0.12), SCALE, rtl=True, cell_lines=True)

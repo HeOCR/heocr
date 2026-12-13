@@ -6,18 +6,119 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **With `--join-tables`, a table cut by the page's bottom margin is joined even when its next part opens with a row
+  of words alone.** Such a row (a question, its answer and a comment, all filled in) looked like a new header, so the
+  parts were kept apart. When the first part runs into the bottom margin, the row now goes on with it if it repeats a
+  value the first part holds in the same column, such as a yes or no answer: `basis` is `page_bottom` in
+  `checks.table_continuation`. A table ending mid-page, other columns or a header of labels the first part never held
+  still keep the parts apart.
+- **With `--join-tables`, a heading at the very bottom of a page is linked to the paragraph that opens the next page.**
+  Both blocks get `checks.heading_continuation` (`group`, `part`) and the flag `heading_continuation`, in the style of a
+  table continuation; their text and place are unchanged. A heading mid-page, a heading with text below it, or a next
+  page that does not open with a paragraph get no link. Without `--join-tables` nothing changes.
+- **A short answer in a scanned question / answer form stays whole in its answer cell.** On a scan whose text layer is
+  someone else's OCR, that OCR can put a word some points off where it is printed: the first word of a three-word answer
+  landed in the question's cell, and a question's first word fell just past the table's side and came out as a line of
+  its own. Each layer word in a table found in the page image is now checked against the image: a word
+  over blank paper goes to the cell where its print is, the ink no other layer word covers. Comments stay in their own
+  column, and words over their print are placed as before. Such a table is flagged `table_layer_words_placed_by_image`.
+  The layer's own missing spaces are not restored.
+- **A ruled table of one row on a scan is a table.** A ruling found in a page image is at least 40 pt long, so that
+  letters' strokes are not taken for rulings; the upright lines of a table shorter than that, such as one row under a
+  heading or the last row of a table carried over to the top of the next page, were never found, and its cells came out
+  as loose lines. Such an upright line now counts where it runs from one long horizontal ruling to the next, for a
+  closed grid of two columns or more that no taller table already holds. The grid is flagged `table_short_grid`. This
+  applies to scans and to scans under someone else's OCR layer, light-ruled forms included; PDFs that draw their
+  rulings as paths found such tables already. Text between two rules with no upright line, a box of one cell and short
+  lines side by side stay text.
+- **A PDF page whose OCR text layer covers only part of its scan is read in full by default.** When a page's invisible
+  text layer is short for the ink of the scanned image behind it (flag `ocr_short_for_ink`), heocr used to read only
+  separate missing rows, one at a time, so a table, its amounts and text beside a drawing were lost unless you passed
+  `force_ocr=True`. Now the rest of the scan is read as an image region, with the layer's lines and the rows already
+  recovered masked out: ruled tables cell by cell, the other text once (flag `layer_scan_rest_read`). The layer's own
+  text is kept as it was, and the new blocks take their places in the page's reading order, so a footer from the layer
+  comes after the body. The warning stays only when ink is still left outside every line
+  (`layer_scan_ink_outside_after_ocr` in the page's coverage). Pages whose layer covers its scan, and born-digital
+  pages, are read as before.
+- **A row on a scan under an OCR text layer that is not read with confidence is reported, not dropped.** On a page
+  whose OCR layer lacks some of its scan's rows, a short word (a yes or no beside its question) or light text on a dark
+  heading bar that no confident line read confirmed was left out with no trace. Its text still stays out, and now it
+  has an `unread` entry of its own, `layer_scan_line_unconfirmed` (`scope` `line`, with its box), and the page's
+  status is `partial`, unless the reading of the rest of the scan covers it. It is not counted as lost body ink: the
+  page gets no `ocr_short_for_ink` for it.
+- **The default model reads a one-line image with the modern model alone, as 0.4.13 did.** Once the other kinds' models
+  were bundled, the default's line-crop route read such images with all four and kept the best-scoring one; handwritten
+  lines lost characters that way. Pages are routed as before, and `ocr_model="auto"` still reads a line with every kind;
+  the route record lists the kinds not read (`probe_skipped`).
+- **The old-print, literature and pointed Tesseract models are now bundled in the release wheel; `heocr --download-model`
+  is no longer needed for them.** `heocr-tess-oldprint` v1.1, `heocr-tess-literature` v1.0 and `heocr-tess-pointed` v1.0
+  (5.7 MB each, about 2.7 MB compressed) ship in `heocr/models_data/` with the default recognizer, pinned by the same
+  SHA-256. Before, they were downloads, and a fresh install read old print with the modern model. Now the default
+  reading's choice of print model for a line, the switch to the pointed model, `--ocr-model auto` and a named print kind
+  (`old-print`, `modern-literature`, `pointed`) all work after `pip install heocr` alone. The wheel grows from about
+  89 MB to about 97 MB. Pointed print's own line reader stays a download (`heocr --download-model pointed`).
+- **The release build fails if the wheel or the sdist is over 98 MB** (`scripts/check_dist_size.py`), before any
+  upload. PyPI refuses files over 100 MiB, so the next bundled model is a decision, not a failed release.
+- **The old-print, literature and pointed Tesseract models are in the release wheel, so a fresh install reads those kinds of
+  print with them.** `heocr-tess-oldprint` v1.1, `heocr-tess-literature` v1.0 and `heocr-tess-pointed` v1.0 (5.7 MB
+  each, about 2.7 MB compressed) ship in `heocr/models_data/` with the default recognizer, pinned by the same SHA-256.
+  Before, they were downloads, and without them heocr read old print with the modern model: the line-crop choice of
+  print model, the pointed switch and `--ocr-model auto` or a named print kind now need no download. The wheel grows
+  from about 89 MB to about 97 MB. `heocr --download-model old-print` (or `modern-literature`, `pointed`) still copies
+  a kind's files into the cache; pointed print's own line reader stays a download.
+- **A table read in pieces keeps its column names.** On a photographed page, names set close together over an unruled
+  table were read as one line across its columns, too many words for a row of cells, so they came out as a paragraph
+  above the table. A line just above such a table whose words each stand over one of its columns (a wrapped name on the
+  line below joins its cell) is now the table's first row, flagged `wrapped_table_headings` as on scans; a line with
+  figures in its cells joins it as a body row. Titles and prose, whose words run over two columns, stay above it.
+- **An unruled table survives a row read across two of its columns.** On a photographed page, where the cells of an
+  unruled table are read as separate pieces, one piece that runs over a gap between columns (amounts set close in one row)
+  used to hide that gap for the whole table, and the table fell apart into short pieces with rows left as paragraphs. A
+  gap that all but a few rows keep open is now a column gap all the same, and such a piece is cut there, between its words.
+  Tables built before are unchanged.
+- **A scan whose print is pale all over is read, not skipped as blank.** A faded or unevenly lit scan, with print a few
+  grey levels under its paper, had no pixel dark enough for the ink test and no mark dark enough for the page-number test,
+  so it was reported `ocr_skipped_no_ink` and nothing was read. Such a page is now measured again with the paper's light
+  taken out place by place; when that shows a page of letters, it is read from that evened copy, flagged
+  `ocr_faded_print_evened`. Grain and graded paper show no letters and stay unread. A pale page that does show a few
+  marks is read as it is first; when that reading has no table, the page is read again evened, and the second reading is
+  kept only if it finds one (a grid that wear left too faint). Other pages are unchanged. Cost: only those pale pages
+  with no table are read twice (2–3× their reading time); on a set of rendered table scans with wear, about 20% more
+  time in all. A page that was skipped as blank now takes as long as any page to read.
 - **Pointed print has its own line reader, `heocr-reader-pointed` v1.0.** It continues `heocr-reader-print` v1.1 on
   pointed lines and is told each line's print convention (modern, biblical or liturgical; biblical and liturgical lines
   are told by their accent marks unless the convention is named). `heocr --download-model pointed` fetches it with the
   pointed Tesseract model (17.9 MB, `sha256:6c9e37bd…`, HF `HeOCR/heocr-reader-pointed@d3434bc4`). Without it pointed
   print is read by the print reader as before, flagged `pointed_line_reader_unavailable`.
+- **An image that names no resolution but has the shape of a sheet of paper is read at that sheet's resolution.** A
+  PNG, TIFF or JPEG with no DPI, shaped like an A4 or Letter page (within 2%), is taken to be that page: a 1240×1754
+  image is A4 at 150 dpi, not a third of A4 at the assumed 300. Its text sizes, ruled cells and tables are then measured
+  in the right points. The page keeps `dpi_assumed` and adds `dpi_from_paper_size`; `signals.dpi` gives the value.
+  Other images are still read at 300 dpi.
+- **Markdown tables keep a cell under a row span in its own column.** A cell that spans rows used to leave the rows
+  below it one cell short, so their cells moved one column over. The Markdown view now repeats the grid that the Word
+  and HTML exports use (`table_grid`), with the spanned places left empty.
 - **On a CUDA GPU with its models already installed, the VLM table reader runs by itself on pages with a table.** The
   default reading (`vlm="auto"` in `extract`, the command line without `--vlm-*` options) now reads again, with the
   heavy or light VLM mode, only the pages on which heocr found a table, and only when a CUDA GPU with enough memory
   (78 GiB heavy, 22 GiB light), the mode's packages and its pinned models are all already on the machine; nothing
   is downloaded or merged for it. On CPUs and Apple's MPS nothing changes. `--no-vlm`, `vlm=None` or `HEOCR_VLM=off`
   turns it off. See the guide, "Whole-page VLM reading".
-- **Three published Tesseract models moved to `heocr-tess-<domain>` repositories, and are public.** `heocr_modern_v1` is at `HeOCR/heocr-tess-phone` (the phone profile's model), `heocr_oldprint_v1` at `HeOCR/heocr-tess-oldprint-r7` and `heocr_r8b` at `HeOCR/heocr-tess-oldprint-r8b`. Their sha256 pins are unchanged, and the old addresses redirect. `heocr --download-model` no longer answers 401 for them.
+
+## 0.4.13 (2026-12-12)
+
+- **Scanned PDF pages whose OCR text layer holds only a header no longer lose their body text.** On a page with an
+  OCR text layer over its scan, heocr also reads the scan rows that the layer misses. Two kinds of row were skipped:
+  white text on a solid coloured bar (a section heading) and a one-word answer such as a yes beside its question. A
+  page whose layer held only a running header and a page number therefore came out with its body missing. Both kinds
+  are now read, inverted for a bar, and come out in page order. A row that does not read confidently is still left out,
+  and adds no flag. (#532)
+- **The phone profile warns when it reads with the default model instead of its own.** When `profile="phone-specialist"`
+  finds its model `heocr_modern_v1` missing and falls back to Modern Documents, `heocr.extract` now raises a
+  `RuntimeWarning` that names the missing model and the command that installs it. The command line already printed
+  it. The output and the
+  `phone_model_fallback` flag are unchanged. (#533)
+- **Three published Tesseract models moved to `heocr-tess-<domain>` repositories, and are public.** `heocr_modern_v1` is at `HeOCR/heocr-tess-phone` (the phone profile's model), `heocr_oldprint_v1` at `HeOCR/heocr-tess-oldprint-r7` and `heocr_r8b` at `HeOCR/heocr-tess-oldprint-r8b`. Their sha256 pins are unchanged, and the old addresses redirect. `heocr --download-model` no longer answers 401 for them. (#534)
 
 ## 0.4.12 (2026-12-12)
 

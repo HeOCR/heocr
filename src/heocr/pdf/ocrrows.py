@@ -220,6 +220,53 @@ def _gutters(rows: list[list[Piece]], width: float, lean: float = 0.0) -> list[t
     return [g for g in out if g[0] > left and g[1] < right]
 
 
+CROSSING_ROWS = 0.1  # a gap between columns that this share of a table's rows crosses is still a gutter ...
+CROSSING_MOST = 2  # ... when no more rows than this cross it
+
+
+def _open_gutters(rows: list[list[Piece]], width: float, lean: float = 0.0) -> list[tuple[float, float]]:
+    """The gaps between columns that all but a few rows leave open: a piece read across two columns (amounts set close in
+    one row) closes a gap for ``_gutters``, not here."""
+    spans = [_across(p, lean) for row in rows for p in row]
+    left, right = min(s[0] for s in spans), max(s[1] for s in spans)
+    most = min(CROSSING_MOST, int(CROSSING_ROWS * len(rows)))
+    edges = sorted({x for span in spans for x in span})
+    out, start = [], None
+    for x0, x1 in zip(edges, edges[1:]):
+        middle = (x0 + x1) / 2
+        open_ = sum(1 for a, b in spans if a < middle < b) <= most
+        if open_ and start is None:
+            start = x0
+        elif not open_ and start is not None:
+            out.append((start, x0))
+            start = None
+    return [g for g in out if g[1] - g[0] >= width and g[0] > left and g[1] < right]
+
+
+def _cut_at(piece: Piece, gutters, lean: float = 0.0) -> list[Piece]:
+    """A piece cut where it crosses a gutter: at the space between two of its words that overlaps the gutter most. Whole when
+    no such space overlaps it (a word lies across the whole gutter)."""
+    words = sorted(piece.words, key=lambda w: w.bbox[0])
+    shift = lean * (piece.bbox[1] + piece.bbox[3]) / 2
+    x0, x1 = _across(piece, lean)
+    cuts = set()
+    for a, b in gutters:
+        if not x0 < (a + b) / 2 < x1 and not (x0 < a and b < x1):
+            continue
+        spaces = [(min(b, words[i + 1].bbox[0] + shift) - max(a, words[i].bbox[2] + shift), i) for i in range(len(words) - 1)]
+        best = max(spaces, default=(0.0, None))
+        if best[0] > 0:
+            cuts.add(best[1])
+    if not cuts:
+        return [piece]
+    parts, start = [], 0
+    for i in sorted(cuts) + [len(words) - 1]:
+        part = words[start:i + 1]
+        parts.append(Piece(piece.line, [w for w in piece.words if any(w is k for k in part)]))
+        start = i + 1
+    return parts
+
+
 def _band(piece: Piece, gutters, lean: float = 0.0) -> int:
     x0, x1 = _across(piece, lean)
     centre = (x0 + x1) / 2
@@ -309,6 +356,24 @@ def place_column_lists(lines: list[OcrLine], lists: list[list[Piece]]) -> list[O
     return lines
 
 
+def _grid(run: list[list[list[Piece]]], gutters, rtl: bool, lean: float = 0.0) -> list[list[list[Piece]]] | None:
+    """The run's pieces in the columns between the gutters; None when two pieces of one row fall in one column."""
+    count = len(gutters) + 1
+    grid = []
+    for logical in run:
+        cells: list[list[Piece]] = [[] for _ in range(count)]
+        for row in logical:
+            seen = set()
+            for piece in row:
+                band = _band(piece, gutters, lean)
+                if band in seen:
+                    return None
+                seen.add(band)
+                cells[band].append(piece)
+        grid.append(cells[::-1] if rtl else cells)
+    return grid
+
+
 def _table(run: list[list[list[Piece]]], width: float, rtl: bool, layout: bool = False, lean: float = 0.0,
            column_lists: list[list[Piece]] | None = None) -> TableRows | None:
     """``run`` holds logical rows, each a list of visual rows (more than one when a cell goes on in a second line)."""
@@ -322,19 +387,17 @@ def _table(run: list[list[list[Piece]]], width: float, rtl: bool, layout: bool =
     gutters = _gutters(visual, width, lean)
     if not gutters:
         return None
-    count = len(gutters) + 1
-    grid = []
-    for logical in run:
-        cells: list[list[Piece]] = [[] for _ in range(count)]
-        for row in logical:
-            seen = set()
-            for piece in row:
-                band = _band(piece, gutters, lean)
-                if band in seen:
-                    return None  # two pieces of one row in one column: the columns are not stable
-                seen.add(band)
-                cells[band].append(piece)
-        grid.append(cells[::-1] if rtl else cells)
+    grid = _grid(run, gutters, rtl, lean)
+    if grid is None and len(visual) > 1 / CROSSING_ROWS:
+        # A few pieces read across two columns hide a gutter that the other rows keep open: cut them there, between their words.
+        wider = _open_gutters(visual, width, lean)
+        if len(wider) > len(gutters):
+            run = [[[part for piece in row for part in _cut_at(piece, wider, lean)] for row in logical] for logical in run]
+            visual = [row for logical in run for row in logical]
+            gutters = wider
+            grid = _grid(run, gutters, rtl, lean)
+    if grid is None:
+        return None  # two pieces of one row in one column: the columns are not stable
     if column_lists is not None and _ordered_list(grid):
         column_lists.append([cell[0] for column in zip(*grid, strict=True) for cell in column])
         return None
@@ -359,6 +422,83 @@ def _table(run: list[list[list[Piece]]], width: float, rtl: bool, layout: bool =
 
 def _centre(row) -> float:
     return (_top(row) + _bottom(row)) / 2
+
+
+HEADER_LINES = 3  # lines of column names over a table read in pieces
+HEADER_WORDS = 5  # words of one column's name in one line
+HEADER_GAP = 1.5  # line heights between a line of names and the row under it
+
+
+def with_header_lines(tables: list[TableRows], lines: list[OcrLine], rtl: bool) -> list[TableRows]:
+    """Tables read in pieces, with the lines of column names just above them as their first rows. Names set close together
+    are read as one line across the columns, too many words for a row of cells: a line whose words each stand over the
+    figures of one column at most (a name is often wider than its figures) is a row of names, each word in the column it
+    stands over, or the nearest. The climb starts at the line just above the table and stops at the first line that is
+    not one (a title, a paragraph). A line that names fewer columns than the line above it goes on that line's cells (a
+    wrapped name); the topmost line must name two columns at least. A line with figures in two of its cells is a row of
+    the table that was read as one line, and joins it as a body row; above a line of names the climb stops at one."""
+    heights = [line.bbox[3] - line.bbox[1] for line in lines if line.bbox[3] > line.bbox[1]]
+    if not tables or not heights:
+        return tables
+    height = statistics.median(heights)
+    taken = {id(line) for table in tables for line in table.lines}
+    for table in sorted(tables, key=lambda t: t.bbox[1]):
+        width = max(len(row) for row in table.rows)
+        full = [row for row in table.rows if len(row) == width]
+        spans = []
+        for c in range(width):
+            boxes = [p.bbox for row in full for p in row[c]]
+            if not boxes:
+                break
+            spans.append((min(b[0] for b in boxes), max(b[2] for b in boxes)))
+        if width < 2 or len(spans) < width:
+            continue
+        order = sorted(range(width), key=lambda c: spans[c][0])
+        if any(spans[a][1] > spans[b][0] for a, b in zip(order, order[1:])):
+            continue  # columns that overlap give no gap to read names by
+        left, right = min(s[0] for s in spans) - height, max(s[1] for s in spans) + height
+        above = [line for line in lines if id(line) not in taken and line.words and line.bbox[3] <= table.bbox[1] + height / 2
+                 and line.bbox[0] < right and line.bbox[2] > left]
+        found, top = [], table.bbox[1]
+        for row in reversed(_rows([Piece(line, list(line.words)) for line in above])):
+            if len(found) == HEADER_LINES or top - max(p.bbox[3] for p in row) > HEADER_GAP * height:
+                break
+            words = [w for p in row for w in p.words]
+            over = [[min(w.bbox[2], b) - max(w.bbox[0], a) for a, b in spans] for w in words]
+            if any(w.bbox[0] < left or w.bbox[2] > right or sum(o > height / 2 for o in o_) > 1 for w, o_ in zip(words, over)):
+                break  # a word well over the figures of two columns: no name of one column
+            cells: dict[int, list[OcrWord]] = {}
+            for w, o_ in zip(words, over):
+                cells.setdefault(max(range(width), key=lambda c: o_[c]), []).append(w)  # its column, or the nearest
+            if any(len(ws) > HEADER_WORDS for ws in cells.values()):
+                break
+            figures = sum(any(_AMOUNT.fullmatch(w.text.strip('()"\'׳״')) for w in ws) for ws in cells.values()) >= 2
+            if figures and any(not f for _, _, f in found):
+                break  # figures above the names: another table, or none
+            found.append((row, cells, figures))
+            top = min(p.bbox[1] for p in row)
+        while found and len(found[-1][1]) < 2:
+            found.pop()  # a line of one cell is the wrapped end of a line above it, or nothing of the table
+        if not found:
+            continue
+        added: list[list[list[Piece]]] = []
+        names = 0
+        for row, cells, figures in reversed(found):  # top down
+            pieces = {c: [Piece(p.line, [w for w in p.words if any(w is k for k in ws)]) for p in row
+                          if any(w is k for w in p.words for k in ws)] for c, ws in cells.items()}
+            if added and not figures and len(cells) < sum(bool(cell) for cell in added[-1]):
+                for c, ps in pieces.items():
+                    added[-1][c] += ps
+                continue
+            added.append([pieces.get(c, []) for c in range(width)])
+            names += not figures
+        table.rows[:0] = added
+        table.spans = {(r + len(added), c): n for (r, c), n in table.spans.items()}
+        # The names are the first rows; rows of figures under them push the table's own heading rows into its body.
+        table.header_rows = names + (table.header_rows if names == len(added) else 0)
+        table.lines += [p.line for row, _, _ in found for p in row]
+        taken.update(id(p.line) for row, _, _ in found for p in row)
+    return tables
 
 
 def split_table_sidebar(table: TableRows, scale: float, rtl: bool) -> tuple[TableRows, list[OcrLine]] | None:

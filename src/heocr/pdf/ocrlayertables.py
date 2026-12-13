@@ -6,8 +6,9 @@ for ruled grids as a scan's is (``ocrtables.tables_in``, faint rulings included)
 their cells as they fill a vector grid's."""
 
 from heocr.ocr.regions import INK_LEVEL, paper_level
-from heocr.pdf.ocrtables import FAINT_DARK_SHARE, FAINT_INNER_DELTA, _tables_at, cell_crop, cell_has_faint_ink, cell_has_ink, tables_in
-from heocr.pdf.tables import SNAP, Table
+from heocr.pdf.ocrtables import (CELL_INSET_PT, FAINT_DARK_SHARE, FAINT_INK_DELTA, FAINT_INNER_DELTA, _tables_at, cell_crop,
+                                 cell_has_faint_ink, cell_has_ink, tables_in)
+from heocr.pdf.tables import INSIDE, SNAP, WORD_GAP, Table
 
 
 def _faint_siblings(gray, scale: float, known: list[Table]) -> list[Table]:
@@ -20,7 +21,7 @@ def _faint_siblings(gray, scale: float, known: list[Table]) -> list[Table]:
         return []
     found = []
     for table in _tables_at(gray, scale, level):
-        if len(table.rows) < 2 or not any(
+        if (len(table.rows) < 2 and "table_short_grid" not in table.flags) or not any(
             len(grid.xs) >= 3 and len(table.xs) == len(grid.xs)
             and all(abs(a - b) <= SNAP for a, b in zip(table.xs, grid.xs)) for grid in known
         ):
@@ -41,7 +42,9 @@ def image_tables(page, render) -> tuple[list[Table], list[str]]:
     found = tables_in(image, scale)
     gray = image.convert("L")
     found.extend(_faint_siblings(gray, scale, found))
+    ink = PageInk(gray, scale)
     for table in found:
+        table.ink = ink
         for row in table.rows:
             for cell in row:
                 if not cell["placeholder"]:
@@ -49,3 +52,165 @@ def image_tables(page, render) -> tuple[list[Table], list[str]]:
                     crop = cell_crop(gray, cell["box"], scale)
                     cell["ink"] = crop is not None and (cell_has_ink(crop) or cell_has_faint_ink(crop))
     return found, (["ocr_layer_image_tables"] if found else [])
+
+
+class PageInk:
+    """The ink of a page image, asked about in points: whether a box has any, and where it lies across a band."""
+
+    def __init__(self, gray, scale: float) -> None:
+        import numpy as np
+
+        self.scale = scale
+        self.dark = np.asarray(gray) < paper_level(gray) - FAINT_INK_DELTA  # faint print included, as in cells
+
+    def _window(self, box):
+        height, width = self.dark.shape
+        x0, y0, x1, y1 = (round(v * self.scale) for v in box)
+        return self.dark[max(0, y0):min(height, y1), max(0, x0):min(width, x1)], max(0, x0)
+
+    def any(self, box) -> bool:
+        window, _ = self._window(box)
+        return bool(window.any())
+
+    def runs(self, box) -> list[tuple[float, float]]:
+        """Stretches across the box, in points from the page's left, under which the box has ink."""
+        window, left = self._window(box)
+        if not window.size:
+            return []
+        columns = window.any(axis=0)
+        found, start = [], None
+        for i, inked in enumerate([*columns.tolist(), False]):
+            if inked and start is None:
+                start = i
+            elif not inked and start is not None:
+                found.append(((left + start) / self.scale, (left + i) / self.scale))
+                start = None
+        return found
+
+
+BLANK_MARGIN = 1.0  # pt around a layer word that must hold no ink for the word to be over blank paper
+MIN_RUN = 2.0  # pt: narrower stretches of ink no layer letter covers are a letter's edge, not a missing word
+BESIDE_GAP = 1.5  # letter heights: a word past the grid's side this close to a word in a cell is that cell's text
+
+
+def _words(atoms) -> list[list]:
+    """The atoms' words, line by line: characters on one line with no more than a word's gap between them."""
+    lines: list[list] = []
+    for a in sorted(atoms, key=lambda a: a.cy):
+        if lines and abs(a.cy - lines[-1][-1].cy) < 0.5 * max(a.y1 - a.y0, 1.0):
+            lines[-1].append(a)
+        else:
+            lines.append([a])
+    words: list[list] = []
+    for line in lines:
+        line.sort(key=lambda a: a.x0)
+        for i, a in enumerate(line):
+            gap = a.x0 - line[i - 1].x1 if i else None
+            if gap is not None and gap <= WORD_GAP * max(a.y1 - a.y0, 1.0):
+                words[-1].append(a)
+            else:
+                words.append([a])
+    return words
+
+
+def _box(word) -> list[float]:
+    return [min(a.x0 for a in word), min(a.y0 for a in word), max(a.x1 for a in word), max(a.y1 for a in word)]
+
+
+def _gap(a: tuple[float, float], b: tuple[float, float]) -> float:
+    return max(a[0] - b[1], b[0] - a[1], 0.0)
+
+
+def _level(a, b) -> bool:
+    """Two word boxes on one line."""
+    return min(a[3], b[3]) - max(a[1], b[1]) >= 0.5 * min(a[3] - a[1], b[3] - b[1])
+
+
+def layer_points(table: Table, inside: list, around: list) -> tuple[dict[int, tuple[float, float]], dict[int, object], list]:
+    """Where an OCR layer misplaced a word against its own image: the point a word just past the grid's side is placed at,
+    the characters of a word over a cell's blank paper moved onto the ink they stand for, and the characters beside the
+    grid that come into it.
+
+    Someone else's OCR can put a word of a line some points away from where it is printed: an answer's first word lands in
+    the question's cell, or a question's first word past the grid's side. The image has no ink under such a word, and
+    the ink it stands for is in the next cell, with no layer word over it. A word over blank paper goes to the nearest
+    such ink in its row when that ink is nearer than the rest of its own cell's text on the line; a word over blank paper
+    just past the grid's side goes to the cell whose word on its line it is next to. Words over ink stay where they are,
+    so a layer that matches its image is read as before."""
+    from dataclasses import replace
+
+    ink = table.ink
+    cells = [cell["box"] for row in table.rows for cell in row if not cell["placeholder"] and cell["box"]]
+    x0, y0, x1, y1 = table.bbox
+    letters = [a for a in inside if not a.is_space]
+    reach = BESIDE_GAP * max((a.y1 - a.y0 for a in letters), default=0.0)
+    outside = {id(a): a for a in around if not a.is_space and y0 < a.cy < y1 and x0 - 4 * reach <= a.cx <= x1 + 4 * reach}
+    words = _words(letters + list(outside.values()))
+
+    def home(box):
+        x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        return next((i for i, cell in enumerate(cells)
+                     if cell[0] + INSIDE <= x <= cell[2] - INSIDE and cell[1] + INSIDE <= y <= cell[3] - INSIDE), None)
+
+    def over_paper(word, box) -> bool:
+        """No ink under the word, the grid's rulings aside."""
+        if not any(ch.isalnum() for a in word for ch in a.text):
+            return False
+        y = (box[1] + box[3]) / 2
+        bands = [(cell[1] + CELL_INSET_PT, cell[3] - CELL_INSET_PT) for cell in cells if cell[1] < y < cell[3]]
+        top = max([box[1] - BLANK_MARGIN, *(lo for lo, _ in bands)])
+        bottom = min([box[3] + BLANK_MARGIN, *(hi for _, hi in bands)])
+        pieces = [(box[0] - BLANK_MARGIN, box[2] + BLANK_MARGIN)]
+        for x in table.xs:
+            pieces = [piece for a, b in pieces for piece in ((a, min(b, x - SNAP)), (max(a, x + SNAP), b)) if piece[1] > piece[0]]
+        return bottom > top and not any(ink.any([a, top, b, bottom]) for a, b in pieces)
+
+    boxes = [_box(word) for word in words]
+    homes = [home(box) for box in boxes]
+    blank = [over_paper(word, box) for word, box in zip(words, boxes)]
+    points: dict[int, tuple[float, float]] = {}
+    moved: dict[int, object] = {}
+    beside: list = []
+    for w, word in enumerate(words):
+        if not blank[w]:
+            continue
+        box, cell = boxes[w], homes[w]
+        line = [v for v in range(len(words)) if v != w and not blank[v] and _level(boxes[v], box)]
+        if cell is None:
+            # Past the grid's left or right side, by less than a word's gap.
+            if x0 <= (box[0] + box[2]) / 2 <= x1 or _gap((box[0], box[2]), (x0, x1)) > reach:
+                continue
+            near = [v for v in line if homes[v] is not None and _gap((box[0], box[2]), (boxes[v][0], boxes[v][2])) <= reach]
+            if near:
+                v = min(near, key=lambda v: _gap((box[0], box[2]), (boxes[v][0], boxes[v][2])))
+                anchor = words[v][0]
+                points.update((id(a), (anchor.cx, anchor.cy)) for a in word)
+                beside.extend(a for a in word if id(a) in outside)
+            continue
+        own = min((_gap((box[0], box[2]), (boxes[v][0], boxes[v][2])) for v in line if homes[v] == cell), default=float("inf"))
+        covered = [(boxes[v][0] - BLANK_MARGIN, boxes[v][2] + BLANK_MARGIN) for v in line]
+        best = None
+        for other, target in enumerate(cells):
+            if other == cell or not target[1] < (box[1] + box[3]) / 2 < target[3]:
+                continue
+            band = [target[0] + CELL_INSET_PT, max(target[1] + CELL_INSET_PT, box[1] - (box[3] - box[1])),
+                    target[2] - CELL_INSET_PT, min(target[3] - CELL_INSET_PT, box[3] + (box[3] - box[1]))]
+            for run in ink.runs(band):
+                for free in _uncovered(run, covered):
+                    if free[1] - free[0] >= MIN_RUN:
+                        distance = _gap((box[0], box[2]), free)
+                        if best is None or distance < best[0]:
+                            best = (distance, free)
+        if best is not None and best[0] < own:
+            # Onto the ink it stands for, its middle on the ink's middle: the cell's line is then built as printed.
+            shift = (best[1][0] + best[1][1] - box[0] - box[2]) / 2
+            moved.update((id(a), replace(a, x0=a.x0 + shift, x1=a.x1 + shift)) for a in word)
+    return points, moved, beside
+
+
+def _uncovered(run: tuple[float, float], covered: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The parts of a stretch of ink that no layer word lies over."""
+    parts = [run]
+    for lo, hi in covered:
+        parts = [piece for a, b in parts for piece in ((a, min(b, lo)), (max(a, hi), b)) if piece[1] > piece[0]]
+    return parts

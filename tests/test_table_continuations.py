@@ -110,3 +110,78 @@ class HeaderlessContinuationTest(unittest.TestCase):
         doc = heocr.extract(sample(), ocr=False, join_tables=True)
         self.assertEqual([link["repeated_header_rows"] for link in self.links(doc)], [0, 1])
         self.assertEqual(self.links(doc)[1]["basis"], "header")
+
+    def test_a_part_cut_by_the_page_bottom_goes_on_with_a_row_of_labels(self):
+        # Every cell of the next page's first row holds words, as a header's would; its answer is one the earlier
+        # part already gave in that column, and the earlier part runs into the bottom margin.
+        doc = self.joined(form_part(150, FIRST), form_part(803, [("אין הערות", "כן", "החדר מסודר"), *SECOND]))
+        self.assertEqual(self.links(doc), [
+            {"group": "table-p1", "part": 0, "repeated_header_rows": 0},
+            {"group": "table-p1", "part": 1, "repeated_header_rows": 0, "basis": "page_bottom"},
+        ])
+        (csv,) = doc.tables_csv()
+        self.assertEqual(len(csv.splitlines()), 7)  # the row of labels stays a row
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_a_row_of_labels_after_a_part_ending_mid_page_abstains(self):
+        # The same rows, but the earlier table ends in the middle of its page: an unrelated table follows.
+        doc = self.joined(form_part(500, FIRST), form_part(803, [("אין הערות", "כן", "החדר מסודר"), *SECOND]))
+        self.assertEqual(self.links(doc), [None, None])
+        doc = self.joined(form_part(500, FIRST), form_part(803, SECOND))
+        self.assertEqual(self.links(doc), [None, None])
+
+    def test_without_join_tables_nothing_is_linked(self):
+        pages = [form_part(150, FIRST), form_part(803, [("אין הערות", "כן", "החדר מסודר"), *SECOND])]
+        doc = heocr.extract(make_pdf(pages), ocr=False)
+        self.assertFalse([b for b in doc.blocks if b.checks and ("table_continuation" in b.checks or "heading_continuation" in b.checks)])
+
+
+BODY = [TextLine("פסקה ראשונה של גוף העמוד שממשיכה עד סוף השורה הזאת", 540, 780 - 16 * i) for i in range(3)]
+PROSE = [TextLine("לא נבדק בביקור זה מפני שהצוות לא היה במקום", 540, 790), TextLine("ועוד שורה של הסבר שממשיכה את הפסקה", 540, 774)]
+
+
+class HeadingContinuationTest(unittest.TestCase):
+    """A heading left at the very bottom of a page and the paragraph it introduces at the top of the next."""
+
+    def links(self, pages, **options):
+        doc = heocr.extract(make_pdf(pages), ocr=False, **{"join_tables": True, **options})
+        return doc, [(b.page, b.text.split("\n")[0], b.checks["heading_continuation"]) for b in doc.blocks
+                     if b.checks and "heading_continuation" in b.checks]
+
+    def test_a_heading_at_the_page_bottom_is_linked_to_the_prose_on_the_next_page(self):
+        doc, links = self.links([PdfPage(lines=BODY + [TextLine("נוכחות צוות", 540, 90, size=14)]), PdfPage(lines=PROSE)])
+        self.assertEqual(links, [
+            (0, "נוכחות צוות", {"group": "heading-p1", "part": 0}),
+            (1, PROSE[0].text, {"group": "heading-p1", "part": 1}),
+        ])
+        self.assertFalse([b for b in doc.blocks if b.kind == "table"])  # not a pair of table cells
+        self.assertIn("heading_continuation", doc.blocks[1].flags)
+        self.assertEqual(doc.text, heocr.extract(make_pdf([PdfPage(lines=BODY + [TextLine("נוכחות צוות", 540, 90, size=14)]),
+                                                            PdfPage(lines=PROSE)]), ocr=False).text)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_a_heading_mid_page_is_not_linked(self):
+        _, links = self.links([PdfPage(lines=BODY + [TextLine("נוכחות צוות", 540, 450, size=14)]), PdfPage(lines=PROSE)])
+        self.assertEqual(links, [])
+
+    def test_a_heading_with_text_below_it_or_a_long_last_line_is_not_linked(self):
+        variants = {
+            "a paragraph below the heading": BODY + [TextLine("נוכחות צוות", 540, 140, size=14)]
+            + [TextLine("פסקה שלמה מתחת לכותרת שממשיכה עד סוף השורה הזאת", 540, 110 - 16 * i) for i in range(3)],
+            "a sentence, not a heading": BODY + [TextLine("זהו משפט שלם שמסתיים בנקודה.", 540, 90)],
+        }
+        for name, lines in variants.items():
+            with self.subTest(name):
+                _, links = self.links([PdfPage(lines=lines), PdfPage(lines=PROSE)])
+                self.assertEqual(links, [])
+
+    def test_prose_below_the_top_of_the_next_page_is_not_linked(self):
+        late = [TextLine(line.text, line.x, line.y - 400) for line in PROSE]
+        _, links = self.links([PdfPage(lines=BODY + [TextLine("נוכחות צוות", 540, 90, size=14)]), PdfPage(lines=late)])
+        self.assertEqual(links, [])
+
+    def test_off_without_join_tables(self):
+        _, links = self.links([PdfPage(lines=BODY + [TextLine("נוכחות צוות", 540, 90, size=14)]), PdfPage(lines=PROSE)],
+                              join_tables=False)
+        self.assertEqual(links, [])
+

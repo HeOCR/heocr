@@ -120,7 +120,8 @@ def uncovered_extra_bands(gray, covered, rows):
 
     ``bar`` is the dark bar to read inverted, or None for a short word. The plain detector skips these, so
     rows that ``uncovered_bands`` already lists (``rows``) are not repeated. A band here is evidence only
-    if a confident line read confirms it; a failed read is not reported as lost text.
+    if a confident line read confirms it; a failed read is not reported as lost body ink, but as an
+    unconfirmed line (``layer_scan_line_unconfirmed``).
     """
     found = [(band, None) for band in short_word_bands(gray)] + list(light_text_bands(gray))
     return sorted((item for item in found

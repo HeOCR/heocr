@@ -113,6 +113,14 @@ Only `body` (and `textbox`) make up `doc.text`'s main flow. The other roles foll
 | `ocr` | OCR (`tool` names the engine; `ocr` gives its settings and confidence) |
 | `none` | Nothing was read (with an unread entry) |
 
+**Headings across a page break.** With `join_tables` (`--join-tables`), a heading left at the very bottom of a page
+is linked to the paragraph that opens the next page, which it introduces. The heading is a `heading` block, or one
+short line of words that does not end as a sentence does; it is the page's lowest `body` or `textbox` block and ends in
+the page's bottom fifth. The paragraph (`text` or `list_item`) is the next page's highest such block and starts in its
+top fifth. Both blocks keep their place and text and get the flag `heading_continuation` and
+`checks.heading_continuation`, in the style of `checks.table_continuation`: `group` (`heading-p` and the heading's page
+number, from 1) and `part` (0 for the heading, 1 for the paragraph). It is not a table: no CSV or XLSX changes.
+
 With document roles enabled, a PDF margin footnote can also link through
 reciprocal on-page number annotations. The structured record holds the marker
 as a `note_refs` entry. The plain reading keeps the original printed text.
@@ -230,7 +238,9 @@ the same columns.
 
 **Pages.** A cell has no page field of its own: it is on its table block's `page`. A table that runs over several
 pages stays **one block per page**, each with its own `page` and its cells' boxes on that page; a repeated header,
-or the same columns at the page edges, links them in `checks.table_continuation` (`basis` says which). On a split spread (`half`), boxes are in the coordinates of the whole
+or the same columns at the page edges, links them in `checks.table_continuation` (`basis` says which: `header`,
+`columns`, or `page_bottom` for a part cut by the page's bottom margin whose next part opens with a row that only
+looks like a header, every cell holding words, and repeats a value of the earlier part's column). On a split spread (`half`), boxes are in the coordinates of the whole
 page. The joined view that `join_tables` gives the CSV and XLSX exports has no single page, so its cells carry no
 boxes: take positions from the record's blocks. CSV and XLSX hold no positions.
 
@@ -261,7 +271,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
 - **The page's text layer:**
   - `text_layer_is_ocr`, `foreign_ocr_layer`, `ocr_layer_disagrees`, `ocr_layer_disagrees_kept`, `ocr_layer_unchecked`;
   - `ocr_layer_numbers_and_codes` (an OCR layer with neither Hebrew nor Latin text, such as a table of amounts, dates and codes), `ocr_layer_kept_by_digits` (such a layer kept because its digits agree with a second reading; otherwise the page is `foreign_ocr_layer`);
-  - `ocr_layer_image_tables` (page flag): the page's text layer is someone's OCR and its ruled tables were found in its image; their empty cells say which they are: `empty_no_ink` (blank paper) or `layer_empty_with_ink` (ink the layer has no text for: a mark, a stamp, handwriting or text its OCR missed; the table is flagged `table_cell_ink_unread`). A zero present in the layer stays `0`;
+  - `ocr_layer_image_tables` (page flag): the page's text layer is someone's OCR and its ruled tables were found in its image; their empty cells say which they are: `empty_no_ink` (blank paper) or `layer_empty_with_ink` (ink the layer has no text for: a mark, a stamp, handwriting or text its OCR missed; the table is flagged `table_cell_ink_unread`). A zero present in the layer stays `0`. A layer word over blank paper, which that OCR put some points off its print, goes to the cell whose print it stands for (an answer's first word out of the question's cell, a question's first word from just past the grid's side), and the table is flagged `table_layer_words_placed_by_image`;
   - `text_layer_ignored`, `text_layer_visual_order`, `text_sideways_on_screen`;
   - `text_layer_whitespace_draws_ink` (several standalone Type 3 objects decode as spaces but paint visible glyphs, so the damaged text layer takes the T3 route);
   - `rotated_text_read`, `rotated_text_not_read`, `text_outside_page`, `page_rotated`;
@@ -297,6 +307,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `table_native_lines_preserved` (a scan-form grid retained text corroborated by a native page read and an isolated crop; `ocr.native_lines_preserved` counts the added runs);
   - `ruled_table` (also on photos, when ruling lines close off the cells), `unruled_table` (on a text layer, or on an OCR page, whose Tesseract columns are given back in rows; its `ocr.duplicate_lines_dropped` counts a number read twice), `table_horizontal_rules` (its rows are told by horizontal lines, on a scan; the page has `ocr_horizontal_rule_tables`), `ocr_tables`;
   - `table_open_sides_inferred` (a raster table's outer edges were inferred from its lower rule and internal dividers);
+  - `table_short_grid` (a raster table shorter than a ruling's least length, such as a single row: its upright lines were counted because they run from one long horizontal ruling to the next);
   - `ocr_grid_rectified` (the OCR route validated a perspective-corrected grid and returned its boxes in page coordinates);
   - `ocr_grid_cell_fallback` (isolated reads of a rectified grid failed validation, so the page was read without a grid mask);
   - `table_cell_sign_checked` (the readings of a one-figure cell disagreed on its plus or minus, and the mark's shape on the scan decided it), `table_cell_sign_unconfirmed` (they disagreed and the shape did not tell: the text keeps its reading, the readings are in the cell and in `unread`), `table_cell_figures_differ` (the line reader's figure differs from two readings that agree on another, or three readings hold three figures: nothing is chosen, the cell is also `table_cell_unconfirmed` and named in `unread` with its readings);
@@ -366,6 +377,7 @@ Reasons are an open list. Those in use:
 | `pdf_page_no_text` | A PDF page produced no text and has no more specific page diagnostic. Every PDF page without text gets a page flag of this name. The document flag `pdf_pages_without_text` summarizes their presence. |
 | `rotated_text_not_read` | Characters drawn at an angle other than vertical |
 | `image_region_line_incomplete` | The box locates a raster text line whose visible ink or ending could not be confirmed |
+| `layer_scan_line_unconfirmed` | On a page with an OCR text layer over its scan, a short word or light text on a dark bar that the layer lacks and that no confident line read confirmed (or that a row or time limit left unread), and that the reading of the rest of the scan does not cover either. `scope` `line`, with its box; the text is left out, the page's status is `partial`, and the page is not flagged `ocr_short_for_ink` for it |
 | `text_outside_page` | Characters drawn outside the page's visible box |
 | `html_rendered_by_script`, `html_too_large`, `html_truncated` | A web page filled in by JavaScript, or over a limit |
 | `page_limit`, `sheet_truncated`, `merges_not_applied`, `sheet_missing`, `sheet_not_read`, `slide_missing` | A limit reached, or a part missing |
@@ -376,5 +388,7 @@ Reasons are an open list. Those in use:
 The CLI prints unread entries to stderr unless `--quiet` is set. A successful export returns exit status 0 even when the record has unread entries.
 
 On mixed PDF pages, `coverage.image_regions_partial` counts regions with a localized omission or an uncertain raster line. `coverage.selection_safe` is false when a page has unread content or needs OCR for its image regions.
+
+When a kept OCR layer is short for its scan's ink, the rest of the scan is read around the layer (`coverage.layer_scan_rest_read`, blocks flagged `layer_scan_rest_read`), and `ocr_short_for_ink` is reported only if `coverage.layer_scan_ink_outside_after_ocr`, the share of the scan's dense ink still outside every line, stays at 10% or more, or a row stays unread.
 
 What is **no loss** is counted in `coverage`, not listed here: an image region whose text is already in the layer (`image_regions_text_in_layer`), a blank one (`image_regions_blank`), the scan under a kept OCR layer (`image_regions_layer_scan`), and a repeated image (`image_regions_repeated`).
