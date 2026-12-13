@@ -133,6 +133,19 @@ class CompanionPlanTest(unittest.TestCase):
             for name in attribution(package):
                 self.assertTrue((TARGET / name).is_file(), name)
 
+    def test_each_companion_uploads_under_its_own_environment(self) -> None:
+        # PyPI refuses a pending trusted publisher whose configuration another project already has.
+        from scripts import companions_lock
+
+        pairs = [companions_lock.environments(package) for package in models.COMPANIONS]
+        self.assertEqual(len({pypi for pypi, _ in pairs}), len(pairs))
+        self.assertEqual(len({test for _, test in pairs}), len(pairs))
+        self.assertIn(("pypi", "testpypi"), pairs)  # heocr-models-modern shares heocr's, registered first
+        text = (ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
+        companions_lock.check(workflow=text)
+        with self.assertRaisesRegex(SystemExit, "publish.yml uploads"):
+            companions_lock.check(workflow=text.replace("pypi: pypi-models-print,", "pypi: pypi,", 1))
+
     def test_heocr_pins_each_companion_and_the_lock_agrees(self) -> None:
         from scripts import companions_lock
 
