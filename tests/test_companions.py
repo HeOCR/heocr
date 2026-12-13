@@ -260,7 +260,10 @@ class LockResolveTest(unittest.TestCase):
         root = Path(self.tmp.name)
         self.built, self.upload, self.published = root / "built", root / "upload", root / "published"
         self.built.mkdir()
-        self.lock = companions_lock.load()
+        # The lock as before any upload: each companion's version, no files, nothing held. The real lock moves as
+        # companions are published, so the tests start from this.
+        self.lock = {name: {"version": entry["version"], "wheel": None, "sdist": None}
+                     for name, entry in companions_lock.load().items()}
         for entry in self.lock.values():
             entry.pop("hold", None)  # the committed lock may hold some back while their publishers wait; tested below
         for name, entry in self.lock.items():
