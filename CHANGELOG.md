@@ -6,6 +6,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **The default model reads a one-line image with the modern model alone, as 0.4.13 did.** Once the other kinds' models
+  were bundled, the default's line-crop route read such images with all four and kept the best-scoring one; handwritten
+  lines lost characters that way. Pages are routed as before, and `ocr_model="auto"` still reads a line with every kind;
+  the route record lists the kinds not read (`probe_skipped`).
 - **The old-print, literature and pointed Tesseract models are now bundled in the release wheel; `heocr --download-model`
   is no longer needed for them.** `heocr-tess-oldprint` v1.1, `heocr-tess-literature` v1.0 and `heocr-tess-pointed` v1.0
   (5.7 MB each, about 2.7 MB compressed) ship in `heocr/models_data/` with the default recognizer, pinned by the same
