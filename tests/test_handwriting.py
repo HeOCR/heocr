@@ -35,6 +35,22 @@ def invented_scan():
     return output.getvalue()
 
 
+def invented_page(rows, size=(2400, 3600)):
+    """An invented whole handwritten page: rows of slanted scribbles, and the box of each row in pixels."""
+    image = Image.new("L", size, 255)
+    draw = ImageDraw.Draw(image)
+    step = (size[1] - 400) // rows
+    boxes = []
+    for row in range(rows):
+        y = 200 + row * step
+        for x in range(300 + (row % 3) * 20, size[0] - 300, 38):
+            draw.line([(x, y + 22), (x + 12, y), (x + 21, y + 30)], fill=0, width=4)
+        boxes.append((290, y - 4, size[0] - 280, y + 34))
+    output = BytesIO()
+    image.save(output, format="PNG", dpi=(300, 300))
+    return output.getvalue(), boxes
+
+
 def config(mode="force"):
     if mode == "auto":
         return heocr.HandwritingConfig(
@@ -209,14 +225,86 @@ class HandwritingTest(unittest.TestCase):
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         return doc
 
+    def assert_forced_unread(self, data, status, handwriting=None):
+        """Force mode never falls back to print OCR: the page is unread, with the route's status as the reason."""
+        with (
+            patch("heocr.pdf.reader.engine_for", side_effect=AssertionError("print OCR must not run")),
+            patch("heocr.pdf.reader.number_engine_for", return_value=None),
+        ):
+            doc = heocr.extract(data, handwriting=handwriting or config(), check_numbers=False)
+        (page,) = doc.pages
+        self.assertEqual((page.route, page.coverage["status"]), ("none", "unread"))
+        self.assertIn(status, page.flags)
+        self.assertIn("handwriting_forced_unread", page.flags)
+        self.assertIn("handwriting_forced_unread", doc.flags)
+        (unread,) = [item for item in doc.unread if item.reason == "handwriting_forced_unread"]
+        self.assertEqual(unread.page, 0)
+        self.assertTrue(unread.detail.startswith(status + ":"))
+        self.assertEqual(doc.blocks, [])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+        return doc
+
+    def test_forced_whole_page_reads_every_line_it_can(self):
+        # A whole invented handwritten page: forty lines of scribbles. Segmenters give such pages dozens of lines,
+        # and a few read as nothing; before 0.4.15 one of them voided the page and Tesseract read it in silence.
+        data, boxes = invented_page(40)
+        records = [
+            SimpleNamespace(id=str(i), prediction=("  " if i in (5, 17) else "\n" if i == 30 else f"שורה {i}"),
+                            bbox=box, confidences=[0.7])
+            for i, box in enumerate(boxes) if i != 22  # line 22 is segmented but gives no record
+        ]
+        engine = backend(tags=(None,) * 40, records=records)
+        with (
+            patch("heocr.handwriting._load", return_value=engine),
+            patch("heocr.pdf.reader.engine_for", side_effect=AssertionError("print OCR must not run")),
+        ):
+            doc = heocr.extract(data, handwriting=config(), check_numbers=False)
+        (page,) = doc.pages
+        self.assertEqual(page.route, "ocr")
+        self.assertIn("handwriting_kraken", page.flags)
+        self.assertIn("handwriting_lines_unread", page.flags)
+        self.assertEqual(page.signals["handwriting_lines_unread"], 4)
+        self.assertEqual([b.text for b in doc.blocks], [f"שורה {i}" for i in range(40) if i not in (5, 17, 22, 30)])
+        self.assertTrue(all(b.ocr["engine"] == "kraken" for b in doc.blocks))
+        self.assertNotIn("handwriting_forced_unread", doc.flags)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_forced_whole_page_with_no_readable_line_is_unread_not_tesseract(self):
+        data, boxes = invented_page(12)
+        records = [SimpleNamespace(id=str(i), prediction=" ", bbox=box, confidences=[]) for i, box in enumerate(boxes)]
+        with patch("heocr.handwriting._load", return_value=backend(tags=(None,) * 12, records=records)):
+            self.assert_forced_unread(data, "handwriting_incomplete")
+
+    def test_forced_backend_failure_is_unread_and_cli_says_so(self):
+        stdout, stderr = StringIO(), StringIO()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "page.png"
+            path.write_bytes(invented_page(6)[0])
+            with (
+                patch("heocr.handwriting._load", side_effect=RuntimeError("/private/model/path")),
+                patch("heocr.pdf.reader.engine_for", side_effect=AssertionError("print OCR must not run")),
+                contextlib.redirect_stdout(stdout),
+                contextlib.redirect_stderr(stderr),
+            ):
+                code = main([str(path), "-f", "json", "--handwriting", "invented.safetensors",
+                             "--handwriting-sha256", PIN, "--handwriting-mode", "force"])
+        self.assertEqual(code, 1)
+        record = json.loads(stdout.getvalue())
+        self.assertEqual(record["unread"][0]["reason"], "handwriting_forced_unread")
+        self.assertIn("handwriting mode is force", stderr.getvalue())
+        self.assertIn("page(s) 1;", stderr.getvalue())
+        self.assertNotIn("/private/", stderr.getvalue() + stdout.getvalue())
+
     def test_disabled_and_missing_backend_fallback(self):
         with patch(
             "heocr.handwriting._load", side_effect=RuntimeError("/private/model/path")
         ) as load:
             off = self.assert_ordinary_ocr(None)
             load.assert_not_called()
-            on = self.assert_ordinary_ocr(config(), "handwriting_backend_unavailable")
+            on = self.assert_ordinary_ocr(config("auto"), "handwriting_backend_unavailable")
+            forced = self.assert_forced_unread(invented_scan(), "handwriting_backend_unavailable")
         self.assertNotIn("handwriting", off.options)
+        self.assertNotIn("/private/", forced.to_json())
         self.assertNotIn("/private/", on.to_json())
 
     def test_incomplete_read_preserves_ordinary_text(self):
@@ -231,16 +319,16 @@ class HandwritingTest(unittest.TestCase):
             ]
         )
         with patch("heocr.handwriting._load", return_value=engine):
-            self.assert_ordinary_ocr(config(), "handwriting_incomplete")
+            self.assert_ordinary_ocr(config("auto"), "handwriting_incomplete")
 
     def test_wrong_checkpoint_digest_falls_back_before_inference(self):
         with TemporaryDirectory() as directory:
             model = Path(directory) / "invented.safetensors"
             model.write_bytes(b"invented model bytes")
             with patch("heocr.handwriting.version", return_value="7.2"):
-                doc = self.assert_ordinary_ocr(
+                doc = self.assert_forced_unread(
+                    invented_scan(), "handwriting_backend_unavailable",
                     heocr.HandwritingConfig(model, PIN, "force"),
-                    "handwriting_backend_unavailable",
                 )
         self.assertNotIn("kraken", doc.components)
 

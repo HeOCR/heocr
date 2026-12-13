@@ -19,6 +19,13 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   The model IDs are `heocr-tess-literature-v1.1` and `heocr-tess-pointed-v1.1`; the print-kind names
   (`modern-literature`, `pointed`) and the former IDs still work. These versions have no Zenodo DOI yet. See the
   model cards on Hugging Face.
+- **Forced handwriting mode no longer falls back to Tesseract in silence** (`--handwriting-mode force`,
+  `HandwritingConfig(mode="force")`). On a whole handwritten page the segmenter finds dozens of lines, and one that
+  read as nothing (a rule, a stain, a margin mark) voided the whole page (`handwriting_incomplete`), which print OCR
+  then read. In force mode such lines are now left out and counted (page flag `handwriting_lines_unread`). A page the
+  handwriting route cannot read at all is reported unread with the route's status (`unread` reason and document
+  flag `handwriting_forced_unread`), never read by print OCR; the command says so on stderr and exits with 1.
+  Automatic mode is unchanged: a doubtful page keeps its ordinary OCR.
 - **The command line reads several files in one call.** `heocr a.png b.png c.pdf -o out/` writes one result per
   input into the folder (`out/a.txt`, `out/b.txt`, `out/c.txt`; the suffix follows `-f`). One file behaves exactly
   as before. A file that fails is reported and the rest still read; the exit status is then 1.
