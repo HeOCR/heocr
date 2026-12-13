@@ -247,6 +247,32 @@ class DocxRobustnessTest(unittest.TestCase):
         self.assertEqual([b.label for b in doc.blocks], ["1.", "2.", "3."])
         self.assertIn("numbering_on_section_break_paragraph", doc.blocks[1].flags)
 
+    def test_explicit_page_break_puts_the_next_paragraph_on_the_next_page(self) -> None:
+        body = Docx(
+            body=[para("First inspection"), '<w:p><w:r><w:br w:type="page"/></w:r></w:p>', para("Second inspection")]
+        ).build()
+        doc = heocr.extract(body)
+        self.assertEqual([(b.text, b.page) for b in doc.blocks], [("First inspection", 0), ("Second inspection", 1)])
+        self.assertEqual(doc.text, "First inspection\fSecond inspection\n")
+        # The Word export keeps the break, and reading it back keeps the pages.
+        back = heocr.extract(doc.to_docx())
+        self.assertEqual([(b.text, b.page) for b in back.blocks if b.role == "body"],
+                         [("First inspection", 0), ("Second inspection", 1)])
+
+    def test_page_break_inside_a_paragraph_and_page_break_before(self) -> None:
+        body = Docx(
+            body=[
+                '<w:p><w:r><w:t>Alpha</w:t><w:br w:type="page"/><w:t>Beta</w:t></w:r></w:p>',
+                para("Gamma").replace("<w:pPr>", "<w:pPr><w:pageBreakBefore/>", 1),
+            ]
+        ).build()
+        doc = heocr.extract(body)
+        self.assertEqual([(b.text, b.page) for b in doc.blocks], [("Alpha", 0), ("Beta", 1), ("Gamma", 2)])
+
+    def test_no_explicit_break_no_page(self) -> None:
+        doc = heocr.extract(Docx(body=[para("First"), para("Second")]).build())
+        self.assertEqual([b.page for b in doc.blocks], [None, None])
+
     def test_paragraph_ilvl_overrides_style_field_by_field(self) -> None:
         d = Docx()
         d.styles = [style("L", "List", num_id=9, ilvl=0)]
