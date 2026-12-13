@@ -502,11 +502,19 @@ of a supported table as one CSV or XLSX sheet. The join requires matching
 side bounds, continuity at the page edges (each part is the only table at its
 edge, with no text between it and the edge), and either a repeated header or,
 for a table that runs on without one, the same columns at the same places
-with a first row that is not a header of its own. The first header stays in
+with a first row that is not a header of its own. When the first part runs
+into the bottom margin of its page, a first row of words alone still goes on
+with it if it repeats a value of the same column (an answer such as yes or
+no). The first header stays in
 the logical export. JSON retains each physical table, including a repeated
-header, with its group, part, `repeated_header_rows` and `basis` (`header` or
-`columns`) in `checks.table_continuation`. The ordinary text view preserves the physical
+header, with its group, part, `repeated_header_rows` and `basis` (`header`,
+`columns` or `page_bottom`) in `checks.table_continuation`. The ordinary text view preserves the physical
 page reading.
+
+The same option links a heading left at the very bottom of a page to the
+paragraph that opens the next page (`checks.heading_continuation`, flag
+`heading_continuation`), so a reader of the JSON knows which heading that
+paragraph belongs to. Both blocks stay where they are; see [the record](record.md#blocks).
 
 ### Learned tables extra
 
