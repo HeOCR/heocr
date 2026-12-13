@@ -9,8 +9,8 @@ the repository does not hold them. A GitHub install has none of them.
 - `heocr_modern_measured.traineddata`: the default recognizer for Hebrew OCR (HeOCR modern MEASURED, a
   Tesseract model). Licence: `LICENSE.heocr_modern_measured`. Notice: `NOTICE.heocr_modern_measured`.
 - `heocr_phist_measured.traineddata`, `heocr_literature.traineddata` and `heocr_pointed.traineddata`: the
-  recognizers of old print (heocr-tess-oldprint v1.1), modern literature (heocr-tess-literature v1.0) and pointed
-  print (heocr-tess-pointed v1.0), HeOCR's own Tesseract models, which the routes choose for those kinds of page.
+  recognizers of old print (heocr-tess-oldprint v1.2), modern literature (heocr-tess-literature v1.1) and pointed
+  print (heocr-tess-pointed v1.1), HeOCR's own Tesseract models, which the routes choose for those kinds of page.
   Licences: `LICENSE.heocr_phist_measured`, `LICENSE.heocr_literature`, `LICENSE.heocr_pointed`. Notices:
   `NOTICE.heocr_phist_measured`, `NOTICE.heocr_literature`, `NOTICE.heocr_pointed`.
 - `ppocrv5_mobile_det.onnx`: the text detector that reads photographed pages piece by piece, PaddlePaddle's

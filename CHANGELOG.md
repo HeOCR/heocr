@@ -6,6 +6,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **The old-print Tesseract model is retrained too: `heocr-tess-oldprint` v1.2** (`sha256:a60a51ca…`, bundled as
+  before), with the same cleaning as the literature and pointed models: no line cut from the Rivok benchmark's pages,
+  and none from the book whose public-domain status in Israel could not be confirmed; removed lines were replaced from
+  the same public sources. The model ID is `heocr-tess-oldprint-v1.2`; `old-print` and the former IDs still work. No
+  Zenodo DOI yet.
 - **A DOCX round trip keeps explicit page breaks.** A `w:br w:type="page"` (or `w:pageBreakBefore`) was read as a
   plain line break, so the paragraphs after it carried no page and the Word export lost the break without a word.
   The blocks after an explicit break now carry their page, the text shows the form feed between the pages, and the
