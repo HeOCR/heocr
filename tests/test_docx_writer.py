@@ -71,8 +71,9 @@ class RoundTripTest(unittest.TestCase):
         self.assertEqual(back.flags, [])
         self.assertEqual(back.unread, [])
         body, _, _ = doc.text.partition("\n\n--- ")
-        # Word has no page separator in its text: the reader gives the page break as a line break.
-        self.assertEqual(back.text, body.replace("\f", "\n") + "\nהערות שוליים\n[1] הערת שוליים\nכותרות עליונות\nכותרת הדף\nכותרות תחתונות\nעמוד\n")
+        # The page breaks (before page 2, and before the sections) read back as page
+        # breaks, so the form feeds stay.
+        self.assertEqual(back.text, body + "\fהערות שוליים\n[1] הערת שוליים\nכותרות עליונות\nכותרת הדף\nכותרות תחתונות\nעמוד\n")
 
     def test_headings_and_directions_read_back(self) -> None:
         back = _read_back(_sample().to_docx())
@@ -103,7 +104,8 @@ class RoundTripTest(unittest.TestCase):
         first = _read_back(source)
         second = _read_back(first.to_docx())
         body, _, _ = first.text.partition("\n\n--- ")
-        self.assertTrue(second.text.startswith(body + "\nהערות שוליים\n"), second.text)
+        # The sections start on a page of their own in the export, and that break reads back.
+        self.assertTrue(second.text.startswith(body + "\fהערות שוליים\n"), second.text)
         self.assertIn("[2] הערה קטנה", second.text)
         self.assertEqual([b.kind for b in second.blocks if b.role == "body"][:4], ["heading", "text", "table", "text"])
 

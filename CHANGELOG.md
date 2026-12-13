@@ -6,6 +6,12 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **A DOCX round trip keeps explicit page breaks.** A `w:br w:type="page"` (or `w:pageBreakBefore`) was read as a
+  plain line break, so the paragraphs after it carried no page and the Word export lost the break without a word.
+  The blocks after an explicit break now carry their page, the text shows the form feed between the pages, and the
+  export writes the break back. A document with no explicit break still carries no page: where Word's own flow
+  breaks is not calculated.
+
 - **The command line reads several files in one call.** `heocr a.png b.png c.pdf -o out/` writes one result per
   input into the folder (`out/a.txt`, `out/b.txt`, `out/c.txt`; the suffix follows `-f`). One file behaves exactly
   as before. A file that fails is reported and the rest still read; the exit status is then 1.

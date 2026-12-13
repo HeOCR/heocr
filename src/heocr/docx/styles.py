@@ -127,6 +127,13 @@ class Styles:
                 return value
         return None
 
+    def page_break_before(self, style_id: str | None) -> bool | None:
+        for style in self.chain(style_id):
+            value = toggle(style.ppr, "pageBreakBefore")
+            if value is not None:
+                return value
+        return None
+
     def is_toc(self, style_id: str | None) -> bool:
         for style in self.chain(style_id)[:1]:
             name = style.name.strip().lower()
