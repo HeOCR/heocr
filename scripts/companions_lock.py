@@ -93,7 +93,9 @@ def _local(folder: Path, name: str, version: str, kind: str) -> Path:
     return found[0]
 
 
-def check(lock: dict | None = None, workflow: str | None = None) -> None:
+def check(lock: dict | None = None, workflow: str | None = None, main: bool = False) -> None:
+    """The lock, heocr.models, the pyproject pins and publish.yml agree. ``main``: the code is main's, which must never
+    pin a companion PyPI does not have, so no companion may be held (a held one is pinned but not uploaded)."""
     lock = load() if lock is None else lock
     for name, entry in lock.items():
         if not set(entry) <= {"version", "wheel", "sdist", "hold"} or entry.get("hold", True) is not True:
@@ -109,6 +111,9 @@ def check(lock: dict | None = None, workflow: str | None = None) -> None:
         project = tomllib.loads((ROOT / "companions" / name.replace("-", "_") / "pyproject.toml").read_text(encoding="utf-8"))["project"]
         if (project["name"], project["version"]) != (name, version):
             fail(f"companions/{name.replace('-', '_')}/pyproject.toml is {project['name']} {project['version']}, not {name} {version}")
+    held = sorted(name for name, entry in lock.items() if entry.get("hold"))
+    if main and held:
+        fail(f"main pins {', '.join(held)}, held in the lock and so not on PyPI: publish it (vmodels-<n>) before merging")
     if workflow is None:
         workflow = (ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
     listed = re.findall(r"^\s*- \{package: (\w+), pypi: ([\w-]+), testpypi: ([\w-]+)\}$", workflow, re.M)
@@ -215,7 +220,8 @@ def readback(dist: Path, lock_out: Path, requirements: Path, version: str, lock:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("check")
+    checking = commands.add_parser("check")
+    checking.add_argument("--main", action="store_true", help="main's code: no companion may be held")
     one = commands.add_parser("resolve")
     one.add_argument("--built", type=Path, required=True)
     one.add_argument("--upload", type=Path, required=True)
@@ -229,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     two.add_argument("--version", required=True)
     args = parser.parse_args(argv)
     if args.command == "check":
-        check()
+        check(main=args.main)
         print("companions_lock: the lock, heocr.models and pyproject.toml agree")
     elif args.command == "resolve":
         for note in resolve(args.built, args.upload, args.published, held=args.held, release=args.release):

@@ -27,7 +27,8 @@ PyPI and TestPyPI each allow only a few pending trusted publishers at once (3 in
 companions while the others wait for theirs, mark the others `"hold": true` in `companions/companions.lock.json`: they
 are still built, checked and smoke-tested, but not uploaded, and the read-back skips them and keeps the hold. Remove the
 hold, and push the next `vmodels-<n>`, once their publishers exist. A heocr release (`v<version>` tag) stops if any
-companion is still held.
+companion is still held. So does CI on main (`companions_lock.py check --main`): a pull request that pins a
+held companion merges only after that companion is published.
 
 ### A new model in a companion
 

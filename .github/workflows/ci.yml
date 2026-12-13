@@ -22,7 +22,8 @@ jobs:
       - run: python -m pip install build
       - run: python scripts/fetch_models.py --notices-only
       - run: python scripts/build_companions.py --wheel --out dist-companions
-      - run: python scripts/companions_lock.py check
+      # On main, no companion may be held: main must never pin a version PyPI does not have.
+      - run: python scripts/companions_lock.py check ${{ github.event_name == 'push' && '--main' || '' }}
       - run: python -m pip install --find-links dist-companions ".[test]"
       # Offline fixture tests only: no downloads, no services, no external programs.
       - run: python -m unittest discover -s tests -t .

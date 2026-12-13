@@ -146,6 +146,18 @@ class CompanionPlanTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "publish.yml uploads"):
             companions_lock.check(workflow=text.replace("pypi: pypi-models-print,", "pypi: pypi,", 1))
 
+    def test_main_may_not_pin_a_held_companion(self) -> None:
+        from scripts import companions_lock
+
+        lock = {name: {"version": entry["version"], "wheel": None, "sdist": None} for name, entry in companions_lock.load().items()}
+        companions_lock.check(lock, main=True)
+        lock["heocr-models-photo"]["hold"] = True
+        companions_lock.check(lock)  # a pull request may carry a held companion
+        with self.assertRaisesRegex(SystemExit, "main pins heocr-models-photo"):
+            companions_lock.check(lock, main=True)
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("companions_lock.py check ${{ github.event_name == 'push' && '--main' || '' }}", ci)
+
     def test_heocr_pins_each_companion_and_the_lock_agrees(self) -> None:
         from scripts import companions_lock
 
