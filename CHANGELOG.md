@@ -6,6 +6,12 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **A DOCX round trip keeps explicit page breaks.** A `w:br w:type="page"` (or `w:pageBreakBefore`) was read as a
+  plain line break, so the paragraphs after it carried no page and the Word export lost the break without a word.
+  The blocks after an explicit break now carry their page, the text shows the form feed between the pages, and the
+  export writes the break back. A document with no explicit break still carries no page: where Word's own flow
+  breaks is not calculated.
+
 - **With `--join-tables`, a table cut by the page's bottom margin is joined even when its next part opens with a row
   of words alone.** Such a row (a question, its answer and a comment, all filled in) looked like a new header, so the
   parts were kept apart. When the first part runs into the bottom margin, the row now goes on with it if it repeats a
