@@ -113,6 +113,26 @@ the weight pin and upstream attribution. The distribution preserves the
 upstream [LICENSE](src/heocr/models_data/LICENSE.heb_rivok) and
 [NOTICE](src/heocr/models_data/NOTICE.heb_rivok).
 
+## Optional non-commercial handwriting reader
+
+`heocr --hw-nc` (or `extract(..., handwriting_nc=True)`) reads handwriting with
+`heocr-reader-handwriting-nc` instead of HeOCR's own Apache-2.0 reader. Nothing
+uses it unless asked, and it is never in the wheel: the user downloads it with
+`heocr --download-model heocr-reader-handwriting-nc`. Its five model files are an
+unchanged copy of the ONNX bundle of **Mishkefet-v1** by Itay Inbar
+([itayinbar/Mishkefet-v1](https://huggingface.co/itayinbar/Mishkefet-v1) at
+revision `16380452d62839f369c36f17312c94d5d1af1768`). They are mirrored at
+[HeOCR/heocr-reader-handwriting-nc](https://huggingface.co/HeOCR/heocr-reader-handwriting-nc)
+at revision `a8439bc6a9ab392b0fd89a84385c5cc62c753aa4` and checked by sha256.
+They are licensed **CC BY-NC-SA 4.0: non-commercial use only**; heocr's
+Apache-2.0 licence does not extend to them.
+
+The code that reads them, `heocr/ocr/handwriting_nc.py`, is the line-reading part
+of Mishkefet's reference reader
+([itayinbarr/mishkefet-app](https://github.com/itayinbarr/mishkefet-app),
+`tools/model/reference.py`, commit `95884b6`). That code is under the MIT License,
+Copyright (c) 2026 Itay Inbar, and its licence text is in that file.
+
 ## When to redo this audit
 
 Redo it whenever a dependency is added, or a minimum version raised, and before each release (D5f). A new runtime dependency must also pass the allow-list in `scripts/package_smoke.py`.

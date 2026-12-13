@@ -68,6 +68,19 @@ def _reader(doc):
     key = "_handwriting_lines_reader"
     if key not in doc.__dict__:
         reader = None
+        if doc._handwriting_nc:
+            try:
+                from heocr.ocr.handwriting_nc import load
+
+                reader, tool, pins = load(None if doc._handwriting_nc is True else doc._handwriting_nc)
+                doc.__dict__["_handwriting_lines_tool"] = tool
+                doc.components[f"handwriting_reader:{tool}"] = pins["backbone.fp16.onnx"]
+                doc.components["handwriting_reader_licence"] = reader.licence
+            except Exception:  # a missing download or a wrong file keeps the print reading
+                reader = None
+                doc.flags.append("handwriting_reader_unavailable")
+            doc.__dict__[key] = reader
+            return reader
         try:
             from heocr.models import HANDWRITING_READER, bundled_dir, locate
             from heocr.ocr.handwriting_reader import HandwritingLineReader
@@ -82,6 +95,11 @@ def _reader(doc):
             doc.flags.append("handwriting_reader_unavailable")
         doc.__dict__[key] = reader
     return doc.__dict__[key]
+
+
+def _tool(doc) -> str:
+    """The name of the handwriting reader in the record: the bundled one, or the NC reader the user asked for."""
+    return doc.__dict__.get("_handwriting_lines_tool", TOOL)
 
 
 def _measure(text: str) -> tuple[int, int]:
@@ -156,7 +174,7 @@ def _read_bands(doc, page, index, image, scale, first_block, first_unread, reade
         if printed is not None and (printed[0].confidence >= confidence or _measure(written)[1] == 0):
             readings.append((printed[0].text, printed[0].confidence, printed[1], "heocr-line-reader", "print_line_reader", top, bottom))
         elif _measure(written)[1] > 0:
-            readings.append((written, confidence, TOOL, "heocr-reader-handwriting", "handwriting_reader", top, bottom))
+            readings.append((written, confidence, _tool(doc), "heocr-reader-handwriting", "handwriting_reader", top, bottom))
     page.signals["handwriting_lines"] = {"reason": "line_image_no_text", "bands": len(bands), "read": len(readings),
                                          "readers": [reading[4] for reading in readings],
                                          "chosen": any(reading[4] == "handwriting_reader" for reading in readings)}
@@ -251,5 +269,5 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
             return
     if not chosen:
         return
-    _replace(doc, page, index, first_block, first_unread, scale, written, confidence, TOOL, "heocr-reader-handwriting",
+    _replace(doc, page, index, first_block, first_unread, scale, written, confidence, _tool(doc), "heocr-reader-handwriting",
              "handwriting_reader")
