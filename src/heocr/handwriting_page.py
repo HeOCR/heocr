@@ -1,0 +1,566 @@
+"""Whole handwritten pages, line by line: a line segmenter, crops cut as the handwriting reader's training crops were
+cut, and HeOCR's handwriting line reader (heocr-reader-handwriting v1.2) on each line. Opt-in only.
+
+Whole handwritten pages read through the ordinary page OCR lose most of their lines: Tesseract finds little of the ink
+of a handwritten page. This path finds the lines first and reads each with the handwriting line reader:
+
+1. **Segmentation** (``Segmenter``): page image -> text lines, each a baseline and a boundary polygon in page pixels,
+   in reading order (right to left, top to bottom for Hebrew). Two backends:
+
+   - ``"kraken-blla"``: Kraken's bundled ``blla`` baseline segmenter through Kraken's API (the optional
+     ``[handwriting]`` extra, Kraken 7.2, the same checksum-pinned weights as the experimental Kraken route). Its lines
+     come in Kraken's own reading order for ``horizontal-rl`` text. A probe option only: its weights were trained on
+     data that include a non-commercial set, so it is never a default and automatic mode never uses it; it runs only
+     when the user selects it in force mode.
+   - ``"kraken-own"``: the same Kraken code path (loader, inference settings, polygons and reading order) with a
+     segmentation model of our own, a local Kraken ``.safetensors`` file (as ``ketos`` 7.2 writes it) pinned by
+     SHA-256 and checked before it is loaded. Only the weights differ from ``"kraken-blla"``.
+   - ``"heocr"``: a segmenter from a local ONNX file pinned by SHA-256 (``HeocrSegmenter``). Its input and output
+     contract is provisional.
+
+2. **Line crops** (``crop_line``): the greyscale page cut to the integer bounding box of the line's polygon (the far
+   edges one pixel past the last polygon pixel), white outside the polygon, at the page's own resolution. This is how
+   the handwriting reader's training lines were cut.
+
+3. **Reading**: each crop is read with ``heocr.ocr.handwriting_reader.HandwritingLineReader``, the bundled model by
+   default, or a local ONNX line reader with the same inputs and outputs (for example a smaller model for phones),
+   pinned by SHA-256. The lines are joined in reading order.
+
+It behaves as the forced Kraken route does (``heocr.handwriting``). A line that reads as nothing is left out and
+counted (page flag ``handwriting_lines_unread``); it never voids the page. ``mode="force"`` (the default) reads every
+image-only page this way, and a page where no line reads is reported unread (``handwriting_forced_unread``), never
+read by print OCR instead. ``mode="auto"`` reads only the pages the geometry gate (``heocr.handwriting_geometry``)
+finds handwritten, and a page it cannot read takes ordinary OCR, flagged.
+
+Use it with ``extract(..., handwriting=HandwritingPageConfig("kraken-blla"))`` or ``heocr --hw-page-path kraken-blla``.
+Nothing here runs unless asked for: no segmenter cleared as a default exists yet.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal, Protocol, Sequence
+
+from heocr.contract import Block, Document, Line, Page, Unread, time_up
+
+SEGMENTERS = ("kraken-blla", "kraken-own", "heocr")
+# Segmenters automatic mode may use. kraken-blla is a probe option only: its weights were trained on data that
+# include a non-commercial set, so nothing selects it but an explicit force-mode request.
+AUTO_SEGMENTERS = ("kraken-own", "heocr")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+TOOL = "heocr-reader-handwriting v1.2"
+ENGINE = "heocr-reader-handwriting"
+LOCAL_TOOL = "local handwriting line reader"
+
+Point = tuple[float, float]
+
+
+@dataclass(frozen=True)
+class TextLine:
+    """One text line of a page: its baseline and its boundary polygon, in page pixels."""
+
+    baseline: tuple[Point, ...]
+    boundary: tuple[Point, ...]
+
+    @property
+    def bbox(self) -> tuple[float, float, float, float]:
+        xs, ys = zip(*(self.boundary or self.baseline))
+        return min(xs), min(ys), max(xs), max(ys)
+
+
+class Segmenter(Protocol):
+    """Page image -> text lines in reading order. ``name`` and ``sha256`` are recorded in the output."""
+
+    name: str
+    sha256: str | None
+
+    def segment(self, image) -> list[TextLine]: ...
+
+
+def reading_order(lines: Sequence[TextLine]) -> list[TextLine]:
+    """Hebrew reading order: top to bottom; lines side by side (their vertical spans overlap by more than half the
+    shorter one) right to left."""
+    rows: list[list[TextLine]] = []
+    span = (0.0, 0.0)
+    for line in sorted(lines, key=lambda line: (line.bbox[1] + line.bbox[3]) / 2):
+        top, bottom = line.bbox[1], line.bbox[3]
+        overlap = min(bottom, span[1]) - max(top, span[0])
+        if rows and overlap > 0.5 * min(bottom - top, span[1] - span[0]):
+            rows[-1].append(line)
+            span = (min(top, span[0]), max(bottom, span[1]))
+        else:
+            rows.append([line])
+            span = (top, bottom)
+    return [line for row in rows for line in sorted(row, key=lambda line: -line.bbox[2])]
+
+
+def crop_line(gray, polygon: Sequence[Point]):
+    """The line as the handwriting reader's training crops were cut (hw-x ``pinkas_line_crops.py``): integer bounding
+    box of the polygon, the far edges one past the last pixel, white outside the polygon. ``gray`` is the page in
+    grey ("L"). None for a polygon of fewer than three distinct points."""
+    from PIL import Image, ImageDraw
+
+    width, height = gray.size
+    points = [(min(max(int(x), 0), width - 1), min(max(int(y), 0), height - 1)) for x, y in polygon]
+    if len(set(points)) < 3:
+        return None
+    x0, y0 = min(x for x, _ in points), min(y for _, y in points)
+    x1, y1 = max(x for x, _ in points) + 1, max(y for _, y in points) + 1
+    crop = gray.crop((x0, y0, x1, y1))
+    mask = Image.new("L", crop.size)
+    ImageDraw.Draw(mask).polygon([(x - x0, y - y0) for x, y in points], fill=255)
+    masked = Image.new("L", crop.size, 255)
+    masked.paste(crop, mask=mask)
+    return masked
+
+
+def _sha256(path) -> str:
+    with Path(path).open("rb") as data:
+        return hashlib.file_digest(data, "sha256").hexdigest()
+
+
+def _check_pin(path, expected: str) -> None:
+    if _sha256(path) != expected:
+        raise ValueError("model checksum mismatch")
+
+
+# --- backend 1: Kraken (blla, probe only; or our own Kraken weights) ----------------------------------------------------
+
+class KrakenBllaSegmenter:
+    """Kraken's baseline segmenter (Kraken 7.2, the ``[handwriting]`` extra), CPU, one thread: the bundled ``blla``
+    weights, or with ``model`` and ``sha256`` a local ``.safetensors`` segmentation model of our own (``kraken-own``),
+    checked against its pin before it is loaded, as ``heocr.handwriting`` checks a custom segmenter."""
+
+    def __init__(self, model=None, sha256: str | None = None):
+        from importlib.metadata import version
+        from importlib.resources import as_file, files
+
+        from heocr.handwriting import BUNDLED_SEGMENTER_SHA256, KRAKEN_VERSION, RTL, _check_pin as check_kraken_pin
+
+        if version("kraken") != KRAKEN_VERSION:
+            raise ValueError("unsupported Kraken version")
+        from kraken.configs import SegmentationInferenceConfig
+        from kraken.tasks import SegmentationTaskModel
+
+        if model is None:
+            self.name = "kraken-blla"
+            with as_file(files("kraken").joinpath("blla.mlmodel")) as bundled:
+                _check_pin(bundled, BUNDLED_SEGMENTER_SHA256)
+                self.model = SegmentationTaskModel.load_model(bundled)
+            self.sha256 = BUNDLED_SEGMENTER_SHA256
+        else:
+            self.name = "kraken-own"
+            check_kraken_pin(model, sha256)
+            self.model = SegmentationTaskModel.load_model(model)
+            self.sha256 = sha256
+        self.version = f"kraken {KRAKEN_VERSION}"
+        # As the board's Kraken row and the line-reader probe ran it: a line whose polygon cannot be made is kept
+        # without one (and skipped here, counted) rather than failing the page.
+        self.config = SegmentationInferenceConfig(accelerator="cpu", device=1, precision="32-true", batch_size=1,
+                                                  num_threads=1, raise_on_error=False, text_direction=RTL)
+
+    def segment(self, image) -> list[TextLine]:
+        view = image
+        if image.width > image.height:
+            # The segmenter scales to a fixed height: white padding below bounds the width without moving a pixel.
+            from PIL import ImageOps
+
+            view = ImageOps.expand(image, (0, 0, 0, image.width - image.height), fill="white")
+        lines = self.model.predict(view.convert("RGB"), self.config).lines or []
+        return [TextLine(tuple(map(tuple, line.baseline or ())), tuple(map(tuple, line.boundary or ()))) for line in lines]
+
+
+# --- backend 2: an ONNX segmenter (provisional hook) ---------------------------------------------------------------
+
+LONG_EDGE = 1280  # the page is scaled down (never up) to this long edge for the ONNX segmenter
+STRIDE = 32  # ... and padded with paper on the right and bottom to a multiple of this
+LINE_THRESHOLD = 0.5
+MIN_LINE_PIXELS = 24  # line regions smaller than this (at the model's scale) are noise
+POLYGON_STEP = 8  # boundary and baseline points every this many columns (model scale)
+
+
+def _runs(row) -> list[tuple[int, int]]:
+    import numpy as np
+
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], row.astype(np.int8), [0]))))
+    return list(zip(edges[::2].tolist(), edges[1::2].tolist()))
+
+
+def line_regions(mask) -> list[dict[int, tuple[int, int]]]:
+    """Connected line regions of a boolean mask (8-connected, by runs): each as {column: (top, bottom)}, bottom
+    exclusive. No SciPy: the core install has none."""
+    parent: list[int] = []
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    runs = []  # (y, start, end, id)
+    previous: list[tuple[int, int, int]] = []
+    for y in range(mask.shape[0]):
+        current = []
+        for start, end in _runs(mask[y]):
+            ident = len(parent)
+            parent.append(ident)
+            for p_start, p_end, p_id in previous:
+                if p_start <= end and start <= p_end:  # 8-connected: touching diagonally counts
+                    a, b = find(ident), find(p_id)
+                    if a != b:
+                        parent[max(a, b)] = min(a, b)
+            current.append((start, end, ident))
+            runs.append((y, start, end, ident))
+        previous = current
+    regions: dict[int, dict[int, tuple[int, int]]] = {}
+    sizes: dict[int, int] = {}
+    for y, start, end, ident in runs:
+        root = find(ident)
+        columns = regions.setdefault(root, {})
+        sizes[root] = sizes.get(root, 0) + end - start
+        for x in range(start, end):
+            top, bottom = columns.get(x, (y, y + 1))
+            columns[x] = (min(top, y), max(bottom, y + 1))
+    return [columns for root, columns in regions.items() if sizes[root] >= MIN_LINE_PIXELS]
+
+
+def _line_from_region(columns: dict[int, tuple[int, int]], factor: float) -> TextLine:
+    xs = sorted(columns)
+    picked = xs[::POLYGON_STEP] + ([xs[-1]] if (len(xs) - 1) % POLYGON_STEP else [])
+    top = [(x / factor, columns[x][0] / factor) for x in picked]
+    bottom = [((x + 1) / factor, columns[x][1] / factor) for x in picked]
+    return TextLine(tuple(bottom), tuple(top + bottom[::-1]))
+
+
+class HeocrSegmenter:
+    """HeOCR's own line segmenter from a local ONNX file pinned by SHA-256. Provisional contract (version 0):
+
+    - input ``pixels``: float32 ``[1, 1, H, W]``, the page in grey with ink high (``1 - grey / 255``), scaled down to
+      a long edge of at most ``LONG_EDGE`` and padded with paper (0) on the right and bottom to a multiple of
+      ``STRIDE``;
+    - output ``lines``: float32 ``[1, 1, H, W]``, the probability that a pixel lies in a text line's body.
+
+    Each connected region above ``LINE_THRESHOLD`` is a line: its boundary follows the region's top and bottom per
+    column, its baseline the bottom. The lines are put in Hebrew reading order (``reading_order``).
+    """
+
+    name = "heocr"
+
+    def __init__(self, model, sha256: str):
+        import onnxruntime as ort
+
+        _check_pin(model, sha256)
+        self.sha256 = sha256
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        self.session = ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
+        names = ([i.name for i in self.session.get_inputs()], [o.name for o in self.session.get_outputs()])
+        if names != (["pixels"], ["lines"]):
+            raise ValueError("expected an ONNX segmenter with input 'pixels' and output 'lines'")
+
+    def segment(self, image) -> list[TextLine]:
+        import numpy as np
+        from PIL import Image
+
+        gray = image.convert("L")
+        factor = min(1.0, LONG_EDGE / max(gray.size))
+        if factor < 1.0:
+            gray = gray.resize((max(1, round(gray.width * factor)), max(1, round(gray.height * factor))),
+                               Image.Resampling.BILINEAR)
+        width, height = gray.size
+        pixels = np.zeros((1, 1, -(-height // STRIDE) * STRIDE, -(-width // STRIDE) * STRIDE), np.float32)
+        pixels[0, 0, :height, :width] = 1 - np.asarray(gray, dtype=np.float32) / 255
+        probability, = self.session.run(["lines"], {"pixels": pixels})
+        if probability.shape != pixels.shape:
+            raise ValueError("the segmenter's output differs in shape from its input")
+        mask = probability[0, 0, :height, :width] > LINE_THRESHOLD
+        return reading_order([_line_from_region(region, factor) for region in line_regions(mask)])
+
+
+# --- configuration and reading -------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class HandwritingPageConfig:
+    """Opt into the whole-page handwriting path on image-only pages.
+
+    ``segmenter`` is ``"kraken-blla"`` (Kraken's bundled blla, the ``[handwriting]`` extra; probe only),
+    ``"kraken-own"`` (the same Kraken path with a local ``.safetensors`` segmentation model, ``segmenter_model`` pinned
+    by ``segmenter_sha256``) or ``"heocr"`` (a local ONNX segmenter, pinned the same way; provisional contract). ``mode`` is ``"force"`` (every image-only
+    page is handwritten) or ``"auto"`` (the geometry gate decides per page). ``reader_model`` and ``reader_sha256``
+    replace the bundled line reader with a local ONNX file of the same inputs and outputs.
+    """
+
+    segmenter: Literal["kraken-blla", "kraken-own", "heocr"]
+    mode: Literal["force", "auto"] = "force"
+    segmenter_model: str | Path | None = None
+    segmenter_sha256: str | None = None
+    reader_model: str | Path | None = None
+    reader_sha256: str | None = None
+
+    def __post_init__(self):
+        if self.segmenter not in SEGMENTERS:
+            raise ValueError(f"the handwriting page segmenter must be one of {', '.join(SEGMENTERS)}")
+        if self.mode not in ("force", "auto"):
+            raise ValueError("the handwriting page mode must be force or auto")
+        for name in ("segmenter_sha256", "reader_sha256"):  # the record's "sha256:" prefix is accepted on a pin
+            value = getattr(self, name)
+            if isinstance(value, str):
+                object.__setattr__(self, name, value.removeprefix("sha256:"))
+        if self.segmenter == "kraken-own":
+            if (self.segmenter_model is None or Path(self.segmenter_model).suffix != ".safetensors"
+                    or not SHA256.fullmatch(self.segmenter_sha256 or "")):
+                raise ValueError("the kraken-own segmenter needs a local .safetensors model and its lowercase SHA-256")
+        elif self.segmenter == "heocr":
+            if self.segmenter_model is None or not SHA256.fullmatch(self.segmenter_sha256 or ""):
+                raise ValueError("the heocr segmenter needs a local model file and its lowercase SHA-256")
+        elif self.segmenter_model is not None or self.segmenter_sha256 is not None:
+            raise ValueError("kraken-blla uses Kraken's bundled weights: give no segmenter model")
+        if (self.reader_model is None) != (self.reader_sha256 is None) or (
+                self.reader_model is not None and not SHA256.fullmatch(self.reader_sha256)):
+            raise ValueError("a local handwriting line reader needs its model file and its lowercase SHA-256 together")
+
+    def provenance(self) -> dict:
+        from heocr.models import HANDWRITING_READER
+
+        pins = {"path": "page_lines", "mode": self.mode, "segmenter": self.segmenter}
+        if self.segmenter_sha256:
+            pins["segmenter_sha256"] = f"sha256:{self.segmenter_sha256}"
+        if self.reader_model is None:
+            pins["reader"] = HANDWRITING_READER.public_id
+            pins["reader_sha256"] = f"sha256:{HANDWRITING_READER.sha256}"
+        else:
+            pins["reader"] = "local"
+            pins["reader_sha256"] = f"sha256:{self.reader_sha256}"
+        return pins
+
+
+def load_segmenter(config: HandwritingPageConfig) -> Segmenter:
+    if config.segmenter == "kraken-blla":
+        return KrakenBllaSegmenter()
+    if config.segmenter == "kraken-own":
+        return KrakenBllaSegmenter(config.segmenter_model, config.segmenter_sha256)
+    return HeocrSegmenter(config.segmenter_model, config.segmenter_sha256)
+
+
+def load_line_reader(model=None, sha256: str | None = None):
+    """The bundled handwriting line reader (v1.2), or a local ONNX line reader with the same contract."""
+    from heocr.models import HANDWRITING_READER, bundled_dir, locate
+    from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256
+    from heocr.ocr.handwriting_reader import HandwritingLineReader
+
+    if model is None:
+        model, sha256 = locate(HANDWRITING_READER), HANDWRITING_READER.sha256
+    data = bundled_dir()
+    return HandwritingLineReader(model, data / "heocr_lines_handwriting.alphabet.json",
+                                 data / "heocr_lines_handwriting.priors.json.gz", model_sha256=sha256,
+                                 alphabet_sha256=ALPHABET_SHA256, priors_sha256=PRIORS_SHA256)
+
+
+@dataclass
+class LineReading:
+    line: TextLine
+    text: str
+    confidence: float
+
+
+@dataclass
+class PageReading:
+    """The lines of one page, in reading order, and what became of each line the segmenter found."""
+
+    lines: list[LineReading] = field(default_factory=list)  # every line cut and read, empty readings included
+    lines_detected: int = 0
+    lines_skipped: list[TextLine] = field(default_factory=list)  # no usable polygon
+    lines_failed: list[TextLine] = field(default_factory=list)  # the reader raised
+    lines_unread_time: list[TextLine] = field(default_factory=list)  # left when the time limit came
+    seconds_segment: float = 0.0
+    seconds_read: float = 0.0
+
+    @property
+    def read(self) -> list[LineReading]:
+        return [reading for reading in self.lines if reading.text]
+
+    @property
+    def text(self) -> str:
+        return "\n".join(reading.text for reading in self.read)
+
+    @property
+    def lines_unread(self) -> int:
+        """Lines the segmenter found that gave no text, for any reason."""
+        return self.lines_detected - len(self.read)
+
+    def counts(self) -> dict:
+        return {"lines_detected": self.lines_detected, "lines_read": len(self.read),
+                "lines_unread": self.lines_unread, "lines_empty": len(self.lines) - len(self.read),
+                "lines_skipped": len(self.lines_skipped), "lines_failed": len(self.lines_failed),
+                "lines_unread_time_limit": len(self.lines_unread_time),
+                "chars": sum(len(reading.text) for reading in self.read)}
+
+
+def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> PageReading:
+    """Segment one page image and read each line with ``reader`` (``read(image) -> (text, confidence)``)."""
+    started = time.perf_counter()
+    lines = segmenter.segment(image)
+    page = PageReading(lines_detected=len(lines), seconds_segment=time.perf_counter() - started)
+    gray = image.convert("L")
+    started = time.perf_counter()
+    for index, line in enumerate(lines):
+        if stop():
+            page.lines_unread_time.extend(lines[index:])
+            break
+        crop = crop_line(gray, line.boundary) if len(line.boundary) >= 3 else None
+        if crop is None:
+            page.lines_skipped.append(line)
+            continue
+        try:
+            text, confidence = reader.read(crop)
+        except Exception:
+            page.lines_failed.append(line)
+            continue
+        page.lines.append(LineReading(line, " ".join(text.split()), confidence))
+    page.seconds_read = time.perf_counter() - started
+    return page
+
+
+def _is_handwritten(image) -> bool:
+    from heocr.handwriting_geometry import is_handwritten  # SciPy: the handwriting extra
+
+    return is_handwritten(image)
+
+
+def _bbox(line: TextLine, size) -> list[float]:
+    x0, y0, x1, y1 = line.bbox
+    return [max(0.0, x0), max(0.0, y0), min(float(size[0]), x1 + 1), min(float(size[1]), y1 + 1)]
+
+
+@dataclass
+class HandwritingPageReader:
+    """Keep the loaded segmenter and line reader, or their load failure, for one document. ``read`` has the shape of
+    ``heocr.handwriting.HandwritingReader.read``: ``(status, OcrLine readings in reading order)``, an empty list when
+    the route failed; ``lines_unread`` counts the lines of the last reading that gave no text, ``last`` holds it."""
+
+    config: HandwritingPageConfig
+    segmenter: Segmenter | None = None
+    reader: object | None = None
+    load_failed: bool = False
+    lines_unread: int = 0
+    last: PageReading | None = None
+
+    def _load(self) -> None:
+        if self.segmenter is None and not self.load_failed:
+            try:
+                self.segmenter = load_segmenter(self.config)
+                self.reader = load_line_reader(self.config.reader_model, self.config.reader_sha256)
+            except Exception:
+                # Backend import, version and weight errors: the page is unread (force) or takes ordinary OCR (auto).
+                self.segmenter, self.reader, self.load_failed = None, None, True
+
+    def read(self, doc, image) -> tuple[str, list]:
+        from heocr.ocr.regions import MAX_RENDER_PIXELS
+        from heocr.ocr.tesseract import OcrLine
+
+        self.lines_unread, self.last = 0, None
+        if image.width > image.height and image.width ** 2 > MAX_RENDER_PIXELS:
+            return "hw_page_input_too_wide", []
+        if time_up(doc):
+            return "hw_page_time_limit", []
+        if self.config.mode == "auto":
+            if self.config.segmenter not in AUTO_SEGMENTERS:
+                return "hw_page_auto_needs_own_segmenter", []  # kraken-blla is never selected automatically
+            try:
+                detected = _is_handwritten(image)
+            except Exception:
+                return "hw_page_detector_unavailable", []
+            if not detected:
+                return "hw_page_not_detected", []
+        self._load()
+        if self.segmenter is None:
+            return "hw_page_segmenter_unavailable", []
+        if time_up(doc):
+            return "hw_page_time_limit", []
+        try:
+            reading = read_lines(image, self.segmenter, self.reader, stop=lambda: time_up(doc))
+        except Exception:
+            # Do not include backend messages, which can contain paths or document text.
+            return "hw_page_failed", []
+        self.last = reading
+        if not reading.lines_detected:
+            return "hw_page_no_lines", []
+        if not reading.read:
+            return "hw_page_no_text", []
+        self.lines_unread = reading.lines_unread
+        return "hw_page_lines", [OcrLine(r.text, _bbox(r.line, image.size), [round(100 * r.confidence, 2)])
+                                 for r in reading.read]
+
+
+def read_page(doc: Document, image, page: Page, scale: float) -> bool:
+    """Read an image-only page line by line and append it. When nothing is read: in force mode the page is reported
+    unread (``heocr.handwriting._forced_unread``), never read by print OCR; in auto mode False, the page's flags
+    annotated, for the ordinary OCR to read it."""
+    from heocr.handwriting import _forced_unread
+    from heocr.ocr.regions import has_ink, short_for_ink
+    from heocr.ocr.tesseract import OcrResult
+
+    reader: HandwritingPageReader = doc._handwriting
+    force = reader.config.mode == "force"
+    gray = image.convert("L")
+    if not has_ink(gray):
+        page.flags.append("hw_page_no_ink")
+        return _forced_unread(doc, page, "hw_page_no_ink") if force else False
+    status, readings = reader.read(doc, gray)
+    page.flags.append(status)
+    if reader.last is not None:
+        page.signals["handwriting_page"] = {"segmenter": reader.config.segmenter, **reader.last.counts()}
+    if not readings:
+        if force and not time_up(doc):
+            return _forced_unread(doc, page, status)
+        if time_up(doc):
+            page.route = "none"
+            page.coverage.update(chars_read=0, status="unread")
+            doc.pages.append(page)
+            doc.flags.append("time_limit_reached")
+            doc.unread.append(Unread(scope="page", reason="time_limit", page=page.index))
+            return True
+        return False
+    config, segmenter = reader.config, reader.segmenter
+    doc.components[f"handwriting_segmenter:{segmenter.name}"] = f"sha256:{segmenter.sha256}"
+    if getattr(segmenter, "version", None):
+        doc.components["kraken"] = segmenter.version
+    if config.reader_model is None:
+        from heocr.models import HANDWRITING_READER
+
+        doc.components[f"handwriting_reader:{HANDWRITING_READER.public_id}"] = f"sha256:{HANDWRITING_READER.sha256}"
+        tool = TOOL
+    else:
+        doc.components["handwriting_reader:local"] = f"sha256:{config.reader_sha256}"
+        tool = LOCAL_TOOL
+    dpi = round(scale * 72, 1)
+    for read in readings:
+        x0, y0, x1, y1 = (v / scale for v in read.bbox)
+        bbox = [x0, y0, min(x1, page.width), min(y1, page.height)]
+        doc.blocks.append(Block(
+            kind="text", source="ocr", tool=tool, page=page.index, text=read.text, bbox=bbox, direction="rtl",
+            lines=[Line(read.text, bbox)],
+            ocr={"status": "unverified", "engine": ENGINE, "lang": "heb", "dpi": dpi, "words": len(read.text.split()),
+                 "mean_confidence": read.confidences[0]},
+            flags=["ocr_unverified", "hw_page_lines"]))
+    if reader.lines_unread:
+        page.flags.append("handwriting_lines_unread")
+        page.signals["handwriting_lines_unread"] = reader.lines_unread
+    if reader.last.lines_unread_time and "time_limit_reached" not in doc.flags:
+        doc.flags.append("time_limit_reached")
+    short, outside = short_for_ink(gray, OcrResult(readings))
+    if short:
+        page.flags.append("ocr_short_for_ink")
+        doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=page.index,
+                                 detail=f"{outside:.0%} of the ink lies outside every OCR line"))
+    page.signals.update(render_dpi=dpi, ocr_engine=ENGINE)
+    page.coverage.update(chars_read=0, chars_ocr=sum(len(read.text) for read in readings),
+                         ink_outside_ocr_share=outside, status="partial" if short else "ocr")
+    page.route = "ocr"
+    doc.pages.append(page)
+    return True

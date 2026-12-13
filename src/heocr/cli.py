@@ -12,6 +12,7 @@ from heocr import __version__
 from heocr.api import DEFAULT_MODEL, PHOTO_PREPROCESS_MODES, extract
 from heocr.contract import MAX_PAGES
 from heocr.handwriting import HandwritingConfig
+from heocr.handwriting_page import SEGMENTERS as HW_PAGE_SEGMENTERS, HandwritingPageConfig
 from heocr.ocr.convention import CONVENTIONS
 from heocr.ocr.phone_profile import PHONE_PROFILES
 from heocr.ocr.routes import (
@@ -35,9 +36,9 @@ def _parser() -> argparse.ArgumentParser:
         description="Extract Hebrew text from documents.",
         epilog="For local release engineering QA, use heocr regress --help.",
     )
-    parser.add_argument("file", nargs="?", help="input document: PDF, DOCX, DOC, RTF, ODT, XLSX, ODS, XLS, PPTX, ODP, PPT, HTML or an image; "
-                        "use - to read from standard input")
-    parser.add_argument("-o", "--output", type=Path, help="write here instead of standard output")
+    parser.add_argument("file", nargs="*", help="input document(s): PDF, DOCX, DOC, RTF, ODT, XLSX, ODS, XLS, PPTX, ODP, PPT, HTML or an image; "
+                        "use - to read from standard input. With several files, -o names an output folder")
+    parser.add_argument("-o", "--output", type=Path, help="write here instead of standard output; with several input files, a folder")
     parser.add_argument(
         "-f",
         "--format",
@@ -73,6 +74,19 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--handwriting-detector", choices=("tags", "geometry"), help="automatic handwriting gate (default: tags)")
     parser.add_argument("--handwriting-segmenter", metavar="MODEL", help="local .safetensors segmentation model, required for the tags detector")
     parser.add_argument("--handwriting-segmenter-sha256", metavar="HEX", help="expected SHA-256 of the supplied segmenter")
+    parser.add_argument("--hw-page-path", choices=HW_PAGE_SEGMENTERS, metavar="SEGMENTER",
+                        help="read image-only pages whole as handwriting: find the lines with SEGMENTER (kraken-blla: "
+                             "Kraken's bundled blla, needs the handwriting extra, probe only; kraken-own: the same Kraken "
+                             "path with a local .safetensors model from --hw-page-segmenter; heocr: a local ONNX segmenter, "
+                             "provisional) and read each with the bundled handwriting line reader")
+    parser.add_argument("--hw-page-mode", choices=("force", "auto"),
+                        help="force (default) reads every image-only page this way; auto only pages the geometry gate finds handwritten")
+    parser.add_argument("--hw-page-segmenter", metavar="MODEL",
+                        help="local segmentation model: .safetensors for kraken-own, ONNX for heocr")
+    parser.add_argument("--hw-page-segmenter-sha256", metavar="HEX", help="expected SHA-256 of --hw-page-segmenter")
+    parser.add_argument("--hw-page-reader", metavar="MODEL",
+                        help="local ONNX handwriting line reader to use instead of the bundled one (same inputs and outputs)")
+    parser.add_argument("--hw-page-reader-sha256", metavar="HEX", help="expected SHA-256 of --hw-page-reader")
     parser.add_argument(
         "--check-numbers",
         choices=("suspect", "tables", "all", "off"),
@@ -317,9 +331,11 @@ def _main(argv: list[str] | None = None) -> int:
                 print(f"heocr: or a kind of print: {', '.join(candidates())}; or auto for all", file=sys.stderr)
             return 1
         return 0
-    if args.file is None:
+    if not args.file:
         parser.error("a file is required")
     if args.ocr_hybrid_dry_run:
+        if len(args.file) > 1:
+            parser.error("--ocr-hybrid-dry-run reads one file at a time")
         if args.profile or args.phone_model is not None or args.phone_model_sha256 is not None:
             parser.error("phone specialist options are for local OCR")
         if args.ocr_hybrid is None or args.no_ocr:
@@ -330,7 +346,7 @@ def _main(argv: list[str] | None = None) -> int:
             confidence = parse_confidence(args.ocr_hybrid_confidence, router=args.ocr_router,
                                           old_print=args.ocr_hybrid_old_print or args.ocr_old_print_model is not None)
             cap = parse_cap(args.ocr_hybrid_max_usd)
-            estimate = estimate_cost(_input_source(args.file), max_pages=args.max_pages, cap=cap)
+            estimate = estimate_cost(_input_source(args.file[0]), max_pages=args.max_pages, cap=cap)
             if confidence is not None:
                 estimate["confidence_below"] = confidence
                 if confidence == 0:
@@ -344,7 +360,13 @@ def _main(argv: list[str] | None = None) -> int:
             print(f"heocr: {exc}", file=sys.stderr)
             return 1
         return 0
-    fmt = args.format or (_BY_SUFFIX.get(args.output.suffix.lower(), "text") if args.output else "text")
+    if len(args.file) > 1:
+        if not args.output:
+            parser.error("with several input files, -o must name an output folder")
+        if "-" in args.file:
+            parser.error("standard input (-) can only be read on its own")
+    fmt = args.format or ("text" if len(args.file) > 1 else
+                          _BY_SUFFIX.get(args.output.suffix.lower(), "text") if args.output else "text")
     if fmt in ("docx", "xlsx") and not args.output and sys.stdout.isatty():
         parser.error(f"a {'Word' if fmt == 'docx' else 'workbook'} file is not shown on a terminal: give -o FILE.{fmt}, or redirect the output")
     try:
@@ -369,6 +391,15 @@ def _main(argv: list[str] | None = None) -> int:
         elif any((args.handwriting_sha256, args.handwriting_mode, args.handwriting_segmenter,
                   args.handwriting_segmenter_sha256, args.handwriting_detector)):
             raise ValueError("handwriting options require --handwriting MODEL")
+        if args.hw_page_path is not None:
+            if handwriting is not None:
+                raise ValueError("--hw-page-path and --handwriting are two routes: choose one")
+            handwriting = HandwritingPageConfig(
+                args.hw_page_path, args.hw_page_mode or "force", args.hw_page_segmenter, args.hw_page_segmenter_sha256,
+                args.hw_page_reader, args.hw_page_reader_sha256)
+        elif any(value is not None for value in (args.hw_page_mode, args.hw_page_segmenter, args.hw_page_segmenter_sha256,
+                                                 args.hw_page_reader, args.hw_page_reader_sha256)):
+            raise ValueError("the --hw-page-* options require --hw-page-path SEGMENTER")
         if args.ocr_hybrid and not args.no_ocr:
             if args.ocr_hybrid_confidence is not None:
                 content = "Selected line images and their local OCR drafts"
@@ -381,159 +412,186 @@ def _main(argv: list[str] | None = None) -> int:
         if args.ocr_model is not None and (notice := deprecated_model_alias(args.ocr_model)):
             print(f"heocr: {notice}", file=sys.stderr)
         ocr_model = DEFAULT_MODEL if args.ocr_model is None else args.ocr_model
-        doc = extract(
-            _input_source(args.file),
-            repairs=not args.no_repairs,
-            ocr=not args.no_ocr,
-            ocr_lang=args.ocr_lang,
-            ocr_psm=args.psm,
-            tesseract=args.tesseract,
-            ocr_model=ocr_model,
-            ocr_pointed=args.ocr_pointed,
-            handwriting_lines=args.handwriting_lines,
-            reading_order=args.reading_order,
-            pdf_inline_brackets=args.pdf_inline_brackets,
-            ocr_router=args.ocr_router,
-            ocr_category=args.ocr_category,
-            ocr_specialist_config=args.ocr_specialist_config,
-            ocr_layout=args.ocr_layout,
-            ocr_old_print_model=args.ocr_old_print_model,
-            ocr_hybrid=args.ocr_hybrid,
-            ocr_hybrid_old_print=args.ocr_hybrid_old_print,
-            ocr_hybrid_confidence=args.ocr_hybrid_confidence,
-            ocr_hybrid_max_usd=args.ocr_hybrid_max_usd,
-            ocr_capture_type=args.ocr_capture_type,
-            ocr_line_v6=args.ocr_line_v6,
-            ocr_line_batch=args.ocr_line_batch,
-            ocr_number_batch=args.ocr_number_batch,
-            photo_preprocess=args.photo_preprocess,
-            ocr_phone_geometry=args.ocr_phone_geometry,
-            ocr_phone_tables=args.ocr_phone_tables,
-            ocr_phone_max_edge=args.ocr_phone_max_edge,
-            profile=args.profile,
-            ocr_phone_latin_edges=args.ocr_phone_latin_edges,
-            ocr_oblique_rivok=args.ocr_oblique_rivok,
-            ocr_issuer_staggered_lanes=args.ocr_issuer_staggered_lanes,
-            ocr_footer_order=args.ocr_footer_order,
-            ocr_boundary_punctuation=args.ocr_boundary_punctuation,
-            ocr_numeric_alternatives=args.ocr_numeric_alternatives,
-            ocr_rtl_number_commas=args.ocr_rtl_number_commas,
-            ocr_official_order=args.ocr_official_order,
-            ocr_ink_gap_split=args.ocr_ink_gap_split,
-            ocr_verified_gutters=args.ocr_verified_gutters,
-            ocr_gutter_reread=args.ocr_gutter_reread,
-            ocr_wrapped_rule_tables=args.ocr_wrapped_rule_tables,
-            ocr_retry_empty=args.ocr_retry_empty,
-            ocr_straighten_photos=args.ocr_straighten_photos,
-            ocr_flag_numbers=args.ocr_flag_numbers,
-            ocr_drop_leaders=args.ocr_drop_leaders,
-            ocr_print_dot_leaders=args.ocr_print_dot_leaders,
-            ocr_tick_boxes=args.ocr_tick_boxes,
-            ocr_digit_boxes=args.ocr_digit_boxes,
-            ocr_under_stamps={"off": False, "all": True}.get(args.ocr_under_stamps, args.ocr_under_stamps),
-            ocr_recover_lines=args.ocr_recover_lines,
-            ocr_try_turns=args.ocr_try_turns,
-            ocr_photo_pieces=args.ocr_photo_pieces,
-            ocr_line_reader=args.ocr_line_reader,
-            document_roles=args.document_roles,
-            docx_fields=args.docx_fields,
-            phone_model=args.phone_model,
-            phone_model_sha256=args.phone_model_sha256,
-            force_ocr=args.force_ocr,
-            crnn_model=args.crnn_model,
-            crnn_sha256=args.crnn_sha256,
-            crnn_convention=args.crnn_convention,
-            nakdan_model=args.nakdan_model,
-            nakdan_sha256=args.nakdan_sha256,
-            crnn_word_confidence=args.crnn_word_confidence,
-            handwriting=handwriting,
-            vlm=vlm,
-            check_numbers=False if args.check_numbers == "off" else args.check_numbers,
-            form_fields=args.form_fields or fmt == "forms",
-            form_scan_marks=args.form_scan_marks and fmt == "forms",
-            form_grid_recovery=args.form_grid_recovery and fmt == "forms",
-            convert=not args.no_convert,
-            soffice=args.soffice,
-            convert_timeout=args.convert_timeout,
-            max_pages=args.max_pages,
-            time_limit=args.time_limit,
-            pptx_text_boxes=args.pptx_text_boxes,
-            pptx_hidden_slides=args.pptx_hidden_slides,
-            xlsx_merge_spans=args.xlsx_merge_spans,
-            tables=args.tables,
-            tables_models=args.tables_models,
-            join_tables=args.join_tables,
-            join_paragraphs=args.join_paragraphs,
-        )
-    except ImportError as exc:
-        if args.tables is None and args.profile not in FAST_MIX_TABLE_PROFILES:
-            raise
-        print(f"heocr: {exc}", file=sys.stderr)
-        return 1
     except (OSError, ValueError, VlmUnavailable) as exc:
         print(f"heocr: {exc}", file=sys.stderr)
         return 1
-    if fmt == "csv":
-        text = _csv(doc, args.output)
-        out = None if text is None else text.encode("utf-8")  # bytes: CRLF stays CRLF on every platform
-    elif fmt == "docx":
-        out = doc.to_docx()
-    elif fmt == "xlsx":
-        out = doc.to_xlsx()
-    elif fmt == "json":
-        out = doc.to_json() + "\n"
-    elif fmt == "forms":
-        out = json.dumps(doc.to_forms(join_pages=args.join_form_pages), ensure_ascii=False, indent=2) + "\n"
-    elif fmt == "markdown":
-        out = doc.markdown
+    if len(args.file) > 1:
+        suffix = {"text": ".txt", "markdown": ".md", "json": ".json", "forms": ".json"}.get(fmt, f".{fmt}")
+        outputs = [(name, args.output / f"{Path(name).stem}{suffix}") for name in args.file]
+        if len({str(output) for _, output in outputs}) != len(outputs):
+            parser.error("several input files would write to the same output file; rename one of them")
+        try:
+            args.output.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            print(f"heocr: {exc}", file=sys.stderr)
+            return 1
     else:
-        out = doc.text
-    if out is None:
-        pass  # written already, one file per table
-    elif isinstance(out, bytes):
-        if args.output:
-            args.output.write_bytes(out)
+        outputs = [(args.file[0], args.output)]
+    status = 0
+    for name, output in outputs:
+        try:
+            doc = extract(
+                _input_source(name),
+                repairs=not args.no_repairs,
+                ocr=not args.no_ocr,
+                ocr_lang=args.ocr_lang,
+                ocr_psm=args.psm,
+                tesseract=args.tesseract,
+                ocr_model=ocr_model,
+                ocr_pointed=args.ocr_pointed,
+                handwriting_lines=args.handwriting_lines,
+                reading_order=args.reading_order,
+                pdf_inline_brackets=args.pdf_inline_brackets,
+                ocr_router=args.ocr_router,
+                ocr_category=args.ocr_category,
+                ocr_specialist_config=args.ocr_specialist_config,
+                ocr_layout=args.ocr_layout,
+                ocr_old_print_model=args.ocr_old_print_model,
+                ocr_hybrid=args.ocr_hybrid,
+                ocr_hybrid_old_print=args.ocr_hybrid_old_print,
+                ocr_hybrid_confidence=args.ocr_hybrid_confidence,
+                ocr_hybrid_max_usd=args.ocr_hybrid_max_usd,
+                ocr_capture_type=args.ocr_capture_type,
+                ocr_line_v6=args.ocr_line_v6,
+                ocr_line_batch=args.ocr_line_batch,
+                ocr_number_batch=args.ocr_number_batch,
+                photo_preprocess=args.photo_preprocess,
+                ocr_phone_geometry=args.ocr_phone_geometry,
+                ocr_phone_tables=args.ocr_phone_tables,
+                ocr_phone_max_edge=args.ocr_phone_max_edge,
+                profile=args.profile,
+                ocr_phone_latin_edges=args.ocr_phone_latin_edges,
+                ocr_oblique_rivok=args.ocr_oblique_rivok,
+                ocr_issuer_staggered_lanes=args.ocr_issuer_staggered_lanes,
+                ocr_footer_order=args.ocr_footer_order,
+                ocr_boundary_punctuation=args.ocr_boundary_punctuation,
+                ocr_numeric_alternatives=args.ocr_numeric_alternatives,
+                ocr_rtl_number_commas=args.ocr_rtl_number_commas,
+                ocr_official_order=args.ocr_official_order,
+                ocr_ink_gap_split=args.ocr_ink_gap_split,
+                ocr_verified_gutters=args.ocr_verified_gutters,
+                ocr_gutter_reread=args.ocr_gutter_reread,
+                ocr_wrapped_rule_tables=args.ocr_wrapped_rule_tables,
+                ocr_retry_empty=args.ocr_retry_empty,
+                ocr_straighten_photos=args.ocr_straighten_photos,
+                ocr_flag_numbers=args.ocr_flag_numbers,
+                ocr_drop_leaders=args.ocr_drop_leaders,
+                ocr_print_dot_leaders=args.ocr_print_dot_leaders,
+                ocr_tick_boxes=args.ocr_tick_boxes,
+                ocr_digit_boxes=args.ocr_digit_boxes,
+                ocr_under_stamps={"off": False, "all": True}.get(args.ocr_under_stamps, args.ocr_under_stamps),
+                ocr_recover_lines=args.ocr_recover_lines,
+                ocr_try_turns=args.ocr_try_turns,
+                ocr_photo_pieces=args.ocr_photo_pieces,
+                ocr_line_reader=args.ocr_line_reader,
+                document_roles=args.document_roles,
+                docx_fields=args.docx_fields,
+                phone_model=args.phone_model,
+                phone_model_sha256=args.phone_model_sha256,
+                force_ocr=args.force_ocr,
+                crnn_model=args.crnn_model,
+                crnn_sha256=args.crnn_sha256,
+                crnn_convention=args.crnn_convention,
+                nakdan_model=args.nakdan_model,
+                nakdan_sha256=args.nakdan_sha256,
+                crnn_word_confidence=args.crnn_word_confidence,
+                handwriting=handwriting,
+                vlm=vlm,
+                check_numbers=False if args.check_numbers == "off" else args.check_numbers,
+                form_fields=args.form_fields or fmt == "forms",
+                form_scan_marks=args.form_scan_marks and fmt == "forms",
+                form_grid_recovery=args.form_grid_recovery and fmt == "forms",
+                convert=not args.no_convert,
+                soffice=args.soffice,
+                convert_timeout=args.convert_timeout,
+                max_pages=args.max_pages,
+                time_limit=args.time_limit,
+                pptx_text_boxes=args.pptx_text_boxes,
+                pptx_hidden_slides=args.pptx_hidden_slides,
+                xlsx_merge_spans=args.xlsx_merge_spans,
+                tables=args.tables,
+                tables_models=args.tables_models,
+                join_tables=args.join_tables,
+                join_paragraphs=args.join_paragraphs,
+            )
+        except ImportError as exc:
+            if args.tables is None and args.profile not in FAST_MIX_TABLE_PROFILES:
+                raise
+            print(f"heocr: {exc}", file=sys.stderr)
+            status = 1
+            continue
+        except (OSError, ValueError, VlmUnavailable) as exc:
+            where = f"{name}: " if len(outputs) > 1 else ""
+            print(f"heocr: {where}{exc}", file=sys.stderr)
+            status = 1
+            continue
+        if fmt == "csv":
+            text = _csv(doc, output)
+            out = None if text is None else text.encode("utf-8")  # bytes: CRLF stays CRLF on every platform
+        elif fmt == "docx":
+            out = doc.to_docx()
+        elif fmt == "xlsx":
+            out = doc.to_xlsx()
+        elif fmt == "json":
+            out = doc.to_json() + "\n"
+        elif fmt == "forms":
+            out = json.dumps(doc.to_forms(join_pages=args.join_form_pages), ensure_ascii=False, indent=2) + "\n"
+        elif fmt == "markdown":
+            out = doc.markdown
         else:
-            sys.stdout.buffer.write(out)
-    elif args.output:
-        args.output.write_text(out, encoding="utf-8")
-    else:
-        if hasattr(sys.stdout, "reconfigure"):
-            sys.stdout.reconfigure(encoding="utf-8")
-        sys.stdout.write(out)
-    # A missing OCR model changes the results, so it is reported even with --quiet.
-    for line in _model_warnings(doc):
-        print(line, file=sys.stderr)
-    if "photo_detector_unavailable" in doc.flags:
-        print("heocr: this page looks like a photo, but the photo reader's file (ppocrv5_mobile_det.onnx) is not installed, "
-              "so it was read the ordinary way. pip install heocr installs it (heocr-models-photo); otherwise run "
-              "heocr --download-model ppocrv5_mobile_det once.", file=sys.stderr)
-    if "print_line_reader_unavailable" in doc.flags:
-        print("heocr: old, literary and pointed print is read better with its line reader, which is not installed. "
-              "pip install heocr installs it (heocr-models-print); otherwise run heocr --download-model heocr_lines_print once (17 MB).", file=sys.stderr)
-    if "pointed_line_reader_unavailable" in doc.flags:
-        print("heocr: pointed print is read better with its own line reader, which is not installed, so the print line reader "
-              "read it. pip install heocr installs it (heocr-models-pointed); otherwise run heocr --download-model pointed once (18 MB).", file=sys.stderr)
-    if "ocr_old_print_model_unavailable" in doc.flags:
-        print("heocr: warning: the local P-hist v2 model is missing or failed its pin. Using router v2.", file=sys.stderr)
-    if "ocr_hybrid_local_fallback" in doc.flags:
-        reasons = sorted({p.signals["ocr_hybrid"] for p in doc.pages
-                          if p.signals.get("ocr_hybrid") not in (None, "hosted")})
-        print(f"heocr: used local OCR fallback on hybrid pages ({', '.join(reasons)})", file=sys.stderr)
-    if not args.quiet:
-        route = (doc.options.get("ocr") or {}).get("model_route", {})
-        if suggestion := route.get("suggestion"):
-            print(f"heocr: {suggestion['message']}", file=sys.stderr)
-        for page in doc.pages:
-            count = page.signals.get("ocr_table_figures_unconfirmed")
-            if count:
-                print(f"heocr: page {page.index + 1}: check the figures of the table against the page: {count} of its cells or rows "
-                      "could not be confirmed (table_figures_unconfirmed)", file=sys.stderr)
-        for item in doc.unread:
-            where = f"page {item.page + 1}: " if item.page is not None else ""
-            detail = f" ({item.detail})" if item.detail else ""
-            print(f"heocr: unread: {where}{item.reason}{detail}", file=sys.stderr)
-    return 0
+            out = doc.text
+        if out is None:
+            pass  # written already, one file per table
+        elif isinstance(out, bytes):
+            if output:
+                output.write_bytes(out)
+            else:
+                sys.stdout.buffer.write(out)
+        elif output:
+            output.write_text(out, encoding="utf-8")
+        else:
+            if hasattr(sys.stdout, "reconfigure"):
+                sys.stdout.reconfigure(encoding="utf-8")
+            sys.stdout.write(out)
+        # A missing OCR model changes the results, so it is reported even with --quiet.
+        for line in _model_warnings(doc):
+            print(line, file=sys.stderr)
+        if "photo_detector_unavailable" in doc.flags:
+            print("heocr: this page looks like a photo, but the photo reader's file (ppocrv5_mobile_det.onnx) is not installed, "
+                  "so it was read the ordinary way. pip install heocr installs it (heocr-models-photo); otherwise run "
+                  "heocr --download-model ppocrv5_mobile_det once.", file=sys.stderr)
+        if "print_line_reader_unavailable" in doc.flags:
+            print("heocr: old, literary and pointed print is read better with its line reader, which is not installed. "
+                  "pip install heocr installs it (heocr-models-print); otherwise run heocr --download-model heocr_lines_print once (17 MB).", file=sys.stderr)
+        if "handwriting_forced_unread" in doc.flags:
+            pages = sorted({item.page + 1 for item in doc.unread if item.reason == "handwriting_forced_unread" and item.page is not None})
+            print(f"heocr: {name + ': ' if len(outputs) > 1 else ''}handwriting mode is force, and the handwriting route could not read page(s) "
+                  f"{', '.join(map(str, pages))}; they are left unread, not read with print OCR (see unread in the JSON record).",
+                  file=sys.stderr)
+            status = 1
+        if "pointed_line_reader_unavailable" in doc.flags:
+            print("heocr: pointed print is read better with its own line reader, which is not installed, so the print line reader "
+                  "read it. pip install heocr installs it (heocr-models-pointed); otherwise run heocr --download-model pointed once (18 MB).", file=sys.stderr)
+        if "ocr_old_print_model_unavailable" in doc.flags:
+            print("heocr: warning: the local P-hist v2 model is missing or failed its pin. Using router v2.", file=sys.stderr)
+        if "ocr_hybrid_local_fallback" in doc.flags:
+            reasons = sorted({p.signals["ocr_hybrid"] for p in doc.pages
+                              if p.signals.get("ocr_hybrid") not in (None, "hosted")})
+            print(f"heocr: used local OCR fallback on hybrid pages ({', '.join(reasons)})", file=sys.stderr)
+        if not args.quiet:
+            route = (doc.options.get("ocr") or {}).get("model_route", {})
+            if suggestion := route.get("suggestion"):
+                print(f"heocr: {suggestion['message']}", file=sys.stderr)
+            for page in doc.pages:
+                count = page.signals.get("ocr_table_figures_unconfirmed")
+                if count:
+                    print(f"heocr: page {page.index + 1}: check the figures of the table against the page: {count} of its cells or rows "
+                          "could not be confirmed (table_figures_unconfirmed)", file=sys.stderr)
+            for item in doc.unread:
+                where = f"page {item.page + 1}: " if item.page is not None else ""
+                detail = f" ({item.detail})" if item.detail else ""
+                print(f"heocr: unread: {where}{item.reason}{detail}", file=sys.stderr)
+    return status
 
 
 def _csv(doc, output: "Path | None") -> "str | None":

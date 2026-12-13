@@ -4132,7 +4132,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             signals["ocr_hybrid_render_dpi"] = round(scale * 72, 1) if hybrid_image is None else signals["dpi"]
             return
     if page_class == "T5" and doc._handwriting is not None:
-        from heocr.handwriting import read_page as read_handwriting
+        from heocr import handwriting, handwriting_page
+
+        whole_page = isinstance(doc._handwriting, handwriting_page.HandwritingPageReader)
+        read_handwriting = (handwriting_page if whole_page else handwriting).read_page
 
         image, scale = rendered if rendered is not None else _render(page)
         if rendered is None and scale * 72 < RENDER_DPI:

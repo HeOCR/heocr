@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "heocr-models-print"
-version = "1.0.0"
+version = "1.1.0"
 description = "HeOCR's models for old print and literature: two Tesseract recognizers and the print line reader"
 readme = "README.md"
 requires-python = ">=3.11"

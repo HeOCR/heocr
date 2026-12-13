@@ -6,6 +6,48 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **The old-print Tesseract model is retrained too: `heocr-tess-oldprint` v1.2** (`sha256:a60a51ca…`, bundled as
+  before), with the same cleaning as the literature and pointed models: no line cut from the Rivok benchmark's pages,
+  and none from the book whose public-domain status in Israel could not be confirmed; removed lines were replaced from
+  the same public sources. The model ID is `heocr-tess-oldprint-v1.2`; `old-print` and the former IDs still work. No
+  Zenodo DOI yet.
+- **A DOCX round trip keeps explicit page breaks.** A `w:br w:type="page"` (or `w:pageBreakBefore`) was read as a
+  plain line break, so the paragraphs after it carried no page and the Word export lost the break without a word.
+  The blocks after an explicit break now carry their page, the text shows the form feed between the pages, and the
+  export writes the break back. A document with no explicit break still carries no page: where Word's own flow
+  breaks is not calculated.
+- **The literature and pointed Tesseract models are retrained: `heocr-tess-literature` v1.1 and `heocr-tess-pointed`
+  v1.1** (`sha256:bd371300…` and `sha256:6a549f83…`, bundled in the wheel as before). Both were retrained after every
+  training line cut from the scanned pages of the Rivok benchmark was removed, and lines from one book whose
+  public-domain status in Israel could not be confirmed with them; the removed lines were replaced from the same public
+  sources. Pointed v1.1 now continues a retrain of the old-print model done with the same cleaning, not P-hist v1.1.
+  The model IDs are `heocr-tess-literature-v1.1` and `heocr-tess-pointed-v1.1`; the print-kind names
+  (`modern-literature`, `pointed`) and the former IDs still work. These versions have no Zenodo DOI yet. See the
+  model cards on Hugging Face.
+- **Forced handwriting mode no longer falls back to Tesseract in silence** (`--handwriting-mode force`,
+  `HandwritingConfig(mode="force")`). On a whole handwritten page the segmenter finds dozens of lines, and one that
+  read as nothing (a rule, a stain, a margin mark) voided the whole page (`handwriting_incomplete`), which print OCR
+  then read. In force mode such lines are now left out and counted (page flag `handwriting_lines_unread`). A page the
+  handwriting route cannot read at all is reported unread with the route's status (`unread` reason and document
+  flag `handwriting_forced_unread`), never read by print OCR; the command says so on stderr and exits with 1.
+  Automatic mode is unchanged: a doubtful page keeps its ordinary OCR.
+- **Whole handwritten pages can be read line by line (experimental, opt-in).** `--hw-page-path kraken-blla` (or
+  `handwriting=HandwritingPageConfig("kraken-blla")`) finds the lines of an image-only page with Kraken's blla
+  segmenter (the `handwriting` extra; a probe option only, never a default or used by automatic mode, as its weights
+  were trained on data that include a non-commercial set) and reads each with the bundled handwriting line reader, cut as its training
+  lines were cut; `--hw-page-path kraken-own --hw-page-segmenter MODEL.safetensors --hw-page-segmenter-sha256 HEX`
+  runs the same Kraken path with a segmentation model of our own (checked against its pin before loading), and
+  `--hw-page-path heocr` takes a pinned ONNX segmenter (provisional). The page's
+  `signals.handwriting_page` counts the lines found and read. It behaves as forced handwriting does: a line read as
+  nothing is left out and counted, and in force mode a page with no line read is left unread, never read by print OCR.
+  Nothing changes by default.
+- **The command line reads several files in one call.** `heocr a.png b.png c.pdf -o out/` writes one result per
+  input into the folder (`out/a.txt`, `out/b.txt`, `out/c.txt`; the suffix follows `-f`). One file behaves exactly
+  as before. A file that fails is reported and the rest still read; the exit status is then 1.
+- **An XLSX timestamp keeps its fractional seconds.** A cell formatted `yyyy-mm-dd hh:mm:ss.000` holding
+  `11:47:53.527` came out as `11:47:54.000`: the serial was rounded to a whole second and the fraction printed as
+  zeros. The fraction now shows as stored, rounded to the digits the format asks for; a format without a fraction
+  still rounds to the nearest second.
 - **With `--join-tables`, a table cut by the page's bottom margin is joined even when its next part opens with a row
   of words alone.** Such a row (a question, its answer and a comment, all filled in) looked like a new header, so the
   parts were kept apart. When the first part runs into the bottom margin, the row now goes on with it if it repeats a
@@ -40,12 +82,6 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   comes after the body. The warning stays only when ink is still left outside every line
   (`layer_scan_ink_outside_after_ocr` in the page's coverage). Pages whose layer covers its scan, and born-digital
   pages, are read as before.
-- **A row on a scan under an OCR text layer that is not read with confidence is reported, not dropped.** On a page
-  whose OCR layer lacks some of its scan's rows, a short word (a yes or no beside its question) or light text on a dark
-  heading bar that no confident line read confirmed was left out with no trace. Its text still stays out, and now it
-  has an `unread` entry of its own, `layer_scan_line_unconfirmed` (`scope` `line`, with its box), and the page's
-  status is `partial`, unless the reading of the rest of the scan covers it. It is not counted as lost body ink: the
-  page gets no `ocr_short_for_ink` for it.
 - **`pip install heocr` installs every default model, and heocr then works offline.** The bundled models moved out of
   the heocr wheel into five data-only companion packages on PyPI, which heocr requires at exact versions:
   `heocr-models-modern` (the default recognizer and the line reader of scans), `heocr-models-print` (the old-print and
@@ -58,19 +94,9 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   is the one pinned in `heocr.models`. `companions/companions.lock.json` records the companions' files on PyPI; the
   release build uploads a new companion version before heocr and checks one already on PyPI against the lock. An
   install from GitHub now gets the models too, from PyPI. The release build warns when a package passes 60 MB.
-- **The default model reads a one-line image with the modern model alone, as 0.4.13 did.** Once the other kinds' models
-  were bundled, the default's line-crop route read such images with all four and kept the best-scoring one; handwritten
-  lines lost characters that way. Pages are routed as before, and `ocr_model="auto"` still reads a line with every kind;
-  the route record lists the kinds not read (`probe_skipped`).
-- **The old-print, literature and pointed Tesseract models are now bundled in the release wheel; `heocr --download-model`
-  is no longer needed for them.** `heocr-tess-oldprint` v1.1, `heocr-tess-literature` v1.0 and `heocr-tess-pointed` v1.0
-  (5.7 MB each, about 2.7 MB compressed) ship in `heocr/models_data/` with the default recognizer, pinned by the same
-  SHA-256. Before, they were downloads, and a fresh install read old print with the modern model. Now the default
-  reading's choice of print model for a line, the switch to the pointed model, `--ocr-model auto` and a named print kind
-  (`old-print`, `modern-literature`, `pointed`) all work after `pip install heocr` alone. The wheel grows from about
-  89 MB to about 97 MB. Pointed print's own line reader stays a download (`heocr --download-model pointed`).
-- **The release build fails if the wheel or the sdist is over 98 MB** (`scripts/check_dist_size.py`), before any
-  upload. PyPI refuses files over 100 MiB, so the next bundled model is a decision, not a failed release.
+
+## 0.4.14 (2026-12-13)
+
 - **The old-print, literature and pointed Tesseract models are in the release wheel, so a fresh install reads those kinds of
   print with them.** `heocr-tess-oldprint` v1.1, `heocr-tess-literature` v1.0 and `heocr-tess-pointed` v1.0 (5.7 MB
   each, about 2.7 MB compressed) ship in `heocr/models_data/` with the default recognizer, pinned by the same SHA-256.
@@ -78,6 +104,17 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   print model, the pointed switch and `--ocr-model auto` or a named print kind now need no download. The wheel grows
   from about 89 MB to about 97 MB. `heocr --download-model old-print` (or `modern-literature`, `pointed`) still copies
   a kind's files into the cache; pointed print's own line reader stays a download.
+- **The default model reads a one-line image with the modern model alone, as 0.4.13 did.** Once the other kinds' models
+  were bundled, the default's line-crop route read such images with all four and kept the best-scoring one; handwritten
+  lines lost characters that way. Pages are routed as before, and `ocr_model="auto"` still reads a line with every kind;
+  the route record lists the kinds not read (`probe_skipped`).
+  So the bundled print models do not change how the default model reads a one-line image (a single line of Rashi
+  script, for instance): it reads it as 0.4.13 did. A page, `ocr_model="auto"` or a named print kind uses them.
+- **The release build fails if the wheel or the sdist is over 98 MB** (`scripts/check_dist_size.py`), before any
+  upload. PyPI refuses files over 100 MiB, so the next bundled model is a decision, not a failed release.
+- **`heocr -` reads a document from standard input.** The bytes are sniffed for their format as a file's are, under the
+  same size limit; output options are unchanged. A file literally named `-` is `./-`. The offline hybrid cost estimate
+  reads standard input too.
 - **A table read in pieces keeps its column names.** On a photographed page, names set close together over an unruled
   table were read as one line across its columns, too many words for a row of cells, so they came out as a paragraph
   above the table. A line just above such a table whose words each stand over one of its columns (a wrapped name on the
@@ -116,6 +153,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   (78 GiB heavy, 22 GiB light), the mode's packages and its pinned models are all already on the machine; nothing
   is downloaded or merged for it. On CPUs and Apple's MPS nothing changes. `--no-vlm`, `vlm=None` or `HEOCR_VLM=off`
   turns it off. See the guide, "Whole-page VLM reading".
+- **The package carries a `py.typed` marker**, so type checkers use heocr's annotations.
 
 ## 0.4.13 (2026-12-12)
 

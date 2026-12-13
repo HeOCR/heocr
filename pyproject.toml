@@ -42,8 +42,8 @@ dependencies = [
   "heocr-models-handwriting==1.0.0",
   "heocr-models-modern==1.0.0",
   "heocr-models-photo==1.0.0",
-  "heocr-models-pointed==1.0.0",
-  "heocr-models-print==1.0.0",
+  "heocr-models-pointed==1.1.0",
+  "heocr-models-print==1.1.0",
 ]
 
 [project.optional-dependencies]

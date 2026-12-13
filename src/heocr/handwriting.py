@@ -166,8 +166,10 @@ class HandwritingReader:
     config: HandwritingConfig
     engine: _Kraken | None = None
     load_failed: bool = False
+    lines_unread: int = 0  # segmented lines of the last successful forced read that gave no text
 
     def read(self, doc, image):
+        self.lines_unread = 0
         wide = image.width > image.height
         if wide and image.width**2 > MAX_RENDER_PIXELS:
             return "handwriting_input_too_wide", []
@@ -217,9 +219,17 @@ class HandwritingReader:
             expected = [line.id for line in lines]
             if len(set(expected)) != len(expected):
                 return "handwriting_incomplete", []
+            # Forced pages are handwritten by declaration: a whole page has dozens of segmented lines, and a few of
+            # them (a rule, a stain, a margin mark) read as nothing. Those lines are counted, not allowed to void the
+            # page. Automatic mode keeps the strict rule, so a doubtful page keeps its ordinary OCR.
+            force = self.config.mode == "force"
             reads = {}
             for record in self.engine.recognize(view, segmentation):
                 text = record.prediction
+                if force and isinstance(text, str):
+                    text = " ".join(text.split())
+                    if not text and record.id not in reads:
+                        continue
                 if (
                     record.id in reads
                     or not text.strip()
@@ -233,23 +243,50 @@ class HandwritingReader:
                     if math.isfinite(value) and 0 <= value <= 1
                 ]
                 reads[record.id] = OcrLine(text, _box(record, image.size), conf)
-            if set(reads) != set(expected):
+            if not set(reads) <= set(expected) or not reads or (not force and set(reads) != set(expected)):
                 return "handwriting_incomplete", []
-            return "handwriting_kraken", [reads[key] for key in expected]
+            self.lines_unread = len(expected) - len(reads)
+            return "handwriting_kraken", [reads[key] for key in expected if key in reads]
         except Exception:
             # Do not include backend messages, which can contain paths or document text.
             return "handwriting_backend_failed", []
 
 
+FORCED_UNREAD = "handwriting_forced_unread"
+
+
+def _forced_unread(doc: Document, page: Page, status: str) -> bool:
+    """A forced page the handwriting route could not read: reported unread, never read by print OCR instead."""
+    page.route = "none"
+    page.flags.append(FORCED_UNREAD)
+    page.coverage.update(chars_read=0, status="unread")
+    doc.pages.append(page)
+    if FORCED_UNREAD not in doc.flags:
+        doc.flags.append(FORCED_UNREAD)
+    doc.unread.append(
+        Unread(
+            scope="page",
+            reason=FORCED_UNREAD,
+            page=page.index,
+            detail=f"{status}: handwriting mode is force, so the page is not read with print OCR instead",
+        )
+    )
+    return True
+
+
 def read_page(doc: Document, image, page: Page, scale: float) -> bool:
-    """Populate an OCR page on success and annotate the ordinary fallback otherwise."""
+    """Populate an OCR page on success. Otherwise annotate the ordinary fallback (automatic mode), or report the
+    page unread with the reason (force mode: a forced route never falls back to print OCR in silence)."""
+    force = doc._handwriting.config.mode == "force"
     gray = image.convert("L")
     if not has_ink(gray):
         page.flags.append("handwriting_no_ink")
-        return False
+        return _forced_unread(doc, page, "handwriting_no_ink") if force else False
     status, readings = doc._handwriting.read(doc, image)
     page.flags.append(status)
     if not readings:
+        if force and not time_up(doc):
+            return _forced_unread(doc, page, status)
         if time_up(doc):
             page.route = "none"
             page.coverage.update(chars_read=0, status="unread")
@@ -303,6 +340,9 @@ def read_page(doc: Document, image, page: Page, scale: float) -> bool:
             )
         )
     page.signals.update(render_dpi=dpi, ocr_engine="kraken")
+    if doc._handwriting.lines_unread:
+        page.flags.append("handwriting_lines_unread")
+        page.signals["handwriting_lines_unread"] = doc._handwriting.lines_unread
     page.coverage.update(
         chars_read=0,
         chars_ocr=sum(len(line.text) for line in readings),

@@ -18,6 +18,7 @@ from heocr import contract
 from heocr.contract import MAX_PAGES, Document, Unread
 from heocr.convert import CONVERSIONS, CONVERT_TIMEOUT
 from heocr.handwriting import HandwritingConfig, HandwritingReader
+from heocr.handwriting_page import HandwritingPageConfig, HandwritingPageReader
 from heocr.identify import identify
 from heocr.ocr import routes
 from heocr.ocr.routes import FAST_MIX_DOC_V1, FAST_MIX_PROFILES, FAST_MIX_TABLE_PROFILES, FAST_MIX_V2
@@ -148,7 +149,7 @@ def extract(
     nakdan_model: str | os.PathLike[str] | None = None,
     nakdan_sha256: str | None = None,
     crnn_word_confidence: bool = False,
-    handwriting: HandwritingConfig | None = None,
+    handwriting: HandwritingConfig | HandwritingPageConfig | None = None,
     vlm: VlmConfig | str | None = "auto",
     check_numbers: str | bool | None = None,
     form_fields: bool = False,
@@ -346,6 +347,10 @@ def extract(
     ``handwriting`` opts image-only pages into the experimental Kraken route. Provide a local,
     SHA-256-pinned recognition model. Auto mode requires a segmenter with handwriting line tags.
     Use force mode for input known to be handwritten. Tesseract remains the fallback.
+    ``handwriting=HandwritingPageConfig(segmenter)`` instead reads image-only pages whole, line by line: a line
+    segmenter (``"kraken-blla"``, Kraken's bundled blla through the ``handwriting`` extra, probe only; or ``"heocr"``,
+    HeOCR's own from a local pinned model) finds the lines, and the bundled handwriting line reader reads each
+    (``heocr.handwriting_page``). Pages where no line reads take ordinary OCR. Off unless asked for.
     A local ``nakdan_model`` with its ``nakdan_sha256`` supplies a pointing prior. The
     line reader scores proposed points against the same crop and keeps the base letters.
 
@@ -547,8 +552,8 @@ def extract(
 
     if force_ocr and not ocr:
         raise ValueError("force_ocr needs OCR: it cannot be combined with ocr=False (--no-ocr)")
-    if handwriting is not None and (not ocr or not isinstance(handwriting, HandwritingConfig)):
-        raise ValueError("handwriting needs OCR and a HandwritingConfig")
+    if handwriting is not None and (not ocr or not isinstance(handwriting, (HandwritingConfig, HandwritingPageConfig))):
+        raise ValueError("handwriting needs OCR and a HandwritingConfig or HandwritingPageConfig")
     if vlm == "auto":
         vlm = None
         if ocr and identify(body).format in ("pdf", *IMAGE_FORMATS):
@@ -723,7 +728,8 @@ def extract(
             # OCR passes a one-page PDF whose local index is always zero.
             doc._table_proposer._on_detection = lambda: detector_pages.add(len(doc.pages))
     if handwriting is not None:
-        doc._handwriting = HandwritingReader(handwriting)
+        doc._handwriting = (HandwritingPageReader(handwriting) if isinstance(handwriting, HandwritingPageConfig)
+                            else HandwritingReader(handwriting))
         doc.options["handwriting"] = handwriting.provenance()
     doc._max_pages = max_pages
     doc.options["max_pages"] = max_pages

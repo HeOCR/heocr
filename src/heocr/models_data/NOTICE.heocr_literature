@@ -1,7 +1,7 @@
-heocr_literature.traineddata (heocr-tess-literature v1.0), bundled in the heocr wheel.
-sha256 98e460d2b7de924371d94dccd16e6b6803537b31892e3830979c97ddb7d58c50, 5,678,607 bytes.
+heocr_literature.traineddata (heocr-tess-literature v1.1), bundled in the heocr wheel.
+sha256 bd371300fb4b33c13a5c9cf17f40da9e36e1cc05e2430ced3ddb92ac7fc95083, 5,678,607 bytes.
 The notice below is the model release's own NOTICE file, unchanged, from
-https://huggingface.co/HeOCR/heocr-tess-literature at revision 3d0ac705c1160de30655d981e66474e9c396e2b2.
+https://huggingface.co/HeOCR/heocr-tess-literature at revision ccac07846d66dcf6d408df3633a561916ea0b6b8.
 The model is licensed under the Apache License, Version 2.0 (LICENSE.heocr_literature).
 
 ----
@@ -38,7 +38,7 @@ The example pages in examples/ use public-domain scans from Wikimedia Commons (N
 of Israel) with reference text from Hebrew Wikisource (CC BY-SA 4.0). Examples are generated
 locally by the scripts and not distributed in this repository.
 
-HeOCR Literature MEASURED v1.0, modified Tesseract weights distributed by HeOCR under Apache-2.0.
+heocr-tess-literature v1.1 (formerly HeOCR Literature MEASURED), modified Tesseract weights distributed by HeOCR under Apache-2.0.
 Training also used HeOCR synthetic historical-print line renders.
 Rivok Full model and code: https://github.com/RivoksLab/tesseract-heb-rivok
 Rivok Full model card and weights: https://huggingface.co/Rivok/tesseract-heb-rivok
