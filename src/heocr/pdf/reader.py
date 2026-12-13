@@ -5918,14 +5918,17 @@ def _read_layer_scan_bands(doc, index, engine, gray, scale, scans, layer_boxes, 
     """Recover missing rows from a retained scan without recognizing its text layer again.
 
     ``extra`` holds (band, bar) pairs for short words and light-on-dark bar text (``bar`` is the dark bar,
-    read inverted): each is recovered when a confident line read confirms it and dropped silently otherwise,
-    as it is not evidence that text was lost.
+    read inverted): each is recovered when a confident line read confirms it. Otherwise its text stays out
+    of the output, and it is returned as unconfirmed, for a line entry ``layer_scan_line_unconfirmed``: it is not
+    counted as lost body ink (``ocr_short_for_ink``), but it is never dropped silently. Returns the plain rows
+    not read, the characters recovered per scan, and the unconfirmed rows as (scan, box in points, detail).
     """
     isolated = _without(gray, scale, layer_boxes)
     # The extra bands read with only the layer's lines blanked: a bar's edges are rulings, and blanking them takes the bar.
     isolated_lines = _without(gray, scale, layer_lines) if extra else isolated
     unread = []
     recovered = {}
+    unconfirmed = []
     items = [(band, False, None) for band in bands] + [(band, True, bar) for band, bar in extra]
     # The row limit counts the plain rows first; the rows are read top to bottom, so recovered blocks keep that order.
     for rank, (band, optional, bar) in sorted(enumerate(items), key=lambda item: (item[1][0][1], item[1][0][0])):
@@ -5933,17 +5936,36 @@ def _read_layer_scan_bands(doc, index, engine, gray, scale, scans, layer_boxes, 
         region = next((i for i, (left, top, right, bottom) in enumerate(scans)
                        if left <= x0 and top <= y0 and right >= x1 and bottom >= y1), None)
         line = None
-        if region is not None and rank < regiontext.MAX_MISSED_ROWS and not time_up(doc):
+        attempted = region is not None and rank < regiontext.MAX_MISSED_ROWS and not time_up(doc)
+        if attempted:
             source = regiontext.inverted_bar(isolated_lines, bar) if bar else isolated_lines if optional else isolated
             line = regiontext.read_uncovered_band(engine, source, round(scale * 72), band)
         if line is None:
             if not optional:
                 unread.append(band)
+            elif region is not None:
+                # A row on the scan that no confident read confirmed: its text stays out, its place is reported.
+                kind = "Light text on a dark bar" if bar else "A short word"
+                why = "no confident line read confirmed it" if attempted else "it was not read (row or time limit)"
+                unconfirmed.append((region, [x0, y0, x1, y1], f"{kind} on the scan outside the OCR layer: {why}"))
             continue
         flags = ("from_image_region", "layer_scan_row_recovered", "reading_order_region_appended")
         chars = _ocr_blocks(doc, index, engine, OcrResult([line]), scale, flags=flags)
         recovered[region] = recovered.get(region, 0) + chars
-    return unread, recovered
+    return unread, recovered, unconfirmed
+
+
+BOX_COVERED_SHARE = .6  # of a row's area under text read later: the row was read after all
+
+
+def _box_covered(box, boxes) -> bool:
+    """Whether ``boxes`` (points) cover at least BOX_COVERED_SHARE of ``box``'s area."""
+    area = max(0.0, box[2] - box[0]) * max(0.0, box[3] - box[1])
+    if not area:
+        return False
+    under = sum(max(0.0, min(box[2], b[2]) - max(box[0], b[0])) * max(0.0, min(box[3], b[3]) - max(box[1], b[1]))
+                for b in boxes)
+    return min(under, area) >= BOX_COVERED_SHARE * area
 
 
 def _read_layer_scan_rest(doc, index, engine, gray, scale, scans, layer_lines, pad, first) -> dict:
@@ -6147,8 +6169,10 @@ def _ocr_regions(
             )
             first = len(doc.blocks)
             recovered = {}
+            unconfirmed = []
             if (missed or extra) and not time_up(doc) and (engine := engine_for(doc)) is not None:
-                missed, recovered = _read_layer_scan_bands(doc, index, engine, grey, scale, scans, covered, missed, extra, lines)
+                missed, recovered, unconfirmed = _read_layer_scan_bands(doc, index, engine, grey, scale, scans, covered, missed,
+                                                                        extra, lines)
                 counts["image_regions_no_ocr_needed"] -= len(recovered)
                 counts["image_regions_ocr"] += len(recovered)
                 counts["chars_ocr"] += sum(recovered.values())
@@ -6174,9 +6198,17 @@ def _ocr_regions(
                     missed = regiontext.uncovered_bands(
                         grey, [[x0 * scale - pad, y0 * scale - pad, x1 * scale + pad, y1 * scale + pad] for x0, y0, x1, y1 in after]
                     )
+                    # A row no line read confirmed is read after all where the rest's text covers it: nothing is unread.
+                    unconfirmed = [row for row in unconfirmed if not _box_covered(row[1], rest["boxes"])]
+            for _, box, detail in unconfirmed:
+                doc.unread.append(Unread(scope="line", reason="layer_scan_line_unconfirmed", page=index, bbox=box,
+                                         detail=detail))
+            if unconfirmed:  # an uncertain raster line: its scan is partial
+                counts["image_regions_partial"] = max(counts.get("image_regions_partial", 0),
+                                                      len({region for region, _, _ in unconfirmed}))
             if missed or dense_loss:
                 counts["layer_scan_short_for_ink"] = 1
-                counts["image_regions_partial"] = len(scans)
+                counts["image_regions_partial"] = max(counts.get("image_regions_partial", 0), len(scans))
                 for box in scans if dense_loss else ([v / scale for v in b] for b in missed):
                     doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index, bbox=box,
                                              detail="Visible body ink outside the OCR text layer"))

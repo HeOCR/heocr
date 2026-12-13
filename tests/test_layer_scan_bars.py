@@ -48,7 +48,9 @@ def scan_with(bar: bool = True, short_word: bool = True, question: bool = True) 
 
 
 def recognizer(texts, seen):
-    """A one-line reader: answers the rows by their ink, in the order of ``texts`` (keyed by top edge)."""
+    """A one-line reader: answers the rows by their ink, in the order of ``texts`` (keyed by top edge).
+
+    A row whose answer is None reads as no line at all, as when the reader rejects it."""
     original = Tesseract.recognize
 
     def recognize(engine, image, *, dpi, psm=None, **options):
@@ -60,6 +62,8 @@ def recognizer(texts, seen):
         # Layer checks read the layer's own lines; only rows from the added ink answer here.
         for key, text in texts.items():
             if key(box, image):
+                if text is None:  # the reader finds no line here
+                    return OcrResult([])
                 seen.append(text)
                 return OcrResult([OcrLine(text, list(box), [96])])
         return original(engine, image, dpi=dpi, psm=psm, **options)
@@ -140,13 +144,57 @@ class LayerScanBarTests(unittest.TestCase):
         tops = [block.bbox[1] for block in doc.blocks if "layer_scan_row_recovered" in block.flags]
         self.assertEqual(tops, sorted(tops))
 
-    def test_an_unconfirmed_short_word_is_not_reported_as_lost_text(self) -> None:
-        # The line reader answers nothing for the three strokes: they were never evidence of text.
-        with_word, _ = read(scan_with(), {QUESTION: "שאלה לדוגמה", BAR: "כותרת על פס"})
+    def test_an_unconfirmed_short_word_is_reported_as_an_unconfirmed_line(self) -> None:
+        # The line reader rejects the three strokes: their text stays out, and their place is reported as a line.
+        with_word, _ = read(scan_with(), {QUESTION: "שאלה לדוגמה", BAR: "כותרת על פס", SHORT: None})
         without_word, _ = read(scan_with(short_word=False), {QUESTION: "שאלה לדוגמה", BAR: "כותרת על פס"})
-        self.assertEqual([entry.reason for entry in with_word.unread], [entry.reason for entry in without_word.unread])
-        self.assertFalse([block for block in with_word.blocks if block.text == "כן"])
+        added = [entry for entry in with_word.unread if entry.reason == "layer_scan_line_unconfirmed"]
+        self.assertEqual([(entry.scope, entry.page) for entry in added], [("line", 0)])
+        x0, y0, x1, y1 = added[0].bbox
+        # The strokes are at (960, 700)-(996, 734) in a 150 dpi scan; the box is in the page's points.
+        self.assertTrue(x0 <= 960 / K + 1 and y0 <= 700 / K + 1 and x1 >= 989 / K - 1 and y1 >= 734 / K - 1)
+        self.assertLess(x1 - x0, 40)
+        self.assertIn("short word", added[0].detail)
+        # It is not counted as lost body ink: the other entries are those of the page without the word.
+        self.assertEqual([entry.reason for entry in with_word.unread if entry not in added],
+                         [entry.reason for entry in without_word.unread])
+        self.assertEqual([block.text for block in with_word.blocks], [block.text for block in without_word.blocks])
+        self.assertEqual(with_word.pages[0].coverage["status"], "partial")
+        self.assertEqual(heocr.validate(with_word.to_dict()), [])
 
+    def test_an_unconfirmed_bar_is_reported_as_an_unconfirmed_line(self) -> None:
+        doc, _ = read(scan_with(), {QUESTION: "שאלה לדוגמה", SHORT: "כן", BAR: None})
+        added = [entry for entry in doc.unread if entry.reason == "layer_scan_line_unconfirmed"]
+        self.assertEqual(len(added), 1)
+        self.assertIn("dark bar", added[0].detail)
+        self.assertFalse([block for block in doc.blocks if block.text == "כותרת על פס"])
+        # The page is short for its scan's ink, so the rest of the scan is read too (the fake page reading's
+        # lines lie elsewhere): the bar stays reported.
+        rest = [block for block in doc.blocks if "layer_scan_rest_read" in block.flags]
+        self.assertTrue(rest)
+        self.assertEqual(doc.pages[0].coverage["status"], "partial")
+
+    def test_an_unconfirmed_bar_that_the_rest_reading_covers_is_not_reported(self) -> None:
+        # The reading of the rest of the scan finds a line over the bar the line reader rejected: it was read.
+        box = [v * 300 / 72 for v in (240, 196, 520, 226)]  # around the bar's light text, at the reader's 300 dpi
+        with tempfile.TemporaryDirectory() as folder:
+            tsv = Path(folder) / "page.tsv"
+            tsv.write_text("\n".join([
+                "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
+                f"1\t1\t0\t0\t0\t0\t0\t0\t{round(595 * 300 / 72)}\t{round(842 * 300 / 72)}\t-1\t",
+                f"5\t1\t1\t1\t1\t1\t{round(box[0])}\t{round(box[1])}\t{round(box[2] - box[0])}\t{round(box[3] - box[1])}\t92.0\tכותרת",
+            ]) + "\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"FAKE_TSV": str(tsv)}):
+                doc, _ = read(scan_with(), {QUESTION: "שאלה לדוגמה", SHORT: "כן", BAR: None})
+        self.assertTrue([block for block in doc.blocks if "layer_scan_rest_read" in block.flags and block.text == "כותרת"])
+        self.assertNotIn("layer_scan_line_unconfirmed", [entry.reason for entry in doc.unread])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_confident_rows_add_no_unconfirmed_line(self) -> None:
+        doc, _ = read(scan_with(), ROW_ANSWERS)
+        self.assertNotIn("layer_scan_line_unconfirmed", [entry.reason for entry in doc.unread])
+        without_extras, _ = read(scan_with(bar=False, short_word=False), {QUESTION: "שאלה לדוגמה"})
+        self.assertNotIn("layer_scan_line_unconfirmed", [entry.reason for entry in without_extras.unread])
 
 if __name__ == "__main__":
     unittest.main()
