@@ -7,13 +7,15 @@ The registry includes HeOCR's releases and optional upstream components.
   the user supplies by path, or one downloaded on purpose with ``heocr --download-model NAME``
   (``download()``). The download is checked against the pinned sha256 and size before it is
   kept.
-- **Bundled files.** These ship inside the wheel (``heocr/models_data/``) and need no download:
-  the four Tesseract recognizers of the routes (``heocr_modern_measured``, the default; ``heocr_phist_measured``,
-  old print; ``heocr_literature``; ``heocr_pointed``), the photo detector ``ppocrv5_mobile_det``, the
-  network that flattens photographed sheets ``uvdoc_flat_int8`` and the line readers of scans, print and handwriting.
-  They are the ones flagged ``bundled``; every other model is a download. The release build fetches
-  them by their pins (``scripts/fetch_models.py``); they are never committed, so a source
-  install (for example from GitHub) has none of them and falls back as documented.
+- **Bundled files.** These are installed with ``pip install heocr`` and need no download: the four Tesseract
+  recognizers of the routes (``heocr_modern_measured``, the default; ``heocr_phist_measured``, old print;
+  ``heocr_literature``; ``heocr_pointed``), the photo detector ``ppocrv5_mobile_det``, the network that flattens
+  photographed sheets ``uvdoc_flat_int8`` and the line readers of scans, print, pointed print and handwriting.
+  They are the ones flagged ``bundled``; every other model is a download. Since 0.4.15 they ship in five companion
+  packages (``COMPANIONS``: heocr-models-modern, -print, -pointed, -photo and -handwriting), which heocr requires at
+  exact versions, so that each file on PyPI stays well under its 100 MiB limit. ``locate`` looks in the companion
+  package first, then in ``heocr/models_data/``, then in the download cache, and takes only a file with the pinned
+  sha256. The release build fetches the files by their pins (``scripts/fetch_models.py``); they are never committed.
   ``ocr_model="heb"`` (or ``"stock"``) reads with stock Tesseract ``heb``.
 """
 
@@ -40,9 +42,10 @@ class ReleasedModel:
     doi: str | None  # the release DOI, when one exists
     licence: str
     domain: str = "unassigned"  # the print it is meant for (heocr.ocr.routes); set from evaluation's default-model study
-    bundled: bool = False  # shipped inside the release wheel (heocr/models_data/), so it needs no download; only true for what the wheel holds
+    bundled: bool = False  # installed with heocr (a companion package, or heocr/models_data/), so it needs no download
     hf_revision: str | None = None  # immutable Hugging Face release revision, when pinned
     suffix: str = ".traineddata"  # of the file in the cache
+    package: str | None = None  # the companion package (an import name in COMPANIONS) that holds the file; None: heocr itself
 
     @property
     def public_id(self) -> str:
@@ -109,12 +112,38 @@ def component_aliases(components: dict[str, str]) -> dict[str, str]:
     return out
 
 
+@dataclass(frozen=True)
+class Companion:
+    """A data-only package on PyPI that holds some of the bundled model files. heocr requires each at this exact
+    version (pyproject.toml); its source is ``companions/<package>/`` in the repository."""
+
+    name: str  # the PyPI project
+    version: str  # its own counter: minor for a file replaced or added, major for one removed or renamed
+    summary: str
+
+    @property
+    def package(self) -> str:
+        return self.name.replace("-", "_")
+
+
+COMPANIONS: dict[str, Companion] = {
+    companion.package: companion
+    for companion in (
+        Companion("heocr-models-modern", "1.0.0", "HeOCR's models for modern documents: the Tesseract recognizer and the line reader"),
+        Companion("heocr-models-print", "1.0.0", "HeOCR's models for old print and literature: two Tesseract recognizers and the print line reader"),
+        Companion("heocr-models-pointed", "1.0.0", "HeOCR's models for pointed print: the Tesseract recognizer and the pointed line reader"),
+        Companion("heocr-models-photo", "1.0.0", "HeOCR's models for photographed pages: the text detector and the sheet flattener"),
+        Companion("heocr-models-handwriting", "1.0.0", "HeOCR's handwriting line reader"),
+    )
+}
+
+
 def _measured(name: str, domain: str, repo: str, revision: str, filename: str, sha256: str, doi: str,
-              bundled: bool = False) -> ReleasedModel:
+              package: str | None = None) -> ReleasedModel:
     return ReleasedModel(name=name, sha256=sha256, size=5_678_607,
                          url=f"https://huggingface.co/HeOCR/{repo}/resolve/{revision}/{filename}.traineddata",
                          doi=f"10.5281/zenodo.{doi}", licence="Apache-2.0", domain=domain, hf_revision=revision,
-                         bundled=bundled)
+                         bundled=package is not None, package=package)
 
 
 # The text detector of the photo reader (heocr.ocr.pieces): PaddlePaddle's own ONNX release of PP-OCRv5 mobile detection.
@@ -122,58 +151,65 @@ def _measured(name: str, domain: str, repo: str, revision: str, filename: str, s
 PHOTO_DETECTOR = ReleasedModel(
     name="ppocrv5_mobile_det", sha256="a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d", size=4_826_518,
     url="https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx",
-    doi=None, licence="Apache-2.0", bundled=True, hf_revision="e6f4fa85f00e168c862bc462aebca69eef9b3d3d", suffix=".onnx")
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="e6f4fa85f00e168c862bc462aebca69eef9b3d3d", suffix=".onnx",
+    package="heocr_models_photo")
 
 # The network that tells how a photographed sheet lies (heocr.ocr.flatsheet): UVDoc, with its weights packed as int8.
 # Bundled in the release wheel, like the detector.
 SHEET_FLATTENER = ReleasedModel(
     name="uvdoc_flat_int8", sha256="a09e0eb4b4f1c046408b9c92c059c9c56cf6f15ab1ea454593b42ad86f558803", size=7_966_657,
     url="https://huggingface.co/HeOCR/heocr-flatten-uvdoc/resolve/0ba4107b4c4fbd58336e398a102c027c9e6276af/heocr-flatten-uvdoc-v1.0.onnx",
-    doi=None, licence="MIT", bundled=True, hf_revision="0ba4107b4c4fbd58336e398a102c027c9e6276af", suffix=".onnx")
+    doi=None, licence="MIT", bundled=True, hf_revision="0ba4107b4c4fbd58336e398a102c027c9e6276af", suffix=".onnx",
+    package="heocr_models_photo")
 
 # The line reader of scans of modern documents (heocr.ocr.crnn): HeOCR's own. Tesseract finds the lines, this model reads them.
 # Bundled in the release wheel, like the default recognizer.
 LINE_READER = ReleasedModel(
     name="heocr_lines_modern", sha256="e541e4b3c271e75876200eba6d406a6c955f9ed9206d99d72632ad549f9ebd18", size=16_933_302,
     url="https://huggingface.co/HeOCR/heocr-reader-modern/resolve/569a601b9349deb7ed743b28cb3a5d204966f0a5/heocr-reader-modern-v1.0.onnx",
-    doi=None, licence="Apache-2.0", bundled=True, hf_revision="569a601b9349deb7ed743b28cb3a5d204966f0a5", suffix=".onnx")
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="569a601b9349deb7ed743b28cb3a5d204966f0a5", suffix=".onnx",
+    package="heocr_models_modern")
 
 # The line reader of old, pointed and literary print, used when one of their Tesseract models is asked for. Bundled in the
 # release wheel since 0.4.10 as v1.1, an int8 copy of v1.0 (30.6 MB, weights in 16 bits) that reads the same.
 PRINT_LINE_READER = ReleasedModel(
     name="heocr_lines_print", sha256="5575f751902fc9095c83d5ea8aaff2692ae770585e180a789f901690e8b9796d", size=16_630_109,
     url="https://huggingface.co/HeOCR/heocr-reader-print/resolve/b273382ed4cdfe4c8939ed9f3192dbf9f1c366af/heocr-reader-print-v1.1.onnx",
-    doi=None, licence="Apache-2.0", bundled=True, hf_revision="b273382ed4cdfe4c8939ed9f3192dbf9f1c366af", suffix=".onnx")
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="b273382ed4cdfe4c8939ed9f3192dbf9f1c366af", suffix=".onnx",
+    package="heocr_models_print")
 
 # The line reader of pointed print (heocr.ocr.crnn): heocr-reader-print v1.1 continued on pointed lines, with the print
-# convention (modern, biblical, liturgical) as a second input. A download; without it pointed print is read by the print reader.
+# convention (modern, biblical, liturgical) as a second input. Installed with heocr since 0.4.15 (heocr-models-pointed); without
+# it pointed print is read by the print reader.
 POINTED_LINE_READER = ReleasedModel(
     name="heocr_lines_pointed", sha256="6c9e37bdc6703603ff6ba27cd9e6a1ca09298f36574bbf8ae870611d38d0bc69", size=17_897_531,
     url="https://huggingface.co/HeOCR/heocr-reader-pointed/resolve/d3434bc477926c51e1901ecef1af48beb744ba66/heocr-reader-pointed-v1.0.onnx",
-    doi=None, licence="Apache-2.0", bundled=False, hf_revision="d3434bc477926c51e1901ecef1af48beb744ba66", suffix=".onnx")
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="d3434bc477926c51e1901ecef1af48beb744ba66", suffix=".onnx",
+    package="heocr_models_pointed")
 
 # The reader of handwritten lines (heocr.ocr.handwriting_lines): HeOCR's own. A one-line image that the print readers
 # read badly is read by it as well, and the reading that looks like Hebrew is kept. Bundled in the release wheel.
 HANDWRITING_READER = ReleasedModel(
     name="heocr_lines_handwriting", sha256="8edc4ffefb1d0a606717391d635300b27796fd5fdb9bd8c48f81bf3c4606b120", size=47_218_690,
     url="https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/72cf80e96d29636979009efa5e55132e67104677/heocr-reader-handwriting-v1.2.onnx",
-    doi=None, licence="Apache-2.0", bundled=True, hf_revision="72cf80e96d29636979009efa5e55132e67104677", suffix=".onnx")
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="72cf80e96d29636979009efa5e55132e67104677", suffix=".onnx",
+    package="heocr_models_handwriting")
 
 MODELS: dict[str, ReleasedModel] = {
     model.name: model
     for model in (
         _measured("heocr_modern_measured", "modern-documents", "heocr-tess-modern",
                   "e1467be8efaba0b2878a31d878eb2085eb70548c", "heocr-tess-modern-v1.0",
-                  "17b957f3998d334efda3208bdd49e334e7c4d4da760291e73fec7b013d5ca680", "24615080", bundled=True),
+                  "17b957f3998d334efda3208bdd49e334e7c4d4da760291e73fec7b013d5ca680", "24615080", package="heocr_models_modern"),
         _measured("heocr_phist_measured", "old-print", "heocr-tess-oldprint",
                   "d0b76e181a541ff8f94fab0b00fe95bd95a4f284", "heocr-tess-oldprint-v1.1",
-                  "d30f49a830390e90177240b55515c3ba4cd2646250dc34799bc2b4963f3fddd8", "24581274", bundled=True),
+                  "d30f49a830390e90177240b55515c3ba4cd2646250dc34799bc2b4963f3fddd8", "24581274", package="heocr_models_print"),
         _measured("heocr_literature", "modern-literature", "heocr-tess-literature",
                   "3d0ac705c1160de30655d981e66474e9c396e2b2", "heocr-tess-literature-v1.0",
-                  "98e460d2b7de924371d94dccd16e6b6803537b31892e3830979c97ddb7d58c50", "24620176", bundled=True),
+                  "98e460d2b7de924371d94dccd16e6b6803537b31892e3830979c97ddb7d58c50", "24620176", package="heocr_models_print"),
         _measured("heocr_pointed", "pointed", "heocr-tess-pointed",
                   "729d1dd7202b29dae8985bcaa229788aa13c0256", "heocr-tess-pointed-v1.0",
-                  "55440680250a183c875211ae18d5b502cccfe761ef3fbd9121a1fda236418bdb", "24620184", bundled=True),
+                  "55440680250a183c875211ae18d5b502cccfe761ef3fbd9121a1fda236418bdb", "24620184", package="heocr_models_pointed"),
         ReleasedModel(
             name="heocr_r8b",
             sha256="8cb22dbeb195c3c0ffbe9c66cf956d8c2052d3b1c4a872234a85c975c4526117",
@@ -297,19 +333,44 @@ def bundled_dir() -> Path:
     return Path(str(files("heocr") / "models_data"))
 
 
+def companion_dir(package: str) -> Path | None:
+    """The installed folder of a companion package (``COMPANIONS``), found with importlib; None when it is not installed."""
+    from importlib.resources import files
+
+    try:
+        return Path(str(files(package)))
+    except (ModuleNotFoundError, TypeError):
+        return None
+
+
+def companion_models(package: str) -> list[ReleasedModel]:
+    """The files a companion package holds, in a fixed order."""
+    every = {**MODELS, **other_files()}
+    return sorted((m for m in every.values() if m.package == package), key=lambda m: m.name)
+
+
 def locate(model: ReleasedModel) -> Path:
-    """The file of a released model that is here: its name in the download cache (``cache_dir``), then, for a
-    bundled model, in the package (``bundled_dir``). The first one whose sha256 is the pin wins, so a wrong
-    file in the cache (a partial or older download) does not hide a good packaged copy. ModelError when
-    neither is there, or when what is there is not the released file."""
+    """The file of a released model that is here: for a bundled model, in its companion package (``companion_dir``),
+    then in heocr's own package (``bundled_dir``); then its name in the download cache (``cache_dir``). The first one
+    whose sha256 is the pin wins, so a wrong file in one place (a partial download, another companion version) does
+    not hide a good copy in another. ModelError when none is there, or when what is there is not the released file."""
     name = f"{model.name}{model.suffix}"
     canonical = f"{model.public_id}{model.suffix}"
-    cache = cache_dir()
-    places = [cache / filename for filename in dict.fromkeys((canonical, name))]
+    filenames = tuple(dict.fromkeys((canonical, name)))
+    places: list[Path] = []
     if model.bundled:
-        places.extend(bundled_dir() / filename for filename in dict.fromkeys((canonical, name)))
+        folder = companion_dir(model.package) if model.package else None
+        if folder is not None:
+            places.extend(folder / filename for filename in filenames)
+        places.extend(bundled_dir() / filename for filename in filenames)
+    cache = cache_dir()
+    places.extend(cache / filename for filename in filenames)
     present = [place for place in places if place.is_file()]
     if not present:
+        if model.package:
+            companion = COMPANIONS[model.package]
+            raise ModelError(f"model {model.public_id} is not installed: heocr needs {companion.name}=={companion.version} "
+                             f"(pip install heocr installs it), or run: heocr --download-model {model.public_id}")
         raise ModelError(f"model {model.public_id} is not downloaded; run: heocr --download-model {model.public_id}")
     for place in present:
         if sha256_of(place) == model.sha256:

@@ -16,15 +16,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python -m pip install ".[test]"
+      # heocr requires its five model companions at exact versions (heocr.models.COMPANIONS). CI builds them from the
+      # repository without the model files (no third-party download), so the install resolves; the tests run without
+      # the models, as before.
+      - run: python -m pip install build
+      - run: python scripts/fetch_models.py --notices-only
+      - run: python scripts/build_companions.py --wheel --out dist-companions
+      - run: python scripts/companions_lock.py check
+      - run: python -m pip install --find-links dist-companions ".[test]"
       # Offline fixture tests only: no downloads, no services, no external programs.
       - run: python -m unittest discover -s tests -t .
   package:
     # D5a: the built package, not the source tree. Build the sdist and wheel, check their metadata,
     # install each into a fresh venv, and run the CLI on the synthetic fixtures (no OCR, no LibreOffice).
-    # It builds without the three bundled model files, which the release build (publish.yml) fetches: a CI run must not
-    # depend on a third-party download being up. The smoke script still checks that nothing but the pinned files could
-    # ride along, and that their licences ship.
+    # It builds without the bundled model files, which the release build (publish.yml) fetches: a CI run must not
+    # depend on a third-party download being up. The five companions are built without them too; the smoke script still
+    # checks that nothing but the pinned files could ride along, that heocr pins each companion, and that the licences ship.
     strategy:
       fail-fast: false
       matrix:
@@ -37,8 +44,10 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install build twine
       - run: python -m build
+      - run: python scripts/fetch_models.py --notices-only
+      - run: python scripts/build_companions.py --out dist-companions
       - shell: bash
-        run: python -m twine check --strict dist/*
+        run: python -m twine check --strict dist/* dist-companions/*
       - name: Install the wheel, then the sdist, into fresh venvs and smoke-test each
         shell: bash
         run: |
@@ -46,6 +55,6 @@ jobs:
             rm -rf smoke
             python -m venv smoke
             if [ -d smoke/Scripts ]; then BIN=smoke/Scripts; else BIN=smoke/bin; fi
-            "$BIN/python" -m pip install --quiet dist/*.$kind
+            "$BIN/python" -m pip install --quiet --find-links dist-companions dist/*.$kind
             PATH="$PWD/$BIN:$PATH" "$BIN/python" scripts/package_smoke.py
           done

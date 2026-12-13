@@ -969,10 +969,11 @@ class BundledAndRoutesTest(unittest.TestCase):
         path, name, released = models.resolve("heocr_test")
         self.assertEqual((path.parent, name, released), (self.bundled, "heocr_test", self.model))
 
-    def test_the_download_cache_comes_before_the_bundled_copy(self) -> None:
+    def test_the_bundled_copy_comes_before_the_download_cache(self) -> None:
+        # Since 0.4.15 (lead): the installed packages first, then the cache; each file is checked by sha256 either way.
         (self.bundled / "heocr_test.traineddata").write_bytes(self.body)
         (self.cache / "heocr_test.traineddata").write_bytes(self.body)
-        self.assertEqual(models.resolve("heocr_test")[0].parent, self.cache)
+        self.assertEqual(models.resolve("heocr_test")[0].parent, self.bundled)
 
     def test_a_wrong_file_in_the_cache_does_not_hide_the_packaged_copy(self) -> None:
         (self.bundled / "heocr_test.traineddata").write_bytes(self.body)
@@ -1022,32 +1023,20 @@ class BundledAndRoutesTest(unittest.TestCase):
             if path.is_file():
                 self.assertEqual((path.stat().st_size, models.sha256_of(path)), (model.size, model.sha256), path.name)
 
-    def test_the_wheel_check_covers_the_detector_and_refuses_stray_files(self) -> None:
+    def test_heocrs_wheel_check_refuses_the_detector_and_stray_files(self) -> None:
+        """Since 0.4.15 the detector is in heocr-models-photo (tests/test_companions.py checks a companion's wheel);
+        heocr's own wheel may hold neither it nor a stale model file."""
         from zipfile import ZipFile
 
         from scripts.fetch_models import main as fetch_models
 
         wheel_path = self.cache / "test.whl"
-        detector = replace(models.PHOTO_DETECTOR, sha256=hashlib.sha256(self.body).hexdigest(), size=len(self.body))
-        args = ["--check-wheel", str(wheel_path), "--model", "ppocrv5_mobile_det"]
-        with mock.patch.object(models, "PHOTO_DETECTOR", detector), \
-                mock.patch("scripts.fetch_models.PHOTO_DETECTOR", detector):
-            with ZipFile(wheel_path, "w") as wheel:
+        for stray in ("ppocrv5_mobile_det.onnx", "heocr_stale.traineddata"):
+            with self.subTest(stray), ZipFile(wheel_path, "w") as wheel:
                 self.add_own_model(wheel)
-                wheel.writestr("heocr/models_data/ppocrv5_mobile_det.onnx", self.body)
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(fetch_models(args), 0)
-            with ZipFile(wheel_path, "w") as wheel:
-                self.add_own_model(wheel)
-                wheel.writestr("heocr/models_data/ppocrv5_mobile_det.onnx", self.body + b"x")
-            with self.assertRaisesRegex(SystemExit, "does not match the pinned hash and size"):
-                fetch_models(args)
-            with ZipFile(wheel_path, "w") as wheel:
-                self.add_own_model(wheel)
-                wheel.writestr("heocr/models_data/ppocrv5_mobile_det.onnx", self.body)
-                wheel.writestr("heocr/models_data/heocr_stale.traineddata", b"left over")
+                wheel.writestr(f"heocr/models_data/{stray}", self.body)
             with self.assertRaisesRegex(SystemExit, "is not a bundled file"):
-                fetch_models(args)
+                fetch_models(["--check-wheel", str(wheel_path)])
 
     def test_the_sdist_check_reads_the_source_distribution(self) -> None:
         import tarfile
@@ -1390,12 +1379,13 @@ class AutoRouteTest(unittest.TestCase):
                 self.assertEqual([call.args[0] for call in download.call_args_list], files)
                 self.assertNotIn("also fetching", err.getvalue())
 
-    def test_pointed_print_fetches_its_line_reader_too(self) -> None:
+    def test_pointed_print_needs_no_download_of_its_line_reader(self) -> None:
+        # Since 0.4.15 pointed print's own reader is installed with heocr (heocr-models-pointed), like the print reader.
         for asked in ("pointed", "heocr_pointed"):
             with self.subTest(asked), mock.patch("heocr.models.download", side_effect=lambda name: Path(f"{name}.traineddata")) as download, \
                     contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(main(["--download-model", asked]), 0)
-                self.assertEqual([call.args[0] for call in download.call_args_list], ["heocr_pointed", "heocr_lines_pointed"])
+                self.assertEqual([call.args[0] for call in download.call_args_list], ["heocr_pointed"])
 
     def test_cli_can_install_all_measured_models_explicitly(self) -> None:
         with mock.patch("heocr.models.download", side_effect=lambda name: Path(f"{name}.traineddata")) as download:

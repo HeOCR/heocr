@@ -35,7 +35,10 @@ HeOCR is built by one person who directs AI coding agents. A person reviews ever
 ## Working on the code
 
 ```sh
-python -m venv .venv && .venv/bin/pip install -e ".[test]"
+python -m venv .venv && .venv/bin/pip install build
+.venv/bin/python scripts/fetch_models.py --notices-only   # or without the flag, to stage the model files too
+.venv/bin/python scripts/build_companions.py --wheel --out dist-companions
+.venv/bin/pip install --find-links dist-companions -e ".[test]"
 .venv/bin/python -m unittest discover -s tests -t .
 ```
 
