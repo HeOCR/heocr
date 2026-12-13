@@ -53,8 +53,8 @@ class ReleasedModel:
 MODEL_IDENTITIES = {
     "heocr_modern_measured": ("heocr-tess-modern", "v1.0", "heocr-modern-measured"),
     "heocr_phist_measured": ("heocr-tess-oldprint", "v1.1", "heocr-p-hist-measured"),
-    "heocr_literature": ("heocr-tess-literature", "v1.0", "heocr-literature-measured"),
-    "heocr_pointed": ("heocr-tess-pointed", "v1.0", "heocr-pointed-measured"),
+    "heocr_literature": ("heocr-tess-literature", "v1.1", "heocr-literature-measured"),
+    "heocr_pointed": ("heocr-tess-pointed", "v1.1", "heocr-pointed-measured"),
     "heocr_lines_modern": ("heocr-reader-modern", "v1.0", "heocr-lines-modern"),
     "heocr_lines_print": ("heocr-reader-print", "v1.1", "heocr-lines-print"),
     "heocr_lines_n2": ("heocr-reader-literature", "v1.0", "heocr-lines-n2"),
@@ -109,11 +109,11 @@ def component_aliases(components: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def _measured(name: str, domain: str, repo: str, revision: str, filename: str, sha256: str, doi: str,
+def _measured(name: str, domain: str, repo: str, revision: str, filename: str, sha256: str, doi: str | None,
               bundled: bool = False) -> ReleasedModel:
     return ReleasedModel(name=name, sha256=sha256, size=5_678_607,
                          url=f"https://huggingface.co/HeOCR/{repo}/resolve/{revision}/{filename}.traineddata",
-                         doi=f"10.5281/zenodo.{doi}", licence="Apache-2.0", domain=domain, hf_revision=revision,
+                         doi=f"10.5281/zenodo.{doi}" if doi else None, licence="Apache-2.0", domain=domain, hf_revision=revision,
                          bundled=bundled)
 
 
@@ -169,11 +169,11 @@ MODELS: dict[str, ReleasedModel] = {
                   "d0b76e181a541ff8f94fab0b00fe95bd95a4f284", "heocr-tess-oldprint-v1.1",
                   "d30f49a830390e90177240b55515c3ba4cd2646250dc34799bc2b4963f3fddd8", "24581274", bundled=True),
         _measured("heocr_literature", "modern-literature", "heocr-tess-literature",
-                  "3d0ac705c1160de30655d981e66474e9c396e2b2", "heocr-tess-literature-v1.0",
-                  "98e460d2b7de924371d94dccd16e6b6803537b31892e3830979c97ddb7d58c50", "24620176", bundled=True),
+                  "ccac07846d66dcf6d408df3633a561916ea0b6b8", "heocr-tess-literature-v1.1",
+                  "bd371300fb4b33c13a5c9cf17f40da9e36e1cc05e2430ced3ddb92ac7fc95083", None, bundled=True),
         _measured("heocr_pointed", "pointed", "heocr-tess-pointed",
-                  "729d1dd7202b29dae8985bcaa229788aa13c0256", "heocr-tess-pointed-v1.0",
-                  "55440680250a183c875211ae18d5b502cccfe761ef3fbd9121a1fda236418bdb", "24620184", bundled=True),
+                  "ff87060aa2e54c916e5bafb0a847051f7151a692", "heocr-tess-pointed-v1.1",
+                  "6a549f83591f43c5b4f0311aa343f896b8504cfda8a1b03406ba9ea4feed9649", None, bundled=True),
         ReleasedModel(
             name="heocr_r8b",
             sha256="8cb22dbeb195c3c0ffbe9c66cf956d8c2052d3b1c4a872234a85c975c4526117",
