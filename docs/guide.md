@@ -1082,9 +1082,23 @@ heocr manuscript.jpg -f json --hw-page-path kraken-blla
 heocr manuscript.jpg -f json --hw-page-path kraken-own --hw-page-segmenter segmenter.safetensors --hw-page-segmenter-sha256 "$SEGMENTER_SHA256"
 ```
 
-`--hw-page-mode auto` reads only the pages the geometry gate (see above) finds handwritten, and only with our own
-segmenter (`kraken-own` or `heocr`): with `kraken-blla` it reads nothing this way and flags the page
-`hw_page_auto_needs_own_segmenter`. The default, `force`, reads every image-only page this way. `--hw-page-reader MODEL.onnx --hw-page-reader-sha256 HEX` replaces the bundled
+The default, `--hw-page-mode force`, reads every image-only page this way. `--hw-page-mode auto` routes page by
+page and leaves every other page exactly as it is read without the option (the line readers, pointed-print detection
+and the other default steps stay on):
+
+1. **before the page is read**, the geometry gate (see above) measures it; a page it does not find handwritten, or
+   cannot measure, is read as print and nothing more is done;
+2. **after the print reading** of a page the gate found handwritten, that reading is weak when it holds no text, when
+   much of the page's ink lies outside every line it read (`ocr_short_for_ink`), or when its Tesseract words average
+   under 50 confidence; a strong print reading is kept;
+3. a weak one is read again line by line, and that reading replaces it when at least one line reads; otherwise the
+   print reading stays, flagged with the page path's status.
+
+The page's `signals.hw_page_auto` records the gate score, `handwritten`, `print_weak`, `print_confidence` and
+`routed`. Automatic mode uses our own segmenter only (`kraken-own` or `heocr`): with `kraken-blla` it routes nothing,
+the document is flagged `hw_page_auto_needs_own_segmenter` and `options.handwriting.routing` is `off`. The gate needs
+SciPy (the `handwriting` extra); without it every page reads as print and the document is flagged
+`hw_page_detector_unavailable`. `--hw-page-reader MODEL.onnx --hw-page-reader-sha256 HEX` replaces the bundled
 line reader with a local one of the same inputs and outputs, for example a smaller model for phones.
 
 In Python: `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("kraken-blla"))`, or

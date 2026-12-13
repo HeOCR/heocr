@@ -3272,6 +3272,25 @@ def _mostly_unread(record: Page, unread) -> bool:
 
 def _ocr_page(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
               rendered=None, **options) -> None:
+    """Read a page by OCR. With page-level handwriting routing on (``HandwritingPageConfig(mode="auto")``), a page
+    the geometry gate finds handwritten and whose print reading is weak is read again line by line
+    (``heocr.handwriting_page.reconsider``); every other page is read exactly as without it."""
+    if doc._hw_page_auto is None or page_class != "T5":
+        _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+        return
+    from heocr import handwriting_page
+
+    image, scale = rendered if rendered is not None else _render(page)
+    first = len(doc.blocks), len(doc.unread), len(doc.pages)
+    judged = handwriting_page.gate(doc, image, signals)
+    before = copy.deepcopy(signals), list(flags)
+    _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+    if judged:
+        handwriting_page.reconsider(doc, image, scale, first, before, text.chars_total)
+
+
+def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
+                    rendered=None, **options) -> None:
     """Read a page by OCR; when it does not read well as it stands, try it on its side and on its head, and read it
     again the way one of those turns reads far better (``heocr.ocr.orientation``)."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
