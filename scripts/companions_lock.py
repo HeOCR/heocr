@@ -8,7 +8,8 @@ PyPI, the sha256 and size of its wheel and sdist there.
         # uploaded again); one that is not on PyPI must have no file in the lock, and its new build goes to --upload
     python scripts/companions_lock.py readback --dist dist --lock-out companions.lock.json --requirements requirements.txt
         # after the upload: PyPI's heocr is the built one, and its companions are the locked or uploaded ones; writes the
-        # lock with every file recorded and a requirements file with --hash lines for ``pip install --require-hashes``
+        # lock with every file recorded and a requirements file with --hash lines for ``pip install --require-hashes``.
+        # With --version "" (a vmodels-<n> tag, the companions alone) heocr is not looked for.
 
 A companion's version is immutable on PyPI, so a release that stopped after its companions were uploaded finds them
 there next time and checks them instead of building them again. Every file inside is also checked against heocr.models
@@ -152,14 +153,15 @@ def readback(dist: Path, lock_out: Path, requirements: Path, version: str, lock:
     requirements file with hashes."""
     lock = load() if lock is None else lock
     lines = []
-    heocr = pypi_files("heocr", version)
-    if heocr is None:
-        fail(f"PyPI has no heocr {version}")
-    for kind in KINDS:
-        local = _local(dist, "heocr", version, kind)
-        if (local.name, sha256_of(local)) != (heocr[kind]["filename"], heocr[kind]["sha256"]):
-            fail(f"PyPI's {heocr[kind]['filename']} is not the {local.name} built here")
-    lines.append(f"heocr=={version} " + " ".join(f"--hash=sha256:{heocr[k]['sha256']}" for k in KINDS))
+    if version:
+        heocr = pypi_files("heocr", version)
+        if heocr is None:
+            fail(f"PyPI has no heocr {version}")
+        for kind in KINDS:
+            local = _local(dist, "heocr", version, kind)
+            if (local.name, sha256_of(local)) != (heocr[kind]["filename"], heocr[kind]["sha256"]):
+                fail(f"PyPI's {heocr[kind]['filename']} is not the {local.name} built here")
+        lines.append(f"heocr=={version} " + " ".join(f"--hash=sha256:{heocr[k]['sha256']}" for k in KINDS))
     for name, entry in sorted(lock.items()):
         files = pypi_files(name, entry["version"])
         if files is None:
@@ -171,7 +173,7 @@ def readback(dist: Path, lock_out: Path, requirements: Path, version: str, lock:
         lines.append(f"{name}=={entry['version']} " + " ".join(f"--hash=sha256:{files[k]['sha256']}" for k in KINDS))
     lock_out.write_text(dump(lock), encoding="utf-8")
     requirements.write_text("# pip install --require-hashes -r this file\n" + "\n".join(lines) + "\n", encoding="utf-8")
-    print(f"companions_lock: PyPI holds heocr {version} and its five companions as built and locked")
+    print(f"companions_lock: PyPI holds {'heocr ' + version + ' and ' if version else ''}the five companions as built and locked")
 
 
 def main(argv: list[str] | None = None) -> int:
