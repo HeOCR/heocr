@@ -6,6 +6,13 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **A short answer in a scanned question / answer form stays whole in its answer cell.** On a scan whose text layer is
+  someone else's OCR, that OCR can put a word some points off where it is printed: the first word of a three-word answer
+  landed in the question's cell, and a question's first word fell just past the table's side and came out as a line of
+  its own. Each layer word in a table found in the page image is now checked against the image: a word
+  over blank paper goes to the cell where its print is, the ink no other layer word covers. Comments stay in their own
+  column, and words over their print are placed as before. Such a table is flagged `table_layer_words_placed_by_image`.
+  The layer's own missing spaces are not restored.
 - **The default model reads a one-line image with the modern model alone, as 0.4.13 did.** Once the other kinds' models
   were bundled, the default's line-crop route read such images with all four and kept the best-scoring one; handwritten
   lines lost characters that way. Pages are routed as before, and `ocr_model="auto"` still reads a line with every kind;
