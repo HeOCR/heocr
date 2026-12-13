@@ -5946,6 +5946,123 @@ def _read_layer_scan_bands(doc, index, engine, gray, scale, scans, layer_boxes, 
     return unread, recovered
 
 
+def _read_layer_scan_rest(doc, index, engine, gray, scale, scans, layer_lines, pad, first) -> dict:
+    """Read the scan under a partial OCR layer where neither the layer nor its recovered rows cover it.
+
+    The layer's lines and the rows already recovered (``doc.blocks[first:]``) are blanked, padded as in the
+    coverage check; each scan is then read as an image region: its ruled tables cell by cell, the rest once.
+    The layer's own text is kept as it is: OCR never reads it again. The page's new blocks are then put in
+    its reading order among the layer's blocks by their tops (``_merge_layer_scan_blocks``).
+
+    Returns the scans read (indexes into ``scans``), the characters and tables read, and the boxes (points)
+    of every new block's lines and tables, for the coverage check after the reading.
+    """
+    dpi = round(scale * 72)
+    grow = pad / scale
+
+    def padded(box):
+        return [box[0] - grow, box[1] - grow, box[2] + grow, box[3] + grow]
+
+    def line_boxes(blocks):
+        boxes = []
+        for block in blocks:
+            if block.kind == "table" or not block.lines:
+                if block.bbox is not None:
+                    boxes.append(list(block.bbox))
+            else:
+                boxes += [list(line.bbox) for line in block.lines]
+        return boxes
+
+    done = [padded(box) for box in [*layer_lines, *line_boxes(doc.blocks[first:])]]
+    isolated = _without(gray, scale, done)
+    out = {"read": [], "chars": 0, "tables": 0, "boxes": []}
+    rows = len(doc.blocks)
+    flags = ("from_image_region", "layer_scan_rest_read", "reading_order_region_appended")
+    for number, box in enumerate(scans):
+        if time_up(doc):
+            break
+        crop = [max(0, int(box[0] * scale)), max(0, int(box[1] * scale)),
+                min(gray.width, int(box[2] * scale + 0.999)), min(gray.height, int(box[3] * scale + 0.999))]
+        if crop[2] - crop[0] < MIN_REGION_PX or crop[3] - crop[1] < MIN_REGION_PX:
+            continue
+        offset = (crop[0] / scale, crop[1] / scale)
+        region = isolated.crop(crop)
+        if not has_ink(region) and not any(regiontext.text_bands(region)):
+            continue
+        mark = len(doc.blocks)
+        tables, in_cells = _region_tables(doc, index, engine, region, scale, offset)
+        chars = in_cells
+        if tables:
+            region = _without(region, scale, [[b.bbox[0] - offset[0], b.bbox[1] - offset[1], b.bbox[2] - offset[0], b.bbox[3] - offset[1]]
+                                              for b in tables])
+        if has_ink(region) or any(regiontext.text_bands(region)):
+            try:
+                result = engine.recognize(region, dpi=dpi)
+            except OcrUnavailable:
+                result = None
+            if result is not None and result.lines:
+                result, _ = regiontext.check_lines(region, result, engine, dpi, lambda: time_up(doc))
+                numbers = _ocr_number_engine(doc)
+                if numbers is not None and numbers is not engine:
+                    _reread_number_words(numbers, region, result, dpi)
+                    forget_ahead(numbers)
+                # Paragraphs under the region floor are marks of the blanking, rulings and drawings: left out.
+                chars += _ocr_blocks(doc, index, engine, result, scale, offset=offset, flags=flags, min_confidence=REGION_MIN_CONFIDENCE)
+        if tables:
+            for table in tables:
+                table.flags.append("layer_scan_rest_read")
+            _place_tables(doc, mark, tables)
+        if len(doc.blocks) > mark:
+            out["read"].append(number)
+            out["chars"] += chars
+            out["tables"] += len(tables)
+    out["boxes"] = line_boxes(doc.blocks[first:])
+    if len(doc.blocks) > rows or rows > first:
+        _merge_layer_scan_blocks(doc, index, first, rows)
+    return out
+
+
+def _merge_layer_scan_blocks(doc: Document, index: int, first: int, rows: int) -> None:
+    """Put the blocks read from a partial layer's scan in the page's reading order.
+
+    ``doc.blocks[first:rows]`` are rows recovered one by one (top to bottom), ``doc.blocks[rows:]`` the scan's
+    region reading (in its own order, tables placed by their tops). The rows go into the region reading by
+    their tops; the result goes among the page's layer blocks, each before the first layer block in its
+    column that starts below it, keeping its own order. Blocks so placed are flagged
+    ``reading_order_region_placed`` instead of ``reading_order_region_appended``.
+    """
+    recovered, read = doc.blocks[first:rows], doc.blocks[rows:]
+    del doc.blocks[first:]
+    new = list(read)
+    for block in recovered:
+        top = block.bbox[1] if block.bbox is not None else math.inf
+        at = next((i for i, other in enumerate(new) if other.bbox is not None and other.bbox[1] > top), len(new))
+        new.insert(at, block)
+    start = first
+    while start > 0 and doc.blocks[start - 1].page == index:
+        start -= 1
+    layer = doc.blocks[start:first]
+
+    def slot(block) -> int:
+        if block.bbox is None:
+            return len(layer)
+        x0, top, x1, _ = block.bbox
+        return next((i for i, other in enumerate(layer) if other.bbox is not None and other.bbox[1] > top
+                     and min(other.bbox[2], x1) > max(other.bbox[0], x0)), len(layer))
+
+    merged: list[Block] = []
+    taken = 0
+    for block in new:
+        at = max(slot(block), taken)
+        merged += layer[taken:at]
+        taken = at
+        if at < len(layer):
+            block.flags = [("reading_order_region_placed" if f == "reading_order_region_appended" else f) for f in block.flags]
+        merged.append(block)
+    merged += layer[taken:]
+    doc.blocks[start:] = merged
+
+
 def _ocr_regions(
     doc: Document, index: int, page, width: float, height: float, boxes: list[list[float]], drawn_boxes, ocr_wanted: bool = True,
     layer_is_ocr: bool = False,
@@ -6028,11 +6145,35 @@ def _ocr_regions(
                 grey, [[x0 * scale - pad, y0 * scale - pad, x1 * scale + pad, y1 * scale + pad]
                        for x0, y0, x1, y1 in lines], missed
             )
+            first = len(doc.blocks)
+            recovered = {}
             if (missed or extra) and not time_up(doc) and (engine := engine_for(doc)) is not None:
                 missed, recovered = _read_layer_scan_bands(doc, index, engine, grey, scale, scans, covered, missed, extra, lines)
                 counts["image_regions_no_ocr_needed"] -= len(recovered)
                 counts["image_regions_ocr"] += len(recovered)
                 counts["chars_ocr"] += sum(recovered.values())
+            if dense_loss and not time_up(doc) and (engine := engine_for(doc)) is not None:
+                # A layer short for its scan's ink (a table, a paragraph the OCR software skipped) loses more than the
+                # rows read one by one above: the rest of the scan is read as an image region, around the layer.
+                rest = _read_layer_scan_rest(doc, index, engine, grey, scale, scans, lines, pad, first)
+                for region in rest["read"]:
+                    if region not in recovered:
+                        counts["image_regions_no_ocr_needed"] -= 1
+                        counts["image_regions_ocr"] += 1
+                counts["chars_ocr"] += rest["chars"]
+                if rest["tables"]:
+                    counts["image_region_tables"] = counts.get("image_region_tables", 0) + rest["tables"]
+                if rest["read"]:
+                    # What the reading leaves outside every line decides the warning, measured as before.
+                    counts["layer_scan_rest_read"] = len(rest["read"])
+                    after = covered + rest["boxes"]
+                    total, outside = dense_ink_outside(grey, [[b[0] * scale, b[1] * scale, b[2] * scale, b[3] * scale] for b in after],
+                                                       pad=pad, tile_px=max(8, int(LAYER_SCAN_TILE_PT * scale)), density=LAYER_SCAN_DENSITY)
+                    counts["layer_scan_ink_outside_after_ocr"] = round(outside / total, 4) if total else 0.0
+                    dense_loss = outside >= SHORT_INK_MIN_PX and counts["layer_scan_ink_outside_after_ocr"] >= LAYER_SCAN_SHORT_SHARE
+                    missed = regiontext.uncovered_bands(
+                        grey, [[x0 * scale - pad, y0 * scale - pad, x1 * scale + pad, y1 * scale + pad] for x0, y0, x1, y1 in after]
+                    )
             if missed or dense_loss:
                 counts["layer_scan_short_for_ink"] = 1
                 counts["image_regions_partial"] = len(scans)

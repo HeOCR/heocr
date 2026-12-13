@@ -21,6 +21,15 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   applies to scans and to scans under someone else's OCR layer, light-ruled forms included; PDFs that draw their
   rulings as paths found such tables already. Text between two rules with no upright line, a box of one cell and short
   lines side by side stay text.
+- **A PDF page whose OCR text layer covers only part of its scan is read in full by default.** When a page's invisible
+  text layer is short for the ink of the scanned image behind it (flag `ocr_short_for_ink`), heocr used to read only
+  separate missing rows, one at a time, so a table, its amounts and text beside a drawing were lost unless you passed
+  `force_ocr=True`. Now the rest of the scan is read as an image region, with the layer's lines and the rows already
+  recovered masked out: ruled tables cell by cell, the other text once (flag `layer_scan_rest_read`). The layer's own
+  text is kept as it was, and the new blocks take their places in the page's reading order, so a footer from the layer
+  comes after the body. The warning stays only when ink is still left outside every line
+  (`layer_scan_ink_outside_after_ocr` in the page's coverage). Pages whose layer covers its scan, and born-digital
+  pages, are read as before.
 - **The default model reads a one-line image with the modern model alone, as 0.4.13 did.** Once the other kinds' models
   were bundled, the default's line-crop route read such images with all four and kept the best-scoring one; handwritten
   lines lost characters that way. Pages are routed as before, and `ocr_model="auto"` still reads a line with every kind;
