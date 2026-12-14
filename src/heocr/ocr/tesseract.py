@@ -35,7 +35,7 @@ import time
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -134,9 +134,36 @@ def _io_failure(action: str, exc: OSError) -> OcrUnavailable:
     return OcrUnavailable(f"{action} ({errorcode.get(exc.errno, type(exc).__name__)})")
 
 
+Runner = Callable[[list[str], float], subprocess.CompletedProcess[bytes]]
+
+
+def _default_runner(cmd: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(cmd, capture_output=True, timeout=timeout, check=False, env=_env())
+
+
+_runner: Runner = _default_runner
+
+
+def set_runner(run: Runner | None) -> Runner:
+    """Install a process-local Tesseract runner and return the previous callable.
+
+    Pass None to restore the stock subprocess runner. A wrapper can call the
+    returned callable to delegate without recursion. Configure before concurrent
+    OCR starts; spawned workers need their own configuration. The runner must
+    return a CompletedProcess with bytes stdout/stderr and finish writing the
+    requested output files before returning. It receives discovery commands too.
+    """
+    if run is not None and not callable(run):
+        raise TypeError("Tesseract runner must be callable or None")
+    global _runner
+    previous = _runner
+    _runner = _default_runner if run is None else run
+    return previous
+
+
 def _run(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(cmd, capture_output=True, timeout=timeout, check=False, env=_env())
+        return _runner(cmd, timeout)
     except FileNotFoundError as exc:
         raise OcrUnavailable("tesseract not found") from exc
     except subprocess.TimeoutExpired as exc:

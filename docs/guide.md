@@ -850,6 +850,44 @@ The options, all keyword-only:
 | `max_pages` | 2,000 | Pages or image frames read at most (below) |
 | `time_limit` | none | Seconds for the whole document (below) |
 
+### Wrapping local Tesseract calls
+
+Applications embedding heocr can install a public, process-local runner to
+observe or share equivalent Tesseract calls. With no hook installed, heocr
+uses its ordinary subprocess runner with the existing timeout and thread limits.
+
+```python
+from heocr.ocr.tesseract import set_runner
+
+def run(cmd, timeout):
+    # Observe or share the call here; delegate to the previous runner.
+    return previous(cmd, timeout)
+
+previous = set_runner(run)
+try:
+    # Read documents with heocr here.
+    pass
+finally:
+    set_runner(previous)
+```
+
+`set_runner(None)` restores the stock runner. Install and restore hooks when
+no other OCR is running in the process; a spawned worker needs its own hook.
+The callback receives a list of command arguments and the timeout in seconds,
+including discovery calls (`--version`, `--list-langs`). It returns a
+`subprocess.CompletedProcess` with byte stdout and stderr. It must respect
+the timeout and complete all output writes before returning. Missing executable,
+timeout and other OS errors retain heocr's normal error handling.
+
+For recognition the executable prefix is followed by the image path (or a
+UTF-8 `.txt` list with one image path per line), the output base,
+`--tessdata-dir`, its value, `-l`, the language, recognition options and
+`tsv` last. The runner writes `.tsv` at the output base and, when requested
+by the hOCR options, `.hocr` as well. Input and output paths are temporary;
+consume them synchronously. Hooks are trusted application code: do not log
+document paths or content, introduce network calls, or reuse outputs across
+different images, models or recognition options.
+
 ## From the command line
 
 ```sh
