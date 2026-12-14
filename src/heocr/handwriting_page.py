@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Literal, Protocol, Sequence
 
 from heocr.contract import Block, Document, Line, Page, Unread, time_up
+from heocr.handwriting_page_postprocess import POSTPROCESSORS
 
 SEGMENTERS = ("kraken-blla", "kraken-own", "heocr")
 # Segmenters automatic mode may use. kraken-blla is a probe option only: its weights were trained on data that
@@ -67,10 +68,12 @@ class TextLine:
 
     baseline: tuple[Point, ...]
     boundary: tuple[Point, ...]
+    extra_boundaries: tuple[tuple[Point, ...], ...] = ()
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
-        xs, ys = zip(*(self.boundary or self.baseline))
+        polygon = self.boundary + tuple(point for ring in self.extra_boundaries for point in ring)
+        xs, ys = zip(*(polygon or self.baseline))
         return min(xs), min(ys), max(xs), max(ys)
 
 
@@ -100,21 +103,26 @@ def reading_order(lines: Sequence[TextLine]) -> list[TextLine]:
     return [line for row in rows for line in sorted(row, key=lambda line: -line.bbox[2])]
 
 
-def crop_line(gray, polygon: Sequence[Point]):
+def crop_line(gray, polygon: Sequence[Point], *, extra_boundaries: Sequence[Sequence[Point]] = ()):
     """The line as the handwriting reader's training crops were cut (hw-x ``pinkas_line_crops.py``): integer bounding
     box of the polygon, the far edges one past the last pixel, white outside the polygon. ``gray`` is the page in
     grey ("L"). None for a polygon of fewer than three distinct points."""
     from PIL import Image, ImageDraw
 
     width, height = gray.size
-    points = [(min(max(int(x), 0), width - 1), min(max(int(y), 0), height - 1)) for x, y in polygon]
-    if len(set(points)) < 3:
+    rings = [[(min(max(int(x), 0), width - 1), min(max(int(y), 0), height - 1))
+              for x, y in ring] for ring in (polygon, *extra_boundaries)]
+    rings = [ring for ring in rings if len(set(ring)) >= 3]
+    if not rings:
         return None
+    points = [point for ring in rings for point in ring]
     x0, y0 = min(x for x, _ in points), min(y for _, y in points)
     x1, y1 = max(x for x, _ in points) + 1, max(y for _, y in points) + 1
     crop = gray.crop((x0, y0, x1, y1))
     mask = Image.new("L", crop.size)
-    ImageDraw.Draw(mask).polygon([(x - x0, y - y0) for x, y in points], fill=255)
+    painter = ImageDraw.Draw(mask)
+    for ring in rings:
+        painter.polygon([(x - x0, y - y0) for x, y in ring], fill=255)
     masked = Image.new("L", crop.size, 255)
     masked.paste(crop, mask=mask)
     return masked
@@ -298,6 +306,7 @@ class HandwritingPageConfig:
     replace the bundled line reader with a local ONNX file of the same inputs and outputs. ``reader_nc`` (opt-in)
     replaces it with the non-commercial line reader instead: ``True`` for heocr-reader-handwriting-nc (CC BY-NC-SA
     4.0), or the folder of a local NC bundle (``heocr.ocr.handwriting_nc.load``).
+    ``postprocess`` applies one optional geometry rule to the detections before recognition.
     """
 
     segmenter: Literal["kraken-blla", "kraken-own", "heocr"]
@@ -307,12 +316,15 @@ class HandwritingPageConfig:
     reader_model: str | Path | None = None
     reader_sha256: str | None = None
     reader_nc: bool | str | Path | None = None
+    postprocess: Literal["prune-tiny", "merge-fragments", "baseline-rtl"] | None = None
 
     def __post_init__(self):
         if self.segmenter not in SEGMENTERS:
             raise ValueError(f"the handwriting page segmenter must be one of {', '.join(SEGMENTERS)}")
         if self.mode not in ("force", "auto"):
             raise ValueError("the handwriting page mode must be force or auto")
+        if self.postprocess is not None and self.postprocess not in POSTPROCESSORS:
+            raise ValueError(f"the handwriting page postprocessor must be one of {', '.join(POSTPROCESSORS)}")
         for name in ("segmenter_sha256", "reader_sha256"):  # the record's "sha256:" prefix is accepted on a pin
             value = getattr(self, name)
             if isinstance(value, str):
@@ -338,6 +350,8 @@ class HandwritingPageConfig:
         pins = {"path": "page_lines", "mode": self.mode, "segmenter": self.segmenter}
         if self.segmenter_sha256:
             pins["segmenter_sha256"] = f"sha256:{self.segmenter_sha256}"
+        if self.postprocess is not None:
+            pins["postprocess"] = self.postprocess
         if self.reader_nc:
             from heocr.models import HANDWRITING_NC, HANDWRITING_NC_FILES, HANDWRITING_NC_VERSION
 
@@ -396,6 +410,7 @@ class PageReading:
     lines_unread_time: list[TextLine] = field(default_factory=list)  # left when the time limit came
     seconds_segment: float = 0.0
     seconds_read: float = 0.0
+    lines_before_postprocess: int | None = None
 
     @property
     def read(self) -> list[LineReading]:
@@ -411,25 +426,33 @@ class PageReading:
         return self.lines_detected - len(self.read)
 
     def counts(self) -> dict:
-        return {"lines_detected": self.lines_detected, "lines_read": len(self.read),
-                "lines_unread": self.lines_unread, "lines_empty": len(self.lines) - len(self.read),
-                "lines_skipped": len(self.lines_skipped), "lines_failed": len(self.lines_failed),
-                "lines_unread_time_limit": len(self.lines_unread_time),
-                "chars": sum(len(reading.text) for reading in self.read)}
+        counts = {"lines_detected": self.lines_detected, "lines_read": len(self.read),
+                  "lines_unread": self.lines_unread, "lines_empty": len(self.lines) - len(self.read),
+                  "lines_skipped": len(self.lines_skipped), "lines_failed": len(self.lines_failed),
+                  "lines_unread_time_limit": len(self.lines_unread_time),
+                  "chars": sum(len(reading.text) for reading in self.read)}
+        if self.lines_before_postprocess is not None:
+            counts["lines_before_postprocess"] = self.lines_before_postprocess
+        return counts
 
 
-def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> PageReading:
+def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, postprocess=None) -> PageReading:
     """Segment one page image and read each line with ``reader`` (``read(image) -> (text, confidence)``)."""
     started = time.perf_counter()
     lines = segmenter.segment(image)
-    page = PageReading(lines_detected=len(lines), seconds_segment=time.perf_counter() - started)
+    raw_count = None
+    if postprocess is not None:
+        raw_count = len(lines)
+        lines = POSTPROCESSORS[postprocess](lines)
+    page = PageReading(lines_detected=len(lines), seconds_segment=time.perf_counter() - started,
+                       lines_before_postprocess=raw_count)
     gray = image.convert("L")
     started = time.perf_counter()
     for index, line in enumerate(lines):
         if stop():
             page.lines_unread_time.extend(lines[index:])
             break
-        crop = crop_line(gray, line.boundary) if len(line.boundary) >= 3 else None
+        crop = crop_line(gray, line.boundary, extra_boundaries=line.extra_boundaries) if len(line.boundary) >= 3 else None
         if crop is None:
             page.lines_skipped.append(line)
             continue
@@ -500,7 +523,8 @@ class HandwritingPageReader:
         if time_up(doc):
             return "hw_page_time_limit", []
         try:
-            reading = read_lines(image, self.segmenter, self.reader, stop=lambda: time_up(doc))
+            reading = read_lines(image, self.segmenter, self.reader, stop=lambda: time_up(doc),
+                                 postprocess=self.config.postprocess)
         except Exception:
             # Do not include backend messages, which can contain paths or document text.
             return "hw_page_failed", []

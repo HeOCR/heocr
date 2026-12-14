@@ -79,6 +79,51 @@ def patched(segmenter=None, reader=None):
             patch("heocr.handwriting_page.load_line_reader", return_value=reader or FakeReader()))
 
 
+class GeometryPostprocessTest(unittest.TestCase):
+    def test_prune_reports_tiny_detection(self):
+        segmenter = FakeSegmenter([*FakeSegmenter().lines, box_line(4, 5, 8, 9)])
+        result = read_lines(invented_page(), segmenter, FakeReader(), postprocess="prune-tiny")
+        self.assertEqual(result.counts()["lines_before_postprocess"], 4)
+        self.assertEqual(result.counts()["lines_detected"], 3)
+        self.assertEqual(len(result.read), 3)
+
+    def test_merge_keeps_separate_masks_for_the_fragments(self):
+        left = box_line(20, 20, 120, 42)
+        right = box_line(127, 20, 230, 43)
+        other = [box_line(20, y, 350, y + 22) for y in (80, 140)]
+        segmenter = FakeSegmenter([right, left, *other])
+        reader = FakeReader()
+        image = Image.new("L", (400, 180), 0)
+        result = read_lines(image, segmenter, reader, postprocess="merge-fragments")
+        self.assertEqual(result.counts()["lines_before_postprocess"], 4)
+        self.assertEqual([reading.line.bbox for reading in result.read], [(20, 20, 230, 43),
+                                                                        other[0].bbox, other[1].bbox])
+        self.assertEqual([reader.crops[0].getpixel((x, 10)) for x in (30, 104, 115)], [0, 255, 0])
+
+    def test_baseline_order_prefers_right_fragment_on_same_row(self):
+        lower = box_line(20, 80, 360, 103)
+        left = box_line(10, 20, 140, 42)
+        right = box_line(240, 19, 380, 45)
+        result = read_lines(invented_page(), FakeSegmenter([lower, left, right]), FakeReader(),
+                            postprocess="baseline-rtl")
+        self.assertEqual([reading.line for reading in result.read], [right, left, lower])
+
+    def test_cli_records_page_postprocess(self):
+        with TemporaryDirectory() as directory:
+            image = Path(directory) / "page.png"
+            image.write_bytes(png(invented_page()))
+            output = Path(directory) / "page.json"
+            segmenter, reader = patched()
+            with segmenter, reader:
+                self.assertEqual(main([
+                    str(image), "-o", str(output), "--hw-page-path", "kraken-blla",
+                    "--hw-page-postprocess", "baseline-rtl",
+                ]), 0)
+            doc = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(doc["options"]["handwriting"]["postprocess"], "baseline-rtl")
+        self.assertEqual(doc["pages"][0]["signals"]["handwriting_page"]["lines_before_postprocess"], 3)
+
+
 class CropTest(unittest.TestCase):
     def test_crop_is_the_polygon_bbox_white_outside(self):
         page = Image.new("L", (50, 40), 0)  # all ink, so the mask shows

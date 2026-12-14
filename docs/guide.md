@@ -1084,6 +1084,14 @@ It is off unless asked for, and nothing changes by default. Two segmenters can b
 - `heocr`: a segmenter from a local ONNX file pinned by SHA-256. Its input and output contract is provisional; it is
   described in `heocr.handwriting_page.HeocrSegmenter`.
 
+Use `--hw-page-postprocess RULE` to try one geometry rule on the detections before recognition. The JSON records
+the selected rule and the number of detections before it runs. In Python, pass `postprocess=RULE` to
+`HandwritingPageConfig`.
+
+- `prune-tiny` removes detections that are small in both width and height relative to the other lines on the page.
+- `merge-fragments` pairs nearby side-by-side fragments with compatible baselines and masks the crop to their combined ink regions.
+- `baseline-rtl` groups nearby baselines into rows and orders each row from right to left.
+
 ```sh
 heocr manuscript.jpg -f json --hw-page-path kraken-blla
 heocr manuscript.jpg -f json --hw-page-path kraken-own --hw-page-segmenter segmenter.safetensors --hw-page-segmenter-sha256 "$SEGMENTER_SHA256"
