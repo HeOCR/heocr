@@ -28,7 +28,26 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   line, so a page whose layer lacks nothing else is no longer flagged `ocr_short_for_ink`. Dark bars with text on
   them, thick rules and pictures are read as before. Pages read this way also take less time: one page reading
   fewer per extra copy of the scan, and none for a rest that is only blacked-out boxes.
-
+- **A second light form on a scan under an OCR layer is read as a table even where its column lines stop short of its
+  top ruling.** On a page whose second form (question | answer | comment) repeated the columns of a form found above
+  it, in very light lines, with its column lines ending a few points under its top ruling and its row lines short of
+  its sides, that form's rows came out as loose text: no closed grid was found. When the page's lightest grids are
+  looked for again at the columns of a grid already found, a column line at one of those columns now runs on to the
+  ruling it stops short of, when that ruling is less than 6 pt away (rulings closer than that are one line). Lines
+  further off, and pages with no grid found to take the columns from, are read as before.
+- **A space the print has between two words of a table cell is kept, even where the OCR layer lost it.** On a scanned
+  form under someone's OCR text layer, a short answer of three words could come out with two of them glued
+  ("<w1> <w2w3>", or "<w1w2> <w3>"): the layer's text had no space there and its letter boxes touched, though the
+  image shows one. A cell's line is now checked against the ink across it: when its blanks as wide as a word space (a
+  quarter of the letter height, twice the usual blank between letters) fall one on each of the layer's word breaks
+  and the rest each on a boundary inside a layer word, within about half a letter of it, a space is put there. A
+  layer that matches its print, a number's digits, and a line whose blanks do not pair off with its words are read as
+  before. The table is flagged `table_layer_words_placed_by_image`.
+- **A sentence just above an unruled table stays a paragraph.** Since 0.4.14 a table read in pieces takes the lines of
+  column names above it as its first rows; a line of prose whose last word happened to stand over another column was
+  taken too, as a row cut in two at a word gap. A line now joins the table only where its words pass from one cell to
+  the next across a gap clearly wider than the page's word gaps (twice the median); a line parted only by word gaps is
+  prose and keeps its paragraph.
 - **A PPTX record now carries its slide inventory.** `pages` was empty and `document.page_count`
   absent, so a deck ending in a blank slide looked like the same deck without it. Every slide read
   now has a `pages` entry with the slide size (blank, hidden and missing slides included, the

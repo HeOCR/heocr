@@ -4,6 +4,7 @@ The rulings are in the image, so before only the PDF's vector paths were searche
 lines. The page is the light-ruled form of ``test_faint_rulings`` with an invisible layer of its cells' text."""
 
 import unittest
+from unittest import mock
 
 import heocr
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
@@ -153,6 +154,143 @@ class MisplacedLayerWordsTest(unittest.TestCase):
         doc = heocr.extract(layered(form()), ocr=False)
         (table,) = [b for b in doc.blocks if b.kind == "table"]
         self.assertNotIn("table_layer_words_placed_by_image", table.flags)
+
+
+# A form whose layer runs two words of an answer together (no space in its text, the boxes touching) where the print has
+# a space. The print is drawn letter by letter, a thin blank between letters and a wider one between words.
+SPACE = 3.0  # the print's word space: a little wider than the layer font's (a quarter em)
+GLUED = [("נמסר טופס חתום", "לא הוצג במקום", "תקין"),  # the layer: "לא הוצגבמקום"
+         ("נמצא אישור בתוקף", "כן", ""),
+         ("הוכנה רשימת ציוד", "טרם הושלמה בדיקה", "")]  # the layer: "טרםהושלמה בדיקה"
+
+
+def glued_layer_form(*, glue: bool = True) -> bytes:
+    from PIL import Image, ImageDraw
+
+    image = Image.new("L", (px(595), px(842)), 255)
+    draw = ImageDraw.Draw(image)
+    bottom = FORM_TOP + FORM_ROW * len(GLUED)
+    for j in range(len(GLUED) + 1):
+        draw.line([px(FORM_XS[0]), px(FORM_TOP + j * FORM_ROW), px(FORM_XS[-1]), px(FORM_TOP + j * FORM_ROW)], fill=0, width=2)
+    for x in FORM_XS:
+        draw.line([px(x), px(FORM_TOP), px(x), px(bottom)], fill=0, width=2)
+    lines = []
+    for r, row in enumerate(GLUED):
+        baseline = FORM_TOP + r * FORM_ROW + 20
+        for c, text in enumerate(row):
+            if not text:
+                continue
+            x = FORM_XS[3 - c] - 12
+            for word in text.split(" "):
+                for _ in word:  # each letter half an em wide, as the layer's
+                    draw.rectangle([px(x - SIZE / 2 + 0.3), px(baseline - 7), px(x - 0.3), px(baseline)], fill=30)
+                    x -= SIZE / 2
+                x -= SPACE
+            layer = text
+            if glue and c == 1 and r == 0:
+                layer = "לא הוצגבמקום"
+            elif glue and c == 1 and r == 2:
+                layer = "טרםהושלמה בדיקה"
+            lines.append(TextLine(layer, FORM_XS[3 - c] - 12, 842 - baseline, size=SIZE))
+    return make_pdf([PdfPage(lines=lines, invisible=True, rasters=[(0, 0, 595, 842, image)])])
+
+
+class GluedLayerWordsTest(unittest.TestCase):
+    """A space the print shows between two words the layer ran together is put back; the layer's other text stays."""
+
+    def test_a_space_the_print_has_and_the_layer_lacks_is_put_back(self) -> None:
+        doc = heocr.extract(glued_layer_form(), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual([[c.text for c in row] for row in table.cells], [list(row) for row in GLUED])
+        self.assertIn("table_layer_words_placed_by_image", table.flags)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_a_layer_with_its_spaces_is_read_as_before(self) -> None:
+        doc = heocr.extract(glued_layer_form(glue=False), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual([[c.text for c in row] for row in table.cells], [list(row) for row in GLUED])
+        self.assertNotIn("table_layer_words_placed_by_image", table.flags)
+
+    def test_a_word_printed_whole_is_not_parted(self) -> None:
+        # The misplaced-layer form's print has one block per word: no blank inside a word, nothing to part.
+        doc = heocr.extract(misplaced_layer_form(shifted=False), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual([[c.text for c in row] for row in table.cells], [list(row) for row in FORM])
+
+    def test_a_layer_too_far_off_its_print_is_left_as_it_is(self) -> None:
+        from heocr.pdf import ocrlayertables
+
+        with mock.patch.object(ocrlayertables, "SPLIT_REACH", 0.0):  # no blank of the print near enough to the layer's
+            doc = heocr.extract(glued_layer_form(), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual(table.cells[0][1].text, "לא הוצגבמקום")
+        self.assertEqual(table.cells[2][1].text, "טרםהושלמה בדיקה")
+
+
+# A page of two forms with the same columns: the first in dark rulings, the second in light ones whose column lines stop a
+# few points under its top ruling, and whose row lines stop as far short of its sides (a light form's rounded frame).
+SECOND_TOP = 420
+SECOND = [("קיים נוהל עדכני", "כן", "תקין"),
+          ("נמסר דיווח חודשי", "לא הוצג", ""),
+          ("תאר את הליקויים", "אין", "")]
+
+
+def two_forms(*, short: float = 4.0) -> bytes:
+    from PIL import Image, ImageDraw
+
+    image = Image.new("L", (px(595), px(842)), 255)
+    draw = ImageDraw.Draw(image)
+    lines = []
+
+    def text(rows, top):
+        for r, row in enumerate(rows):
+            baseline = top + r * FORM_ROW + 20
+            for c, words in enumerate(row):
+                if words:
+                    for _, x0, x1 in _words(words, FORM_XS[3 - c] - 12):
+                        draw.rectangle([px(x0 + 0.5), px(baseline - 7), px(x1 - 0.5), px(baseline)], fill=30)
+                    lines.append(TextLine(words, FORM_XS[3 - c] - 12, 842 - baseline, size=SIZE))
+
+    bottom = FORM_TOP + FORM_ROW * len(FORM)
+    for j in range(len(FORM) + 1):
+        draw.line([px(FORM_XS[0]), px(FORM_TOP + j * FORM_ROW), px(FORM_XS[-1]), px(FORM_TOP + j * FORM_ROW)], fill=0, width=2)
+    for x in FORM_XS:
+        draw.line([px(x), px(FORM_TOP), px(x), px(bottom)], fill=0, width=2)
+    text(FORM, FORM_TOP)
+    bottom = SECOND_TOP + FORM_ROW * len(SECOND)
+    draw.line([px(FORM_XS[0]), px(SECOND_TOP), px(FORM_XS[-1]), px(SECOND_TOP)], fill=215, width=2)
+    for j in range(1, len(SECOND) + 1):
+        y = px(SECOND_TOP + j * FORM_ROW)
+        draw.line([px(FORM_XS[0] + 5), y, px(FORM_XS[-1] - 5), y], fill=240, width=2)
+    for x in FORM_XS:
+        draw.line([px(x), px(SECOND_TOP + (short if x not in (FORM_XS[0], FORM_XS[-1]) else 0)), px(x), px(bottom)],
+                  fill=215 if x in (FORM_XS[0], FORM_XS[-1]) else 240, width=2)
+    text(SECOND, SECOND_TOP)
+    return make_pdf([PdfPage(lines=lines, invisible=True, rasters=[(0, 0, 595, 842, image)])])
+
+
+class LightSiblingFormTest(unittest.TestCase):
+    """A light form under a dark one, with the dark one's columns, is a table though its column lines stop short."""
+
+    def test_column_lines_a_few_points_short_of_the_top_ruling_still_close_the_grid(self) -> None:
+        doc = heocr.extract(two_forms(), ocr=False)
+        first, second = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual([[c.text for c in row] for row in first.cells], [list(row) for row in FORM])
+        self.assertEqual([[c.text for c in row] for row in second.cells], [list(row) for row in SECOND])
+        self.assertIn("table_faint_sibling", second.flags)
+        self.assertEqual([b.text for b in doc.blocks if b.kind != "table"], [])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_without_the_reach_the_light_form_has_no_grid(self) -> None:
+        from heocr.pdf import ocrlayertables
+
+        with mock.patch.object(ocrlayertables, "_reach_rules", lambda vertical, horizontal, columns: vertical):
+            doc = heocr.extract(two_forms(), ocr=False)
+        self.assertEqual([b.flags for b in doc.blocks if "ruled_table" in b.flags], [["ruled_table"]])
+
+    def test_column_lines_that_stop_far_short_are_not_run_on(self) -> None:
+        doc = heocr.extract(two_forms(short=10.0), ocr=False)  # more than two rulings' least gap: no line of that grid
+        self.assertEqual([b.flags for b in doc.blocks if "ruled_table" in b.flags], [["ruled_table"]])
 
 
 if __name__ == "__main__":

@@ -773,6 +773,17 @@ class HeaderLinesTest(unittest.TestCase):
         self.assertEqual(table.header_rows, 0)
         self.assertEqual(len(table.rows), 6)
 
+    def test_a_sentence_whose_last_word_stands_over_the_next_column_stays_a_paragraph(self) -> None:
+        # Every word is over one column at most, but the gap where the sentence passes into the next column is a word gap.
+        prose = spread([("כל", 2250, 2300), ("הפרטים", 2110, 2240), ("יעודכנו", 1960, 2100), ("בהמשך.", 1780, 1950)], 250)
+        table, = self.tables([prose])
+        self.assertEqual(table.header_rows, 0)
+        self.assertEqual(len(table.rows), 6)
+        self.assertNotIn(prose, table.lines)
+        with mock.patch.object(ocrrows, "HEADER_SPLIT_GAPS", 0.0):  # without the gap rule it would be the first row
+            table, = self.tables([prose])
+        self.assertEqual(texts(table)[0], ["כל הפרטים יעודכנו", "בהמשך.", ""])
+
 
 class CellLinesTest(unittest.TestCase):
     ROWS = [
