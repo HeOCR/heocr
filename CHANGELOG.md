@@ -10,10 +10,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   absent, so a deck ending in a blank slide looked like the same deck without it. Every slide read
   now has a `pages` entry with the slide size (blank, hidden and missing slides included, the
   latter two unread), and `page_count` is the length of the presentation's slide list.
+
 ## 0.4.15 (2026-12-14)
 
 - **The old-print Tesseract model is retrained too: `heocr-tess-oldprint` v1.2** (`sha256:a60a51ca…`, bundled as
-  before), with the same cleaning as the literature and pointed models: no line cut from the Rivok benchmark's pages,
+  before), with the same cleaning as the literature model: no line cut from the Rivok benchmark's pages,
   and none from the book whose public-domain status in Israel could not be confirmed; removed lines were replaced from
   the same public sources. The model ID is `heocr-tess-oldprint-v1.2`; `old-print` and the former IDs still work. No
   Zenodo DOI yet.
