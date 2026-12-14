@@ -185,3 +185,92 @@ class HeadingContinuationTest(unittest.TestCase):
                               join_tables=False)
         self.assertEqual(links, [])
 
+
+
+# Invented form-report pages: numbered topics, short subheadings, and question / answer rows.
+PARAGRAPH = [TextLine("המעלית נבדקה בשבוע שעבר ונמצאה תקינה לגמרי", 540, 790),
+             TextLine("ובדיקה נוספת נקבעה לחודש הבא בבוקר", 540, 774)]
+ROWS = [("האם הדלת הראשית ננעלת", "כן"), ("האם יש מטף בכל קומה", "לא"), ("האם המדרגות מוארות", "כן")]
+
+
+def lowered(lines, by):
+    return [TextLine(line.text, line.x, line.y - by, line.size) for line in lines]
+
+
+class ConservativeHeadingContinuationTest(unittest.TestCase):
+    """Only a line set off as a heading at a page bottom is linked, and only to prose that opens no section of its own."""
+
+    def links(self, pages):
+        doc = heocr.extract(make_pdf(pages), ocr=False, join_tables=True)
+        return [(b.page, b.text.split("\n")[0]) for b in doc.blocks if b.checks and "heading_continuation" in b.checks]
+
+    def test_a_heading_after_a_table_is_linked_to_the_short_answer_opening_the_next_page(self):
+        first = form_part(330, FIRST, extra=[TextLine("בדיקת מעליות", 470, 110)])
+        second = form_part(700, SECOND, extra=[TextLine("לא נמדד היום", 460, 790), TextLine("שער ראשי", 470, 730)])
+        self.assertEqual(self.links([first, second]), [(0, "בדיקת מעליות"), (1, "לא נמדד היום")])
+
+    def test_an_answer_just_under_its_subheading_is_not_a_heading(self):
+        page = PdfPage(lines=BODY + [TextLine("תצפית בחצר", 540, 130), TextLine("לא נמדד היום", 530, 104)])
+        self.assertEqual(self.links([page, PdfPage(lines=PARAGRAPH)]), [])
+
+    def test_a_numbered_topic_or_item_opening_the_next_page_is_not_linked(self):
+        page = PdfPage(lines=BODY + [TextLine("בדיקת מעליות", 540, 90)])
+        for opening in ("פרק 4: גינה ושבילים", "4. גינה ושבילים", "4) גינה ושבילים", "2.1 גינה ושבילים"):
+            with self.subTest(opening):
+                nxt = PdfPage(lines=[TextLine(opening, 540, 790)] + lowered(PARAGRAPH, 40))
+                self.assertEqual(self.links([page, nxt]), [])
+
+    def test_the_last_entry_of_a_table_of_contents_is_not_linked(self):
+        entries = ["ארכיון מסמכים", "חדר כביסה", "מחסן ציוד", "חניה ושער", "תאורת חוץ", "גינה ושבילים"]
+        titles = PdfPage(lines=[TextLine("תוכן העניינים", 540, 780)]
+                         + [TextLine(text, 540, 100 + 60 * (len(entries) - 1 - i)) for i, text in enumerate(entries)])
+        leaders = PdfPage(lines=BODY + [TextLine(f"{text} .......... {n}", 540, 100 + 60 * (2 - n))
+                                        for n, text in enumerate(entries[-3:])])
+        for name, page in {"short titles": titles, "dot leaders": leaders}.items():
+            with self.subTest(name):
+                self.assertEqual(self.links([page, PdfPage(lines=PARAGRAPH)]), [])
+
+    def test_a_question_cut_by_the_page_break_is_not_a_heading(self):
+        rows = [TextLine(text, x, 220 - 40 * i) for i, (q, a) in enumerate(ROWS) for text, x in ((q, 540), (a, 300))]
+        page = PdfPage(lines=BODY + rows + [TextLine("האם השער האחורי ננעל", 540, 100)])
+        rest = {
+            "the answer level with the rest": [TextLine("בכל לילה לפני סגירת הבניין", 540, 790), TextLine("כן", 300, 790)],
+            "the answer between its lines": [TextLine("בכל לילה לפני סגירת הבניין", 540, 790), TextLine("כן", 300, 782)],
+            "the answer read into the line": [TextLine("בכל לילה לפני סגירת הבניין" + " " * 6 + "כן", 540, 790)],
+        }
+        for name, lines in rest.items():
+            with self.subTest(name):
+                self.assertEqual(self.links([page, PdfPage(lines=lines + lowered(PARAGRAPH, 80))]), [])
+
+
+class PageCrossingTableTest(unittest.TestCase):
+    """A table that crosses the page with no mark of its continuation (no repeated header, no "continued")."""
+
+    def joined(self, *pages):
+        doc = heocr.extract(make_pdf(list(pages)), ocr=False, join_tables=True)
+        tables = [(b.checks or {}).get("table_continuation") for b in doc.blocks if b.kind == "table"]
+        headings = [b for b in doc.blocks if b.checks and "heading_continuation" in b.checks]
+        return doc, tables, headings
+
+    def test_a_row_cut_by_the_page_break_joins_as_a_table_not_a_heading(self):
+        cut = [*FIRST, ("", "", "האם השער האחורי ננעל")]
+        doc, tables, headings = self.joined(form_part(180, cut), form_part(803, [("", "כן", "בכל לילה"), *SECOND]))
+        self.assertEqual([link and link.get("basis") for link in tables], [None, "columns"])
+        self.assertEqual(tables[0]["group"], tables[1]["group"])
+        self.assertEqual(headings, [])
+        (csv,) = doc.tables_csv()
+        self.assertEqual(csv.splitlines()[4:6], ["האם השער האחורי ננעל,,", "בכל לילה,כן,"])
+
+    def test_running_header_and_page_number_between_the_parts_do_not_stop_the_join(self):
+        def furniture(n):
+            return [TextLine("דוח תחזוקה שנתי", 400, 820, size=9), TextLine(f"עמוד {n}", 320, 20, size=9)]
+
+        _, tables, _ = self.joined(form_part(150, FIRST, extra=furniture(1)), form_part(780, SECOND, extra=furniture(2)),
+                                   PdfPage(lines=furniture(3) + BODY))
+        self.assertEqual([link and link.get("basis") for link in tables], [None, "columns"])
+
+    def test_the_same_columns_moved_across_the_page_do_not_join(self):
+        shifted = tuple(x + 27 for x in XS)  # every column 4.5% of the page width to the left
+        doc, tables, _ = self.joined(form_part(150, FIRST), form_part(803, SECOND, xs=shifted))
+        self.assertEqual(tables, [None, None])
+        self.assertEqual(len(doc.tables_csv()), 2)

@@ -10,6 +10,15 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   absent, so a deck ending in a blank slide looked like the same deck without it. Every slide read
   now has a `pages` entry with the slide size (blank, hidden and missing slides included, the
   latter two unread), and `page_count` is the length of the presentation's slide list.
+- **`--join-tables` links a page-bottom heading only on evidence** (`heading_continuation`). In form-like reports
+  (numbered topics, each with question / answer rows) most of its links joined separate units: a short answer
+  under a subheading linked to the next page's "Topic 16: …" heading, the last entry of a table of contents to
+  the first topic, and a question cut by the page break to its own rest. The page-bottom line must now be set off
+  from what is above it by more than a list's lines or a form's rows are (2.75 of its line heights), on a page that
+  is not a table of contents (dot leaders, or a single column of short titles); the next page's first block must not
+  open a section of its own (a heading, "Topic 3:", "3.", "3)", "2.1") and must not stand beside another block, as
+  a table row's cells do. Fewer links are made: a missed link is better than a wrong one. Table continuations are
+  unchanged; a ruled table row cut by the page break is joined as a table (`basis: "columns"`), never as a heading.
 
 ## 0.4.15 (2026-12-14)
 

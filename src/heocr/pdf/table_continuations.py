@@ -3,6 +3,7 @@
 very bottom of a page to the prose that starts the next page."""
 
 from collections import defaultdict
+import re
 import unicodedata
 
 from heocr.contract import Block, Document, Page
@@ -123,6 +124,17 @@ def _compatible(earlier: Block, later: Block, left: Page, right: Page) -> str | 
 
 HEADING_MAX_WORDS, HEADING_MAX_CHARS = 8, 60
 CONTENT_ROLES = {"body", "textbox"}
+# A page-bottom heading has more space above it than the rows of a form or the lines of a list have between them: at
+# least this many of its own line heights. A short line just under a heading (an answer such as "not checked"), the
+# last line of a table cell, or a contents entry sits closer than this to the line above it.
+SET_OFF = 2.75
+# A line that opens a numbered section or item: a word and a number followed by a colon or a period ("Topic 3:",
+# "Part 2."), a number with a period or a parenthesis ("3.", "3)", "2.1."; in right-to-left text the parenthesis can
+# come out mirrored), a section number ("2.1 Title") or a letter label ("a)", "א.").
+NUMBERED = re.compile(r"^\s*(?:\S+\s+\d+(?:\.\d+)*\s*[:.](?!\d)|[()]?\d+(?:\.\d+)*[.()](?:\s|$)|\d+(?:\.\d+)+\s"
+                      r"|[()]?[א-תa-zA-Z][.()](?:\s|$))")
+LEADER = re.compile(r"(?:\.\s?){4,}|…{2,}|_{4,}|·{4,}")  # dot leaders between a contents entry and its page number
+CONTENTS_MIN_ENTRIES, CONTENTS_SHARE = 6, .8
 
 
 def _heading_like(block: Block) -> bool:
@@ -141,12 +153,58 @@ def _content(blocks: list[Block]) -> list[Block]:
     return [b for b in blocks if b.role in CONTENT_ROLES and b.bbox and not b.half]
 
 
+def _side_by_side(block: Block, others: list[Block], reach: float = 0.0) -> bool:
+    """Another block stands beside this one, level with it or up to ``reach`` below it: the two are cells of one row (a
+    question and its answer, which can sit between the question's lines)."""
+    top, bottom = block.bbox[1], block.bbox[3] + reach
+    return any(other is not block and min(bottom, other.bbox[3]) - max(top, other.bbox[1]) > 2
+               and (other.bbox[2] <= block.bbox[0] or other.bbox[0] >= block.bbox[2]) for other in others)
+
+
+def _contents_page(content: list[Block]) -> bool:
+    """A table of contents: dot leaders, or a single column of short titles with no table and no running text."""
+    if sum(bool(LEADER.search(line.text)) for b in content for line in (b.lines or [])) >= 2:
+        return True
+    if any(b.kind == "table" for b in content):
+        return False
+    text = [b for b in content if b.kind in {"text", "heading", "list_item"}]
+    if len(text) < CONTENTS_MIN_ENTRIES or any(_side_by_side(b, text) for b in text):
+        return False
+    return sum(_heading_like(b) or NUMBERED.match(b.text) is not None for b in text) >= CONTENTS_SHARE * len(text)
+
+
+def _line_height(block: Block) -> float:
+    return (block.bbox[3] - block.bbox[1]) / max(1, len(block.lines or []))
+
+
+def _set_off(heading: Block, below: list[Block]) -> bool:
+    """The heading has the space above it that headings have: nothing on its page ends within ``SET_OFF`` of its own
+    line heights above it."""
+    height = _line_height(heading)
+    above = [b.bbox[3] for b in below if b is not heading]
+    return height > 0 and (not above or heading.bbox[1] - max(above) >= SET_OFF * height)
+
+
+def _opens_section(block: Block) -> bool:
+    """A block that starts something of its own: a heading, a numbered topic ("Topic 3: ..."), or a numbered item."""
+    return (block.kind == "heading" or NUMBERED.match(block.text) is not None
+            or (block.kind == "list_item" and NUMBERED.match(f"{block.label or ''} ") is not None))
+
+
 def _mark_headings(doc: Document, pages: dict, blocks: dict) -> None:
     """Link a heading at the very bottom of a page to the prose that opens the next page.
 
-    The heading is the page's lowest content block (running headers, footers and notes aside) and ends in the
-    page's bottom fifth; the prose is the next page's highest content block, a paragraph or list item that starts
-    in its top fifth. Both blocks keep their place and text; the link is in ``checks.heading_continuation``."""
+    Missing a link is better than a wrong one, so each side needs evidence:
+
+    - the heading is the page's lowest content block (running headers, footers and notes aside), one short line that
+      ends in the page's bottom fifth, set off from what is above it by more than the lines of a list or the rows of a
+      form are (``SET_OFF``), on a page that is not a table of contents;
+    - the prose is the next page's highest content block, a paragraph or list item that starts in its top fifth, that
+      does not open a section of its own (a heading, "Topic 3: ...", "3.") and that shares its lines with no other
+      block, as a table row's cells do.
+
+    A question cut by the page break, an answer under a heading, or a contents entry followed by the first topic is
+    left unlinked. Both blocks keep their place and text; the link is in ``checks.heading_continuation``."""
     for index in sorted(pages):
         if index + 1 not in pages:
             continue
@@ -157,10 +215,12 @@ def _mark_headings(doc: Document, pages: dict, blocks: dict) -> None:
         heading = max(below, key=lambda b: (b.bbox[3], b.bbox[1]))
         prose = min(above, key=lambda b: (b.bbox[1], b.bbox[3]))
         if (not _heading_like(heading) or heading.bbox[3] < .80 * left.height
-                or any(b is not heading and b.bbox[3] > heading.bbox[1] + 2 for b in below)):
+                or any(b is not heading and b.bbox[3] > heading.bbox[1] + 2 for b in below)
+                or not _set_off(heading, below) or _contents_page(below)):
             continue
         if (prose.kind not in {"text", "list_item"} or prose.bbox[1] > .20 * right.height
-                or any(b is not prose and b.bbox[1] < prose.bbox[3] - 2 for b in above)):
+                or any(b is not prose and b.bbox[1] < prose.bbox[3] - 2 for b in above)
+                or _opens_section(prose) or _side_by_side(prose, above, .5 * _line_height(prose))):
             continue
         group = f"heading-p{index + 1}"
         for part, block in enumerate((heading, prose)):
