@@ -42,7 +42,7 @@ from __future__ import annotations
 import re
 from statistics import mean
 
-from heocr.contract import Block, Line, Page, time_up
+from heocr.contract import Block, Line, Page, Unread, time_up
 
 WEAK_SCORE = 0.5  # the router's line score under which a line-crop reading counts as weak (the print line reading may replace it)
 MIN_LINE_ASPECT = 1.0  # width over height: an image read as at most one line outside the line-crop route is looked at again only when this wide (DEV, 12-10)
@@ -210,6 +210,30 @@ def _replace(doc, page, index, first_block, first_unread, scale, text, confidenc
     page.flags[:] = [f for f in page.flags if f != "ocr_found_no_text"] + [flag]
     page.coverage.update(chars_ocr=len(text), status="ocr")
     page.signals["ocr_engine"] = engine
+
+
+def read_declared_line(doc, page: Page, image, scale: float) -> None:
+    """Read the caller's single line without a print detector or confidence comparison."""
+    doc.pages.append(page)
+    reader = _reader(doc)
+    text, confidence = "", 0.0
+    status = "handwriting_reader_unavailable"
+    if reader is not None:
+        try:
+            text, confidence = reader.read(image)
+            status = "handwriting_reader_no_text"
+        except Exception:  # Like the automatic route, keep backend details out of the record.
+            status = "handwriting_reader_failed"
+    chosen = bool(text.strip())
+    page.signals["handwriting_lines"] = {"reason": "declared_nc_line", "chosen": chosen}
+    if chosen:
+        page.coverage["chars_read"] = 0
+        _replace(doc, page, page.index, len(doc.blocks), len(doc.unread), scale, text, confidence,
+                 _tool(doc), "heocr-reader-handwriting", "handwriting_reader")
+    else:
+        page.flags.append(status)
+        page.coverage.update(chars_read=0, status="unread")
+        doc.unread.append(Unread(scope="page", reason=status, page=page.index))
 
 
 def reconsider(doc, index: int, image, scale: float, first_block: int, first_unread: int, first_page: int) -> None:

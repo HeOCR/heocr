@@ -165,6 +165,8 @@ def _parser() -> argparse.ArgumentParser:
                              "4.0, based on Mishkefet-v1 by Itay Inbar); download it first")
     parser.add_argument("--hw-nc-bundle", metavar="DIR", type=Path,
                         help="like --hw-nc, with a local NC bundle: DIR holds its five files and PINS.json")
+    parser.add_argument("--hw-nc-line", action="store_true",
+                        help="read a single-frame image as one handwritten line, using --hw-nc or --hw-nc-bundle")
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
                         help="opt into experimental OCR routing for a declared capture")
     parser.add_argument("--ocr-router", choices=("v2", "specialist"),
@@ -450,6 +452,7 @@ def _main(argv: list[str] | None = None) -> int:
                 ocr_pointed=args.ocr_pointed,
                 handwriting_lines=args.handwriting_lines,
                 handwriting_nc=args.hw_nc_bundle or args.hw_nc or None,
+                handwriting_nc_line=args.hw_nc_line,
                 reading_order=args.reading_order,
                 pdf_inline_brackets=args.pdf_inline_brackets,
                 ocr_router=args.ocr_router,

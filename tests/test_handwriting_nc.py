@@ -1,4 +1,5 @@
 """The opt-in non-commercial handwriting reader (--hw-nc): wiring, pins and decoder, on invented input only."""
+import io
 import json
 import struct
 import tempfile
@@ -7,8 +8,11 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import numpy as np
+from PIL import Image
 
+from heocr import extract, validate
 from heocr.cli import _parser as build_parser
+from heocr.cli import main
 from heocr.contract import Document
 from heocr.handwriting_page import HandwritingPageConfig
 from heocr.models import HANDWRITING_NC_FILES, download, files_for
@@ -83,6 +87,62 @@ class Options(TestCase):
         with tempfile.TemporaryDirectory() as cache, patch.dict("os.environ", {"HEOCR_MODELS": cache}):
             self.assertIsNone(handwriting_lines._reader(doc))
         self.assertIn("handwriting_reader_unavailable", doc.flags)
+
+
+class DeclaredLine(TestCase):
+    @staticmethod
+    def png():
+        stream = io.BytesIO()
+        Image.new("L", (80, 20), 242).save(stream, format="PNG")
+        return stream.getvalue()
+
+    def test_reads_nc_without_the_print_pipeline(self):
+        reader = StandIn()
+        with patch.object(reader, "read", return_value=("כתב יד 123", 0.45)) as read, patch(
+                "heocr.ocr.handwriting_nc.load",
+                return_value=(reader, "local NC", {"backbone.fp16.onnx": "sha256:" + "1" * 64})), patch(
+                "heocr.pdf.reader._ocr_page", side_effect=AssertionError("print must not run")):
+            doc = extract(self.png(), handwriting_nc=True, handwriting_nc_line=True)
+        read.assert_called_once()
+        self.assertEqual(read.call_args.args[0].size, (80, 20))
+        self.assertEqual(doc.text.strip(), "כתב יד 123")
+        self.assertEqual(doc.pages[0].signals["handwriting_lines"], {"reason": "declared_nc_line", "chosen": True})
+        self.assertEqual(doc.components["handwriting_reader_licence"], "CC-BY-NC-SA-4.0")
+        self.assertEqual(validate(json.loads(doc.to_json())), [])
+
+    def test_empty_result_is_reported(self):
+        with patch("heocr.ocr.handwriting_nc.load", return_value=(
+                StandIn(), "local NC", {"backbone.fp16.onnx": "sha256:" + "1" * 64})):
+            doc = extract(self.png(), handwriting_nc=True, handwriting_nc_line=True)
+        self.assertFalse(doc.text.strip())
+        self.assertEqual(doc.pages[0].coverage["status"], "unread")
+        self.assertEqual(doc.unread[0].reason, "handwriting_reader_no_text")
+
+    def test_cli_reads_with_the_requested_local_bundle(self):
+        reader = StandIn()
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+                reader, "read", return_value=("כתב יד", 0.5)), patch(
+                "heocr.ocr.handwriting_nc.load",
+                return_value=(reader, "local NC", {"backbone.fp16.onnx": "sha256:" + "1" * 64})) as load, patch(
+                "sys.stderr", new_callable=io.StringIO):
+            root = Path(directory)
+            source, output = root / "line.png", root / "out.txt"
+            source.write_bytes(self.png())
+            self.assertEqual(main([str(source), "--hw-nc-bundle", str(root), "--hw-nc-line", "-o", str(output)]), 0)
+            self.assertEqual(output.read_text().strip(), "כתב יד")
+        load.assert_called_once_with(root)
+
+    def test_requires_an_nc_reader_and_single_frame(self):
+        with self.assertRaisesRegex(ValueError, "NC handwriting reader"):
+            extract(self.png(), handwriting_nc_line=True)
+        stream = io.BytesIO()
+        image = Image.new("L", (8, 8))
+        image.save(stream, format="TIFF", save_all=True, append_images=[image.copy()])
+        with self.assertRaisesRegex(ValueError, "single-frame image"):
+            extract(stream.getvalue(), handwriting_nc=True, handwriting_nc_line=True)
+        args = build_parser().parse_args(["--hw-nc-bundle", "b", "--hw-nc-line", "x.png"])
+        self.assertTrue(args.hw_nc_line)
+        self.assertFalse(build_parser().parse_args(["x.png"]).hw_nc_line)
 
 
 class Decoder(TestCase):

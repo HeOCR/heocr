@@ -105,6 +105,8 @@ def read_image(body: bytes, doc: Document) -> None:
         doc.flags.append("not_read")
         return
     total = getattr(image, "n_frames", 1)
+    if doc._handwriting_nc_line and total != 1:
+        raise ValueError("handwriting_nc_line needs a single-frame image")
     frames = frame_page_count(image)
     if total > frames:
         doc.flags.append("image_frames_skipped")
@@ -146,6 +148,10 @@ def read_image(body: bytes, doc: Document) -> None:
             flags.append("image_downscaled")
         image_format = (image.format or "").lower()
         signals = {"image_format": image_format, "frame": index, "dpi": round(dpi, 1), "pixels": list(frame.size)}
+        if doc._handwriting_nc_line:
+            page = Page(index, round(width, 2), round(height, 2), "T5", "none", signals, {}, flags)
+            handwriting_lines.read_declared_line(doc, page, frame, scale)
+            continue
         line_frame = frame if handwriting_lines.enabled(doc) and frames == 1 else None
         first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
         if (frames == 1 and line_crop.accepts_settings(doc) and (band := line_crop.line_band(doc, frame, scale)) is not None
