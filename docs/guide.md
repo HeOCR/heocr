@@ -1040,6 +1040,10 @@ NC reader. It also works as `extract(image, handwriting_nc=True, handwriting_nc_
 CC BY-NC-SA 4.0. An empty or unavailable reading is recorded as unread. For a scan containing multiple lines,
 use the segmented handwriting page path below.
 
+With `--hw-nc` or `--hw-nc-bundle`, `--hw-nc-half-char-lm` reduces the beam decoder's character language model
+weight from 0.4 to 0.2 for line crops and segmented handwritten pages. It uses the character model already in
+the NC bundle. In Python, set `handwriting_nc_half_char_lm=True` or `HandwritingPageConfig(..., reader_nc_half_char_lm=True)`.
+
 For a folder of handwriting scans or line crops, opt into `--hw-auto-line`. Add `--hw-nc` or
 `--hw-nc-bundle DIR` to use the non-commercial reader, or use the bundled reader. On a wide single-frame image
 with one detected ink band, the selected handwriting reader reads the full image first. Images it declines return

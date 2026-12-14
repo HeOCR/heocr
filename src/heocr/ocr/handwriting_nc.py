@@ -572,19 +572,21 @@ def last_word(prefix) -> tuple:
 # --------------------------------------------------------------------------
 
 class Reader:
-    def __init__(self, model: Model, chars: list[str], lm: CharLM | None, words: WordLM | None, tta=3):
+    def __init__(self, model: Model, chars: list[str], lm: CharLM | None, words: WordLM | None, tta=3,
+                 *, half_char_lm: bool = False):
         self.model = model
         self.chars = chars
         self.lm = lm
         self.words = words
         self.tta = tta
+        self.decode = DECODE | {"lm_weight": DECODE["lm_weight"] / 2} if half_char_lm else DECODE
 
     def text(self, labels) -> str:
         return "".join(self.chars[i] for i in labels)
 
     def read_view(self, gray: np.ndarray, head=None):
         lp = self.model.logprobs(preprocess(gray), head)
-        labels = beam_search(lp, self.lm, self.words, **DECODE) if self.lm else greedy(lp)
+        labels = beam_search(lp, self.lm, self.words, **self.decode) if self.lm else greedy(lp)
         return self.text(labels), lp
 
     def read_line(self, gray: np.ndarray, head=None) -> dict:
@@ -629,7 +631,7 @@ class NCLineReader:
 
     licence = "CC-BY-NC-SA-4.0"
 
-    def __init__(self, paths: dict[str, Path], sha256: dict[str, str], tta: int = 3):
+    def __init__(self, paths: dict[str, Path], sha256: dict[str, str], tta: int = 3, *, half_char_lm: bool = False):
         paths = {name: Path(paths[name]) for name in NC_FILES}
         for name in NC_FILES:
             got = _sha256(paths[name])
@@ -637,7 +639,8 @@ class NCLineReader:
                 raise ValueError(f"{name}: SHA-256 {got} does not match the expected {sha256[name]}")
         chars = charset(paths["charset.json"])
         self.reader = Reader(Model(paths["backbone.fp16.onnx"], paths["head.bin"]), chars,
-                             CharLM(paths["charlm.bin"]), WordLM(paths["words.bin"], chars), tta=tta)
+                             CharLM(paths["charlm.bin"]), WordLM(paths["words.bin"], chars), tta=tta,
+                             half_char_lm=half_char_lm)
 
     def read(self, image: Image.Image) -> tuple[str, float]:
         if getattr(image, "n_frames", 1) != 1:
@@ -652,7 +655,7 @@ class NCLineReader:
         return result["text"], float(result["confidence"])
 
 
-def load(local: str | Path | None = None) -> tuple[NCLineReader, str, dict[str, str]]:
+def load(local: str | Path | None = None, *, half_char_lm: bool = False) -> tuple[NCLineReader, str, dict[str, str]]:
     """(reader, tool label, pins) for --hw-nc: the downloaded heocr-reader-handwriting-nc, or a local NC bundle.
 
     A local bundle is a folder holding the five files of ``NC_FILES`` and a ``PINS.json`` with ``{"name": ...,
@@ -670,4 +673,4 @@ def load(local: str | Path | None = None) -> tuple[NCLineReader, str, dict[str, 
         sha = {name: str(pins["files"][name]).removeprefix("sha256:").lower() for name in NC_FILES}
         paths = {name: folder / name for name in NC_FILES}
         tool = f"local NC handwriting line reader {pins.get('name', '')}".strip()
-    return NCLineReader(paths, sha), tool, {role: f"sha256:{digest}" for role, digest in sha.items()}
+    return NCLineReader(paths, sha, half_char_lm=half_char_lm), tool, {role: f"sha256:{digest}" for role, digest in sha.items()}
