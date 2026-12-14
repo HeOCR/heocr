@@ -311,9 +311,10 @@ def _cached_tessdata(root: Path, model_path: Path, configs: Path, name: str) -> 
     size = model_path.stat().st_size
     label = name if _NAME.fullmatch(name) else hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
     entry = root / f"{sha256[:32]}-{_configs_digest(configs)[:12]}-{label}"
-    if _entry_ok(entry, name, size, sha256):
-        return entry
-    if os.path.lexists(entry):  # damaged (a copy cut short, say): set it aside, then build it again
+    if os.path.lexists(entry):
+        # Check the entry we actually found: another worker can publish between a miss and this lookup.
+        if _entry_ok(entry, name, size, sha256):
+            return entry
         aside = root / f"{_ASIDE}{os.getpid()}-{secrets.token_hex(6)}"
         try:
             os.rename(entry, aside)
