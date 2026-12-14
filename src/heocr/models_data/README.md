@@ -2,6 +2,11 @@
 lines that stand or are upside down (`heocr/ocr/wayup.py`, which pins its sha256), Apache-2.0 like heocr.
 Notice: `NOTICE.orient-v1`. It is not fetched at build time.
 
+`scan_tables.onnx` is in the repository and in every install too: HeOCR's own detector of tables on scanned pages
+(heocr-scan-table-detector v0.1, 252 kB, int8), which `--ocr-scan-tables` turns on (`heocr/pdf/scantables.py`, which
+pins its sha256), Apache-2.0 like heocr. Notice: `NOTICE.scan_tables`. Without it the option does nothing and the
+page is flagged `scan_tables_unavailable`.
+
 The release wheel bundles nine more files here, and nothing else. The release build fetches them by their
 pinned revision (`scripts/fetch_models.py`), checks their size and sha256 against `heocr/models.py`, and
 the repository does not hold them. A GitHub install has none of them.

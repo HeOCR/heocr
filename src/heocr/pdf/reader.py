@@ -4228,6 +4228,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     shallow_turn = None
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     grids = tables_in(image, scale)
+    as_scanned, scanned_turn = image, 0.0  # for the scan-table detector, which learned on pages as they were scanned
     if deskew:
         source = image if image.mode in ("L", "RGB") else image.convert("RGB")
         level = paper_level(source)
@@ -4235,6 +4236,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         turned_grids = tables_in(turned, scale)
         if turned_grids or (not grids and abs(deskew) >= DESKEW_TEXT_MIN_DEG):
             image, grids = turned, turned_grids
+            scanned_turn = deskew
             if form_image is not None:
                 form_image = form_image.rotate(deskew, resample=_BICUBIC, fillcolor=(level,) * 3)
             if colour_image is not None:
@@ -4257,6 +4259,20 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         # Keep learned proposals out of the page mask and the text-layout guards.
         learned_grids, proposal_flags = _ocr_table_proposals(doc, index, image, scale, grids, camera_jpeg)
         flags = flags + proposal_flags
+    scan_boxes = None
+    if ((doc._ocr_settings or {}).get("scan_tables") and not (doc._photo or camera_jpeg or rectified or time_up(doc))):
+        from heocr.pdf import scantables
+
+        if scantables.available():
+            scan_boxes = scantables.page_boxes(image, as_scanned, scanned_turn)
+            # An open frame with full inner rules leaves a closed grid of its inner cells only: the box's table takes it.
+            kept_grids = [grid for grid in grids if not scantables.part_of(grid.bbox, scan_boxes, scale)]
+            if len(kept_grids) < len(grids):
+                signals["scan_tables_grids_widened"] = len(grids) - len(kept_grids)
+                grids = kept_grids
+            doc.components[f"scan_tables:{scantables.NAME}"] = f"sha256:{scantables.SHA256}"
+        elif "scan_tables_unavailable" not in flags:
+            flags = flags + ["scan_tables_unavailable"]
     rectified_read = None
     ticks, ticks_on, digit_rows = [], image, []
     stamps, reading_image = [], image
@@ -4615,6 +4631,17 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             remaining = [line for line in result.lines if id(line) not in ruled_lines]
             unruled = ruled_rows + unruled_rows(remaining)
             taken = {id(line) for table in unruled for line in table.lines}
+    if scan_boxes and result.lines and not (page_failed or time_up(doc)):
+        with places.lines(result.lines):
+            scanned = scantables.find(image, result.lines, scale, doc._rtl, unruled, [t.bbox for t in grids], scan_boxes)
+        if scanned is not None:
+            unruled, scores = scanned
+            taken = {id(line) for table in unruled for line in table.lines}
+            flags = flags + ["scan_tables_found"]
+            signals["scan_tables_found"] = [round(score, 3) for score in scores]
+        # The detector's link head says whether the top table goes on from the page before: recorded as a hint only;
+        # tables are joined by heocr's own rules (pdf.table_continuations).
+        doc._scan_table_last = scantables.link_hint(doc._scan_table_last, index, image, unruled if scanned else [])
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
@@ -5055,6 +5082,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 OCR_TABLE_ROWS = True
 
 
+def _envelope_of(cell_boxes) -> list[float]:
+    boxes = [box for row in cell_boxes for box in row]
+    return [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
+
+
 def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], scale: float, image=None) -> tuple[list[Block], int]:
     """Table blocks for unruled tables found in an OCR result, their cells in rows. Returns the
     blocks and their characters. With ``image``, the page they were found on, a line model reads the cells."""
@@ -5098,6 +5130,10 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                                                            lambda box: [v * to_pt for v in box])
                             raw = [figure for piece in held for figure in by_model[id(piece)][2]]
                             cell._scan_digits = ocrretryfigures.corroborated(digits, cell.text, raw)
+        if table.cell_boxes is not None:  # the grid is known: each cell's place, for joining it to the next page
+            for row, places_px in zip(cells, table.cell_boxes):
+                for cell, place in zip(row, places_px):
+                    cell.bbox = [round(v * to_pt, 2) for v in place]
         read += sum(1 for row in cells for cell in row for ch in cell.text if not ch.isspace())
         replaced = sum(line.numbers_replaced for line in table.lines)
         readings = [r for line in table.lines for r in line.number_readings]
@@ -5115,14 +5151,19 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                 kind="table",
                 cells=cells,
                 page=index,
-                bbox=[v * to_pt for v in table.bbox],
+                # A grid the detector placed spans its frame, not only the text in it: the next page's part is joined by it.
+                bbox=[v * to_pt for v in (_envelope_of(table.cell_boxes) if table.cell_boxes else table.bbox)],
                 source="ocr",
                 tool=engine.version,
                 direction="rtl" if doc._rtl else "ltr",
                 ocr={**block_ocr(engine, table.lines), "dpi": round(scale * 72, 1), **({"number_words_replaced": replaced} if replaced else {}),
                      **({"duplicate_lines_dropped": table.duplicates} if table.duplicates else {})},
-                checks={"number_readings": readings} if readings else None,
+                checks=({"number_readings": readings} if readings else {})
+                | ({"scan_table": {"score": table.detector_score}
+                                   | ({"continues_score": table.continues_score} if table.continues_score is not None else {})}
+                   if table.detector_score is not None else {}) or None,
                 flags=["ruled_table" if table.closed else "table_horizontal_rules" if table.horizontal_rules else "unruled_table", "ocr_unverified"]
+                + (["scan_table_detected"] if table.detector_score is not None else [])
                 + (["ocr_row_major_table"] if table.row_major else [])
                 + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
                 + (["wrapped_table_headings"] if table.header_rows else [])

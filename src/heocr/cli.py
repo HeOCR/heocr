@@ -248,6 +248,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="finish the body before an isolated footer on fast-mix scan and issuer OCR pages")
     parser.add_argument("--ocr-phone-geometry", action="store_true",
                         help="reread isolated lines on angled phone images with supported paper edges")
+    parser.add_argument("--ocr-scan-tables", action="store_true",
+                        help="find tables on scanned pages with the bundled page detector, also with an open frame or partial rules")
     parser.add_argument("--ocr-phone-tables", action="store_true",
                         help="recover ruled table and form grids on angled phone images")
     parser.add_argument("--ocr-phone-max-edge", type=int, metavar="PX",
@@ -479,6 +481,7 @@ def _main(argv: list[str] | None = None) -> int:
                 photo_preprocess=args.photo_preprocess,
                 ocr_phone_geometry=args.ocr_phone_geometry,
                 ocr_phone_tables=args.ocr_phone_tables,
+                ocr_scan_tables=args.ocr_scan_tables,
                 ocr_phone_max_edge=args.ocr_phone_max_edge,
                 profile=args.profile,
                 ocr_phone_latin_edges=args.ocr_phone_latin_edges,

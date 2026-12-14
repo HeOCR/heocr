@@ -115,6 +115,7 @@ def extract(
     photo_preprocess: str | None = None,
     ocr_phone_geometry: bool = False,
     ocr_phone_tables: bool = False,
+    ocr_scan_tables: bool = False,
     ocr_phone_max_edge: int | None = None,
     profile: str | None = None,
     ocr_phone_latin_edges: bool = False,
@@ -250,6 +251,8 @@ def extract(
     It sends the selected crops and their local OCR.
     ``ocr_hybrid_max_usd`` caps API list-price spend per document (default USD 1.00).
     The configured local OCR route handles pages where hosted reading is unavailable.
+    ``ocr_scan_tables=True`` finds tables on scanned pages with a small bundled page detector, also where
+    their frame is open or their rules are partial, and makes their cells from the page's OCR words.
     ``ocr_phone_tables=True`` uses the photographed paper plane to recover closed ruled grids
     in standalone phone images before cell OCR. It is independent of the line reread.
     ``ocr_boundary_punctuation=True`` enables an experimental repair for visibly supported
@@ -542,6 +545,8 @@ def extract(
         hybrid = HybridReader(cap=parse_cap(ocr_hybrid_max_usd), old_print=ocr_hybrid_old_print, confidence=confidence)
     elif ocr_hybrid_old_print or ocr_hybrid_max_usd is not None or ocr_hybrid_confidence is not None:
         raise ValueError("hybrid options require ocr_hybrid='haiku'")
+    if ocr_scan_tables and not ocr:
+        raise ValueError("ocr_scan_tables needs OCR")
     for name, enabled in (("ocr_phone_geometry", ocr_phone_geometry), ("ocr_phone_tables", ocr_phone_tables)):
         if enabled and (not ocr or ocr_psm != 3 or ocr_lang != DEFAULT_LANG or crnn_model is not None):
             raise ValueError(f"{name} needs Hebrew Tesseract OCR with page mode 3")
@@ -847,6 +852,7 @@ def extract(
                           ("boundary_punctuation", ocr_boundary_punctuation),
                           ("rtl_number_commas", ocr_rtl_number_commas),
                           ("drop_leaders", ocr_drop_leaders),
+                          ("scan_tables", ocr_scan_tables),
                           ("try_turns", ocr_try_turns)):
         if enabled and doc._ocr_settings is not None:
             doc._ocr_settings[name] = True
