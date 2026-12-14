@@ -170,6 +170,24 @@ class CacheTest(unittest.TestCase):
                 self.assertEqual((self.cache / entry / "made_up.traineddata").read_bytes(), BODY)
                 self.assertEqual(self.temporary(), [])
 
+    def test_another_worker_publishing_during_lookup_keeps_its_entry(self) -> None:
+        configs = self.tessdata / "configs"
+        entry = self.cache / f"{hashlib.sha256(BODY).hexdigest()[:32]}-{tesseract._configs_digest(configs)[:12]}-made_up"
+        lexists = os.path.lexists
+
+        def publish_on_lookup(path):
+            if path == entry and not lexists(entry):
+                # A concurrent worker finishes the atomic publication before this existence check.
+                tesseract.shutil.copytree(configs, entry / "configs")
+                (entry / "made_up.traineddata").write_bytes(BODY)
+            return lexists(path)
+
+        with mock.patch.object(tesseract.os.path, "lexists", side_effect=publish_on_lookup):
+            with mock.patch.object(tesseract, "_remove", wraps=tesseract._remove) as remove:
+                self.assertEqual(_find(self.tessdata, self.model).tessdata, entry)
+                remove.assert_not_called()
+        self.assertEqual(self.entries(), [entry.name])
+
     def test_workers_racing_on_an_empty_cache(self) -> None:
         # Each round starts from an empty cache, so the workers' first calls race to publish the entry.
         context = multiprocessing.get_context("fork" if "fork" in multiprocessing.get_all_start_methods() else "spawn")

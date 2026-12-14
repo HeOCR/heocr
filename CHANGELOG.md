@@ -6,6 +6,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Public Tesseract runner hook.** Embedding applications can use
+  `heocr.ocr.tesseract.set_runner` to wrap local discovery and recognition calls,
+  delegate to the previous runner, and restore the default. The stock subprocess
+  behavior, command layout and document record are unchanged. See #409.
+
 - **Tesseract models are staged once, not copied to a temporary folder on every call.** A model given by name or path
   (the default `heocr-tess-modern-v1.0` included) runs from a tessdata folder of its own. Each call made a new
   `heocr-tessdata-*` folder in the system's temporary folder, removed only when the process ended, so a long-running
