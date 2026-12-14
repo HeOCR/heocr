@@ -55,12 +55,39 @@ PRINT_SURE = 0.7  # the upper router limit for a handwriting override of a score
 SCORED_CROP_HANDWRITING_SURE = 0.86  # minimum handwriting confidence to override a non-weak, scored crop
 POINTED_SHARE = 0.5  # a print reading with points on at least this share of its letters is pointed print, which the handwriting reader cannot write
 TOOL = "heocr-reader-handwriting v1.2"
+AUTO_LINE_ASPECT = 6.0  # require a horizontally cropped image before checking its full ink band
 _LETTER = re.compile("[א-ת]")
 _POINT = re.compile("[\u05b0-\u05bc\u05c1\u05c2\u05c7]")
 
 
 def enabled(doc) -> bool:
     return bool(doc._handwriting_lines and doc._ocr_settings is not None)
+
+
+def is_auto_line(image) -> bool:
+    """Require a wide crop and one horizontal ink band, including an edge-line veto."""
+    from heocr.ocr.line_crop import text_band
+
+    return (image.width >= AUTO_LINE_ASPECT * image.height
+            and text_band(image, allow_cut_neighbours=False) is not None)
+
+
+def read_auto_line(doc, page: Page, image, scale: float) -> bool:
+    """Read a detected line whole. Return False so ordinary OCR can handle a declined line."""
+    decision = {"eligible": is_auto_line(image), "chosen": False}
+    page.signals["handwriting_auto_line"] = decision
+    if not decision["eligible"] or time_up(doc):
+        return False
+    text, confidence, status = _read_whole_line(doc, image)
+    if status is not None:
+        if status == "handwriting_reader_failed":
+            page.flags.append(status)
+        return False
+    decision["chosen"] = True
+    _replace(doc, page, page.index, len(doc.blocks), len(doc.unread), scale, text, confidence,
+             _tool(doc), "heocr-reader-handwriting", "handwriting_reader")
+    doc.pages.append(page)
+    return True
 
 
 def _reader(doc):
@@ -212,19 +239,23 @@ def _replace(doc, page, index, first_block, first_unread, scale, text, confidenc
     page.signals["ocr_engine"] = engine
 
 
+def _read_whole_line(doc, image):
+    """Read the frame and return its text, confidence, and any failure reason."""
+    reader = _reader(doc)
+    if reader is None:
+        return "", 0.0, "handwriting_reader_unavailable"
+    try:
+        text, confidence = reader.read(image)
+    except Exception:  # Keep backend details out of the record.
+        return "", 0.0, "handwriting_reader_failed"
+    return text, confidence, None if text.strip() else "handwriting_reader_no_text"
+
+
 def read_declared_line(doc, page: Page, image, scale: float) -> None:
     """Read the caller's single line without a print detector or confidence comparison."""
     doc.pages.append(page)
-    reader = _reader(doc)
-    text, confidence = "", 0.0
-    status = "handwriting_reader_unavailable"
-    if reader is not None:
-        try:
-            text, confidence = reader.read(image)
-            status = "handwriting_reader_no_text"
-        except Exception:  # Like the automatic route, keep backend details out of the record.
-            status = "handwriting_reader_failed"
-    chosen = bool(text.strip())
+    text, confidence, status = _read_whole_line(doc, image)
+    chosen = status is None
     page.signals["handwriting_lines"] = {"reason": "declared_nc_line", "chosen": chosen}
     if chosen:
         page.coverage["chars_read"] = 0

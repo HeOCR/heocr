@@ -1,9 +1,9 @@
 """Handwritten one-line images at default settings (0.4.8.4), on invented input and a stand-in reader."""
 from io import BytesIO
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from heocr import extract
 from heocr.cli import _parser as build_parser
@@ -269,3 +269,37 @@ class SettingsTest(TestCase):
     def test_command_line_opt_out(self):
         self.assertTrue(build_parser().parse_args(["x.png"]).handwriting_lines)
         self.assertFalse(build_parser().parse_args(["x.png", "--no-handwriting-lines"]).handwriting_lines)
+class AutoLineTests(TestCase):
+    @staticmethod
+    def image(stacked=False):
+        image = Image.new("L", (360, 50), "white")
+        draw = ImageDraw.Draw(image)
+        for top in ((4, 29) if stacked else (15,)):
+            for x in range(20, 340, 20):
+                draw.rectangle((x, top, x + 6, top + 12), fill=0)
+        return image
+
+    def test_geometry_requires_one_wide_line(self):
+        self.assertTrue(handwriting_lines.is_auto_line(self.image()))
+        self.assertFalse(handwriting_lines.is_auto_line(self.image(stacked=True)))
+        self.assertFalse(handwriting_lines.is_auto_line(self.image().crop((0, 0, 140, 50))))
+
+    def test_opt_in_uses_the_whole_frame_before_print(self):
+        body = BytesIO()
+        self.image().save(body, format="PNG")
+        reader = Mock()
+        reader.read.return_value = ("כתב יד", 0.4)
+        with patch.object(handwriting_lines, "_reader", return_value=reader), patch(
+                "heocr.ocr.line_crop.read_line_crop", side_effect=AssertionError("print route ran")):
+            doc = extract(body.getvalue(), handwriting_auto_line=True)
+        self.assertEqual(doc.text.strip(), "כתב יד")
+        self.assertEqual(reader.read.call_args.args[0].size, (360, 50))
+        self.assertEqual(doc.pages[0].signals["handwriting_auto_line"], {"eligible": True, "chosen": True})
+
+    def test_empty_read_leaves_the_image_for_ordinary_ocr(self):
+        doc = document()
+        page = Page(0, 360, 50, "T5", "none")
+        with patch.object(handwriting_lines, "_reader", return_value=StandIn("")):
+            self.assertFalse(handwriting_lines.read_auto_line(doc, page, self.image(), 1.0))
+        self.assertEqual(doc.pages, [])
+        self.assertEqual(page.signals["handwriting_auto_line"], {"eligible": True, "chosen": False})

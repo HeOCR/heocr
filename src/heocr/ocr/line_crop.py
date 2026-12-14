@@ -175,9 +175,10 @@ def _without_cut_neighbours(groups, rows, height):
     return [group for group in groups if not any(group is edge for edge in cut)], cut
 
 
-def text_band(image, *, veto: bool = True) -> tuple[int, int, int, int] | None:
+def text_band(image, *, veto: bool = True, allow_cut_neighbours: bool = True) -> tuple[int, int, int, int] | None:
     """Bound the ink of one horizontal text band, in the original image pixels.
-    ``veto=False`` skips the stacked-lines test (the band of 0.4.8)."""
+    ``veto=False`` skips the stacked-lines test (the band of 0.4.8).
+    ``allow_cut_neighbours=False`` requires a band without detected text at its edges."""
     if image.width < 3 * image.height or image.height < 5:
         return None
 
@@ -202,7 +203,9 @@ def text_band(image, *, veto: bool = True) -> tuple[int, int, int, int] | None:
     # separated by the whitespace between lines.
     groups = np.split(occupied, np.flatnonzero(np.diff(occupied) > max(2, .06 * sample.height)) + 1)
     groups = [group for group in groups if rows[group].sum() >= .13 * rows[occupied].sum()]
-    groups, cut = _without_cut_neighbours(groups, rows, sample.height)
+    cut = []
+    if allow_cut_neighbours:
+        groups, cut = _without_cut_neighbours(groups, rows, sample.height)
     if len(groups) != 1 or (veto and _stacked_lines(sample)):
         return None
     if _lines_under_speckle(image):

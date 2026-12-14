@@ -1040,6 +1040,11 @@ NC reader. It also works as `extract(image, handwriting_nc=True, handwriting_nc_
 CC BY-NC-SA 4.0. An empty or unavailable reading is recorded as unread. For a scan containing multiple lines,
 use the segmented handwriting page path below.
 
+For a folder of handwriting scans or line crops, opt into `--hw-auto-line`. Add `--hw-nc` or
+`--hw-nc-bundle DIR` to use the non-commercial reader, or use the bundled reader. On a wide single-frame image
+with one detected ink band, the selected handwriting reader reads the full image first. Images it declines return
+to ordinary OCR. The Python option is `handwriting_auto_line=True`.
+
 ## Experimental handwriting OCR
 
 Install the optional Kraken 7.2 runtime with `pip install '.[handwriting]'` from the repository. Use local, authorized model weights and their SHA-256 pins. HeOCR reads them offline. The optional runtime and its dependencies have their own licence terms.
