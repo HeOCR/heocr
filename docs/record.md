@@ -300,6 +300,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `ocr_short_text_unread` (marks that look like such a piece but whose readings do not agree; each has an `unread` entry of that name with its box, the coverage key of the same name counts them, and the page's status is `partial`);
   - `ocr_call_failed` (a page, and the document, where a Tesseract call failed or timed out; the page's `signals.ocr_calls_failed` counts them);
   - `latin_from_second_reading` (an aligned Latin run from the English page pass was confirmed by a stock Hebrew/English line read; `ocr.latin_runs_reread` counts the replacements);
+  - `redaction_box` (page flag): the scan under a partial OCR layer shows flat, dark filled boxes (fields blacked out) where the layer has no text; they hold no text and are not read (`coverage.redaction_boxes` counts them);
   - `from_image_region`, `layer_text_masked`, `repeated_image_text`.
 - **Tables:**
   - `table_detector_ppdoclayout_plus` (the pinned PP-DocLayout_plus-L region detector ran on this page, including when it found no table);
@@ -389,6 +390,6 @@ The CLI prints unread entries to stderr unless `--quiet` is set. A successful ex
 
 On mixed PDF pages, `coverage.image_regions_partial` counts regions with a localized omission or an uncertain raster line. `coverage.selection_safe` is false when a page has unread content or needs OCR for its image regions.
 
-When a kept OCR layer is short for its scan's ink, the rest of the scan is read around the layer (`coverage.layer_scan_rest_read`, blocks flagged `layer_scan_rest_read`), and `ocr_short_for_ink` is reported only if `coverage.layer_scan_ink_outside_after_ocr`, the share of the scan's dense ink still outside every line, stays at 10% or more, or a row stays unread.
+When a kept OCR layer is short for its scan's ink, the rest of the scan is read around the layer (`coverage.layer_scan_rest_read`, blocks flagged `layer_scan_rest_read`), and `ocr_short_for_ink` is reported only if `coverage.layer_scan_ink_outside_after_ocr`, the share of the scan's dense ink still outside every line, stays at 10% or more, or a row stays unread. The page is read once from its rendering, so a scan drawn twice (a sharp scan over a coarse copy) is not read twice, and an image drawn over the scan is read with it (`coverage.image_regions_in_layer_scan_rest` counts these, within `image_regions_no_ocr_needed`). A flat, dark filled box on paper in that rest (a field blacked out on the scan) is not read: OCR would give a symbol or two for it. The page is flagged `redaction_box` and `coverage.redaction_boxes` counts them; such a box counts as covered in `coverage.layer_scan_ink_outside_after_ocr`.
 
 What is **no loss** is counted in `coverage`, not listed here: an image region whose text is already in the layer (`image_regions_text_in_layer`), a blank one (`image_regions_blank`), the scan under a kept OCR layer (`image_regions_layer_scan`), and a repeated image (`image_regions_repeated`).

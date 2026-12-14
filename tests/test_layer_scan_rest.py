@@ -144,6 +144,180 @@ class LayerScanRestTests(unittest.TestCase):
         self.assertFalse([call for call in calls if "--psm" in call and call[call.index("--psm") + 1] == "3"])
 
 
+# Blacked-out fields on the part of the scan the layer lacks: a plain box and one of two joined strokes, in points
+# from the top. The page reading "finds" a symbol on each, as a real reader does on a solid black box.
+REDACTED = [[[400, 560, 460, 600]], [[400, 620, 460, 640], [415, 636, 460, 662]]]
+JUNK = "\u20aa"
+
+
+def redacted(image: Image.Image) -> Image.Image:
+    image = image.copy()
+    draw = ImageDraw.Draw(image)
+    for parts in REDACTED:
+        for box in parts:
+            draw.rectangle([round(v * K) for v in box], fill=0)
+    return image
+
+
+def add_junk(path: Path) -> None:
+    """The page reading with a symbol read on each blacked-out field, in a paragraph of its own."""
+    rows = path.read_text(encoding="utf-8").splitlines()
+    for n, parts in enumerate(REDACTED):
+        x0, y0 = min(b[0] for b in parts), min(b[1] for b in parts)
+        x1, y1 = max(b[2] for b in parts), max(b[3] for b in parts)
+        box = [round(v * R) for v in (x0, y0, x1, y1)]
+        rows.append(f"5\t1\t2\t1\t{n + 1}\t1\t{box[0]}\t{box[1]}\t{box[2] - box[0]}\t{box[3] - box[1]}\t91.0\t{JUNK}")
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+def repeats(doc: heocr.Document) -> list:
+    """Pairs of blocks with the same page, the same box (to a point) and the same text."""
+    found = []
+    for i, block in enumerate(doc.blocks):
+        for other in doc.blocks[i + 1:]:
+            if (block.page == other.page and block.text == other.text and block.bbox and other.bbox
+                    and all(abs(a - b) <= 1 for a, b in zip(block.bbox, other.bbox))):
+                found.append((block.text, other.text))
+    return found
+
+
+class LayerScanRestOnceTests(unittest.TestCase):
+    """The rest of the scan is read once, and a blacked-out field on it is not read as text."""
+
+    setUp = LayerScanRestTests.setUp
+
+    def read(self, image: Image.Image, *, under: Image.Image | None = None, over=()) -> heocr.Document:
+        rasters = ([(0, 0, 595, 842, under)] if under is not None else []) + [(0, 0, 595, 842, image), *over]
+        page = PdfPage(lines=layer(), invisible=True, rasters=rasters)
+        return heocr.extract(make_pdf([page]), tesseract=FAKE, ocr_model="heb")
+
+    def test_a_scan_drawn_twice_is_read_once(self) -> None:
+        # A compressed PDF can draw its page twice: a coarse copy, and the sharp scan over it.
+        image = scan()
+        doc = self.read(image, under=image.resize((image.width // 2, image.height // 2)))
+        page = doc.pages[0]
+        self.assertEqual(page.coverage["image_regions_layer_scan"], 2)
+        self.assertEqual(page.coverage["layer_scan_rest_read"], 1)
+        self.assertEqual(repeats(doc), [])
+        self.assertEqual(doc.text.count(PARAGRAPH), 1)
+        self.assertEqual(sum(block.kind == "table" for block in doc.blocks), 1)
+        self.assertEqual(page.coverage["image_region_tables"], 1)
+        counts = page.coverage
+        self.assertEqual(counts["image_regions"], counts["image_regions_ocr"] + counts["image_regions_small"]
+                         + counts["image_regions_unread"] + counts["image_regions_no_ocr_needed"])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_an_image_over_the_scan_is_read_once(self) -> None:
+        # The paragraph is in a picture of its own drawn over the scan: the rest reading reads it, not the region's.
+        full = scan()
+        x0, y0, x1, y1 = PARAGRAPH_BOX
+        patch = full.crop([round(v * K) for v in (x0 - 50, y0 - 20, x1 + 50, y1 + 20)])
+        doc = self.read(scan(paragraph=False), over=[(x0 - 50, 842 - y1 - 20, x1 - x0 + 100, y1 - y0 + 40, patch)])
+        page = doc.pages[0]
+        self.assertEqual(page.coverage["image_regions_in_layer_scan_rest"], 1)
+        self.assertEqual(doc.text.count(PARAGRAPH), 1)
+        self.assertEqual(repeats(doc), [])
+        counts = page.coverage
+        self.assertEqual(counts["image_regions"], counts["image_regions_ocr"] + counts["image_regions_small"]
+                         + counts["image_regions_unread"] + counts["image_regions_no_ocr_needed"])
+
+    def test_a_blacked_out_field_is_not_read(self) -> None:
+        add_junk(Path(os.environ["FAKE_TSV"]))
+        with mock.patch.dict(os.environ, {"FAKE_TSV_ON_INK": "1"}):
+            doc = self.read(redacted(scan()))
+        page = doc.pages[0]
+        self.assertNotIn(JUNK, doc.text)
+        self.assertEqual(page.coverage["redaction_boxes"], 2)
+        self.assertIn("redaction_box", page.flags)
+        # The rest is read as before, and the fields leave no ink unread.
+        self.assertIn(PARAGRAPH, doc.text)
+        self.assertEqual(sum(block.kind == "table" for block in doc.blocks), 1)
+        self.assertNotIn("ocr_short_for_ink", page.flags)
+        self.assertEqual(page.coverage["status"], "read")
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_a_layer_short_only_by_a_blacked_out_field_is_read(self) -> None:
+        # The layer holds all the page's text; a large blacked-out field is the only ink outside it. It is not
+        # read (no page reading is called for), and it is not reported as text the layer lacks.
+        image = scan(table=False, paragraph=False)
+        ImageDraw.Draw(image).rectangle([round(v * K) for v in (150, 300, 450, 420)], fill=0)
+        doc = self.read(image)
+        page = doc.pages[0]
+        self.assertGreaterEqual(page.coverage["layer_scan_ink_outside_share"], .1)
+        self.assertEqual((page.coverage["redaction_boxes"], page.coverage["layer_scan_ink_outside_after_ocr"]), (1, 0.0))
+        self.assertNotIn("ocr_short_for_ink", page.flags)
+        self.assertEqual((page.coverage["status"], doc.unread), ("read", []))
+        self.assertEqual([block.source for block in doc.blocks], ["text_layer", "text_layer"])
+        calls = [json.loads(line) for line in Path(os.environ["FAKE_LOG"]).read_text(encoding="utf-8").splitlines()]
+        self.assertFalse([call for call in calls if "--psm" in call and call[call.index("--psm") + 1] == "3"])
+
+    def test_without_blacked_out_fields_nothing_is_flagged(self) -> None:
+        with mock.patch.dict(os.environ, {"FAKE_TSV_ON_INK": "1"}):
+            doc = self.read(scan())
+        self.assertNotIn("redaction_boxes", doc.pages[0].coverage)
+        self.assertNotIn("redaction_box", doc.pages[0].flags)
+        self.assertIn(PARAGRAPH, doc.text)
+
+
+class SolidDarkBoxTests(unittest.TestCase):
+    """What counts as a blacked-out field: a flat dark fill on paper, never text, a rule or a picture."""
+
+    SCALE = 300 / 72
+
+    def boxes(self, draw_on) -> list:
+        from heocr.pdf import regiontext
+
+        image = Image.new("L", (round(300 * self.SCALE), round(200 * self.SCALE)), 250)
+        draw_on(ImageDraw.Draw(image), image)
+        return regiontext.solid_dark_boxes(image, self.SCALE)
+
+    def at(self, *box):
+        return [round(v * self.SCALE) for v in box]
+
+    def test_a_black_box_and_joined_strokes_are_found(self) -> None:
+        def draw(d, _):
+            d.rectangle(self.at(40, 40, 100, 70), fill=0)
+            d.rectangle(self.at(150, 40, 220, 60), fill=10)
+            d.rectangle(self.at(170, 56, 220, 90), fill=10)
+        found = self.boxes(draw)
+        self.assertEqual(len(found), 2)
+        for got, want in zip(sorted(found), [self.at(40, 40, 100, 70), self.at(150, 40, 220, 90)]):
+            self.assertTrue(all(abs(a - b) <= 3 for a, b in zip(got, want)), (got, want))
+
+    def test_light_text_on_a_dark_bar_is_not(self) -> None:
+        def draw(d, _):
+            d.rectangle(self.at(30, 40, 270, 70), fill=20)
+            x0, y0, x1, y1 = self.at(60, 48, 240, 62)
+            for x in range(x0, x1, 14):  # letter strokes, in white
+                d.rectangle([x, y0, x + 4, y1], fill=255)
+        self.assertEqual(self.boxes(draw), [])
+
+    def test_rules_bullets_and_bold_letters_are_not(self) -> None:
+        def draw(d, _):
+            d.rectangle(self.at(20, 30, 280, 33), fill=0)  # a thick rule
+            d.rectangle(self.at(20, 60, 25, 65), fill=0)  # a square bullet
+            d.rectangle(self.at(60, 60, 66, 120), fill=0)  # the stem of a large bold letter
+            d.rectangle(self.at(20, 140, 23, 190), fill=0)  # an upright rule
+        self.assertEqual(self.boxes(draw), [])
+
+    def test_the_dark_part_of_a_picture_is_not(self) -> None:
+        import random
+
+        rng = random.Random(7)
+
+        def draw(d, image):
+            # A photo: a mid-grey scene with a dark, flat area inside it; and a dark area of uneven grey on paper.
+            d.rectangle(self.at(20, 20, 160, 180), fill=120)
+            d.rectangle(self.at(50, 60, 120, 120), fill=15)
+            x0, y0, x1, y1 = self.at(190, 40, 280, 120)
+            for y in range(y0, y1):
+                for x in range(x0, x1, 3):
+                    image.putpixel((x, y), rng.randrange(0, 85))
+                    image.putpixel((x + 1, y), rng.randrange(0, 85))
+                    image.putpixel((x + 2, y), rng.randrange(0, 85))
+        self.assertEqual(self.boxes(draw), [])
+
+
 # A made-up page for a real Tesseract, built here: a scan whose invisible layer holds only its first and last lines;
 # under it, a heading in light letters on a dark bar, two rows and a one-word answer, a ruled table of signed sums, a
 # sentence and a round mark. Every string is invented.

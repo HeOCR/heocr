@@ -137,6 +137,7 @@ class LayerScanBarTests(unittest.TestCase):
         recovered = [block for block in doc.blocks if "layer_scan_row_recovered" in block.flags]
         self.assertEqual(sorted(block.text for block in recovered), sorted(["כן", "כותרת על פס", "שאלה לדוגמה"]))
         self.assertEqual(sorted(seen), sorted(["כן", "כותרת על פס", "שאלה לדוגמה"]))
+        self.assertNotIn("redaction_box", doc.pages[0].flags)  # a dark bar with text is no blacked-out field
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
     def test_recovered_rows_are_read_top_to_bottom(self) -> None:
