@@ -427,6 +427,7 @@ def _centre(row) -> float:
 HEADER_LINES = 3  # lines of column names over a table read in pieces
 HEADER_WORDS = 5  # words of one column's name in one line
 HEADER_GAP = 1.5  # line heights between a line of names and the row under it
+HEADER_SPLIT_GAPS = 2.0  # word gaps of the page: the narrowest gap between two cells of a line read across the columns
 
 
 def with_header_lines(tables: list[TableRows], lines: list[OcrLine], rtl: bool) -> list[TableRows]:
@@ -436,11 +437,14 @@ def with_header_lines(tables: list[TableRows], lines: list[OcrLine], rtl: bool) 
     stands over, or the nearest. The climb starts at the line just above the table and stops at the first line that is
     not one (a title, a paragraph). A line that names fewer columns than the line above it goes on that line's cells (a
     wrapped name); the topmost line must name two columns at least. A line with figures in two of its cells is a row of
-    the table that was read as one line, and joins it as a body row; above a line of names the climb stops at one."""
+    the table that was read as one line, and joins it as a body row; above a line of names the climb stops at one. Where
+    the line's words pass from one cell to the next the gap between them is wider than a word gap (``HEADER_SPLIT_GAPS``
+    of the page's): a line of prose whose last words happen to stand over another column is a paragraph, not a row."""
     heights = [line.bbox[3] - line.bbox[1] for line in lines if line.bbox[3] > line.bbox[1]]
     if not tables or not heights:
         return tables
     height = statistics.median(heights)
+    word_gap = _word_gap(lines, height)
     taken = {id(line) for table in tables for line in table.lines}
     for table in sorted(tables, key=lambda t: t.bbox[1]):
         width = max(len(row) for row in table.rows)
@@ -472,6 +476,11 @@ def with_header_lines(tables: list[TableRows], lines: list[OcrLine], rtl: bool) 
                 cells.setdefault(max(range(width), key=lambda c: o_[c]), []).append(w)  # its column, or the nearest
             if any(len(ws) > HEADER_WORDS for ws in cells.values()):
                 break
+            column = {id(w): c for c, ws in cells.items() for w in ws}
+            by_x = sorted(words, key=lambda w: w.bbox[0])
+            if any(column[id(a)] != column[id(b)] and b.bbox[0] - a.bbox[2] < HEADER_SPLIT_GAPS * word_gap
+                   for a, b in zip(by_x, by_x[1:])):
+                break  # cells parted by no more than a word gap: a line of prose over the columns, not a row of them
             figures = sum(any(_AMOUNT.fullmatch(w.text.strip('()"\'׳״')) for w in ws) for ws in cells.values()) >= 2
             if figures and any(not f for _, _, f in found):
                 break  # figures above the names: another table, or none
@@ -499,6 +508,15 @@ def with_header_lines(tables: list[TableRows], lines: list[OcrLine], rtl: bool) 
         table.lines += [p.line for row, _, _ in found for p in row]
         taken.update(id(p.line) for row, _, _ in found for p in row)
     return tables
+
+
+def _word_gap(lines: list[OcrLine], height: float) -> float:
+    """The page's gap between two words of a line: the median of the gaps inside lines narrower than a line height."""
+    gaps = []
+    for line in lines:
+        xs = sorted((w.bbox[0], w.bbox[2]) for w in line.words)
+        gaps += [b[0] - a[1] for a, b in zip(xs, xs[1:]) if 0 < b[0] - a[1] < height]
+    return statistics.median(gaps) if gaps else height / 3
 
 
 def split_table_sidebar(table: TableRows, scale: float, rtl: bool) -> tuple[TableRows, list[OcrLine]] | None:
