@@ -388,6 +388,7 @@ class Document:
     _handwriting_auto_line: bool = field(default=False, repr=False, compare=False)
     _handwriting_nc: Any = field(default=None, repr=False, compare=False)  # opt-in non-commercial line reader: True (released) or a local bundle folder
     _handwriting_nc_line: bool = field(default=False, repr=False, compare=False)  # caller declares a single handwritten line
+    _handwriting_nc_half_char_lm: bool = field(default=False, repr=False, compare=False)
     _table_proposer: Any = field(default=None, repr=False, compare=False)  # optional TableFormer proposer (D3g)
     _pdf_inline_brackets: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _pdf_body: Any = field(default=None, repr=False, compare=False)  # the PDF's bytes, kept only for the proposer

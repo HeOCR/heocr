@@ -97,6 +97,7 @@ def extract(
     handwriting_auto_line: bool = False,
     handwriting_nc: bool | str | Path | None = None,
     handwriting_nc_line: bool = False,
+    handwriting_nc_half_char_lm: bool = False,
     reading_order: str = "network",
     pdf_inline_brackets: bool = False,
     ocr_router: str | None = None,
@@ -197,6 +198,7 @@ def extract(
     files are licensed CC BY-NC-SA 4.0: non-commercial use only. The record names the reader and its licence.
     ``handwriting_nc_line=True`` requires that reader and declares a single-frame image to be one handwritten
     line. It reads the whole image with the NC reader. An empty or unavailable result is reported as unread.
+    ``handwriting_nc_half_char_lm=True`` halves the character language model's contribution during NC decoding.
     ``vlm`` (a ``VlmConfig``; opt-in) reads every page heocr read by OCR again with a whole-page vision model with a
     pinned HeOCR adapter, and keeps per page either that reading or heocr's, by the v02 router (``heocr.ocr.vlm``).
     Its heavy mode (the default) is Qwen3-VL-32B on vLLM, which needs ``heocr[heavy]`` and one 80 GB CUDA GPU, and is
@@ -402,6 +404,8 @@ def extract(
     ``time_limit_reached``. Numbers left unchecked flag ``numbers_not_checked``.
     """
     started = contract._now()
+    if handwriting_nc_half_char_lm and not (ocr and handwriting_lines and handwriting_nc):
+        raise ValueError("handwriting_nc_half_char_lm needs OCR, handwriting lines and an NC handwriting reader")
     if handwriting_nc_line:
         if not (ocr and handwriting_lines and handwriting_nc):
             raise ValueError("handwriting_nc_line needs OCR, handwriting lines and an NC handwriting reader")
@@ -792,6 +796,9 @@ def extract(
                 doc._handwriting_nc = handwriting_nc
         else:
             doc.options["ocr"]["handwriting_lines"] = False
+    if doc._handwriting_nc and handwriting_nc_half_char_lm:
+        doc._handwriting_nc_half_char_lm = True
+        doc.options["ocr"]["handwriting_nc_half_char_lm"] = True
     if ocr and _ocr_fallback_to_stock:
         doc._ocr_settings["fallback_to_stock"] = True
     if ocr_layout is not None:

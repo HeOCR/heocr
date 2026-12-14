@@ -99,7 +99,8 @@ def _reader(doc):
             try:
                 from heocr.ocr.handwriting_nc import load
 
-                reader, tool, pins = load(None if doc._handwriting_nc is True else doc._handwriting_nc)
+                reader, tool, pins = load(None if doc._handwriting_nc is True else doc._handwriting_nc,
+                                          half_char_lm=doc._handwriting_nc_half_char_lm)
                 doc.__dict__["_handwriting_lines_tool"] = tool
                 doc.components[f"handwriting_reader:{tool}"] = pins["backbone.fp16.onnx"]
                 doc.components["handwriting_reader_licence"] = reader.licence

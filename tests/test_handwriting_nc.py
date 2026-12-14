@@ -5,7 +5,7 @@ import struct
 import tempfile
 from pathlib import Path
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
@@ -14,7 +14,7 @@ from heocr import extract, validate
 from heocr.cli import _parser as build_parser
 from heocr.cli import main
 from heocr.contract import Document
-from heocr.handwriting_page import HandwritingPageConfig
+from heocr.handwriting_page import HandwritingPageConfig, HandwritingPageReader
 from heocr.models import HANDWRITING_NC_FILES, download, files_for
 from heocr.ocr import handwriting_lines, handwriting_nc as nc
 
@@ -70,6 +70,17 @@ class Options(TestCase):
         pins = HandwritingPageConfig("kraken-blla", reader_nc=True).provenance()
         self.assertEqual(pins["reader"], "heocr-reader-handwriting-nc-v1.0")
         self.assertEqual(pins["reader_licence"], "CC-BY-NC-SA-4.0")
+        with self.assertRaisesRegex(ValueError, "requires an NC handwriting reader"):
+            HandwritingPageConfig("kraken-blla", reader_nc_half_char_lm=True)
+        config = HandwritingPageConfig("kraken-blla", reader_nc=True, reader_nc_half_char_lm=True)
+        self.assertTrue(config.provenance()["reader_nc_half_char_lm"])
+        page_reader = HandwritingPageReader(config)
+        reader = StandIn()
+        with (patch("heocr.handwriting_page.load_segmenter"),
+              patch("heocr.ocr.handwriting_nc.load", return_value=(reader, "local NC", {})) as load):
+            page_reader._load()
+        load.assert_called_once_with(None, half_char_lm=True)
+        self.assertIs(page_reader.reader, reader)
 
     def test_one_line_route_loads_the_nc_reader_and_names_it(self):
         doc = Document(sha256="0" * 64, size=1, format="png", format_evidence="test")
@@ -77,7 +88,7 @@ class Options(TestCase):
         with patch("heocr.ocr.handwriting_nc.load", return_value=(StandIn(), "heocr-reader-handwriting-nc v1.0",
                                                                    {"backbone.fp16.onnx": "sha256:" + "1" * 64})) as load:
             self.assertIsInstance(handwriting_lines._reader(doc), StandIn)
-        load.assert_called_once_with(None)
+        load.assert_called_once_with(None, half_char_lm=False)
         self.assertEqual(handwriting_lines._tool(doc), "heocr-reader-handwriting-nc v1.0")
         self.assertEqual(doc.components["handwriting_reader_licence"], "CC-BY-NC-SA-4.0")
 
@@ -87,6 +98,20 @@ class Options(TestCase):
         with tempfile.TemporaryDirectory() as cache, patch.dict("os.environ", {"HEOCR_MODELS": cache}):
             self.assertIsNone(handwriting_lines._reader(doc))
         self.assertIn("handwriting_reader_unavailable", doc.flags)
+
+    def test_half_char_lm_changes_only_its_decoder_weight(self):
+        model = Mock()
+        model.logprobs.return_value = np.zeros((2, 2), dtype=np.float32)
+        image = np.zeros((8, 16), dtype=np.uint8)
+        lm, words = Mock(), Mock()
+        baseline = nc.Reader(model, ["", "א"], lm, words)
+        half = nc.Reader(model, ["", "א"], lm, words, half_char_lm=True)
+        with patch("heocr.ocr.handwriting_nc.beam_search", return_value=[1]) as beam:
+            self.assertEqual(baseline.read_view(image)[0], "א")
+            self.assertEqual(half.read_view(image)[0], "א")
+        self.assertEqual(beam.call_args_list[0].kwargs["lm_weight"], 0.4)
+        self.assertEqual(beam.call_args_list[1].kwargs["lm_weight"], 0.2)
+        self.assertEqual(beam.call_args_list[1].kwargs, beam.call_args_list[0].kwargs | {"lm_weight": 0.2})
 
 
 class DeclaredLine(TestCase):
@@ -128,13 +153,16 @@ class DeclaredLine(TestCase):
             root = Path(directory)
             source, output = root / "line.png", root / "out.txt"
             source.write_bytes(self.png())
-            self.assertEqual(main([str(source), "--hw-nc-bundle", str(root), "--hw-nc-line", "-o", str(output)]), 0)
+            self.assertEqual(main([str(source), "--hw-nc-bundle", str(root), "--hw-nc-line", "--hw-nc-half-char-lm",
+                                   "-o", str(output)]), 0)
             self.assertEqual(output.read_text(encoding="utf-8").strip(), "כתב יד")
-        load.assert_called_once_with(root)
+        load.assert_called_once_with(root, half_char_lm=True)
 
     def test_requires_an_nc_reader_and_single_frame(self):
         with self.assertRaisesRegex(ValueError, "NC handwriting reader"):
             extract(self.png(), handwriting_nc_line=True)
+        with self.assertRaisesRegex(ValueError, "NC handwriting reader"):
+            extract(self.png(), handwriting_nc_half_char_lm=True)
         stream = io.BytesIO()
         image = Image.new("L", (8, 8))
         image.save(stream, format="TIFF", save_all=True, append_images=[image.copy()])

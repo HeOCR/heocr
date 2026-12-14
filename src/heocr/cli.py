@@ -169,6 +169,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="like --hw-nc, with a local NC bundle: DIR holds its five files and PINS.json")
     parser.add_argument("--hw-nc-line", action="store_true",
                         help="read a single-frame image as one handwritten line, using --hw-nc or --hw-nc-bundle")
+    parser.add_argument("--hw-nc-half-char-lm", action="store_true",
+                        help="halve the character language model weight when using --hw-nc or --hw-nc-bundle")
     parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
                         help="opt into experimental OCR routing for a declared capture")
     parser.add_argument("--ocr-router", choices=("v2", "specialist"),
@@ -406,7 +408,8 @@ def _main(argv: list[str] | None = None) -> int:
                 raise ValueError("--hw-page-path and --handwriting are two routes: choose one")
             handwriting = HandwritingPageConfig(
                 args.hw_page_path, args.hw_page_mode or "force", args.hw_page_segmenter, args.hw_page_segmenter_sha256,
-                args.hw_page_reader, args.hw_page_reader_sha256, reader_nc=args.hw_nc_bundle or args.hw_nc or None)
+                args.hw_page_reader, args.hw_page_reader_sha256, reader_nc=args.hw_nc_bundle or args.hw_nc or None,
+                reader_nc_half_char_lm=args.hw_nc_half_char_lm)
         elif any(value is not None for value in (args.hw_page_mode, args.hw_page_segmenter, args.hw_page_segmenter_sha256,
                                                  args.hw_page_reader, args.hw_page_reader_sha256)):
             raise ValueError("the --hw-page-* options require --hw-page-path SEGMENTER")
@@ -456,6 +459,8 @@ def _main(argv: list[str] | None = None) -> int:
                 handwriting_auto_line=args.hw_auto_line,
                 handwriting_nc=args.hw_nc_bundle or args.hw_nc or None,
                 handwriting_nc_line=args.hw_nc_line,
+                handwriting_nc_half_char_lm=args.hw_nc_half_char_lm and (
+                    args.hw_page_path is None or (args.hw_page_mode == "auto" and args.handwriting_lines)),
                 reading_order=args.reading_order,
                 pdf_inline_brackets=args.pdf_inline_brackets,
                 ocr_router=args.ocr_router,

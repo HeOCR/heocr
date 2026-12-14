@@ -298,6 +298,7 @@ class HandwritingPageConfig:
     replace the bundled line reader with a local ONNX file of the same inputs and outputs. ``reader_nc`` (opt-in)
     replaces it with the non-commercial line reader instead: ``True`` for heocr-reader-handwriting-nc (CC BY-NC-SA
     4.0), or the folder of a local NC bundle (``heocr.ocr.handwriting_nc.load``).
+    ``reader_nc_half_char_lm=True`` halves the character language model's contribution for that reader.
     """
 
     segmenter: Literal["kraken-blla", "kraken-own", "heocr"]
@@ -307,6 +308,7 @@ class HandwritingPageConfig:
     reader_model: str | Path | None = None
     reader_sha256: str | None = None
     reader_nc: bool | str | Path | None = None
+    reader_nc_half_char_lm: bool = False
 
     def __post_init__(self):
         if self.segmenter not in SEGMENTERS:
@@ -331,6 +333,8 @@ class HandwritingPageConfig:
             raise ValueError("a local handwriting line reader needs its model file and its lowercase SHA-256 together")
         if self.reader_nc and self.reader_model is not None:
             raise ValueError("give either a local handwriting line reader or the NC reader, not both")
+        if self.reader_nc_half_char_lm and not self.reader_nc:
+            raise ValueError("reader_nc_half_char_lm requires an NC handwriting reader")
 
     def provenance(self) -> dict:
         from heocr.models import HANDWRITING_READER
@@ -347,6 +351,8 @@ class HandwritingPageConfig:
             else:
                 pins["reader"] = "local-nc"
             pins["reader_licence"] = "CC-BY-NC-SA-4.0"
+            if self.reader_nc_half_char_lm:
+                pins["reader_nc_half_char_lm"] = True
         elif self.reader_model is None:
             pins["reader"] = HANDWRITING_READER.public_id
             pins["reader_sha256"] = f"sha256:{HANDWRITING_READER.sha256}"
@@ -478,7 +484,8 @@ class HandwritingPageReader:
                     from heocr.ocr.handwriting_nc import load
 
                     self.reader, self.nc_tool, self.nc_pins = load(
-                        None if self.config.reader_nc is True else self.config.reader_nc)
+                        None if self.config.reader_nc is True else self.config.reader_nc,
+                        half_char_lm=self.config.reader_nc_half_char_lm)
                 else:
                     self.reader = load_line_reader(self.config.reader_model, self.config.reader_sha256)
             except Exception:
