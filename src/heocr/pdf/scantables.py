@@ -1,6 +1,6 @@
 """Tables on scanned pages found by a small page detector (optional: ``ocr_scan_tables``).
 
-The detector (``models_data/scan_tables.onnx``, heocr-scan-table-detector v0.1) sees the whole upright page,
+The detector (``models_data/scan_tables.onnx``, heocr-scan-table-detector v1.2) sees the whole upright page,
 grey and scaled down to 384 × 512, and gives a box for each physical table on it. Its frame may be open and its
 rules partial or missing, which the ruling-based searches need. The grid inside a box is made from the words the
 page OCR already read: columns from the vertical rules in the box or else from the gaps no word crosses, rows from
@@ -19,9 +19,9 @@ from statistics import median
 
 from heocr.pdf.ocrrows import Piece, TableRows
 
-SHA256 = "9e618729432661749d0e1d951317108903818cc25bc32eaab389d1866db517cd"  # scan_tables.onnx, v0.1
+SHA256 = "f576d4010deadd3068c88d6ad175efb2d90f594d698da2372262e581e61b5749"  # scan_tables.onnx, v1.2
 PATH = os.environ.get("HEOCR_SCAN_TABLES", str(Path(__file__).resolve().parent.parent / "models_data" / "scan_tables.onnx"))
-NAME = "heocr-scan-table-detector-v0.1"
+NAME = "heocr-scan-table-detector-v1.2"
 
 WIDTH, HEIGHT, STRIDE = 384, 512, 16  # the model's page, and the step of its grid of centres
 SCORE = 0.25  # a centre of a table at least this sure
@@ -102,7 +102,7 @@ def detect(image) -> list[tuple[float, list[float]]]:
 
     ink, place = page_tensor(image)
     heat, ltrb = _session(PATH).run(["center_logits", "box_ltrb"],
-                                    {"page_ink": ink, "pair_features": np.zeros((1, 84), dtype=np.float32)})
+                                    {"page_ink": ink, "pair_features": np.zeros((1, LINK_DIM), dtype=np.float32)})
     rows, cols = HEIGHT // STRIDE, WIDTH // STRIDE
     scores = 1 / (1 + np.exp(-np.clip(heat[0].reshape(rows, cols), -40, 40)))
     padded = np.pad(scores, 1, constant_values=-1)
@@ -321,43 +321,81 @@ def find(image, lines, scale: float, rtl: bool, unruled: list[TableRows], ruled_
     return rest + kept, scores
 
 
-BINS = 24  # columns of a table's ink profile, for the link head
+BINS = 32  # columns of a table's ink signature, for the link head
+LINK_DIM = 137  # values the link head takes for a pair of tables
 
 
-def _profile(ink, box, tail: bool):
-    """The ink of a band of a table box (the model's canvas, box in its shares), across in ``BINS`` columns: the
-    bottom of the box (``tail``) or its top."""
+def _resize_ink(ink, size):
+    import numpy as np
+    from PIL import Image
+
+    if ink.size == 0:
+        return np.zeros(size[::-1], dtype=np.float32)
+    image = Image.fromarray(np.rint(np.clip(ink, 0, 1) * 255).astype(np.uint8))
+    return np.asarray(image.resize(size, Image.Resampling.BILINEAR), dtype=np.float32) / 255
+
+
+def _correlate(a, b) -> float:
     import numpy as np
 
-    x0, y0, x1, y1 = box[0] * WIDTH, box[1] * HEIGHT, box[2] * WIDTH, box[3] * HEIGHT
-    x0, x1 = max(0, int(x0)), min(WIDTH, int(np.ceil(x1)))
-    y0, y1 = max(0, int(y0)), min(HEIGHT, int(np.ceil(y1)))
-    if x1 - x0 < BINS or y1 - y0 < 8:
-        return np.zeros(BINS, dtype=np.float32)
-    band = y1 - y0
-    a, b = (0.63, 0.96) if tail else (0.04, 0.37)
-    column = ink[0, 0, y0 + int(a * band):y0 + int(b * band), x0:x1].mean(axis=0)
-    return np.asarray([part.mean() for part in np.array_split(column, BINS)], dtype=np.float32)
+    a, b = a.ravel() - a.mean(), b.ravel() - b.mean()
+    den = np.linalg.norm(a) * np.linalg.norm(b)
+    return float(np.dot(a, b) / den) if den > 1e-6 else 0.0
 
 
 def _on_canvas(place: Letterbox, box):
-    sx, sy = place.new_width / place.width, place.new_height / place.height
-    return [(box[0] * sx + place.x) / WIDTH, (box[1] * sy + place.y) / HEIGHT,
-            (box[2] * sx + place.x) / WIDTH, (box[3] * sy + place.y) / HEIGHT]
+    """A box of the page (pixels) on the model's canvas, as shares of it."""
+    import numpy as np
+
+    scale = np.array([place.new_width / place.width, place.new_height / place.height] * 2)
+    return (np.asarray(box, dtype=np.float32) * scale + [place.x, place.y] * 2) / [WIDTH, HEIGHT, WIDTH, HEIGHT]
+
+
+def _signature(ink, box, place: Letterbox):
+    """A table's ink on the canvas: across its columns, how ruled it is, its top rows, and the ink just above and
+    below it (the detector's reference I/O, exactly)."""
+    import numpy as np
+
+    left, top, right, bottom = _on_canvas(place, box) * [WIDTH, HEIGHT, WIDTH, HEIGHT]
+    left, top = int(max(0, left)), int(max(0, top))
+    right, bottom = int(min(WIDTH, np.ceil(right))), int(min(HEIGHT, np.ceil(bottom)))
+    patch = _resize_ink(ink[top:bottom, left:right], (128, 112))
+    patch = np.clip(patch - np.quantile(patch, .20), 0, 1)
+    body = patch[12:108, :]
+    # A ruling line persists over many rows or columns; the lower quartile tells it from single word strokes.
+    vertical = np.quantile(body, .25, axis=0)
+    horizontal = np.quantile(body, .25, axis=1)
+    column = (body.mean(axis=0) * .55 + vertical * .45).reshape(BINS, 4).mean(axis=1)
+    style = [vertical.mean(), horizontal.mean(), np.mean(vertical > .08), np.mean(horizontal > .08)]
+    head = [_resize_ink(patch[:row], (48, 8)) for row in (6, 9, 13)]
+    above = ink[max(0, top - 24):max(0, top - 4), left:right]
+    below = ink[min(HEIGHT, bottom + 4):min(HEIGHT, bottom + 24), left:right]
+    margin = [float(v.mean()) if v.size else 0.0 for v in (above, below)]
+    return column, np.asarray(style, dtype=np.float32), head, margin
 
 
 def link_features(before, after):
     """The link head's input for a table at the foot of one page and one at the head of the next: each is
-    (ink, place, box in the upright page's pixels), as ``page_tensor`` gives ink and place."""
+    (ink, place, box in the upright page's pixels), as ``page_tensor`` gives ink and place. No OCR goes in."""
     import numpy as np
 
     (ink_a, place_a, box_a), (ink_b, place_b, box_b) = before, after
     a = np.asarray(box_a, dtype=np.float32) / ([place_a.width, place_a.height] * 2)
     b = np.asarray(box_b, dtype=np.float32) / ([place_b.width, place_b.height] * 2)
-    x, y = _profile(ink_a, _on_canvas(place_a, box_a), True), _profile(ink_b, _on_canvas(place_b, box_b), False)
-    differences = [abs(a[0] - b[0]), abs(a[2] - b[2]), abs((a[2] - a[0]) - (b[2] - b[0])),
-                   abs(place_a.width / place_a.height - place_b.width / place_b.height)]
-    return np.concatenate((a, b, np.asarray(differences, dtype=np.float32), x, y, abs(x - y))).astype(np.float32)
+    x, u, h, am = _signature(ink_a[0, 0], box_a, place_a)
+    y, v, j, bm = _signature(ink_b[0, 0], box_b, place_b)
+    position = np.linspace(0., 1., 64)
+    absolute_x = np.interp(position, np.linspace(a[0], a[2], BINS), x, left=0, right=0)
+    absolute_y = np.interp(position, np.linspace(b[0], b[2], BINS), y, left=0, right=0)
+    geometry = [abs(a[0] - b[0]) * 10, abs(a[2] - b[2]) * 10, abs((a[2] - a[0]) - (b[2] - b[0])) * 10,
+                abs(place_a.width / place_a.height - place_b.width / place_b.height),
+                1 - a[3], b[1], min(a[2], b[2]) - max(a[0], b[0]),
+                _correlate(x, y), _correlate(absolute_x, absolute_y), np.abs(absolute_x - absolute_y).mean() * 8]
+    corr = [_correlate(i, k) for i in h for k in j]
+    header = [max(corr), float(np.mean(corr)), corr[0], corr[4], corr[8],
+              abs(h[1].mean() - j[1].mean()) * 8, np.abs(h[1] - j[1]).mean() * 8]
+    return np.concatenate((a, b, geometry, x * 8, y * 8, abs(x - y) * 8, header, u * 4, v * 4, abs(u - v) * 4,
+                           am, bm)).astype(np.float32)
 
 
 def continues(before, after) -> float:

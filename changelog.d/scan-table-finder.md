@@ -1,5 +1,5 @@
 - **Tables on scans with an open frame or partial rules (`--ocr-scan-tables`, off by default).** A small detector that
-  comes with heocr (`scan_tables.onnx`, heocr-scan-table-detector v0.1, 252 kB, int8, Apache-2.0) finds each table on
+  comes with heocr (`scan_tables.onnx`, heocr-scan-table-detector v1.2, 267 kB, int8, Apache-2.0) finds each table on
   a scanned page, also where the search for ruled grids finds none or only the inner cells of an open frame. Its
   grid is made from the page's OCR words: columns from vertical rules or from the gaps between words, rows from
   horizontal rules and from the gaps between lines. The tables are flagged `scan_table_detected`, carry
