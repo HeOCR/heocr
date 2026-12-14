@@ -25,10 +25,13 @@ from errno import errorcode
 from math import isfinite
 import os
 import re
+import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from collections import Counter
@@ -147,7 +150,12 @@ _model_files: ContextVar[ExitStack | None] = ContextVar("tesseract_model_files",
 
 @contextmanager
 def _temporary_models():
-    """Remove private model copies when this extraction finishes."""
+    """Remove the temporary model folders made in this scope when it ends.
+
+    Models are normally staged once in the user's cache (``_cached_tessdata``) and nothing is left to remove. Only when
+    that cache cannot be used does a call stage a temporary folder of its own; inside this scope that folder goes when
+    the scope ends, outside it when the process ends.
+    """
     with ExitStack() as files:
         token = _model_files.set(files)
         try:
@@ -174,23 +182,165 @@ def _remove_at_exit(folder: Path) -> None:
         util.Finalize(None, _remove_folder, args=(folder, owner), exitpriority=10)
 
 
+# A model given by name or path runs from a tessdata folder of its own: the model, plus the installation's ``configs``,
+# which Tesseract needs for TSV output once ``--tessdata-dir`` points elsewhere. That folder is made once per model and
+# kept in the user's cache, ``$HEOCR_TESSDATA_CACHE`` or ``<user cache>/heocr/tessdata``, named by the model's sha256,
+# a digest of the configs and the model's name. A new one is built in a ``.staging-`` folder beside it and renamed
+# into place, so concurrent processes never see half a folder and one of them simply wins.
+_STAGING = ".staging-"
+_ASIDE = ".stale-"
+_LEFTOVER_AGE = 24 * 3600  # a staging folder this old belongs to no process that is still copying
+_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]{0,63}")
+_hashes: dict[tuple, str] = {}  # sha256 by (path, device, inode, size, mtime): each model is read once per process
+
+
+def _sha256_of(path: Path) -> str:
+    """``_sha256``, remembered while the file stays the same."""
+    try:
+        info = path.stat()
+    except OSError as exc:
+        raise _io_failure("could not read a tesseract component", exc) from exc
+    key = (os.fspath(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    digest = _hashes.get(key)
+    if digest is None:
+        digest = _sha256(path)
+        if len(_hashes) >= 1024:
+            _hashes.clear()
+        _hashes[key] = digest
+    return digest
+
+
+def _configs_digest(configs: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(configs.rglob("*")):
+        if path.is_file():
+            digest.update(path.relative_to(configs).as_posix().encode("utf-8") + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def _cache_root() -> Path:
+    configured = os.environ.get("HEOCR_TESSDATA_CACHE")
+    if configured:
+        return Path(configured).expanduser()
+    from heocr.models import user_cache_dir
+
+    return user_cache_dir() / "tessdata"
+
+
+def _owned(info: os.stat_result) -> bool:
+    return not hasattr(os, "getuid") or info.st_uid == os.getuid()
+
+
+def _usable_root() -> Path | None:
+    """The cache folder, made private to this user; None when it cannot be made, is a link or is someone else's."""
+    root = _cache_root()
+    try:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = root.lstat()
+        if not stat.S_ISDIR(info.st_mode) or not _owned(info):  # a link is not a folder to lstat
+            return None
+        if hasattr(os, "getuid") and info.st_mode & 0o077:
+            os.chmod(root, 0o700)
+    except OSError:
+        return None
+    return root
+
+
+def _entry_ok(entry: Path, name: str, size: int, sha256: str) -> bool:
+    """A staged folder is whole: ours, no links, the model of the right size and digest, and ``configs/tsv``."""
+    try:
+        info = entry.lstat()
+        model = (entry / f"{name}.traineddata").lstat()
+        if not (stat.S_ISDIR(info.st_mode) and _owned(info) and stat.S_ISREG(model.st_mode) and model.st_size == size):
+            return False
+        if not (stat.S_ISDIR((entry / "configs").lstat().st_mode) and stat.S_ISREG((entry / "configs" / "tsv").lstat().st_mode)):
+            return False
+        return _sha256_of(entry / f"{name}.traineddata") == sha256
+    except (OSError, OcrUnavailable):
+        return False
+
+
+def _remove(path: Path) -> None:
+    if path.is_symlink() or not path.is_dir():
+        path.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(path, True)
+
+
+def _sweep(root: Path) -> None:
+    """Remove staging folders left by processes that were killed while copying."""
+    cutoff = time.time() - _LEFTOVER_AGE
+    try:
+        for path in root.iterdir():
+            if path.name.startswith((_STAGING, _ASIDE)) and path.lstat().st_mtime < cutoff:
+                _remove(path)
+    except OSError:
+        pass
+
+
+def _cached_tessdata(root: Path, model_path: Path, configs: Path, name: str) -> Path:
+    sha256 = _sha256_of(model_path)
+    size = model_path.stat().st_size
+    label = name if _NAME.fullmatch(name) else hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
+    entry = root / f"{sha256[:32]}-{_configs_digest(configs)[:12]}-{label}"
+    if _entry_ok(entry, name, size, sha256):
+        return entry
+    if os.path.lexists(entry):  # damaged (a copy cut short, say): set it aside, then build it again
+        aside = root / f"{_ASIDE}{os.getpid()}-{secrets.token_hex(6)}"
+        try:
+            os.rename(entry, aside)
+        except FileNotFoundError:  # another process got there first
+            pass
+        else:
+            _remove(aside)
+    _sweep(root)
+    staging = Path(tempfile.mkdtemp(prefix=_STAGING, dir=root))
+    try:
+        shutil.copyfile(model_path, staging / f"{name}.traineddata")
+        shutil.copytree(configs, staging / "configs")
+        try:
+            os.rename(staging, entry)
+        except OSError:  # FileExistsError, ENOTEMPTY or, on Windows, PermissionError: another process published it
+            if not _entry_ok(entry, name, size, sha256):
+                raise
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, True)
+    if not _entry_ok(entry, name, size, sha256):
+        raise OSError(f"staged model folder {entry.name} is not whole")
+    return entry
+
+
+def _temporary_tessdata(model_path: Path, configs: Path, name: str) -> Path:
+    """A folder of this call's own, for when the cache cannot be used: removed with ``_temporary_models``'s scope, or
+    when the process ends."""
+    files = _model_files.get()
+    if files is None:
+        folder = Path(tempfile.mkdtemp(prefix="heocr-tessdata-"))
+        _remove_at_exit(folder)
+    else:
+        folder = Path(files.enter_context(tempfile.TemporaryDirectory(prefix="heocr-tessdata-")))
+    shutil.copyfile(model_path, folder / f"{name}.traineddata")
+    shutil.copytree(configs, folder / "configs")
+    return folder
+
+
 def _private_tessdata(installation: Path, model_path: Path, name: str) -> Path:
-    """A temporary tessdata folder: the model, plus the installation's ``configs`` for TSV output."""
+    """A tessdata folder holding the model as ``<name>.traineddata``, plus the installation's ``configs`` for TSV output."""
     configs = installation / "configs"
     if not (configs / "tsv").is_file():
         raise OcrUnavailable("the Tesseract installation has no configs/tsv, needed for TSV output")
-    files = _model_files.get()
+    root = _usable_root()
+    if root is not None:
+        try:
+            return _cached_tessdata(root, model_path, configs, name)
+        except OSError:
+            pass  # a full or read-only cache: stage a temporary copy instead
     try:
-        if files is None:
-            folder = Path(tempfile.mkdtemp(prefix="heocr-tessdata-"))
-            _remove_at_exit(folder)
-        else:
-            folder = Path(files.enter_context(tempfile.TemporaryDirectory(prefix="heocr-tessdata-")))
-        shutil.copyfile(model_path, folder / f"{name}.traineddata")
-        shutil.copytree(configs, folder / "configs")
+        return _temporary_tessdata(model_path, configs, name)
     except OSError as exc:
         raise _io_failure("could not stage tesseract model files", exc) from exc
-    return folder
 
 
 def check_settings(lang: str, psm: int) -> None:
@@ -234,9 +384,10 @@ class Tesseract:
         """Find Tesseract, and the models for ``lang``.
 
         With ``model`` (a registered model name, or a ``.traineddata`` path), that model
-        replaces ``lang``. It runs from a private tessdata folder holding the model and a copy of
+        replaces ``lang``. It runs from a tessdata folder of its own holding the model and a copy of
         the installation's ``configs`` folder, which Tesseract needs for TSV output once
-        ``--tessdata-dir`` points elsewhere (the R8b card's note).
+        ``--tessdata-dir`` points elsewhere (the R8b card's note). That folder is made once and kept
+        in the user's cache (``_private_tessdata``).
         """
         check_settings(lang, psm)
         if cmd is None:
@@ -279,11 +430,11 @@ class Tesseract:
             model = folder / f"{language}.traineddata"
             if not model.is_file():
                 raise OcrUnavailable(f"no {language}.traineddata installed for tesseract")
-            models[language] = _sha256(model)
+            models[language] = _sha256_of(model)
         if expected_sha256 is not None and models.get(lang) != expected_sha256:
             raise OcrUnavailable(f"{lang}.traineddata changed or does not match the staged model pin")
         executable = shutil.which(argv[0]) or argv[0]
-        executable_sha256 = _sha256(Path(executable)) if Path(executable).is_file() else "unknown"
+        executable_sha256 = _sha256_of(Path(executable)) if Path(executable).is_file() else "unknown"
         return cls(argv, folder, lang, psm, version, executable_sha256, models, timeout, released)
 
     def provenance(self) -> dict[str, str]:

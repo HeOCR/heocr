@@ -291,14 +291,19 @@ class ModelError(RuntimeError):
     """A model cannot be used: not found, not downloaded, or not the pinned file."""
 
 
+def user_cache_dir() -> Path:
+    """heocr's folder in the user's cache: ``%LOCALAPPDATA%/heocr`` on Windows, else ``$XDG_CACHE_HOME/heocr`` or ``~/.cache/heocr``."""
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "heocr"
+    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "heocr"
+
+
 def cache_dir() -> Path:
-    """Where downloaded models are kept: ``$HEOCR_MODELS``, else the user's cache folder."""
+    """Where downloaded models are kept: ``$HEOCR_MODELS``, else ``models`` in the user's cache folder."""
     configured = os.environ.get("HEOCR_MODELS")
     if configured:
         return Path(configured)
-    if sys.platform == "win32":
-        return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "heocr" / "models"
-    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "heocr" / "models"
+    return user_cache_dir() / "models"
 
 
 def sha256_of(path: Path) -> str:

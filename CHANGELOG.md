@@ -6,6 +6,17 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Tesseract models are staged once, not copied to a temporary folder on every call.** A model given by name or path
+  (the default `heocr-tess-modern-v1.0` included) runs from a tessdata folder of its own. Each call made a new
+  `heocr-tessdata-*` folder in the system's temporary folder, removed only when the process ended, so a long-running
+  process kept every copy, and a killed or timed-out one (`--time-limit` workers included) never removed them: on a
+  busy machine thousands of folders, tens of GB. That folder is now made once per model and reused by every call and
+  process: in `~/.cache/heocr/tessdata/` (`$XDG_CACHE_HOME/heocr/tessdata/`; `%LOCALAPPDATA%\heocr\tessdata\` on
+  Windows), or the folder named by the new `HEOCR_TESSDATA_CACHE`. Each entry is named by the model's SHA-256, is built
+  aside and renamed into place, and is checked before use and rebuilt if damaged. Only when that folder cannot be
+  made or written does a call stage a temporary copy as before, removed when the read ends. Old `heocr-tessdata-*`
+  folders left in the temporary folder are no longer used and can be deleted.
+
 - **A PPTX record now carries its slide inventory.** `pages` was empty and `document.page_count`
   absent, so a deck ending in a blank slide looked like the same deck without it. Every slide read
   now has a `pages` entry with the slide size (blank, hidden and missing slides included, the

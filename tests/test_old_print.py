@@ -1,6 +1,7 @@
 import contextlib
 from hashlib import sha256
 import io
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -139,4 +140,6 @@ class HistoricalRouterTest(unittest.TestCase):
             self.assertTrue((staged.tessdata / "phist_v2.traineddata").is_file())
             with self.assertRaisesRegex(OcrUnavailable, "staged model pin"):
                 Tesseract.find(FAKE, tessdata=self.model.parent, local_pin=(self.model, "phist_v2", "0" * 64))
-        self.assertFalse(staged.tessdata.exists())
+        # staged once in the cache, which outlives the extraction; no temporary copy to remove
+        self.assertTrue((staged.tessdata / "phist_v2.traineddata").is_file())
+        self.assertEqual(staged.tessdata.parent, Path(os.environ["HEOCR_TESSDATA_CACHE"]))

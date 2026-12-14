@@ -1,4 +1,7 @@
-"""Temporary model folders are removed in worker processes and when the command line is ended by SIGTERM."""
+"""Temporary model folders are removed in worker processes and when the command line is ended by SIGTERM.
+
+Models are staged once in a cache (tests/test_tessdata_cache.py); a temporary folder per call is the fallback for a cache
+that cannot be used, so every test here runs with one that cannot be made."""
 import contextlib
 import hashlib
 import io
@@ -22,7 +25,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _stage(base: Path) -> Tesseract:
-    """An engine on a made-up model, made the direct way (mkdtemp), which is the one that needs the exit handlers."""
+    """An engine on a made-up model, made the direct way (mkdtemp), which is the one that needs the exit handlers: the
+    cache folder would be inside a file, so it cannot be made."""
+    (base / "a-file").write_text("", encoding="utf-8")
+    os.environ["HEOCR_TESSDATA_CACHE"] = str(base / "a-file" / "tessdata")
     tessdata = base / "tessdata"
     (tessdata / "configs").mkdir(parents=True, exist_ok=True)
     (tessdata / "configs" / "tsv").write_text("", encoding="utf-8")
