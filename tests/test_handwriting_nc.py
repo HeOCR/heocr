@@ -129,7 +129,7 @@ class DeclaredLine(TestCase):
             source, output = root / "line.png", root / "out.txt"
             source.write_bytes(self.png())
             self.assertEqual(main([str(source), "--hw-nc-bundle", str(root), "--hw-nc-line", "-o", str(output)]), 0)
-            self.assertEqual(output.read_text().strip(), "כתב יד")
+            self.assertEqual(output.read_text(encoding="utf-8").strip(), "כתב יד")
         load.assert_called_once_with(root)
 
     def test_requires_an_nc_reader_and_single_frame(self):
