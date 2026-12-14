@@ -678,7 +678,7 @@ phone path.
 ### Tables on scans with an open frame
 
 `--ocr-scan-tables` (Python: `ocr_scan_tables=True`) finds tables on scanned pages with a small detector that comes
-with heocr (`scan_tables.onnx`, 252 kB, a few milliseconds a page). It finds tables whose frame is open, or whose rules
+with heocr (`scan_tables.onnx`, 267 kB, a few milliseconds a page). It finds tables whose frame is open, or whose rules
 are partial or missing, which the search for ruled grids does not: a question / answer / note table, say. The grid is
 made from the words the page's OCR read: columns from the vertical rules in the table or else from the gaps between
 its words, rows from its horizontal rules and from the gaps between its lines of text. Such tables are flagged

@@ -119,7 +119,7 @@ class ModelTest(unittest.TestCase):
         foot.detector_box, head.detector_box, lower.detector_box = [100, 1200, 1140, 1700], [100, 60, 1140, 700], [100, 900, 1140, 1400]
         last = scantables.link_hint(None, 0, page, [foot])
         self.assertEqual((last[0], last[3]), (0, foot.detector_box))
-        self.assertEqual(len(scantables.link_features(last[1:], (last[1], last[2], head.detector_box))), 84)
+        self.assertEqual(len(scantables.link_features(last[1:], (last[1], last[2], head.detector_box))), scantables.LINK_DIM)
         after = scantables.link_hint(last, 1, page, [lower, head])
         self.assertIsNone(lower.continues_score)
         self.assertTrue(0.0 <= head.continues_score <= 1.0)
