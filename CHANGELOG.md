@@ -16,14 +16,13 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   The blocks after an explicit break now carry their page, the text shows the form feed between the pages, and the
   export writes the break back. A document with no explicit break still carries no page: where Word's own flow
   breaks is not calculated.
-- **The literature and pointed Tesseract models are retrained: `heocr-tess-literature` v1.1 and `heocr-tess-pointed`
-  v1.1** (`sha256:bd371300…` and `sha256:6a549f83…`, bundled in the wheel as before). Both were retrained after every
-  training line cut from the scanned pages of the Rivok benchmark was removed, and lines from one book whose
-  public-domain status in Israel could not be confirmed with them; the removed lines were replaced from the same public
-  sources. Pointed v1.1 now continues a retrain of the old-print model done with the same cleaning, not P-hist v1.1.
-  The model IDs are `heocr-tess-literature-v1.1` and `heocr-tess-pointed-v1.1`; the print-kind names
-  (`modern-literature`, `pointed`) and the former IDs still work. These versions have no Zenodo DOI yet. See the
-  model cards on Hugging Face.
+- **The literature Tesseract model is retrained: `heocr-tess-literature` v1.1** (`sha256:bd371300…`, bundled in the
+  wheel as before). It was retrained after every training line cut from the scanned pages of the Rivok benchmark was
+  removed, and lines from one book whose public-domain status in Israel could not be confirmed with them; the removed
+  lines were replaced from the same public sources. The model ID is `heocr-tess-literature-v1.1`; the print-kind name
+  (`modern-literature`) and the former ID still work. This version has no Zenodo DOI yet. See the model card on
+  Hugging Face. The pointed model stays `heocr-tess-pointed` v1.0 (`sha256:55440680…`), as in 0.4.14: its retrain
+  read pointed print worse than 0.4.13 in the release's held-out check, so it is not shipped.
 - **Forced handwriting mode no longer falls back to Tesseract in silence** (`--handwriting-mode force`,
   `HandwritingConfig(mode="force")`). On a whole handwritten page the segmenter finds dozens of lines, and one that
   read as nothing (a rule, a stain, a margin mark) voided the whole page (`handwriting_incomplete`), which print OCR
