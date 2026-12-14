@@ -91,6 +91,9 @@ class PageInk:
 BLANK_MARGIN = 1.0  # pt around a layer word that must hold no ink for the word to be over blank paper
 MIN_RUN = 2.0  # pt: narrower stretches of ink no layer letter covers are a letter's edge, not a missing word
 BESIDE_GAP = 1.5  # letter heights: a word past the grid's side this close to a word in a cell is that cell's text
+SPLIT_GAP = 0.25  # letter heights: the narrowest blank in a cell line's print that is a space between words
+SPLIT_LETTER_GAPS = 2.0  # ... and this many times as wide as the line's usual blank (its lower quartile: between letters)
+SPLIT_REACH = 0.6  # letter widths: how far from such a blank the layer may have the space, or the letters to part
 
 
 def _words(atoms) -> list[list]:
@@ -136,7 +139,9 @@ def layer_points(table: Table, inside: list, around: list) -> tuple[dict[int, tu
     the ink it stands for is in the next cell, with no layer word over it. A word over blank paper goes to the nearest
     such ink in its row when that ink is nearer than the rest of its own cell's text on the line; a word over blank paper
     just past the grid's side goes to the cell whose word on its line it is next to. Words over ink stay where they are,
-    so a layer that matches its image is read as before."""
+    so a layer that matches its image is read as before.
+    A word space the print shows and the layer lacks comes back with the characters from beside the grid, which join the
+    table's (``_missing_spaces``)."""
     from dataclasses import replace
 
     ink = table.ink
@@ -205,7 +210,68 @@ def layer_points(table: Table, inside: list, around: list) -> tuple[dict[int, tu
             # Onto the ink it stands for, its middle on the ink's middle: the cell's line is then built as printed.
             shift = (best[1][0] + best[1][1] - box[0] - box[2]) / 2
             moved.update((id(a), replace(a, x0=a.x0 + shift, x1=a.x1 + shift)) for a in word)
+    beside += _missing_spaces(table, cells, [moved.get(id(a), a) for a in inside if id(a) not in points])
     return points, moved, beside
+
+
+def _stream_break(a, b) -> bool:
+    """Whether the layer's text has a word break between two letters side by side: they are not next to each other in
+    its stream, or the stream has a space between them."""
+    first, second = (a, b) if a.index < b.index else (b, a)
+    return second.index - first.index != 1 or first.before_space or second.after_space
+
+
+def _missing_spaces(table: Table, cells: list, atoms: list) -> list:
+    """Spaces between words that someone's OCR gave with none between them, where the image shows the print's.
+
+    Such a layer can run two words of a short answer together ("<w1><w2>": no space in its text, the boxes touching),
+    though the print has a space there. A cell's line is checked against the ink across it: its blanks as wide as a word
+    space (``SPLIT_GAP`` letter heights, ``SPLIT_LETTER_GAPS`` times the line's usual blank) must fall, in order, one on
+    each of the layer's own word breaks and the others each on a boundary between two letters of one layer word, all
+    within ``SPLIT_REACH`` letter widths. Only then does each of those boundaries get a space (an empty box between the two
+    letters, so the line is built with it); otherwise the line is left as the layer has it (other ink in the cell, a layer
+    too far off its print). Only between two letters: a number keeps its digits together."""
+    from dataclasses import replace
+
+    ink = table.ink
+    spaces: list = []
+    letters = [a for a in atoms if not a.is_space and a.y1 > a.y0]
+    for cell in cells:
+        lines: list[list] = []
+        for a in sorted((a for a in letters if cell[0] <= a.cx <= cell[2] and cell[1] <= a.cy <= cell[3]), key=lambda a: a.cy):
+            if lines and abs(a.cy - lines[-1][-1].cy) < 0.5 * (a.y1 - a.y0):
+                lines[-1].append(a)
+            else:
+                lines.append([a])
+        for line in lines:
+            if len(line) < 4:
+                continue
+            line.sort(key=lambda a: a.cx)
+            height = sorted(a.y1 - a.y0 for a in line)[len(line) // 2]
+            reach = SPLIT_REACH * sorted(a.x1 - a.x0 for a in line)[len(line) // 2]
+            top, bottom = min(a.y0 for a in line), max(a.y1 for a in line)
+            # The letters' whole height: across its middle alone a letter open on one side (ד, ר) leaves a blank as wide.
+            runs = ink.runs([cell[0] + CELL_INSET_PT, max(top, cell[1] + CELL_INSET_PT), cell[2] - CELL_INSET_PT,
+                             min(bottom, cell[3] - CELL_INSET_PT)])
+            blanks = [b[0] - a[1] for a, b in zip(runs, runs[1:])]
+            usual = sorted(blanks)[len(blanks) // 4] if len(blanks) >= 3 else 0.0
+            wide = [(a[1] + b[0]) / 2 for a, b in zip(runs, runs[1:])
+                    if b[0] - a[1] >= max(SPLIT_GAP * height, SPLIT_LETTER_GAPS * usual)]
+            bounds = [((a.x1 + b.x0) / 2, _stream_break(a, b) or b.x0 - a.x1 > WORD_GAP * height) for a, b in zip(line, line[1:])]
+            if len(wide) <= sum(br for _, br in bounds):
+                continue
+            nearest = [min(range(len(bounds)), key=lambda i: abs(bounds[i][0] - x)) for x in wide]
+            if (any(abs(bounds[i][0] - x) > reach for i, x in zip(nearest, wide)) or nearest != sorted(set(nearest))
+                    or any(br and i not in nearest for i, (_, br) in enumerate(bounds))):
+                continue  # the blanks and the layer's word breaks do not match one to one
+            for i in nearest:
+                left, right = line[i], line[i + 1]
+                if bounds[i][1] or not (left.text[:1].isalpha() and right.text[:1].isalpha()):
+                    continue
+                x = bounds[i][0]
+                spaces.append(replace(left, text=" ", x0=x, x1=x, repaired=None, pdf_punctuation=None,
+                                      after_space=False, before_space=False, reflected_number=None))
+    return spaces
 
 
 def _uncovered(run: tuple[float, float], covered: list[tuple[float, float]]) -> list[tuple[float, float]]:

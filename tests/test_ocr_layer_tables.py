@@ -4,6 +4,7 @@ The rulings are in the image, so before only the PDF's vector paths were searche
 lines. The page is the light-ruled form of ``test_faint_rulings`` with an invisible layer of its cells' text."""
 
 import unittest
+from unittest import mock
 
 import heocr
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
@@ -153,6 +154,77 @@ class MisplacedLayerWordsTest(unittest.TestCase):
         doc = heocr.extract(layered(form()), ocr=False)
         (table,) = [b for b in doc.blocks if b.kind == "table"]
         self.assertNotIn("table_layer_words_placed_by_image", table.flags)
+
+
+# A form whose layer runs two words of an answer together (no space in its text, the boxes touching) where the print has
+# a space. The print is drawn letter by letter, a thin blank between letters and a wider one between words.
+SPACE = 3.0  # the print's word space: a little wider than the layer font's (a quarter em)
+GLUED = [("נמסר טופס חתום", "לא הוצג במקום", "תקין"),  # the layer: "לא הוצגבמקום"
+         ("נמצא אישור בתוקף", "כן", ""),
+         ("הוכנה רשימת ציוד", "טרם הושלמה בדיקה", "")]  # the layer: "טרםהושלמה בדיקה"
+
+
+def glued_layer_form(*, glue: bool = True) -> bytes:
+    from PIL import Image, ImageDraw
+
+    image = Image.new("L", (px(595), px(842)), 255)
+    draw = ImageDraw.Draw(image)
+    bottom = FORM_TOP + FORM_ROW * len(GLUED)
+    for j in range(len(GLUED) + 1):
+        draw.line([px(FORM_XS[0]), px(FORM_TOP + j * FORM_ROW), px(FORM_XS[-1]), px(FORM_TOP + j * FORM_ROW)], fill=0, width=2)
+    for x in FORM_XS:
+        draw.line([px(x), px(FORM_TOP), px(x), px(bottom)], fill=0, width=2)
+    lines = []
+    for r, row in enumerate(GLUED):
+        baseline = FORM_TOP + r * FORM_ROW + 20
+        for c, text in enumerate(row):
+            if not text:
+                continue
+            x = FORM_XS[3 - c] - 12
+            for word in text.split(" "):
+                for _ in word:  # each letter half an em wide, as the layer's
+                    draw.rectangle([px(x - SIZE / 2 + 0.3), px(baseline - 7), px(x - 0.3), px(baseline)], fill=30)
+                    x -= SIZE / 2
+                x -= SPACE
+            layer = text
+            if glue and c == 1 and r == 0:
+                layer = "לא הוצגבמקום"
+            elif glue and c == 1 and r == 2:
+                layer = "טרםהושלמה בדיקה"
+            lines.append(TextLine(layer, FORM_XS[3 - c] - 12, 842 - baseline, size=SIZE))
+    return make_pdf([PdfPage(lines=lines, invisible=True, rasters=[(0, 0, 595, 842, image)])])
+
+
+class GluedLayerWordsTest(unittest.TestCase):
+    """A space the print shows between two words the layer ran together is put back; the layer's other text stays."""
+
+    def test_a_space_the_print_has_and_the_layer_lacks_is_put_back(self) -> None:
+        doc = heocr.extract(glued_layer_form(), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual([[c.text for c in row] for row in table.cells], [list(row) for row in GLUED])
+        self.assertIn("table_layer_words_placed_by_image", table.flags)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_a_layer_with_its_spaces_is_read_as_before(self) -> None:
+        doc = heocr.extract(glued_layer_form(glue=False), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual([[c.text for c in row] for row in table.cells], [list(row) for row in GLUED])
+        self.assertNotIn("table_layer_words_placed_by_image", table.flags)
+
+    def test_a_word_printed_whole_is_not_parted(self) -> None:
+        # The misplaced-layer form's print has one block per word: no blank inside a word, nothing to part.
+        doc = heocr.extract(misplaced_layer_form(shifted=False), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual([[c.text for c in row] for row in table.cells], [list(row) for row in FORM])
+
+    def test_a_layer_too_far_off_its_print_is_left_as_it_is(self) -> None:
+        from heocr.pdf import ocrlayertables
+
+        with mock.patch.object(ocrlayertables, "SPLIT_REACH", 0.0):  # no blank of the print near enough to the layer's
+            doc = heocr.extract(glued_layer_form(), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual(table.cells[0][1].text, "לא הוצגבמקום")
+        self.assertEqual(table.cells[2][1].text, "טרםהושלמה בדיקה")
 
 
 if __name__ == "__main__":

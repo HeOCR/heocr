@@ -28,6 +28,14 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   line, so a page whose layer lacks nothing else is no longer flagged `ocr_short_for_ink`. Dark bars with text on
   them, thick rules and pictures are read as before. Pages read this way also take less time: one page reading
   fewer per extra copy of the scan, and none for a rest that is only blacked-out boxes.
+- **A space the print has between two words of a table cell is kept, even where the OCR layer lost it.** On a scanned
+  form under someone's OCR text layer, a short answer of three words could come out with two of them glued
+  ("<w1> <w2w3>", or "<w1w2> <w3>"): the layer's text had no space there and its letter boxes touched, though the
+  image shows one. A cell's line is now checked against the ink across it: when its blanks as wide as a word space (a
+  quarter of the letter height, twice the usual blank between letters) fall one on each of the layer's word breaks
+  and the rest each on a boundary inside a layer word, within about half a letter of it, a space is put there. A
+  layer that matches its print, a number's digits, and a line whose blanks do not pair off with its words are read as
+  before. The table is flagged `table_layer_words_placed_by_image`.
 - **A sentence just above an unruled table stays a paragraph.** Since 0.4.14 a table read in pieces takes the lines of
   column names above it as its first rows; a line of prose whose last word happened to stand over another column was
   taken too, as a row cut in two at a word gap. A line now joins the table only where its words pass from one cell to

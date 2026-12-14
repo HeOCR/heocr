@@ -500,7 +500,7 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                 originals.update((id(copy), key) for key, copy in moved.items())
                 inside = [moved.get(id(a), a) for a in inside]
             inside += beside
-            if (points or moved) and "table_layer_words_placed_by_image" not in table.flags:
+            if (points or moved or beside) and "table_layer_words_placed_by_image" not in table.flags:
                 table.flags.append("table_layer_words_placed_by_image")
         if proposed:
             # A learned grid is cut where the fewest characters are; a word it still cuts goes whole to one cell.
