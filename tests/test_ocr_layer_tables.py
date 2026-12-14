@@ -227,5 +227,71 @@ class GluedLayerWordsTest(unittest.TestCase):
         self.assertEqual(table.cells[2][1].text, "טרםהושלמה בדיקה")
 
 
+# A page of two forms with the same columns: the first in dark rulings, the second in light ones whose column lines stop a
+# few points under its top ruling, and whose row lines stop as far short of its sides (a light form's rounded frame).
+SECOND_TOP = 420
+SECOND = [("קיים נוהל עדכני", "כן", "תקין"),
+          ("נמסר דיווח חודשי", "לא הוצג", ""),
+          ("תאר את הליקויים", "אין", "")]
+
+
+def two_forms(*, short: float = 4.0) -> bytes:
+    from PIL import Image, ImageDraw
+
+    image = Image.new("L", (px(595), px(842)), 255)
+    draw = ImageDraw.Draw(image)
+    lines = []
+
+    def text(rows, top):
+        for r, row in enumerate(rows):
+            baseline = top + r * FORM_ROW + 20
+            for c, words in enumerate(row):
+                if words:
+                    for _, x0, x1 in _words(words, FORM_XS[3 - c] - 12):
+                        draw.rectangle([px(x0 + 0.5), px(baseline - 7), px(x1 - 0.5), px(baseline)], fill=30)
+                    lines.append(TextLine(words, FORM_XS[3 - c] - 12, 842 - baseline, size=SIZE))
+
+    bottom = FORM_TOP + FORM_ROW * len(FORM)
+    for j in range(len(FORM) + 1):
+        draw.line([px(FORM_XS[0]), px(FORM_TOP + j * FORM_ROW), px(FORM_XS[-1]), px(FORM_TOP + j * FORM_ROW)], fill=0, width=2)
+    for x in FORM_XS:
+        draw.line([px(x), px(FORM_TOP), px(x), px(bottom)], fill=0, width=2)
+    text(FORM, FORM_TOP)
+    bottom = SECOND_TOP + FORM_ROW * len(SECOND)
+    draw.line([px(FORM_XS[0]), px(SECOND_TOP), px(FORM_XS[-1]), px(SECOND_TOP)], fill=215, width=2)
+    for j in range(1, len(SECOND) + 1):
+        y = px(SECOND_TOP + j * FORM_ROW)
+        draw.line([px(FORM_XS[0] + 5), y, px(FORM_XS[-1] - 5), y], fill=240, width=2)
+    for x in FORM_XS:
+        draw.line([px(x), px(SECOND_TOP + (short if x not in (FORM_XS[0], FORM_XS[-1]) else 0)), px(x), px(bottom)],
+                  fill=215 if x in (FORM_XS[0], FORM_XS[-1]) else 240, width=2)
+    text(SECOND, SECOND_TOP)
+    return make_pdf([PdfPage(lines=lines, invisible=True, rasters=[(0, 0, 595, 842, image)])])
+
+
+class LightSiblingFormTest(unittest.TestCase):
+    """A light form under a dark one, with the dark one's columns, is a table though its column lines stop short."""
+
+    def test_column_lines_a_few_points_short_of_the_top_ruling_still_close_the_grid(self) -> None:
+        doc = heocr.extract(two_forms(), ocr=False)
+        first, second = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual([[c.text for c in row] for row in first.cells], [list(row) for row in FORM])
+        self.assertEqual([[c.text for c in row] for row in second.cells], [list(row) for row in SECOND])
+        self.assertIn("table_faint_sibling", second.flags)
+        self.assertEqual([b.text for b in doc.blocks if b.kind != "table"], [])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_without_the_reach_the_light_form_has_no_grid(self) -> None:
+        from heocr.pdf import ocrlayertables
+
+        with mock.patch.object(ocrlayertables, "_reach_rules", lambda vertical, horizontal, columns: vertical):
+            doc = heocr.extract(two_forms(), ocr=False)
+        self.assertEqual([b.flags for b in doc.blocks if "ruled_table" in b.flags], [["ruled_table"]])
+
+    def test_column_lines_that_stop_far_short_are_not_run_on(self) -> None:
+        doc = heocr.extract(two_forms(short=10.0), ocr=False)  # more than two rulings' least gap: no line of that grid
+        self.assertEqual([b.flags for b in doc.blocks if "ruled_table" in b.flags], [["ruled_table"]])
+
+
 if __name__ == "__main__":
     unittest.main()

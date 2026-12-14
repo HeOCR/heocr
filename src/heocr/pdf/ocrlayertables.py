@@ -5,22 +5,27 @@ form's questions, answers and comments as loose lines. When the page has no vect
 for ruled grids as a scan's is (``ocrtables.tables_in``, faint rulings included), and the layer's characters fill
 their cells as they fill a vector grid's."""
 
+from dataclasses import replace
+
 from heocr.ocr.regions import INK_LEVEL, paper_level
 from heocr.pdf.ocrtables import (CELL_INSET_PT, FAINT_DARK_SHARE, FAINT_INK_DELTA, FAINT_INNER_DELTA, _tables_at, cell_crop,
-                                 cell_has_faint_ink, cell_has_ink, tables_in)
-from heocr.pdf.tables import INSIDE, SNAP, WORD_GAP, Table
+                                 cell_has_faint_ink, cell_has_ink, image_rulings, tables_in)
+from heocr.pdf.tables import INSIDE, MIN_GAP, SNAP, WORD_GAP, Rule, Table
 
 
 def _faint_siblings(gray, scale: float, known: list[Table]) -> list[Table]:
-    """A second, faint closed grid can repeat the columns of a grid the first pass read."""
+    """A second, faint closed grid can repeat the columns of a grid the first pass read. Its column lines may stop short
+    of its top or bottom ruling (``_reach_rules``)."""
     level = paper_level(gray) - FAINT_INNER_DELTA
     if level <= INK_LEVEL or not any(len(t.xs) >= 3 for t in known):
         return []
     counts = gray.histogram()
     if sum(counts[:level]) > FAINT_DARK_SHARE * sum(counts):
         return []
+    horizontal, vertical = image_rulings(gray, scale, level)
+    columns = [x for grid in known if len(grid.xs) >= 3 for x in grid.xs]
     found = []
-    for table in _tables_at(gray, scale, level):
+    for table in _tables_at(gray, scale, level, (horizontal, _reach_rules(vertical, horizontal, columns))):
         if (len(table.rows) < 2 and "table_short_grid" not in table.flags) or not any(
             len(grid.xs) >= 3 and len(table.xs) == len(grid.xs)
             and all(abs(a - b) <= SNAP for a, b in zip(table.xs, grid.xs)) for grid in known
@@ -33,6 +38,24 @@ def _faint_siblings(gray, scale: float, known: list[Table]) -> list[Table]:
         table.flags.append("table_faint_sibling")
         found.append(table)
     return found
+
+
+def _reach_rules(vertical: list[Rule], horizontal: list[Rule], columns: list[float]) -> list[Rule]:
+    """The column lines at a known grid's columns, each run on to the ruling it stops short of, above or below, by less than
+    ``MIN_GAP`` (rulings closer than that are one line): a light form's column lines can stop a few points under its top
+    ruling. Other lines, and lines that meet their rulings, are as found."""
+    out = []
+    for rule in vertical:
+        if any(abs(rule.pos - x) <= SNAP for x in columns):
+            across = [h.pos for h in horizontal if h.start - SNAP <= rule.pos <= h.end + SNAP]
+            start, end = rule.start, rule.end
+            if not any(abs(y - start) <= SNAP for y in across):
+                start = max((y for y in across if start - MIN_GAP <= y < start), default=start)
+            if not any(abs(y - end) <= SNAP for y in across):
+                end = min((y for y in across if end < y <= end + MIN_GAP), default=end)
+            rule = replace(rule, start=start, end=end)
+        out.append(rule)
+    return out
 
 
 def image_tables(page, render) -> tuple[list[Table], list[str]]:
@@ -142,7 +165,6 @@ def layer_points(table: Table, inside: list, around: list) -> tuple[dict[int, tu
     so a layer that matches its image is read as before.
     A word space the print shows and the layer lacks comes back with the characters from beside the grid, which join the
     table's (``_missing_spaces``)."""
-    from dataclasses import replace
 
     ink = table.ink
     cells = [cell["box"] for row in table.rows for cell in row if not cell["placeholder"] and cell["box"]]
@@ -231,7 +253,6 @@ def _missing_spaces(table: Table, cells: list, atoms: list) -> list:
     within ``SPLIT_REACH`` letter widths. Only then does each of those boundaries get a space (an empty box between the two
     letters, so the line is built with it); otherwise the line is left as the layer has it (other ink in the cell, a layer
     too far off its print). Only between two letters: a number keeps its digits together."""
-    from dataclasses import replace
 
     ink = table.ink
     spaces: list = []

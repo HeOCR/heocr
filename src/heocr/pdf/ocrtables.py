@@ -205,12 +205,13 @@ def _inside_faint_frames(gray, scale: float, level: int) -> list[Table]:
     return _tables_at(inside, scale, paper - FAINT_INNER_DELTA)
 
 
-def _tables_at(image, scale: float, level: int = INK_LEVEL) -> list[Table]:
+def _tables_at(image, scale: float, level: int = INK_LEVEL, rulings: tuple[list[Rule], list[Rule]] | None = None) -> list[Table]:
+    """Closed grids at ``level``; ``rulings`` gives the page's rulings at that level when the caller has adjusted them."""
     # Long strokes can extend beyond their intersections, for example around text or at
     # a photo edge. Their enclosed patch must itself be large enough to support the rulings.
     # A run covers one more pixel than the distance between its first and last pixel centres.
     min_extent = (_min_rule_pixels(scale) - 1) / scale
-    horizontal, vertical = image_rulings(image, scale, level)
+    horizontal, vertical = rulings or image_rulings(image, scale, level)
     tables = [
         table for table in find_tables(horizontal, vertical, require_closed=True)
         if table.rows and min(table.bbox[2] - table.bbox[0], table.bbox[3] - table.bbox[1]) >= min_extent

@@ -28,6 +28,13 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   line, so a page whose layer lacks nothing else is no longer flagged `ocr_short_for_ink`. Dark bars with text on
   them, thick rules and pictures are read as before. Pages read this way also take less time: one page reading
   fewer per extra copy of the scan, and none for a rest that is only blacked-out boxes.
+- **A second light form on a scan under an OCR layer is read as a table even where its column lines stop short of its
+  top ruling.** On a page whose second form (question | answer | comment) repeated the columns of a form found above
+  it, in very light lines, with its column lines ending a few points under its top ruling and its row lines short of
+  its sides, that form's rows came out as loose text: no closed grid was found. When the page's lightest grids are
+  looked for again at the columns of a grid already found, a column line at one of those columns now runs on to the
+  ruling it stops short of, when that ruling is less than 6 pt away (rulings closer than that are one line). Lines
+  further off, and pages with no grid found to take the columns from, are read as before.
 - **A space the print has between two words of a table cell is kept, even where the OCR layer lost it.** On a scanned
   form under someone's OCR text layer, a short answer of three words could come out with two of them glued
   ("<w1> <w2w3>", or "<w1w2> <w3>"): the layer's text had no space there and its letter boxes touched, though the
