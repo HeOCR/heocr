@@ -95,6 +95,7 @@ def extract(
     ocr_pointed: bool = True,
     handwriting_lines: bool = True,
     handwriting_nc: bool | str | Path | None = None,
+    handwriting_nc_line: bool = False,
     reading_order: str = "network",
     pdf_inline_brackets: bool = False,
     ocr_router: str | None = None,
@@ -191,6 +192,8 @@ def extract(
     ``True`` for heocr-reader-handwriting-nc (download it first with ``heocr --download-model
     heocr-reader-handwriting-nc``), or the folder of a local NC bundle (``heocr.ocr.handwriting_nc.load``). Its model
     files are licensed CC BY-NC-SA 4.0: non-commercial use only. The record names the reader and its licence.
+    ``handwriting_nc_line=True`` requires that reader and declares a single-frame image to be one handwritten
+    line. It reads the whole image with the NC reader. An empty or unavailable result is reported as unread.
     ``vlm`` (a ``VlmConfig``; opt-in) reads every page heocr read by OCR again with a whole-page vision model with a
     pinned HeOCR adapter, and keeps per page either that reading or heocr's, by the v02 router (``heocr.ocr.vlm``).
     Its heavy mode (the default) is Qwen3-VL-32B on vLLM, which needs ``heocr[heavy]`` and one 80 GB CUDA GPU, and is
@@ -396,6 +399,12 @@ def extract(
     ``time_limit_reached``. Numbers left unchecked flag ``numbers_not_checked``.
     """
     started = contract._now()
+    if handwriting_nc_line:
+        if not (ocr and handwriting_lines and handwriting_nc):
+            raise ValueError("handwriting_nc_line needs OCR, handwriting lines and an NC handwriting reader")
+        if handwriting is not None or ocr_hybrid or vlm not in (None, "auto"):
+            raise ValueError("handwriting_nc_line cannot be combined with another handwriting, hybrid or VLM route")
+        vlm = None
     hw_page_auto = None
     if isinstance(handwriting, HandwritingPageConfig) and handwriting.mode == "auto":
         # Page-level routing keeps every other page on the ordinary pipeline: it is not a handwriting route for the
@@ -603,6 +612,8 @@ def extract(
     if crnn_model is not None and (not ocr or ocr_lang != DEFAULT_LANG):
         raise ValueError("CRNN needs Hebrew OCR (ocr_lang='heb')")
     kind = identify(body)
+    if handwriting_nc_line and kind.format not in IMAGE_FORMATS:
+        raise ValueError("handwriting_nc_line needs a single-frame image")
     phone_profile = None
     classified = None
     if fast_mix:
@@ -758,11 +769,15 @@ def extract(
         doc.options["time_limit"] = time_limit
         doc._time_limit, doc._deadline = float(time_limit), started + time_limit
     doc._ocr_settings = {"cmd": tesseract, "lang": ocr_lang, "psm": ocr_psm, "model": ocr_model} if ocr else None
-    if (ocr and ocr_pointed and default_model and ocr_model == routes.model_for(routes.DEFAULT_DOMAIN)
+    if (ocr and ocr_pointed and not handwriting_nc_line and default_model and ocr_model == routes.model_for(routes.DEFAULT_DOMAIN)
             and profile is None and ocr_router is None and ocr_capture_type is None
             and all(option is None for option in (ocr_old_print_model, ocr_line_v6, crnn_model, handwriting, hybrid))):
         doc._ocr_settings["detect_pointed"] = True
-    if (ocr and default_model and ocr_model == routes.model_for(routes.DEFAULT_DOMAIN)
+    if handwriting_nc_line:
+        doc._handwriting_nc = handwriting_nc
+        doc._handwriting_nc_line = True
+        doc.options["ocr"] = {"engine": "heocr-reader-handwriting", "lang": "heb", "handwriting_nc_line": True}
+    elif (ocr and default_model and ocr_model == routes.model_for(routes.DEFAULT_DOMAIN)
             and profile is None and ocr_router is None and ocr_capture_type is None
             and all(option is None for option in (ocr_old_print_model, ocr_line_v6, crnn_model, handwriting, hybrid))):
         if handwriting_lines:

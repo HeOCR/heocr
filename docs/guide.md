@@ -1033,6 +1033,13 @@ the Kraken route below leave it off. Handwritten pages of several lines are read
 given the lines of a page. If the reader cannot be loaded, the document is flagged `handwriting_reader_unavailable` and keeps the
 print reading.
 
+For a single-frame image you already know is one handwritten line, use
+`heocr line.png --hw-nc --hw-nc-line`, or
+`heocr line.png --hw-nc-bundle DIR --hw-nc-line` with a local bundle. This sends the full image directly to the
+NC reader. It also works as `extract(image, handwriting_nc=True, handwriting_nc_line=True)`. The model is
+CC BY-NC-SA 4.0. An empty or unavailable reading is recorded as unread. For a scan containing multiple lines,
+use the segmented handwriting page path below.
+
 ## Experimental handwriting OCR
 
 Install the optional Kraken 7.2 runtime with `pip install '.[handwriting]'` from the repository. Use local, authorized model weights and their SHA-256 pins. HeOCR reads them offline. The optional runtime and its dependencies have their own licence terms.
