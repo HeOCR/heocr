@@ -1,0 +1,134 @@
+"""The optional scan-table detector (heocr.pdf.scantables): its pinned model, and the grid it makes of OCR words.
+
+All text is invented."""
+
+import unittest
+
+from PIL import Image
+
+from heocr.ocr.tesseract import OcrLine, OcrWord
+from heocr.pdf import scantables
+from heocr.pdf.tables import Rule
+
+H = 20  # word height in pixels
+
+
+def line(*words, y):
+    """One OCR line of (text, left, right) words at top ``y``."""
+    ws = [OcrWord(text, [left, y, right, y + H], 95.0) for text, left, right in words]
+    return OcrLine(" ".join(w.text for w in ws), [min(w.bbox[0] for w in ws), y, max(w.bbox[2] for w in ws), y + H], words=ws)
+
+
+def three_columns():
+    """A question / answer / note table, right to left, its frame open: a header and three rows, the second with a
+    question over two lines. The columns are at x 700-960, 380-660 and 60-340."""
+    return [
+        line(("שאלה", 850, 950), y=100), line(("תשובה", 500, 600), y=100), line(("הערה", 150, 240), y=100),
+        line(("מתי", 900, 950), ("נפגשים?", 790, 880), y=170), line(("ביום", 560, 640), ("שני", 500, 550), y=170),
+        line(("אולי", 880, 950), ("נשנה", 800, 860), ("את", 760, 790), y=240),
+        line(("השעה?", 870, 950), y=265),
+        line(("לא", 610, 640), y=240), line(("סופי", 270, 330), y=240),
+        line(("איפה?", 870, 950), y=330), line(("בגינה", 560, 640), y=330),
+    ]
+
+
+class BuildTest(unittest.TestCase):
+    def test_columns_from_gaps_and_rows_from_bands(self):
+        table = scantables.build(three_columns(), [50, 80, 970, 370], 1.0, rtl=True)
+        self.assertIsNotNone(table)
+        texts = [[" ".join(p.text for p in cell) for cell in row] for row in table.rows]
+        self.assertEqual(texts, [["שאלה", "תשובה", "הערה"], ["מתי נפגשים?", "ביום שני", ""],
+                                 ["אולי נשנה את השעה?", "לא", "סופי"], ["איפה?", "בגינה", ""]])
+        self.assertFalse(table.horizontal_rules)
+        # Right to left: the first cell is the rightmost column, and each cell has its place.
+        self.assertGreater(table.cell_boxes[0][0][0], table.cell_boxes[0][1][2] - 1)
+        self.assertEqual(len(table.cell_boxes), 4)
+
+    def test_rows_from_rules_and_from_text_where_a_rule_is_missing(self):
+        lines = three_columns()
+        # Rules under the header and under the second row; the rule under the first row is broken off.
+        rules = [Rule(pos, 50, 970) for pos in (150, 310)]
+        table = scantables.build(lines, [50, 80, 970, 370], 1.0, rtl=True, rulings=(rules, []))
+        texts = [[" ".join(p.text for p in cell) for cell in row] for row in table.rows]
+        self.assertTrue(table.horizontal_rules)
+        self.assertEqual(texts, [["שאלה", "תשובה", "הערה"], ["מתי נפגשים?", "ביום שני", ""],
+                                 ["אולי נשנה את השעה?", "לא", "סופי"], ["איפה?", "בגינה", ""]])
+
+    def test_a_long_answer_narrows_the_gap_but_keeps_it(self):
+        lines = three_columns()
+        # Twenty more rows; one answer reaches most of the way across the gap to the questions.
+        for i in range(20):
+            y = 400 + 40 * i
+            lines += [line(("שאלה", 850, 950), y=y), line(("תשובה", 500, 600 if i else 720), y=y)]
+        table = scantables.build(lines, [50, 80, 970, 1220], 1.0, rtl=True)
+        self.assertEqual(len(table.rows[0]), 3)
+
+    def test_lines_mostly_outside_the_box_stay_text(self):
+        lines = three_columns() + [line(("הערת", 100, 170), ("שוליים", 200, 300), ("ארוכה", 400, 900), y=360)]
+        table = scantables.build(lines, [50, 80, 970, 345], 1.0, rtl=True)
+        self.assertNotIn(lines[-1], table.lines)
+
+    def test_no_table_from_text_in_two_columns(self):
+        words = ("מילה", "של", "טקסט", "רץ", "בטור")
+        prose = []
+        for i in range(12):
+            y = 100 + 40 * i
+            for x1 in (960, 470):  # two columns of 440 pixels, each line filling its column
+                prose.append(line(*[(words[k], x1 - 88 * (k + 1) + 8, x1 - 88 * k) for k in range(5)], y=y))
+        self.assertIsNone(scantables.build(prose, [20, 80, 970, 600], 1.0, rtl=True))
+
+    def test_no_table_from_a_single_column(self):
+        prose = [line(("שורה", 600, 700), ("של", 520, 580), ("טקסט", 400, 500), y=100 + 30 * i) for i in range(6)]
+        self.assertIsNone(scantables.build(prose, [380, 80, 720, 300], 1.0, rtl=True))
+
+
+class GeometryTest(unittest.TestCase):
+    def test_partial_grid_inside_a_wider_box(self):
+        box = [(0.9, [100, 100, 900, 800])]
+        self.assertTrue(scantables.part_of([350, 120, 650, 780], box, 1.0))
+        self.assertFalse(scantables.part_of([110, 110, 890, 790], box, 1.0))  # the whole table: a ruled grid
+        self.assertFalse(scantables.part_of([350, 700, 650, 950], box, 1.0))  # mostly outside
+
+    def test_turned_box(self):
+        self.assertEqual(scantables.turned_box([10, 20, 30, 40], (100, 100), 0.0), [10, 20, 30, 40])
+        # A quarter turn anticlockwise about the centre takes the top left corner to the bottom left.
+        x0, y0, x1, y1 = scantables.turned_box([0, 0, 20, 10], (100, 100), 90.0)
+        self.assertAlmostEqual(x0, 0, places=6)
+        self.assertAlmostEqual(y1, 100, places=6)
+        self.assertAlmostEqual(x1, 10, places=6)
+        self.assertAlmostEqual(y0, 80, places=6)
+
+
+class ModelTest(unittest.TestCase):
+    def test_bundled_model_matches_its_pin(self):
+        self.assertTrue(scantables.available())
+
+    def test_blank_page_has_no_table(self):
+        if not scantables.available():
+            self.skipTest("model file missing")
+        self.assertEqual(scantables.detect(Image.new("L", (1240, 1754), 255)), [])
+
+
+    def test_link_hint_scores_only_the_next_pages_top_table(self):
+        if not scantables.available():
+            self.skipTest("model file missing")
+        from heocr.pdf.ocrrows import TableRows
+
+        page = Image.new("L", (1240, 1754), 255)
+        foot, head, lower = (TableRows([[[]]]) for _ in range(3))
+        foot.detector_box, head.detector_box, lower.detector_box = [100, 1200, 1140, 1700], [100, 60, 1140, 700], [100, 900, 1140, 1400]
+        last = scantables.link_hint(None, 0, page, [foot])
+        self.assertEqual((last[0], last[3]), (0, foot.detector_box))
+        self.assertEqual(len(scantables.link_features(last[1:], (last[1], last[2], head.detector_box))), 84)
+        after = scantables.link_hint(last, 1, page, [lower, head])
+        self.assertIsNone(lower.continues_score)
+        self.assertTrue(0.0 <= head.continues_score <= 1.0)
+        self.assertEqual(after[3], lower.detector_box)
+        # Not the page just before: no score.
+        far = TableRows([[[]]]); far.detector_box = head.detector_box
+        scantables.link_hint(last, 5, page, [far])
+        self.assertIsNone(far.continues_score)
+
+
+if __name__ == "__main__":
+    unittest.main()

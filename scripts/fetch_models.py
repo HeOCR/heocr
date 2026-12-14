@@ -35,12 +35,14 @@ from heocr.models import HANDWRITING_READER, LINE_READER, MODELS, PHOTO_DETECTOR
 from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256  # noqa: E402
 from heocr.ocr.ordernet import SHA256 as ORDER_SHA256  # noqa: E402
 from heocr.ocr.wayup import SHA256 as ORIENT_SHA256  # noqa: E402
+from heocr.pdf.scantables import SHA256 as SCAN_TABLES_SHA256  # noqa: E402
 
 # HeOCR's own small files live in the repository and are in every install: they are not fetched, but they are checked.
 # The handwriting reader's decoder files are among them: without them an installed reader cannot run (0.4.9 candidate,
 # 2026-12-10: pyproject had lost their package-data lines, and only an install showed it).
 ORIENT = "orient-v1.onnx"
 OWN = {ORIENT: (ORIENT_SHA256, "NOTICE.orient-v1"), "order.onnx": (ORDER_SHA256, "NOTICE.order"),
+       "scan_tables.onnx": (SCAN_TABLES_SHA256, "NOTICE.scan_tables"),
        "heocr_lines_handwriting.alphabet.json": (ALPHABET_SHA256, "NOTICE.heocr_lines_handwriting"),
        "heocr_lines_handwriting.priors.json.gz": (PRIORS_SHA256, "NOTICE.heocr_lines_handwriting")}
 

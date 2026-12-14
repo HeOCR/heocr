@@ -274,3 +274,42 @@ class PageCrossingTableTest(unittest.TestCase):
         doc, tables, _ = self.joined(form_part(150, FIRST), form_part(803, SECOND, xs=shifted))
         self.assertEqual(tables, [None, None])
         self.assertEqual(len(doc.tables_csv()), 2)
+
+
+class ScanTablePartsTest(unittest.TestCase):
+    """Two parts the scan-table detector found: their pages are scanned at offsets of their own (heocr.pdf.scantables)."""
+
+    PAGE = dict(width=600.0, height=850.0, page_class="T5", route="ocr")
+
+    def part(self, x0, header, scanned=True, page=0):
+        from heocr.contract import Block, Cell
+
+        xs = [x0, x0 + 170, x0 + 340, x0 + 510]
+        rows = [header, ("ביום שני", "לא", "סופי")]
+        cells = [[Cell(text, bbox=[xs[c], 100 + 30 * r, xs[c + 1], 130 + 30 * r]) for c, text in enumerate(row)]
+                 for r, row in enumerate(rows)]
+        return Block("table", source="ocr", page=page, bbox=[x0, 100, x0 + 510, 160], direction="rtl", cells=cells,
+                     flags=["unruled_table"] + (["scan_table_detected"] if scanned else []))
+
+    def compatible(self, earlier, later):
+        from heocr.contract import Page
+        from heocr.pdf.table_continuations import _compatible
+
+        return _compatible(earlier, later, Page(0, **self.PAGE), Page(1, **self.PAGE))
+
+    def test_a_shifted_scan_still_joins(self):
+        header = ("שאלה", "תשובה", "הערה")
+        self.assertEqual(self.compatible(self.part(40, header), self.part(62, header, page=1)), "header")
+        # Not both found by the detector: the usual slack.
+        self.assertIsNone(self.compatible(self.part(40, header), self.part(62, header, scanned=False, page=1)))
+        # Too far apart even for scans.
+        self.assertIsNone(self.compatible(self.part(40, header), self.part(80, header, page=1)))
+
+    def test_a_header_read_a_little_differently(self):
+        self.assertEqual(self.compatible(self.part(40, ("שאלה", "תשובה", "הערה")),
+                                         self.part(40, ("שאלה", "תשובח", "הערה"), page=1)), "header")
+        self.assertIsNone(self.compatible(self.part(40, ("שאלה", "תשובה", "הערה"), scanned=False),
+                                          self.part(40, ("שאלה", "תשובח", "הערה"), scanned=False, page=1)))
+        # Another header: no join by header, and its labels open a table of its own.
+        self.assertIsNone(self.compatible(self.part(40, ("שאלה", "תשובה", "הערה")),
+                                          self.part(40, ("נושא", "מקום", "שעה"), page=1)))

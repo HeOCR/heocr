@@ -46,6 +46,26 @@ def _edge(blocks: list[Block], page: Page, *, bottom: bool) -> Block | None:
 
 
 COLUMN_SLACK = .025  # of the page width: a column edge of one part lies this close to the other's
+# Two tables the scan-table detector found (``scan_table_detected``): each page is scanned at its own offset, and the
+# detector's edges vary a little, so their edges may lie farther apart, and a repeated header may differ by a few
+# letters the OCR read differently.
+SCAN_SLACK = .05
+SCAN_HEADER_SIMILAR = .8
+
+
+def _scanned(earlier: Block, later: Block) -> bool:
+    return "scan_table_detected" in earlier.flags and "scan_table_detected" in later.flags
+
+
+def _same_header(first: tuple[str, ...] | None, second: tuple[str, ...] | None, scanned: bool) -> bool:
+    if first is None or second is None or len(first) != len(second):
+        return False
+    if first == second:
+        return True
+    from difflib import SequenceMatcher
+
+    return scanned and any(first) and all(
+        a == b or (a and b and SequenceMatcher(None, a, b).ratio() >= SCAN_HEADER_SIMILAR) for a, b in zip(first, second))
 
 
 def _edges(row: list, width: float) -> list[float] | None:
@@ -95,7 +115,7 @@ def _same_columns(earlier: Block, later: Block, left: Page, right: Page) -> str 
     bottom margin and that row repeats a value of the earlier part's column: "page_bottom"."""
     last, first = _edges(earlier.cells[-1], left.width), _edges(later.cells[0], right.width)
     if not (last is not None and first is not None and len(last) == len(first)
-            and all(abs(a - b) <= COLUMN_SLACK for a, b in zip(last, first))):
+            and all(abs(a - b) <= (SCAN_SLACK if _scanned(earlier, later) else COLUMN_SLACK) for a, b in zip(last, first))):
         return None
     if not _header_like(later.cells[0]):
         return "columns"
@@ -112,10 +132,10 @@ def _compatible(earlier: Block, later: Block, left: Page, right: Page) -> str | 
         return None
     if abs(left.width - right.width) > .04 * max(left.width, right.width):
         return None
-    if any(abs(earlier.bbox[i] / left.width - later.bbox[i] / right.width) > .025 for i in (0, 2)):
+    scanned = _scanned(earlier, later)
+    if any(abs(earlier.bbox[i] / left.width - later.bbox[i] / right.width) > (SCAN_SLACK if scanned else .025) for i in (0, 2)):
         return None
-    first = _header(earlier)
-    if first is not None and first == _header(later):
+    if _same_header(_header(earlier), _header(later), scanned):
         return "header"
     if earlier.cells and later.cells:
         return _same_columns(earlier, later, left, right)

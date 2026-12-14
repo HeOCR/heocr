@@ -63,8 +63,10 @@ def check_models(require: bool) -> str:
     from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256
     from heocr.ocr.ordernet import SHA256 as order_sha256
     from heocr.ocr.wayup import SHA256 as orient_sha256
+    from heocr.pdf.scantables import SHA256 as scan_tables_sha256
 
     own = {"orient-v1.onnx": (orient_sha256, "NOTICE.orient-v1"), "order.onnx": (order_sha256, "NOTICE.order"),  # HeOCR's own files: in every install, not fetched
+           "scan_tables.onnx": (scan_tables_sha256, "NOTICE.scan_tables"),
            "heocr_lines_handwriting.alphabet.json": (ALPHABET_SHA256, "NOTICE.heocr_lines_handwriting"),
            "heocr_lines_handwriting.priors.json.gz": (PRIORS_SHA256, "NOTICE.heocr_lines_handwriting")}
     for name, (sha256, notice) in own.items():
@@ -102,7 +104,7 @@ def check_models(require: bool) -> str:
             doc = SimpleNamespace(flags=[], components={})
             if _reader(doc) is None:
                 fail("the handwriting reader does not load from the installed package")
-    return (f"{len(present)} of {len(bundled)} fetched model files, orient-v1.onnx, order.onnx, and the handwriting"
+    return (f"{len(present)} of {len(bundled)} fetched model files, orient-v1.onnx, order.onnx, scan_tables.onnx, and the handwriting"
             " reader's alphabet and priors")
 
 
