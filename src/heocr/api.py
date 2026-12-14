@@ -94,6 +94,7 @@ def extract(
     ocr_model: str | None = DEFAULT_MODEL,
     ocr_pointed: bool = True,
     handwriting_lines: bool = True,
+    handwriting_auto_line: bool = False,
     handwriting_nc: bool | str | Path | None = None,
     handwriting_nc_line: bool = False,
     reading_order: str = "network",
@@ -188,6 +189,8 @@ def extract(
     ``handwriting_lines`` (on by default) reads a one-line image again with the bundled handwriting reader
     (heocr-reader-handwriting v1.2) when the print readers read it badly or not at all, and keeps that reading when
     it holds more Hebrew (``heocr.ocr.handwriting_lines``). Set it to False to keep the print reading always.
+    ``handwriting_auto_line=True`` tries the configured handwriting reader first on a wide, single-frame image
+    with one detected text band. If it gives no reading, ordinary OCR handles the image.
     ``handwriting_nc`` (opt-in, off by default) puts the non-commercial handwriting line reader in its place:
     ``True`` for heocr-reader-handwriting-nc (download it first with ``heocr --download-model
     heocr-reader-handwriting-nc``), or the folder of a local NC bundle (``heocr.ocr.handwriting_nc.load``). Its model
@@ -782,6 +785,9 @@ def extract(
             and all(option is None for option in (ocr_old_print_model, ocr_line_v6, crnn_model, handwriting, hybrid))):
         if handwriting_lines:
             doc._handwriting_lines = True
+            if handwriting_auto_line:
+                doc._handwriting_auto_line = True
+                doc.options["ocr"]["handwriting_auto_line"] = True
             if handwriting_nc:
                 doc._handwriting_nc = handwriting_nc
         else:

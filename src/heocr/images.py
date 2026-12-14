@@ -153,6 +153,10 @@ def read_image(body: bytes, doc: Document) -> None:
             handwriting_lines.read_declared_line(doc, page, frame, scale)
             continue
         line_frame = frame if handwriting_lines.enabled(doc) and frames == 1 else None
+        if doc._handwriting_auto_line and line_frame is not None:
+            page = Page(index, round(width, 2), round(height, 2), "T5", "none", signals, {"chars_read": 0}, flags)
+            if handwriting_lines.read_auto_line(doc, page, line_frame, scale):
+                continue
         first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
         if (frames == 1 and line_crop.accepts_settings(doc) and (band := line_crop.line_band(doc, frame, scale)) is not None
                 and line_crop.read_line_crop(doc, index, frame, scale, round(width, 2), round(height, 2), signals, flags, band)):
