@@ -16,6 +16,18 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   aside and renamed into place, and is checked before use and rebuilt if damaged. Only when that folder cannot be
   made or written does a call stage a temporary copy as before, removed when the read ends. Old `heocr-tessdata-*`
   folders left in the temporary folder are no longer used and can be deleted.
+- **The rest of a partially layered scan is read once, and blacked-out fields are not read as text.** When a
+  PDF draws its scanned page twice (a sharp scan over a coarse copy, as some compressed PDFs do), the reading of the
+  scan's rest around a partial OCR layer (0.4.15, flag `layer_scan_rest_read`) read the same pixels once per
+  copy, and every block it found came out twice, same box and same text. An image drawn over the scan was also
+  read twice: with the rest of the scan, and again on its own, cut at its edge. Each part of the scan is now read
+  once, and a block that would repeat one of the page's blocks in the same box with the same text is dropped; the
+  same text elsewhere on the page stays. A flat, dark filled box on paper in that rest (a field blacked out on the
+  scan) was read as a symbol or two; it is now left out of the reading, and the page is flagged `redaction_box`
+  (`coverage.redaction_boxes` counts them). Such a box counts as covered in the check of the ink left outside every
+  line, so a page whose layer lacks nothing else is no longer flagged `ocr_short_for_ink`. Dark bars with text on
+  them, thick rules and pictures are read as before. Pages read this way also take less time: one page reading
+  fewer per extra copy of the scan, and none for a rest that is only blacked-out boxes.
 
 - **A PPTX record now carries its slide inventory.** `pages` was empty and `document.page_count`
   absent, so a deck ending in a blank slide looked like the same deck without it. Every slide read

@@ -1832,6 +1832,8 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                            layer_is_ocr="text_layer_is_ocr" in flags, digests=stats.image_digests)
     if regions.pop("layer_scan_short_for_ink", 0):
         flags = flags + ["ocr_short_for_ink"]
+    if regions.get("redaction_boxes"):
+        flags = flags + ["redaction_box"]
     headings = outlined_headings(page, layer, built.lines) if stats.paths and not time_up(doc) else []
     if headings:
         flags.append("pdf_outlined_heading_unread")
@@ -5980,14 +5982,19 @@ def _read_layer_scan_bands(doc, index, engine, gray, scale, scans, layer_boxes, 
 BOX_COVERED_SHARE = .6  # of a row's area under text read later: the row was read after all
 
 
-def _box_covered(box, boxes) -> bool:
-    """Whether ``boxes`` (points) cover at least BOX_COVERED_SHARE of ``box``'s area."""
+SCAN_SEEN_SHARE = .95  # of a scan's area inside scans already read around the layer: the same pixels, not read again
+REPEAT_BOX_PT = 1.0  # two blocks with the same text whose box edges are this close are one reading repeated
+REDACTION_PAD_PT = .75  # a blacked-out box is blanked this far beyond its fill, past its soft edge
+
+
+def _box_covered(box, boxes, share: float = BOX_COVERED_SHARE) -> bool:
+    """Whether ``boxes`` (points) cover at least ``share`` (BOX_COVERED_SHARE) of ``box``'s area."""
     area = max(0.0, box[2] - box[0]) * max(0.0, box[3] - box[1])
     if not area:
         return False
     under = sum(max(0.0, min(box[2], b[2]) - max(box[0], b[0])) * max(0.0, min(box[3], b[3]) - max(box[1], b[1]))
                 for b in boxes)
-    return min(under, area) >= BOX_COVERED_SHARE * area
+    return min(under, area) >= share * area
 
 
 def _read_layer_scan_rest(doc, index, engine, gray, scale, scans, layer_lines, pad, first) -> dict:
@@ -5998,8 +6005,15 @@ def _read_layer_scan_rest(doc, index, engine, gray, scale, scans, layer_lines, p
     The layer's own text is kept as it is: OCR never reads it again. The page's new blocks are then put in
     its reading order among the layer's blocks by their tops (``_merge_layer_scan_blocks``).
 
-    Returns the scans read (indexes into ``scans``), the characters and tables read, and the boxes (points)
-    of every new block's lines and tables, for the coverage check after the reading.
+    The scans are read from the one rendering of the page, so a scan whose box the scans already read cover (a
+    compressed PDF draws its page twice: a sharp scan and a coarse copy under it) is not read again, and what one
+    scan's reading found is blanked before the next. A flat, dark filled box (a field blacked out on the scan,
+    ``regiontext.solid_dark_boxes``) is blanked before OCR too: it holds no text, and OCR read it as symbols. A
+    block that would repeat one of the page's blocks, same box and same text, is dropped (``_drop_repeated_blocks``).
+
+    Returns the scans read (indexes into ``scans``), the characters and tables read, the boxes (points) of every
+    new block's lines and tables and of the blacked-out boxes, for the coverage check after the reading, and those
+    blacked-out boxes on their own (``redactions``).
     """
     dpi = round(scale * 72)
     grow = pad / scale
@@ -6019,12 +6033,25 @@ def _read_layer_scan_rest(doc, index, engine, gray, scale, scans, layer_lines, p
 
     done = [padded(box) for box in [*layer_lines, *line_boxes(doc.blocks[first:])]]
     isolated = _without(gray, scale, done)
-    out = {"read": [], "chars": 0, "tables": 0, "boxes": []}
+    out = {"read": [], "chars": 0, "tables": 0, "boxes": [], "redactions": []}
     rows = len(doc.blocks)
     flags = ("from_image_region", "layer_scan_rest_read", "reading_order_region_appended")
+    # Found on the scan as it is: with the layer's lines blanked, what is left of a dark bar around its text would
+    # look like a blacked-out box. One under the layer's lines or recovered rows is theirs, not the rest's.
+    redactions = [box for box in regiontext.solid_dark_boxes(gray, scale) if not _box_covered([v / scale for v in box], done)]
+    if redactions:
+        isolated = regiontext.blank_boxes(isolated, redactions, max(2, round(REDACTION_PAD_PT * scale)))
+        out["redactions"] = [[v / scale for v in box] for box in redactions]
+    seen: list[list[float]] = []
     for number, box in enumerate(scans):
         if time_up(doc):
             break
+        if any(_box_covered(box, [other], share=SCAN_SEEN_SHARE) for other in seen):
+            continue  # the same pixels again: read with the scan before
+        if seen and len(doc.blocks) > rows:
+            # Only part of this scan was read: what the readings so far found is not read twice.
+            isolated = _without(isolated, scale, [padded(b) for b in line_boxes(doc.blocks[rows:])])
+        seen.append(box)
         crop = [max(0, int(box[0] * scale)), max(0, int(box[1] * scale)),
                 min(gray.width, int(box[2] * scale + 0.999)), min(gray.height, int(box[3] * scale + 0.999))]
         if crop[2] - crop[0] < MIN_REGION_PX or crop[3] - crop[1] < MIN_REGION_PX:
@@ -6056,14 +6083,48 @@ def _read_layer_scan_rest(doc, index, engine, gray, scale, scans, layer_lines, p
             for table in tables:
                 table.flags.append("layer_scan_rest_read")
             _place_tables(doc, mark, tables)
+        chars -= _drop_repeated_blocks(doc, index, mark)
         if len(doc.blocks) > mark:
             out["read"].append(number)
             out["chars"] += chars
-            out["tables"] += len(tables)
-    out["boxes"] = line_boxes(doc.blocks[first:])
+            out["tables"] += sum(block.kind == "table" for block in doc.blocks[mark:])
+    out["boxes"] = line_boxes(doc.blocks[first:]) + out["redactions"]
     if len(doc.blocks) > rows or rows > first:
         _merge_layer_scan_blocks(doc, index, first, rows)
     return out
+
+
+def _block_key(block) -> str:
+    """A block's text for comparing readings: its cells' text for a table, spaces and Unicode forms evened."""
+    if block.kind == "table":
+        text = "\n".join("\t".join(cell.text for cell in row) for row in block.cells)
+    else:
+        text = block.text
+    return " ".join(unicodedata.normalize("NFC", text or "").split())
+
+
+def _drop_repeated_blocks(doc: Document, index: int, mark: int) -> int:
+    """Drop the blocks from ``mark`` on that repeat a block of page ``index``: the same box (to
+    REPEAT_BOX_PT) and the same text. Returns the characters dropped.
+
+    The same text elsewhere on the page (a note printed twice) is not a repeat; the same text in the same
+    box is the same ink read twice.
+    """
+    kept: list[Block] = [block for block in doc.blocks[:mark] if block.page == index and block.bbox is not None]
+    dropped = 0
+    out: list[Block] = []
+    for block in doc.blocks[mark:]:
+        key = _block_key(block)
+        if block.bbox is not None and key and any(
+                _block_key(other) == key and all(abs(a - b) <= REPEAT_BOX_PT for a, b in zip(block.bbox, other.bbox))
+                for other in kept):
+            dropped += len(key.replace(" ", "").replace("\t", "").replace("\n", ""))
+            continue
+        out.append(block)
+        if block.bbox is not None:
+            kept.append(block)
+    doc.blocks[mark:] = out
+    return dropped
 
 
 def _merge_layer_scan_blocks(doc: Document, index: int, first: int, rows: int) -> None:
@@ -6156,6 +6217,7 @@ def _ocr_regions(
             if large:
                 counts["image_regions_text_below_figure_share"] = len(large)
     counts["image_regions_small"] = len(boxes) - len(large)
+    rest_read: list[list[float]] = []  # the scans read around a partial layer: every image inside them was read too
     if layer_is_ocr:
         scans = [b for b in large if (b[2] - b[0]) * (b[3] - b[1]) >= PAGE_IMAGE * width * height]
         counts["image_regions_no_ocr_needed"] += len(scans)
@@ -6207,11 +6269,16 @@ def _ocr_regions(
                         counts["image_regions_no_ocr_needed"] -= 1
                         counts["image_regions_ocr"] += 1
                 counts["chars_ocr"] += rest["chars"]
+                if rest["redactions"]:
+                    counts["redaction_boxes"] = len(rest["redactions"])
+                rest_read = [scans[region] for region in rest["read"]]
                 if rest["tables"]:
                     counts["image_region_tables"] = counts.get("image_region_tables", 0) + rest["tables"]
                 if rest["read"]:
-                    # What the reading leaves outside every line decides the warning, measured as before.
                     counts["layer_scan_rest_read"] = len(rest["read"])
+                if rest["read"] or rest["redactions"]:
+                    # What the reading leaves outside every line decides the warning, measured as before; a blacked-out
+                    # box counts as covered: there is nothing in it to read.
                     after = covered + rest["boxes"]
                     total, outside = dense_ink_outside(grey, [[b[0] * scale, b[1] * scale, b[2] * scale, b[3] * scale] for b in after],
                                                        pad=pad, tile_px=max(8, int(LAYER_SCAN_TILE_PT * scale)), density=LAYER_SCAN_DENSITY)
@@ -6240,6 +6307,14 @@ def _ocr_regions(
     # Any unresolved region evidence is carried to its new page coordinates too.
     # A repeat is copied only where it shows what the first occurrence showed: the same image drawn
     # over (a chart's figures as paths, another picture) or clipped differently is read on its own.
+    if rest_read:
+        # An image drawn over the scan (a pasted-in part of the page) is in the rendering the rest of the scan was
+        # read from: read again, its text came out twice.
+        inside = [b for b in large if any(_box_covered(b, [scan], share=SCAN_SEEN_SHARE) for scan in rest_read)]
+        if inside:
+            counts["image_regions_no_ocr_needed"] += len(inside)
+            counts["image_regions_in_layer_scan_rest"] = len(inside)
+            large = [b for b in large if not any(b is i for i in inside)]
     rendered = None
     repeated = []
     for box in large:

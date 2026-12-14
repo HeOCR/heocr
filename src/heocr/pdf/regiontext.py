@@ -7,7 +7,7 @@ from math import ceil
 import numpy as np
 from PIL import Image
 
-from heocr.ocr.regions import INK_LEVEL
+from heocr.ocr.regions import INK_LEVEL, paper_level
 from heocr.ocr.tesseract import OcrUnavailable
 
 MAX_MISSED_ROWS = 8  # read at most this many extra rows per image region
@@ -136,6 +136,114 @@ def inverted_bar(gray, bar):
     copy = gray.copy()
     copy.paste(ImageOps.invert(gray.crop(tuple(bar))), (bar[0], bar[1]))
     return copy
+
+
+REDACTION_DARK_LEVEL = 90  # pixels darker than this are the fill of a blacked-out box
+REDACTION_TILE_PT = 1.5  # the fill is looked for in square tiles this many points wide
+REDACTION_TILE_SOLID = .97  # of a tile's pixels dark: the tile is all fill
+REDACTION_MIN_SIDE_PT = 8  # a box is at least this high and wide: thick rules, tick boxes and letter strokes are less
+REDACTION_MIN_FILL = .7  # of its bounding box: a rectangle or a few joined ones, not a drawn shape
+REDACTION_MAX_STD = 20  # grey levels over the fill: flat, as a photo's dark parts are not
+REDACTION_RIM_PT = 2  # the rim around the box, in points
+REDACTION_RIM_PAPER = .7  # of the rim is paper: a box drawn on the page, not the dark part of a picture
+REDACTION_MAX_SHARE = .25  # of the image: a larger dark area is a picture, not a blacked-out field
+
+
+def solid_dark_boxes(gray, scale):
+    """Pixel boxes of flat, dark filled rectangles on paper: fields blacked out on a scan, which hold no text.
+
+    A box is a group of tiles all in dark fill (one rectangle, or a few joined, as when two strokes of a
+    marker overlap), at least ``REDACTION_MIN_SIDE_PT`` high and wide, filling most of its bounding box,
+    with no light hole inside (light text on a dark bar has its letters as holes), of a flat grey, and with
+    paper around it (a dark part of a photo has the rest of the photo around it). OCR reads such a box as a
+    symbol or two; nothing in it can be read.
+    """
+    image = np.asarray(gray if gray.mode == "L" else gray.convert("L"))
+    tile = max(2, round(REDACTION_TILE_PT * scale))
+    rows, cols = image.shape[0] // tile, image.shape[1] // tile
+    min_side = REDACTION_MIN_SIDE_PT * scale
+    if rows * tile < min_side or cols * tile < min_side:
+        return []
+    dark = image[:rows * tile, :cols * tile] < REDACTION_DARK_LEVEL
+    solid = dark.reshape(rows, tile, cols, tile).mean(axis=(1, 3)) >= REDACTION_TILE_SOLID
+    if not solid.any():
+        return []
+    label = np.zeros(solid.shape, dtype=np.int32)
+    found = []
+    for start in zip(*np.nonzero(solid)):
+        if label[start]:
+            continue
+        number = len(found) + 1
+        label[start] = number
+        stack, members = [start], []
+        while stack:
+            r, c = stack.pop()
+            members.append((r, c))
+            for nr, nc in ((r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)):
+                if 0 <= nr < rows and 0 <= nc < cols and solid[nr, nc] and not label[nr, nc]:
+                    label[nr, nc] = number
+                    stack.append((nr, nc))
+        found.append(members)
+    rim = max(2, round(REDACTION_RIM_PT * scale))
+    boxes = []
+    for number, members in enumerate(found, 1):
+        r0, c0 = min(r for r, _ in members), min(c for _, c in members)
+        r1, c1 = max(r for r, _ in members) + 1, max(c for _, c in members) + 1
+        if (r1 - r0 + 2) * tile < min_side or (c1 - c0 + 2) * tile < min_side:
+            continue
+        mine = label[r0:r1, c0:c1] == number
+        if len(members) < REDACTION_MIN_FILL * mine.size or _enclosed(~mine):
+            continue
+        fill = image[r0 * tile:r1 * tile, c0 * tile:c1 * tile][np.kron(mine, np.ones((tile, tile), dtype=bool))]
+        if fill.std() > REDACTION_MAX_STD:
+            continue
+        # The box itself: the tiles' rows and columns, out to the fill's edge in the tiles beside them.
+        top, left = max(0, (r0 - 1) * tile), max(0, (c0 - 1) * tile)
+        bottom, right = min(image.shape[0], (r1 + 1) * tile), min(image.shape[1], (c1 + 1) * tile)
+        window = image[top:bottom, left:right] < REDACTION_DARK_LEVEL
+        ys = np.flatnonzero(window.sum(axis=1) >= tile)
+        xs = np.flatnonzero(window.sum(axis=0) >= tile)
+        box = [int(left + xs[0]), int(top + ys[0]), int(left + xs[-1]) + 1, int(top + ys[-1]) + 1]
+        width, height = box[2] - box[0], box[3] - box[1]
+        if min(width, height) < min_side or width * height > REDACTION_MAX_SHARE * image.size:
+            continue
+        x0, y0 = max(0, box[0] - rim), max(0, box[1] - rim)
+        x1, y1 = min(image.shape[1], box[2] + rim), min(image.shape[0], box[3] + rim)
+        around = np.ones((y1 - y0, x1 - x0), dtype=bool)
+        around[box[1] - y0:box[3] - y0, box[0] - x0:box[2] - x0] = False
+        if not around.any() or (image[y0:y1, x0:x1][around] >= INK_LEVEL).mean() < REDACTION_RIM_PAPER:
+            continue
+        boxes.append(box)
+    return boxes
+
+
+def _enclosed(gaps) -> bool:
+    """Whether any True cell of ``gaps`` (the tiles of a box that are not its fill) is cut off from the box's edge."""
+    rows, cols = gaps.shape
+    reached = np.zeros_like(gaps)
+    stack = [(r, c) for r in range(rows) for c in (0, cols - 1)] + [(r, c) for r in (0, rows - 1) for c in range(cols)]
+    stack = [cell for cell in stack if gaps[cell]]
+    for cell in stack:
+        reached[cell] = True
+    while stack:
+        r, c = stack.pop()
+        for nr, nc in ((r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)):
+            if 0 <= nr < rows and 0 <= nc < cols and gaps[nr, nc] and not reached[nr, nc]:
+                reached[nr, nc] = True
+                stack.append((nr, nc))
+    return bool((gaps & ~reached).any())
+
+
+def blank_boxes(gray, boxes, pad):
+    """A copy of ``gray`` with the pixel boxes, grown by ``pad`` pixels, painted in the paper's grey."""
+    from PIL import ImageDraw
+
+    out = gray.copy()
+    draw = ImageDraw.Draw(out)
+    level = paper_level(gray)
+    for x0, y0, x1, y1 in boxes:
+        draw.rectangle([x0 - pad, y0 - pad, x1 + pad - 1, y1 + pad - 1], fill=level if out.mode == "L" else (level,) * len(out.mode))
+    return out
 
 
 def _clear_of(band, covered):

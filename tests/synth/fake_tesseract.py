@@ -9,7 +9,8 @@ $FAKE_WORD_STATE), and a single-line call (--psm 7) with $FAKE_LINE. A whole-pag
 An empty variable counts as unset, on every OS: Windows drops empty variables from a child's
 environment, so a test cannot rely on one. "Nothing found" is $FAKE_WORD / $FAKE_LINE (or an entry of
 $FAKE_WORD_SEQ) set to ``NOTHING``. Every call's arguments are appended
-to $FAKE_LOG when it is set; $FAKE_FAIL=1 makes recognition fail.
+to $FAKE_LOG when it is set; $FAKE_FAIL=1 makes recognition fail. With $FAKE_TSV_ON_INK=1 a page call keeps only
+the words of its TSV whose box in the image it is given holds ink, as a real reader finds nothing on blank paper.
 
 A table-cell call (--psm 6 or 7) with $FAKE_CELLS set (a JSON file mapping grey levels to
 text) "reads" the image: the most common grey level darker than paper (0 excluded, being the
@@ -158,9 +159,29 @@ def main(argv: list[str]) -> int:
     if lang == "eng" and psm == "3" and os.environ.get("FAKE_PAGE_TSV_ENG"):
         source = os.environ["FAKE_PAGE_TSV_ENG"]  # a whole-page call in the number model (the page number pass)
     tsv = open(source, encoding="utf-8").read() if source else DEFAULT_TSV
+    if os.environ.get("FAKE_TSV_ON_INK") == "1":
+        tsv = on_ink(tsv, argv[0])
     with open(base + ".tsv", "w", encoding="utf-8") as stream:
         stream.write(tsv)
     return 0
+
+
+def on_ink(tsv: str, path: str) -> str:
+    """The TSV's words whose box in the image holds ink: a word over blank paper is not read."""
+    from PIL import Image
+
+    image = Image.open(path).convert("L")
+    rows = tsv.splitlines()
+    kept = rows[:1]
+    for row in rows[1:]:
+        columns = row.split("\t")
+        if len(columns) >= 12 and columns[0] == "5":
+            left, top, width, height = (int(v) for v in columns[6:10])
+            box = image.crop((left, top, left + width, top + height))
+            if not box.width or not box.height or min(box.getdata()) >= 160:
+                continue
+        kept.append(row)
+    return "\n".join(kept) + "\n"
 
 
 if __name__ == "__main__":
