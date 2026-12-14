@@ -1113,9 +1113,15 @@ SciPy (the `handwriting` extra); without it every page reads as print and the do
 `hw_page_detector_unavailable`. `--hw-page-reader MODEL.onnx --hw-page-reader-sha256 HEX` replaces the bundled
 line reader with a local one of the same inputs and outputs, for example a smaller model for phones.
 
+`--hw-page-order columns-rtl` follows distinct columns right to left. `--hw-page-order xy-cut-rtl` can also
+split the page at horizontal whitespace, for example above a two-column body. Within each group the reader
+follows baseline height from top to bottom and puts the rightmost line first at approximately the same height.
+The default, `native`, follows the segmenter. This option also works with `--hw-nc` on the handwriting page path.
+
 In Python: `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("kraken-blla"))`, or
 `HandwritingPageConfig("kraken-own", segmenter_model=..., segmenter_sha256=...)` (or `"heocr"` with an ONNX file); `mode="auto"`, `reader_model` and
-`reader_sha256` as on the command line. `heocr.handwriting_page.read_lines(image, segmenter, reader)` runs the three
+`reader_sha256` as on the command line. Set `reading_order="columns-rtl"` or `reading_order="xy-cut-rtl"` for an
+alternative reading order. `heocr.handwriting_page.read_lines(image, segmenter, reader)` runs the three
 steps on one image without a document.
 
 Each line read is a block with `ocr.engine: heocr-reader-handwriting` and the flag `hw_page_lines`, its box the

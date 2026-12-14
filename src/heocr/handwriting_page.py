@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Literal, Protocol, Sequence
 
 from heocr.contract import Block, Document, Line, Page, Unread, time_up
+from heocr.handwriting_order import ORDERS, ordered_indices
 
 SEGMENTERS = ("kraken-blla", "kraken-own", "heocr")
 # Segmenters automatic mode may use. kraken-blla is a probe option only: its weights were trained on data that
@@ -298,6 +299,8 @@ class HandwritingPageConfig:
     replace the bundled line reader with a local ONNX file of the same inputs and outputs. ``reader_nc`` (opt-in)
     replaces it with the non-commercial line reader instead: ``True`` for heocr-reader-handwriting-nc (CC BY-NC-SA
     4.0), or the folder of a local NC bundle (``heocr.ocr.handwriting_nc.load``).
+    ``reading_order`` keeps the segmenter's sequence by default (``"native"``). For RTL layouts, ``"columns-rtl"``
+    follows columns right to left, and ``"xy-cut-rtl"`` can also split at horizontal whitespace.
     """
 
     segmenter: Literal["kraken-blla", "kraken-own", "heocr"]
@@ -307,12 +310,15 @@ class HandwritingPageConfig:
     reader_model: str | Path | None = None
     reader_sha256: str | None = None
     reader_nc: bool | str | Path | None = None
+    reading_order: Literal["native", "columns-rtl", "xy-cut-rtl"] = "native"
 
     def __post_init__(self):
         if self.segmenter not in SEGMENTERS:
             raise ValueError(f"the handwriting page segmenter must be one of {', '.join(SEGMENTERS)}")
         if self.mode not in ("force", "auto"):
             raise ValueError("the handwriting page mode must be force or auto")
+        if self.reading_order not in ORDERS:
+            raise ValueError(f"the handwriting page reading order must be one of {', '.join(ORDERS)}")
         for name in ("segmenter_sha256", "reader_sha256"):  # the record's "sha256:" prefix is accepted on a pin
             value = getattr(self, name)
             if isinstance(value, str):
@@ -336,6 +342,8 @@ class HandwritingPageConfig:
         from heocr.models import HANDWRITING_READER
 
         pins = {"path": "page_lines", "mode": self.mode, "segmenter": self.segmenter}
+        if self.reading_order != "native":
+            pins["reading_order"] = self.reading_order
         if self.segmenter_sha256:
             pins["segmenter_sha256"] = f"sha256:{self.segmenter_sha256}"
         if self.reader_nc:
@@ -418,10 +426,12 @@ class PageReading:
                 "chars": sum(len(reading.text) for reading in self.read)}
 
 
-def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> PageReading:
+def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, reading_order="native") -> PageReading:
     """Segment one page image and read each line with ``reader`` (``read(image) -> (text, confidence)``)."""
     started = time.perf_counter()
     lines = segmenter.segment(image)
+    if reading_order != "native":
+        lines = [lines[index] for index in ordered_indices(lines, reading_order)]
     page = PageReading(lines_detected=len(lines), seconds_segment=time.perf_counter() - started)
     gray = image.convert("L")
     started = time.perf_counter()
@@ -500,7 +510,8 @@ class HandwritingPageReader:
         if time_up(doc):
             return "hw_page_time_limit", []
         try:
-            reading = read_lines(image, self.segmenter, self.reader, stop=lambda: time_up(doc))
+            reading = read_lines(image, self.segmenter, self.reader, stop=lambda: time_up(doc),
+                                 reading_order=self.config.reading_order)
         except Exception:
             # Do not include backend messages, which can contain paths or document text.
             return "hw_page_failed", []

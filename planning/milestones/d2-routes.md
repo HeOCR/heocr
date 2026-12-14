@@ -86,6 +86,7 @@
 | **D2m** | Page-level routing to the D2l path, opt-in: the geometry gate before the page is read, then a weak print reading (no text, ink outside its lines, low Tesseract confidence) after it; every other page stays on the ordinary pipeline. Own segmenters only. | D2l, D2j |
 | **D2n** | Opt-in direct NC recognition for a single-frame image declared to contain one handwritten line. Preserve the NC licence record and report failures as unread. | D2l |
 | **D2o** | Opt-in geometry routing for a single handwritten line. Prefer the selected handwriting reader when a wide single-frame image contains one text band. | D2l |
+| **D2p** | Opt-in reading order for RTL handwritten pages. Follow RTL columns or split the page at whitespace, then order by baseline inside each group. | D2l |
 
 **Order of the PRs:** D2a, D2b and D2h can go first, in parallel. D2e comes next. D2c and D2d follow D2b. D2f follows D2e, and D2g comes last.
 

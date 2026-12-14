@@ -12,6 +12,7 @@ from heocr import __version__
 from heocr.api import DEFAULT_MODEL, PHOTO_PREPROCESS_MODES, extract
 from heocr.contract import MAX_PAGES
 from heocr.handwriting import HandwritingConfig
+from heocr.handwriting_order import ORDERS as HW_PAGE_ORDERS
 from heocr.handwriting_page import SEGMENTERS as HW_PAGE_SEGMENTERS, HandwritingPageConfig
 from heocr.ocr.convention import CONVENTIONS
 from heocr.ocr.phone_profile import PHONE_PROFILES
@@ -88,6 +89,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--hw-page-reader", metavar="MODEL",
                         help="local ONNX handwriting line reader to use instead of the bundled one (same inputs and outputs)")
     parser.add_argument("--hw-page-reader-sha256", metavar="HEX", help="expected SHA-256 of --hw-page-reader")
+    parser.add_argument("--hw-page-order", choices=HW_PAGE_ORDERS,
+                        help="line order for the handwriting page path: native (default), RTL columns, or RTL XY-cut")
     parser.add_argument(
         "--check-numbers",
         choices=("suspect", "tables", "all", "off"),
@@ -406,9 +409,10 @@ def _main(argv: list[str] | None = None) -> int:
                 raise ValueError("--hw-page-path and --handwriting are two routes: choose one")
             handwriting = HandwritingPageConfig(
                 args.hw_page_path, args.hw_page_mode or "force", args.hw_page_segmenter, args.hw_page_segmenter_sha256,
-                args.hw_page_reader, args.hw_page_reader_sha256, reader_nc=args.hw_nc_bundle or args.hw_nc or None)
+                args.hw_page_reader, args.hw_page_reader_sha256, reader_nc=args.hw_nc_bundle or args.hw_nc or None,
+                reading_order=args.hw_page_order or "native")
         elif any(value is not None for value in (args.hw_page_mode, args.hw_page_segmenter, args.hw_page_segmenter_sha256,
-                                                 args.hw_page_reader, args.hw_page_reader_sha256)):
+                                                 args.hw_page_reader, args.hw_page_reader_sha256, args.hw_page_order)):
             raise ValueError("the --hw-page-* options require --hw-page-path SEGMENTER")
         if args.hw_nc or args.hw_nc_bundle:
             print("heocr: --hw-nc reads handwriting with a model licensed CC BY-NC-SA 4.0 (based on Mishkefet-v1 by "

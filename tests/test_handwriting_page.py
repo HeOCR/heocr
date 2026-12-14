@@ -238,8 +238,44 @@ class ReadLinesTest(unittest.TestCase):
                                             "chars": 11})
         self.assertEqual(reader.crops[0].size, (321, 25))
 
+    def test_columns_read_right_then_left_by_baseline(self):
+        left_top, right_top = box_line(10, 20, 160, 42), box_line(250, 24, 410, 46)
+        left_bottom, right_bottom = box_line(10, 50, 150, 72), box_line(260, 54, 410, 76)
+        skipped = TextLine((), ())
+        detected = [left_top, right_bottom, skipped, left_bottom, right_top]
+        segmenter = FakeSegmenter(detected)
+        native = read_lines(invented_page(), segmenter, FakeReader(["א"] * 4))
+        ordered = read_lines(invented_page(), segmenter, FakeReader(["א"] * 4), reading_order="columns-rtl")
+        self.assertEqual([r.line for r in native.read], [left_top, right_bottom, left_bottom, right_top])
+        self.assertEqual([r.line for r in ordered.read], [right_top, right_bottom, left_top, left_bottom])
+        self.assertEqual(ordered.lines_skipped, [skipped])
+        self.assertEqual(native.counts(), ordered.counts())
+
+    def test_xy_cut_follows_a_spanning_heading_with_two_columns(self):
+        heading = box_line(10, 12, 410, 34)
+        left_top, right_top = box_line(10, 110, 150, 132), box_line(270, 113, 410, 135)
+        left_bottom, right_bottom = box_line(10, 147, 150, 169), box_line(270, 150, 410, 172)
+        segmenter = FakeSegmenter([right_bottom, left_bottom, right_top, left_top, heading])
+        columns = read_lines(invented_page(), segmenter, FakeReader(["א"] * 5), reading_order="columns-rtl")
+        xy_cut = read_lines(invented_page(), segmenter, FakeReader(["א"] * 5), reading_order="xy-cut-rtl")
+        self.assertEqual([r.line for r in columns.read], [heading, right_top, left_top, right_bottom, left_bottom])
+        self.assertEqual([r.line for r in xy_cut.read], [heading, right_top, right_bottom, left_top, left_bottom])
+
 
 class PagePathTest(unittest.TestCase):
+    def test_page_order_applies_to_the_nc_line_reader(self):
+        left_top, left_bottom = box_line(10, 30, 150, 52), box_line(10, 90, 150, 112)
+        right_top, right_bottom = box_line(270, 30, 410, 52), box_line(270, 90, 410, 112)
+        segmenter = FakeSegmenter([left_top, right_top, left_bottom, right_bottom])
+        nc_reader = FakeReader(["א"] * 4)
+        pins = {"backbone.fp16.onnx": f"sha256:{PIN}"}
+        config = HandwritingPageConfig("kraken-blla", reader_nc=True, reading_order="columns-rtl")
+        with (patch("heocr.handwriting_page.load_segmenter", return_value=segmenter),
+              patch("heocr.ocr.handwriting_nc.load", return_value=(nc_reader, "invented NC reader", pins))):
+            doc = heocr.extract(png(invented_page()), handwriting=config)
+        self.assertEqual([block.bbox[:2] for block in doc.blocks], [[135, 15], [135, 45], [5, 15], [5, 45]])
+        self.assertEqual(doc.options["handwriting"]["reading_order"], "columns-rtl")
+
     def test_force_reads_every_line_in_order_with_line_counts_in_the_record(self):
         segmenter, reader = patched()
         with segmenter, reader, patch("heocr.pdf.reader.engine_for", side_effect=AssertionError("no page OCR")):
@@ -499,10 +535,13 @@ class CliTest(unittest.TestCase):
               contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr)):
             path = Path(directory) / "page.png"
             path.write_bytes(png(invented_page()))
-            self.assertEqual(main([str(path), "-f", "json", "--hw-page-path", "kraken-blla"]), 0)
+            self.assertEqual(main([str(path), "-f", "json", "--hw-page-path", "kraken-blla",
+                                   "--hw-page-order", "xy-cut-rtl"]), 0)
             record = json.loads(stdout.getvalue())
             self.assertEqual(record["pages"][0]["signals"]["handwriting_page"]["lines_detected"], 3)
             self.assertEqual(record["blocks"][0]["ocr"]["engine"], "heocr-reader-handwriting")
+            self.assertEqual(record["options"]["handwriting"]["reading_order"], "xy-cut-rtl")
+            self.assertEqual(main([str(path), "--hw-page-order", "xy-cut-rtl"]), 1)
             self.assertEqual(main([str(path), "--hw-page-mode", "auto"]), 1)
             self.assertEqual(main([str(path), "--hw-page-path", "kraken-blla", "--handwriting", "x.safetensors",
                                    "--handwriting-sha256", PIN, "--handwriting-mode", "force"]), 1)
