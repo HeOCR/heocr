@@ -7,7 +7,6 @@ import math
 import os
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from functools import partial
@@ -940,9 +939,8 @@ def extract(
     doc._pptx_text_boxes = pptx_text_boxes and kind.format == "pptx"
     doc._pptx_hidden_slides = pptx_hidden_slides and kind.format == "pptx"
     doc._xlsx_merge_spans = xlsx_merge_spans and kind.format == "xlsx"
-    measured_route = ocr_model == "auto" or ocr_model in routes.ROUTES.values()
     try:
-        with _temporary_models() if measured_route or phone_profile is not None or fast_mix or specialist_config is not None else nullcontext():
+        with _temporary_models():  # only a temporary model copy (the cache unusable) needs it
             reader(body, doc)
         routes.finish(doc)
     finally:

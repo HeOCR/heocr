@@ -3,6 +3,7 @@ suite produces is also checked against heocr_document.v1's JSON Schema: Document
 so a record that ``heocr.validate`` accepts but the schema does not fails the test that made it."""
 
 import atexit
+import multiprocessing
 import os
 import shutil
 import tempfile
@@ -28,6 +29,12 @@ models.bundled_dir = lambda: Path(_NO_PACKAGED_FILES)
 _NO_CACHED_FILES = tempfile.mkdtemp(prefix="heocr-no-cached-files-")
 atexit.register(shutil.rmtree, _NO_CACHED_FILES, ignore_errors=True)
 os.environ["HEOCR_MODELS"] = _NO_CACHED_FILES
+# And the staged Tesseract models (heocr.ocr.tesseract._private_tessdata): kept in a folder of the suite's own, not in the
+# user's cache. A worker process started by a test inherits it rather than making one more.
+if multiprocessing.parent_process() is None:
+    _STAGED_MODELS = tempfile.mkdtemp(prefix="heocr-test-tessdata-cache-")
+    atexit.register(shutil.rmtree, _STAGED_MODELS, ignore_errors=True)
+    os.environ["HEOCR_TESSDATA_CACHE"] = _STAGED_MODELS
 # The bundled order network orders pages unless asked not to. The suite's tests of reading order test heocr's rules, so the
 # network is off for them; tests/test_ordernet.py switches it on.
 from heocr.ocr import ordernet  # noqa: E402

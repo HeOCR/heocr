@@ -476,7 +476,7 @@ class ModelRouteTest(unittest.TestCase):
                                 tesseract=FAKE, check_numbers=False)
 
         self.assertEqual(len(staged), 1)
-        self.assertFalse(staged[0].exists())
+        self.assertEqual(staged[0].parent.parent, Path(os.environ["HEOCR_TESSDATA_CACHE"]))  # staged once, in the cache
         self.assertEqual(doc.components["phone_specialist:line_model_sha256"], f"sha256:{digest}")
         self.assertEqual(doc.components["tesseract:lang"], "heocr_modern_v1")
         self.assertEqual(doc.pages[0].signals["ocr_phone_geometry_line_sha256"], digest)
