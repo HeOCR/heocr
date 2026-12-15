@@ -172,5 +172,28 @@ class LinkHeadTest(unittest.TestCase):
         self.assertIsNone(scanlinks.describe(page, earlier))
 
 
+class DefaultTest(unittest.TestCase):
+    def test_on_with_ocr_and_part_of_the_ordinary_reading(self):
+        import heocr
+        from heocr.contract import Document
+        from heocr.pdf.reader import _ordinary_reading
+        from tests.synth.pdf import PdfPage, TextLine, make_pdf
+
+        doc = heocr.extract(make_pdf([PdfPage(lines=[TextLine("שורה", 300, 700)])]), ocr=False)  # no error without OCR
+        self.assertNotIn("scan_tables", (doc.options.get("ocr") or {}))
+        doc = Document("0" * 64, 0, "png", "fixture")
+        doc._ocr_settings = {"cmd": "tesseract", "lang": "heb", "psm": 3, "model": None, "scan_tables": True}
+        self.assertTrue(_ordinary_reading(doc))
+        with self.assertRaises(ValueError):
+            heocr.extract(make_pdf([PdfPage(lines=[TextLine("שורה", 300, 700)])]), ocr=False, ocr_scan_tables=True)
+
+    def test_the_command_line_turns_it_off(self):
+        from heocr import cli
+
+        parser = cli._parser()
+        self.assertIsNone(parser.parse_args(["x.pdf"]).ocr_scan_tables)
+        self.assertFalse(parser.parse_args(["x.pdf", "--no-ocr-scan-tables"]).ocr_scan_tables)
+
+
 if __name__ == "__main__":
     unittest.main()
