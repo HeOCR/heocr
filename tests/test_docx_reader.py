@@ -1,4 +1,5 @@
 import io
+import json
 import unittest
 import zipfile
 
@@ -268,10 +269,38 @@ class DocxRobustnessTest(unittest.TestCase):
         ).build()
         doc = heocr.extract(body)
         self.assertEqual([(b.text, b.page) for b in doc.blocks], [("Alpha", 0), ("Beta", 1), ("Gamma", 2)])
+        self.assertEqual([page["index"] for page in doc.to_dict()["pages"]], [0, 1, 2])
+
+    def test_page_break_at_start_of_second_paragraph_serializes(self) -> None:
+        body = Docx(body=[para("ראשון"), para('<w:r><w:br w:type="page"/><w:t>שני</w:t></w:r>')]).build()
+        doc = heocr.extract(body)
+        record = json.loads(doc.to_json())
+        self.assertEqual(heocr.validate(record), [])
+        self.assertEqual(record["document"]["page_count"], 2)
+        self.assertEqual([p["index"] for p in record["pages"]], [0, 1])
+        for page in record["pages"]:
+            self.assertEqual(page["route"], "office_xml")
+            self.assertIn("explicit_page_breaks", page["flags"])
+        self.assertEqual([(b["text"], b["page"]) for b in record["blocks"]], [("ראשון", 0), ("שני", 1)])
+
+    def test_empty_explicit_pages_and_unpaged_stories(self) -> None:
+        br = '<w:r><w:br w:type="page"/></w:r>'
+        body = Docx(
+            body=[para(br, "one", br, br), table([["two"]]), para(br)],
+            headers=["header"],
+            footnotes={1: "note"},
+        ).build()
+        record = heocr.extract(body).to_dict()
+        self.assertEqual(record["document"]["page_count"], 5)
+        self.assertEqual([p["class"] for p in record["pages"]], ["empty", "T1", "empty", "T1", "empty"])
+        self.assertEqual([b.get("page") for b in record["blocks"]], [1, 3, None, None])
 
     def test_no_explicit_break_no_page(self) -> None:
         doc = heocr.extract(Docx(body=[para("First"), para("Second")]).build())
         self.assertEqual([b.page for b in doc.blocks], [None, None])
+        record = doc.to_dict()
+        self.assertEqual(record["pages"], [])
+        self.assertNotIn("page_count", record["document"])
 
     def test_paragraph_ilvl_overrides_style_field_by_field(self) -> None:
         d = Docx()

@@ -20,7 +20,7 @@ import defusedxml
 from defusedxml import ElementTree
 
 from heocr import repairs
-from heocr.contract import BidiRun, Block, Cell, Document, NoteReference, Unread, cap_span, time_limit_reached, time_up
+from heocr.contract import BidiRun, Block, Cell, Document, NoteReference, Page, Unread, cap_span, time_limit_reached, time_up
 from heocr.docx.numbering import W, Numbering
 from heocr.ocr import OcrUnavailable, block_ocr, engine_for, unavailable_reason
 from heocr.ocr.regions import MAX_RENDER_PIXELS, MIN_REGION_PX, REGION_MIN_CONFIDENCE, RENDER_DPI, has_ink, short_for_ink, text_marks
@@ -686,6 +686,16 @@ def read_docx(body: bytes, doc: Document) -> None:
         doc.unread.append(Unread(scope="document", reason="docx_unreadable", detail=f"{type(exc).__name__}: {exc}"[:300]))
         doc.flags.append("not_read")
         return
+    if reader.page_breaks:
+        # Block.page indexes the page inventory. Count breaks, not just occupied
+        # pages: consecutive and trailing breaks can leave a page without a block.
+        # There is no layout pass, so the physical dimensions remain unknown.
+        doc.page_count = reader.page + 1
+        occupied = {block.page for block in blocks if block.page is not None}
+        doc.pages.extend(
+            Page(index, 0, 0, "T1" if index in occupied else "empty", "office_xml", flags=["explicit_page_breaks"])
+            for index in range(doc.page_count)
+        )
     doc.blocks.extend(blocks)
     if not blocks:
         doc.flags.append("no_text")
