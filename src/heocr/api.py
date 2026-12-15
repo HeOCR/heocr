@@ -141,6 +141,7 @@ def extract(
     ocr_recover_lines: bool = True,
     ocr_try_turns: bool | None = None,
     ocr_table_turns: bool = False,
+    ocr_numeric_grid: bool = False,
     ocr_photo_pieces: bool | None = None,
     ocr_line_reader: bool | None = None,
     document_roles: bool = False,
@@ -252,6 +253,8 @@ def extract(
     It sends the selected crops and their local OCR.
     ``ocr_hybrid_max_usd`` caps API list-price spend per document (default USD 1.00).
     The configured local OCR route handles pages where hosted reading is unavailable.
+    ``ocr_numeric_grid`` (off by default) uses repeated number positions on dense single-table scans.
+    It requires ``tables="tableformer"`` and local models for fallback on weak evidence.
     ``ocr_table_turns`` (off by default) compares four patch readings on printed scans before table detection.
     A confident numeric winner sets the page turn. This is independent of the ordinary ``ocr_try_turns`` retry.
     ``ocr_scan_tables`` (default ``None``: on whenever OCR is) finds tables on scanned pages with a small bundled
@@ -478,7 +481,7 @@ def extract(
         not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != DEFAULT_PSM or ocr_model != FIXED_PROFILE_MODEL
         or check_numbers != "suspect" or ocr_number_batch or ocr_line_batch or ocr_phone_geometry
         or ocr_retry_empty or ocr_straighten_photos or ocr_drop_leaders or ocr_tick_boxes
-        or ocr_digit_boxes or ocr_under_stamps or ocr_try_turns or ocr_table_turns or ocr_photo_pieces or ocr_line_reader
+        or ocr_digit_boxes or ocr_under_stamps or ocr_try_turns or ocr_table_turns or ocr_numeric_grid or ocr_photo_pieces or ocr_line_reader
         or any(value is not None for value in (crnn_model, handwriting, ocr_hybrid, ocr_old_print_model,
               ocr_line_v6, photo_preprocess, phone_model, phone_model_sha256, ocr_phone_max_edge))
     ):
@@ -501,6 +504,8 @@ def extract(
         raise ValueError("ocr_under_stamps must be True, False or 'colour'")
     if ocr_under_stamps and not ocr:
         raise ValueError("ocr_under_stamps needs OCR")
+    if ocr_numeric_grid and (not ocr or tables != "tableformer"):
+        raise ValueError("ocr_numeric_grid needs OCR and tables='tableformer' with local models")
     if ocr_table_turns and not ocr:
         raise ValueError("ocr_table_turns needs OCR")
     if ocr_try_turns and not ocr:
@@ -865,6 +870,7 @@ def extract(
                           ("rtl_number_commas", ocr_rtl_number_commas),
                           ("drop_leaders", ocr_drop_leaders),
                           ("scan_tables", ocr_scan_tables),
+                          ("numeric_grid", ocr_numeric_grid),
                           ("table_turns", ocr_table_turns),
                           ("try_turns", ocr_try_turns)):
         if enabled and doc._ocr_settings is not None:

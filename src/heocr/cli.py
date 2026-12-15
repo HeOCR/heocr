@@ -238,6 +238,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="take stamps, pens and shading in another ink out before reading: coloured ink only (default), or all, with paler ink and grey shading")
     parser.add_argument("--ocr-recover-lines", action=argparse.BooleanOptionalAction, default=True,
                         help="recover missed OCR lines in all image formats, and short text left out of scans (default: on)")
+    parser.add_argument("--ocr-numeric-grid", action="store_true",
+                        help="try dense numeric rows and columns before local TableFormer (default: off)")
     parser.add_argument("--ocr-table-turns", action="store_true",
                         help="try four patch orientations before reading a dense numeric scan (default: off)")
     parser.add_argument("--ocr-try-turns", action=argparse.BooleanOptionalAction, default=None,
@@ -490,6 +492,7 @@ def _main(argv: list[str] | None = None) -> int:
                 ocr_phone_tables=args.ocr_phone_tables,
                 ocr_scan_tables=args.ocr_scan_tables,
                 ocr_table_turns=args.ocr_table_turns,
+                ocr_numeric_grid=args.ocr_numeric_grid,
                 ocr_phone_max_edge=args.ocr_phone_max_edge,
                 profile=args.profile,
                 ocr_phone_latin_edges=args.ocr_phone_latin_edges,
