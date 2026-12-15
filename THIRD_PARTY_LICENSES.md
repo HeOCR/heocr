@@ -147,3 +147,9 @@ to int8. The export carries the attribution, source, licence and changes in its
 metadata. The optional runtime uses [Hugging Face Tokenizers](https://github.com/huggingface/tokenizers/blob/main/LICENSE),
 licensed under Apache-2.0, for the tokenizer file. HeOCR uses stock Transformers
 to construct the export from safetensors and its own inference code to consume it.
+
+
+## Optional code detection for guarded handwriting
+
+The `handwriting-guard` extra uses [ZXing-C++](https://github.com/zxing-cpp/zxing-cpp)
+through its `zxing-cpp` Python bindings (Apache-2.0). Detection runs locally.

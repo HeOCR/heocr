@@ -1181,6 +1181,23 @@ reading can still be wrong. If the check fails, print stays. The page signals re
 `routed` and, when readings were available, `confident_lines`, `confident_weight` and `total_weight`. Both readers can run, so this costs more CPU.
 The Python equivalent is `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="confident"))`.
 
+Use `--hw-page-mode guarded` for mixed collections where preserving print takes priority.
+Install `heocr[handwriting-guard]` for the offline checks, plus any dependencies of the selected
+segmenter. For example, use `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="guarded"))`.
+The default behavior and explicit `force`, `auto` and `confident` modes are unchanged.
+
+* The geometry score must reach 2.0 for manuscripts or 1.75 for ruled responses. The scanner examines
+  the entire input raster before handwriting crops or rectification. A detected code, a surviving QR
+  finder pattern or an unavailable check keeps the whole page on ordinary OCR. No payload is recorded.
+* Print must be weak by the `auto` rule. Tables, turned print, text without confidence and pages where
+  at least 60% of characters come from blocks scoring 80 or above stay on ordinary OCR. The character-weighted
+  mean must be below 50 for manuscripts or below 75 for response sheets with printed prompts.
+* At least five lines must read confidently using the weights above. Require 90% support for ruled responses
+  and 70% for manuscripts (60% with at least twelve confident lines). A timed-out reading never replaces print.
+
+Check `hw_page_auto.veto` for a blocked decision. These checks can miss small or damaged codes and
+can keep handwriting on the print path. The ruled path still reads responses only.
+
 For a bent sheet, add `--hw-page-rectify` to any explicit `--hw-page-path`. In Python, use
 `HandwritingPageConfig("ruled", mode="confident", rectify=True)` for a worksheet, or set `rectify=True`
 on your existing manuscript config. After routing admits a handwriting attempt, the pinned local UVDoc
