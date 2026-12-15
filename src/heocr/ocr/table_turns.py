@@ -1,0 +1,107 @@
+"""Estimate the orientation of a dense numeric scan before page segmentation."""
+
+from __future__ import annotations
+
+import re
+
+from heocr.ocr.orientation import turned
+from heocr.ocr.tesseract import OcrUnavailable
+
+
+def projection(image):
+    """Return the small deskew angle and the strength of horizontal and vertical glyph bands."""
+    import numpy as np
+    from PIL import Image
+
+    small = image.convert("L")
+    small.thumbnail((1800, 1800), Image.Resampling.BOX)
+    mask = np.asarray(small) < 177
+    # Ignore edge shadows and long solid rulings. A table frame alone gives no orientation.
+    mask[:12] = mask[-12:] = False
+    mask[:, :12] = mask[:, -12:] = False
+    for axis in (0, 1):
+        runs = np.cumsum(mask, axis=axis, dtype=np.int32)
+        a = runs if axis == 0 else runs.T
+        solid = a[48:] - a[:-48] == 48
+        view = mask if axis == 0 else mask.T
+        view[24:-24] &= ~solid
+    y, x = np.nonzero(mask)
+    if len(x) < 200:
+        return None
+    stride = max(1, len(x) // 60000)
+    x, y = x[::stride], y[::stride]
+
+    def sharpness(angle, vertical):
+        slope = np.tan(np.deg2rad(angle))
+        values = x + slope * y if vertical else y - slope * x
+        hist = np.bincount(np.rint(values - values.min()).astype(int))
+        smooth = np.convolve(hist, np.ones(19) / 19, mode="same")
+        if len(hist) < 19:
+            return 0.
+        return float(np.square(hist - smooth).sum() / max(1, np.square(smooth).sum()))
+
+    def best(vertical):
+        _, coarse = max((sharpness(a, vertical), a) for a in np.arange(-4, 4.01, .2))
+        return max((sharpness(a, vertical), float(a)) for a in np.arange(coarse - .2, coarse + .201, .025))
+
+    horizontal, vertical = best(False), best(True)
+    return max(horizontal, vertical)[1], horizontal[0], vertical[0]
+
+
+def _patch(image, angle):
+    import numpy as np
+    from PIL import Image
+
+    gray = image.convert("L")
+    size = 16
+    density = np.asarray(gray.point(lambda v: 255 if v < 150 else 0).resize((size, size), Image.Resampling.BOX)).copy()
+    density[[0, -1]] = 0
+    density[:, [0, -1]] = 0
+    windows = np.lib.stride_tricks.sliding_window_view(density, (5, 7)).sum(axis=(2, 3))
+    y, x = np.unravel_index(windows.argmax(), windows.shape)
+    left, top = int(x) * gray.width // size, int(y) * gray.height // size
+    patch = gray.crop((left, top, left + gray.width * 7 // size, top + gray.height * 5 // size))
+    return patch.rotate(angle, resample=Image.Resampling.BICUBIC, fillcolor=255)
+
+
+def _quality(result):
+    score = numbers = 0
+    for line in result.lines:
+        for word in line.words:
+            if word.confidence < 45 or not any(c.isalnum() for c in word.text):
+                continue
+            numeric = bool(re.fullmatch(r"[0-9,.%()+−/-]+", word.text))
+            numbers += numeric
+            score += (1 + word.confidence / 25) * min(6, len(word.text)) * (1.8 if numeric else 1)
+    return score, numbers
+
+
+def table_turn(engine, image, dpi, stop):
+    """Turn only on a clear numeric win. Do not leak probe language state to the page read."""
+    if min(image.size) < 160 or stop():
+        return 0
+    bands = projection(image)
+    if not bands:
+        return 0
+    angle, horizontal, vertical = bands
+    patch = _patch(image, angle)
+    scores = []
+    previous = engine.hebrew_page
+    try:
+        for degrees in (0, 180, 90, 270):
+            if stop():
+                return 0
+            engine.hebrew_page = None
+            sample = turned(patch, degrees) if degrees else patch
+            quality, numbers = _quality(engine.recognize(sample, dpi=dpi, psm=6))
+            # Give both polarities of the better supported axis the same small prior.
+            strength = vertical if degrees % 180 else horizontal
+            weight = 1 + .1 * strength / max(horizontal, vertical, 1e-6)
+            scores.append((quality * weight, numbers, degrees))
+    except OcrUnavailable:
+        return 0
+    finally:
+        engine.hebrew_page = previous
+    scores.sort(reverse=True)
+    score, count, degrees = scores[0]
+    return degrees if count >= 8 and score > 1.15 * scores[1][0] and not stop() else 0
