@@ -83,6 +83,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="force (default) reads every image-only page this way; auto reads every page as today and "
                              "reads a page again this way when the geometry gate finds it handwritten and its print reading is weak; "
                              "confident prefers a confident handwriting reading even over strong print")
+    parser.add_argument("--hw-page-rectify", action="store_true",
+                        help="flatten bent sheets before handwriting line detection and return boxes on the original page")
     parser.add_argument("--hw-page-segmenter", metavar="MODEL",
                         help="local segmentation model: .safetensors for kraken-own, ONNX for heocr")
     parser.add_argument("--hw-page-segmenter-sha256", metavar="HEX", help="expected SHA-256 of --hw-page-segmenter")
@@ -413,9 +415,10 @@ def _main(argv: list[str] | None = None) -> int:
             handwriting = HandwritingPageConfig(
                 args.hw_page_path, args.hw_page_mode or "force", args.hw_page_segmenter, args.hw_page_segmenter_sha256,
                 args.hw_page_reader, args.hw_page_reader_sha256, reader_nc=args.hw_nc_bundle or args.hw_nc or None,
-                reader_nc_half_char_lm=args.hw_nc_half_char_lm)
-        elif any(value is not None for value in (args.hw_page_mode, args.hw_page_segmenter, args.hw_page_segmenter_sha256,
-                                                 args.hw_page_reader, args.hw_page_reader_sha256)):
+                reader_nc_half_char_lm=args.hw_nc_half_char_lm, rectify=args.hw_page_rectify)
+        elif args.hw_page_rectify or any(value is not None for value in (
+                args.hw_page_mode, args.hw_page_segmenter, args.hw_page_segmenter_sha256,
+                args.hw_page_reader, args.hw_page_reader_sha256)):
             raise ValueError("the --hw-page-* options require --hw-page-path SEGMENTER")
         if args.hw_nc or args.hw_nc_bundle:
             print("heocr: --hw-nc reads handwriting with a model licensed CC BY-NC-SA 4.0 (based on Mishkefet-v1 by "

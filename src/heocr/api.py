@@ -371,7 +371,8 @@ def extract(
     line-by-line reading replaces it when at least one line reads.
     With ``mode="confident"`` the handwriting reader can override even strong print if at least three lines
     and 70% of the bounded character weight read confidently. Use ``segmenter="ruled"`` for just the response bands on
-    upright ruled worksheets. Other content is marked unread. Both options are off by default.
+    upright ruled worksheets. Other content is marked unread. Set ``rectify=True`` on the page config to flatten
+    bent sheets before segmenting them and return line boxes in the source frame. These options are off by default.
     A local ``nakdan_model`` with its ``nakdan_sha256`` supplies a pointing prior. The
     line reader scores proposed points against the same crop and keeps the base letters.
 

@@ -89,6 +89,7 @@
 | **D2o** | Opt-in geometry routing for a single handwritten line. Prefer the selected handwriting reader when a wide single-frame image contains one text band. | D2l |
 | **D2q** | Opt-in reduced character language model weight for NC handwriting line recognition. Apply it to line crops and lines cut from handwritten pages. | D2l, D2n |
 | **D2r** | Opt-in handwritten response bands on ruled worksheets and confidence-based page routing. Preserve source boxes and report the limited reading scope. | D2l, D2m |
+| **D2s** | Optional sheet rectification before handwriting line detection, with line boxes mapped to the source. | D2r |
 
 **Order of the PRs:** D2a, D2b and D2h can go first, in parallel. D2e comes next. D2c and D2d follow D2b. D2f follows D2e, and D2g comes last.
 

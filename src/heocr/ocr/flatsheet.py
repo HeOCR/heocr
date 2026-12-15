@@ -123,8 +123,8 @@ class Flattener:
         grid = self._session.run(None, {self._session.get_inputs()[0].name: np.ascontiguousarray(pixels)})[0][0].transpose(1, 2, 0)
         return (grid + 1) / 2 * np.array([image.width - 1, image.height - 1])
 
-    def flat(self, image) -> Sheet | None:
-        """The photo with its sheet made flat, or None when it lies flat enough."""
+    def flat(self, image, *, max_pixels: int | None = None) -> Sheet | None:
+        """Flatten a bent sheet, or return None if already flat. Check any pixel limit before allocating the output."""
         from PIL import Image
 
         grid = self.grid(image)
@@ -132,6 +132,8 @@ class Flattener:
             return None
         rows, columns = grid.shape[:2]
         size = round(image.width * (1 + 2 * AROUND[1] / (columns - 1))), round(image.height * (1 + 2 * AROUND[0] / (rows - 1)))
+        if max_pixels is not None and size[0] * size[1] > max_pixels:
+            raise ValueError("flattened sheet exceeds the pixel limit")
         grid = around(grid)
         rows, columns = grid.shape[:2]
         across = [round(k * size[0] / (columns - 1)) for k in range(columns)]

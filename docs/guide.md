@@ -1181,6 +1181,19 @@ reading can still be wrong. If the check fails, print stays. The page signals re
 `routed` and, when readings were available, `confident_lines`, `confident_weight` and `total_weight`. Both readers can run, so this costs more CPU.
 The Python equivalent is `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="confident"))`.
 
+For a bent sheet, add `--hw-page-rectify` to any explicit `--hw-page-path`. In Python, use
+`HandwritingPageConfig("ruled", mode="confident", rectify=True)` for a worksheet, or set `rectify=True`
+on your existing manuscript config. After routing admits a handwriting attempt, the pinned local UVDoc
+model checks the bend and, when needed, straightens the image before finding lines. Boxes and ink
+coverage refer to the original page. This extra CPU step is off by default. It does not rotate sideways
+pages or guarantee a better reading.
+
+The page signal `hw_page_rectification` records the handwriting attempt, even if confident mode keeps
+print. `applied` means the handwriting reader used a flattened image. `flat_enough` and `unavailable`
+mean it used the original image because the bend was small or the model was missing. `fallback` means
+the transform or mapped boxes were unusable, exceeded the pixel budget, or yielded no readable lines.
+The original image is retried when time remains. The usual unread and worksheet coverage flags still apply.
+
 In auto mode the page's `signals.hw_page_auto` records the gate score, `handwritten`, `print_weak`, `print_confidence` and
 `routed`. Both routing modes require `kraken-own`, `heocr` or `ruled`. With `kraken-blla` neither routes a page,
 the document is flagged `hw_page_auto_needs_own_segmenter` and `options.handwriting.routing` is `off`. The gate needs
