@@ -11,6 +11,8 @@ from pathlib import Path
 
 from heocr import models
 
+os.environ["HEOCR_NO_UPDATE_CHECK"] = "1"
+
 # The release wheel holds the fetched model files in heocr/models_data/, and a developer's checkout may too (the
 # build fetches them; they are git-ignored). No test may depend on whether they are there: while the suite runs, the
 # packaged folder is a copy of the real one without them. Everything else in it (the repository's own

@@ -19,6 +19,8 @@ The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face 
 
 התקנה: `pip install heocr`, וגם Tesseract עם מודל השפה העברית (`heb`) כדי לקרוא סריקות ותמונות. פרטים ב[מדריך למשתמש](docs/guide.md#install).
 
+לעדכון הריצו `pip install -U heocr`. לביטול הבדיקה היומית ב־GitHub הגדירו `HEOCR_NO_UPDATE_CHECK=1`.
+
 דוגמה: `heocr tender.pdf` (הטקסט ל־stdout), או `heocr tender.docx -o tender.md`.
 
 המשך התיעוד באנגלית: [Quickstart](#quickstart) ו[פורמטים ונתיבים](#formats-and-routes).
@@ -30,6 +32,8 @@ The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face 
 ```sh
 pip install heocr
 ```
+
+Upgrade with `pip install -U heocr`. The CLI and Python extraction API share one optional, anonymous check for a newer stable GitHub release every 24 hours. The check sends no document, path, user ID or installed version. GitHub can see the connection IP. A notice goes to stderr. Nothing installs automatically. Set `HEOCR_NO_UPDATE_CHECK=1` before running either interface to disable the request entirely. Imports and OCR work offline.
 
 With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs, the network that flattens photographed sheets, the line readers of scans and of old, pointed and literary print, and the handwriting line reader, so nothing more is downloaded. The release wheel is about 89 MB. The modern line reader is on by default for ordinary scans. Use `--no-ocr-line-reader` or Python's `ocr_line_reader=False` to read with Tesseract alone. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
 
