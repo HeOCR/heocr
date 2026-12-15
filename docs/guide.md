@@ -1547,7 +1547,14 @@ It runs on image files and on PDF pages read by OCR, not on photos. A page with 
 
 A half-turned scan or photo reads as noise, and one on its side reads as noise or as lines standing on end that cannot be laid out. `heocr` reads each page as it stands; when that reading is poor, it reads the page at its four quarter turns too and takes a turn only when its lines lie flat and it reads far better. The page is then read again that way, with its tables. A photo read piece by piece is turned sooner, from its pieces and the look of a few of its lines (see above), and goes through these readings only when it still reads badly. A page that reads well costs nothing extra; one that reads badly at every turn costs four more readings and stays as it was. The page has the flag `ocr_page_turned` and the signal `ocr_page_turn_degrees`, and every box is in the page's own coordinates.
 
-It applies to page segmentation mode 3 (the default) and the ordinary readers. `--no-ocr-try-turns` (`ocr_try_turns=False`) leaves every page as it stands. `--ocr-try-turns` (`ocr_try_turns=True`) adds the turns to the opt-in readers and layouts too.
+It applies to page segmentation mode 3 (the default) and the ordinary readers. `--no-ocr-try-turns` (`ocr_try_turns=False`) disables this general retry. `--ocr-try-turns` (`ocr_try_turns=True`) adds the turns to the opt-in readers and layouts too.
+
+On dense numeric scans, use `--ocr-table-turns` or `ocr_table_turns=True` to check orientation **before**
+table detection. This separate option is off by default. It estimates the angle of the printed rows
+and reads a dense patch at four rotations with the configured OCR engine. It accepts a turn only
+when at least eight numeric words support a clear winner. Weak evidence leaves the ordinary
+reader in charge. The check can add four local OCR calls per scan. It skips camera, handwriting
+and hybrid routes. The original page frame still applies to all output boxes.
 
 ### Latin review on OCR pages
 

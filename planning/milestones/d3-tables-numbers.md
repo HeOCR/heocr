@@ -79,6 +79,9 @@ Each slice is its own PR from main. None is stacked.
 
 **D3g15.** Recover one-row raster form fragments at a page edge when their rules and text agree with a closed grid's columns. Keep later prose in the page flow and make the recovered fragments eligible for D3g11 links.
 
+**D3g16.** Opt-in orientation for dense numerical scans. Compare glyph projections and OCR confidence on
+rotated patches before table detection. Keep all coordinates in the original page frame.
+
 ## Measures
 
 Evaluation measures on D-bench, at pinned commits, following the proposal's §5.4. The relevant measures:

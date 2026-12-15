@@ -3470,6 +3470,20 @@ def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_clas
                        rendered=None, *, turn=None, **options) -> _LateScanRows | None:
     """Read the page, with a plain reread when mostly unread, and keep the selected reading's row proposals."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
+    if (turn is None and (doc._ocr_settings or {}).get("table_turns") and not doc._photo
+            and doc._hybrid is None and doc._handwriting is None and not time_up(doc)):
+        from heocr.ocr.table_turns import table_turn
+
+        engine = engine_for(doc)
+        if engine is not None:
+            if rendered is None:
+                rendered = _render(page)
+                if rendered[1] * 72 < RENDER_DPI:
+                    flags = flags + ["render_dpi_reduced"]
+            image, scale = rendered
+            degrees = table_turn(engine, image, round(72 * scale), lambda: time_up(doc))
+            if degrees:
+                turn = degrees, orientation.turned(image, degrees), None
     late_rows = _ocr_page_once(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _ordinary_reading(doc)
             or not _mostly_unread(doc.pages[-1], doc.unread[first_unread:]) or "few_text_marks" in signals or time_up(doc)):
