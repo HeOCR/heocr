@@ -64,6 +64,18 @@ class CompetingTest(unittest.TestCase):
         self.assertEqual(set(signal["scores"]), {"default", "forced", "rectified"})
         self.assertEqual(signal["hypothesis"], "forced")
 
+    def test_print_without_line_geometry(self):
+        from heocr.handwriting_compete import compete
+
+        block = SimpleNamespace(kind="text", cells=None, text="כותרת", lines=None)
+        decision = dict(gate=.4, print_confidence=41)
+        reader = SimpleNamespace(config=SimpleNamespace(segmenter="ruled"))
+        with patch("heocr.handwriting_compete.hypotheses", return_value=[]):
+            result = compete(SimpleNamespace(_deadline=None), invented_page(), reader,
+                             SimpleNamespace(width=420, height=220, flags=[]), [block], decision)
+        self.assertIsNone(result)
+        self.assertEqual(decision["hypothesis"], "default")
+
     def test_entropy_and_box_penalties(self):
         e = Evidence(None)
         e.observe(np.log([[.5, .5]]))
@@ -84,6 +96,14 @@ class CompetingTest(unittest.TestCase):
         self.assertEqual(choose(base, {"forced": dict(good, complete=False)}, 2.), "default")
         self.assertEqual(choose(base, {"forced": good, "rectified": dict(good, score=.75)}, 2.), "rectified")
         self.assertEqual(choose(base, {"forced": dict(good, support=float("nan"))}, 2.), "default")
+
+    def test_skewed_guides_need_both_spacing_and_reader_support(self):
+        base = {"score": .45}
+        good = dict(complete=True, coverage=.6, height=.4, count=8, ruled=True, support=.94,
+                    score=.68, confidence=.92, guides=.83)
+        self.assertEqual(choose(base, {"rectified": good}, .5), "rectified")
+        for change in (dict(confidence=.82), dict(guides=.7), dict(support=.8), dict(ruled=False)):
+            self.assertEqual(choose(base, {"rectified": dict(good, **change)}, 2.), "default")
 
     def test_document_local_guide_reader(self):
         doc = SimpleNamespace(_ocr_engines={})
