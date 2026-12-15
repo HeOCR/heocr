@@ -1556,6 +1556,22 @@ when at least eight numeric words support a clear winner. Weak evidence leaves t
 reader in charge. The check can add four local OCR calls per scan. It skips camera, handwriting
 and hybrid routes. The original page frame still applies to all output boxes.
 
+### Dense numerical scans
+
+For a printed sheet dominated by one numerical table, pass `ocr_numeric_grid=True` with
+`tables="tableformer"` and `tables_models` pointing to your local model directory. The CLI
+equivalent is `--ocr-numeric-grid --tables tableformer --tables-models DIR`. For sideways
+scans, enable `--ocr-table-turns` too. Both options are off by default.
+
+The reader deskews a copy, suppresses long rules and reads the page once in single-block
+mode. Repeated number positions must support at least six rows with three or more populated
+columns. If coverage or support is weak, the ordinary reader with TableFormer takes over.
+On a strong grid, the numeric grid reader skips the learned proposal pass and
+uses the OCR words directly. Check the page and table flag `ocr_numeric_grid`. Titles and
+notes outside the grid remain text. This path estimates the reading direction from the
+marginal labels and uses single cells throughout. Merged headings, blank rows and
+multiple tables can shift addresses. Review numbers against the scan before using them.
+
 ### Latin review on OCR pages
 
 The primary OCR model reads the page. With number checks enabled, the

@@ -82,6 +82,9 @@ Each slice is its own PR from main. None is stacked.
 **D3g16.** Opt-in orientation for dense numerical scans. Compare glyph projections and OCR confidence on
 rotated patches before table detection. Keep all coordinates in the original page frame.
 
+**D3g17.** Try a dense numerical scan as repeated row and column tracks, with local TableFormer
+as the fallback when the grid evidence is weak. Keep the option off by default.
+
 ## Measures
 
 Evaluation measures on D-bench, at pinned commits, following the proposal's §5.4. The relevant measures:

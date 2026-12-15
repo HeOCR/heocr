@@ -3301,7 +3301,7 @@ def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, 
     _ocr_page_kept(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
     if (not asked or len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr"
             or asked == "default" and not _ordinary_reading(doc)
-            or {"ocr_photo_straightened", "ocr_page_turned"} & set(doc.pages[-1].flags)  # settled already
+            or {"ocr_photo_straightened", "ocr_page_turned", "ocr_numeric_grid"} & set(doc.pages[-1].flags)  # settled already
             or "few_text_marks" in signals  # a page number and nothing more: there is too little to tell its other turns by
             or orientation.page_stands(doc.blocks[first_block:], _mostly_unread(doc.pages[-1], doc.unread[first_unread:]))
             or time_up(doc)):
@@ -4148,6 +4148,76 @@ def _flag_blocks_at(doc: Document, first: int, box, flag: str) -> None:
             block.flags.append(flag)
 
 
+def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
+                   quarter_turn, route_probed):
+    """Take one supported full-page numeric grid, otherwise leave ordinary table detection in charge."""
+    from heocr.pdf import numeric_grid
+
+    dpi = round(scale * 72)
+    gray, stripped, angle = numeric_grid.prepare(image, dpi)
+    if time_up(doc):
+        return False
+    try:
+        result = engine.recognize(stripped, dpi=dpi, psm=6)
+        found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl)
+        if not found or time_up(doc):
+            return False
+        if not route_probed and routes.pending(doc):
+            last = index + 1 >= min(doc.page_count or index + 1, doc._max_pages)
+            if routes.observe(doc, stripped, result, dpi, last_page=last):
+                engine = engine_for(doc)
+                if engine is None:
+                    return False
+                result = engine.recognize(stripped, dpi=dpi, psm=6)
+                found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl)
+                if not found or time_up(doc):
+                    return False
+    except OcrUnavailable:
+        return False
+
+    # Use the original ink for coverage. A ruling removed in the probe must not hide missing text.
+    short, outside = short_for_ink(gray, result)
+    if short:
+        return False
+    first, first_unread = len(doc.blocks), len(doc.unread)
+    numbers = _ocr_number_engine(doc)
+    if numbers is not None and numbers is not engine:
+        _reread_number_words(numbers, gray, result, dpi, batch=doc._deadline is None)
+        # A number check can join several OCR words. Rebuild pieces from the checked lines.
+        found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl)
+        if not found:
+            return False
+    table, rtl = found
+    taken = {id(line) for line in table.lines}
+    top = min(line.bbox[1] for line in table.lines)
+    other = [line for line in result.lines if id(line) not in taken]
+    before = [line for line in other if line.bbox[1] < top]
+    after = [line for line in other if line.bbox[1] >= top]
+    read = _ocr_blocks(doc, index, engine, OcrResult(before), scale)
+    blocks, chars = _ocr_row_tables(doc, index, engine, [table], scale)
+    block, = blocks
+    block.direction = "rtl" if rtl else "ltr"
+    block.flags.append("ocr_numeric_grid")
+    doc.blocks.append(block)
+    read += chars + _ocr_blocks(doc, index, engine, OcrResult(after), scale)
+    flags = flags + ["ocr_tables", "ocr_numeric_grid"]
+    if page_class == "T4":
+        flags.append("text_layer_ignored")
+    elif page_class == "T3":
+        flags.append("text_layer_ignored_broken_mapping")
+    if angle:
+        center = image.width / (2 * scale), image.height / (2 * scale)
+        _unrotate_records(doc, first, first_unread, index, angle, center)
+        signals["deskew_degrees"] = round(angle, 3)
+        flags.append("deskewed")
+    if quarter_turn:
+        _unquarter_records(doc, first, first_unread, index, quarter_turn, (width, height))
+    doc.pages.append(Page(index, width, height, page_class, "ocr", signals,
+                          {"chars_total": text.chars_total, "chars_read": 0, "chars_ocr": read,
+                           "ink_outside_ocr_share": outside, "status": "ocr"}, flags))
+    return True
+
+
 def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                    rendered=None, *, camera_jpeg: bool = False, form_image=None, colour_image=None, hybrid_image=None,
                    turn=None, select_line_reader=None, route_probed=False) -> _LateScanRows | None:
@@ -4232,6 +4302,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             flags = flags + ["ocr_page_turned"]
             signals["ocr_page_turn_degrees"] = quarter_turn
         quarter_read = (image, reading)
+    if ((doc._ocr_settings or {}).get("numeric_grid") and doc._table_proposer is not None
+            and not (doc._photo or camera_jpeg or hybrid or doc._handwriting or time_up(doc))
+            and _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
+                               quarter_turn, route_probed)):
+        return None
     # A skewed scan is turned straight first: ruling detection looks for straight runs, and at a
     # degree of skew a ruling leaves its pixel row before it is long enough to count (set C's heavily
     # skewed table scans had no table found at all). Every box this page records is turned back.

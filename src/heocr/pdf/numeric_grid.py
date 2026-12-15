@@ -1,0 +1,166 @@
+"""One dense printed numerical table. Abstain unless rows and columns agree."""
+
+from __future__ import annotations
+
+from statistics import median
+
+from heocr.pdf.ocrrows import Piece, TableRows
+
+MIN_NUMBERS = 24
+MIN_COLUMNS = 3
+MIN_ROWS = 6
+MAX_WORDS = 6000
+MAX_COLUMNS = 48
+MAX_ROWS = 170
+
+
+def _unrule(image, dpi):
+    """Lift long thin rules from an OCR copy only. Limit temporary arrays to strips."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    gray = np.asarray(image)
+    ink = gray < 170
+    rules = np.zeros_like(ink)
+    length = max(40, round(dpi * .42))
+    for source, target in ((ink, rules), (ink.T, rules.T)):
+        if source.shape[1] < length:
+            continue
+        for i in range(0, len(source), 128):
+            strip = source[i:i + 128]
+            # A pixel belongs to a rule if any solid window covers it.
+            counts = np.zeros((len(strip), strip.shape[1] + 1), np.int32)
+            np.cumsum(strip, axis=1, out=counts[:, 1:])
+            solid = counts[:, length:] - counts[:, :-length] == length
+            counts.fill(0)
+            counts[:, :-length] += solid
+            counts[:, length:] -= solid
+            np.cumsum(counts, axis=1, out=counts)
+            target[i:i + 128] |= counts[:, :-1] > 0
+    mask = Image.fromarray(rules.astype("uint8") * 255).filter(ImageFilter.MaxFilter(3))
+    clean = image.copy()
+    clean.paste(255, mask=mask)
+    return clean
+
+
+def prepare(image, dpi):
+    from PIL import Image
+    from heocr.ocr.table_turns import projection
+
+    gray = image.convert("L")
+    bands = projection(gray)
+    angle = bands[0] if bands else 0.
+    if abs(angle) < .05:
+        angle = 0.
+    if angle:
+        gray = gray.rotate(angle, resample=Image.Resampling.BICUBIC, fillcolor=255)
+    return gray, _unrule(gray, dpi), angle
+
+
+def _peaks(values, radius, minimum, limit):
+    """Pick the densest supported interval, removing that band before picking the next."""
+    import numpy as np
+
+    values = np.sort(values)
+    centers = []
+    while len(values) >= minimum:
+        left = np.searchsorted(values, values - radius)
+        right = np.searchsorted(values, values + radius, side="right")
+        i = int(np.argmax(right - left))
+        if right[i] - left[i] < minimum:
+            break
+        center = float(np.median(values[left[i]:right[i]]))
+        centers.append(center)
+        if len(centers) > limit:
+            return []
+        values = values[np.abs(values - center) > 1.55 * radius]
+    return sorted(centers)
+
+
+def _number(text):
+    return bool(text) and sum(c.isdigit() for c in text) >= .48 * len(text)
+
+
+def _edges(centers, low, high):
+    return [low, *((a + b) / 2 for a, b in zip(centers, centers[1:])), high]
+
+
+def reconstruct(result, width, *, default_rtl):
+    """Return a TableRows and its reading direction. Consume only complete OCR lines."""
+    from bisect import bisect_right
+
+    if any(line.text.strip() and not line.words for line in result.lines):
+        return None
+    if not MIN_NUMBERS <= sum(len(line.words) for line in result.lines) <= MAX_WORDS:
+        return None
+    words = [(word, (a + c) / 2, (b + d) / 2, d - b)
+             for line in result.lines for word in line.words for a, b, c, d in [word.bbox]]
+    numbers = [(x, y, h) for w, x, y, h in words if _number(w.text) and 4 < h < 80
+               and w.bbox[2] - w.bbox[0] < width * .3]
+    if len(numbers) < max(MIN_NUMBERS, .25 * len(words)):
+        return None
+    height = median(h for _, _, h in numbers)
+    points = [(x, y) for x, y, h in numbers if .4 * height <= h <= 1.9 * height]
+    xs = _peaks([x for x, _ in points], 1.35 * height, max(3, round(len(points) ** .5 * .28)), MAX_COLUMNS)
+    ys = _peaks([y for _, y in points], .52 * height, 2, MAX_ROWS)
+    if len(xs) < MIN_COLUMNS or len(ys) < MIN_ROWS:
+        return None
+
+    # A page of dates or a pair of unrelated lists should not replace the layout reader.
+    occupied = set()
+    for x, y in points:
+        col = min(range(len(xs)), key=lambda j: abs(xs[j] - x))
+        row = min(range(len(ys)), key=lambda i: abs(ys[i] - y))
+        if abs(xs[col] - x) <= 1.65 * height and abs(ys[row] - y) <= .75 * height:
+            occupied.add((row, col))
+    if len(occupied) < max(.35 * len(xs) * len(ys), .5 * len(points)):
+        return None
+    if sum(sum((i, j) in occupied for j in range(len(xs))) >= 3 for i in range(len(ys))) < MIN_ROWS:
+        return None
+
+    sides = []
+    for sign, edge in ((-1, xs[0]), (1, xs[-1])):
+        side = [x for w, x, y, _ in words if sign * (x - edge) > 2.2 * height
+                and ys[0] - height <= y <= ys[-1] + height and any(c.isalpha() for c in w.text)]
+        sides.append(len(side))
+        if len(side) >= max(3, .16 * len(ys)):
+            xs.append(median(side))
+    xs.sort()
+    if len(xs) > MAX_COLUMNS:
+        return None
+    rtl = default_rtl if sides[0] == sides[1] else sides[1] > sides[0]
+    # Keep nearby header and subtotal lines. Leave distant titles and notes outside.
+    candidates = [y for w, _, y, h in words if ys[0] - 10 * height <= y <= ys[-1] + 5 * height
+                  and .4 * height <= h <= 2.1 * height and any(c.isalnum() for c in w.text)]
+    rows = [y for y in _peaks(candidates, .51 * height, 1, MAX_ROWS)
+            if min(abs(y - v) for v in ys) <= .6 * height
+            or sum(len(w.text) for w, _, v, _ in words if abs(v - y) < .56 * height) >= 3]
+    if len(rows) < MIN_ROWS:
+        return None
+    lines = [line for line in result.lines if line.words and
+             rows[0] - height <= (line.bbox[1] + line.bbox[3]) / 2 <= rows[-1] + height]
+    if not lines:
+        return None
+    boxes = [word.bbox for line in lines for word in line.words]
+    left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    right, bottom = max(b[2] for b in boxes), max(b[3] for b in boxes)
+    if not (left <= xs[0] < xs[-1] <= right and top <= rows[0] < rows[-1] <= bottom):
+        return None
+    xx, yy = _edges(xs, left, right), _edges(rows, top, bottom)
+    cell_boxes = [[[a, b, c, d] for a, c in zip(xx, xx[1:])] for b, d in zip(yy, yy[1:])]
+    grid = [[[] for _ in xs] for _ in rows]
+    xcuts, ycuts = xx[1:-1], yy[1:-1]
+    for line in lines:
+        for word in line.words:
+            a, b, c, d = word.bbox
+            row = bisect_right(ycuts, (b + d) / 2)
+            col = bisect_right(xcuts, (a + c) / 2)
+            cell = grid[row][col]
+            if not cell or cell[-1].line is not line:
+                cell.append(Piece(line, []))
+            cell[-1].words.append(word)
+    if rtl:
+        for row, bounds in zip(grid, cell_boxes):
+            row.reverse()
+            bounds.reverse()
+    return TableRows(grid, lines, cell_boxes=cell_boxes), rtl
