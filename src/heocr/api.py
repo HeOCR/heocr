@@ -115,7 +115,7 @@ def extract(
     photo_preprocess: str | None = None,
     ocr_phone_geometry: bool = False,
     ocr_phone_tables: bool = False,
-    ocr_scan_tables: bool = False,
+    ocr_scan_tables: bool | None = None,
     ocr_phone_max_edge: int | None = None,
     profile: str | None = None,
     ocr_phone_latin_edges: bool = False,
@@ -251,8 +251,9 @@ def extract(
     It sends the selected crops and their local OCR.
     ``ocr_hybrid_max_usd`` caps API list-price spend per document (default USD 1.00).
     The configured local OCR route handles pages where hosted reading is unavailable.
-    ``ocr_scan_tables=True`` finds tables on scanned pages with a small bundled page detector, also where
-    their frame is open or their rules are partial, and makes their cells from the page's OCR words.
+    ``ocr_scan_tables`` (default ``None``: on whenever OCR is) finds tables on scanned pages with a small bundled
+    page detector, also where their frame is open or their rules are partial, and makes their cells from the page's
+    OCR words; ``False`` turns it off.
     ``ocr_phone_tables=True`` uses the photographed paper plane to recover closed ruled grids
     in standalone phone images before cell OCR. It is independent of the line reread.
     ``ocr_boundary_punctuation=True`` enables an experimental repair for visibly supported
@@ -547,6 +548,8 @@ def extract(
         raise ValueError("hybrid options require ocr_hybrid='haiku'")
     if ocr_scan_tables and not ocr:
         raise ValueError("ocr_scan_tables needs OCR")
+    if ocr_scan_tables is None:
+        ocr_scan_tables = bool(ocr)
     for name, enabled in (("ocr_phone_geometry", ocr_phone_geometry), ("ocr_phone_tables", ocr_phone_tables)):
         if enabled and (not ocr or ocr_psm != 3 or ocr_lang != DEFAULT_LANG or crnn_model is not None):
             raise ValueError(f"{name} needs Hebrew Tesseract OCR with page mode 3")

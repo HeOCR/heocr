@@ -3,7 +3,7 @@ lines that stand or are upside down (`heocr/ocr/wayup.py`, which pins its sha256
 Notice: `NOTICE.orient-v1`. It is not fetched at build time.
 
 `scan_tables.onnx` is in the repository and in every install too: HeOCR's own detector of tables on scanned pages
-(heocr-scan-table-detector v1.3, 258 kB, int8), which `--ocr-scan-tables` turns on (`heocr/pdf/scantables.py`, which
+(heocr-scan-table-detector v1.3, 258 kB, int8), which OCR uses unless `--no-ocr-scan-tables` is given (`heocr/pdf/scantables.py`, which
 pins its sha256), Apache-2.0 like heocr. Notice: `NOTICE.scan_tables`. Without it the option does nothing and the
 page is flagged `scan_tables_unavailable`.
 
