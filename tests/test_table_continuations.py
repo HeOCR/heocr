@@ -347,9 +347,22 @@ class ScanTablePartsTest(unittest.TestCase):
 
     def test_a_join_by_the_rules_stays_theirs(self):
         header = ("שאלה", "תשובה", "הערה")
-        earlier, later = self.linked(-20.0, later_header=header, x_later=50)
+        earlier, later = self.linked(0.0, later_header=header, x_later=50)
         self.assertEqual(later.checks["table_continuation"]["basis"], "header")
         # The head joins a part whose header is read again: its repeated header is marked as such.
         earlier, later = self.linked(20.0, later_header=("שאלה", "תשובח", "הערה"), x_later=90)
         self.assertEqual(later.checks["table_continuation"]["basis"], "scan_link")
         self.assertEqual(later.checks["table_continuation"]["repeated_header_rows"], 1)
+
+    def test_the_head_sure_of_no_join_undoes_the_rules_join(self):
+        from heocr.pdf import scanlinks
+
+        header = ("שאלה", "תשובה", "הערה")
+        earlier, later = self.linked(scanlinks.VETO - .5, later_header=header, x_later=50)
+        self.assertNotIn("table_continuation", later.checks)
+        self.assertNotIn("table_continuation", earlier.checks or {})
+        self.assertEqual(later.checks["scan_table"]["rule_join_vetoed"], "header")
+        # Unsure: the rules' join stands.
+        earlier, later = self.linked(scanlinks.VETO + .5, later_header=header, x_later=50)
+        self.assertEqual(later.checks["table_continuation"]["basis"], "header")
+        self.assertNotIn("rule_join_vetoed", later.checks["scan_table"])

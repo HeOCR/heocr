@@ -686,7 +686,9 @@ its words, rows from its horizontal rules and from the gaps between its lines of
 by its columns. With `--join-tables`, the detector's link head also compares two such tables at the foot of one page
 and the head of the next (their rules, column edges, line pitch, ink and row numbers). Where heocr's own rules join
 nothing and the head is sure, the two are joined with `basis: scan_link`; its logit is in
-`checks.scan_table.link_logit` of the later part. The option is off by default.
+`checks.scan_table.link_logit` of the later part. Where the rules join two such tables that the head is sure are not
+one table (logit −12 or less), the join is undone and `checks.scan_table.rule_join_vetoed` names the rules' basis.
+The option is off by default.
 
 ### Historical print with router v2
 
