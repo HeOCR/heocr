@@ -678,13 +678,15 @@ phone path.
 ### Tables on scans with an open frame
 
 `--ocr-scan-tables` (Python: `ocr_scan_tables=True`) finds tables on scanned pages with a small detector that comes
-with heocr (`scan_tables.onnx`, 267 kB, a few milliseconds a page). It finds tables whose frame is open, or whose rules
+with heocr (`scan_tables.onnx`, 258 kB, a few milliseconds a page). It finds tables whose frame is open, or whose rules
 are partial or missing, which the search for ruled grids does not: a question / answer / note table, say. The grid is
 made from the words the page's OCR read: columns from the vertical rules in the table or else from the gaps between
 its words, rows from its horizontal rules and from the gaps between its lines of text. Such tables are flagged
 `scan_table_detected`, and their cells have boxes, so `--join-tables` can join a table that goes on over the next page
-by its columns. The detector also scores whether a table goes on from the page before; heocr records that score
-(`checks.scan_table`) but joins tables only by its own rules. The option is off by default.
+by its columns. With `--join-tables`, the detector's link head also compares two such tables at the foot of one page
+and the head of the next (their rules, column edges, line pitch, ink and row numbers). Where heocr's own rules join
+nothing and the head is sure, the two are joined with `basis: scan_link`; its logit is in
+`checks.scan_table.link_logit` of the later part. The option is off by default.
 
 ### Historical print with router v2
 

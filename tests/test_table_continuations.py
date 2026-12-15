@@ -313,3 +313,43 @@ class ScanTablePartsTest(unittest.TestCase):
         # Another header: no join by header, and its labels open a table of its own.
         self.assertIsNone(self.compatible(self.part(40, ("שאלה", "תשובה", "הערה")),
                                           self.part(40, ("נושא", "מקום", "שעה"), page=1)))
+
+    def linked(self, logit, later_header=("נושא", "מקום", "שעה"), x_later=40):
+        """Two scan parts on adjacent pages whose rules do not join (another header), the head's logit patched."""
+        from unittest import mock
+
+        from heocr.contract import Document, Page
+        from heocr.pdf import scanlinks
+        from heocr.pdf.table_continuations import mark
+
+        earlier, later = self.part(40, ("שאלה", "תשובה", "הערה")), self.part(x_later, later_header, page=1)
+        earlier.bbox, later.bbox = [40, 640, 550, 800], [x_later, 40, x_later + 510, 200]
+        earlier._scan_signature = later._scan_signature = ("ink",)
+        doc = Document("0" * 64, 1, "pdf", "fixture", pages=[Page(0, **self.PAGE), Page(1, **self.PAGE)],
+                       blocks=[earlier, later])
+        with mock.patch.object(scanlinks, "describe", lambda page, table: table.page), \
+                mock.patch.object(scanlinks, "logits", lambda pairs: [logit] * len(pairs)):
+            mark(doc)
+        return earlier, later
+
+    def test_the_link_head_joins_what_the_rules_do_not(self):
+        from heocr.pdf import scanlinks
+
+        earlier, later = self.linked(scanlinks.LOGIT_CUT + 1)
+        self.assertEqual(later.checks["table_continuation"]["basis"], "scan_link")
+        self.assertEqual(later.checks["table_continuation"]["repeated_header_rows"], 0)
+        self.assertEqual(earlier.checks["table_continuation"]["group"], later.checks["table_continuation"]["group"])
+        self.assertEqual(later.checks["scan_table"]["link_logit"], round(scanlinks.LOGIT_CUT + 1, 3))
+        # Below the head's threshold: no join, the logit recorded.
+        earlier, later = self.linked(scanlinks.LOGIT_CUT - .01)
+        self.assertNotIn("table_continuation", later.checks)
+        self.assertIn("link_logit", later.checks["scan_table"])
+
+    def test_a_join_by_the_rules_stays_theirs(self):
+        header = ("שאלה", "תשובה", "הערה")
+        earlier, later = self.linked(-20.0, later_header=header, x_later=50)
+        self.assertEqual(later.checks["table_continuation"]["basis"], "header")
+        # The head joins a part whose header is read again: its repeated header is marked as such.
+        earlier, later = self.linked(20.0, later_header=("שאלה", "תשובח", "הערה"), x_later=90)
+        self.assertEqual(later.checks["table_continuation"]["basis"], "scan_link")
+        self.assertEqual(later.checks["table_continuation"]["repeated_header_rows"], 1)
