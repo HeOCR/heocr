@@ -1130,11 +1130,18 @@ finds the lines first and reads each with heocr's own handwriting line reader (h
 1. a **line segmenter** turns the page image into text lines (a baseline and a boundary polygon each) in reading
    order, right to left and top to bottom;
 2. each line is **cut as the reader's training lines were cut**: the greyscale page cropped to the bounding box of the
-   line's polygon, at the page's own resolution, white outside the polygon;
+   line's polygon, at the page's own resolution, white outside the polygon. The ruled route instead flattens each
+   response along its guide.
 3. the **handwriting line reader** reads each crop, and the lines are joined in reading order.
 
-It is off unless asked for, and nothing changes by default. Two segmenters can be selected:
+It is off unless asked for, and nothing changes by default. Choose a segmenter.
 
+- `ruled` reads **only the response bands** of an upright, single-sheet worksheet with repeated horizontal
+  guides. It supports printed prompts above the responses or in a column to their right. It follows the guides
+  across the image, straightens the bands and reports the boxes in the original coordinates. It requires SciPy
+  (available in the `handwriting` extra) and no segmentation weights. The result has partial coverage, a
+  `handwriting_responses_only` flag and an unread entry because headings, prompts and other marks can be
+  outside those bands. A guide can be blank, faint, broken or mistaken for a rule in a table. Check the source.
 - `kraken-blla`: Kraken's bundled `blla` baseline segmenter, through Kraken 7.2 (`pip install '.[handwriting]'`, the
   same checksum-pinned weights the Kraken route above uses). Its lines keep Kraken's own reading order. It is a probe
   option only: its weights were trained on data that include a set under a non-commercial licence, so it is not used
@@ -1147,6 +1154,7 @@ It is off unless asked for, and nothing changes by default. Two segmenters can b
   described in `heocr.handwriting_page.HeocrSegmenter`.
 
 ```sh
+heocr worksheet.png -f json --hw-page-path ruled --hw-page-mode confident
 heocr manuscript.jpg -f json --hw-page-path kraken-blla
 heocr manuscript.jpg -f json --hw-page-path kraken-own --hw-page-segmenter segmenter.safetensors --hw-page-segmenter-sha256 "$SEGMENTER_SHA256"
 ```
@@ -1163,8 +1171,16 @@ and the other default steps stay on):
 3. a weak one is read again line by line, and that reading replaces it when at least one line reads; otherwise the
    print reading stays, flagged with the page path's status.
 
-The page's `signals.hw_page_auto` records the gate score, `handwritten`, `print_weak`, `print_confidence` and
-`routed`. Automatic mode uses our own segmenter only (`kraken-own` or `heocr`): with `kraken-blla` it routes nothing,
+With `--hw-page-mode confident` the page gets a second reading even if print looks strong. Use this on
+handwriting collections where printed prompts can win the first reading. To replace print, at least three
+lines and at least 70% of all detections must each produce four or more characters with reader confidence of
+0.85 or higher. Failed and empty lines count toward the denominator. This is a heuristic, and a confident
+reading can still be wrong. If the check fails, print stays. The page signals record `gate="confident"`,
+`routed` and, when readings were available, `confident_lines`. Both readers can run, so this costs more CPU.
+The Python equivalent is `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="confident"))`.
+
+In auto mode the page's `signals.hw_page_auto` records the gate score, `handwritten`, `print_weak`, `print_confidence` and
+`routed`. Both routing modes require `kraken-own`, `heocr` or `ruled`. With `kraken-blla` neither routes a page,
 the document is flagged `hw_page_auto_needs_own_segmenter` and `options.handwriting.routing` is `off`. The gate needs
 SciPy (the `handwriting` extra); without it every page reads as print and the document is flagged
 `hw_page_detector_unavailable`. `--hw-page-reader MODEL.onnx --hw-page-reader-sha256 HEX` replaces the bundled

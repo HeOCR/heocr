@@ -78,10 +78,11 @@ def _parser() -> argparse.ArgumentParser:
                         help="read image-only pages whole as handwriting: find the lines with SEGMENTER (kraken-blla: "
                              "Kraken's bundled blla, needs the handwriting extra, probe only; kraken-own: the same Kraken "
                              "path with a local .safetensors model from --hw-page-segmenter; heocr: a local ONNX segmenter, "
-                             "provisional) and read each with the bundled handwriting line reader")
-    parser.add_argument("--hw-page-mode", choices=("force", "auto"),
+                             "provisional; ruled: read only the response bands on a ruled worksheet, requires SciPy)")
+    parser.add_argument("--hw-page-mode", choices=("force", "auto", "confident"),
                         help="force (default) reads every image-only page this way; auto reads every page as today and "
-                             "reads a page again this way when the geometry gate finds it handwritten and its print reading is weak")
+                             "reads a page again this way when the geometry gate finds it handwritten and its print reading is weak; "
+                             "confident prefers a confident handwriting reading even over strong print")
     parser.add_argument("--hw-page-segmenter", metavar="MODEL",
                         help="local segmentation model: .safetensors for kraken-own, ONNX for heocr")
     parser.add_argument("--hw-page-segmenter-sha256", metavar="HEX", help="expected SHA-256 of --hw-page-segmenter")
@@ -463,7 +464,7 @@ def _main(argv: list[str] | None = None) -> int:
                 handwriting_nc=args.hw_nc_bundle or args.hw_nc or None,
                 handwriting_nc_line=args.hw_nc_line,
                 handwriting_nc_half_char_lm=args.hw_nc_half_char_lm and (
-                    args.hw_page_path is None or (args.hw_page_mode == "auto" and args.handwriting_lines)),
+                    args.hw_page_path is None or (args.hw_page_mode in ("auto", "confident") and args.handwriting_lines)),
                 reading_order=args.reading_order,
                 pdf_inline_brackets=args.pdf_inline_brackets,
                 ocr_router=args.ocr_router,
