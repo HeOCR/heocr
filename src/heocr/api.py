@@ -381,6 +381,8 @@ def extract(
     bent sheets before segmenting them and return line boxes in the source frame. These options are off by default.
     With ``mode="guarded"`` the handwriting-guard extra checks for codes and the router requires stronger
     page geometry, weak print and multiple confident lines. Missing checks preserve ordinary OCR.
+    With ``mode="competing"`` the same extra protects codes while alternative readings compete on line
+    quality and ink coverage. A winning ruled hypothesis only returns responses.
     A local ``nakdan_model`` with its ``nakdan_sha256`` supplies a pointing prior. The
     line reader scores proposed points against the same crop and keeps the base letters.
 
@@ -431,7 +433,7 @@ def extract(
             raise ValueError("handwriting_nc_line cannot be combined with another handwriting, hybrid or VLM route")
         vlm = None
     hw_page_auto = None
-    if isinstance(handwriting, HandwritingPageConfig) and handwriting.mode in ("auto", "confident", "guarded"):
+    if isinstance(handwriting, HandwritingPageConfig) and handwriting.mode in ("auto", "confident", "guarded", "competing"):
         # Page-level routing keeps every other page on the ordinary pipeline: it is not a handwriting route for the
         # whole document, so none of the options that exclude one apply.
         if not ocr:
