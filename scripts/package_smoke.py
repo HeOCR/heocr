@@ -97,11 +97,10 @@ def check_models(require: bool) -> str:
             if models.locate(model).parent != folder:
                 fail(f"{model.name} was not found in the package with an empty model cache")
         if require:  # the handwriting reader, from the installed files only, must load
-            from types import SimpleNamespace
-
+            from heocr.contract import Document
             from heocr.ocr.handwriting_lines import _reader
 
-            doc = SimpleNamespace(flags=[], components={})
+            doc = Document("0" * 64, 0, "png", "package_smoke")  # a real one: the reader reads its options
             if _reader(doc) is None:
                 fail("the handwriting reader does not load from the installed package")
     return (f"{len(present)} of {len(bundled)} fetched model files, orient-v1.onnx, order.onnx, scan_tables.onnx, and the handwriting"
