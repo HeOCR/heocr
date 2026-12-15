@@ -660,6 +660,24 @@ def print_weak(page: Page, blocks) -> tuple[bool, float | None]:
     return weak, None if confidence is None else round(confidence, 1)
 
 
+def _confidence_votes(reading: PageReading) -> tuple[int, int, int]:
+    """Count confident lines and their share of bounded character evidence.
+
+    A short fragment should carry less weight than a full response. Charge
+    four characters even for skipped, empty or failed detections, and cap
+    each line so a single overlong hallucination cannot dominate the page.
+    """
+    count = supported = 0
+    total = 4 * reading.lines_detected
+    for line in reading.lines:
+        length = min(64, len(line.text))
+        total += max(0, length - 4)
+        if length >= 4 and line.confidence >= .85:
+            count += 1
+            supported += length
+    return count, supported, total
+
+
 def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], before: tuple[dict, list],
                chars_total: int) -> None:
     """Replace print only when the requested policy accepts a handwriting reading.
@@ -686,10 +704,10 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
             printed.signals["handwriting_page"] = {"segmenter": reader.config.segmenter, **reader.last.counts()}
         return
     if by_confidence:
-        confident = sum(len(r.text) >= 4 and r.confidence >= .85 for r in reader.last.read)
-        decision["confident_lines"] = confident
+        confident, supported, total = _confidence_votes(reader.last)
+        decision.update(confident_lines=confident, confident_weight=supported, total_weight=total)
         printed.signals["hw_page_auto"].update(decision)
-        if time_up(doc) or reader.last.lines_unread_time or confident < max(3, .7 * reader.last.lines_detected):
+        if time_up(doc) or reader.last.lines_unread_time or confident < 3 or 10 * supported < 7 * total:
             printed.flags.append("handwriting_page_uncertain")
             return
     del doc.blocks[first_block:]

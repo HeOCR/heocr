@@ -1173,10 +1173,12 @@ and the other default steps stay on):
 
 With `--hw-page-mode confident` the page gets a second reading even if print looks strong. Use this on
 handwriting collections where printed prompts can win the first reading. To replace print, at least three
-lines and at least 70% of all detections must each produce four or more characters with reader confidence of
-0.85 or higher. Failed and empty lines count toward the denominator. This is a heuristic, and a confident
+lines must each produce four or more characters with reader confidence of 0.85 or higher. Those lines
+must account for at least 70% of the page's weight. A detection weighs its character count, with a
+minimum of four even for a failed or empty detection and a maximum of 64. This keeps short fragments
+from outvoting whole lines. This is a heuristic, and a confident
 reading can still be wrong. If the check fails, print stays. The page signals record `gate="confident"`,
-`routed` and, when readings were available, `confident_lines`. Both readers can run, so this costs more CPU.
+`routed` and, when readings were available, `confident_lines`, `confident_weight` and `total_weight`. Both readers can run, so this costs more CPU.
 The Python equivalent is `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="confident"))`.
 
 In auto mode the page's `signals.hw_page_auto` records the gate score, `handwritten`, `print_weak`, `print_confidence` and

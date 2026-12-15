@@ -370,7 +370,7 @@ def extract(
     is read again line by line only when the geometry gate finds it handwritten and its print reading is weak; the
     line-by-line reading replaces it when at least one line reads.
     With ``mode="confident"`` the handwriting reader can override even strong print if at least three lines
-    and 70% of the detections read confidently. Use ``segmenter="ruled"`` for just the response bands on
+    and 70% of the bounded character weight read confidently. Use ``segmenter="ruled"`` for just the response bands on
     upright ruled worksheets. Other content is marked unread. Both options are off by default.
     A local ``nakdan_model`` with its ``nakdan_sha256`` supplies a pointing prior. The
     line reader scores proposed points against the same crop and keeps the base letters.

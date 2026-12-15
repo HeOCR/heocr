@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw
 
 import heocr
 from heocr.cli import main
-from heocr.handwriting_page import HandwritingPageConfig
+from heocr.handwriting_page import HandwritingPageConfig, LineReading, PageReading, _confidence_votes
 from tests.test_handwriting_page import FakeReader, FakeSegmenter, PIN, invented_page, png, print_engine
 
 
@@ -96,6 +96,27 @@ class ConfidentTest(unittest.TestCase):
             doc = heocr.extract(png(invented_page()), handwriting=config, check_numbers=False)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         return doc
+
+    def test_vote_bounds_include_failed_skipped_and_empty_lines(self):
+        line = FakeSegmenter().lines[0]
+        result = PageReading(lines_detected=6, lines_failed=[line], lines_skipped=[line])
+        result.lines = [LineReading(line, text, score) for text, score in
+                        [("א" * 1000, .91), ("אב", .95), ("", .99), ("שורה ארוכה", .42)]]
+        self.assertEqual(_confidence_votes(result), (1, 64, 64 + 4 * 4 + len("שורה ארוכה")))
+
+    def test_fragment_votes_do_not_outweigh_three_long_responses(self):
+        seg = FakeSegmenter(FakeSegmenter().lines * 2)
+        reader = Mock()
+        reader.read.side_effect = [("שורה בכתב יד ארוכה מספיק", .9)] * 3 + [("א", .99)] * 3
+        with (patch("heocr.handwriting_page.load_segmenter", return_value=seg),
+              patch("heocr.handwriting_page.load_line_reader", return_value=reader),
+              patch("heocr.pdf.reader.engine_for", return_value=print_engine(96)),
+              patch("heocr.pdf.reader.number_engine_for", return_value=None)):
+            config = HandwritingPageConfig("heocr", "confident", "fake.onnx", PIN)
+            doc = heocr.extract(png(invented_page()), handwriting=config, check_numbers=False)
+        decision = doc.pages[0].signals["hw_page_auto"]
+        self.assertTrue(decision["routed"])
+        self.assertEqual(decision["total_weight"] - decision["confident_weight"], 12)
 
     def test_confident_overrides_even_strong_print(self):
         doc = self.route([.91, .99, .87])
