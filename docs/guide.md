@@ -1198,6 +1198,28 @@ The default behavior and explicit `force`, `auto` and `confident` modes are unch
 Check `hw_page_auto.veto` for a blocked decision. These checks can miss small or damaged codes and
 can keep handwriting on the print path. The ruled path still reads responses only.
 
+Use `--hw-page-mode competing` to compare ordinary OCR against the handwritten lines on an
+upright worksheet. Install `heocr[handwriting-guard]` for code screening and guide detection.
+To include a straightened alternative when the sheet bends, run
+
+```sh
+heocr worksheet.png -f json --hw-page-path ruled --hw-page-mode competing --hw-page-rectify
+```
+
+The Python equivalent is `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="competing", rectify=True))`.
+This can run several readers per page. A detected code, a missing check, turned print, a detected table
+or a strong print reading keeps ordinary OCR. Unlike the geometry-only screen, regular guides with ink
+can supply evidence on mixed worksheets. The comparison weighs ink inside line boxes, clipping,
+double coverage, line heights, agreement with the guides and the reader’s CTC confidence and entropy.
+The original wins a tie with a straightened reading. Marginal evidence leaves ordinary OCR in place.
+
+With a pinned `heocr` or `kraken-own` detector this mode still tries response guides first. When
+guides are absent it can also try manuscript lines on sufficiently handwritten-looking pages.
+A ruled winner returns **only responses** and marks the other content unread. Check
+`page.signals.hw_page_auto` for the selected `hypothesis`, relative `scores` or a `veto`.
+Scores are heuristic. Printed forms can resemble handwriting, and damaged barcodes can escape detection.
+Keep the original for review. This option never enables a non-commercial reader on its own.
+
 For a bent sheet, add `--hw-page-rectify` to any explicit `--hw-page-path`. In Python, use
 `HandwritingPageConfig("ruled", mode="confident", rectify=True)` for a worksheet, or set `rectify=True`
 on your existing manuscript config. After routing admits a handwriting attempt, the pinned local UVDoc

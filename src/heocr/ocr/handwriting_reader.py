@@ -442,21 +442,24 @@ class HandwritingLineReader:
             raise ValueError('ONNX CTC frame count differs from the CNN stride')
         return result[0, :frames]
 
-    def read_scales(self, image: Image.Image) -> list[tuple[str, float]]:
+    def read_scales(self, image: Image.Image, *, observe_ctc=None) -> list[tuple[str, float]]:
         """(visual-order text, confidence) at each width scale, in SCALES order."""
         out = []
         for scale in SCALES:
             logprobs = self.logprobs(line_pixels(image, scale))
+            if observe_ctc is not None and scale == 1.:
+                observe_ctc(logprobs)
             text = beam_decode(logprobs, self.chars, self.char_lm, self.word_prior)
             out.append((text, greedy_confidence(logprobs)))
         return out
 
-    def read(self, image: Image.Image) -> tuple[str, float]:
+    def read(self, image: Image.Image, *, observe_ctc=None) -> tuple[str, float]:
         if getattr(image, 'n_frames', 1) != 1:
             raise ValueError('Expected one frame per image')
         best_score = -1.0
         best = ''
-        for text, score in self.read_scales(image):
+        scales = self.read_scales(image) if observe_ctc is None else self.read_scales(image, observe_ctc=observe_ctc)
+        for text, score in scales:
             if score > best_score:  # strict: a tie keeps the earlier scale
                 best, best_score = text, score
         return self.logical(best), best_score
