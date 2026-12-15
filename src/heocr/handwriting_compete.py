@@ -100,9 +100,15 @@ def choose(default, arms, geometry):
     """Prefer ordinary OCR on ties or weak evidence. Ignore stale or partial attempts."""
     best, floor = "default", max(.48, default["score"] + .025)
     for name, f in arms.items():
-        if not f["complete"] or f["coverage"] < .08 or f["height"] < .65 or f["count"] < 5:
+        if not f["complete"] or f["coverage"] < .08 or f["count"] < 5:
             continue
         if not all(math.isfinite(v) for v in f.values()):
+            continue
+        # A slanted guide makes the enclosing axis-aligned rectangle
+        # much taller than the actual response band. Its height still
+        # affects the score. Require independent evidence for an exception.
+        consistent = f["ruled"] and f["guides"] >= .8 and f["confidence"] >= .9 and f["support"] >= .9
+        if f["height"] < .65 and not consistent:
             continue
         if f["ruled"]:
             if f["guides"] < .65 or f["support"] < .70:
@@ -163,7 +169,7 @@ def compete(doc, gray, reader, printed, blocks, decision):
         decision["veto"] = "print"
         return None
     ink = ink_map(gray)
-    default = ordinary(ink, [l.bbox for b in blocks for l in b.lines],
+    default = ordinary(ink, [l.bbox for b in blocks for l in (b.lines or ())],
                        (printed.width, printed.height), confidence)
     geometry = decision["gate"]
     # On mixed sheets the prompts can dominate ordinary OCR. Only a
