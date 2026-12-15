@@ -248,6 +248,31 @@ def _mark_headings(doc: Document, pages: dict, blocks: dict) -> None:
             block.flags = [*block.flags, "heading_continuation"]
 
 
+def _scan_links(pages: dict, blocks: dict, links: list) -> list:
+    """Add the scan-table detector's links (``ocr_scan_tables``) to the rules': where the rules join nothing, two scan
+    tables at the edges of adjacent pages are one table when the detector's link head is sure of it (``LOGIT_CUT``),
+    basis "scan_link". The head's logit is recorded on the later part (``checks.scan_table.link_logit``)."""
+    from heocr.pdf import scanlinks
+
+    pairs, places = [], []
+    for at, (index, _, _, basis) in enumerate(links):
+        earlier = scanlinks.edge(blocks[index], pages[index], bottom=True)
+        later = scanlinks.edge(blocks[index + 1], pages[index + 1], bottom=False)
+        if earlier is None or later is None:
+            continue
+        described = scanlinks.describe(pages[index], earlier), scanlinks.describe(pages[index + 1], later)
+        if None not in described:
+            pairs.append(described)
+            places.append((at, earlier, later))
+    for (at, earlier, later), logit in zip(places, scanlinks.logits(pairs)):
+        scan = (later.checks or {}).get("scan_table") or {}
+        later.checks = {**(later.checks or {}), "scan_table": {**scan, "link_logit": round(logit, 3)}}
+        index, _, _, basis = links[at]
+        if basis is None and logit >= scanlinks.LOGIT_CUT:
+            links[at] = (index, earlier, later, "scan_link")
+    return links
+
+
 def mark(doc: Document) -> None:
     """Attach stable group/part metadata, keeping physical table blocks as read; link page-bottom headings."""
     if len(doc.pages) < 2:
@@ -260,7 +285,7 @@ def mark(doc: Document) -> None:
     _mark_headings(doc, pages, blocks)
     if not any(b.kind == "table" for b in doc.blocks):
         return
-    groups = {}
+    links = []
     for index in sorted(pages):
         if index + 1 not in pages:
             continue
@@ -268,19 +293,25 @@ def mark(doc: Document) -> None:
         earlier = _edge(blocks[index], left, bottom=True)
         later = _edge(blocks[index + 1], right, bottom=False)
         basis = None if earlier is None or later is None else _compatible(earlier, later, left, right)
+        links.append((index, earlier, later, basis))
+    links = _scan_links(pages, blocks, links)
+    groups = {}
+    for index, earlier, later, basis in links:
         if basis is None:
             continue
         if id(earlier) in groups:
-            group, part, _ = groups[id(earlier)]
+            group, part, _, _ = groups[id(earlier)]
         else:
             group, part = f"table-p{index + 1}", 0
-            groups[id(earlier)] = (group, part, None)
-        groups[id(later)] = (group, part + 1, basis)
+            groups[id(earlier)] = (group, part, None, False)
+        # A part the link head joined may still open with the table's header again, read a little differently.
+        repeated = basis == "header" or basis == "scan_link" and _same_header(_header(earlier), _header(later), True)
+        groups[id(later)] = (group, part + 1, basis, repeated)
     for block in doc.blocks:
         if id(block) not in groups:
             continue
-        group, part, basis = groups[id(block)]
-        link = {"group": group, "part": part, "repeated_header_rows": int(basis == "header")}
+        group, part, basis, repeated = groups[id(block)]
+        link = {"group": group, "part": part, "repeated_header_rows": int(repeated)}
         if basis is not None:
             link["basis"] = basis
         block.checks = {**(block.checks or {}), "table_continuation": link}

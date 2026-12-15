@@ -61,7 +61,7 @@ MODEL_IDENTITIES = {
     "uvdoc_flat_int8": ("heocr-flatten-uvdoc", "v1.0", "heocr-uvdoc-int8"),
     "order.onnx": ("heocr-order", "v1.0", "order.onnx"),
     "orient-v1.onnx": ("heocr-orient", "v1.0", "orient-v1.onnx"),
-    "scan_tables.onnx": ("heocr-scan-table-detector", "v1.2", "scan_tables.onnx"),
+    "scan_tables.onnx": ("heocr-scan-table-detector", "v1.3", "scan_tables.onnx"),
     "heocr_lines_handwriting": ("heocr-reader-handwriting", "v1.2", "heocr_lines_handwriting"),
     "heocr_lines_pointed": ("heocr-reader-pointed", "v1.0", "heocr-lines-pointed"),
 }

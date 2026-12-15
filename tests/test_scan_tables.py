@@ -109,25 +109,67 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(scantables.detect(Image.new("L", (1240, 1754), 255)), [])
 
 
-    def test_link_hint_scores_only_the_next_pages_top_table(self):
-        if not scantables.available():
-            self.skipTest("model file missing")
+    def test_sign_measures_only_tables_near_a_page_edge(self):
         from heocr.pdf.ocrrows import TableRows
 
         page = Image.new("L", (1240, 1754), 255)
-        foot, head, lower = (TableRows([[[]]]) for _ in range(3))
-        foot.detector_box, head.detector_box, lower.detector_box = [100, 1200, 1140, 1700], [100, 60, 1140, 700], [100, 900, 1140, 1400]
-        last = scantables.link_hint(None, 0, page, [foot])
-        self.assertEqual((last[0], last[3]), (0, foot.detector_box))
-        self.assertEqual(len(scantables.link_features(last[1:], (last[1], last[2], head.detector_box))), scantables.LINK_DIM)
-        after = scantables.link_hint(last, 1, page, [lower, head])
-        self.assertIsNone(lower.continues_score)
-        self.assertTrue(0.0 <= head.continues_score <= 1.0)
-        self.assertEqual(after[3], lower.detector_box)
-        # Not the page just before: no score.
-        far = TableRows([[[]]]); far.detector_box = head.detector_box
-        scantables.link_hint(last, 5, page, [far])
-        self.assertIsNone(far.continues_score)
+        foot, middle, plain = (TableRows([[[]]]) for _ in range(3))
+        foot.cell_boxes = [[[100, 1300, 600, 1400], [600, 1300, 1140, 1400]], [[100, 1400, 600, 1700], [600, 1400, 1140, 1700]]]
+        middle.cell_boxes = [[[100, 700, 1140, 900]]]
+        foot.detector_box = middle.detector_box = [100, 600, 1140, 1700]
+        plain.cell_boxes = foot.cell_boxes  # not found by the detector
+        scantables.sign(page, [foot, middle, plain])
+        self.assertIsNotNone(foot.link_signature)
+        self.assertIsNone(middle.link_signature)
+        self.assertIsNone(plain.link_signature)
+
+
+class LinkHeadTest(unittest.TestCase):
+    """The detector's link head (heocr.pdf.scanlinks) on two invented table parts."""
+
+    def parts(self):
+        from types import SimpleNamespace as NS
+
+        from PIL import ImageDraw
+
+        from heocr.contract import Block, Cell
+        from heocr.pdf import scanlinks
+
+        image = Image.new("L", (1240, 1754), 255)
+        draw = ImageDraw.Draw(image)
+        for y in range(1300, 1700, 50):
+            draw.line([(100, y), (1140, y)], fill=0, width=2)
+            draw.rectangle([150, y + 15, 400, y + 30], fill=0)
+        page = NS(width=600.0, height=850.0)
+        blocks = []
+        for first, top in ((1, 630), (5, 20)):
+            rows = [[Cell(f"{first + r}.", bbox=[50, top + 20 * r, 300, top + 20 * (r + 1)]),
+                     Cell("כן", bbox=[300, top + 20 * r, 550, top + 20 * (r + 1)])] for r in range(4)]
+            block = Block("table", page=0, bbox=[50, top, 550, top + 80 + (100 if top < 100 else 120)], cells=rows)
+            block._scan_signature = scanlinks.signature(image, [100 / 1240, 1300 / 1754, 1140 / 1240, 1700 / 1754])
+            blocks.append(block)
+        return page, blocks
+
+    def test_features_and_a_logit_for_a_pair(self):
+        if not scantables.available():
+            self.skipTest("model file missing")
+        from heocr.pdf import scanlinks
+
+        page, (earlier, later) = self.parts()
+        pair = scanlinks.describe(page, earlier), scanlinks.describe(page, later)
+        self.assertEqual(scanlinks.link_features(*pair).shape, (scanlinks.LINK_DIM,))
+        self.assertEqual(len(scanlinks.logits([pair, pair])), 2)
+        self.assertEqual(scanlinks._numbers(earlier.cells)[:3], (1, 4, 4))
+
+    def test_no_description_without_ink_or_rows(self):
+        from heocr.pdf import scanlinks
+
+        page, (earlier, _) = self.parts()
+        earlier._scan_signature = None
+        self.assertIsNone(scanlinks.describe(page, earlier))
+        page, (earlier, _) = self.parts()
+        earlier.cells = earlier.cells[:1]
+        self.assertIsNone(scanlinks.describe(page, earlier))
 
 
 if __name__ == "__main__":

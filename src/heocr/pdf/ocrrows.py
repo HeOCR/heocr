@@ -40,6 +40,7 @@ import math
 import re
 import statistics
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from heocr.ocr.tesseract import OcrLine, OcrWord
 
@@ -122,7 +123,7 @@ class TableRows:
     detector_score: float | None = None  # found by the scan-table detector (``heocr.pdf.scantables``), how sure
     cell_boxes: list[list[list[float]]] | None = None  # pixels: each cell's place, where the table's grid is known
     detector_box: list[float] | None = None  # pixels: the detector's box of it
-    continues_score: float | None = None  # the detector's probability that it goes on from the page before (a hint only)
+    link_signature: Any = None  # its ink, for the link head (heocr.pdf.scanlinks), when it is near the top or bottom of the page
 
     @property
     def bbox(self) -> list[float]:

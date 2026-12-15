@@ -210,6 +210,7 @@ class Block:
     half: str | None = None  # a PDF spread split in two (D4c): "right" or "left", the page it belongs to
     slide: int | None = None  # PPTX (D4e): the slide's number as shown, from 1
     _cell_repairs: Any = field(default=None, repr=False, compare=False)  # PDF tables: repairs made in cells, logged by the reader
+    _scan_signature: Any = field(default=None, repr=False, compare=False)  # a scan table's ink, for heocr.pdf.scanlinks
 
     def to_dict(self, index: int) -> dict[str, Any]:
         out: dict[str, Any] = {"id": f"b{index}", "kind": self.kind, "role": self.role}
@@ -402,7 +403,6 @@ class Document:
     _shifted_fonts: dict = field(default_factory=dict, repr=False, compare=False)  # font -> "latin1" | "pua" (cp1255_shifted_font)
     _regions_read: dict = field(default_factory=dict, repr=False, compare=False)  # image digest -> its first region OCR (repeated images)
     _rtl: bool = field(default=True, repr=False, compare=False)  # the document's direction (PDF tables)
-    _scan_table_last: Any = field(default=None, repr=False, compare=False)  # (page, its ink, the lowest scan table's box): heocr.pdf.scantables
     # font_private_use_by_ocr: the maps learned for this document, with their evidence (no text).
     font_maps: list[dict[str, Any]] = field(default_factory=list)
     form_fields: list[PdfFormField] = field(default_factory=list, kw_only=True)

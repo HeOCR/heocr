@@ -4639,9 +4639,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             taken = {id(line) for table in unruled for line in table.lines}
             flags = flags + ["scan_tables_found"]
             signals["scan_tables_found"] = [round(score, 3) for score in scores]
-        # The detector's link head says whether the top table goes on from the page before: recorded as a hint only;
-        # tables are joined by heocr's own rules (pdf.table_continuations).
-        doc._scan_table_last = scantables.link_hint(doc._scan_table_last, index, image, unruled if scanned else [])
+            # For joining a table to the next page's part (pdf.table_continuations, with the detector's link head).
+            scantables.sign(image, unruled)
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
@@ -5159,9 +5158,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                 ocr={**block_ocr(engine, table.lines), "dpi": round(scale * 72, 1), **({"number_words_replaced": replaced} if replaced else {}),
                      **({"duplicate_lines_dropped": table.duplicates} if table.duplicates else {})},
                 checks=({"number_readings": readings} if readings else {})
-                | ({"scan_table": {"score": table.detector_score}
-                                   | ({"continues_score": table.continues_score} if table.continues_score is not None else {})}
-                   if table.detector_score is not None else {}) or None,
+                | ({"scan_table": {"score": table.detector_score}} if table.detector_score is not None else {}) or None,
                 flags=["ruled_table" if table.closed else "table_horizontal_rules" if table.horizontal_rules else "unruled_table", "ocr_unverified"]
                 + (["scan_table_detected"] if table.detector_score is not None else [])
                 + (["ocr_row_major_table"] if table.row_major else [])
@@ -5173,6 +5170,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                 + (_readers_differ(table.lines) or ([crnn.NUMBER_FLAG] if differ else []))
                 + _unsure_marks(table.lines),
                 repairs=_turned_marks(table.lines),
+                _scan_signature=table.link_signature,
             )
         )
     return blocks, read
