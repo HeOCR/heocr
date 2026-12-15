@@ -1,0 +1,1 @@
+- **Read handwritten responses on ruled worksheets.** Use `--hw-page-path ruled` with SciPy to straighten response bands and mark the rest of the page unread. The optional `--hw-page-mode confident` lets confident handwriting readings replace strong print. Both options are off by default.

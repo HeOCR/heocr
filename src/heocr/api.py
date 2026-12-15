@@ -369,6 +369,9 @@ def extract(
     (``heocr.handwriting_page``). Off unless asked for. With ``mode="auto"`` every page is read as today, and a page
     is read again line by line only when the geometry gate finds it handwritten and its print reading is weak; the
     line-by-line reading replaces it when at least one line reads.
+    With ``mode="confident"`` the handwriting reader can override even strong print if at least three lines
+    and 70% of the bounded character weight read confidently. Use ``segmenter="ruled"`` for just the response bands on
+    upright ruled worksheets. Other content is marked unread. Both options are off by default.
     A local ``nakdan_model`` with its ``nakdan_sha256`` supplies a pointing prior. The
     line reader scores proposed points against the same crop and keeps the base letters.
 
@@ -416,7 +419,7 @@ def extract(
             raise ValueError("handwriting_nc_line cannot be combined with another handwriting, hybrid or VLM route")
         vlm = None
     hw_page_auto = None
-    if isinstance(handwriting, HandwritingPageConfig) and handwriting.mode == "auto":
+    if isinstance(handwriting, HandwritingPageConfig) and handwriting.mode in ("auto", "confident"):
         # Page-level routing keeps every other page on the ordinary pipeline: it is not a handwriting route for the
         # whole document, so none of the options that exclude one apply.
         if not ocr:

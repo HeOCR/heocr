@@ -5,7 +5,7 @@ Whole handwritten pages read through the ordinary page OCR lose most of their li
 of a handwritten page. This path finds the lines first and reads each with the handwriting line reader:
 
 1. **Segmentation** (``Segmenter``): page image -> text lines, each a baseline and a boundary polygon in page pixels,
-   in reading order (right to left, top to bottom for Hebrew). Two backends:
+   in reading order (right to left, top to bottom for Hebrew). Available backends:
 
    - ``"kraken-blla"``: Kraken's bundled ``blla`` baseline segmenter through Kraken's API (the optional
      ``[handwriting]`` extra, Kraken 7.2, the same checksum-pinned weights as the experimental Kraken route). Its lines
@@ -15,6 +15,8 @@ of a handwritten page. This path finds the lines first and reads each with the h
    - ``"kraken-own"``: the same Kraken code path (loader, inference settings, polygons and reading order) with a
      segmentation model of our own, a local Kraken ``.safetensors`` file (as ``ketos`` 7.2 writes it) pinned by
      SHA-256 and checked before it is loaded. Only the weights differ from ``"kraken-blla"``.
+   - ``"ruled"``: response bands on ruled worksheets. Follow the writing guides across the page, then flatten
+     the bands before reading. The printed prompts are outside the target.
    - ``"heocr"``: a segmenter from a local ONNX file pinned by SHA-256 (``HeocrSegmenter``). Its input and output
      contract is provisional.
 
@@ -32,7 +34,8 @@ image-only page this way, and a page where no line reads is reported unread (``h
 read by print OCR instead. ``mode="auto"`` routes page by page (``gate``, ``print_weak``, ``reconsider``): every
 page is read as it is without this option, and a page is read again line by line only when the geometry gate
 (``heocr.handwriting_geometry``) finds it handwritten and its print reading is weak; that reading replaces the print
-reading when at least one line reads. Automatic mode uses our own segmenter only (``AUTO_SEGMENTERS``).
+reading when at least one line reads. Confident mode checks the readings instead of the geometry gate.
+Both modes use only our own segmenters (``AUTO_SEGMENTERS``).
 
 Use it with ``extract(..., handwriting=HandwritingPageConfig("kraken-blla"))`` or ``heocr --hw-page-path kraken-blla``.
 Nothing here runs unless asked for: no segmenter cleared as a default exists yet.
@@ -49,10 +52,10 @@ from typing import Literal, Protocol, Sequence
 
 from heocr.contract import Block, Document, Line, Page, Unread, time_up
 
-SEGMENTERS = ("kraken-blla", "kraken-own", "heocr")
+SEGMENTERS = ("kraken-blla", "kraken-own", "heocr", "ruled")
 # Segmenters automatic mode may use. kraken-blla is a probe option only: its weights were trained on data that
 # include a non-commercial set, so nothing selects it but an explicit force-mode request.
-AUTO_SEGMENTERS = ("kraken-own", "heocr")
+AUTO_SEGMENTERS = ("kraken-own", "heocr", "ruled")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 TOOL = "heocr-reader-handwriting v1.2"
 ENGINE = "heocr-reader-handwriting"
@@ -292,17 +295,18 @@ class HandwritingPageConfig:
 
     ``segmenter`` is ``"kraken-blla"`` (Kraken's bundled blla, the ``[handwriting]`` extra; probe only),
     ``"kraken-own"`` (the same Kraken path with a local ``.safetensors`` segmentation model, ``segmenter_model`` pinned
-    by ``segmenter_sha256``) or ``"heocr"`` (a local ONNX segmenter, pinned the same way; provisional contract). ``mode`` is ``"force"`` (every image-only
+    by ``segmenter_sha256``), ``"ruled"`` (only handwritten responses on ruled worksheets),
+    or ``"heocr"`` (a local ONNX segmenter, pinned the same way; provisional contract). ``mode`` is ``"force"`` (every image-only
     page is handwritten) or ``"auto"`` (page by page: handwritten-looking pages whose print reading is weak; our own
-    segmenter only). ``reader_model`` and ``reader_sha256``
+    segmenter only), or ``"confident"`` (prefer a sufficiently confident handwritten reading). ``reader_model`` and ``reader_sha256``
     replace the bundled line reader with a local ONNX file of the same inputs and outputs. ``reader_nc`` (opt-in)
     replaces it with the non-commercial line reader instead: ``True`` for heocr-reader-handwriting-nc (CC BY-NC-SA
     4.0), or the folder of a local NC bundle (``heocr.ocr.handwriting_nc.load``).
     ``reader_nc_half_char_lm=True`` halves the character language model's contribution for that reader.
     """
 
-    segmenter: Literal["kraken-blla", "kraken-own", "heocr"]
-    mode: Literal["force", "auto"] = "force"
+    segmenter: Literal["kraken-blla", "kraken-own", "heocr", "ruled"]
+    mode: Literal["force", "auto", "confident"] = "force"
     segmenter_model: str | Path | None = None
     segmenter_sha256: str | None = None
     reader_model: str | Path | None = None
@@ -313,8 +317,8 @@ class HandwritingPageConfig:
     def __post_init__(self):
         if self.segmenter not in SEGMENTERS:
             raise ValueError(f"the handwriting page segmenter must be one of {', '.join(SEGMENTERS)}")
-        if self.mode not in ("force", "auto"):
-            raise ValueError("the handwriting page mode must be force or auto")
+        if self.mode not in ("force", "auto", "confident"):
+            raise ValueError("choose force or auto for the handwriting page mode, or confident for reader-based routing")
         for name in ("segmenter_sha256", "reader_sha256"):  # the record's "sha256:" prefix is accepted on a pin
             value = getattr(self, name)
             if isinstance(value, str):
@@ -327,6 +331,8 @@ class HandwritingPageConfig:
             if self.segmenter_model is None or not SHA256.fullmatch(self.segmenter_sha256 or ""):
                 raise ValueError("the heocr segmenter needs a local model file and its lowercase SHA-256")
         elif self.segmenter_model is not None or self.segmenter_sha256 is not None:
+            if self.segmenter == "ruled":
+                raise ValueError("ruled does not take a segmenter model")
             raise ValueError("kraken-blla uses Kraken's bundled weights: give no segmenter model")
         if (self.reader_model is None) != (self.reader_sha256 is None) or (
                 self.reader_model is not None and not SHA256.fullmatch(self.reader_sha256)):
@@ -363,6 +369,10 @@ class HandwritingPageConfig:
 
 
 def load_segmenter(config: HandwritingPageConfig) -> Segmenter:
+    if config.segmenter == "ruled":
+        from heocr.handwriting_ruled import RuledSegmenter
+
+        return RuledSegmenter()
     if config.segmenter == "kraken-blla":
         return KrakenBllaSegmenter()
     if config.segmenter == "kraken-own":
@@ -431,11 +441,16 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> Pa
     page = PageReading(lines_detected=len(lines), seconds_segment=time.perf_counter() - started)
     gray = image.convert("L")
     started = time.perf_counter()
+    # A guided segmenter can sample along a curved baseline instead of masking a box.
+    custom_crop = getattr(segmenter, "crop", None)
     for index, line in enumerate(lines):
         if stop():
             page.lines_unread_time.extend(lines[index:])
             break
-        crop = crop_line(gray, line.boundary) if len(line.boundary) >= 3 else None
+        if len(line.boundary) < 3:
+            page.lines_skipped.append(line)
+            continue
+        crop = custom_crop(gray, line) if custom_crop else crop_line(gray, line.boundary)
         if crop is None:
             page.lines_skipped.append(line)
             continue
@@ -558,7 +573,10 @@ def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPa
     from heocr.ocr.tesseract import OcrResult
 
     config, segmenter = reader.config, reader.segmenter
-    doc.components[f"handwriting_segmenter:{segmenter.name}"] = f"sha256:{segmenter.sha256}"
+    if segmenter.sha256 is not None:
+        doc.components[f"handwriting_segmenter:{segmenter.name}"] = f"sha256:{segmenter.sha256}"
+    if config.segmenter == "ruled":
+        page.flags.append("handwriting_responses_only")
     if getattr(segmenter, "version", None):
         doc.components["kraken"] = segmenter.version
     if config.reader_nc:
@@ -589,13 +607,16 @@ def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPa
     if reader.last.lines_unread_time and "time_limit_reached" not in doc.flags:
         doc.flags.append("time_limit_reached")
     short, outside = short_for_ink(gray, OcrResult(readings))
+    if config.segmenter == "ruled":
+        doc.unread.append(Unread(scope="page", page=page.index, reason="handwriting_responses_only",
+                                 detail="Only response bands were read. Check other content outside the guides."))
     if short:
         page.flags.append("ocr_short_for_ink")
         doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=page.index,
                                  detail=f"{outside:.0%} of the ink lies outside every OCR line"))
     page.signals.update(render_dpi=dpi, ocr_engine=ENGINE)
     page.coverage.update(chars_read=0, chars_ocr=sum(len(read.text) for read in readings),
-                         ink_outside_ocr_share=outside, status="partial" if short else "ocr")
+                         ink_outside_ocr_share=outside, status="partial" if short or config.segmenter == "ruled" else "ocr")
     page.route = "ocr"
     doc.pages.append(page)
 
@@ -608,7 +629,12 @@ PRINT_WEAK_CONFIDENCE = 50.0  # a print reading whose Tesseract words average un
 def gate(doc: Document, image, signals: dict) -> bool:
     """The first test of automatic routing, before the page is read: the geometry gate (``heocr.handwriting_geometry``:
     stroke widths, baseline regularity, glyph-shape novelty) finds the page handwritten. Recorded in
-    ``signals.hw_page_auto``. A page it cannot measure is not handwritten; without SciPy every page reads as print."""
+    ``signals.hw_page_auto``. Confident mode defers the choice to the line readings."""
+    if doc._hw_page_auto is not None and doc._hw_page_auto.config.mode == "confident":
+        # A confident print reading can come entirely from printed prompts.
+        # Decide after the handwriting reader has seen the detected lines.
+        signals["hw_page_auto"] = {"gate": "confident"}
+        return True
     try:
         score, threshold = _gate_score(image.convert("L"))
     except Exception:
@@ -634,10 +660,31 @@ def print_weak(page: Page, blocks) -> tuple[bool, float | None]:
     return weak, None if confidence is None else round(confidence, 1)
 
 
+def _confidence_votes(reading: PageReading) -> tuple[int, int, int]:
+    """Count confident lines and their share of bounded character evidence.
+
+    A short fragment should carry less weight than a full response. Charge
+    four characters even for skipped, empty or failed detections, and cap
+    each line so a single overlong hallucination cannot dominate the page.
+    """
+    count = supported = 0
+    total = 4 * reading.lines_detected
+    for line in reading.lines:
+        length = min(64, len(line.text))
+        total += max(0, length - 4)
+        if length >= 4 and line.confidence >= .85:
+            count += 1
+            supported += length
+    return count, supported, total
+
+
 def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], before: tuple[dict, list],
                chars_total: int) -> None:
-    """After a page the gate found handwritten was read as print: when that reading is weak, read the page line by
-    line and keep that reading when at least one line reads; otherwise the print reading stays, flagged."""
+    """Replace print only when the requested policy accepts a handwriting reading.
+
+    Auto uses page geometry and weak print. Confident checks the count and
+    share of confident lines, including failures in the denominator.
+    """
     first_block, first_unread, first_page = first
     if len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or time_up(doc):
         return
@@ -645,9 +692,10 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
     weak, confidence = print_weak(printed, doc.blocks[first_block:])
     decision = {**printed.signals.get("hw_page_auto", {}), "print_weak": weak, "print_confidence": confidence}
     printed.signals["hw_page_auto"] = {**decision, "routed": False}
-    if not weak:
-        return
     reader: HandwritingPageReader = doc._hw_page_auto
+    by_confidence = reader.config.mode == "confident"
+    if not weak and not by_confidence:
+        return
     gray = image.convert("L")
     status, readings = reader.read(doc, gray)
     if not readings:
@@ -655,6 +703,13 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
         if reader.last is not None:
             printed.signals["handwriting_page"] = {"segmenter": reader.config.segmenter, **reader.last.counts()}
         return
+    if by_confidence:
+        confident, supported, total = _confidence_votes(reader.last)
+        decision.update(confident_lines=confident, confident_weight=supported, total_weight=total)
+        printed.signals["hw_page_auto"].update(decision)
+        if time_up(doc) or reader.last.lines_unread_time or confident < 3 or 10 * supported < 7 * total:
+            printed.flags.append("handwriting_page_uncertain")
+            return
     del doc.blocks[first_block:]
     del doc.unread[first_unread:]
     del doc.pages[first_page:]
