@@ -44,6 +44,7 @@ Nothing here runs unless asked for: no segmenter cleared as a default exists yet
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import time
 from dataclasses import dataclass, field
@@ -302,6 +303,8 @@ class HandwritingPageConfig:
     replace the bundled line reader with a local ONNX file of the same inputs and outputs. ``reader_nc`` (opt-in)
     replaces it with the non-commercial line reader instead: ``True`` for heocr-reader-handwriting-nc (CC BY-NC-SA
     4.0), or the folder of a local NC bundle (``heocr.ocr.handwriting_nc.load``).
+    ``rectify=True`` asks the local sheet flattener to straighten bent pages before detecting lines.
+    Returned OCR boxes stay in the original page coordinates.
     ``reader_nc_half_char_lm=True`` halves the character language model's contribution for that reader.
     """
 
@@ -313,6 +316,7 @@ class HandwritingPageConfig:
     reader_sha256: str | None = None
     reader_nc: bool | str | Path | None = None
     reader_nc_half_char_lm: bool = False
+    rectify: bool = False
 
     def __post_init__(self):
         if self.segmenter not in SEGMENTERS:
@@ -346,6 +350,8 @@ class HandwritingPageConfig:
         from heocr.models import HANDWRITING_READER
 
         pins = {"path": "page_lines", "mode": self.mode, "segmenter": self.segmenter}
+        if self.rectify:
+            pins["rectify"] = True
         if self.segmenter_sha256:
             pins["segmenter_sha256"] = f"sha256:{self.segmenter_sha256}"
         if self.reader_nc:
@@ -490,6 +496,41 @@ class HandwritingPageReader:
     last: PageReading | None = None
     nc_tool: str | None = None
     nc_pins: dict | None = None
+    rectification: str | None = None
+
+    def _flat_read(self, doc, image) -> tuple[PageReading, list[list[float]]] | None:
+        """Try the pinned sheet model. Reject a bad map for the entire page, never drop individual lines."""
+        from heocr.ocr.flatsheet import flattener_for
+        from heocr.ocr.regions import MAX_RENDER_PIXELS
+
+        self.rectification = "fallback"
+        flattener = flattener_for(doc)
+        if flattener is None:
+            self.rectification = "unavailable"
+            return None
+        if time_up(doc):
+            return None
+        sheet = flattener.flat(image, max_pixels=MAX_RENDER_PIXELS)
+        if sheet is None:
+            self.rectification = "flat_enough"
+            return None
+        if time_up(doc) or (sheet.image.width > sheet.image.height and sheet.image.width ** 2 > MAX_RENDER_PIXELS):
+            return None
+        reading = read_lines(sheet.image, self.segmenter, self.reader, stop=lambda: time_up(doc))
+        if not reading.read:
+            return None
+        boxes = []
+        for result in reading.read:
+            box = sheet.box_back(_bbox(result.line, sheet.image.size))
+            if not all(math.isfinite(v) for v in box):
+                return None
+            left, top, right, bottom = box
+            clipped = [max(0.0, left), max(0.0, top), min(float(image.width), right), min(float(image.height), bottom)]
+            if clipped[2] <= clipped[0] or clipped[3] <= clipped[1]:
+                return None
+            boxes.append(clipped)
+        self.rectification = "applied"
+        return reading, boxes
 
     def _load(self) -> None:
         if self.segmenter is None and not self.load_failed:
@@ -511,7 +552,7 @@ class HandwritingPageReader:
         from heocr.ocr.regions import MAX_RENDER_PIXELS
         from heocr.ocr.tesseract import OcrLine
 
-        self.lines_unread, self.last = 0, None
+        self.lines_unread, self.last, self.rectification = 0, None, None
         if image.width > image.height and image.width ** 2 > MAX_RENDER_PIXELS:
             return "hw_page_input_too_wide", []
         if time_up(doc):
@@ -521,8 +562,21 @@ class HandwritingPageReader:
             return "hw_page_segmenter_unavailable", []
         if time_up(doc):
             return "hw_page_time_limit", []
+        flat = None
+        if self.config.rectify:
+            try:
+                flat = self._flat_read(doc, image)
+            except Exception:
+                # Rectification is optional. Keep paths and backend diagnostics out of the document.
+                self.rectification = "fallback"
+            if flat is None and time_up(doc):
+                return "hw_page_time_limit", []
         try:
-            reading = read_lines(image, self.segmenter, self.reader, stop=lambda: time_up(doc))
+            if flat is None:
+                reading = read_lines(image, self.segmenter, self.reader, stop=lambda: time_up(doc))
+                boxes = [_bbox(r.line, image.size) for r in reading.read]
+            else:
+                reading, boxes = flat
         except Exception:
             # Do not include backend messages, which can contain paths or document text.
             return "hw_page_failed", []
@@ -532,8 +586,8 @@ class HandwritingPageReader:
         if not reading.read:
             return "hw_page_no_text", []
         self.lines_unread = reading.lines_unread
-        return "hw_page_lines", [OcrLine(r.text, _bbox(r.line, image.size), [round(100 * r.confidence, 2)])
-                                 for r in reading.read]
+        return "hw_page_lines", [OcrLine(r.text, box, [round(100 * r.confidence, 2)])
+                                 for r, box in zip(reading.read, boxes, strict=True)]
 
 
 def read_page(doc: Document, image, page: Page, scale: float) -> bool:
@@ -550,6 +604,8 @@ def read_page(doc: Document, image, page: Page, scale: float) -> bool:
         return _forced_unread(doc, page, "hw_page_no_ink") if force else False
     status, readings = reader.read(doc, gray)
     page.flags.append(status)
+    if reader.rectification:
+        page.signals["hw_page_rectification"] = reader.rectification
     if reader.last is not None:
         page.signals["handwriting_page"] = {"segmenter": reader.config.segmenter, **reader.last.counts()}
     if not readings:
@@ -698,6 +754,8 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
         return
     gray = image.convert("L")
     status, readings = reader.read(doc, gray)
+    if reader.rectification:
+        printed.signals["hw_page_rectification"] = reader.rectification
     if not readings:
         printed.flags.append(status)
         if reader.last is not None:
@@ -717,6 +775,8 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
     page = Page(printed.index, printed.width, printed.height, printed.page_class, "ocr", signals,
                 {"chars_total": chars_total}, flags + [status])
     page.signals["hw_page_auto"] = {**decision, "routed": True}
+    if reader.rectification:
+        page.signals["hw_page_rectification"] = reader.rectification
     if reader.last is not None:
         page.signals["handwriting_page"] = {"segmenter": reader.config.segmenter, **reader.last.counts()}
     _append(doc, page, gray, scale, reader, readings)
