@@ -35,7 +35,7 @@ read by print OCR instead. ``mode="auto"`` routes page by page (``gate``, ``prin
 page is read as it is without this option, and a page is read again line by line only when the geometry gate
 (``heocr.handwriting_geometry``) finds it handwritten and its print reading is weak; that reading replaces the print
 reading when at least one line reads. Confident mode checks the readings instead of the geometry gate.
-Both modes use only our own segmenters (``AUTO_SEGMENTERS``).
+Guarded mode also protects codes and strong print. All automatic modes use only our own segmenters (``AUTO_SEGMENTERS``).
 
 Use it with ``extract(..., handwriting=HandwritingPageConfig("kraken-blla"))`` or ``heocr --hw-page-path kraken-blla``.
 Nothing here runs unless asked for: no segmenter cleared as a default exists yet.
@@ -299,7 +299,8 @@ class HandwritingPageConfig:
     by ``segmenter_sha256``), ``"ruled"`` (only handwritten responses on ruled worksheets),
     or ``"heocr"`` (a local ONNX segmenter, pinned the same way; provisional contract). ``mode`` is ``"force"`` (every image-only
     page is handwritten) or ``"auto"`` (page by page: handwritten-looking pages whose print reading is weak; our own
-    segmenter only), or ``"confident"`` (prefer a sufficiently confident handwritten reading). ``reader_model`` and ``reader_sha256``
+    segmenter only), ``"confident"`` (prefer a sufficiently confident handwritten reading), or
+    ``"guarded"`` (require geometry, code screening, weak print and confident lines). ``reader_model`` and ``reader_sha256``
     replace the bundled line reader with a local ONNX file of the same inputs and outputs. ``reader_nc`` (opt-in)
     replaces it with the non-commercial line reader instead: ``True`` for heocr-reader-handwriting-nc (CC BY-NC-SA
     4.0), or the folder of a local NC bundle (``heocr.ocr.handwriting_nc.load``).
@@ -309,7 +310,7 @@ class HandwritingPageConfig:
     """
 
     segmenter: Literal["kraken-blla", "kraken-own", "heocr", "ruled"]
-    mode: Literal["force", "auto", "confident"] = "force"
+    mode: Literal["force", "auto", "confident", "guarded"] = "force"
     segmenter_model: str | Path | None = None
     segmenter_sha256: str | None = None
     reader_model: str | Path | None = None
@@ -321,8 +322,8 @@ class HandwritingPageConfig:
     def __post_init__(self):
         if self.segmenter not in SEGMENTERS:
             raise ValueError(f"the handwriting page segmenter must be one of {', '.join(SEGMENTERS)}")
-        if self.mode not in ("force", "auto", "confident"):
-            raise ValueError("choose force or auto for the handwriting page mode, or confident for reader-based routing")
+        if self.mode not in ("force", "auto", "confident", "guarded"):
+            raise ValueError("choose force or auto for the handwriting page mode, or confident or guarded for reader-based routing")
         for name in ("segmenter_sha256", "reader_sha256"):  # the record's "sha256:" prefix is accepted on a pin
             value = getattr(self, name)
             if isinstance(value, str):
@@ -682,6 +683,51 @@ def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPa
 PRINT_WEAK_CONFIDENCE = 50.0  # a print reading whose Tesseract words average under this confidence (0-100) is weak
 
 
+def _contains_code(gray) -> bool:
+    """Veto the whole page, including the margins. Never use or retain a decoded payload."""
+    import zxingcpp
+
+    from heocr.handwriting_geometry import has_finder_pattern
+
+    # Include failed checksums on linear symbols. Spurious undecodable
+    # matrix candidates in pen strokes need independent finder evidence.
+    for symbol in zxingcpp.read_barcodes(gray, return_errors=True):
+        if symbol.valid or symbol.format.value & zxingcpp.BarcodeFormat.LinearCodes.value:
+            return True
+    return has_finder_pattern(gray)
+
+
+def _guarded_print(blocks, *, ruled: bool) -> bool:
+    """Protect tables, unscored text and substantial print even if ink coverage is poor.
+
+    Ruled response sheets can have a column of confidently read prompts.
+    On those sheets only, tolerate mixed evidence below the dominance cut.
+    """
+    total = strong = weighted = 0
+    for block in blocks:
+        if block.kind == "table" or block.cells:
+            return True
+        n = len(block.text or "")
+        if not n:
+            continue
+        confidence = (block.ocr or {}).get("mean_confidence")
+        if confidence is None or not 0 <= confidence <= 100:
+            return True
+        total += n
+        weighted += n * confidence
+        if confidence >= 80:
+            strong += n
+    return total > 0 and (weighted >= (75 if ruled else PRINT_WEAK_CONFIDENCE) * total
+                          or strong * 5 >= 3 * total)
+
+
+def _guarded_votes(count: int, support: int, total: int, *, ruled: bool) -> bool:
+    # Demand near-unanimity on response sheets. On long manuscripts allow
+    # a few more difficult lines only with at least a dozen confident ones.
+    percent = 90 if ruled else 60 if count >= 12 else 70
+    return count >= 5 and total > 0 and 100 * support >= percent * total
+
+
 def gate(doc: Document, image, signals: dict) -> bool:
     """The first test of automatic routing, before the page is read: the geometry gate (``heocr.handwriting_geometry``:
     stroke widths, baseline regularity, glyph-shape novelty) finds the page handwritten. Recorded in
@@ -698,6 +744,26 @@ def gate(doc: Document, image, signals: dict) -> bool:
             doc.flags.append("hw_page_detector_unavailable")
         signals["hw_page_auto"] = {"gate": None, "handwritten": False}
         return False
+    if doc._hw_page_auto is not None and doc._hw_page_auto.config.mode == "guarded":
+        ruled = doc._hw_page_auto.config.segmenter == "ruled"
+        threshold = max(threshold, 1.75 if ruled else 2.0)
+        if score is not None and not math.isfinite(score):
+            score = None
+        decision = {"gate": None if score is None else round(score, 3), "threshold": threshold,
+                    "handwritten": False, "routed": False}
+        signals["hw_page_auto"] = decision
+        if score is None or score < threshold:
+            decision["veto"] = "geometry"
+            return False
+        try:
+            if _contains_code(image.convert("L")):
+                decision["veto"] = "code"
+                return False
+        except Exception:
+            decision["veto"] = "code_check_unavailable"
+            return False
+        decision["handwritten"] = True
+        return True
     handwritten = score is not None and score >= threshold
     signals["hw_page_auto"] = {"gate": None if score is None else round(score, 3), "handwritten": handwritten}
     return handwritten
@@ -750,6 +816,12 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
     printed.signals["hw_page_auto"] = {**decision, "routed": False}
     reader: HandwritingPageReader = doc._hw_page_auto
     by_confidence = reader.config.mode == "confident"
+    guarded = reader.config.mode == "guarded"
+    ruled = reader.config.segmenter == "ruled"
+    if guarded and (not weak or "ocr_page_turned" in printed.flags
+                    or _guarded_print(doc.blocks[first_block:], ruled=ruled)):
+        printed.signals["hw_page_auto"]["veto"] = "print"
+        return
     if not weak and not by_confidence:
         return
     gray = image.convert("L")
@@ -761,11 +833,15 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
         if reader.last is not None:
             printed.signals["handwriting_page"] = {"segmenter": reader.config.segmenter, **reader.last.counts()}
         return
-    if by_confidence:
+    if by_confidence or guarded:
         confident, supported, total = _confidence_votes(reader.last)
         decision.update(confident_lines=confident, confident_weight=supported, total_weight=total)
         printed.signals["hw_page_auto"].update(decision)
-        if time_up(doc) or reader.last.lines_unread_time or confident < 3 or 10 * supported < 7 * total:
+        enough = (_guarded_votes(confident, supported, total, ruled=ruled) if guarded
+                  else confident >= 3 and 10 * supported >= 7 * total)
+        if time_up(doc) or reader.last.lines_unread_time or not enough:
+            if guarded:
+                printed.signals["hw_page_auto"]["veto"] = "line_confidence"
             printed.flags.append("handwriting_page_uncertain")
             return
     del doc.blocks[first_block:]

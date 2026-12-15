@@ -161,3 +161,41 @@ def is_handwritten(page):
     """Gate whole scan pages only when all measurements are available."""
     score = handwriting_score(page)
     return score is not None and score >= MIN_HANDWRITING_SCORE
+
+
+def has_finder_pattern(gray):
+    """Recognize a surviving QR corner even when the symbol cannot be decoded.
+
+    A finder has a dark 7-module outer ring and a separate solid 3-module
+    center. Look for a concentric pair in a bounded image, including margins.
+    A false alarm here only keeps ordinary OCR.
+    """
+    view = gray.copy()
+    view.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+    pixels = np.asarray(view)
+    low = ndimage.minimum_filter(pixels, size=31)
+    high = ndimage.maximum_filter(pixels, size=31)
+    ink = (high - low > 32) & (pixels <= low + (high - low) // 2)
+    labels, count = ndimage.label(ink)
+    if count > 100_000:  # noisy raster: avoid allocating an unbounded number of boxes
+        return True
+    sizes = np.bincount(labels.ravel())
+    boxes = ndimage.find_objects(labels)
+    for index, (ys, xs) in enumerate(boxes, 1):
+        h, w = ys.stop - ys.start, xs.stop - xs.start
+        if min(w, h) < 12 or not .65 <= w / h <= 1.55:
+            continue
+        if not .22 <= sizes[index] / (w * h) <= .62:
+            continue
+        y, x = (ys.start + ys.stop) // 2, (xs.start + xs.stop) // 2
+        center = labels[y, x]
+        if not center or center == index:
+            continue
+        cy, cx = boxes[center - 1]
+        ch, cw = cy.stop - cy.start, cx.stop - cx.start
+        if (.30 <= cw / w <= .55 and .30 <= ch / h <= .55
+                and abs(cx.start + cx.stop - 2 * x) <= .15 * w
+                and abs(cy.start + cy.stop - 2 * y) <= .15 * h
+                and sizes[center] >= .48 * cw * ch):
+            return True
+    return False
