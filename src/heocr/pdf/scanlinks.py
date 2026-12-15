@@ -17,6 +17,7 @@ from difflib import SequenceMatcher
 
 LINK_DIM = 68  # values the link head takes for a pair of tables
 LOGIT_CUT = 4.401722192764282  # the head's threshold, fixed on calibration pages before any comparison
+VETO = -12.0  # at or below this, the head is sure two scan tables are not one: a join by heocr's rules is undone
 FOOT, HEAD = 0.72, 0.28  # shares of the page's height: a table ends below the first, or starts above the second
 WIDTH = 1040  # pixels: the page is measured at this width
 

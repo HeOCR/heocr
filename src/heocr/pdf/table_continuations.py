@@ -251,7 +251,9 @@ def _mark_headings(doc: Document, pages: dict, blocks: dict) -> None:
 def _scan_links(pages: dict, blocks: dict, links: list) -> list:
     """Add the scan-table detector's links (``ocr_scan_tables``) to the rules': where the rules join nothing, two scan
     tables at the edges of adjacent pages are one table when the detector's link head is sure of it (``LOGIT_CUT``),
-    basis "scan_link". The head's logit is recorded on the later part (``checks.scan_table.link_logit``)."""
+    basis "scan_link". Where the rules join the very two tables the head scored and the head is sure they are not one
+    (``VETO``), the join is undone (``checks.scan_table.rule_join_vetoed``: the rules' basis). The head's logit is
+    recorded on the later part (``checks.scan_table.link_logit``)."""
     from heocr.pdf import scanlinks
 
     pairs, places = [], []
@@ -265,11 +267,14 @@ def _scan_links(pages: dict, blocks: dict, links: list) -> list:
             pairs.append(described)
             places.append((at, earlier, later))
     for (at, earlier, later), logit in zip(places, scanlinks.logits(pairs)):
-        scan = (later.checks or {}).get("scan_table") or {}
-        later.checks = {**(later.checks or {}), "scan_table": {**scan, "link_logit": round(logit, 3)}}
-        index, _, _, basis = links[at]
+        scan = {**((later.checks or {}).get("scan_table") or {}), "link_logit": round(logit, 3)}
+        index, rule_earlier, rule_later, basis = links[at]
         if basis is None and logit >= scanlinks.LOGIT_CUT:
             links[at] = (index, earlier, later, "scan_link")
+        elif basis is not None and rule_earlier is earlier and rule_later is later and logit <= scanlinks.VETO:
+            links[at] = (index, earlier, later, None)
+            scan["rule_join_vetoed"] = basis
+        later.checks = {**(later.checks or {}), "scan_table": scan}
     return links
 
 
