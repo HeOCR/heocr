@@ -677,7 +677,7 @@ phone path.
 
 ### Tables on scans with an open frame
 
-`--ocr-scan-tables` (Python: `ocr_scan_tables=True`) finds tables on scanned pages with a small detector that comes
+On by default with OCR (`--no-ocr-scan-tables`, Python `ocr_scan_tables=False`, turns it off), heocr finds tables on scanned pages with a small detector that comes
 with heocr (`scan_tables.onnx`, 258 kB, a few milliseconds a page). It finds tables whose frame is open, or whose rules
 are partial or missing, which the search for ruled grids does not: a question / answer / note table, say. The grid is
 made from the words the page's OCR read: columns from the vertical rules in the table or else from the gaps between
@@ -688,7 +688,7 @@ and the head of the next (their rules, column edges, line pitch, ink and row num
 nothing and the head is sure, the two are joined with `basis: scan_link`; its logit is in
 `checks.scan_table.link_logit` of the later part. Where the rules join two such tables that the head is sure are not
 one table (logit −12 or less), the join is undone and `checks.scan_table.rule_join_vetoed` names the rules' basis.
-The option is off by default.
+It is on by default since 0.4.16.
 
 ### Historical print with router v2
 
