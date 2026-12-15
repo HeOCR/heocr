@@ -28,7 +28,7 @@
 - **Licences (decision 0020):** the core and its default install have permissive dependencies only. Copyleft libraries (PyMuPDF, Poppler, python-bidi and the like) may come in only as optional extras that the user installs on purpose, documented as bringing their licence terms; no default route may require one.
 - **External programs** (Tesseract, LibreOffice) are optional and never bundled. Without them the core still runs and records the route it could not take.
 - **Models (decision 0014):** no model with non-commercial or field-of-use restricted weights in any route. No weights are committed; downloads are explicit and pinned by sha256. The release build fetches two files at their pinned revisions (the default recognizer and the photo detector, `scripts/fetch_models.py`) and puts them in the wheel and sdist; they are git-ignored.
-- **Offline core:** the core makes no network calls.
+- **Offline core:** document processing stays local. The optional daily pip notice is isolated in `_updates.py`. Set `HEOCR_NO_UPDATE_CHECK=1` for offline jobs and tests.
 - **No silent loss:** text that could not be read is reported as unread or flagged, never dropped quietly.
 - **Repairs are not normalization:** repairs restore source characters, each by a listed rule and logged per block; with repairs off the output is the extracted text. Normalization stays outside the default output (heocr-engine decision 0002).
 - **Output contract:** `heocr_document.v1` payloads never contain local filesystem paths or file names.

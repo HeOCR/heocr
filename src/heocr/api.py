@@ -416,6 +416,9 @@ def extract(
     is left is recorded as unread (``time_limit``), never dropped, with the document flagged
     ``time_limit_reached``. Numbers left unchecked flag ``numbers_not_checked``.
     """
+    from heocr import _updates
+
+    _updates.check()
     started = contract._now()
     if handwriting_nc_half_char_lm and not (ocr and handwriting_lines and handwriting_nc):
         raise ValueError("handwriting_nc_half_char_lm needs OCR, handwriting lines and an NC handwriting reader")

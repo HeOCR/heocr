@@ -311,6 +311,17 @@ def _terminate(signum, frame) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """The command line. SIGTERM ends it with status 143 after the usual clean-up; library use installs no handler."""
+    from heocr import _updates
+
+    worker = _updates.check()
+    try:
+        return _run_with_signals(argv)
+    finally:
+        if worker is not None:
+            worker.join(timeout=0.5)
+
+
+def _run_with_signals(argv):
     if signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:  # ignored, or the calling program has its own
         return _main(argv)
     try:
