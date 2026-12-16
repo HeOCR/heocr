@@ -45,6 +45,7 @@ Each slice is its own PR from main.
 | **D5e** | **Docs.** The README is done (#50). Still to come: a CHANGELOG from D1 to D4; a short reference for the record (fields, roles, sources, flags, unread reasons) next to the schema; and CONTRIBUTING (licences, synthetic fixtures only, tuning on dev only). |
 | **D5f** | **The release**, after eval's pre-registered gate and its report: a tag, GitHub release notes, TestPyPI first, then PyPI.<br>**Before the tag:** the full suite runs on the candidate on a machine with Tesseract (`heb`, `eng`) and LibreOffice installed and every opt-in set (`HEOCR_TEST_TESSERACT=1`, `HEOCR_TEST_SOFFICE=1`). Then the tests CI skips, such as the grainy-paper regression for #95, are run before every release. Run the [local regression harness](../../docs/release-regress.md) on the release candidate with its frozen manifest. **The publishing accounts (TestPyPI, PyPI) and the publish itself are Shay's go-ahead.** The accounts come through the Codex helper. |
 | **D5g** | Daily pip upgrade notice for CLI and Python users, with an offline opt-out. |
+| **D5h** | **Prepare 0.4.16.** Align the package and import versions and collect the release notes. Keep the scan-table finder on with OCR as merged in #602. Before tagging, check paired outcomes on every reported type for the exact candidate, including table accuracy and Office coverage. Leave the new experimental routes opt-in. |
 
 ## Local package preparation
 

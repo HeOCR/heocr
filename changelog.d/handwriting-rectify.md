@@ -1,1 +1,0 @@
-- **Straighten bent sheets before handwriting line detection.** Add `--hw-page-rectify` to a handwriting page path. Returned line boxes stay in the original page coordinates. Off by default.
