@@ -1,0 +1,1 @@
+- **Verify visible fields on known printed forms.** With a local template catalog, scanned pages now report matching field locations and individual rejection reasons in JSON by default. OCR text stays unchanged. Use `--no-form-acceptance` to skip this check.

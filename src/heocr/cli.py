@@ -99,6 +99,10 @@ def _parser() -> argparse.ArgumentParser:
         help="read numbers a second time: suspect digit groups of text layers and the numbers of OCR pages, also every table cell, "
              "all amounts and dates, or off (default: suspect, on photos only doubtful numbers that stand alone or in tables)",
     )
+    parser.add_argument("--form-templates", metavar="JSON", type=Path,
+                        help="local printed form catalog for field verification (default: HEOCR_FORM_TEMPLATES)")
+    parser.add_argument("--form-acceptance", action=argparse.BooleanOptionalAction, default=True,
+                        help="verify individual fields in known forms for page JSON (default: on)")
     parser.add_argument("--form-fields", action="store_true",
                         help="include supported label/value associations in JSON block checks")
     parser.add_argument("--form-scan-marks", action="store_true",
@@ -562,6 +566,8 @@ def _main(argv: list[str] | None = None) -> int:
                 vlm=vlm,
                 check_numbers=False if args.check_numbers == "off" else args.check_numbers,
                 form_fields=args.form_fields or fmt == "forms",
+                form_templates=args.form_templates,
+                form_acceptance=args.form_acceptance,
                 form_scan_marks=args.form_scan_marks and fmt == "forms",
                 form_grid_recovery=args.form_grid_recovery and fmt == "forms",
                 convert=not args.no_convert,

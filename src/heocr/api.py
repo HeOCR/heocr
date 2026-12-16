@@ -12,6 +12,7 @@ from decimal import Decimal
 from functools import partial
 from itertools import islice
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from heocr import contract
 from heocr.contract import MAX_PAGES, Document, Unread
@@ -24,6 +25,9 @@ from heocr.ocr.routes import FAST_MIX_DOC_V1, FAST_MIX_PROFILES, FAST_MIX_TABLE_
 from heocr.ocr.tesseract import DEFAULT_LANG, DEFAULT_PSM, _temporary_models, check_settings
 from heocr.ocr.vlm import ARMS as VLM_ARMS, VlmConfig
 from heocr.tableformer import TableFormerSession
+
+if TYPE_CHECKING:
+    from heocr.form_registration import FormCatalog
 
 class _DefaultModel(str):
     """The value of ``ocr_model`` when the caller names none. It equals the plain string, but ``extract`` can tell
@@ -164,6 +168,8 @@ def extract(
     vlm: VlmConfig | str | None = "auto",
     check_numbers: str | bool | None = None,
     form_fields: bool = False,
+    form_templates: str | os.PathLike[str] | FormCatalog | None = None,
+    form_acceptance: bool = True,
     form_scan_marks: bool = False,
     form_grid_recovery: bool = False,
     convert: bool = True,
@@ -236,6 +242,12 @@ def extract(
     as it would be without it.
     ``ocr_model="heb"`` (or ``"stock"``, or ``None``) reads with stock
     Tesseract ``ocr_lang``. A local ``.traineddata`` path runs that model instead of ``ocr_lang``.
+    For known printed forms, ``form_templates`` takes a local manifest path or a reusable
+    ``heocr.form_registration.FormCatalog``. By default OCR checks each scanned page against
+    this catalog (or ``HEOCR_FORM_TEMPLATES``) and reports verified field locations in
+    ``page.signals["form_registration"]``. Without a catalog there is no template to match.
+    Set ``form_acceptance=False`` to ignore even a configured catalog. OCR text stays unchanged.
+
     ``form_scan_marks=True`` lets ``Document.to_forms()`` verify printed X marks using scan
     pixels. ``form_grid_recovery=True`` enables geometry-based field pairing in the same
     export. Set ``form_fields=True`` to include the usual D3h label/value associations as well.
@@ -1009,6 +1021,8 @@ def extract(
         return doc
     doc._docx_fields = docx_fields and kind.format == "docx"
     doc._hybrid = hybrid
+    if ocr and form_acceptance and kind.format in ("pdf", *IMAGE_FORMATS):
+        doc._form_catalog = _catalog(form_templates)
     if kind.format in ("docx", "xlsx", "pptx", "html", *CONVERSIONS):
         routes.born_digital(doc)
     doc._pptx_text_boxes = pptx_text_boxes and kind.format == "pptx"
@@ -1020,6 +1034,7 @@ def extract(
         routes.finish(doc)
     finally:
         doc._hybrid = None
+        doc._form_catalog = None
         if table_detector is not None:
             doc._table_proposer._on_detection = None
     for index in detector_pages:
@@ -1083,6 +1098,16 @@ def extract(
     return doc
 
 
+def _catalog(source):
+    if source is None:
+        source = os.environ.get("HEOCR_FORM_TEMPLATES") or None
+    if source is None:
+        return None
+    from heocr.form_registration import FormCatalog
+
+    return source if isinstance(source, FormCatalog) else FormCatalog(source)
+
+
 def _extract_image(source: Source, **options) -> Document:
     body = _source_bytes(source)
     if identify(body).format not in IMAGE_FORMATS:
@@ -1101,6 +1126,9 @@ def extract_images(sources: Iterable[Source], *, workers: int = 1, **options) ->
     """
     if isinstance(workers, bool) or not isinstance(workers, int) or not 1 <= workers <= 8:
         raise ValueError("workers must be an integer from 1 through 8")
+    if options.get("ocr", True) and options.get("form_acceptance", True):
+        if (catalog := _catalog(options.get("form_templates"))) is not None:
+            options["form_templates"] = catalog
     read_image = partial(_extract_image, **options)
     if workers == 1:
         yield from map(read_image, sources)

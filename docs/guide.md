@@ -626,6 +626,71 @@ or colon-labelled fields on the same line or aligned row. OCR text and
 table exports retain their original readings. The option adds structure
 to the existing reads and does not call another model.
 
+### Verify visible fields on known printed forms
+
+If you have the original printed sheets, HeOCR can locate the fields that
+remain visible in a photo or scan. A clipped edge or a cable across one row
+need not rule out the rest of the page. This check is **on by default** for
+whole-page OCR of scans (T5) with a local catalog. HeOCR has no built-in
+catalog and never downloads one. Without a catalog it skips matching.
+
+Start with a clean, 8-bit grayscale PNG of each printed sheet. Use the same
+print scale as the capture after reducing its long edge to at most 1,684
+pixels. For example, render an A4 original at 144 dpi. Choose fields with
+distinctive printed content inside them. A blank slot or the surrounding grid
+alone provides insufficient evidence. Avoid identifiers or scan-specific
+marks as matching cues.
+
+For a file named `grid.png`, create a catalog in the same directory. Each
+`box` is `[left, top, right, bottom]` in reference pixels from the top left.
+
+```python
+from hashlib import sha256
+import json
+from pathlib import Path
+
+image = Path("grid.png")
+template = {
+    "id": "grid",
+    "image": image.name,
+    "sha256": sha256(image.read_bytes()).hexdigest(),
+    "fields": [{"id": "row1", "box": [60, 100, 220, 150]}],
+}
+Path("catalog.json").write_text(json.dumps({"templates": [template]}), encoding="utf-8")
+```
+
+Use unique IDs of 1–80 letters, digits, underscores or hyphens. PNG names
+use the same characters before `.png`. Use regular files beside the manifest.
+The catalog accepts up to 16 templates (2 MiB of JSON), each with 1–1,024
+fields and a PNG of up to 8 MiB, 100–1,684 pixels per axis. Boxes must be
+at least 10 × 8 pixels and their total area must fit within the image area.
+An invalid catalog or image digest raises an error.
+
+```sh
+heocr photo.jpg -f json --form-templates catalog.json
+```
+
+Set `HEOCR_FORM_TEMPLATES` to reuse a catalog path across invocations.
+An explicit path takes precedence. In Python, reuse the index across pages
+to avoid computing the reference features again.
+
+```python
+import heocr
+from heocr.form_registration import FormCatalog
+
+catalog = FormCatalog("catalog.json")
+for doc in heocr.extract_images(["first.jpg", "second.jpg"], form_templates=catalog):
+    for page in doc.pages:
+        match = page.signals.get("form_registration")
+        if match:
+            print(match["template"], match["accepted"], match["rejected"])
+```
+
+The [page signal](record.md#verified-printed-fields) identifies locations for
+review. It never copies values from the reference or changes OCR text, native
+PDF fields or the structured form export. Use `--no-form-acceptance` or
+`form_acceptance=False` to bypass even a configured catalog.
+
 ### Structured form output
 
 `heocr application.pdf -f forms -o form.json` writes an array of

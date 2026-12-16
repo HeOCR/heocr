@@ -3277,6 +3277,11 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     """Read a page by OCR. With page-level handwriting routing on (``HandwritingPageConfig(mode="auto")``), a page
     the geometry gate finds handwritten and whose print reading is weak is read again line by line
     (``heocr.handwriting_page.reconsider``); every other page is read exactly as without it."""
+    if doc._form_catalog is not None and page_class == "T5":
+        source = rendered if rendered is not None else _render(page)
+        match = doc._form_catalog.register(source[0], width, height)
+        if match is not None:
+            signals["form_registration"] = match
     if doc._hw_page_auto is None or page_class != "T5":
         _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
         return
