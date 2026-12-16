@@ -282,16 +282,30 @@ PART = 0.9  # share of a ruled grid inside a table box ...
 NARROWER = 0.75  # ... that is at most this share of the box's width: the grid is the inner part of an open-framed table
 
 
-def part_of(grid_box, boxes, scale: float) -> bool:
-    """A ruled grid (points) that is only the inner part of a table box: its frame is open, so the closed grid holds
-    only some of the table's columns."""
-    g = [v * scale for v in grid_box]
+def _inner_grid(g, b) -> bool:
+    """The proposal encloses a narrower ruled grid. Both boxes are in pixels."""
     area = (g[2] - g[0]) * (g[3] - g[1])
-    for _, b in boxes:
-        i = max(0.0, min(g[2], b[2]) - max(g[0], b[0])) * max(0.0, min(g[3], b[3]) - max(g[1], b[1]))
-        if area > 0 and i >= PART * area and g[2] - g[0] <= NARROWER * (b[2] - b[0]):
-            return True
-    return False
+    return area > 0 and g[2] - g[0] <= NARROWER * (b[2] - b[0]) and _covers(b, g, PART)
+
+
+def compatible_boxes(boxes, ruled_boxes, scale: float):
+    """Keep an independent field grid out of a larger table proposal.
+
+    An open frame can leave just the inner columns closed. Their sides must still span enough
+    of the proposed table to count as column rules in build(). Reject a conflicting proposal
+    before masking any grid, even if a different grid in the same box spans the full height.
+    """
+    grids = [[v * scale for v in g] for g in ruled_boxes]
+    return [(score, b) for score, b in boxes if not any(
+        _inner_grid(g, b) and min(g[3], b[3]) - max(g[1], b[1]) < RULE_ACROSS * (b[3] - b[1])
+        for g in grids
+    )]
+
+
+def part_of(grid_box, boxes, scale: float) -> bool:
+    """A ruled grid (points) that holds only the inner columns of a compatible table box."""
+    g = [v * scale for v in grid_box]
+    return any(_inner_grid(g, b) for _, b in boxes)
 
 
 def find(image, lines, scale: float, rtl: bool, unruled: list[TableRows], ruled_boxes, boxes) -> tuple[list[TableRows], list[float]] | None:
@@ -341,6 +355,6 @@ def _envelope(cell_boxes) -> list[float]:
     return [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
 
 
-def _covers(outer, inner) -> bool:
+def _covers(outer, inner, share: float = REPLACES) -> bool:
     i = max(0.0, min(outer[2], inner[2]) - max(outer[0], inner[0])) * max(0.0, min(outer[3], inner[3]) - max(outer[1], inner[1]))
-    return i >= REPLACES * (inner[2] - inner[0]) * (inner[3] - inner[1])
+    return i >= share * (inner[2] - inner[0]) * (inner[3] - inner[1])

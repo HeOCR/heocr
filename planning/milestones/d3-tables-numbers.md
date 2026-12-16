@@ -97,6 +97,9 @@ when the header layout is ambiguous.
 **D3g20.** Enable D3g18 and D3g19 by default for dense scanned tables in 0.4.16. Check both
 axes before probing orientation. Keep ordinary OCR as the fallback and expose explicit opt-outs.
 
+**D3g21.** Preserve short ruled fields inside broad scan-table detections. Require the same
+vertical span for inner columns as for column rules before widening an open frame.
+
 ## Measures
 
 Evaluation measures on D-bench, at pinned commits, following the proposal's §5.4. The relevant measures:
