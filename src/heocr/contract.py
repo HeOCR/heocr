@@ -369,6 +369,7 @@ class Document:
     _xlsx_merge_spans: bool = field(default=False, repr=False, compare=False, kw_only=True)
     # Run-time only, never serialized: OCR settings and the engine found for this document.
     _ocr_settings: dict[str, Any] | None = field(default=None, repr=False, compare=False)
+    _form_catalog: Any = field(default=None, repr=False, compare=False)
     _form_grid_recovery: bool = field(default=False, repr=False, compare=False)
     _docx_fields: bool = field(default=False, repr=False, compare=False)
     _join_form_pages: bool = field(default=False, repr=False, compare=False)

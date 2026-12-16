@@ -45,6 +45,23 @@ unrotated frame, including boxes for OCR regions read alongside the layer.
 To overlay those boxes on a viewer's rotated page, apply the PDF page's
 `/Rotate`. Whole-page OCR uses the displayed frame.
 
+### Verified printed fields
+
+On a scanned page matched to a [known printed form](guide.md#verify-visible-fields-on-known-printed-forms),
+`signals.form_registration` contains the catalog ID in `template` and two arrays.
+Each field appears once.
+
+- `accepted` entries give the field `id` and its `quad` of four `[x, y]` pairs in
+  original page points. They follow the template corners clockwise from its
+  top left, even when the photographed sheet is sideways.
+- `rejected` entries give the field `id` and a `reason`. A field is `clipped`
+  outside the capture, `obstructed` at a thick dark patch, or `unverified` when
+  the interior lacks matching print.
+
+The signal is absent when the match is weak or ambiguous, the check is disabled
+or there is no catalog. Acceptance verifies geometry only. It makes no claim
+about the transcription or the correctness of a filled-in value.
+
 ### Native PDF form fields
 
 Each `form_fields` entry has `source`, `kind`, `label`, `value`, `page` and

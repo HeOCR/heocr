@@ -31,6 +31,8 @@ models.bundled_dir = lambda: Path(_NO_PACKAGED_FILES)
 # does not set HEOCR_MODELS itself reads an empty cache, not the user's. (A subprocess started by a test inherits it.)
 _NO_CACHED_FILES = tempfile.mkdtemp(prefix="heocr-no-cached-files-")
 atexit.register(shutil.rmtree, _NO_CACHED_FILES, ignore_errors=True)
+# Keep local form catalogs out of the offline synthetic fixtures.
+os.environ.pop("HEOCR_FORM_TEMPLATES", None)
 os.environ["HEOCR_MODELS"] = _NO_CACHED_FILES
 # And the staged Tesseract models (heocr.ocr.tesseract._private_tessdata): kept in a folder of the suite's own, not in the
 # user's cache. A worker process started by a test inherits it rather than making one more.
