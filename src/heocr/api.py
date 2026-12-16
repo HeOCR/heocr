@@ -142,7 +142,8 @@ def extract(
     ocr_recover_lines: bool = True,
     ocr_try_turns: bool | None = None,
     ocr_table_turns: bool = False,
-    ocr_numeric_grid: bool = False,
+    ocr_numeric_grid: bool | None = None,
+    ocr_numeric_headers: bool | None = None,
     ocr_numeric_lattice: str | os.PathLike[str] | None = None,
     ocr_numeric_lattice_sha256: str | None = None,
     ocr_photo_pieces: bool | None = None,
@@ -256,12 +257,14 @@ def extract(
     It sends the selected crops and their local OCR.
     ``ocr_hybrid_max_usd`` caps API list-price spend per document (default USD 1.00).
     The configured local OCR route handles pages where hosted reading is unavailable.
-    ``ocr_numeric_grid`` (off by default) uses repeated number positions on dense single-table scans.
-    It requires ``tables="tableformer"`` and local models for fallback on weak evidence.
-    ``ocr_numeric_lattice`` and ``ocr_numeric_lattice_sha256`` opt into a local JSON model that scores
-    separators and logical column order. This enables both the numeric grid and the four-way turn check.
-    ``ocr_table_turns`` (off by default) compares four patch readings on printed scans before table detection.
-    A confident numeric winner sets the page turn. This is independent of the ordinary ``ocr_try_turns`` retry.
+    ``ocr_numeric_grid`` defaults to automatic detection on dense printed table scans. Set it to
+    False to disable the numeric path or True to try it without the ink preflight. A weak grid
+    leaves ordinary OCR in charge. The bundled lattice scores separators and logical column
+    order. ``ocr_numeric_headers`` groups titles and ruled labels by default on a supported grid.
+    If no local classifier verifies, the first accepted grid can fetch the pinned 6,252-byte
+    file. Set ``HF_HUB_OFFLINE=1`` to forbid this. A time limit also disables the fetch.
+    To override the bundled model, pass ``ocr_numeric_lattice`` and ``ocr_numeric_lattice_sha256``.
+    ``ocr_table_turns`` forces a four-way orientation check even without a table-like ink pattern.
     ``ocr_scan_tables`` (default ``None``: on whenever OCR is) finds tables on scanned pages with a small bundled
     page detector, also where their frame is open or their rules are partial, and makes their cells from the page's
     OCR words; ``False`` turns it off.
@@ -453,7 +456,9 @@ def extract(
         raise ValueError("tables must be 'tableformer', with tables_models set to the pinned model directory")
     if (ocr_numeric_lattice is None) != (ocr_numeric_lattice_sha256 is None):
         raise ValueError("supply both ocr_numeric_lattice and ocr_numeric_lattice_sha256")
-    if ocr_numeric_lattice is not None:
+    if ocr_numeric_lattice is not None or ocr_numeric_headers:
+        if ocr_numeric_grid is False:
+            raise ValueError("numeric headers and a custom lattice require the numeric grid")
         ocr_numeric_grid = ocr_table_turns = True
     if time_limit is not None and (
         isinstance(time_limit, bool) or not isinstance(time_limit, (int, float)) or not math.isfinite(time_limit) or time_limit <= 0
@@ -523,8 +528,8 @@ def extract(
         raise ValueError("ocr_under_stamps must be True, False or 'colour'")
     if ocr_under_stamps and not ocr:
         raise ValueError("ocr_under_stamps needs OCR")
-    if ocr_numeric_grid and (not ocr or tables != "tableformer"):
-        raise ValueError("ocr_numeric_grid needs OCR and tables='tableformer' with local models")
+    if ocr_numeric_grid and not ocr:
+        raise ValueError("ocr_numeric_grid needs OCR")
     if ocr_table_turns and not ocr:
         raise ValueError("ocr_table_turns needs OCR")
     if ocr_try_turns and not ocr:
@@ -890,11 +895,21 @@ def extract(
                           ("drop_leaders", ocr_drop_leaders),
                           ("scan_tables", ocr_scan_tables),
                           ("numeric_grid", ocr_numeric_grid),
+                          ("numeric_headers", ocr_numeric_headers),
                           ("table_turns", ocr_table_turns),
                           ("try_turns", ocr_try_turns)):
         if enabled and doc._ocr_settings is not None:
             doc._ocr_settings[name] = True
             doc.options["ocr"][name] = True
+    if doc._ocr_settings is not None:
+        if ocr_numeric_grid is None and ocr_scan_tables and not fast_mix:
+            # Page-local preflight. Ordinary text keeps its existing layout and retry policy.
+            doc._ocr_settings["auto_numeric"] = True
+        if ocr_numeric_grid is False:
+            doc.options["ocr"]["numeric_grid"] = False
+        if ocr_numeric_headers is False:
+            doc._ocr_settings["numeric_headers"] = False
+            doc.options["ocr"]["numeric_headers"] = False
     if ocr_numeric_lattice is not None and doc._ocr_settings is not None:
         from heocr.pdf.numeric_lattice import load
 

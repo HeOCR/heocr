@@ -84,11 +84,18 @@ Each slice is its own PR from main. None is stacked.
 rotated patches before table detection. Keep all coordinates in the original page frame.
 
 **D3g17.** Try a dense numerical scan as repeated row and column tracks, with local TableFormer
-as the fallback when the grid evidence is weak. Keep the option off by default.
+as a fallback when configured and the grid evidence is weak.
 
-**D3g18.** Refine a supported numeric grid with optional local separator and reading-order
+**D3g18.** Refine a supported numeric grid with pinned separator and reading-order
 classifiers, smooth track positions and held-out row prediction. Preserve the simple grid and
-TableFormer fallbacks and require an explicit model digest.
+TableFormer fallbacks and require an explicit digest for custom models.
+
+**D3g19.** Recover repeated centered titles and multi-row headers above a supported
+numeric grid. Use the existing body columns, keep every word and retain the original grid
+when the header layout is ambiguous.
+
+**D3g20.** Enable D3g18 and D3g19 by default for dense scanned tables in 0.4.16. Check both
+axes before probing orientation. Keep ordinary OCR as the fallback and expose explicit opt-outs.
 
 ## Measures
 

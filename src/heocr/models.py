@@ -1,16 +1,18 @@
 """HeOCR's OCR models: a pinned registry, an explicit download, and resolution.
 
-Each model is an openly released Tesseract ``.traineddata`` pinned by SHA-256.
+Each model is an openly released file pinned by SHA-256.
 The registry includes HeOCR's releases and optional upstream components.
 
-- **No implicit download.** The core never downloads anything on its own. A model is a file
-  the user supplies by path, or one downloaded on purpose with ``heocr --download-model NAME``
+- **Release installs work offline.** A source install missing the small numeric table classifier can
+  fetch that file on its first supported grid, unless offline mode is set. Other models are files
+  supplied by path or downloaded explicitly with ``heocr --download-model NAME``
   (``download()``). The download is checked against the pinned sha256 and size before it is
   kept.
 - **Bundled files.** These ship inside the wheel (``heocr/models_data/``) and need no download:
   the four Tesseract recognizers of the routes (``heocr_modern_measured``, the default; ``heocr_phist_measured``,
   old print; ``heocr_literature``; ``heocr_pointed``), the photo detector ``ppocrv5_mobile_det``, the
-  network that flattens photographed sheets ``uvdoc_flat_int8`` and the line readers of scans, print and handwriting.
+  network that flattens photographed sheets ``uvdoc_flat_int8``, the line readers of scans, print and handwriting,
+  and the numeric lattice for dense tables.
   They are the ones flagged ``bundled``; every other model is a download. The release build fetches
   them by their pins (``scripts/fetch_models.py``); they are never committed, so a source
   install (for example from GitHub) has none of them and falls back as documented.
@@ -47,6 +49,17 @@ class ReleasedModel:
     @property
     def public_id(self) -> str:
         return public_model_id(self.name)
+
+
+NUMERIC_LATTICE_SHA256 = "2c3f55c0131a3337ad1da993ebc96e6e5e884c36b4f7fc1599f6a871669d836b"
+TABLE_MODELS_REVISION = "069f766fab0d69ae2c92e4ecac8c37d57f938918"
+NUMERIC_LATTICE = ReleasedModel(
+    name="numeric_lattice",
+    sha256=NUMERIC_LATTICE_SHA256,
+    size=6252,
+    url=f"https://huggingface.co/HeOCR/heocr-table-models/resolve/{TABLE_MODELS_REVISION}/numeric_lattice.json",
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision=TABLE_MODELS_REVISION, suffix=".json",
+)
 
 
 # Public names are versioned independently from the engine and bundle filenames.
@@ -272,7 +285,7 @@ _MAX_BYTES = 200_000_000
 def other_files() -> dict[str, ReleasedModel]:
     """The files that are no Tesseract models but are downloaded and bundled like them, by name."""
     return {model.name: model for model in (PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER, POINTED_LINE_READER,
-                                                 HANDWRITING_READER)}
+                                                 HANDWRITING_READER, NUMERIC_LATTICE)}
 
 
 def files_for(name: str) -> tuple[str, ...]:
@@ -394,9 +407,10 @@ def download(name: str, *, timeout: float = 120.0) -> Path:
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{name}-", suffix=".part", delete=False) as part:
         try:
             with urllib.request.urlopen(model.url, timeout=timeout) as response:  # noqa: S310 (pinned https URL)
-                for chunk in iter(lambda: response.read(1 << 20), b""):
+                limit = model.size if model.name == "numeric_lattice" else _MAX_BYTES
+                for chunk in iter(lambda: response.read(min(1 << 20, limit + 1)), b""):
                     size += len(chunk)
-                    if size > _MAX_BYTES:
+                    if size > limit:
                         raise ModelError(f"{name}: the download is larger than expected")
                     digest.update(chunk)
                     part.write(chunk)

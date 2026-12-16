@@ -50,23 +50,15 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **Straighten bent sheets before handwriting line detection.** Add `--hw-page-rectify` to a handwriting page path. Returned line boxes stay in the original page coordinates. Off by default.
 
-- **Optional quarter-turn checks for numeric scans.** Pass `ocr_table_turns=True` or
-  `--ocr-table-turns` to compare glyph projections and four OCR readings of a dense patch
-  before table detection. A clear numeric win turns the page for reading and keeps output
-  boxes in the original page coordinates. This adds up to four OCR calls per scan and is off by default.
-
-- **Optional dense numerical grid reader.** With local TableFormer configured, pass
-  `ocr_numeric_grid=True` or `--ocr-numeric-grid` to infer a printed sheet's rows and
-  columns from number positions. Weak evidence keeps the normal TableFormer path.
-  Single-cell headers and implicit blank rows still need review.
+- **Dense numeric tables are recognized automatically.** The reader checks likely table scans
+  at four rotations, fits columns and reading direction with a bundled classifier, and groups
+  merged titles and ruled headers. No TableFormer setup is required. Check numeric addresses
+  against the scan. Use `--no-ocr-numeric-headers` to skip header grouping or
+  `--no-ocr-numeric-grid` to skip the numeric path. Local lattice overrides still require a digest.
 
 - **Protect printed and coded pages during handwriting routing.** The opt-in `--hw-page-mode guarded` checks the whole page for codes, requires weak print and checks handwriting confidence before replacing ordinary OCR. Install `heocr[handwriting-guard]` for the additional checks.
 
 - **Compare alternative handwriting readings.** Use `--hw-page-mode competing` with a page segmenter and the `handwriting-guard` extra. Add `--hw-page-rectify` to compare a straightened view on bent sheets. A ruled result covers only the handwritten responses.
-
-- **Optional numerical lattice refinement.** Supply a local JSON model via `--ocr-numeric-lattice FILE` and its
-  digest via `--ocr-numeric-lattice-sha256 HEX` to refine column order and cell boundaries on dense scanned tables. This enables the numerical grid
-  and orientation checks and requires local TableFormer models. The default reader is unchanged.
 
 - **Public Tesseract runner hook.** Embedding applications can use
   `heocr.ocr.tesseract.set_runner` to wrap local discovery and recognition calls,

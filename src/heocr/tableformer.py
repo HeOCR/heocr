@@ -30,6 +30,11 @@ STRUCTURE_CONFIG = f"{STRUCTURE_DIR}/tm_config.json"
 PINNED = {STRUCTURE_WEIGHTS: "2a7d6c924b3cd12fb99a09280ca9c33a89c5d60b93253617d2e088c1a40374d9",
           "docling-project--docling-layout-heron/model.safetensors":
               "00333a43451945aaf89db8ca9c0a17e75d1537c17db60fdb91aa95f4c7929e0c"}
+CONFIG_PINS = {
+    STRUCTURE_CONFIG: "984e122ceb8ccf84d84c9d2882f6f2302a44b4f1e577babd6289892c36f3cffd",
+    "docling-project--docling-layout-heron/config.json": "fdea30805ce2f5666b147fca941dcdd27ad468e27d6ed21902207d3da056a97d",
+    "docling-project--docling-layout-heron/preprocessor_config.json": "cd38cd59999e7a95d68e487fbe5132df3d4e5c32a0836add57e6126ba0c4eaf1",
+}
 REVISIONS = {"docling-project/docling-models": "fc0f2d45e2218ea24bce5045f58a389aed16dc23",
              "docling-project/docling-layout-heron": "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8"}
 DETECTOR_NAME = "heron_phone"
@@ -59,7 +64,9 @@ INSTALL_HINT = "the TableFormer proposer needs the optional extra: pip install '
 
 def verify_models(models: str | Path) -> dict[str, str]:
     """sha256 of each pinned weight file under ``models``; raises when one is missing or differs."""
-    return _verify_files(Path(models), PINNED)
+    weights = _verify_files(Path(models), PINNED)
+    _verify_files(Path(models), CONFIG_PINS)
+    return weights
 
 
 def _verify_files(root: Path, pins: dict[str, str]) -> dict[str, str]:
@@ -110,7 +117,9 @@ class TableFormerSession:
         self._record = {"proposer": "tableformer", "docling": version("docling"),
                         "docling_ibm_models": version("docling-ibm-models"), "revisions": dict(REVISIONS),
                         "weights_sha256": {Path(k).name: v for k, v in weights.items()}}
-        if detector is not None:
+        if detector is None:
+            self._record["config_sha256"] = {Path(k).name: v for k, v in CONFIG_PINS.items()}
+        else:
             versions = DIRECT_VERSIONS if detector == PP_DETECTOR else DETECTOR_VERSIONS
             for package, expected in versions.items():
                 if version(package) != expected:

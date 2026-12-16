@@ -7,8 +7,12 @@ physical tracks. A separate decision sets their logical reading direction.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from hashlib import sha256
 import json
+import logging
+import os
+from http.client import HTTPException
 import math
 from pathlib import Path
 import re
@@ -16,11 +20,14 @@ from typing import NamedTuple
 
 import numpy as np
 
+from heocr import models
+from heocr.models import NUMERIC_LATTICE_SHA256 as SHA256
 from heocr.pdf.numeric_grid import MAX_COLUMNS, MAX_ROWS, MIN_COLUMNS, MIN_NUMBERS, MIN_ROWS, _number, _peaks
 from heocr.pdf.ocrrows import Piece, TableRows
 
 SCHEMA = "heocr.numeric_lattice.v1"
 _MAX_MODEL_BYTES = 32768
+_BUNDLED = Path(__file__).resolve().parent.parent / "models_data" / "numeric_lattice.json"
 
 
 @dataclass(frozen=True)
@@ -76,6 +83,25 @@ def load(path, digest: str) -> Model:
         return Model(head(obj["x"], 42), head(obj["y"], 42), head(obj["direction"], 13))
     except (ValueError, OverflowError, RecursionError):
         raise ValueError("invalid numeric lattice model") from None
+
+
+@lru_cache(maxsize=2)
+def bundled(*, allow_download=True) -> Model | None:
+    """Verify the local companion on the first dense grid. Never fetch the large networks."""
+    cached = models.cache_dir() / _BUNDLED.name
+    for path in (cached, _BUNDLED):
+        try:
+            return load(path, SHA256)
+        except ValueError:
+            continue
+    offline = os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "YES", "TRUE", "ON"}
+    if allow_download and not offline:
+        try:
+            return load(models.download("numeric_lattice", timeout=3), SHA256)
+        except (models.ModelError, OSError, HTTPException, ValueError):
+            pass
+    logging.getLogger(__name__).warning("Numeric table classifier unavailable or invalid. Using the simple grid.")
+    return None
 
 
 class Token(NamedTuple):
@@ -342,7 +368,9 @@ def _rows(numbers, tokens, h, scores):
             if gap < 0.77 * pitch and scores[int(cut)] < 0.30 and gap < h * 1.23:
                 rows[-1] = (rows[-1] + v) / 2
                 continue
-            if core[0] < v <= core[-1] and 1.78 * pitch < gap < 3.22 * pitch:
+            # A title-to-body gap can be two pitches high. Require numeric
+            # tracks on both sides before inferring any missing body rows.
+            if core[1] <= rows[-1] and v <= core[-2] and 1.78 * pitch < gap < 3.22 * pitch:
                 # Allow absent rows only if two independent neighboring separators support the gap.
                 n = round(gap / pitch)
                 trial = np.linspace(rows[-1], v, n + 1)

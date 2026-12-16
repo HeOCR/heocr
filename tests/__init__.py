@@ -12,6 +12,7 @@ from pathlib import Path
 from heocr import models
 
 os.environ["HEOCR_NO_UPDATE_CHECK"] = "1"
+os.environ["HF_HUB_OFFLINE"] = "1"  # source-only tests must never request an absent companion
 
 # The release wheel holds the fetched model files in heocr/models_data/, and a developer's checkout may too (the
 # build fetches them; they are git-ignored). No test may depend on whether they are there: while the suite runs, the

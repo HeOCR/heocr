@@ -78,6 +78,16 @@ def check_models(require: bool) -> str:
     names = {f"{m.name}{m.suffix}" for m in bundled} | set(own)
     for stray in sorted(p.name for p in folder.iterdir() if p.suffix in (".traineddata", ".onnx", ".part") and p.name not in names):
         fail(f"{stray} is in models_data but is not a bundled file")
+    lattice = folder / "numeric_lattice.json"
+    if require or lattice.exists():
+        if not lattice.is_file() or models.sha256_of(lattice) != models.NUMERIC_LATTICE_SHA256:
+            fail("numeric_lattice.json is missing or does not match the pin")
+        if not (folder / "NOTICE.numeric_lattice").is_file():
+            fail("NOTICE.numeric_lattice does not ship with the package")
+        from heocr.pdf.numeric_lattice import bundled as load_lattice
+
+        if load_lattice(allow_download=False) is None:
+            fail("the numeric lattice classifier could not be loaded")
     present = []
     for model in bundled:
         for kind in ("LICENSE", "NOTICE"):
@@ -103,7 +113,7 @@ def check_models(require: bool) -> str:
             doc = Document("0" * 64, 0, "png", "package_smoke")  # a real one: the reader reads its options
             if _reader(doc) is None:
                 fail("the handwriting reader does not load from the installed package")
-    return (f"{len(present)} of {len(bundled)} fetched model files, orient-v1.onnx, order.onnx, scan_tables.onnx, and the handwriting"
+    return (f"{len(present) + lattice.is_file()} of {len(bundled) + 1} fetched model files, orient-v1.onnx, order.onnx, scan_tables.onnx, and the handwriting"
             " reader's alphabet and priors")
 
 
