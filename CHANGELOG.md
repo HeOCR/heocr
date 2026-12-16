@@ -8,9 +8,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## 0.4.16
 
-- **Optional reading order for notes and sidebars.** With `--ocr-note-order`, a detached footnote can
-  follow the section that cites it. A display sidebar with a heading above the main article can come first.
-  This moves complete blocks and leaves their text and coordinates intact. See #614.
+- **Reading order for notes and sidebars is on by default.** A detached footnote can follow the section
+  that cites it. A display sidebar with a heading above the main article can come first. This moves complete
+  blocks and leaves their text and coordinates intact. Use `--no-ocr-note-order` or `ocr_note_order=False`
+  to keep the earlier order. See #614.
 
 - **Automatic single-line handwriting is opt-in.** Use `--hw-auto-line` on a mix of line images and pages
   to try the configured handwriting reader on eligible single-frame images. See #585.

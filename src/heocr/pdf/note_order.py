@@ -1,4 +1,4 @@
-"""Opt-in ordering of detached notes in Hebrew OCR. Move whole blocks on one page only."""
+"""Ordering of detached notes in Hebrew OCR. Move whole blocks on one page only."""
 
 from itertools import groupby
 import re

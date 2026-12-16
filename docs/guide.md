@@ -1059,7 +1059,8 @@ and `options.reading_order` names the model's SHA-256. Its licence and training 
 
 `--ocr-gutter-reread` (Python `ocr_gutter_reread=True`) gives a corroborated right-margin note and its body line separate crops in the existing line-model pass on Hebrew scans. A section marker with clear placement stays in the body crop. The page record reports how many lines were split. The option is off by default.
 
-`--ocr-note-order` (Python `ocr_note_order=True`) is an experiment for Hebrew OCR pages. It is off by default.
+Hebrew OCR orders detached notes and display sidebars by default. Use `--no-ocr-note-order`
+(Python `ocr_note_order=False`) to retain the earlier order. Explicit `--ocr-note-order` remains supported.
 It moves small, detached bottom notes to the end of the citing section only when a unique marker and a
 distinct next heading agree. A narrow sidebar can come first when its own heading sits above the article,
 its type is larger than the body and a clear gutter separates the two. Ordinary columns and tables keep
