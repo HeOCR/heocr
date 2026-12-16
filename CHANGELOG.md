@@ -6,6 +6,24 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Handwriting reader v1.4 is the default.** Line crops, segmented pages and the ruled-sheet route now use
+  heocr-reader-handwriting v1.4 (47 MB, same ONNX contract, alphabet and decoder priors as v1.2). Training gives
+  real handwriting a larger share and keeps the connected synthetic writing. Opt-outs, routing thresholds and the
+  optional non-commercial reader are unchanged. See #622.
+
+- **Known printed forms: field locations are checked by default when you supply a catalog.** With a local
+  reference catalog (`--form-templates`, `HEOCR_FORM_TEMPLATES` or `form_templates=`), each image or scanned page
+  is matched against the templates, in four orientations and allowing for perspective. Ambiguous matches are
+  rejected. Each matched field is then checked for visibility and obstruction. Results go to
+  `pages[].signals.form_registration`. OCR stays authoritative for the text, and no values are copied from a
+  template. Without a catalog nothing runs, and nothing is looked up remotely. Use `--no-form-acceptance` or
+  `form_acceptance=False` to bypass a configured catalog. See #620.
+
+- **Short ruled fields inside a broad table detection are kept.** A scan-table detection that took in a much
+  shorter ruled field could discard that field's grid before OCR. This changed the reading of some scanned forms in
+  0.4.16. Such a field now keeps its existing grid reading, and other detections on the page still run. Defaults and
+  opt-outs are unchanged. See #621.
+
 ## 0.4.16
 
 - **Reading order for notes and sidebars is on by default.** A detached footnote can follow the section
