@@ -1361,6 +1361,44 @@ def paragraphs(page: PageLines) -> list[list[BuiltLine]]:
             groups.append([line])
         else:
             groups[-1].append(line)
+    groups = [part for group in groups for part in _split_at_indents(group, median)]
     for group in groups:
         carry_latin_context(group)
     return groups
+
+
+# A first line set in from its column's start edge by this many median line heights starts a paragraph (an indent of
+# an em or more, short of a centred line).
+INDENT_MIN, INDENT_MAX = 0.8, 5.0
+EDGE_SLACK = 0.3  # a line within this many line heights of an edge reaches it
+SHORT_OF_EDGE = 1.0  # a paragraph's last line stops at least this many line heights short of the far edge
+_SENTENCE_END = re.compile(r"[.:!?;\u05c3][\"'\u05f4\u201d)\]]*$")
+
+
+def _split_at_indents(group: list[BuiltLine], median: float) -> list[list[BuiltLine]]:
+    """Split a gap-grouped run of lines where a paragraph starts with a first-line indent and no wider gap.
+
+    Line i starts a paragraph only when everything says so: it is set in from the column's start edge by an indent,
+    it runs to the far edge (it is not a short or centred line), the next line starts back at the start edge (it is not
+    a quote or a list item's run-over lines), and the line before it ends a sentence short of the far edge."""
+    if len(group) < 3 or median <= 0 or len({line.direction for line in group}) != 1:
+        return [group]
+    rtl = group[0].direction == "rtl"
+    starts = [line.bbox[2] if rtl else line.bbox[0] for line in group]
+    ends = [line.bbox[0] if rtl else line.bbox[2] for line in group]
+    start_edge, far_edge = statistics.median(starts), statistics.median(ends)
+    sign = 1.0 if rtl else -1.0  # how far a start lies inside the edge, in reading direction
+    inset = [sign * (start_edge - start) for start in starts]
+    short = [sign * (end - far_edge) for end in ends]
+    out: list[list[BuiltLine]] = [[group[0]]]
+    for i in range(1, len(group)):
+        if (i + 1 < len(group)
+                and INDENT_MIN * median <= inset[i] <= INDENT_MAX * median
+                and short[i] <= EDGE_SLACK * median
+                and abs(inset[i + 1]) <= EDGE_SLACK * median
+                and short[i - 1] >= SHORT_OF_EDGE * median
+                and _SENTENCE_END.search(group[i - 1].text.strip())):
+            out.append([group[i]])
+        else:
+            out[-1].append(group[i])
+    return out

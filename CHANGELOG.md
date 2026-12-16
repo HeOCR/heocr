@@ -6,6 +6,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **PDF text layers: a first-line indent starts a paragraph.** The PDF reader started a new block only at a wider
+  gap, so paragraphs set apart by an indent alone stayed in one block. A line set in by an indent now starts a block
+  when it runs to the far edge, the next line returns to the start edge, and the line before ends a sentence short of
+  the far edge. Lists with run-over lines, quotes, verse and centred lines are not split.
+
 - **Paragraphs in born-digital PDFs.** The text, Markdown and Word views now regroup the lines of a PDF's text
   layer into paragraphs, as they already did for OCR text. The PDF reader starts a new block only at a wider gap, so
   a column whose paragraphs are set apart by a first-line indent alone came out as one run of printed lines with no
