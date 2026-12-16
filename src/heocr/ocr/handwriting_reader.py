@@ -21,7 +21,7 @@ float32 mean is torch's cascade sum (4-lane vectors, 4-way ILP) divided by the
 count in float32. NumPy's own `exp` and `mean` differ in the last bits, which
 can flip the scale choice when two scales score within an ulp.
 
-The beam search, character LM and word prior are derived from Mishkefet
+The beam search and the character and word scoring algorithms derive from Mishkefet
 (https://github.com/itayinbarr/heb-ocr, commit 19b7c158), which is MIT
 licensed:
 
@@ -291,7 +291,7 @@ def _counts(value, name: str) -> dict:
 
 
 def load_priors(path, logical: Callable[[str], str], sha256: str | None = None):
-    """Read the gzip JSON priors written by convert_priors.py (no pickle)."""
+    """Read v1 gzip JSON. The word total includes tokens below the stored vocabulary cutoff."""
     data = Path(path).read_bytes()
     if sha256 is not None and hashlib.sha256(data).hexdigest() != sha256:
         raise ValueError('Priors SHA-256 mismatch')

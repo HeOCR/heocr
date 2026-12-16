@@ -36,7 +36,8 @@ the repository does not hold them. A GitHub install has none of them.
   `CREDITS.heocr_lines_modern.txt`.
 - `heocr_lines_handwriting.onnx`: the handwriting line reader, HeOCR's own (heocr-reader-handwriting v1.4), with its
   alphabet and decoder priors, which are in the repository (`heocr_lines_handwriting.alphabet.json`,
-  `heocr_lines_handwriting.priors.json.gz`). Licence: `LICENSE.heocr_lines_handwriting`. Notice:
+  `heocr_lines_handwriting.priors.json.gz`). The decoder uses a CC0 word prior. The character model, alphabet
+  and network use `LICENSE.heocr_lines_handwriting`. See
   `NOTICE.heocr_lines_handwriting`.
 - `heocr_lines_print.onnx`: the line reader of old, pointed and literary print, HeOCR's own (heocr-reader-print v1.1,
   an int8 copy of v1.0). Licence: `LICENSE.heocr_lines_print`. Notice: `NOTICE.heocr_lines_print`. Credits for the

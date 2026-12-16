@@ -1,11 +1,11 @@
 heocr_lines_handwriting.onnx, HeOCR's handwriting line reader (heocr-reader-handwriting v1.4), bundled in the heocr wheel.
 sha256 8cc46e527735330b49ecd077235fa64080e9d6f4cd039c26c8a466969f3e9d9f, 47,218,690 bytes.
-With it, unchanged from v1.0: heocr_lines_handwriting.alphabet.json (its 54 characters) and
+With it: heocr_lines_handwriting.alphabet.json (its 54 characters) and
 heocr_lines_handwriting.priors.json.gz (the character six-gram model and word prior of its decoder).
 
 An HTR-VT network with a CTC output that reads one handwritten line of Hebrew; its matrix weights are stored in 8 bits.
 HeOCR trained it in December 2026 in four steps, starting from random initialisation; it continues no outside
-pretrained model. The weights and the decoder files are licensed under the Apache License, Version 2.0
+pretrained model. The weights, alphabet and character model are licensed under the Apache License, Version 2.0
 (LICENSE.heocr_lines_handwriting).
 
 It was trained on:
@@ -38,7 +38,14 @@ It was trained on:
 - for the v1.4 fine-tune, a pool of 24,000 third-generation synthetic lines, 10,000 synthetic lines with
   connected strokes, 503 modern handwriting samples collected by HeOCR (including alternate captures), and
   the 557 Pinkas lines credited above. The synthetic lines use the sources credited above.
-The decoder's character model and word prior were built only from texts of HeOCR's training lines.
+The character model still uses HeOCR's training lines. The word prior uses CC0 1.0 Hebrew word frequencies
+from HeOCR/htext-cc0 v1.2, TRAIN only. Frequency compilation dedicated under CC0 1.0
+(https://creativecommons.org/publicdomain/zero/1.0/). The pinned source and its edition credits are at
+https://huggingface.co/datasets/HeOCR/htext-cc0/tree/e7aee62785f66f86a03113f3e537f141885c2fe6.
+The counts cover Hebrew public-domain and CC0 texts, including Project Ben-Yehuda, Sefaria, the Westminster
+Leningrad Codex, official Israeli laws and plenary transcriptions. The decoder stores the plain forms that
+its alphabet can emit and that score above the unknown-word floor. The denominator includes all plain tokens.
+Plain frequency table SHA-256 47657c23132e9484455bd3840573597fe6a395e5ab486c4c5c45c140865da5a1.
 
 The network design, its training recipe and the decoder are adapted from heb-ocr (Mishkefet) by Itay Inbar
 (https://github.com/itayinbarr/heb-ocr), MIT License, Copyright (c) 2026 Itay Inbar; the licence text is in

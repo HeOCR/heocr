@@ -303,3 +303,38 @@ class AutoLineTests(TestCase):
             self.assertFalse(handwriting_lines.read_auto_line(doc, page, self.image(), 1.0))
         self.assertEqual(doc.pages, [])
         self.assertEqual(page.signals["handwriting_auto_line"], {"eligible": True, "chosen": False})
+
+
+class HebrewWordPriorTest(TestCase):
+    """Exercise the shipped lookup with invented keys and check its pins."""
+
+    def test_v1_prior_and_character_model(self):
+        import gzip
+        import hashlib
+        import json
+        from pathlib import Path
+
+        from heocr.ocr import handwriting_reader as decoder
+
+        path = Path(decoder.__file__).parents[1] / "models_data/heocr_lines_handwriting.priors.json.gz"
+        data = json.loads(gzip.decompress(path.read_bytes()))
+        char_pin = hashlib.sha256(json.dumps(data["char_lm"], sort_keys=True, separators=(",", ":")).encode())
+        self.assertEqual(char_pin.hexdigest(), "a891ce63da0b73c5ee25da728eb43de6d3266bd0e41343f8a6aacd22a32af86c")
+        _, prior = decoder.load_priors(path, str, handwriting_lines.PRIORS_SHA256)
+        self.assertEqual(prior.total, 303035539)
+        self.assertEqual(len(prior.counts), 71209)
+        self.assertLess(sum(prior.counts.values()), prior.total)
+        self.assertTrue(all(prior._logprob(w) > prior.oov_logprob for w in prior.counts))
+        self.assertTrue(all(not any("\u0591" <= c <= "\u05c7" for c in w) for w in prior.counts))
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            decoder.load_priors(path, str, "0" * 64)
+
+    def test_visual_lookup_prefix_and_floor(self):
+        import math
+
+        from heocr.ocr.handwriting_reader import WordPrior
+
+        prior = WordPrior({"אבג": 10}, 1000, -14.0, -2.5, lambda s: s[::-1])
+        self.assertAlmostEqual(prior.bonus("גבא"), math.log(0.01) + 14)
+        self.assertAlmostEqual(prior.bonus("גבאו"), prior.bonus("גבא") - 2.5)
+        self.assertEqual(prior.bonus("תתת"), 0.0)
