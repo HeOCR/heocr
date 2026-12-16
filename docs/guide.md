@@ -1145,12 +1145,11 @@ finds the lines first and reads each with heocr's own handwriting line reader (h
    response along its guide.
 3. the **handwriting line reader** reads each crop, and the lines are joined in reading order.
 
-It is off unless asked for, and nothing changes by default. Choose a segmenter.
+An explicit page configuration overrides the automatic comparison on ruled worksheets. Choose a segmenter.
 
 - `ruled` reads **only the response bands** of an upright, single-sheet worksheet with repeated horizontal
   guides. It supports printed prompts above the responses or in a column to their right. It follows the guides
-  across the image, straightens the bands and reports the boxes in the original coordinates. It requires SciPy
-  (available in the `handwriting` extra) and no segmentation weights. The result has partial coverage, a
+  across the image, straightens the bands and reports the boxes in the original coordinates. It requires no segmentation weights. The result has partial coverage, a
   `handwriting_responses_only` flag and an unread entry because headings, prompts and other marks can be
   outside those bands. A guide can be blank, faint, broken or mistaken for a rule in a table. Check the source.
 - `kraken-blla`: Kraken's bundled `blla` baseline segmenter, through Kraken 7.2 (`pip install '.[handwriting]'`, the

@@ -9,8 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 from PIL import Image
-from scipy import ndimage
-from scipy.signal import find_peaks
+from heocr import worksheet
 
 from heocr.handwriting_page import TextLine
 
@@ -25,7 +24,7 @@ def _anchors(ridge, x):
     offsets = np.rint(rise[:, None] * dx / 68).astype(int)
     rows = np.arange(len(ridge))[:, None]
     scores = np.stack([ridge[(rows + dy).clip(0, len(ridge) - 1), x + dx].mean(1) for dy in offsets])
-    peaks = find_peaks(scores.max(0), distance=len(ridge) * .014, prominence=.17, height=.40)[0]
+    peaks = worksheet.peaks(scores.max(0))
     return peaks, rise[scores[:, peaks].argmax(0)] / 68
 
 
@@ -58,10 +57,10 @@ def _trace(ridge, x):
 def _guides(gray):
     # The probes are aligned to the same grid (24 + n * STEP).
     # Both sides of a rule must be lighter. A paper edge alone is insufficient.
-    above = ndimage.maximum_filter1d(gray, 4, axis=0, origin=1)
-    below = ndimage.maximum_filter1d(gray, 4, axis=0, origin=-2)
+    above = worksheet.extreme(gray, 4, axis=0, origin=1)
+    below = worksheet.extreme(gray, 4, axis=0, origin=-2)
     ridge = np.clip((np.minimum(above, below) - gray - 5) / 18, 0, 1)
-    ink = ndimage.maximum_filter1d(gray, 13, axis=0) - gray
+    ink = worksheet.extreme(gray, 13, axis=0) - gray
     # Side-by-side prompts: evenly spaced guides stop at a gutter on the right.
     x, y, strength = _trace(ridge, 168)
     if len(y) >= 5:
@@ -98,7 +97,7 @@ def _guides(gray):
 
 
 class RuledSegmenter:
-    """Explicit response-only route. The boundary stays in source coordinates."""
+    """Response-only route. The boundary stays in source coordinates."""
 
     name = "ruled"
     sha256 = None
@@ -153,14 +152,13 @@ class RuledSegmenter:
             y0 = max(0, int(pos.min()))
             y1 = min(gray.height, int(pos.max()) + 2)
             tile = np.asarray(gray.crop((start + i, y0, start + i + len(part), y1)))
-            xx = np.broadcast_to(np.arange(len(part)), pos.shape)
-            data = ndimage.map_coordinates(tile, [pos - y0, xx], order=1, cval=255)
+            data = worksheet.sample_rows(tile, pos - y0)
             out.paste(Image.fromarray(data), (i, 0))
         # A dark desk beside a photographed sheet can dominate the line
         # reader's contrast estimate. Estimate paper by column, retaining
         # descenders and other pen strokes that cross the guide.
         pixels = np.asarray(out)
-        paper = ndimage.maximum_filter1d(pixels.max(axis=0), max(3, above // 2))
+        paper = worksheet.extreme(pixels.max(axis=0), max(3, above // 2))
         corrected = np.minimum(255, pixels.astype(np.float32) * (255.0 / paper.clip(1)))
         corrected[:, paper < .60 * np.median(paper)] = 255
         return Image.fromarray(corrected.astype(np.uint8))

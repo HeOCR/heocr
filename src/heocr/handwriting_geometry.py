@@ -1,4 +1,4 @@
-"""Conservative page-level handwriting gate, used only on request."""
+"""Optional handwriting geometry and the default QR finder check."""
 
 from dataclasses import dataclass
 import math
@@ -6,9 +6,7 @@ from statistics import median
 
 import numpy as np
 from PIL import Image
-from scipy import ndimage
-from scipy.spatial import cKDTree
-from scipy.spatial.distance import cdist
+from heocr.worksheet import extreme, regions
 
 
 LONG_EDGE = 1050
@@ -34,6 +32,8 @@ class Component:
 
 
 def foreground(page):
+    from scipy import ndimage
+
     image = page.convert("L")
     image.thumbnail((LONG_EDGE, LONG_EDGE), Image.Resampling.LANCZOS)
     width, height = image.size
@@ -52,6 +52,8 @@ def foreground(page):
 
 
 def components(ink):
+    from scipy import ndimage
+
     label_image, count = ndimage.label(ink, structure=np.ones((3, 3)))
     sizes = np.bincount(label_image.ravel())
     radius = ndimage.distance_transform_edt(ink)
@@ -80,6 +82,8 @@ def spread(values):
 
 
 def baseline_residual(glyphs, height):
+    from scipy.spatial import cKDTree
+
     coords = np.array([((c.box[0] + c.box[2]) / 2, c.box[3]) for _, c in glyphs])
     # Bound the neighbor work even on noisy pages with many components.
     sample = np.linspace(0, len(glyphs) - 1, min(900, len(glyphs)), dtype=int)
@@ -106,6 +110,8 @@ def baseline_residual(glyphs, height):
 
 
 def shape_novelty(label_image, glyphs):
+    from scipy.spatial.distance import cdist
+
     limit = np.linspace(
         0, len(glyphs) - 1, min(MAX_DESCRIPTORS, len(glyphs)), dtype=int
     )
@@ -173,14 +179,14 @@ def has_finder_pattern(gray):
     view = gray.copy()
     view.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
     pixels = np.asarray(view)
-    low = ndimage.minimum_filter(pixels, size=31)
-    high = ndimage.maximum_filter(pixels, size=31)
+    low = extreme(extreme(pixels, 31, op=np.minimum), 31, axis=1, op=np.minimum)
+    high = extreme(extreme(pixels, 31), 31, axis=1)
     ink = (high - low > 32) & (pixels <= low + (high - low) // 2)
-    labels, count = ndimage.label(ink)
-    if count > 100_000:  # noisy raster: avoid allocating an unbounded number of boxes
+    found = regions(ink)
+    if found is None:  # noisy raster: avoid allocating an unbounded number of boxes
         return True
+    labels, boxes = found
     sizes = np.bincount(labels.ravel())
-    boxes = ndimage.find_objects(labels)
     for index, (ys, xs) in enumerate(boxes, 1):
         h, w = ys.stop - ys.start, xs.stop - xs.start
         if min(w, h) < 12 or not .65 <= w / h <= 1.55:

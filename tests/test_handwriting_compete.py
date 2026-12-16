@@ -24,7 +24,7 @@ class CompetingTest(unittest.TestCase):
             return "מילים בכתב יד", conf
 
         sheet = SimpleNamespace(image=image, box_back=lambda b: b)
-        with (patch("heocr.handwriting_page._gate_score", return_value=(geometry, 1.7)),
+        with (patch("heocr.handwriting_page._gate_score", return_value=(geometry, 1.7)) as score,
               patch("heocr.handwriting_page._contains_code", side_effect=[code]),
               patch("heocr.handwriting_page.load_segmenter", return_value=seg) as load,
               patch("heocr.handwriting_page.load_line_reader", return_value=SimpleNamespace(read=read)),
@@ -33,6 +33,7 @@ class CompetingTest(unittest.TestCase):
               patch("heocr.pdf.reader.number_engine_for", return_value=None)):
             options = {} if automatic else {"handwriting": cfg}
             doc = heocr.extract(png(image), check_numbers=False, **options)
+        score.assert_not_called()  # Ruled evidence works without the manuscript geometry extra.
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         self.assertNotIn("private", str(doc.to_dict()))
         return doc, doc.pages[0].signals["hw_page_auto"], load

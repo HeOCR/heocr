@@ -811,7 +811,7 @@ def extract(
             and (kind.format == "pdf" or kind.format in IMAGE_FORMATS)
             and default_model and not (handwriting_nc or handwriting_auto_line or fast_mix)
             and vlm in (None, "auto") and all(x is None for x in (
-                handwriting, hw_page_auto, hybrid, crnn_model, ocr_router, profile, ocr_capture_type,
+                handwriting, hw_page_auto, hybrid, crnn_model, ocr_router, phone_profile, ocr_capture_type,
                 ocr_old_print_model, ocr_line_v6, tables))):
         hw_page_auto = HandwritingPageConfig("ruled", mode="competing", rectify=True)
     if hw_page_auto is not None:
