@@ -61,9 +61,11 @@ test = ["zxing-cpp>=2.3,<3", "jsonschema>=4.18", "markdown-it-py==4.0.0", "scipy
 heocr = "heocr.cli:main"
 
 [project.urls]
+Homepage = "https://heocr.org"
 Source = "https://github.com/HeOCR/heocr"
 Issues = "https://github.com/HeOCR/heocr/issues"
 Documentation = "https://github.com/HeOCR/heocr#readme"
+Changelog = "https://github.com/HeOCR/heocr/blob/main/CHANGELOG.md"
 
 [tool.setuptools.packages.find]
 where = ["src"]
