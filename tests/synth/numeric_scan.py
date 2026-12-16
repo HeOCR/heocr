@@ -10,3 +10,32 @@ def numeric_sheet():
         for col in range(10):
             draw.text((25 + 92 * col, 20 + 30 * row), str(1234 + row * 13 + col), fill=0)
     return page
+
+
+def header_sheet(*, titles=0, ruled=True, wrap=False, stub=False):
+    """Invented OCR tracks with two groups of two leaves and an optional outer stub."""
+    from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
+
+    n = 5 if stub else 4
+    rows = [[(n * 50 + 14, "שנת"), (n * 50 - 14, "דוח")] for _ in range(titles)]
+    rows.append([(100, "West"), (300, "East")] + ([(450, "Code")] if stub else []))
+    rows.append([(50 + 100 * j, "Label" + str(j)) for j in range(4)])
+    if wrap:
+        rows.append([(50 + 100 * j, "Line" + str(j)) for j in range(4)])
+    for i in range(10):
+        rows.append([(50 + 100 * j, str(100 + 10 * i + j)) for j in range(n)])
+
+    page = Image.new("L", (100 * n, 30 * len(rows)), 255)
+    draw = ImageDraw.Draw(page)
+    lines = []
+    for i, row in enumerate(rows):
+        y = i * 30 + 8
+        words = [OcrWord(t, [x - 15, y, x + 15, y + 14], 94) for x, t in row]
+        for x, t in row:
+            draw.text((x - 15, y), t if t.isascii() else "ABC", fill=0)
+        lines.append(OcrLine(" ".join(w.text for w in words), [0, y, page.width, y + 14],
+                             [w.confidence for w in words], ("1", str(i)), words))
+    if ruled:
+        y = (titles + 1) * 30
+        draw.line((0, y, page.width - 1, y), fill=0)
+    return page, OcrResult(lines)

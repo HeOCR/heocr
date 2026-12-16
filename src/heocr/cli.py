@@ -246,6 +246,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="refine dense numeric scans with a local JSON lattice model (enables grid and turns)")
     parser.add_argument("--ocr-numeric-lattice-sha256", metavar="HEX",
                         help="required SHA-256 of the local numeric lattice model")
+    parser.add_argument("--ocr-numeric-headers", action="store_true",
+                        help="group merged titles and ruled headers on dense numeric scans (enables grid and turns)")
     parser.add_argument("--ocr-numeric-grid", action="store_true",
                         help="try dense numeric rows and columns before local TableFormer (default: off)")
     parser.add_argument("--ocr-table-turns", action="store_true",
@@ -512,6 +514,7 @@ def _main(argv: list[str] | None = None) -> int:
                 ocr_scan_tables=args.ocr_scan_tables,
                 ocr_table_turns=args.ocr_table_turns,
                 ocr_numeric_grid=args.ocr_numeric_grid,
+                ocr_numeric_headers=args.ocr_numeric_headers,
                 ocr_numeric_lattice=args.ocr_numeric_lattice,
                 ocr_numeric_lattice_sha256=args.ocr_numeric_lattice_sha256,
                 ocr_phone_max_edge=args.ocr_phone_max_edge,

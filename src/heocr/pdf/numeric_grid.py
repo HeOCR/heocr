@@ -14,6 +14,21 @@ MAX_COLUMNS = 48
 MAX_ROWS = 170
 
 
+def _rule_runs(strip, length):
+    """Mark pixels in horizontal runs at least length pixels wide."""
+    import numpy as np
+
+    # A pixel belongs to a rule if any solid window covers it.
+    counts = np.zeros((len(strip), strip.shape[1] + 1), np.int32)
+    np.cumsum(strip, axis=1, out=counts[:, 1:])
+    solid = counts[:, length:] - counts[:, :-length] == length
+    counts.fill(0)
+    counts[:, :-length] += solid
+    counts[:, length:] -= solid
+    np.cumsum(counts, axis=1, out=counts)
+    return counts[:, :-1] > 0
+
+
 def _unrule(image, dpi):
     """Lift long thin rules from an OCR copy only. Limit temporary arrays to strips."""
     import numpy as np
@@ -28,15 +43,7 @@ def _unrule(image, dpi):
             continue
         for i in range(0, len(source), 128):
             strip = source[i:i + 128]
-            # A pixel belongs to a rule if any solid window covers it.
-            counts = np.zeros((len(strip), strip.shape[1] + 1), np.int32)
-            np.cumsum(strip, axis=1, out=counts[:, 1:])
-            solid = counts[:, length:] - counts[:, :-length] == length
-            counts.fill(0)
-            counts[:, :-length] += solid
-            counts[:, length:] -= solid
-            np.cumsum(counts, axis=1, out=counts)
-            target[i:i + 128] |= counts[:, :-1] > 0
+            target[i:i + 128] |= _rule_runs(strip, length)
     mask = Image.fromarray(rules.astype("uint8") * 255).filter(ImageFilter.MaxFilter(3))
     clean = image.copy()
     clean.paste(255, mask=mask)

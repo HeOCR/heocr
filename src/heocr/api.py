@@ -143,6 +143,7 @@ def extract(
     ocr_try_turns: bool | None = None,
     ocr_table_turns: bool = False,
     ocr_numeric_grid: bool = False,
+    ocr_numeric_headers: bool = False,
     ocr_numeric_lattice: str | os.PathLike[str] | None = None,
     ocr_numeric_lattice_sha256: str | None = None,
     ocr_photo_pieces: bool | None = None,
@@ -258,6 +259,8 @@ def extract(
     The configured local OCR route handles pages where hosted reading is unavailable.
     ``ocr_numeric_grid`` (off by default) uses repeated number positions on dense single-table scans.
     It requires ``tables="tableformer"`` and local models for fallback on weak evidence.
+    ``ocr_numeric_headers`` (off by default) groups merged titles and ruled headers above a numeric
+    body. It enables the numeric grid and four-way turn check, with or without a lattice model.
     ``ocr_numeric_lattice`` and ``ocr_numeric_lattice_sha256`` opt into a local JSON model that scores
     separators and logical column order. This enables both the numeric grid and the four-way turn check.
     ``ocr_table_turns`` (off by default) compares four patch readings on printed scans before table detection.
@@ -453,7 +456,7 @@ def extract(
         raise ValueError("tables must be 'tableformer', with tables_models set to the pinned model directory")
     if (ocr_numeric_lattice is None) != (ocr_numeric_lattice_sha256 is None):
         raise ValueError("supply both ocr_numeric_lattice and ocr_numeric_lattice_sha256")
-    if ocr_numeric_lattice is not None:
+    if ocr_numeric_lattice is not None or ocr_numeric_headers:
         ocr_numeric_grid = ocr_table_turns = True
     if time_limit is not None and (
         isinstance(time_limit, bool) or not isinstance(time_limit, (int, float)) or not math.isfinite(time_limit) or time_limit <= 0
@@ -890,6 +893,7 @@ def extract(
                           ("drop_leaders", ocr_drop_leaders),
                           ("scan_tables", ocr_scan_tables),
                           ("numeric_grid", ocr_numeric_grid),
+                          ("numeric_headers", ocr_numeric_headers),
                           ("table_turns", ocr_table_turns),
                           ("try_turns", ocr_try_turns)):
         if enabled and doc._ocr_settings is not None:

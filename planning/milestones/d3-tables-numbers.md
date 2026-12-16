@@ -90,6 +90,10 @@ as the fallback when the grid evidence is weak. Keep the option off by default.
 classifiers, smooth track positions and held-out row prediction. Preserve the simple grid and
 TableFormer fallbacks and require an explicit model digest.
 
+**D3g19.** On request, recover repeated centered titles and multi-row headers above a supported
+numeric grid. Use the existing body columns, keep every word and retain the original grid
+when the header layout is ambiguous.
+
 ## Measures
 
 Evaluation measures on D-bench, at pinned commits, following the proposal's §5.4. The relevant measures:

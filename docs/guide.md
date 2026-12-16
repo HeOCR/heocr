@@ -1621,6 +1621,28 @@ notes outside the grid remain text. This path estimates the reading direction fr
 marginal labels and uses single cells throughout. Merged headings, blank rows and
 multiple tables can shift addresses. Review numbers against the scan before using them.
 
+#### Optional merged headers
+
+Pass `ocr_numeric_headers=True` or use the following command with local TableFormer models.
+
+```sh
+heocr --ocr-numeric-headers --tables tableformer --tables-models DIR scan.pdf
+```
+
+This experimental option enables the numeric grid and four-way orientation check. It is
+off by default and works with or without the optional lattice model. The header step uses
+the words already read. It needs no extra model or OCR pass.
+
+The reader looks for a stable run of numbers. Above it, repeated centered title lines
+can each span the table. Where a horizontal rule separates parent labels from child
+labels, the reader can group adjacent columns, combine wrapped lines and keep an outer
+label across two rows. Body cells keep their column assignments. Joining wrapped labels
+can change the row number where the body starts. Titles outside the grid stay separate.
+
+Look for `ocr_numeric_headers` on the page and table when the layout changed. If the
+evidence is weak, the grid stays as read. Check the spans and column order against the
+scan, especially with sparse headings or missing columns.
+
 #### Optional lattice refinement
 
 For a dense scan with locally fitted separator and reading-order classifiers, supply both

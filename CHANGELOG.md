@@ -6,6 +6,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Optional merged headers on dense numerical scans.** Use `--ocr-numeric-headers` to group
+  repeated centered titles and recover parent and child labels above a numeric body. The
+  option enables the numeric grid and four-way orientation check. It is off by default.
+
 ## 0.4.16
 
 - **Optional reading order for notes and sidebars.** With `--ocr-note-order`, a detached footnote can

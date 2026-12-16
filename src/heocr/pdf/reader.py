@@ -4196,6 +4196,15 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         if time_up(doc):
             return False
     table, rtl = refined or found
+    headers = None
+    if (doc._ocr_settings or {}).get("numeric_headers"):
+        from heocr.pdf.numeric_headers import recover
+
+        headers = recover(table, gray, rtl, lambda: time_up(doc))
+        if time_up(doc):
+            return False
+        if headers is not None:
+            table = headers
     taken = {id(line) for line in table.lines}
     top = min(line.bbox[1] for line in table.lines)
     other = [line for line in result.lines if id(line) not in taken]
@@ -4212,6 +4221,9 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     if refined is not None:
         block.flags.append("ocr_numeric_lattice")
         flags.append("ocr_numeric_lattice")
+    if headers is not None:
+        block.flags.append("ocr_numeric_headers")
+        flags.append("ocr_numeric_headers")
     if page_class == "T4":
         flags.append("text_layer_ignored")
     elif page_class == "T3":
@@ -5203,6 +5215,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
     for table in tables:
         cells = [[Cell("\n".join(by_model.get(id(piece), (piece.text,))[0] for piece in cell),
                        colspan=table.spans.get((r, c), 1),
+                       rowspan=table.rowspans.get((r, c), 1),
                        flags=[UNCONFIRMED] * any(word.unconfirmed and (id(piece) not in by_model or word.text in by_model[id(piece)][0].split())
                                                  for piece in cell for word in piece.words))
                   for c, cell in enumerate(row)] for r, row in enumerate(table.rows)]

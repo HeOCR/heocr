@@ -124,6 +124,7 @@ class TableRows:
     cell_boxes: list[list[list[float]]] | None = None  # pixels: each cell's place, where the table's grid is known
     detector_box: list[float] | None = None  # pixels: the detector's box of it
     link_signature: Any = None  # its ink, for the link head (heocr.pdf.scanlinks), when it is near the top or bottom of the page
+    rowspans: dict[tuple[int, int], int] = field(default_factory=dict)
 
     @property
     def bbox(self) -> list[float]:
