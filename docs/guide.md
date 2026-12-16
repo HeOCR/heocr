@@ -1059,6 +1059,14 @@ and `options.reading_order` names the model's SHA-256. Its licence and training 
 
 `--ocr-gutter-reread` (Python `ocr_gutter_reread=True`) gives a corroborated right-margin note and its body line separate crops in the existing line-model pass on Hebrew scans. A section marker with clear placement stays in the body crop. The page record reports how many lines were split. The option is off by default.
 
+`--ocr-note-order` (Python `ocr_note_order=True`) is an experiment for Hebrew OCR pages. It is off by default.
+It moves small, detached bottom notes to the end of the citing section only when a unique marker and a
+distinct next heading agree. A narrow sidebar can come first when its own heading sits above the article,
+its type is larger than the body and a clear gutter separates the two. Ordinary columns and tables keep
+their order. These moves reuse whole blocks, including their text and boxes. The page flag is
+`ocr_footnote_order` or `ocr_sidebar_order`. Compare the result with the page before relying on it.
+A publisher may intend a different order, especially for pull quotes.
+
 For scanned Hebrew gazettes, heocr moves a detached outer-margin
 page number after the imprint and closing text when the imprint is recognized on the same row. It is on by default since 0.4.9; `--no-ocr-official-order` (Python `ocr_official_order=False`) turns it off.
 Pages it reorders carry `ocr_official_folio_order`. The recognized text and boxes are preserved. Pages with tables
