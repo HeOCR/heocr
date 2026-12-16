@@ -198,7 +198,7 @@ def extract(
     sheets by default. Only the bundled reader is selected automatically. Set it to False to skip
     this check. Explicit handwriting settings override it. The separate line option
     ``handwriting_lines`` (on by default) reads a one-line image again with the bundled handwriting reader
-    (heocr-reader-handwriting v1.2) when the print readers read it badly or not at all, and keeps that reading when
+    (heocr-reader-handwriting v1.4) when the print readers read it badly or not at all, and keeps that reading when
     it holds more Hebrew (``heocr.ocr.handwriting_lines``). Set it to False to keep the print reading always.
     ``handwriting_auto_line=True`` tries the configured handwriting reader first on a wide, single-frame image
     with one detected text band. If it gives no reading, ordinary OCR handles the image.

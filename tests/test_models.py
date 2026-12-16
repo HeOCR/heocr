@@ -875,11 +875,32 @@ class BundledAndRoutesTest(unittest.TestCase):
         run = subprocess.run([sys.executable, "-I", "-c", code], cwd=root, capture_output=True, text=True, timeout=120)
         self.assertEqual(run.returncode, 0, run.stderr[-800:])
 
+    def test_old_handwriting_cache_cannot_hide_the_new_bundle(self) -> None:
+        model = models.HANDWRITING_READER
+        self.assertEqual(model.public_id, "heocr-reader-handwriting-v1.4")
+        self.assertTrue(model.bundled)
+        with tempfile.TemporaryDirectory() as tmp:
+            cache, bundle = Path(tmp) / "cache", Path(tmp) / "bundle"
+            cache.mkdir()
+            bundle.mkdir()
+            filename = model.name + model.suffix
+            (cache / filename).write_bytes(b"old")
+            current = bundle / filename
+            current.write_bytes(b"new")
+            pinned = replace(model, size=3, sha256=hashlib.sha256(b"new").hexdigest())
+            with mock.patch.object(models, "cache_dir", return_value=cache), mock.patch.object(
+                models, "bundled_dir", return_value=bundle
+            ):
+                self.assertEqual(models.locate(pinned), current)
+                current.unlink()
+                with self.assertRaises(models.ModelError):
+                    models.locate(pinned)
+
     def test_the_handwriting_reader_is_named_and_sized_alike_everywhere(self) -> None:
         """One version, sha and size for the bundled handwriting reader in the pin, its notice and the docs (a swap touches all)."""
         import re
 
-        from heocr import api
+        from heocr import api, handwriting_page
         from heocr.ocr import handwriting_lines, handwriting_reader
 
         root = Path(__file__).resolve().parents[1]
@@ -893,8 +914,9 @@ class BundledAndRoutesTest(unittest.TestCase):
         self.assertEqual(model.url, f"https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/{model.hf_revision}/"
                                     f"heocr-reader-handwriting-{version}.onnx")
         self.assertEqual(handwriting_lines.TOOL, name)
+        self.assertEqual(handwriting_page.TOOL, name)
         guide = (root / "docs" / "guide.md").read_text(encoding="utf-8")
-        for text in (handwriting_lines.__doc__, handwriting_reader.__doc__, api.extract.__doc__,
+        for text in (handwriting_page.__doc__, handwriting_lines.__doc__, handwriting_reader.__doc__, api.extract.__doc__,
                      (data / "README.md").read_text(encoding="utf-8"), guide):
             self.assertEqual(set(re.findall(r"heocr-reader-handwriting (v\d+\.\d+)", text)), {version})
         self.assertIn(f"{name} (Apache-2.0, {round(model.size / 2**20)} MB, int8 ONNX)", guide)
