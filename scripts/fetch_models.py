@@ -1,10 +1,11 @@
-"""Fill heocr/models_data/ with the nine bundled files (D6), before a wheel is built.
+"""Fill heocr/models_data/ with the ten bundled files (D6), before a wheel is built.
 
 The bundled files are the models flagged ``bundled`` in heocr.models: the four Tesseract recognizers of the routes
 (heocr_modern_measured, the default; heocr_phist_measured, old print; heocr_literature; heocr_pointed), the photo
 detector (ppocrv5_mobile_det.onnx), the flattener of photographed sheets (uvdoc_flat_int8.onnx), the line reader of scans (heocr_lines_modern.onnx),
 the line reader of old, pointed and literary print (heocr_lines_print.onnx) and the handwriting line reader
-(heocr_lines_handwriting.onnx).
+(heocr_lines_handwriting.onnx) and the numeric lattice classifier (numeric_lattice.json).
+Provide the latter via --from DIR or set HEOCR_NUMERIC_LATTICE_URL to its public HTTPS location.
 
     python scripts/fetch_models.py                      # from each file's pinned release URL
     python scripts/fetch_models.py --from DIR           # from versioned or legacy files in DIR
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import shutil
 import sys
 import tarfile
@@ -31,6 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from heocr.models import NUMERIC_LATTICE_SHA256, ReleasedModel  # noqa: E402
 from heocr.models import HANDWRITING_READER, LINE_READER, MODELS, PHOTO_DETECTOR, PRINT_LINE_READER, SHEET_FLATTENER, internal_model_name  # noqa: E402
 from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256  # noqa: E402
 from heocr.ocr.ordernet import SHA256 as ORDER_SHA256  # noqa: E402
@@ -51,7 +54,10 @@ TARGET = ROOT / "src" / "heocr" / "models_data"
 
 def bundled_models() -> dict:
     """The files the wheel holds, by name: the models flagged bundled, the photo detector, the flattener and the line readers."""
-    return {m.name: m for m in (*MODELS.values(), PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER, HANDWRITING_READER) if m.bundled}
+    lattice = ReleasedModel("numeric_lattice", NUMERIC_LATTICE_SHA256, 6252,
+                            os.environ.get("HEOCR_NUMERIC_LATTICE_URL", ""), None,
+                            "Apache-2.0", bundled=True, suffix=".json")
+    return {m.name: m for m in (lattice, *MODELS.values(), PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER, HANDWRITING_READER) if m.bundled}
 
 
 def _check(body: bytes, model) -> None:
@@ -120,7 +126,7 @@ def _check_sdist(path: Path, models) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--from", dest="source", type=Path, help="a folder holding <name>.traineddata and <name>.onnx files")
+    mode.add_argument("--from", dest="source", type=Path, help="a folder holding the pinned .traineddata, .onnx and .json files")
     mode.add_argument("--check-wheel", type=Path, help="verify the pins of the bundled files in a built wheel")
     mode.add_argument("--check-sdist", type=Path, help="verify the pins of the bundled files in a source distribution")
     bundled = bundled_models()
@@ -140,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, tarfile.TarError) as exc:
             parser.error(f"cannot read sdist: {exc}")
         return 0
+    if not args.source and any(m.name == "numeric_lattice" and not m.url.startswith("https://") for m in models):
+        parser.error("set HEOCR_NUMERIC_LATTICE_URL to the approved HTTPS asset or supply --from DIR")
     TARGET.mkdir(exist_ok=True)
     for model in models:
         target = TARGET / f"{model.name}{model.suffix}"

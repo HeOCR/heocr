@@ -7,6 +7,7 @@ physical tracks. A separate decision sets their logical reading direction.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from hashlib import sha256
 import json
 import math
@@ -16,11 +17,13 @@ from typing import NamedTuple
 
 import numpy as np
 
+from heocr.models import NUMERIC_LATTICE_SHA256 as SHA256
 from heocr.pdf.numeric_grid import MAX_COLUMNS, MAX_ROWS, MIN_COLUMNS, MIN_NUMBERS, MIN_ROWS, _number, _peaks
 from heocr.pdf.ocrrows import Piece, TableRows
 
 SCHEMA = "heocr.numeric_lattice.v1"
 _MAX_MODEL_BYTES = 32768
+_BUNDLED = Path(__file__).resolve().parent.parent / "models_data" / "numeric_lattice.json"
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,15 @@ def load(path, digest: str) -> Model:
         return Model(head(obj["x"], 42), head(obj["y"], 42), head(obj["direction"], 13))
     except (ValueError, OverflowError, RecursionError):
         raise ValueError("invalid numeric lattice model") from None
+
+
+@lru_cache(maxsize=1)
+def bundled() -> Model | None:
+    """Check the packaged file once on the first accepted numeric grid."""
+    try:
+        return load(_BUNDLED, SHA256)
+    except ValueError:
+        return None
 
 
 class Token(NamedTuple):
@@ -342,7 +354,9 @@ def _rows(numbers, tokens, h, scores):
             if gap < 0.77 * pitch and scores[int(cut)] < 0.30 and gap < h * 1.23:
                 rows[-1] = (rows[-1] + v) / 2
                 continue
-            if core[0] < v <= core[-1] and 1.78 * pitch < gap < 3.22 * pitch:
+            # A title-to-body gap can be two pitches high. Require numeric
+            # tracks on both sides before inferring any missing body rows.
+            if core[1] <= rows[-1] and v <= core[-2] and 1.78 * pitch < gap < 3.22 * pitch:
                 # Allow absent rows only if two independent neighboring separators support the gap.
                 n = round(gap / pitch)
                 trial = np.linspace(rows[-1], v, n + 1)

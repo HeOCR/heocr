@@ -246,12 +246,12 @@ def _parser() -> argparse.ArgumentParser:
                         help="refine dense numeric scans with a local JSON lattice model (enables grid and turns)")
     parser.add_argument("--ocr-numeric-lattice-sha256", metavar="HEX",
                         help="required SHA-256 of the local numeric lattice model")
-    parser.add_argument("--ocr-numeric-headers", action="store_true",
-                        help="group merged titles and ruled headers on dense numeric scans (enables grid and turns)")
-    parser.add_argument("--ocr-numeric-grid", action="store_true",
-                        help="try dense numeric rows and columns before local TableFormer (default: off)")
+    parser.add_argument("--ocr-numeric-headers", action=argparse.BooleanOptionalAction, default=None,
+                        help="group merged titles and ruled headers on dense numeric scans (default: on)")
+    parser.add_argument("--ocr-numeric-grid", action=argparse.BooleanOptionalAction, default=None,
+                        help="try the bundled numeric lattice (default: automatic on table-like scans)")
     parser.add_argument("--ocr-table-turns", action="store_true",
-                        help="try four patch orientations before reading a dense numeric scan (default: off)")
+                        help="force the four-way numeric orientation check even outside automatic table detection")
     parser.add_argument("--ocr-try-turns", action=argparse.BooleanOptionalAction, default=None,
                         help="read a page on its side or head, when it does not read well as it stands (default: on)")
     parser.add_argument("--ocr-photo-pieces", action=argparse.BooleanOptionalAction, default=None,

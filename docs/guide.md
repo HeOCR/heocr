@@ -1598,73 +1598,50 @@ A half-turned scan or photo reads as noise, and one on its side reads as noise o
 
 It applies to page segmentation mode 3 (the default) and the ordinary readers. `--no-ocr-try-turns` (`ocr_try_turns=False`) disables this general retry. `--ocr-try-turns` (`ocr_try_turns=True`) adds the turns to the opt-in readers and layouts too.
 
-On dense numeric scans, use `--ocr-table-turns` or `ocr_table_turns=True` to check orientation **before**
-table detection. This separate option is off by default. It estimates the angle of the printed rows
-and reads a dense patch at four rotations with the configured OCR engine. It accepts a turn only
-when at least eight numeric words support a clear winner. Weak evidence leaves the ordinary
-reader in charge. The check can add four local OCR calls per scan. It skips camera, handwriting
-and hybrid routes. The original page frame still applies to all output boxes.
-
 ### Dense numerical scans
 
-For a printed sheet dominated by one numerical table, pass `ocr_numeric_grid=True` with
-`tables="tableformer"` and `tables_models` pointing to your local model directory. The CLI
-equivalent is `--ocr-numeric-grid --tables tableformer --tables-models DIR`. For sideways
-scans, enable `--ocr-table-turns` too. Both options are off by default.
+Starting in 0.4.16, OCR automatically tries the bundled numeric lattice and header
+grammar on scans that look like a dense table. No extra model download or TableFormer
+configuration is required for a release install. Source checkouts without the classifier
+retain the simple grid and header grammar and flag `ocr_numeric_lattice_unavailable`.
+Ordinary text, camera images, handwriting and hybrid routes
+keep their existing readers. An image-only PDF with tinted cells can still qualify.
 
-The reader deskews a copy, suppresses long rules and reads the page once in single-block
-mode. Repeated number positions must support at least six rows with three or more populated
-columns. If coverage or support is weak, the ordinary reader with TableFormer takes over.
-On a strong grid, the numeric grid reader skips the learned proposal pass and
-uses the OCR words directly. Check the page and table flag `ocr_numeric_grid`. Titles and
-notes outside the grid remain text. This path estimates the reading direction from the
-marginal labels and uses single cells throughout. Merged headings, blank rows and
-multiple tables can shift addresses. Review numbers against the scan before using them.
+The reader looks for repeated groups of ink along either axis. It checks a patch at
+four rotations for confident numbers, then deskews a copy, suppresses long rules and
+reads the sheet in single-block mode. A grid needs at least six supported rows,
+three columns and adequate ink coverage. An unsuccessful automatic probe leaves
+the original page with the ordinary reader, including TableFormer when configured.
+The probe can add four patch OCR calls and one full sheet reading on a candidate.
 
-#### Optional merged headers
+The lattice scores separators and reading direction. A weak fit keeps the simple grid.
+Above the numeric body the reader can merge consecutive centered titles, combine
+wrapped labels and fit parent and child labels separated by a rule. The body keeps its
+column assignments. Joining wrapped labels can move the first body row. Check the
+result against the scan, especially sparse headings, missing columns and totals.
 
-Pass `ocr_numeric_headers=True` or use the following command with local TableFormer models.
+Look for `ocr_numeric_grid`, `ocr_numeric_lattice` and `ocr_numeric_headers` on the page
+and table to see which steps succeeded. The lattice digest is recorded without a file
+path. Boxes remain in the original page coordinate system.
 
-```sh
-heocr --ocr-numeric-headers --tables tableformer --tables-models DIR scan.pdf
-```
+- Use `--no-ocr-numeric-headers` or `ocr_numeric_headers=False` to keep the grid's original headings.
+- Use `--no-ocr-numeric-grid` or `ocr_numeric_grid=False` to skip the entire numeric path.
+  `--no-ocr-scan-tables` also disables automatic numeric detection.
+- Use `--ocr-numeric-grid` to force a grid attempt on scans that the ink check misses.
+  Add `--ocr-table-turns` for an explicit orientation probe. The explicit orientation
+  option can also run independently of the numeric grid.
+- Use `--ocr-numeric-headers` to request the grid, orientation check and header pass explicitly.
 
-This experimental option enables the numeric grid and four-way orientation check. It is
-off by default and works with or without the optional lattice model. The header step uses
-the words already read. It needs no extra model or OCR pass.
+#### Using a custom lattice
 
-The reader looks for a stable run of numbers. Above it, repeated centered title lines
-can each span the table. Where a horizontal rule separates parent labels from child
-labels, the reader can group adjacent columns, combine wrapped lines and keep an outer
-label across two rows. Body cells keep their column assignments. Joining wrapped labels
-can change the row number where the body starts. Titles outside the grid stay separate.
-
-Look for `ocr_numeric_headers` on the page and table when the layout changed. If the
-evidence is weak, the grid stays as read. Check the spans and column order against the
-scan, especially with sparse headings or missing columns.
-
-#### Optional lattice refinement
-
-For a dense scan with locally fitted separator and reading-order classifiers, supply both
-`ocr_numeric_lattice` (the JSON file) and `ocr_numeric_lattice_sha256` (its trusted SHA-256
-digest). These options enable the numeric grid and four-way turn check together. You still
-need OCR and local TableFormer models. For example, given a model from the fitter below
-and its digest in `LATTICE_SHA256`, run
+To replace the bundled classifier, pass both `ocr_numeric_lattice` (a local JSON file)
+and `ocr_numeric_lattice_sha256` (its trusted digest). This requests the grid and
+four-way orientation check explicitly. On the CLI, use
 
 ```sh
-heocr --tables tableformer --tables-models DIR --ocr-numeric-lattice lattice.json \
-  --ocr-numeric-lattice-sha256 "$LATTICE_SHA256" scan.pdf
+heocr --ocr-numeric-lattice lattice.json --ocr-numeric-lattice-sha256 "$LATTICE_SHA256" scan.pdf
 ```
 
-The fitter compares center, right-edge and decimal alignment. It estimates smooth shifts
-across the page and scores the resulting column positions on rows left out of the fit.
-A separate classifier chooses the logical column order. The page and table carry
-`ocr_numeric_lattice` only when refinement succeeds. A weak fit keeps the simple numeric
-grid. A weak initial grid still goes to the ordinary reader with TableFormer. Check the
-order of columns, totals, blanks and headers against the scan. The model cannot recover
-merged headings reliably and can place a correct number at the wrong address.
-
-The option is off by default. HeOCR ships no lattice weights and makes no download.
 To fit a local model from a source checkout, install SciPy in the training environment
 and run `python scripts/fit_numeric_lattice.py sheets.jsonl lattice.json`. The output
 must be a new file. The script prints the SHA-256 digest. Store it with the model's

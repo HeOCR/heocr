@@ -47,6 +47,13 @@ class TableTurnTest(unittest.TestCase):
             engine.recognize.side_effect = readings
             self.assertEqual(table_turns.table_turn(engine, image, 300, lambda: False), 0)
 
+    def test_automatic_probe_distinguishes_upright_from_abstention(self):
+        engine = Mock(hebrew_page=None)
+        engine.recognize.side_effect = [result()] + [result(confidence=10)] * 3 + [result()] * 4
+        image = numeric_sheet()
+        self.assertEqual(table_turns.numeric_turn(engine, image, 300, lambda: False), 0)
+        self.assertIsNone(table_turns.numeric_turn(engine, image, 300, lambda: False))
+
     def test_blank_or_stopped_does_not_probe(self):
         engine = Mock()
         self.assertEqual(table_turns.table_turn(engine, Image.new("L", (800, 600), 255), 300, lambda: False), 0)

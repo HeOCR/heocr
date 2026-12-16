@@ -7,7 +7,12 @@ Notice: `NOTICE.orient-v1`. It is not fetched at build time.
 pins its sha256), Apache-2.0 like heocr. Notice: `NOTICE.scan_tables`. Without it the option does nothing and the
 page is flagged `scan_tables_unavailable`.
 
-The release wheel bundles nine more files here, and nothing else. The release build fetches them by their
+The release wheel also includes `numeric_lattice.json`, HeOCR's three linear classifiers for dense
+numeric tables (Apache-2.0, see `NOTICE.numeric_lattice`). The release build verifies its size
+and SHA-256. A checkout without the file keeps the simple grid and header grammar and reports
+`ocr_numeric_lattice_unavailable`. No model is fetched while reading a document.
+
+The release wheel bundles nine more files here. The release build fetches them by their
 pinned revision (`scripts/fetch_models.py`), checks their size and sha256 against `heocr/models.py`, and
 the repository does not hold them. A GitHub install has none of them.
 

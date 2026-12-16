@@ -74,10 +74,10 @@ class NumericHeadersTest(unittest.TestCase):
         self.assertFalse(table.rowspans)
 
     def test_cli_and_validation(self):
-        self.assertFalse(_parser().parse_args(["t.pdf"]).ocr_numeric_headers)
+        self.assertIsNone(_parser().parse_args(["t.pdf"]).ocr_numeric_headers)
         self.assertTrue(_parser().parse_args(["--ocr-numeric-headers", "t.pdf"]).ocr_numeric_headers)
-        with self.assertRaisesRegex(ValueError, "tableformer"):
-            heocr.extract(b"", ocr_numeric_headers=True)
+        with self.assertRaisesRegex(ValueError, "require the numeric grid"):
+            heocr.extract(b"", ocr_numeric_headers=True, ocr_numeric_grid=False)
 
     def test_opt_in_reader_flags_and_export(self):
         for enabled, ruled in [(False, True), (True, False), (True, True)]:
@@ -96,14 +96,14 @@ class NumericHeadersTest(unittest.TestCase):
                 ):
                     doc = heocr.extract(
                         buf.getvalue(), tables="tableformer", tables_models="unused",
-                        ocr_numeric_grid=not enabled, ocr_numeric_headers=enabled,
+                        ocr_numeric_grid=True, ocr_numeric_headers=enabled,
                         ocr_scan_tables=False, ocr_try_turns=False, ocr_photo_pieces=False,
                         ocr_line_reader=False, check_numbers=False,
                     )
                 self.assertEqual(turn.called, enabled)
                 self.assertFalse(proposer.page_tables.called)
                 self.assertEqual(heocr.validate(doc.to_dict()), [])
-                self.assertEqual("numeric_headers" in doc.options["ocr"], enabled)
+                self.assertIs(doc.options["ocr"]["numeric_headers"], enabled)
                 block, = [b for b in doc.blocks if b.kind == "table"]
                 for obj in (doc.pages[0], block):
                     self.assertIn("ocr_numeric_grid", obj.flags)

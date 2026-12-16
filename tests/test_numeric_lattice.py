@@ -58,8 +58,8 @@ class LatticeTest(unittest.TestCase):
             heocr.extract(b"", ocr_numeric_lattice=self.path)
         with self.assertRaisesRegex(ValueError, "supply both"):
             heocr.extract(b"", ocr_numeric_lattice_sha256=pin)
-        with self.assertRaisesRegex(ValueError, "tableformer"):
-            heocr.extract(b"", ocr_numeric_lattice=self.path, ocr_numeric_lattice_sha256=pin)
+        with self.assertRaisesRegex(ValueError, "require the numeric grid"):
+            heocr.extract(b"", ocr_numeric_lattice=self.path, ocr_numeric_lattice_sha256=pin, ocr_numeric_grid=False)
 
     def test_missing_observations_keep_logical_order_and_word_identity(self):
         for sign in (1, -1):
@@ -122,6 +122,15 @@ class LatticeTest(unittest.TestCase):
         manifest.write_text(json.dumps(dict(data[0], split="dev")))
         with self.assertRaisesRegex(ValueError, "training"):
             train(manifest)
+
+    def test_interpolate_only_inside_the_numeric_body(self):
+        # Strong separator scores everywhere, including whitespace under the title.
+        def band(y, text):
+            return [lattice.Token(x, y, 20, 12, text) for x in (25, 75, 125, 175)]
+
+        numbers = [t for y in (60, 80, 100, 140, 160, 180, 200) for t in band(y, "123")]
+        tracks, _ = lattice._rows(numbers, band(20, "Title") + numbers, 12, np.ones(230))
+        np.testing.assert_allclose(tracks, [20, 60, 80, 100, 120, 140, 160, 180, 200])
 
     def test_abstain_on_sparse_or_stopped_reads(self):
         model = lattice.load(self.path, self.write(linear()))

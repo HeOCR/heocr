@@ -3183,7 +3183,7 @@ PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "re
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
                          "official_order", "verified_gutters", "gutter_reread", "ink_gap_split",
-                         "flag_numbers", "scan_tables"}  # annotations only; scan tables: found on the ordinary layout
+                         "flag_numbers", "scan_tables", "auto_numeric", "numeric_headers"}  # annotations only; scan tables: found on the ordinary layout
 BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
@@ -3333,6 +3333,20 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
         photo_in_pdf = rendered is not None
     doc._photo = ((page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height)
                   and not _ruled_straight(rendered, signals, flags))
+    # Tinted flatbed sheets can look photographic. Give an image-only PDF a
+    # chance to prove it has a dense grid before the photo reader takes it.
+    if (photo_in_pdf and doc._photo and turn is None and (doc._ocr_settings or {}).get("auto_numeric")
+            and not (doc._hybrid or doc._handwriting or time_up(doc))):
+        from heocr.pdf.numeric_grid import candidate
+
+        if candidate(rendered[0]) and (engine := engine_for(doc)) is not None:
+            image, scale = _render(page)
+            sheet_flags = flags + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
+            doc._photo = False
+            if _automatic_sheet(doc, index, engine, image, scale, width, height, page_class,
+                                {**signals, "render_dpi": round(scale * 72, 1)}, text, sheet_flags):
+                return
+            doc._photo = True
     with _own_line_reader(doc, page_class, signals) as select_line_reader:
         _ocr_page_as_found(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn,
                            select_line_reader=select_line_reader, **options)
@@ -4148,6 +4162,28 @@ def _flag_blocks_at(doc: Document, first: int, box, flag: str) -> None:
             block.flags.append(flag)
 
 
+def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
+                     quarter_turn=0, route_probed=False):
+    """Try a single dense sheet without committing its turn to the ordinary fallback."""
+    from heocr.pdf.numeric_grid import candidate
+    from heocr.ocr.table_turns import numeric_turn
+
+    if not candidate(image) or time_up(doc):
+        return False
+    signals = dict(signals)
+    if not quarter_turn and not (doc._ocr_settings or {}).get("table_turns"):
+        quarter_turn = numeric_turn(engine, image, round(72 * scale), lambda: time_up(doc))
+        if quarter_turn is None:
+            return False
+        if quarter_turn:
+            image = orientation.turned(image, quarter_turn)
+            flags = flags + ["ocr_page_turned"]
+            signals["ocr_page_turn_degrees"] = quarter_turn
+    return not time_up(doc) and _numeric_sheet(
+        doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
+        quarter_turn, route_probed)
+
+
 def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
                    quarter_turn, route_probed):
     """Take one supported full-page numeric grid, otherwise leave ordinary table detection in charge."""
@@ -4187,17 +4223,22 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl)
         if not found:
             return False
-    lattice = (doc._ocr_settings or {}).get("numeric_lattice")
+    from heocr.pdf import numeric_lattice
+
+    settings = doc._ocr_settings or {}
+    lattice = settings.get("numeric_lattice")
+    if lattice is None:
+        lattice = numeric_lattice.bundled()
+        if lattice is None:
+            flags = flags + ["ocr_numeric_lattice_unavailable"]
     refined = None
     if lattice is not None:
-        from heocr.pdf.numeric_lattice import refine
-
-        refined = refine(result, gray, lattice, lambda: time_up(doc))
+        refined = numeric_lattice.refine(result, gray, lattice, lambda: time_up(doc))
         if time_up(doc):
             return False
     table, rtl = refined or found
     headers = None
-    if (doc._ocr_settings or {}).get("numeric_headers"):
+    if settings.get("numeric_headers", True):
         from heocr.pdf.numeric_headers import recover
 
         headers = recover(table, gray, rtl, lambda: time_up(doc))
@@ -4218,7 +4259,11 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     doc.blocks.append(block)
     read += chars + _ocr_blocks(doc, index, engine, OcrResult(after), scale)
     flags = flags + ["ocr_tables", "ocr_numeric_grid"]
+    doc.options["ocr"]["numeric_grid"] = True
+    doc.options["ocr"]["numeric_headers"] = settings.get("numeric_headers", True)
     if refined is not None:
+        if "numeric_lattice" not in settings:
+            doc.options["ocr"]["numeric_lattice_sha256"] = numeric_lattice.SHA256
         block.flags.append("ocr_numeric_lattice")
         flags.append("ocr_numeric_lattice")
     if headers is not None:
@@ -4325,11 +4370,16 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             flags = flags + ["ocr_page_turned"]
             signals["ocr_page_turn_degrees"] = quarter_turn
         quarter_read = (image, reading)
-    if ((doc._ocr_settings or {}).get("numeric_grid") and doc._table_proposer is not None
-            and not (doc._photo or camera_jpeg or hybrid or doc._handwriting or time_up(doc))
-            and _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
-                               quarter_turn, route_probed)):
-        return None
+    settings = doc._ocr_settings or {}
+    if not (doc._photo or camera_jpeg or hybrid or doc._handwriting or photo_turn or time_up(doc)):
+        if settings.get("numeric_grid") and _numeric_sheet(
+                doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
+                quarter_turn, route_probed):
+            return None
+        if settings.get("auto_numeric") and _automatic_sheet(
+                doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
+                quarter_turn, route_probed):
+            return None
     # A skewed scan is turned straight first: ruling detection looks for straight runs, and at a
     # degree of skew a ruling leaves its pixel row before it is long enough to count (set C's heavily
     # skewed table scans had no table found at all). Every box this page records is turned back.

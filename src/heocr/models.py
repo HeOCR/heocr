@@ -49,6 +49,9 @@ class ReleasedModel:
         return public_model_id(self.name)
 
 
+NUMERIC_LATTICE_SHA256 = "2c3f55c0131a3337ad1da993ebc96e6e5e884c36b4f7fc1599f6a871669d836b"
+
+
 # Public names are versioned independently from the engine and bundle filenames.
 MODEL_IDENTITIES = {
     "heocr_modern_measured": ("heocr-tess-modern", "v1.0", "heocr-modern-measured"),

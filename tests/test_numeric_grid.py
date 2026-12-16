@@ -75,7 +75,7 @@ class NumericGridTest(unittest.TestCase):
                     self.assertIn("ocr_numeric_grid", table.flags)
                     self.assertEqual(heocr.validate(doc.to_dict()), [])
 
-    def test_requires_local_fallback(self):
+    def test_requires_ocr(self):
         self.assertTrue(_parser().parse_args(["--ocr-numeric-grid", "scan.pdf"]).ocr_numeric_grid)
         with self.assertRaisesRegex(ValueError, "ocr_numeric_grid needs OCR"):
-            heocr.extract(b"", ocr_numeric_grid=True)
+            heocr.extract(b"", ocr=False, ocr_numeric_grid=True)

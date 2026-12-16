@@ -1,0 +1,12 @@
+HeOCR numeric lattice v1 (numeric_lattice.json)
+Copyright (c) 2026 HeOCR maintainers
+
+This classifier is licensed under the Apache License, Version 2.0. See LICENSE.
+SHA-256 2c3f55c0131a3337ad1da993ebc96e6e5e884c36b4f7fc1599f6a871669d836b, 6,252 bytes.
+
+HeOCR fitted three linear classifiers from scratch using transferred table geometry on
+20 printed training scans. Two score separator positions. The third estimates the logical
+column order. The file holds numeric coefficients and scaling factors. It contains no
+document images or cell text. Development pages were excluded from fitting.
+
+Training tools: NumPy and SciPy (BSD-3-Clause).

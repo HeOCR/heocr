@@ -77,12 +77,17 @@ def _quality(result):
 
 
 def table_turn(engine, image, dpi, stop):
-    """Turn only on a clear numeric win. Do not leak probe language state to the page read."""
+    """Explicit orientation check. Preserve the original page when unsure."""
+    return numeric_turn(engine, image, dpi, stop) or 0
+
+
+def numeric_turn(engine, image, dpi, stop) -> int | None:
+    """Distinguish supported upright numbers from a page with no numeric evidence."""
     if min(image.size) < 160 or stop():
-        return 0
+        return None
     bands = projection(image)
     if not bands:
-        return 0
+        return None
     angle, horizontal, vertical = bands
     patch = _patch(image, angle)
     scores = []
@@ -90,7 +95,7 @@ def table_turn(engine, image, dpi, stop):
     try:
         for degrees in (0, 180, 90, 270):
             if stop():
-                return 0
+                return None
             engine.hebrew_page = None
             sample = turned(patch, degrees) if degrees else patch
             quality, numbers = _quality(engine.recognize(sample, dpi=dpi, psm=6))
@@ -99,9 +104,9 @@ def table_turn(engine, image, dpi, stop):
             weight = 1 + .1 * strength / max(horizontal, vertical, 1e-6)
             scores.append((quality * weight, numbers, degrees))
     except OcrUnavailable:
-        return 0
+        return None
     finally:
         engine.hebrew_page = previous
     scores.sort(reverse=True)
     score, count, degrees = scores[0]
-    return degrees if count >= 8 and score > 1.15 * scores[1][0] and not stop() else 0
+    return degrees if count >= 8 and score > 1.15 * scores[1][0] and not stop() else None
