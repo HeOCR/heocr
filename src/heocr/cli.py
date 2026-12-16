@@ -240,6 +240,10 @@ def _parser() -> argparse.ArgumentParser:
                         help="take stamps, pens and shading in another ink out before reading: coloured ink only (default), or all, with paler ink and grey shading")
     parser.add_argument("--ocr-recover-lines", action=argparse.BooleanOptionalAction, default=True,
                         help="recover missed OCR lines in all image formats, and short text left out of scans (default: on)")
+    parser.add_argument("--ocr-numeric-lattice", metavar="FILE",
+                        help="refine dense numeric scans with a local JSON lattice model (enables grid and turns)")
+    parser.add_argument("--ocr-numeric-lattice-sha256", metavar="HEX",
+                        help="required SHA-256 of the local numeric lattice model")
     parser.add_argument("--ocr-numeric-grid", action="store_true",
                         help="try dense numeric rows and columns before local TableFormer (default: off)")
     parser.add_argument("--ocr-table-turns", action="store_true",
@@ -506,6 +510,8 @@ def _main(argv: list[str] | None = None) -> int:
                 ocr_scan_tables=args.ocr_scan_tables,
                 ocr_table_turns=args.ocr_table_turns,
                 ocr_numeric_grid=args.ocr_numeric_grid,
+                ocr_numeric_lattice=args.ocr_numeric_lattice,
+                ocr_numeric_lattice_sha256=args.ocr_numeric_lattice_sha256,
                 ocr_phone_max_edge=args.ocr_phone_max_edge,
                 profile=args.profile,
                 ocr_phone_latin_edges=args.ocr_phone_latin_edges,
