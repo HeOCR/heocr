@@ -80,6 +80,18 @@ class FurnitureTest(unittest.TestCase):
         self.assertNotIn("עמוד 2", body)
         self.assertIn("עמוד 2", rest)
 
+    def test_a_one_page_documents_lone_page_number_is_furniture(self) -> None:
+        # One page repeats nothing; its page number alone in the top band, over running text, is still furniture.
+        body = lines_block(BODY * 3, top=700)
+        doc = extract([PdfPage(lines=body + [TextLine("7", 60, 815, rtl=False)])])
+        number = [b for b in doc.blocks if b.text.strip() == "7"]
+        self.assertEqual([b.role for b in number], ["header"])
+        self.assertNotIn("7", "".join(b.text for b in doc.blocks if b.role == "body"))
+
+    def test_a_lone_number_over_little_text_stays_in_the_body(self) -> None:
+        doc = extract([PdfPage(lines=lines_block(BODY[:1], top=700) + [TextLine("7", 60, 815, rtl=False)])])
+        self.assertEqual({b.role for b in doc.blocks if b.text.strip() == "7"}, {"body"})
+
     def test_needs_three_pages_or_a_majority(self) -> None:
         pages = [tender_page(1), tender_page(2)] + [tender_page(n, header=False) for n in range(3, 6)]
         doc = extract(pages)  # 2 of 5 pages: neither 3 nor a majority

@@ -6,6 +6,17 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Paragraphs across columns.** The paragraph view put an empty line between two columns wherever it did not join
+  them, even mid-sentence. It now leaves none when the column's last line ends no sentence and the next column starts
+  with no first-line indent, or, where paragraphs are indented, when that last line runs to the edge. A column's last
+  line that stops short only because the next column's first word did not fit counts as full. On a one-page PDF a
+  lone page number in the top or bottom band is page furniture, so it no longer sits between a column and the next.
+  Within a column, fewer paragraphs are cut: points and accents (niqqud) no longer count as letters when line sizes
+  are compared; a line that starts with a dash or a number only because the text wrapped there is not a list item;
+  two full lines that each end a sentence, or two long lines that start with one word, are no longer taken for
+  entries without a third; and a line's size is raised to its column's usual one only in a column of at least three
+  long lines.
+
 - **Fewer paragraphs cut in two on scanned pages.** A printed line with no tall or deep letter gets a lower box from
   OCR, and the paragraph view measured it by its own box: its letters looked spread apart and the next line too far
   below, so the paragraph was cut there. A line's size is now at least 0.8 of its column's usual one, and letter

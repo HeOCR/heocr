@@ -159,6 +159,48 @@ class ParagraphsTest(unittest.TestCase):
         text = make([block(first), block(second)]).text
         self.assertEqual(text, f"{text_of(GARDEN)}\n\n{text_of(BAKERY)}\n")
 
+    def test_a_sentence_goes_on_from_a_column_whose_last_line_stops_short(self) -> None:
+        # Set ragged: the column's last line stops short of the edge only because the next column's first word did not fit.
+        first = paragraph(GARDEN[:2], 100, ending=False)
+        end, top, start, bottom = first[-1][1]
+        first[-1] = (first[-1][0], [end + 3 * CHAR, top, start, bottom])
+        second = paragraph(GARDEN[2:], 100, right=SECOND) + paragraph(BAKERY, 100 + 3 * PITCH, right=SECOND, indent=3 * CHAR)
+        self.assertEqual(make([block(first), block(second)]).text, f"{text_of(GARDEN)}\n\n{text_of(BAKERY)}\n")
+
+    def test_two_long_lines_that_start_with_one_word_are_running_text(self) -> None:
+        lines = ["הילדים רצו אל השדה הגדול שמאחורי הבית הישן, ושם שיחקו", "עם הכדור האדום עד שהשמש החלה לשקוע מאחורי ההרים, ואז",
+                 "עם הכלב הקטן חזרו כולם הביתה בשקט, עייפים ושמחים מאוד", "אחרי ארוחת הערב."]
+        self.assertEqual(make(each(paragraph(lines, 100))).text, f"{text_of(lines)}\n")
+
+    def test_no_empty_line_where_a_sentence_goes_on_in_a_narrower_column(self) -> None:
+        # The next column is narrower, so its first line is not joined; its sentence still goes on there, unindented.
+        first = paragraph(GARDEN[:2], 100, ending=False)
+        second = paragraph(GARDEN[2:], 100, right=SECOND) + paragraph(BAKERY, 100 + 3 * PITCH, right=SECOND, indent=3 * CHAR)
+        second = [(text, [end + 14 * CHAR if end < SECOND - WIDTH + 1 else end, top, start, bottom]) for text, (end, top, start, bottom) in second]
+        self.assertEqual(make([block(first), block(second)]).text.count("\n\n"), 1)
+
+    def test_pointed_letters_take_no_more_room(self) -> None:
+        pointed = "".join(ch + "\u05b8" if "\u05d0" <= ch <= "\u05ea" else ch for ch in GARDEN[1])  # a point under every letter
+        lines = [GARDEN[0], pointed] + GARDEN[2:]
+        self.assertEqual(make(each(paragraph(lines, 100))).text, f"{text_of(lines)}\n")
+
+    def test_a_dash_that_comes_to_the_start_of_a_line(self) -> None:
+        lines = ["הדייג חזר אל החוף עם רשת כבדה ומלאה בדגים קטנים", "– וכולם ידעו שזה היה יום טוב במיוחד, בשבילו ובשביל",
+                 "המשפחה כולה."]
+        self.assertEqual(make(each(paragraph(lines, 100))).text, f"{text_of(lines)}\n")
+
+    def test_two_full_lines_may_end_sentences_by_chance(self) -> None:
+        lines = ["השמש זרחה מעל הכפר הקטן והאנשים יצאו לעבודה מוקדם.", "גם הילדים קמו מוקדם ורצו אל השדה הפתוח מעבר לגבעה.",
+                 "שם שיחקו עד הצהריים, ואז חזרו הביתה לאכול ולנוח", "עד הערב."]
+        self.assertEqual(make(each(paragraph(lines, 100))).text, f"{text_of(lines)}\n")
+
+    def test_a_sentence_may_end_at_the_end_of_a_column_where_paragraphs_are_indented(self) -> None:
+        # Paragraphs here start with an indent: the next column starts with none, so the paragraph goes on there.
+        column = paragraph(RIVER, 100, indent=3 * CHAR) + paragraph(GARDEN[:2] + ["את הרעפים אחד אחד עד שמצא לבסוף את הסדק הדק בגג."],
+                                                                     100 + 3 * PITCH, indent=3 * CHAR, ending=False)
+        other = paragraph(BAKERY, 100, right=SECOND)
+        self.assertEqual(make([block(column), block(other)]).text.count("\n\n"), 1)
+
     def test_a_finished_sentence_ends_the_paragraph_at_the_end_of_a_column(self) -> None:
         column = paragraph(GARDEN[:2] + ["את הרעפים אחד אחד עד שמצא לבסוף את הסדק הדק בגג."], 100, ending=False)
         other = paragraph(BAKERY[:3], 100, right=SECOND, ending=False)
