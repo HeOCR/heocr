@@ -38,6 +38,7 @@ from __future__ import annotations
 import copy
 import re
 import statistics
+import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -64,6 +65,9 @@ SPREAD = 1.45  # times the usual width of a letter: a line with wide gaps in it 
 OVERLAP = 0.5  # of the narrower line: two lines this much above one another are in one column
 MIN_SLOPE, MAX_SLOPE = 0.004, 0.15  # of a page turned a little: less does not matter, more is not a small turn
 SIZED = 12  # letters a line needs for its height to say its size: a short one may have no tall letter
+FIT = 1.25  # a word's width over the line's average letter's: its spaces are narrower than letters
+NEAR = 3  # lines on each side where another marker makes a list
+USUAL = 3  # long lines a run needs for its median size to be its usual one
 LOW = 0.8  # of its column's usual line size: a line's own box says no less (it may have no tall or deep letter)
 
 NUMBERS = 3  # a line with this many words that hold digits, and a third of its words so, is a row of a table
@@ -114,9 +118,14 @@ class _Line:
         return self.end - self.start
 
     @property
+    def letters(self) -> int:
+        """How many letters take room in it: points and accents (niqqud, cantillation) are set over or under a letter."""
+        return max(sum(1 for ch in self.text if not unicodedata.combining(ch)), 1)
+
+    @property
     def letter(self) -> float:
         """The width of its average letter, in line sizes."""
-        return self.width / max(len(self.text), 1) / self.size
+        return self.width / self.letters / self.size
 
 
 # A PDF's text layer keeps the printed lines but not its paragraphs: the reader splits a column only where a wider gap
@@ -212,11 +221,11 @@ def _measure(lines: list[_Line]) -> None:
     # is at least LOW of its column's usual one, and its letters' width is measured in the usual size. Otherwise its
     # letters would look spread apart, and the next line too far below it.
     heights = {key: statistics.median(line.size for line in run if len(line.text) >= SHORTEST)
-               for key, run in runs.items() if any(len(line.text) >= SHORTEST for line in run)}
+               for key, run in runs.items() if sum(len(line.text) >= SHORTEST for line in run) >= USUAL}
     for line in lines:
         if line.run in heights:
             line.size = max(line.size, LOW * heights[line.run])
-    spread = {id(line): line.width / max(len(line.text), 1) / heights.get(line.run, line.size) for line in lines}
+    spread = {id(line): line.width / line.letters / heights.get(line.run, line.size) for line in lines}
     pages: dict[int | None, list[float]] = {}
     for line in lines:
         if len(line.text) >= SHORTEST:
@@ -226,13 +235,21 @@ def _measure(lines: list[_Line]) -> None:
         line.plain = not (line.rows or _row(line.text) or _LEADER.search(line.text)
                           or (len(line.text) >= SHORTEST and spread[id(line)] > SPREAD * usual[line.page]))
     for run in runs.values():
-        for a, b in zip(run, run[1:]):
-            if _first_word(a.text) == _first_word(b.text) and _first_word(a.text):
-                a.plain = b.plain = False  # rows that start alike: a form, a table, a list, a refrain
+        firsts = [_first_word(line.text) for line in run]
+        for k, (a, b) in enumerate(zip(run, run[1:])):
+            if not firsts[k] or firsts[k] != firsts[k + 1]:
+                continue
+            # Rows that start alike: a form, a table, a list, a refrain. Two long lines of running text may start with
+            # one word by chance ("של", "על"); three in a row, or two short ones, do not.
+            third = (k + 2 < len(run) and firsts[k + 2] == firsts[k]) or (k > 0 and firsts[k - 1] == firsts[k])
+            if third or len(a.text) < LONG or len(b.text) < LONG:
+                a.plain = b.plain = False
+    # The line read after the last line of a column: the top of the next column, where its sentence may go on.
+    after = {id(a): b for a, b in zip(lines, lines[1:]) if a.run != b.run}
     for run in runs.values():
         for i, line in enumerate(run):
             if line.plain and len(line.text) >= SHORTEST:
-                line.prose, line.solid = _full(run, i)
+                line.prose, line.solid = _full(run, i, after)
 
 
 def _first_word(text: str) -> str:
@@ -241,7 +258,7 @@ def _first_word(text: str) -> str:
     return word if len(word) > 1 else ""
 
 
-def _full(run: list[_Line], i: int) -> tuple[bool, bool]:
+def _full(run: list[_Line], i: int, after: dict | None = None) -> tuple[bool, bool]:
     """Whether line ``i`` runs to the far edge of a column of running text (other lines near it do too), and whether
     most lines of the column do."""
     line = run[i]
@@ -250,7 +267,7 @@ def _full(run: list[_Line], i: int) -> tuple[bool, bool]:
     far = _far_edge([run[j] for j in column])
     if far is None:
         return False, False
-    full = [j for j in column if _reaches(run, j, far)]
+    full = [j for j in column if _reaches(run, j, far, after)]
     if i not in full:
         return False, False
     solid = len(full) >= FULL_LINES and len(full) >= FULL_SHARE * len(column)
@@ -265,14 +282,16 @@ def _far_edge(column: list[_Line]) -> float | None:
     return ends[0] if len(ends) == 2 or ends[0] - ends[1] <= INDENT * column[0].size else ends[1]
 
 
-def _reaches(run: list[_Line], i: int, far: float) -> bool:
-    """Whether the line runs to the far edge, or stops short only because the next word did not fit."""
+def _reaches(run: list[_Line], i: int, far: float, after: dict | None = None) -> bool:
+    """Whether the line runs to the far edge, or stops short only because the next word did not fit. The next word of a
+    column's last line is the first one of the line read after it (``after``)."""
     line = run[i]
     short = far - line.end
     if short <= EDGE * line.size:
         return True
-    words = run[i + 1].text.split() if i + 1 < len(run) else []
-    return bool(words) and short <= (len(words[0]) + 1) * line.width / max(len(line.text), 1)
+    following = run[i + 1] if i + 1 < len(run) else (after or {}).get(id(line))
+    words = following.text.split() if following is not None else []
+    return bool(words) and short <= FIT * (len(words[0]) + 1) * line.width / line.letters
 
 
 def _row(text: str) -> bool:
@@ -293,7 +312,7 @@ def _same_size(a: _Line, b: _Line) -> bool:
     if min(len(a.text), len(b.text)) < SIZED:
         return b.bottom - b.top <= 1.5 * SAME_SIZE * (a.bottom - a.top)
     taller = (b.bottom - b.top) / (a.bottom - a.top)
-    wider = (b.width / len(b.text)) / (a.width / len(a.text))  # letters as wide are of one size, whatever the boxes' heights
+    wider = (b.width / b.letters) / (a.width / a.letters)  # letters as wide are of one size, whatever the boxes' heights
     return max(wider, 1 / wider) <= SPREAD and not (taller > SAME_SIZE and wider > WIDER or 1 / taller > SAME_SIZE and 1 / wider > WIDER)
 
 
@@ -314,7 +333,7 @@ def _start_alike(lines: list[_Line], i: int) -> bool:
 def _runs_on(lines: list[_Line], i: int) -> bool:
     """Whether line ``i`` and the next one are lines of one paragraph, in one column."""
     a, b = lines[i], lines[i + 1]
-    if not a.prose or b.rows or _MARKER.match(b.text) or _row(b.text) or _LEADER.search(b.text):
+    if not a.prose or b.rows or _MARKER.match(b.text) and not _wrapped(lines, i) or _row(b.text) or _LEADER.search(b.text):
         return False
     if not b.plain:
         return False
@@ -322,11 +341,28 @@ def _runs_on(lines: list[_Line], i: int) -> bool:
         return False  # two rows of a form; two entries of a table of contents or a price list
     if _finished(a.text) and not b.prose and (not _finished(b.text) or b.text.rstrip(_MARKS + " ").endswith(":")):
         return False  # a heading, or the line over the signatures, under a paragraph whose last line happens to be full
-    if _finished(a.text) and _finished(b.text) and b.prose or _NUMBERED.match(a.text) and _NUMBERED.match(b.text):
+    if _finished(a.text) and _finished(b.text) and b.prose and _third_entry(lines, i) or _NUMBERED.match(a.text) and _NUMBERED.match(b.text):
         return False  # lines that each end a sentence or start with a number: entries
     step = b.middle - a.middle
     apart = LOOSE if a.solid else WIDE if len(a.text) >= 2 * LONG else TIGHT
     return step <= min(GAP * a.pitch, apart * a.size) and _same_size(a, b) and _start_alike(lines, i)
+
+
+def _wrapped(lines: list[_Line], i: int) -> bool:
+    """Whether what starts the line after ``i`` as a list's marker does ("– ", "12) ", "2.5 ") only came to the start of a
+    line in running text: line ``i`` is full and ends no sentence and no lead-in (":"), and no line near it starts so."""
+    a = lines[i]
+    if not a.prose or _finished(a.text) or a.text.rstrip(_MARKS + " ").endswith(":"):
+        return False
+    near = [line for line in lines[max(0, i - NEAR):i + 2 + NEAR] if line.run == a.run]
+    return sum(1 for line in near if _MARKER.match(line.text)) == 1
+
+
+def _third_entry(lines: list[_Line], i: int) -> bool:
+    """Whether the lines around ``i`` and the next, both full and each ending a sentence, have a third such line beside
+    them: one sentence to a line, as entries are. Two full lines of a paragraph may end sentences by chance."""
+    beside = [lines[k] for k in (i - 1, i + 2) if 0 <= k < len(lines) and lines[k].run == lines[i].run]
+    return any(_finished(line.text) for line in beside)
 
 
 def _carries_on(a: _Line, b: _Line) -> bool:
@@ -336,8 +372,27 @@ def _carries_on(a: _Line, b: _Line) -> bool:
         return False
     if a.page == b.page and b.middle > a.middle:
         return False  # not the top of another column
-    letters = (b.width / len(b.text)) / (a.width / len(a.text))
+    letters = (b.width / b.letters) / (a.width / a.letters)
     return _same_size(a, b) and max(letters, 1 / letters) <= SAME_SIZE and abs(a.width - b.width) <= INDENT * a.size
+
+
+def _goes_on(lines: list[_Line], i: int) -> bool:
+    """Whether line ``i``, the last of a column, ends no sentence or runs to the column's edge, and the next column starts
+    with no first-line indent: what the reader does not join (the two are not alike enough, or a sentence ends right at
+    the end of the column) still gets no empty line between them. A paragraph that starts a column is indented."""
+    a, b = lines[i], lines[i + 1]
+    c = lines[i + 2] if i + 2 < len(lines) else None
+    if a.run == b.run or c is None or c.run != b.run or not a.plain or len(a.text) < SHORTEST:
+        return False
+    if _finished(a.text) and not (a.prose and _indented(lines, {a.run, b.run})) or _MARKER.match(b.text) or not b.plain:
+        return False
+    return abs(b.start - c.start) <= ALIKE * b.size
+
+
+def _indented(lines: list[_Line], runs: set[int]) -> bool:
+    """Whether paragraphs in these columns start with a first-line indent: then one that starts a column does too."""
+    return any(a.run in runs and b.run == a.run and ALIKE * a.size < a.start - b.start <= INDENT * a.size
+               for a, b in zip(lines, lines[1:]))
 
 
 def _relations(lines: list[_Line]) -> list[str]:
@@ -361,7 +416,7 @@ def _relations(lines: list[_Line]) -> list[str]:
             continue
         joined = "join" in out[max(0, i - 1):i + 2]  # a paragraph ends or starts here
         far = a.run == b.run and a.pitch is not None and b.middle - a.middle > 1.25 * GAP * a.pitch
-        if far or joined and not (listed and marker):
+        if (far or joined and not (listed and marker)) and not _goes_on(lines, i):
             out[i] = "break"
         listed = marker
     return out

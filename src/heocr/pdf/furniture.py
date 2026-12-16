@@ -42,6 +42,8 @@ _OFFICIAL_NAME = r"(?:קובץ\s+התקנות|ספר\s+החוקים|ילקוט\s
 _OFFICIAL_TITLE = re.compile(_OFFICIAL_NAME)
 _OFFICIAL_IMPRINT = re.compile(_OFFICIAL_NAME + r"\s+[0-9]")
 _FOLIO = re.compile(r"[0-9]{1,6}")
+_BARE_FOLIO = re.compile(r"[-\u2013\u2014(\[]? ?# ?[-\u2013\u2014)\]]?")  # "3", "- 3 -", "[3]": a page number alone (digits as #)
+SINGLE_PAGE_BODY_LINES = 5  # lines of a one-page document between its margin bands, for its lone page number to be furniture
 
 
 def _pattern(text: str) -> str:
@@ -87,6 +89,14 @@ def mark_furniture(doc: Document) -> int:
         key for key, pages in seen.items()
         if (len(pages) >= MIN_PAGES or (len(pages) >= 2 and len(pages) > total / 2)) and _numbers_fit(key[1], numbers[key])
     }
+    if total == 1:
+        # One page repeats nothing. Its page number still stands alone in a margin band, over or under the body: a
+        # lone number of at most four digits there is furniture when the page has running text between the bands.
+        body_lines = sum(1 for block in doc.blocks if block.source == "text_layer" and block.role == "body" and block.lines
+                         for line in block.lines if _band(line.bbox, heights.get(block.page, 0.0)) is None)
+        if body_lines >= SINGLE_PAGE_BODY_LINES:
+            accepted |= {key for key in seen if _BARE_FOLIO.fullmatch(key[1]) and all(
+                len(found) == 1 and len(found[0]) <= 4 for found in numbers[key])}
     if not accepted:
         return 0
     furniture: dict[int, dict[int, str]] = defaultdict(dict)
