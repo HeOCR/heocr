@@ -4428,6 +4428,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         if scantables.available():
             scan_boxes = scantables.page_boxes(image, as_scanned, scanned_turn)
+            scan_boxes = scantables.compatible_boxes(scan_boxes, [grid.bbox for grid in grids], scale)
             # An open frame with full inner rules leaves a closed grid of its inner cells only: the box's table takes it.
             kept_grids = [grid for grid in grids if not scantables.part_of(grid.bbox, scan_boxes, scale)]
             if len(kept_grids) < len(grids):

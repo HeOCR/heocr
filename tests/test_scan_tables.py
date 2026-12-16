@@ -89,6 +89,24 @@ class GeometryTest(unittest.TestCase):
         self.assertFalse(scantables.part_of([110, 110, 890, 790], box, 1.0))  # the whole table: a ruled grid
         self.assertFalse(scantables.part_of([350, 700, 650, 950], box, 1.0))  # mostly outside
 
+    def test_short_field_does_not_disappear_inside_a_large_proposal(self):
+        # Boxes in pixels, grids in points. A form field and a tall grid share one
+        # proposal. Discard it before either grid can be removed from the OCR mask.
+        broad = (0.96, [0, 0, 800, 1000])
+        other = (0.55, [900, 0, 1600, 1000])
+        fields = [[40, 300, 100, 320], [150, 20, 250, 490]]
+        kept = scantables.compatible_boxes([broad, other], fields, 2.0)
+        self.assertEqual(kept, [other])
+        self.assertFalse(any(scantables.part_of(grid, kept, 2.0) for grid in fields))
+
+    def test_open_frame_keeps_inner_columns_and_unrelated_boxes(self):
+        boxes = [(0.7, [0, 0, 1000, 1000])]
+        inner = [250, 200, 750, 800]  # exactly the vertical rule threshold
+        kept = scantables.compatible_boxes(boxes, [inner, [960, 100, 1120, 140]], 1.0)
+        self.assertEqual(kept, boxes)
+        self.assertTrue(scantables.part_of(inner, kept, 1.0))
+        self.assertEqual(scantables.compatible_boxes(boxes, [], 1.0), boxes)
+
     def test_turned_box(self):
         self.assertEqual(scantables.turned_box([10, 20, 30, 40], (100, 100), 0.0), [10, 20, 30, 40])
         # A quarter turn anticlockwise about the centre takes the top left corner to the bottom left.
