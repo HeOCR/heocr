@@ -468,40 +468,49 @@ class _Reader:
             kind = "heading" if heading else ("list_item" if label_text else "text")
             if not paged:
                 text = text.replace("\f", "\n")  # a break in a note or a cell is only a line break there
-            # An explicit page break splits the paragraph: each part is a block on its own
-            # page, the label and heading stay with the first part.
+            # A leading page break can leave segment zero empty. Keep the heading
+            # and its label on the first part with title text, once per paragraph.
             segments = text.split("\f")
+            first = 0
+            if len(segments) > 1:
+                if heading:
+                    first = next(i for i, part in enumerate(segments) if _LETTER.search(part))
+                else:
+                    first = next((i for i, part in enumerate(segments) if part.strip()), 0)
             start = 0
             for index, segment in enumerate(segments):
+                primary = index == first
                 end = start + len(segment)
+                # A reference immediately before the break is at end. The next
+                # segment starts at end + 1, so this offset belongs here alone.
                 refs = [
                     {**ref, "offset": ref["offset"] - start}
                     for ref in para.note_refs
-                    if start <= ref["offset"] < end or (index == len(segments) - 1 and ref["offset"] == end)
+                    if start <= ref["offset"] <= end
                 ]
                 runs = [
                     {**run, "start": max(run["start"], start) - start, "end": min(run["end"], end) - start}
                     for run in para.bidi_runs
                     if max(run["start"], start) < min(run["end"], end)
                 ]
-                if segment or refs or (index == 0 and label is not None):
+                if segment or refs or (primary and label is not None):
                     out.append(
                         Block(
-                            kind=kind if index == 0 else "text",
+                            kind=kind if primary else "text",
                             text=segment,
                             role=role,
                             source="office_xml",
                             tool=TOOL,
                             page=self.page + index if paged else None,
-                            level=(outline + 1) if heading and index == 0 else None,
-                            label=(label_text or None) if index == 0 else None,
+                            level=(outline + 1) if heading and primary else None,
+                            label=(label_text or None) if primary else None,
                             note_id=note_id,
                             direction=direction,
                             note_refs=refs or None,
-                            fields=cached_fields(para.field_events) if para.field_events and index == 0 else None,
+                            fields=cached_fields(para.field_events) if para.field_events and primary else None,
                             bidi_runs=runs or None,
-                            repairs=block_repairs if index == 0 else [],
-                            flags=flags if index == 0 else [],
+                            repairs=block_repairs if primary else [],
+                            flags=flags if primary else [],
                         )
                     )
                 start = end + 1

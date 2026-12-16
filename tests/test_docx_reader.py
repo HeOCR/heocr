@@ -283,6 +283,83 @@ class DocxRobustnessTest(unittest.TestCase):
             self.assertIn("explicit_page_breaks", page["flags"])
         self.assertEqual([(b["text"], b["page"]) for b in record["blocks"]], [("ראשון", 0), ("שני", 1)])
 
+    def test_inline_break_before_title_matches_page_break_before(self) -> None:
+        title = "פרק שני"
+        inline = para('<w:r><w:br w:type="page"/><w:t>פרק שני</w:t></w:r>', outline=1)
+        before = para(title, outline=1).replace("<w:pPr>", "<w:pPr><w:pageBreakBefore/>", 1)
+        for paragraph in (inline, before):
+            with self.subTest(paragraph=paragraph):
+                doc = heocr.extract(Docx(body=[para("פתיחה"), paragraph]).build(), ocr=False)
+                self.assertEqual([(b.page, b.kind, b.level, b.text) for b in doc.blocks],
+                                 [(0, "text", None, "פתיחה"), (1, "heading", 2, title)])
+                self.assertEqual(doc.text, "פתיחה\fפרק שני\n")
+                self.assertIn("## פרק שני", doc.markdown)
+
+    def test_leading_break_keeps_list_label_with_item_and_preserves_empty_item(self) -> None:
+        br = '<w:r><w:br w:type="page"/></w:r>'
+        source = Docx(
+            abstracts=[abstract_num(0, [lvl(0)])],
+            nums=[num(1, 0)],
+            body=[para(br, "פריט", num_id=1), para(br, num_id=1), para("סוף", num_id=1)],
+        ).build()
+        doc = heocr.extract(source, ocr=False)
+        self.assertEqual([(b.page, b.kind, b.label, b.text) for b in doc.blocks], [
+            (1, "list_item", "1.", "פריט"), (1, "list_item", "2.", ""), (2, "list_item", "3.", "סוף"),
+        ])
+
+    def test_heading_after_leading_break_keeps_its_level_and_number_once(self) -> None:
+        br = '<w:r><w:br w:type="page"/></w:r>'
+        source = Docx(
+            styles=[style("Section", "Section", outline=1, num_id=1)],
+            abstracts=[abstract_num(0, [lvl(0)])],
+            nums=[num(1, 0)],
+            body=[para("פתיחה"), para(br, br, "אֲבַן־דרך – א", br, "המשך", style="Section"),
+                  para("הכותרת הבאה", style="Section")],
+        ).build()
+        doc = heocr.extract(source, ocr=False)
+        self.assertEqual([(b.page, b.kind, b.level, b.label, b.text) for b in doc.blocks], [
+            (0, "text", None, None, "פתיחה"),
+            (2, "heading", 2, "1.", "אֲבַן־דרך – א"),
+            (3, "text", None, None, "המשך"),
+            (3, "heading", 2, "2.", "הכותרת הבאה"),
+        ])
+        self.assertEqual([p["class"] for p in doc.to_dict()["pages"]], ["T1", "empty", "T1", "T1"])
+        self.assertIn(r"## 1\. אֲבַן־דרך – א", doc.markdown)
+        back = heocr.extract(doc.to_docx(), ocr=False)
+        self.assertEqual([(b.text, b.level) for b in back.blocks if b.kind == "heading"],
+                         [("1. אֲבַן־דרך – א", 2), ("2. הכותרת הבאה", 2)])
+
+    def test_page_breaks_do_not_promote_whitespace_toc_or_numeric_outlines(self) -> None:
+        br = '<w:r><w:br w:type="page"/></w:r>'
+        source = Docx(
+            styles=[style("TOC1", "toc 1", outline=0)],
+            body=[para("\t", br, "כותרת", outline=0), para(br, "תוכן", style="TOC1"),
+                  para(br, "123", outline=0)],
+        ).build()
+        doc = heocr.extract(source, ocr=False)
+        self.assertEqual([(b.text, b.kind, b.page) for b in doc.blocks], [
+            ("\t", "text", 0), ("כותרת", "heading", 1), ("תוכן", "text", 2), ("123", "text", 3),
+        ])
+
+    def test_heading_after_page_break_keeps_offsets_and_paragraph_metadata(self) -> None:
+        br = '<w:r><w:br w:type="page"/></w:r>'
+        note = '<w:r><w:footnoteReference w:id="1"/></w:r>'
+        page = '<w:fldSimple w:instr="PAGE">' + run("2") + '</w:fldSimple>'
+        source = Docx(body=[para(br, "פרק \u200f", page, note, br, "המשך", outline=2)], footnotes={1: "הערה"}).build()
+        for repairs in (False, True):
+            with self.subTest(repairs=repairs):
+                doc = heocr.extract(source, ocr=False, docx_fields=True, repairs=repairs)
+                title, continued, _ = doc.blocks
+                text = "פרק 2" if repairs else "פרק \u200f2"
+                self.assertEqual((title.kind, title.level, title.text, title.page), ("heading", 3, text, 1))
+                self.assertEqual(title.note_refs, [{"kind": "footnote", "id": "1", "offset": len(text)}])
+                self.assertEqual(title.fields, [{"kind": "PAGE", "value": "2"}])
+                self.assertEqual(bool(title.repairs), repairs)
+                self.assertIn("has_note_reference", title.flags)
+                self.assertEqual(title.bidi_runs[-1]["end"], len(text))
+                self.assertEqual((continued.kind, continued.level, continued.note_refs), ("text", None, None))
+                self.assertEqual(heocr.validate(doc.to_dict()), [])
+
     def test_empty_explicit_pages_and_unpaged_stories(self) -> None:
         br = '<w:r><w:br w:type="page"/></w:r>'
         body = Docx(
