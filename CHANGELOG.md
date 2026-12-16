@@ -6,6 +6,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Fewer paragraphs cut in two on scanned pages.** A printed line with no tall or deep letter gets a lower box from
+  OCR, and the paragraph view measured it by its own box: its letters looked spread apart and the next line too far
+  below, so the paragraph was cut there. A line's size is now at least 0.8 of its column's usual one, and letter
+  spacing is measured in that usual size.
+
 - **PDF text layers: a first-line indent starts a paragraph.** The PDF reader started a new block only at a wider
   gap, so paragraphs set apart by an indent alone stayed in one block. A line set in by an indent now starts a block
   when it runs to the far edge, the next line returns to the start edge, and the line before ends a sentence short of

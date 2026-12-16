@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import copy
 import re
+import statistics
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -63,6 +64,7 @@ SPREAD = 1.45  # times the usual width of a letter: a line with wide gaps in it 
 OVERLAP = 0.5  # of the narrower line: two lines this much above one another are in one column
 MIN_SLOPE, MAX_SLOPE = 0.004, 0.15  # of a page turned a little: less does not matter, more is not a small turn
 SIZED = 12  # letters a line needs for its height to say its size: a short one may have no tall letter
+LOW = 0.8  # of its column's usual line size: a line's own box says no less (it may have no tall or deep letter)
 
 NUMBERS = 3  # a line with this many words that hold digits, and a third of its words so, is a row of a table
 
@@ -206,14 +208,23 @@ def _measure(lines: list[_Line]) -> None:
             line.size = max(min([line.bottom - line.top, *steps[max(0, i - 1):i + 1]]), 0.01)
             near = sorted(steps[max(0, i - NEAR):i + NEAR])
             line.pitch = near[(len(near) - 1) // 3] if near else None  # the smaller steps: the lines inside a paragraph
+    # A line with no tall or deep letter has a lower box than the lines around it, though its type is as large: its size
+    # is at least LOW of its column's usual one, and its letters' width is measured in the usual size. Otherwise its
+    # letters would look spread apart, and the next line too far below it.
+    heights = {key: statistics.median(line.size for line in run if len(line.text) >= SHORTEST)
+               for key, run in runs.items() if any(len(line.text) >= SHORTEST for line in run)}
+    for line in lines:
+        if line.run in heights:
+            line.size = max(line.size, LOW * heights[line.run])
+    spread = {id(line): line.width / max(len(line.text), 1) / heights.get(line.run, line.size) for line in lines}
     pages: dict[int | None, list[float]] = {}
     for line in lines:
         if len(line.text) >= SHORTEST:
-            pages.setdefault(line.page, []).append(line.letter)
+            pages.setdefault(line.page, []).append(spread[id(line)])
     usual = {page: sorted(letters)[(len(letters) - 1) // 3] for page, letters in pages.items()}
     for line in lines:
         line.plain = not (line.rows or _row(line.text) or _LEADER.search(line.text)
-                          or (len(line.text) >= SHORTEST and line.letter > SPREAD * usual[line.page]))
+                          or (len(line.text) >= SHORTEST and spread[id(line)] > SPREAD * usual[line.page]))
     for run in runs.values():
         for a, b in zip(run, run[1:]):
             if _first_word(a.text) == _first_word(b.text) and _first_word(a.text):

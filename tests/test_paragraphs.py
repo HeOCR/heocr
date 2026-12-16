@@ -398,6 +398,13 @@ class RecordTest(unittest.TestCase):
         lines = parts(self._doc(join=False))["word/document.xml"]
         self.assertEqual(len(re.findall(r"<w:p>", lines)), 8)
 
+    def test_a_line_with_a_low_box_is_not_spread_out(self) -> None:
+        # A line with no tall or deep letter has a lower box; its letters are as wide as the others'.
+        lines = paragraph(GARDEN, 100)
+        text, box = lines[2]
+        lines[2] = (text, [box[0], box[1] + 0.25 * HEIGHT, box[2], box[3] - 0.25 * HEIGHT])
+        self.assertEqual(make(each(lines)).text, f"{text_of(GARDEN)}\n")
+
     def test_other_sources_are_left_as_they_are(self) -> None:
         a = paragraph(GARDEN, 100)
         doc = make([block(a, source="docx")])
