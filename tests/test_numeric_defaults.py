@@ -2,6 +2,8 @@
 from hashlib import sha256
 from io import BytesIO
 import json
+import os
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -10,6 +12,7 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 import heocr
+from heocr import models
 from heocr.cli import _parser
 from heocr.pdf import numeric_grid, numeric_lattice
 from tests.synth.numeric_scan import header_sheet, numeric_sheet
@@ -23,6 +26,8 @@ class DefaultGridTest(unittest.TestCase):
         self.model = Path(self.folder) / "numeric_lattice.json"
         raw = json.dumps(linear(-1)).encode()
         self.model.write_bytes(raw)
+        self.cache = Path(self.folder) / "cache"
+        self.enterContext(patch.object(models, "cache_dir", return_value=self.cache))
         self.enterContext(patch.object(numeric_lattice, "_BUNDLED", self.model))
         self.enterContext(patch.object(numeric_lattice, "SHA256", sha256(raw).hexdigest()))
         numeric_lattice.bundled.cache_clear()
@@ -116,6 +121,59 @@ class DefaultGridTest(unittest.TestCase):
         self.assertIn("ocr_numeric_lattice_unavailable", doc.pages[0].flags)
         self.assertNotIn("numeric_lattice_sha256", doc.options["ocr"])
 
+    def test_missing_install_fetches_only_the_small_companion_and_reuses_it(self):
+        raw = self.model.read_bytes()
+        self.model.unlink()
+        pin = replace(models.NUMERIC_LATTICE, size=len(raw), sha256=sha256(raw).hexdigest())
+        with (
+            patch.dict(os.environ, HF_HUB_OFFLINE="0"),
+            patch.object(models, "NUMERIC_LATTICE", pin),
+            patch("urllib.request.urlopen", return_value=BytesIO(raw)) as fetch,
+        ):
+            doc, _ = self.read()
+            self.assertIn("ocr_numeric_lattice", doc.pages[0].flags)
+            self.assertEqual((self.cache / self.model.name).read_bytes(), raw)
+            numeric_lattice.bundled.cache_clear()
+            self.assertIsNotNone(numeric_lattice.bundled())
+            fetch.assert_called_once_with(pin.url, timeout=3)
+
+    def test_bad_cache_does_not_hide_packaged_model(self):
+        self.cache.mkdir()
+        (self.cache / self.model.name).write_bytes(b"old")
+        with patch("urllib.request.urlopen") as fetch:
+            self.assertIsNotNone(numeric_lattice.bundled())
+            fetch.assert_not_called()
+
+    def test_offline_or_deadline_never_requests_a_missing_file(self):
+        self.model.unlink()
+        for offline, allowed in [("1", True), ("0", False)]:
+            with (
+                patch.dict(os.environ, HF_HUB_OFFLINE=offline),
+                patch("urllib.request.urlopen") as fetch,
+                self.assertLogs(numeric_lattice.__name__, "WARNING") as log,
+            ):
+                self.assertIsNone(numeric_lattice.bundled(allow_download=allowed))
+                self.assertIsNone(numeric_lattice.bundled(allow_download=allowed))
+                self.assertEqual(len(log.output), 1)
+                fetch.assert_not_called()
+
+    def test_failed_or_corrupt_download_logs_once_and_retains_simple_grid(self):
+        self.model.unlink()
+        for failure in [TimeoutError(), BytesIO(b"untrusted"), BytesIO(b"x" * 7000)]:
+            numeric_lattice.bundled.cache_clear()
+            with (
+                patch.dict(os.environ, HF_HUB_OFFLINE="0"),
+                patch("urllib.request.urlopen", side_effect=[failure]) as fetch,
+                self.assertLogs(numeric_lattice.__name__, "WARNING") as log,
+            ):
+                doc, _ = self.read()
+                self.assertIsNone(numeric_lattice.bundled(allow_download=True))
+                self.assertIn("ocr_numeric_lattice_unavailable", doc.pages[0].flags)
+                self.assertIn("ocr_numeric_grid", doc.pages[0].flags)
+                self.assertEqual(len(log.output), 1)
+                self.assertEqual(list(self.cache.iterdir()), [])
+                fetch.assert_called_once()
+
     def test_rejected_turn_does_not_leak_into_fallback(self):
         with patch("heocr.pdf.numeric_grid.reconstruct", return_value=None):
             doc, _ = self.read(turn=90, ocr_try_turns=False)
@@ -125,12 +183,14 @@ class DefaultGridTest(unittest.TestCase):
 
 class ReleaseBundleTest(unittest.TestCase):
     def test_source_staging_checks_the_pin_before_replacing_a_bundle(self):
-        from dataclasses import replace
         from scripts import fetch_models
 
         expected = fetch_models.bundled_models()["numeric_lattice"]
         self.assertEqual(expected.sha256, numeric_lattice.SHA256)
         self.assertEqual(expected.suffix, ".json")
+        self.assertEqual(expected.url, f"https://huggingface.co/HeOCR/heocr-table-models/resolve/"
+                         f"{models.TABLE_MODELS_REVISION}/numeric_lattice.json")
+        self.assertEqual(expected, models.other_files()["numeric_lattice"])
         data = json.dumps(linear()).encode()
         model = replace(expected, sha256=sha256(data).hexdigest(), size=len(data))
         with TemporaryDirectory() as temp:

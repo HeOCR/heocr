@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha256
 import json
+import logging
+import os
+from http.client import HTTPException
 import math
 from pathlib import Path
 import re
@@ -17,6 +20,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from heocr import models
 from heocr.models import NUMERIC_LATTICE_SHA256 as SHA256
 from heocr.pdf.numeric_grid import MAX_COLUMNS, MAX_ROWS, MIN_COLUMNS, MIN_NUMBERS, MIN_ROWS, _number, _peaks
 from heocr.pdf.ocrrows import Piece, TableRows
@@ -81,13 +85,23 @@ def load(path, digest: str) -> Model:
         raise ValueError("invalid numeric lattice model") from None
 
 
-@lru_cache(maxsize=1)
-def bundled() -> Model | None:
-    """Check the packaged file once on the first accepted numeric grid."""
-    try:
-        return load(_BUNDLED, SHA256)
-    except ValueError:
-        return None
+@lru_cache(maxsize=2)
+def bundled(*, allow_download=True) -> Model | None:
+    """Verify the local companion on the first dense grid. Never fetch the large networks."""
+    cached = models.cache_dir() / _BUNDLED.name
+    for path in (cached, _BUNDLED):
+        try:
+            return load(path, SHA256)
+        except ValueError:
+            continue
+    offline = os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "YES", "TRUE", "ON"}
+    if allow_download and not offline:
+        try:
+            return load(models.download("numeric_lattice", timeout=3), SHA256)
+        except (models.ModelError, OSError, HTTPException, ValueError):
+            pass
+    logging.getLogger(__name__).warning("Numeric table classifier unavailable or invalid. Using the simple grid.")
+    return None
 
 
 class Token(NamedTuple):

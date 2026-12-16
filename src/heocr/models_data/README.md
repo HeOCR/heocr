@@ -9,8 +9,10 @@ page is flagged `scan_tables_unavailable`.
 
 The release wheel also includes `numeric_lattice.json`, HeOCR's three linear classifiers for dense
 numeric tables (Apache-2.0, see `NOTICE.numeric_lattice`). The release build verifies its size
-and SHA-256. A checkout without the file keeps the simple grid and header grammar and reports
-`ocr_numeric_lattice_unavailable`. No model is fetched while reading a document.
+and SHA-256. A checkout without a valid local copy can fetch just this file from the pinned
+[table companion](https://huggingface.co/HeOCR/heocr-table-models) on the first supported grid.
+With `HF_HUB_OFFLINE=1`, a time limit or a failed download, the simple grid and grammar remain
+available and the page reports `ocr_numeric_lattice_unavailable`.
 
 The release wheel bundles nine more files here. The release build fetches them by their
 pinned revision (`scripts/fetch_models.py`), checks their size and sha256 against `heocr/models.py`, and

@@ -187,6 +187,12 @@ def candidate(image):
     gray = image.convert("L")
     gray.thumbnail((1400, 1400), Image.Resampling.BOX)
     ink = np.asarray(gray) < 188
+    # Long rulings, stamps and solid fill can also produce regular tracks.
+    # Require repeated glyph strokes in both directions before probing OCR.
+    for view in (ink, ink.T):
+        runs = (view[:, 1:] & ~view[:, :-1]).sum(axis=1)
+        if np.count_nonzero(runs >= 12) < 12:
+            return False
     step = max(4, round(max(ink.shape) / 180))
     for view in (ink, ink.T):
         h, w = view.shape

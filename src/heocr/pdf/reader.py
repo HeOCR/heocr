@@ -4228,7 +4228,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     settings = doc._ocr_settings or {}
     lattice = settings.get("numeric_lattice")
     if lattice is None:
-        lattice = numeric_lattice.bundled()
+        lattice = numeric_lattice.bundled(allow_download=doc._deadline is None)
         if lattice is None:
             flags = flags + ["ocr_numeric_lattice_unavailable"]
     refined = None
@@ -4371,7 +4371,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             signals["ocr_page_turn_degrees"] = quarter_turn
         quarter_read = (image, reading)
     settings = doc._ocr_settings or {}
-    if not (doc._photo or camera_jpeg or hybrid or doc._handwriting or photo_turn or time_up(doc)):
+    if ((settings.get("numeric_grid") or settings.get("auto_numeric"))
+            and not (doc._photo or camera_jpeg or hybrid or doc._handwriting or photo_turn or time_up(doc))):
         if settings.get("numeric_grid") and _numeric_sheet(
                 doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
                 quarter_turn, route_probed):

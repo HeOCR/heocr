@@ -261,6 +261,8 @@ def extract(
     False to disable the numeric path or True to try it without the ink preflight. A weak grid
     leaves ordinary OCR in charge. The bundled lattice scores separators and logical column
     order. ``ocr_numeric_headers`` groups titles and ruled labels by default on a supported grid.
+    If no local classifier verifies, the first accepted grid can fetch the pinned 6,252-byte
+    file. Set ``HF_HUB_OFFLINE=1`` to forbid this. A time limit also disables the fetch.
     To override the bundled model, pass ``ocr_numeric_lattice`` and ``ocr_numeric_lattice_sha256``.
     ``ocr_table_turns`` forces a four-way orientation check even without a table-like ink pattern.
     ``ocr_scan_tables`` (default ``None``: on whenever OCR is) finds tables on scanned pages with a small bundled

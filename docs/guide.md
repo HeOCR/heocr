@@ -12,13 +12,13 @@ pip install heocr
 
 Upgrade with `pip install -U heocr`. The CLI and Python extraction API share one optional, anonymous check for a newer stable GitHub release every 24 hours. The check sends no document, path, user ID or installed version. GitHub can see the connection IP. A notice goes to stderr. Nothing installs automatically. Set `HEOCR_NO_UPDATE_CHECK=1` before running either interface to disable the request entirely. Imports and OCR work offline.
 
-The release wheel is about 97 MB and includes nine model files, so a first read needs no further model download: the default Hebrew recognizer (`heocr-tess-modern-v1.0`), the recognizers of old print, modern literature and pointed print (`heocr-tess-oldprint-v1.2`, `heocr-tess-literature-v1.1`, `heocr-tess-pointed-v1.0`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`), the network that flattens photographed sheets (`heocr-flatten-uvdoc-v1.0`), the [line reader of scans](#the-line-reader-of-scans) (`heocr-reader-modern-v1.0`), the line reader of old, pointed and literary print (`heocr-reader-print-v1.1`) and the handwriting line reader. They are checked against their pinned SHA-256 each time they are used. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. Other models are downloads: `heocr --download-model NAME` (it also accepts a packaged model or a named print kind).
+The release wheel is about 97 MB and includes ten model files, so a first read needs no further model download: the default Hebrew recognizer (`heocr-tess-modern-v1.0`), the recognizers of old print, modern literature and pointed print (`heocr-tess-oldprint-v1.2`, `heocr-tess-literature-v1.1`, `heocr-tess-pointed-v1.0`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`), the network that flattens photographed sheets (`heocr-flatten-uvdoc-v1.0`), the [line reader of scans](#the-line-reader-of-scans) (`heocr-reader-modern-v1.0`), the line reader of old, pointed and literary print (`heocr-reader-print-v1.1`), the handwriting line reader and the [numeric lattice classifier](#dense-numerical-scans). HeOCR checks the pinned SHA-256 before loading a model. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. Other models are downloads: `heocr --download-model NAME` (it also accepts a packaged model or a named print kind).
 
 An install from GitHub (`pip install git+https://github.com/HeOCR/heocr`) has none of these files, because the repository does not hold them. The CLI then warns, uses installed stock Tesseract and records `routed_model_unavailable`; photos are read the ordinary way and flagged `photo_detector_unavailable`. `heocr --download-model` with `heocr-tess-modern-v1.0`, `ppocrv5_mobile_det` and `heocr-reader-modern-v1.0` adds the files one by one. With the recognizer but without the line reader, Tesseract reads scans alone, and the document is flagged `line_reader_unavailable`.
 
 The Python API has the same defaults as the command line. `heocr.extract()` reads with Modern MEASURED (`ocr_model="modern-documents"`, the model `heocr-tess-modern-v1.0`) from `HEOCR_MODELS` or the user model cache, then the copy in the wheel. If that file is unavailable, it falls back to installed stock `heb` and records `routed_model_unavailable`. Use `--ocr-model heb` or `ocr_model="heb"` for explicit stock OCR. Before 0.4.0 the Python default was `heocr_modern_v1`; pass `ocr_model="heocr_modern_v1"` for it, after `heocr --download-model heocr_modern_v1`.
 
-To build a release wheel and source distribution from a clean checkout, fetch the three bundled files first. The script downloads them at their pinned revisions and stops if a size or SHA-256 differs; the files are git-ignored, never committed:
+To build a release wheel and source distribution from a clean checkout, fetch the ten bundled files first. The script downloads them at their pinned revisions and stops if a size or SHA-256 differs; the files are git-ignored, never committed:
 
 ```sh
 python scripts/fetch_models.py             # or: --from /path/to/files, for local copies
@@ -528,18 +528,18 @@ ordinary page reading. Values present in both readings can appear twice in
 text exports. CSV and XLSX still contain the structured table. Perspective-
 distorted phone images skip proposals.
 
-Install the `tables` extra, which adds Docling and PyTorch. With the
-Hugging Face CLI (`hf`), fetch the two model bundles at the pinned revisions.
+For explicit TableFormer proposals, install the `tables` extra, which adds Docling
+and PyTorch. Use the Hugging Face CLI to fetch the [pinned companion](https://huggingface.co/HeOCR/heocr-table-models/tree/069f766fab0d69ae2c92e4ecac8c37d57f938918).
+The optional weights and configuration files total about 384 MB. The automatic
+numeric grid reader works independently of these models.
 
 ```sh
-pip install 'heocr[tables] @ git+https://github.com/HeOCR/heocr.git'
-hf download docling-project/docling-models --revision fc0f2d45e2218ea24bce5045f58a389aed16dc23 \
-  --local-dir table-models/docling-project--docling-models
-hf download docling-project/docling-layout-heron --revision 8f39ad3c0b4c58e9c2d2c84a38465abf757272d8 \
-  --local-dir table-models/docling-project--docling-layout-heron
+pip install 'heocr[tables]'
+hf download HeOCR/heocr-table-models --revision 069f766fab0d69ae2c92e4ecac8c37d57f938918 --local-dir table-models
 ```
 
-Pass the parent directory of the two bundles to the CLI or Python API.
+Pass the root of the companion directory to the CLI or Python API. HeOCR checks both
+weight files and all three configuration files before starting TableFormer.
 To combine table proposals with fast mix v2 on a scanned document, use
 its scanner capture declaration:
 
@@ -1602,10 +1602,16 @@ It applies to page segmentation mode 3 (the default) and the ordinary readers. `
 
 Starting in 0.4.16, OCR automatically tries the bundled numeric lattice and header
 grammar on scans that look like a dense table. No extra model download or TableFormer
-configuration is required for a release install. Source checkouts without the classifier
-retain the simple grid and header grammar and flag `ocr_numeric_lattice_unavailable`.
-Ordinary text, camera images, handwriting and hybrid routes
-keep their existing readers. An image-only PDF with tinted cells can still qualify.
+configuration is required for a release install. Ordinary text, camera images, handwriting
+and hybrid routes keep their existing readers. An image-only PDF with tinted cells can still qualify.
+
+The reader verifies the cache and packaged copy of `numeric_lattice.json`. If neither
+is usable, the first accepted grid can request the 6,252-byte classifier from the
+pinned Hugging Face revision. The request contains no page data. HeOCR checks size
+and SHA-256 before caching. Set `HF_HUB_OFFLINE=1` to prevent the request, or run
+`heocr --download-model numeric_lattice` to prefill the cache. Documents with a time
+limit use local copies only. If the classifier remains unavailable, the reader logs a
+warning, keeps the simpler grid and header grammar, and flags `ocr_numeric_lattice_unavailable`.
 
 The reader looks for repeated groups of ink along either axis. It checks a patch at
 four rotations for confident numbers, then deskews a copy, suppresses long rules and

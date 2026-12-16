@@ -86,7 +86,7 @@ def check_models(require: bool) -> str:
             fail("NOTICE.numeric_lattice does not ship with the package")
         from heocr.pdf.numeric_lattice import bundled as load_lattice
 
-        if load_lattice() is None:
+        if load_lattice(allow_download=False) is None:
             fail("the numeric lattice classifier could not be loaded")
     present = []
     for model in bundled:
