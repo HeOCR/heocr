@@ -86,6 +86,10 @@ rotated patches before table detection. Keep all coordinates in the original pag
 **D3g17.** Try a dense numerical scan as repeated row and column tracks, with local TableFormer
 as the fallback when the grid evidence is weak. Keep the option off by default.
 
+**D3g18.** Refine a supported numeric grid with optional local separator and reading-order
+classifiers, smooth track positions and held-out row prediction. Preserve the simple grid and
+TableFormer fallbacks and require an explicit model digest.
+
 ## Measures
 
 Evaluation measures on D-bench, at pinned commits, following the proposal's §5.4. The relevant measures:

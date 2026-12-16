@@ -1621,6 +1621,44 @@ notes outside the grid remain text. This path estimates the reading direction fr
 marginal labels and uses single cells throughout. Merged headings, blank rows and
 multiple tables can shift addresses. Review numbers against the scan before using them.
 
+#### Optional lattice refinement
+
+For a dense scan with locally fitted separator and reading-order classifiers, supply both
+`ocr_numeric_lattice` (the JSON file) and `ocr_numeric_lattice_sha256` (its trusted SHA-256
+digest). These options enable the numeric grid and four-way turn check together. You still
+need OCR and local TableFormer models. For example, given a model from the fitter below
+and its digest in `LATTICE_SHA256`, run
+
+```sh
+heocr --tables tableformer --tables-models DIR --ocr-numeric-lattice lattice.json \
+  --ocr-numeric-lattice-sha256 "$LATTICE_SHA256" scan.pdf
+```
+
+The fitter compares center, right-edge and decimal alignment. It estimates smooth shifts
+across the page and scores the resulting column positions on rows left out of the fit.
+A separate classifier chooses the logical column order. The page and table carry
+`ocr_numeric_lattice` only when refinement succeeds. A weak fit keeps the simple numeric
+grid. A weak initial grid still goes to the ordinary reader with TableFormer. Check the
+order of columns, totals, blanks and headers against the scan. The model cannot recover
+merged headings reliably and can place a correct number at the wrong address.
+
+The option is off by default. HeOCR ships no lattice weights and makes no download.
+To fit a local model from a source checkout, install SciPy in the training environment
+and run `python scripts/fit_numeric_lattice.py sheets.jsonl lattice.json`. The output
+must be a new file. The script prints the SHA-256 digest. Store it with the model's
+training record. Inference uses NumPy and the existing reader dependencies.
+
+Use authorized training sheets only. Keep all views of development sheets separate.
+Each JSON line describes one sheet in the same upright, deskewed 300 dpi pixel frame,
+with origin at the top left. Use both reading directions across the training set.
+
+- Set `split` to `"train"`, `image` to a grayscale scan path relative to the manifest
+  and `rtl` to a boolean indicating whether the first logical column is on the right.
+- Provide `words` as OCR observations of the form `[center_x, center_y, width, height, text]`.
+- Supply `x` and `y` as ordered lists of column and row boundaries including the outer
+  edges, each `[pixel_position, confidence]` with confidence from 0 to 1. For a curved
+  boundary use its median position. Lower the confidence for uncertain transfers.
+
 ### Latin review on OCR pages
 
 The primary OCR model reads the page. With number checks enabled, the

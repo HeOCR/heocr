@@ -4187,7 +4187,15 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl)
         if not found:
             return False
-    table, rtl = found
+    lattice = (doc._ocr_settings or {}).get("numeric_lattice")
+    refined = None
+    if lattice is not None:
+        from heocr.pdf.numeric_lattice import refine
+
+        refined = refine(result, gray, lattice, lambda: time_up(doc))
+        if time_up(doc):
+            return False
+    table, rtl = refined or found
     taken = {id(line) for line in table.lines}
     top = min(line.bbox[1] for line in table.lines)
     other = [line for line in result.lines if id(line) not in taken]
@@ -4201,6 +4209,9 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     doc.blocks.append(block)
     read += chars + _ocr_blocks(doc, index, engine, OcrResult(after), scale)
     flags = flags + ["ocr_tables", "ocr_numeric_grid"]
+    if refined is not None:
+        block.flags.append("ocr_numeric_lattice")
+        flags.append("ocr_numeric_lattice")
     if page_class == "T4":
         flags.append("text_layer_ignored")
     elif page_class == "T3":

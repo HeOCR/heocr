@@ -143,6 +143,8 @@ def extract(
     ocr_try_turns: bool | None = None,
     ocr_table_turns: bool = False,
     ocr_numeric_grid: bool = False,
+    ocr_numeric_lattice: str | os.PathLike[str] | None = None,
+    ocr_numeric_lattice_sha256: str | None = None,
     ocr_photo_pieces: bool | None = None,
     ocr_line_reader: bool | None = None,
     document_roles: bool = False,
@@ -256,6 +258,8 @@ def extract(
     The configured local OCR route handles pages where hosted reading is unavailable.
     ``ocr_numeric_grid`` (off by default) uses repeated number positions on dense single-table scans.
     It requires ``tables="tableformer"`` and local models for fallback on weak evidence.
+    ``ocr_numeric_lattice`` and ``ocr_numeric_lattice_sha256`` opt into a local JSON model that scores
+    separators and logical column order. This enables both the numeric grid and the four-way turn check.
     ``ocr_table_turns`` (off by default) compares four patch readings on printed scans before table detection.
     A confident numeric winner sets the page turn. This is independent of the ordinary ``ocr_try_turns`` retry.
     ``ocr_scan_tables`` (default ``None``: on whenever OCR is) finds tables on scanned pages with a small bundled
@@ -447,6 +451,10 @@ def extract(
         raise ValueError("max_pages must be a positive integer")
     if tables is not None and (tables != "tableformer" or tables_models is None):
         raise ValueError("tables must be 'tableformer', with tables_models set to the pinned model directory")
+    if (ocr_numeric_lattice is None) != (ocr_numeric_lattice_sha256 is None):
+        raise ValueError("supply both ocr_numeric_lattice and ocr_numeric_lattice_sha256")
+    if ocr_numeric_lattice is not None:
+        ocr_numeric_grid = ocr_table_turns = True
     if time_limit is not None and (
         isinstance(time_limit, bool) or not isinstance(time_limit, (int, float)) or not math.isfinite(time_limit) or time_limit <= 0
     ):
@@ -887,6 +895,11 @@ def extract(
         if enabled and doc._ocr_settings is not None:
             doc._ocr_settings[name] = True
             doc.options["ocr"][name] = True
+    if ocr_numeric_lattice is not None and doc._ocr_settings is not None:
+        from heocr.pdf.numeric_lattice import load
+
+        doc._ocr_settings["numeric_lattice"] = load(ocr_numeric_lattice, ocr_numeric_lattice_sha256)
+        doc.options["ocr"]["numeric_lattice_sha256"] = ocr_numeric_lattice_sha256.lower()
     if ocr_print_dot_leaders is not None and doc._ocr_settings is not None:
         doc._ocr_settings["print_dot_leaders"] = ocr_print_dot_leaders
         doc.options["ocr"]["print_dot_leaders"] = ocr_print_dot_leaders
