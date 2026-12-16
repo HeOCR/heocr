@@ -93,6 +93,7 @@ def extract(
     ocr_model: str | None = DEFAULT_MODEL,
     ocr_pointed: bool = True,
     handwriting_lines: bool = True,
+    handwriting_auto_page: bool = True,
     handwriting_auto_line: bool = False,
     handwriting_nc: bool | str | Path | None = None,
     handwriting_nc_line: bool = False,
@@ -192,6 +193,9 @@ def extract(
     With the default model, raster pages with sustained vowel marks (a sample of up to three pages) are read with
     the pointed model when it is installed (``model_route.reason`` is ``sustained_vowel_marks``); without it, the
     route record suggests installing it. Set ``ocr_pointed=False`` to keep the default model and skip the sample.
+    ``handwriting_auto_page`` compares ordinary Hebrew OCR with handwritten responses on ruled
+    sheets by default. Only the bundled reader is selected automatically. Set it to False to skip
+    this check. Explicit handwriting settings override it. The separate line option
     ``handwriting_lines`` (on by default) reads a one-line image again with the bundled handwriting reader
     (heocr-reader-handwriting v1.2) when the print readers read it badly or not at all, and keeps that reading when
     it holds more Hebrew (``heocr.ocr.handwriting_lines``). Set it to False to keep the print reading always.
@@ -803,6 +807,13 @@ def extract(
         doc._handwriting = (HandwritingPageReader(handwriting) if isinstance(handwriting, HandwritingPageConfig)
                             else HandwritingReader(handwriting))
         doc.options["handwriting"] = handwriting.provenance()
+    if (handwriting_auto_page and handwriting_lines and ocr and ocr_lang == DEFAULT_LANG
+            and (kind.format == "pdf" or kind.format in IMAGE_FORMATS)
+            and default_model and not (handwriting_nc or handwriting_auto_line or fast_mix)
+            and vlm in (None, "auto") and all(x is None for x in (
+                handwriting, hw_page_auto, hybrid, crnn_model, ocr_router, profile, ocr_capture_type,
+                ocr_old_print_model, ocr_line_v6, tables))):
+        hw_page_auto = HandwritingPageConfig("ruled", mode="competing", rectify=True)
     if hw_page_auto is not None:
         doc.options["handwriting"] = hw_page_auto.provenance()
         if hw_page_auto.segmenter in AUTO_SEGMENTERS:

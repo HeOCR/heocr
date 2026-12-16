@@ -1,4 +1,4 @@
-"""Opt-in competition between ordinary OCR and original or straightened handwriting.
+"""Competition between ordinary OCR and original or straightened handwriting.
 
 Compare readings in source coordinates. Scores are heuristic. Audit signals
 contain aggregate measures only.

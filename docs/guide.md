@@ -1193,9 +1193,8 @@ reading can still be wrong. If the check fails, print stays. The page signals re
 The Python equivalent is `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="confident"))`.
 
 Use `--hw-page-mode guarded` for mixed collections where preserving print takes priority.
-Install `heocr[handwriting-guard]` for the offline checks, plus any dependencies of the selected
-segmenter. For example, use `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="guarded"))`.
-The default behavior and explicit `force`, `auto` and `confident` modes are unchanged.
+The offline checks come with HeOCR. Install any dependencies of your selected segmenter. For example, use `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="guarded"))`.
+Explicit `force`, `auto` and `confident` modes keep their own routing rules.
 
 * The geometry score must reach 2.0 for manuscripts or 1.75 for ruled responses. The scanner examines
   the entire input raster before handwriting crops or rectification. A detected code, a surviving QR
@@ -1209,9 +1208,15 @@ The default behavior and explicit `force`, `auto` and `confident` modes are unch
 Check `hw_page_auto.veto` for a blocked decision. These checks can miss small or damaged codes and
 can keep handwriting on the print path. The ruled path still reads responses only.
 
-Use `--hw-page-mode competing` to compare ordinary OCR against the handwritten lines on an
-upright worksheet. Install `heocr[handwriting-guard]` for code screening and guide detection.
-To include a straightened alternative when the sheet bends, run
+By default, ordinary Hebrew OCR compares printed text with handwritten responses on ruled
+worksheets. It tries the original page and a straightened view using the bundled handwriting
+reader. A winning response reading omits printed prompts and marks that limitation in the
+document. Use `--no-hw-auto-page` or `handwriting_auto_page=False` to preserve ordinary OCR.
+An explicit handwriting configuration, a selected print model, a different language or a
+specialized OCR route takes precedence. Disabling handwriting lines also disables this default.
+No external manuscript model or noncommercial weights are selected automatically.
+
+The explicit form of the worksheet comparison is
 
 ```sh
 heocr worksheet.png -f json --hw-page-path ruled --hw-page-mode competing --hw-page-rectify

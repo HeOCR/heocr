@@ -60,9 +60,9 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   columns from number positions. Weak evidence keeps the normal TableFormer path.
   Single-cell headers and implicit blank rows still need review.
 
-- **Protect printed and coded pages during handwriting routing.** The opt-in `--hw-page-mode guarded` checks the whole page for codes, requires weak print and checks handwriting confidence before replacing ordinary OCR. Install `heocr[handwriting-guard]` for the additional checks.
+- **Protect printed and coded pages during handwriting routing.** The opt-in `--hw-page-mode guarded` checks the whole page for codes, requires weak print and checks handwriting confidence before replacing ordinary OCR.
 
-- **Compare alternative handwriting readings.** Use `--hw-page-mode competing` with a page segmenter and the `handwriting-guard` extra. Add `--hw-page-rectify` to compare a straightened view on bent sheets. A ruled result covers only the handwritten responses.
+- **Compare ruled handwriting with print by default.** Ordinary Hebrew OCR can select the bundled handwriting reader when handwritten responses are more convincing. Winning pages flag untranscribed prompts. Use `--no-hw-auto-page` to opt out. SciPy and ZXing-C++ now ship as installation dependencies.
 
 - **Optional numerical lattice refinement.** Supply a local JSON model via `--ocr-numeric-lattice FILE` and its
   digest via `--ocr-numeric-lattice-sha256 HEX` to refine column order and cell boundaries on dense scanned tables. This enables the numerical grid

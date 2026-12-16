@@ -12,7 +12,7 @@ from tests.test_handwriting_page import FakeSegmenter, PIN, box_line, invented_p
 
 
 class CompetingTest(unittest.TestCase):
-    def run_page(self, *, code=False, print_score=40, geometry=.2, conf=.97, flatten=False, failure=False):
+    def run_page(self, *, code=False, print_score=40, geometry=.2, conf=.97, flatten=False, failure=False, automatic=False):
         cfg = HandwritingPageConfig("ruled", mode="competing", rectify=flatten)
         seg = FakeSegmenter([box_line(45, y, 375, y + 25) for y in (15, 55, 95, 135, 175)])
         image = invented_page()
@@ -31,10 +31,37 @@ class CompetingTest(unittest.TestCase):
               patch("heocr.ocr.flatsheet.flattener_for", return_value=Mock(flat=Mock(return_value=sheet))),
               patch("heocr.pdf.reader.engine_for", return_value=print_engine(print_score)),
               patch("heocr.pdf.reader.number_engine_for", return_value=None)):
-            doc = heocr.extract(png(image), handwriting=cfg, check_numbers=False)
+            options = {} if automatic else {"handwriting": cfg}
+            doc = heocr.extract(png(image), check_numbers=False, **options)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         self.assertNotIn("private", str(doc.to_dict()))
         return doc, doc.pages[0].signals["hw_page_auto"], load
+
+    def test_default_uses_bundled_ruled_competition(self):
+        doc, signal, _ = self.run_page(automatic=True)
+        self.assertTrue(signal["routed"])
+        config = doc.options["handwriting"]
+        self.assertEqual((config["mode"], config["segmenter"], config["rectify"]),
+                         ("competing", "ruled", True))
+        self.assertEqual(config, HandwritingPageConfig("ruled", mode="competing", rectify=True).provenance())
+        self.assertIn("handwriting_responses_only", [x.reason for x in doc.unread])
+        for kwargs in ({"code": True}, {"print_score": 92}, {"code": ImportError("private")}):
+            doc, decision, load = self.run_page(automatic=True, **kwargs)
+            self.assertFalse(decision["routed"])
+            load.assert_not_called()
+
+    def test_cli_and_python_opt_out(self):
+        from heocr.cli import _parser
+        self.assertTrue(_parser().parse_args(["scan.png"]).hw_auto_page)
+        self.assertFalse(_parser().parse_args(["scan.png", "--no-hw-auto-page"]).hw_auto_page)
+        with (patch("heocr.pdf.reader.engine_for", return_value=print_engine(40, 40, 40, 40)),
+              patch("heocr.pdf.reader.number_engine_for", return_value=None),
+              patch("heocr.handwriting_page.gate") as gate):
+            for opts in ({"handwriting_auto_page": False}, {"handwriting_lines": False},
+                         {"ocr_lang": "eng"}, {"ocr_model": "heocr-tess-modern-v1.0"}):
+                doc = heocr.extract(png(invented_page()), check_numbers=False, **opts)
+                self.assertNotIn("handwriting", doc.options)
+            gate.assert_not_called()
 
     def test_print_and_codes_protected_before_loading(self):
         for kwargs, reason in [({"code": True}, "code"), ({"code": ImportError("private")}, "code_check_unavailable"),

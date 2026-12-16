@@ -300,7 +300,7 @@ class PagePathTest(unittest.TestCase):
                                                        config)
         self.assertNotIn("/private/", doc.to_json())
 
-    def test_default_extraction_never_takes_the_page_path(self):
+    def test_default_extraction_protects_strong_print(self):
         with patch("heocr.handwriting_page.load_segmenter") as load:
             engine = Mock(lang="heb", psm=3, version="tesseract invented", route=None)
             engine.recognize.return_value = OcrResult([OcrLine("הטקסט הרגיל", [75, 30, 320, 105], [80])])
@@ -308,7 +308,8 @@ class PagePathTest(unittest.TestCase):
                   patch("heocr.pdf.reader.number_engine_for", return_value=None)):
                 doc = heocr.extract(png(invented_page()), check_numbers=False)
         load.assert_not_called()
-        self.assertNotIn("handwriting", doc.options)
+        self.assertEqual(doc.options["handwriting"]["mode"], "competing")
+        self.assertFalse(doc.pages[0].signals["hw_page_auto"].get("routed"))
         self.assertNotIn("handwriting_page", doc.pages[0].signals)
 
     def test_one_backend_per_document(self):
