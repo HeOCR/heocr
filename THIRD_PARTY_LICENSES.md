@@ -1,6 +1,6 @@
 # Third-party licences of the heocr installation
 
-heocr is Apache-2.0. **Its wheel's Python code is pure Python and bundles no third-party code. It holds HeOCR's own small model (below) and, in the release wheel, two third-party-licensed model files, listed in "Model files inside the wheel".** It depends on five packages, which bring their own compiled libraries. Decision 0020 keeps the default install free of copyleft. This file records how that was checked, so the claim is checked rather than assumed.
+heocr is Apache-2.0. **Its wheel's Python code is pure Python and bundles no third-party code. It holds HeOCR's own small model (below) and, in the release wheel, two third-party-licensed model files, listed in "Model files inside the wheel".** It depends on six packages, which bring their own compiled libraries. Decision 0020 keeps the default install free of copyleft. This file records how that was checked, so the claim is checked rather than assumed.
 
 - **Audited:** 2026-11-17, with heocr 0.0.1.
 - **Versions:** the versions pip resolved then, Pillow 13.0.0 and pypdfium2 5.15.2. heocr accepts `Pillow>=10` and `pypdfium2>=5.14`.
@@ -12,6 +12,7 @@ heocr is Apache-2.0. **Its wheel's Python code is pure Python and bundles no thi
 
 | Package | Licence | What it bundles |
 |---|---|---|
+| **[ZXing-C++](https://github.com/zxing-cpp/zxing-cpp)** 2.3 | Apache-2.0 | Native barcode decoder for protecting coded pages |
 | **defusedxml** 0.7.1 | PSF-2.0 | Nothing (pure Python) |
 | **Pillow** 13.0.0 | MIT-CMU (HPND) | Image libraries, listed below. They are shared libraries on macOS and Linux, and linked into the extension module on Windows |
 | **pypdfium2** 5.15.2 | Apache-2.0 or BSD-3-Clause; the binary under its dependencies' licences | **PDFium** (`libpdfium.dylib` / `.so` / `pdfium.dll`), with the libraries listed below built in |

@@ -113,7 +113,8 @@ class TimeLimitOcrTest(unittest.TestCase):
         log = Path(self.tmp.name) / "calls.jsonl"
         with mock.patch.dict(os.environ, {"FAKE_LOG": str(log)}), mock.patch.object(contract, "_now", Clock()):
             # The fake clock advances per call; keep the default official-scan reviews and scan-table search out of the count.
-            doc = heocr.extract(body, tesseract=FAKE, time_limit=2.5, ocr_ink_gap_split=False, ocr_wrapped_rule_tables=False,
+            doc = heocr.extract(body, tesseract=FAKE, time_limit=2.5, handwriting_auto_page=False,
+                                ocr_ink_gap_split=False, ocr_wrapped_rule_tables=False,
                                 ocr_official_order=False, ocr_numeric_alternatives=False, ocr_recover_lines=False,
                                 ocr_scan_tables=False)
         self.assertEqual(len(doc.pages), 2)

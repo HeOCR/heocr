@@ -216,7 +216,7 @@ class HandwritingTest(unittest.TestCase):
             patch("heocr.pdf.reader.number_engine_for", return_value=None),
         ):
             doc = heocr.extract(
-                invented_scan(), handwriting=handwriting, check_numbers=False
+                invented_scan(), handwriting=handwriting, handwriting_auto_page=False, check_numbers=False
             )
         self.assertEqual(doc.text.strip(), "הטקסט הרגיל")
         self.assertEqual(doc.blocks[0].ocr["engine"], "tesseract")

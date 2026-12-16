@@ -41,7 +41,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   rules join two scan tables on adjacent pages and the detector's link head is sure they are two tables (logit −12 or
   less), the join is undone; `checks.scan_table.rule_join_vetoed` names the rules' basis.
 
-- **Read handwritten responses on ruled worksheets.** Use `--hw-page-path ruled` with SciPy to straighten response bands and mark the rest of the page unread. The optional `--hw-page-mode confident` lets confident handwriting readings replace strong print. Both options are off by default.
+- **Read handwritten responses on ruled worksheets.** Use `--hw-page-path ruled` to straighten response bands and mark the rest of the page unread. The optional `--hw-page-mode confident` lets confident handwriting readings replace strong print. Both options are off by default.
 
 - **DOCX files with explicit page breaks now serialize to JSON.** Each block's page index points to a page
   record, including across blank pages. The `explicit_page_breaks` flag marks this logical pagination.
@@ -56,9 +56,9 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   against the scan. Use `--no-ocr-numeric-headers` to skip header grouping or
   `--no-ocr-numeric-grid` to skip the numeric path. Local lattice overrides still require a digest.
 
-- **Protect printed and coded pages during handwriting routing.** The opt-in `--hw-page-mode guarded` checks the whole page for codes, requires weak print and checks handwriting confidence before replacing ordinary OCR. Install `heocr[handwriting-guard]` for the additional checks.
+- **Protect printed and coded pages during handwriting routing.** The opt-in `--hw-page-mode guarded` checks the whole page for codes, requires weak print and checks handwriting confidence before replacing ordinary OCR.
 
-- **Compare alternative handwriting readings.** Use `--hw-page-mode competing` with a page segmenter and the `handwriting-guard` extra. Add `--hw-page-rectify` to compare a straightened view on bent sheets. A ruled result covers only the handwritten responses.
+- **Compare ruled handwriting with print by default.** Ordinary Hebrew OCR can select the bundled handwriting reader when handwritten responses are more convincing. Winning pages flag untranscribed prompts. Use `--no-hw-auto-page` to opt out. ZXing-C++ checks pages for codes offline.
 
 - **Public Tesseract runner hook.** Embedding applications can use
   `heocr.ocr.tesseract.set_runner` to wrap local discovery and recognition calls,

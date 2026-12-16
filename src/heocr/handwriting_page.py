@@ -38,7 +38,7 @@ reading when at least one line reads. Confident mode checks the readings instead
 Guarded mode also protects codes and strong print. All automatic modes use only our own segmenters (``AUTO_SEGMENTERS``).
 
 Use it with ``extract(..., handwriting=HandwritingPageConfig("kraken-blla"))`` or ``heocr --hw-page-path kraken-blla``.
-Nothing here runs unless asked for: no segmenter cleared as a default exists yet.
+Ordinary Hebrew OCR compares ruled responses by default. Other page segmenters are explicit.
 """
 
 from __future__ import annotations
@@ -742,7 +742,13 @@ def gate(doc: Document, image, signals: dict) -> bool:
         signals["hw_page_auto"] = {"gate": "confident"}
         return True
     try:
-        score, threshold = _gate_score(image.convert("L"))
+        # Only manuscript hypotheses in competing mode use geometry. Ruled
+        # responses are judged on guide agreement and reading support.
+        config = doc._hw_page_auto.config if doc._hw_page_auto is not None else None
+        if config and config.mode == "competing" and config.segmenter == "ruled":
+            score, threshold = None, 0.0
+        else:
+            score, threshold = _gate_score(image.convert("L"))
     except Exception:
         if "hw_page_detector_unavailable" not in doc.flags:
             doc.flags.append("hw_page_detector_unavailable")

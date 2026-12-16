@@ -1145,12 +1145,11 @@ finds the lines first and reads each with heocr's own handwriting line reader (h
    response along its guide.
 3. the **handwriting line reader** reads each crop, and the lines are joined in reading order.
 
-It is off unless asked for, and nothing changes by default. Choose a segmenter.
+An explicit page configuration overrides the automatic comparison on ruled worksheets. Choose a segmenter.
 
 - `ruled` reads **only the response bands** of an upright, single-sheet worksheet with repeated horizontal
   guides. It supports printed prompts above the responses or in a column to their right. It follows the guides
-  across the image, straightens the bands and reports the boxes in the original coordinates. It requires SciPy
-  (available in the `handwriting` extra) and no segmentation weights. The result has partial coverage, a
+  across the image, straightens the bands and reports the boxes in the original coordinates. It requires no segmentation weights. The result has partial coverage, a
   `handwriting_responses_only` flag and an unread entry because headings, prompts and other marks can be
   outside those bands. A guide can be blank, faint, broken or mistaken for a rule in a table. Check the source.
 - `kraken-blla`: Kraken's bundled `blla` baseline segmenter, through Kraken 7.2 (`pip install '.[handwriting]'`, the
@@ -1193,9 +1192,8 @@ reading can still be wrong. If the check fails, print stays. The page signals re
 The Python equivalent is `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="confident"))`.
 
 Use `--hw-page-mode guarded` for mixed collections where preserving print takes priority.
-Install `heocr[handwriting-guard]` for the offline checks, plus any dependencies of the selected
-segmenter. For example, use `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="guarded"))`.
-The default behavior and explicit `force`, `auto` and `confident` modes are unchanged.
+The offline checks come with HeOCR. Install any dependencies of your selected segmenter. For example, use `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="guarded"))`.
+Explicit `force`, `auto` and `confident` modes keep their own routing rules.
 
 * The geometry score must reach 2.0 for manuscripts or 1.75 for ruled responses. The scanner examines
   the entire input raster before handwriting crops or rectification. A detected code, a surviving QR
@@ -1209,9 +1207,15 @@ The default behavior and explicit `force`, `auto` and `confident` modes are unch
 Check `hw_page_auto.veto` for a blocked decision. These checks can miss small or damaged codes and
 can keep handwriting on the print path. The ruled path still reads responses only.
 
-Use `--hw-page-mode competing` to compare ordinary OCR against the handwritten lines on an
-upright worksheet. Install `heocr[handwriting-guard]` for code screening and guide detection.
-To include a straightened alternative when the sheet bends, run
+By default, ordinary Hebrew OCR compares printed text with handwritten responses on ruled
+worksheets. It tries the original page and a straightened view using the bundled handwriting
+reader. A winning response reading omits printed prompts and marks that limitation in the
+document. Use `--no-hw-auto-page` or `handwriting_auto_page=False` to preserve ordinary OCR.
+An explicit handwriting configuration, a selected print model, a different language or a
+specialized OCR route takes precedence. Disabling handwriting lines also disables this default.
+No external manuscript model or noncommercial weights are selected automatically.
+
+The explicit form of the worksheet comparison is
 
 ```sh
 heocr worksheet.png -f json --hw-page-path ruled --hw-page-mode competing --hw-page-rectify

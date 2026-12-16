@@ -167,6 +167,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="read pointed print with the default model too: no pointed sample, no switch, no suggestion")
     parser.add_argument("--no-handwriting-lines", dest="handwriting_lines", action="store_false",
                         help="never read a one-line image again with the handwriting reader; keep the print reading")
+    parser.add_argument("--hw-auto-page", action=argparse.BooleanOptionalAction, default=True,
+                        help="compare ordinary Hebrew OCR with handwritten responses on ruled sheets (default: on)")
     parser.add_argument("--hw-auto-line", action="store_true",
                         help="try the handwriting reader first on a detected single line in a wide single-frame image")
     parser.add_argument("--hw-nc", action="store_true",
@@ -488,6 +490,7 @@ def _main(argv: list[str] | None = None) -> int:
                 ocr_model=ocr_model,
                 ocr_pointed=args.ocr_pointed,
                 handwriting_lines=args.handwriting_lines,
+                handwriting_auto_page=args.hw_auto_page,
                 handwriting_auto_line=args.hw_auto_line,
                 handwriting_nc=args.hw_nc_bundle or args.hw_nc or None,
                 handwriting_nc_line=args.hw_nc_line,
