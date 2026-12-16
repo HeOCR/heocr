@@ -400,9 +400,31 @@ class RecordTest(unittest.TestCase):
 
     def test_other_sources_are_left_as_they_are(self) -> None:
         a = paragraph(GARDEN, 100)
-        doc = make([block(a, source="pdf_text")])
+        doc = make([block(a, source="docx")])
         self.assertEqual(doc.text, "\n".join(GARDEN) + "\n")
         self.assertEqual(paragraphs(doc.blocks)[0][1], False)
+
+    def test_a_text_layer_column_is_split_at_its_indents(self) -> None:
+        # The PDF reader starts a block only at a wider gap: a column set apart by indents alone is one block.
+        a = paragraph(GARDEN, 100)
+        b = paragraph(EVENING, below(a), indent=3 * CHAR)
+        c = paragraph(BAKERY, below(b), indent=3 * CHAR)
+        doc = make([block(a + b + c, source="text_layer")])
+        self.assertEqual(doc.text, f"{text_of(GARDEN)}\n\n{text_of(EVENING)}\n\n{text_of(BAKERY)}\n")
+
+    def test_two_text_layer_columns_keep_their_order_and_paragraphs(self) -> None:
+        right = paragraph(GARDEN, 100)
+        right += paragraph(EVENING, below(right), indent=3 * CHAR)
+        left = paragraph(BAKERY, 100, right=SECOND)
+        left += paragraph(RIVER, below(left), right=SECOND, indent=3 * CHAR)
+        doc = make([block(right, source="text_layer"), block(left, source="text_layer")])
+        self.assertEqual(doc.text, "\n\n".join(text_of(p) for p in (GARDEN, EVENING, BAKERY, RIVER)) + "\n")
+
+    def test_text_layer_lines_that_do_not_run_on_are_kept(self) -> None:
+        verse = short_lines(["הגשם ירד", "על הגג הישן", "כל הלילה", "עד הבוקר"], 100)
+        doc = make([block(verse, source="text_layer")])
+        self.assertEqual(doc.text, "\n".join(t for t, _ in verse) + "\n")
+        self.assertEqual(make([block(paragraph(GARDEN, 100), source="text_layer")], join=False).text, "\n".join(GARDEN) + "\n")
 
     def test_a_page_on_its_side_is_left_alone(self) -> None:
         # Lines that stand on end: taller than wide.

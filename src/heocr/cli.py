@@ -265,7 +265,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--ocr-line-reader", action=argparse.BooleanOptionalAction, default=None,
                         help="read the lines of scans with HeOCR's line reader; Tesseract finds them (default: on)")
     parser.add_argument("--join-paragraphs", action=argparse.BooleanOptionalAction, default=True,
-                        help="in text, Markdown and Word, join the printed lines of an OCR paragraph into one; --no-join-paragraphs "
+                        help="in text, Markdown and Word, join the printed lines of an OCR or PDF text-layer paragraph into one; --no-join-paragraphs "
                              "keeps every line as read (default: on)")
     parser.add_argument("--ocr-footer-order", action="store_true",
                         help="finish the body before an isolated footer on fast-mix scan and issuer OCR pages")

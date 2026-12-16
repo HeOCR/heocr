@@ -11,7 +11,8 @@ SLANTS = (0.25, 0.34, -0.25)  # browsers, Word and LibreOffice, and the other wa
 
 
 def read(*lines, **kwargs):
-    doc = heocr.extract(make_pdf([PdfPage(lines=list(lines), **kwargs)]), ocr=False)
+    # These tests check each line as read; the views would join the two lines of BODY, one wrapped sentence.
+    doc = heocr.extract(make_pdf([PdfPage(lines=list(lines), **kwargs)]), ocr=False, join_paragraphs=False)
     assert heocr.validate(doc.to_dict()) == []
     return doc
 

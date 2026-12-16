@@ -1,7 +1,9 @@
-"""Paragraphs from OCR lines, for the plain-text, Markdown and Word views.
+"""Paragraphs from OCR and PDF text-layer lines, for the plain-text, Markdown and Word views.
 
 Tesseract often makes every printed line its own paragraph, or a whole column one paragraph, so the
-record's blocks follow the lines of the page, not its paragraphs. The record keeps them as they are.
+record's blocks follow the lines of the page, not its paragraphs. A PDF's text layer keeps no paragraphs
+either: its reader splits a column only at a wider gap, so paragraphs set apart by an indent alone stay
+in one block. The record keeps them as they are.
 The views call :func:`paragraphs`, which joins the lines of running text from their boxes and
 returns new blocks to render; nothing in the record changes. ``extract(join_paragraphs=False)``
 (``--no-join-paragraphs``) leaves the lines as they are.
@@ -115,9 +117,14 @@ class _Line:
         return self.width / max(len(self.text), 1) / self.size
 
 
+# A PDF's text layer keeps the printed lines but not its paragraphs: the reader splits a column only where a wider gap
+# is, so a column of paragraphs set apart by an indent alone comes as one block, as OCR text does.
+_SOURCES = ("ocr", "text_layer")
+
+
 def _eligible(block: "Block") -> bool:
-    """OCR text with a box for each of its lines."""
-    return (block.source == "ocr" and block.kind == "text" and block.role in _INLINE_ROLES and not block.label
+    """OCR or PDF text-layer text with a box for each of its lines."""
+    return (block.source in _SOURCES and block.kind == "text" and block.role in _INLINE_ROLES and not block.label
             and bool(block.lines) and len(block.lines) == len(block.text.split("\n")))
 
 
