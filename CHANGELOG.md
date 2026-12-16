@@ -6,6 +6,67 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+## 0.4.16
+
+- **Optional reading order for notes and sidebars.** With `--ocr-note-order`, a detached footnote can
+  follow the section that cites it. A display sidebar with a heading above the main article can come first.
+  This moves complete blocks and leaves their text and coordinates intact. See #614.
+
+- **Automatic single-line handwriting is opt-in.** Use `--hw-auto-line` on a mix of line images and pages
+  to try the configured handwriting reader on eligible single-frame images. See #585.
+
+- **Non-commercial handwriting reader.** Download `heocr-reader-handwriting-nc` explicitly and select
+  `--hw-nc`, or supply a local bundle with `--hw-nc-bundle DIR`. The weights are licensed CC BY-NC-SA 4.0
+  and are excluded from the default install. Use `--hw-nc-line` for a known single line and
+  `--hw-nc-half-char-lm` to halve the character language model weight. See #581, #584 and #588.
+
+- **Daily upgrade notice.** CLI and Python users can see an upgrade hint on standard error. The check
+  makes at most one anonymous request per day to GitHub for the latest release. It sends no document data
+  and fails silently offline. Set `HEOCR_NO_UPDATE_CHECK=1` to disable it. See #610.
+
+- **Tables on scans with an open frame or partial rules (on by default with OCR; `--no-ocr-scan-tables` turns it off).** A small detector that
+  comes with heocr (`scan_tables.onnx`, heocr-scan-table-detector v1.3, 258 kB, int8, Apache-2.0) finds each table on
+  a scanned page, also where the search for ruled grids finds none or only the inner cells of an open frame. Its
+  grid is made from the page's OCR words: columns from vertical rules or from the gaps between words, rows from
+  horizontal rules and from the gaps between lines. The tables are flagged `scan_table_detected`, carry
+  `checks.scan_table.score`, and their cells have boxes, so `--join-tables` joins a table that goes on over the next
+  page by its columns. Where heocr's rules join nothing, the detector's link head joins two such tables at the foot
+  of one page and the head of the next when it is sure (`basis: scan_link`, `checks.scan_table.link_logit`).
+  Pages are flagged `scan_tables_found`, or `scan_tables_unavailable` when the model file is missing. On scanned pages
+  where the detector finds a table, default output changes: such tables now come out as tables, and the record's
+  `options.ocr.scan_tables` is true. Changelog entries now go in `changelog.d/` fragments (`scripts/collect_changelog.py`).
+
+- **A scan-table join the link head rules out is undone (`--ocr-scan-tables` with `--join-tables`).** Where heocr's
+  rules join two scan tables on adjacent pages and the detector's link head is sure they are two tables (logit −12 or
+  less), the join is undone; `checks.scan_table.rule_join_vetoed` names the rules' basis.
+
+- **Read handwritten responses on ruled worksheets.** Use `--hw-page-path ruled` with SciPy to straighten response bands and mark the rest of the page unread. The optional `--hw-page-mode confident` lets confident handwriting readings replace strong print. Both options are off by default.
+
+- **DOCX files with explicit page breaks now serialize to JSON.** Each block's page index points to a page
+  record, including across blank pages. The `explicit_page_breaks` flag marks this logical pagination.
+  Width and height are zero because the reader does not lay out the document. Files without explicit
+  breaks keep their existing unpaginated output.
+
+- **Straighten bent sheets before handwriting line detection.** Add `--hw-page-rectify` to a handwriting page path. Returned line boxes stay in the original page coordinates. Off by default.
+
+- **Optional quarter-turn checks for numeric scans.** Pass `ocr_table_turns=True` or
+  `--ocr-table-turns` to compare glyph projections and four OCR readings of a dense patch
+  before table detection. A clear numeric win turns the page for reading and keeps output
+  boxes in the original page coordinates. This adds up to four OCR calls per scan and is off by default.
+
+- **Optional dense numerical grid reader.** With local TableFormer configured, pass
+  `ocr_numeric_grid=True` or `--ocr-numeric-grid` to infer a printed sheet's rows and
+  columns from number positions. Weak evidence keeps the normal TableFormer path.
+  Single-cell headers and implicit blank rows still need review.
+
+- **Protect printed and coded pages during handwriting routing.** The opt-in `--hw-page-mode guarded` checks the whole page for codes, requires weak print and checks handwriting confidence before replacing ordinary OCR. Install `heocr[handwriting-guard]` for the additional checks.
+
+- **Compare alternative handwriting readings.** Use `--hw-page-mode competing` with a page segmenter and the `handwriting-guard` extra. Add `--hw-page-rectify` to compare a straightened view on bent sheets. A ruled result covers only the handwritten responses.
+
+- **Optional numerical lattice refinement.** Supply a local JSON model via `--ocr-numeric-lattice FILE` and its
+  digest via `--ocr-numeric-lattice-sha256 HEX` to refine column order and cell boundaries on dense scanned tables. This enables the numerical grid
+  and orientation checks and requires local TableFormer models. The default reader is unchanged.
+
 - **Public Tesseract runner hook.** Embedding applications can use
   `heocr.ocr.tesseract.set_runner` to wrap local discovery and recognition calls,
   delegate to the previous runner, and restore the default. The stock subprocess

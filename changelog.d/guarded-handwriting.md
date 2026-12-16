@@ -1,1 +1,0 @@
-- **Protect printed and coded pages during handwriting routing.** The opt-in `--hw-page-mode guarded` checks the whole page for codes, requires weak print and checks handwriting confidence before replacing ordinary OCR. Install `heocr[handwriting-guard]` for the additional checks.

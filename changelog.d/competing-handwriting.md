@@ -1,1 +1,0 @@
-- **Compare alternative handwriting readings.** Use `--hw-page-mode competing` with a page segmenter and the `handwriting-guard` extra. Add `--hw-page-rectify` to compare a straightened view on bent sheets. A ruled result covers only the handwritten responses.
