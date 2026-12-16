@@ -79,11 +79,12 @@ def _parser() -> argparse.ArgumentParser:
                              "Kraken's bundled blla, needs the handwriting extra, probe only; kraken-own: the same Kraken "
                              "path with a local .safetensors model from --hw-page-segmenter; heocr: a local ONNX segmenter, "
                              "provisional; ruled: read only the response bands on a ruled worksheet, requires SciPy)")
-    parser.add_argument("--hw-page-mode", choices=("force", "auto", "confident", "guarded"),
+    parser.add_argument("--hw-page-mode", choices=("force", "auto", "confident", "guarded", "competing"),
                         help="force (default) reads every image-only page this way; auto reads every page as today and "
                              "reads a page again this way when the geometry gate finds it handwritten and its print reading is weak; "
                              "confident prefers a confident handwriting reading even over strong print; "
-                             "guarded checks geometry, codes, print and line confidence (handwriting-guard extra)")
+                             "guarded checks geometry, codes, print and line confidence. Competing compares ink, geometry and CTC evidence "
+                             "(guarded and competing require the handwriting-guard extra)")
     parser.add_argument("--hw-page-rectify", action="store_true",
                         help="flatten bent sheets before handwriting line detection and return boxes on the original page")
     parser.add_argument("--hw-page-segmenter", metavar="MODEL",
@@ -483,7 +484,7 @@ def _main(argv: list[str] | None = None) -> int:
                 handwriting_nc=args.hw_nc_bundle or args.hw_nc or None,
                 handwriting_nc_line=args.hw_nc_line,
                 handwriting_nc_half_char_lm=args.hw_nc_half_char_lm and (
-                    args.hw_page_path is None or (args.hw_page_mode in ("auto", "confident", "guarded") and args.handwriting_lines)),
+                    args.hw_page_path is None or (args.hw_page_mode in ("auto", "confident", "guarded", "competing") and args.handwriting_lines)),
                 reading_order=args.reading_order,
                 pdf_inline_brackets=args.pdf_inline_brackets,
                 ocr_router=args.ocr_router,

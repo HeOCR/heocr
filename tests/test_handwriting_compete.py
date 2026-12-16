@@ -1,0 +1,120 @@
+"""Competing page readings on invented strokes and scores. No OCR weights."""
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+import heocr
+from heocr.handwriting_compete import Evidence, choose, layout, quality, _guided
+from heocr.handwriting_page import HandwritingPageConfig
+from tests.test_handwriting_page import FakeSegmenter, PIN, box_line, invented_page, png, print_engine
+
+
+class CompetingTest(unittest.TestCase):
+    def run_page(self, *, code=False, print_score=40, geometry=.2, conf=.97, flatten=False, failure=False):
+        cfg = HandwritingPageConfig("ruled", mode="competing", rectify=flatten)
+        seg = FakeSegmenter([box_line(45, y, 375, y + 25) for y in (15, 55, 95, 135, 175)])
+        image = invented_page()
+
+        def read(crop, *, observe_ctc):
+            observe_ctc(np.log([[.99, .01], [.01, .99]]))
+            if failure:
+                raise ValueError("private")
+            return "מילים בכתב יד", conf
+
+        sheet = SimpleNamespace(image=image, box_back=lambda b: b)
+        with (patch("heocr.handwriting_page._gate_score", return_value=(geometry, 1.7)),
+              patch("heocr.handwriting_page._contains_code", side_effect=[code]),
+              patch("heocr.handwriting_page.load_segmenter", return_value=seg) as load,
+              patch("heocr.handwriting_page.load_line_reader", return_value=SimpleNamespace(read=read)),
+              patch("heocr.ocr.flatsheet.flattener_for", return_value=Mock(flat=Mock(return_value=sheet))),
+              patch("heocr.pdf.reader.engine_for", return_value=print_engine(print_score)),
+              patch("heocr.pdf.reader.number_engine_for", return_value=None)):
+            doc = heocr.extract(png(image), handwriting=cfg, check_numbers=False)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+        self.assertNotIn("private", str(doc.to_dict()))
+        return doc, doc.pages[0].signals["hw_page_auto"], load
+
+    def test_print_and_codes_protected_before_loading(self):
+        for kwargs, reason in [({"code": True}, "code"), ({"code": ImportError("private")}, "code_check_unavailable"),
+                               ({"print_score": 92}, "print")]:
+            with self.subTest(reason=reason):
+                doc, signal, loader = self.run_page(**kwargs)
+                self.assertFalse(signal["routed"])
+                self.assertEqual(signal["veto"], reason)
+                self.assertEqual(doc.text.strip(), "הטקסט הרגיל")
+                loader.assert_not_called()
+
+    def test_guides_can_rescue_low_geometry_without_claiming_the_prompts(self):
+        doc, signal, _ = self.run_page()
+        self.assertTrue(signal["routed"], signal)
+        self.assertEqual(signal["hypothesis"], "forced")
+        self.assertEqual(doc.text.count("מילים בכתב יד"), 5)
+        self.assertIn("handwriting_responses_only", [x.reason for x in doc.unread])
+
+    def test_low_confidence_or_failed_reader_preserves_print(self):
+        for kwargs in ({"conf": .2}, {"failure": True}):
+            doc, signal, _ = self.run_page(**kwargs)
+            self.assertFalse(signal["routed"])
+            self.assertEqual(doc.text.strip(), "הטקסט הרגיל")
+
+    def test_rectified_tie_keeps_original(self):
+        _, signal, _ = self.run_page(flatten=True)
+        self.assertEqual(set(signal["scores"]), {"default", "forced", "rectified"})
+        self.assertEqual(signal["hypothesis"], "forced")
+
+    def test_print_without_line_geometry(self):
+        from heocr.handwriting_compete import compete
+
+        block = SimpleNamespace(kind="text", cells=None, text="כותרת", lines=None)
+        decision = dict(gate=.4, print_confidence=41)
+        reader = SimpleNamespace(config=SimpleNamespace(segmenter="ruled"))
+        with patch("heocr.handwriting_compete.hypotheses", return_value=[]):
+            result = compete(SimpleNamespace(_deadline=None), invented_page(), reader,
+                             SimpleNamespace(width=420, height=220, flags=[]), [block], decision)
+        self.assertIsNone(result)
+        self.assertEqual(decision["hypothesis"], "default")
+
+    def test_entropy_and_box_penalties(self):
+        e = Evidence(None)
+        e.observe(np.log([[.5, .5]]))
+        self.assertAlmostEqual(e.entropy[0], 1.)
+        ink = np.zeros((100, 100), bool)
+        ink[10:22, 20:80] = True
+        a = layout(ink, [[20, 10, 80, 22]], (100, 100))
+        b = layout(ink, [[20, 10, 80, 22], [0, 9, 99, 22]], (100, 100))
+        self.assertEqual(a["coverage"], 1)
+        self.assertEqual(b["overlap"], 1)
+        self.assertGreater(b["clipping"], a["clipping"])
+        self.assertGreater(quality(dict(a, confidence=.95, entropy=0)), quality(dict(b, confidence=.95, entropy=1)))
+
+    def test_manuscript_and_completion_guards(self):
+        good = dict(complete=True, coverage=.75, height=1., count=8, ruled=False, support=.95, score=.72)
+        base = {"score": .5}
+        self.assertEqual(choose(base, {"forced": good}, 1.9), "default")
+        self.assertEqual(choose(base, {"forced": dict(good, complete=False)}, 2.), "default")
+        self.assertEqual(choose(base, {"forced": good, "rectified": dict(good, score=.75)}, 2.), "rectified")
+        self.assertEqual(choose(base, {"forced": dict(good, support=float("nan"))}, 2.), "default")
+
+    def test_skewed_guides_need_both_spacing_and_reader_support(self):
+        base = {"score": .45}
+        good = dict(complete=True, coverage=.6, height=.4, count=8, ruled=True, support=.94,
+                    score=.68, confidence=.92, guides=.83)
+        self.assertEqual(choose(base, {"rectified": good}, .5), "rectified")
+        for change in (dict(confidence=.82), dict(guides=.7), dict(support=.8), dict(ruled=False)):
+            self.assertEqual(choose(base, {"rectified": dict(good, **change)}, 2.), "default")
+
+    def test_document_local_guide_reader(self):
+        doc = SimpleNamespace(_ocr_engines={})
+        reader = SimpleNamespace(config=HandwritingPageConfig("heocr", "competing", "local.onnx", PIN))
+        guided = _guided(doc, reader)
+        self.assertIs(_guided(doc, reader), guided)
+        self.assertIsNone(guided.config.segmenter_model)
+        self.assertIsNone(guided.config.segmenter_sha256)
+        self.assertEqual(guided.config.segmenter, "ruled")
+        self.assertEqual(reader.config.segmenter, "heocr")
+
+    def test_provenance(self):
+        config = HandwritingPageConfig("heocr", "competing", "local.onnx", PIN)
+        self.assertEqual(config.provenance()["mode"], "competing")

@@ -300,7 +300,8 @@ class HandwritingPageConfig:
     or ``"heocr"`` (a local ONNX segmenter, pinned the same way; provisional contract). ``mode`` is ``"force"`` (every image-only
     page is handwritten) or ``"auto"`` (page by page: handwritten-looking pages whose print reading is weak; our own
     segmenter only), ``"confident"`` (prefer a sufficiently confident handwritten reading), or
-    ``"guarded"`` (require geometry, code screening, weak print and confident lines). ``reader_model`` and ``reader_sha256``
+    ``"guarded"`` (require geometry, code screening, weak print and confident lines), or
+    ``"competing"`` (compare ordinary OCR and handwriting, including response bands). ``reader_model`` and ``reader_sha256``
     replace the bundled line reader with a local ONNX file of the same inputs and outputs. ``reader_nc`` (opt-in)
     replaces it with the non-commercial line reader instead: ``True`` for heocr-reader-handwriting-nc (CC BY-NC-SA
     4.0), or the folder of a local NC bundle (``heocr.ocr.handwriting_nc.load``).
@@ -310,7 +311,7 @@ class HandwritingPageConfig:
     """
 
     segmenter: Literal["kraken-blla", "kraken-own", "heocr", "ruled"]
-    mode: Literal["force", "auto", "confident", "guarded"] = "force"
+    mode: Literal["force", "auto", "confident", "guarded", "competing"] = "force"
     segmenter_model: str | Path | None = None
     segmenter_sha256: str | None = None
     reader_model: str | Path | None = None
@@ -322,8 +323,9 @@ class HandwritingPageConfig:
     def __post_init__(self):
         if self.segmenter not in SEGMENTERS:
             raise ValueError(f"the handwriting page segmenter must be one of {', '.join(SEGMENTERS)}")
-        if self.mode not in ("force", "auto", "confident", "guarded"):
-            raise ValueError("choose force or auto for the handwriting page mode, or confident or guarded for reader-based routing")
+        if self.mode not in ("force", "auto", "confident", "guarded", "competing"):
+            raise ValueError("choose force or auto for the handwriting page mode, or confident, guarded or competing "
+                             "for reader-based routing")
         for name in ("segmenter_sha256", "reader_sha256"):  # the record's "sha256:" prefix is accepted on a pin
             value = getattr(self, name)
             if isinstance(value, str):
@@ -549,7 +551,7 @@ class HandwritingPageReader:
                 # Backend import, version and weight errors: the page is unread (force) or takes ordinary OCR (auto).
                 self.segmenter, self.reader, self.load_failed = None, None, True
 
-    def read(self, doc, image) -> tuple[str, list]:
+    def read(self, doc, image, *, mapped_only=False) -> tuple[str, list]:
         from heocr.ocr.regions import MAX_RENDER_PIXELS
         from heocr.ocr.tesseract import OcrLine
 
@@ -570,6 +572,8 @@ class HandwritingPageReader:
             except Exception:
                 # Rectification is optional. Keep paths and backend diagnostics out of the document.
                 self.rectification = "fallback"
+            if flat is None and mapped_only:
+                return "hw_page_no_map", []
             if flat is None and time_up(doc):
                 return "hw_page_time_limit", []
         try:
@@ -744,7 +748,8 @@ def gate(doc: Document, image, signals: dict) -> bool:
             doc.flags.append("hw_page_detector_unavailable")
         signals["hw_page_auto"] = {"gate": None, "handwritten": False}
         return False
-    if doc._hw_page_auto is not None and doc._hw_page_auto.config.mode == "guarded":
+    if doc._hw_page_auto is not None and doc._hw_page_auto.config.mode in ("guarded", "competing"):
+        competing = doc._hw_page_auto.config.mode == "competing"
         ruled = doc._hw_page_auto.config.segmenter == "ruled"
         threshold = max(threshold, 1.75 if ruled else 2.0)
         if score is not None and not math.isfinite(score):
@@ -752,7 +757,9 @@ def gate(doc: Document, image, signals: dict) -> bool:
         decision = {"gate": None if score is None else round(score, 3), "threshold": threshold,
                     "handwritten": False, "routed": False}
         signals["hw_page_auto"] = decision
-        if score is None or score < threshold:
+        if competing:
+            decision.pop("threshold")
+        elif score is None or score < threshold:
             decision["veto"] = "geometry"
             return False
         try:
@@ -762,7 +769,7 @@ def gate(doc: Document, image, signals: dict) -> bool:
         except Exception:
             decision["veto"] = "code_check_unavailable"
             return False
-        decision["handwritten"] = True
+        decision["handwritten"] = not competing
         return True
     handwritten = score is not None and score >= threshold
     signals["hw_page_auto"] = {"gate": None if score is None else round(score, 3), "handwritten": handwritten}
@@ -822,10 +829,25 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
                     or _guarded_print(doc.blocks[first_block:], ruled=ruled)):
         printed.signals["hw_page_auto"]["veto"] = "print"
         return
-    if not weak and not by_confidence:
+    competing = reader.config.mode == "competing"
+    if not weak and not (by_confidence or competing):
         return
     gray = image.convert("L")
-    status, readings = reader.read(doc, gray)
+    if competing:
+        from heocr.handwriting_compete import compete
+
+        try:
+            winner = compete(doc, gray, reader, printed, doc.blocks[first_block:], decision)
+        except Exception:
+            decision["veto"] = "competition_unavailable"
+            winner = None
+        if winner is None:
+            printed.signals["hw_page_auto"].update(decision)
+            return
+        reader, status, readings = winner
+        decision["handwritten"] = True
+    else:
+        status, readings = reader.read(doc, gray)
     if reader.rectification:
         printed.signals["hw_page_rectification"] = reader.rectification
     if not readings:

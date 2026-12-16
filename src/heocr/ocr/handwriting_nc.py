@@ -589,7 +589,7 @@ class Reader:
         labels = beam_search(lp, self.lm, self.words, **self.decode) if self.lm else greedy(lp)
         return self.text(labels), lp
 
-    def read_line(self, gray: np.ndarray, head=None) -> dict:
+    def read_line(self, gray: np.ndarray, head=None, *, observe_ctc=None) -> dict:
         """Best of the TTA views by emitting-frame confidence (hebocr read_tta),
         after straightening a tilted or curved line."""
         gray = straighten_line(gray)
@@ -598,6 +598,8 @@ class Reader:
             text, lp = self.read_view(tta_view(gray, scale), head)
             if scale == 1.0:
                 base_lp = lp
+                if observe_ctc is not None:
+                    observe_ctc(lp)
             if self.tta <= 1:
                 return {"text": text, "confidence": confidence(lp, False)}
             score = confidence(lp, True) if text.strip() else NEG_INF
@@ -642,7 +644,7 @@ class NCLineReader:
                              CharLM(paths["charlm.bin"]), WordLM(paths["words.bin"], chars), tta=tta,
                              half_char_lm=half_char_lm)
 
-    def read(self, image: Image.Image) -> tuple[str, float]:
+    def read(self, image: Image.Image, *, observe_ctc=None) -> tuple[str, float]:
         if getattr(image, "n_frames", 1) != 1:
             raise ValueError("Expected one frame per image")
         image = ImageOps.exif_transpose(image)
@@ -651,7 +653,7 @@ class NCLineReader:
             white = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
             image = Image.alpha_composite(white, rgba)
         gray = to_gray(np.asarray(image.convert("RGB")))
-        result = self.reader.read_line(gray)
+        result = self.reader.read_line(gray, observe_ctc=observe_ctc)
         return result["text"], float(result["confidence"])
 
 
