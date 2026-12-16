@@ -6,6 +6,12 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Paragraphs in born-digital PDFs.** The text, Markdown and Word views now regroup the lines of a PDF's text
+  layer into paragraphs, as they already did for OCR text. The PDF reader starts a new block only at a wider gap, so
+  a column whose paragraphs are set apart by a first-line indent alone came out as one run of printed lines with no
+  paragraph breaks, in two-column pages as in one. The record is unchanged; `--no-join-paragraphs` keeps every line
+  as read.
+
 - **Handwriting reader v1.4 is the default.** Line crops, segmented pages and the ruled-sheet route now use
   heocr-reader-handwriting v1.4 (47 MB, same ONNX contract, alphabet and decoder priors as v1.2). Training gives
   real handwriting a larger share and keeps the connected synthetic writing. Opt-outs, routing thresholds and the

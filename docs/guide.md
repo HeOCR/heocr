@@ -884,23 +884,23 @@ print(doc.text)
 הסכום המרבי הוא 250,000 ש"ח
 ```
 
-- `doc.text`: the plain text in reading order. Pages are separated by a form feed (`\f`). Headers, footers, notes and navigation follow the body, in their own sections. Text read by OCR comes in paragraphs, with an empty line between them (below).
-- `doc.markdown`: headings, numbered sections and tables kept, with a comment marking each page. OCR text comes in paragraphs, as in `doc.text`.
+- `doc.text`: the plain text in reading order. Pages are separated by a form feed (`\f`). Headers, footers, notes and navigation follow the body, in their own sections. Text read by OCR or from a PDF's text layer comes in paragraphs, with an empty line between them (below).
+- `doc.markdown`: headings, numbered sections and tables kept, with a comment marking each page. OCR and PDF text-layer text comes in paragraphs, as in `doc.text`.
 - `doc.to_json()` / `doc.to_dict()`: the `heocr_document.v1` record.
 - `doc.to_xlsx()` (bytes) / `heocr.write_xlsx(doc, path)`, and `doc.tables_csv()` (one CSV text per table): the tables as data, 1 to 1 (`heocr.table_export`). Every position is written in logical order, column 0 first (the rightmost one in a right-to-left table). A spanning cell's text sits at its first position: in XLSX the span is a merge, and in CSV the positions it covers are empty. Text is written as read, always as a string, so "007" or "12.3.1980" stays as printed. A right-to-left table gets a right-to-left sheet. There is one sheet per table, named "Table N pP".
 - `doc.to_docx()` (bytes) / `heocr.write_docx(doc, path)`: a Word file. Paragraphs are right to left, with Hebrew runs marked right to left, in Arial (which has Hebrew letters in Word, LibreOffice and Google Docs). Headings use Word's Heading 1–6 styles. List items keep their labels as read, written as text. Tables are Word tables, right to left when the table is. Each new page starts on a new page. Notes, comments, headers and footers follow the body in their own sections, as in `doc.text`, under Hebrew titles when most of the body is Hebrew. Footnote references are not marked in the body (as in `doc.text`). Figures that were not read leave no trace, as in `doc.text`.
 - `doc.blocks`, `doc.pages`, `doc.unread`, `doc.flags`: the same record as Python objects.
 
-**Paragraphs from OCR.** Tesseract often reads each printed line as a paragraph of its own, or a whole column as one, so the record's blocks and lines follow the printed lines. The text, Markdown and Word views join the lines of running text into paragraphs, from the boxes the record keeps (`heocr.paragraphs`). The record itself is the same either way. Plain text sets a joined paragraph apart with an empty line; Word writes it as one paragraph.
+**Paragraphs from OCR and PDF text layers.** Tesseract often reads each printed line as a paragraph of its own, or a whole column as one, so the record's blocks and lines follow the printed lines. A PDF's text layer has no paragraphs either: the reader starts a new block only at a wider gap, so a column whose paragraphs are set apart by an indent alone is one block. The text, Markdown and Word views join the lines of running text into paragraphs, from the boxes the record keeps (`heocr.paragraphs`). The record itself is the same either way. Plain text sets a joined paragraph apart with an empty line; Word writes it as one paragraph.
 
 - A line stays on its own line unless everything says that it runs on: it is a long line of running text, it reaches the edge that other lines of its column reach (or the next word would not have fitted), and the next line lies right below it, starts at the same edge and is of the same size. The joined lines must also read as running text: a comma or another mark inside a line, and a sentence that ends. The first line of a paragraph may be indented, and the lines of a list item may start after its marker.
 - So headings, table cells, rows of figures, forms, lists, addresses, signatures and verse keep their lines, and so does a paragraph when there is doubt: a line break too many is easy to see, a wrong join is not. A very narrow column, or a paragraph with no other full line near it, can stay unjoined.
 - A sentence that is not finished goes on in the next column or page when both have full lines of running text. It stays with the page it began on. A table (a `table` block) always ends the paragraph.
 - A hyphen at the end of a line is kept, and the next line follows it with no space: `מחש-` and `בון` give `מחש-בון`. It is dropped only when the word without it is written elsewhere in the document and the word with it is not. The maqaf (־) is never dropped.
 - Everything is measured against the lines nearby, after a small turn of the page is taken out, so different type sizes need no settings. A page that was read on its side or on its head is measured the way it was read.
-- Only OCR text is joined. Text layers, DOCX, HTML and the other formats already have their paragraphs, and are not changed.
+- Only OCR text and the text layers of PDFs are joined. DOCX, HTML and the other formats already have their paragraphs, and are not changed.
 
-`join_paragraphs=False` (`--no-join-paragraphs`) keeps every line as Tesseract read it, one to a line, in all three views.
+`join_paragraphs=False` (`--no-join-paragraphs`) keeps every line as it was read (by Tesseract or from the text layer), one to a line, in all three views.
 
 `heocr.validate(record)` checks a record (a dict) against the contract and returns a list of errors, which is empty when it is valid.
 
@@ -927,7 +927,7 @@ The options, all keyword-only:
 | `force_ocr` | `False` | Read every PDF page by OCR, its text layer ignored (`--force-ocr`); flags each page `ocr_forced`. Needs `ocr` |
 | `check_numbers` | `None` | The second reading of numbers (below) |
 | `repairs` | `True` | `False` turns every repair rule off: the text exactly as extracted |
-| `join_paragraphs` | `True` | Join the lines of an OCR paragraph in the text, Markdown and Word views (above). `False` keeps every line as read. The record is the same either way. |
+| `join_paragraphs` | `True` | Join the lines of an OCR or PDF text-layer paragraph in the text, Markdown and Word views (above). `False` keeps every line as read. The record is the same either way. |
 | `convert`, `soffice`, `convert_timeout` | `True`, found, 180 s | LibreOffice for the older office formats |
 | `max_pages` | 2,000 | Pages or image frames read at most (below) |
 | `time_limit` | none | Seconds for the whole document (below) |
