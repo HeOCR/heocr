@@ -8,8 +8,10 @@ env:
 jobs:
   test:
     # Hosted macOS runners can time out before checkout when all three jobs
-    # request capacity together. Queue them within this run, keeping both
-    # Python versions and the package smoke. Other platforms stay parallel.
+    # request capacity together. Queue them within this run. Pull requests run
+    # macOS on Python 3.13 only; pushes to main keep both versions and the
+    # package smoke. When capacity still drops a macOS job, run the same
+    # commands on a maintainer Mac. Other platforms stay parallel.
     concurrency:
       group: ci-${{ github.run_id }}-${{ matrix.os }}-${{ startsWith(matrix.os, 'macos-') && 'shared' || matrix.python-version }}
       queue: max
@@ -18,6 +20,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.11", "3.13"]
+        exclude:
+          # Matches nothing on push, so main keeps the full matrix.
+          - os: macos-latest
+            python-version: ${{ github.event_name == 'pull_request' && '3.11' || 'none' }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
