@@ -129,3 +129,10 @@ rendered cell reading and the existing offset and grid conventions.
 
 Record the count of consecutive leading rows Word repeats across pages.
 Preserve the table's cell text, spans and order.
+
+## D4m — Keep Word headings with their text across page breaks
+
+For 0.4.17, preserve a paragraph’s outline level and numbering when it starts
+with a manual page break. Keep the explicit page inventory and avoid marking
+continuations as extra headings. Compare paired native and resaved DOCX inputs
+and check that the corresponding PDF text layers read as before.

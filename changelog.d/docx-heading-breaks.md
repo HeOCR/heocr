@@ -1,0 +1,1 @@
+- **Word headings keep their level after a manual page break.** If a heading or list item starts with a page break, its number now appears with the text. A note reference immediately before a break stays on the preceding page.
