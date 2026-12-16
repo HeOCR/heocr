@@ -115,8 +115,9 @@ class NoteOrderTest(unittest.TestCase):
         apply(doc)
         self.assertEqual(before, ([id(b) for b in doc.blocks], [p.flags for p in doc.pages]))
 
-    def test_option_is_explicit_and_pages_do_not_mix(self):
-        self.assertFalse(_parser().parse_args([]).ocr_note_order)
+    def test_default_and_opt_out_keep_pages_separate(self):
+        self.assertTrue(_parser().parse_args([]).ocr_note_order)
+        self.assertFalse(_parser().parse_args(["--no-ocr-note-order"]).ocr_note_order)
         self.assertTrue(_parser().parse_args(["--ocr-note-order"]).ocr_note_order)
 
         def reader(_, doc):
@@ -130,8 +131,12 @@ class NoteOrderTest(unittest.TestCase):
         Image.new("L", (600, 800), 255).save(source, format="PNG")
         with patch("heocr.api._readers", return_value={"png": reader}):
             options = dict(ocr_model="heb", check_numbers=False, join_paragraphs=False)
-            baseline = heocr.extract(source.getvalue(), **options)
-            candidate = heocr.extract(source.getvalue(), ocr_note_order=True, **options)
+            baseline = heocr.extract(source.getvalue(), ocr_note_order=False, **options)
+            candidate = heocr.extract(source.getvalue(), **options)
+            explicit = heocr.extract(source.getvalue(), ocr_note_order=True, **options)
+        self.assertEqual(candidate.text, explicit.text)
+        self.assertEqual(candidate.options, explicit.options)
+        self.assertEqual([p.flags for p in baseline.pages], [[], []])
         self.assertNotIn("note_order", baseline.options["ocr"])
         self.assertTrue(candidate.options["ocr"]["note_order"])
         self.assertEqual([p.flags for p in candidate.pages], [["ocr_footnote_order"], ["ocr_sidebar_order"]])

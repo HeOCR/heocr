@@ -122,7 +122,7 @@ def extract(
     ocr_oblique_rivok: bool = False,
     ocr_issuer_staggered_lanes: bool = False,
     ocr_footer_order: bool = False,
-    ocr_note_order: bool = False,
+    ocr_note_order: bool = True,
     ocr_boundary_punctuation: bool = False,
     ocr_numeric_alternatives: bool | None = None,
     ocr_rtl_number_commas: bool = False,
@@ -335,9 +335,9 @@ def extract(
     ``join_paragraphs`` (on by default) makes the text, Markdown and Word views join the printed lines of an OCR
     paragraph into one paragraph (``heocr.paragraphs``); ``False`` keeps every line as Tesseract read it. The record
     is the same either way.
-    ``ocr_note_order=True`` experimentally orders a detached display sidebar before its
+    By default, OCR orders a detached display sidebar before its
     article or a numbered footnote after the section citing it on Hebrew OCR pages.
-    It moves whole blocks only and defaults to false.
+    It moves whole blocks only. Set ``ocr_note_order=False`` to retain the earlier order.
     ``ocr_footer_order=True`` moves an isolated footer after the body on fast-mix
     scanner and issuer OCR pages.
     ``ocr_ink_gap_split`` separates scan boxes where recurring gaps are visible in the ink.

@@ -156,8 +156,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="recover wrapped table rows between matching rules on scans (default)")
     wrapped.add_argument("--no-ocr-wrapped-rule-tables", dest="ocr_wrapped_rule_tables", action="store_false",
                         help="skip wrapped-row recovery between table rules on scans")
-    parser.add_argument("--ocr-note-order", action="store_true",
-                        help="experimental: order detached display sidebars and cited section notes on Hebrew OCR pages")
+    parser.add_argument("--ocr-note-order", action=argparse.BooleanOptionalAction, default=True,
+                        help="order detached display sidebars and cited section notes on Hebrew OCR pages (default: on)")
     official = parser.add_mutually_exclusive_group()
     official.add_argument("--ocr-official-order", action="store_true", default=None,
                         help="put a detached folio after its imprint on supported scanned Hebrew gazettes (default)")
