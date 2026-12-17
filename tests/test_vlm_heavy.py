@@ -77,7 +77,7 @@ class ArmsTest(unittest.TestCase):
         self.assertEqual(ARMS["v4"], Arm("heocr-vlm-documents v4",
                                          "8e3c3370874b27cd53c2234fbaa018a0d129df12640db29ea2b9aad3bf727f1a",
                                          "48f3d213845a47caa94951780461c7b7841be83b8786c406da30cb508f1964e2",
-                                         number_share=0.9))  # the same adapter and decoding; router v03
+                                         hub=vlm.LIGHT_ADAPTER_HUB, number_share=0.9))
         self.assertEqual((ARMS["v4"].engine, ARMS["v4"].base_model, ARMS["v4"].base_revision),
                          ("transformers", BASE_MODEL, BASE_REVISION))
         self.assertEqual(ARMS["v5"].engine, "transformers")
@@ -95,10 +95,9 @@ class ArmsTest(unittest.TestCase):
             self.assertGreater(size, 0)
         self.assertIs(BASE_FILES[(HEAVY_BASE_MODEL, HEAVY_BASE_REVISION)], HEAVY_BASE_FILES)
 
-    def test_the_default_hub_pin_is_unset_or_pinned(self):
-        # TODO(adapter publication) in heocr.ocr.vlm: None until the adapter is on Hugging Face.
-        if HEAVY_ADAPTER_HUB is not None:
-            self.assertRegex(HEAVY_ADAPTER_HUB, r"\Ahf://[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}\Z")
+    def test_both_default_adapters_use_full_commit_pins(self):
+        for arm in MODES.values():
+            self.assertRegex(ARMS[arm].hub, r"\Ahf://[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}\Z")
 
 
 class SelectionTest(unittest.TestCase):
@@ -134,8 +133,11 @@ class SelectionTest(unittest.TestCase):
         hub = "hf://HeOCR/heocr-vlm-documents@" + "a" * 40
         with patch.dict(vlm.ARMS, {HEAVY: replace(ARMS[HEAVY], hub=hub)}):
             self.assertEqual(VlmConfig("b").adapter, hub)
+        self.assertEqual(VlmConfig("b", mode="light").adapter,
+                         "hf://HeOCR/heocr-vlm-documents-light@f40d43ce8878bc2296e8755936645e25b3141e56")
+        self.assertEqual(VlmConfig("b", "local", mode="light").adapter, "local")
         with self.assertRaisesRegex(ValueError, "not published yet"):
-            VlmConfig("b", mode="light")
+            VlmConfig("b", mode="light", arm="v5")
 
     def test_read_pages_picks_the_modes_engine(self):
         seen = []
@@ -519,10 +521,10 @@ class RefusalTest(unittest.TestCase):
                 main([str(path), "--vlm-base", hub_base, "--vlm-adapter", "adapter", "--vlm-batch", "16",
                       "--vlm-merged-dir", tmp, "-q"])
                 heavy = call.call_args.kwargs["vlm"]
-                main([str(path), "--vlm-base", "base", "--vlm-adapter", "adapter", "--vlm-mode", "light", "-q"])
+                main([str(path), "--vlm-base", "base", "--vlm-mode", "light", "-q"])
                 light = call.call_args.kwargs["vlm"]
             self.assertEqual((heavy.base, heavy.arm, heavy.batch, heavy.merged_dir), (hub_base, HEAVY, 16, tmp))
-            self.assertEqual((light.arm, light.device), (LIGHT, "auto"))
+            self.assertEqual((light.arm, light.device, light.adapter), (LIGHT, "auto", ARMS[LIGHT].hub))
 
     def test_a_load_failure_in_the_pass_is_one_unread_entry(self):
         doc = heocr_doc()
