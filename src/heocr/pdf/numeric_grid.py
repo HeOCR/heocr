@@ -173,28 +173,6 @@ def reconstruct(result, width, *, default_rtl):
     return TableRows(grid, lines, cell_boxes=cell_boxes), rtl
 
 
-def engulfs_grid(table, grids, scale):
-    """Reject a full-sheet guess spanning prose around an independent closed grid.
-
-    OCR cell boxes are pixels in the deskewed image. Rule boxes are points.
-    A short inner grid cannot supply the minimum number of numeric rows.
-    """
-    if not grids:
-        return False
-    first, last = table.cell_boxes[0], table.cell_boxes[-1]
-    top, bottom = first[0][1], last[0][3]
-    left, right = min(c[0] for c in first), max(c[2] for c in first)
-    for grid in grids:
-        if not (2 <= len(grid.rows) < MIN_ROWS and max(map(len, grid.rows)) >= MIN_COLUMNS):
-            continue
-        a, b, c, d = (v * scale for v in grid.bbox)
-        overlap = min(c, right) - max(a, left)
-        if (overlap >= .5 * (right - left) and top < b and bottom > d
-                and bottom - top >= 2 * (d - b)):
-            return True
-    return False
-
-
 def candidate(image):
     """Look for repeated, separated ink tracks before spending OCR calls on a scan.
 

@@ -282,10 +282,9 @@ PART = 0.9  # share of a ruled grid inside a table box ...
 NARROWER = 0.75  # ... that is at most this share of the box's width: the grid is the inner part of an open-framed table
 
 
-def _inner_grid(g, b) -> bool:
-    """The proposal encloses a narrower ruled grid. Both boxes are in pixels."""
-    area = (g[2] - g[0]) * (g[3] - g[1])
-    return area > 0 and g[2] - g[0] <= NARROWER * (b[2] - b[0]) and _covers(b, g, PART)
+def _enclosed(g, b) -> bool:
+    """The proposal encloses a ruled grid. Both boxes are in pixels."""
+    return g[2] > g[0] and g[3] > g[1] and _covers(b, g, PART)
 
 
 def compatible_boxes(boxes, ruled_boxes, scale: float):
@@ -293,11 +292,12 @@ def compatible_boxes(boxes, ruled_boxes, scale: float):
 
     An open frame can leave just the inner columns closed. Their sides must still span enough
     of the proposed table to count as column rules in build(). Reject a conflicting proposal
-    before masking any grid, even if a different grid in the same box spans the full height.
+    before masking any grid. A short grid nearly as wide as the proposal already keeps its
+    own mask, but the oversized proposal can still turn surrounding prose into a second table.
     """
     grids = [[v * scale for v in g] for g in ruled_boxes]
     return [(score, b) for score, b in boxes if not any(
-        _inner_grid(g, b) and min(g[3], b[3]) - max(g[1], b[1]) < RULE_ACROSS * (b[3] - b[1])
+        _enclosed(g, b) and min(g[3], b[3]) - max(g[1], b[1]) < RULE_ACROSS * (b[3] - b[1])
         for g in grids
     )]
 
@@ -305,7 +305,7 @@ def compatible_boxes(boxes, ruled_boxes, scale: float):
 def part_of(grid_box, boxes, scale: float) -> bool:
     """A ruled grid (points) that holds only the inner columns of a compatible table box."""
     g = [v * scale for v in grid_box]
-    return any(_inner_grid(g, b) for _, b in boxes)
+    return any(g[2] - g[0] <= NARROWER * (b[2] - b[0]) and _enclosed(g, b) for _, b in boxes)
 
 
 def find(image, lines, scale: float, rtl: bool, unruled: list[TableRows], ruled_boxes, boxes) -> tuple[list[TableRows], list[float]] | None:

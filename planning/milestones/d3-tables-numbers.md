@@ -101,7 +101,7 @@ axes before probing orientation. Keep ordinary OCR as the fallback and expose ex
 **D3g21.** Preserve short ruled fields inside broad scan-table detections. Require the same
 vertical span for inner columns as for column rules before widening an open frame.
 
-**D3g22.** Protect closed grids from whole-sheet numeric guesses, avoid orientation probes on
+**D3g22.** Keep prose around wide ruled grids out of scan-table proposals, avoid orientation probes on
 paragraphs, and verify repeated page furniture when joining adjacent table fragments.
 
 ## Measures

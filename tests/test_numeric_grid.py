@@ -36,31 +36,6 @@ class NumericGridTest(unittest.TestCase):
         self.assertCountEqual([id(w) for line in result.lines for w in line.words],
                               [id(w) for row in table.rows for cell in row for piece in cell for w in piece.words])
 
-    def test_closed_grid_keeps_its_rows_when_a_dense_guess_absorbs_prose(self):
-        from heocr.pdf.ocrtables import tables_in
-
-        page = mixed_sheet()
-        grid, = tables_in(page, 2)
-        self.assertEqual([len(row) for row in grid.rows], [6, 6, 6])
-        for rtl in (True, False):
-            with self.subTest(rtl=rtl):
-                broad, _ = numeric_grid.reconstruct(rows(32), page.width, default_rtl=rtl)
-                self.assertTrue(numeric_grid.engulfs_grid(broad, [grid], 2))
-                above, _ = numeric_grid.reconstruct(rows(8), page.width, default_rtl=rtl)
-                self.assertFalse(numeric_grid.engulfs_grid(above, [grid], 2))
-
-    def test_automatic_sheet_defers_to_the_closed_grid_before_route_selection(self):
-        from heocr.pdf.reader import _numeric_sheet
-
-        page = mixed_sheet()
-        engine = Mock()
-        engine.recognize.return_value = rows(32)
-        doc = Mock(_deadline=None, _ocr_settings={"auto_numeric": True}, _rtl=True)
-        with (patch.object(numeric_grid, "prepare", return_value=(page, page, 0)),
-              patch("heocr.pdf.reader.routes.pending") as pending):
-            self.assertFalse(_numeric_sheet(doc, 0, engine, page, 2, 480, 525, "T5", {}, None, [], 0, False))
-            pending.assert_not_called()
-
     def test_mixed_prose_skips_the_four_orientation_reads(self):
         from heocr.pdf.reader import _automatic_sheet
 
