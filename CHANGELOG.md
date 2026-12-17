@@ -6,6 +6,25 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+## 0.4.17
+
+- **Table cells use the table reader by default.** The cells of eligible modern ruled tables, row tables and dense
+  numeric sheets are now read by heocr-reader-table v1.0. Text outside tables keeps the page reader. On first use
+  the 16.9 MB model is downloaded at a pinned revision, and its size and SHA-256 are checked before it is cached. The
+  request carries no document content or paths. Prefetch it with `heocr --download-model heocr-reader-table-v1.0` or
+  `--download-model auto`, or set `HF_HUB_OFFLINE=1` to prevent the download. A missing or invalid file leaves the
+  page reader in place. See #633.
+
+- **Pointed reader v1.1.** `heocr --download-model pointed` and `--download-model auto` now fetch
+  heocr-reader-pointed v1.1. An installed v1.1 is preferred over v1.0, and an existing v1.0 install keeps working
+  offline. An explicit v1.0 request still fetches v1.0. Documents record the version that ran. See #631 and #632.
+
+- **Handwriting word prior from public-domain and CC0 text.** The handwriting decoder's word prior now comes from
+  word counts of public-domain and CC0 Hebrew texts (HeOCR/htext-cc0, TRAIN only) instead of the texts of its
+  training lines. The network and the character model are unchanged. See #628.
+
+- **Word headings keep their level after a manual page break.** If a heading or list item starts with a page break, its number now appears with the text. A note reference immediately before a break stays on the preceding page. See #627.
+
 - **Paragraphs across columns.** The paragraph view put an empty line between two columns wherever it did not join
   them, even mid-sentence. It now leaves none when the column's last line ends no sentence and the next column starts
   with no first-line indent, or, where paragraphs are indented, when that last line runs to the edge. A column's last
