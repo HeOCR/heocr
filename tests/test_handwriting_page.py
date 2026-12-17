@@ -255,7 +255,7 @@ class PagePathTest(unittest.TestCase):
         self.assertEqual(doc.blocks[0].ocr["mean_confidence"], 75.0)
         self.assertEqual(doc.options["handwriting"]["segmenter"], "kraken-blla")
         self.assertEqual(doc.components["handwriting_segmenter:kraken-blla"], "sha256:" + "a" * 64)
-        self.assertIn("handwriting_reader:heocr-reader-handwriting-v1.4", doc.components)
+        self.assertIn("handwriting_reader:heocr-reader-handwriting-v1.2", doc.components)
         record = doc.to_dict()
         self.assertEqual(heocr.validate(record), [])
         self.assertEqual(record["pages"][0]["signals"]["handwriting_page"]["lines_detected"], 3)

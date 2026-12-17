@@ -8,7 +8,7 @@ heocr reads every image with its print readers first, as before. An image is the
   ``MIN_LINE_ASPECT`` times as wide as it is high; or
 - the print readers found no text at all in an image at least ``NO_TEXT_LINE_ASPECT`` times as wide as it is high.
 
-The handwriting reader (heocr-reader-handwriting v1.4, bundled) reads the whole image as one line, and the print line
+The handwriting reader (heocr-reader-handwriting v1.2, bundled) reads the whole image as one line, and the print line
 reader (HeOCR's own reader of printed lines, the one the line-crop route uses) reads it as one line too. The surer
 reading of the line wins (0.4.9):
 
@@ -54,7 +54,7 @@ HANDWRITING_SURE = 0.86  # when the print line reader gives no reading, a handwr
 PRINT_SURE = 0.7  # the upper router limit for a handwriting override of a scored crop (DEV, 12-11)
 SCORED_CROP_HANDWRITING_SURE = 0.86  # minimum handwriting confidence to override a non-weak, scored crop
 POINTED_SHARE = 0.5  # a print reading with points on at least this share of its letters is pointed print, which the handwriting reader cannot write
-TOOL = "heocr-reader-handwriting v1.4"
+TOOL = "heocr-reader-handwriting v1.2"
 AUTO_LINE_ASPECT = 6.0  # require a horizontally cropped image before checking its full ink band
 _LETTER = re.compile("[א-ת]")
 _POINT = re.compile("[\u05b0-\u05bc\u05c1\u05c2\u05c7]")

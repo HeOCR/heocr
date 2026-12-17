@@ -33,11 +33,6 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
   paragraph breaks, in two-column pages as in one. The record is unchanged; `--no-join-paragraphs` keeps every line
   as read.
 
-- **Handwriting reader v1.4 is the default.** Line crops, segmented pages and the ruled-sheet route now use
-  heocr-reader-handwriting v1.4 (47 MB, same ONNX contract, alphabet and decoder priors as v1.2). Training gives
-  real handwriting a larger share and keeps the connected synthetic writing. Opt-outs, routing thresholds and the
-  optional non-commercial reader are unchanged. See #622.
-
 - **Known printed forms: field locations are checked by default when you supply a catalog.** With a local
   reference catalog (`--form-templates`, `HEOCR_FORM_TEMPLATES` or `form_templates=`), each image or scanned page
   is matched against the templates, in four orientations and allowing for perspective. Ambiguous matches are

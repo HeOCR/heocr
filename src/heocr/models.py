@@ -77,7 +77,7 @@ MODEL_IDENTITIES = {
     "order.onnx": ("heocr-order", "v1.0", "order.onnx"),
     "orient-v1.onnx": ("heocr-orient", "v1.0", "orient-v1.onnx"),
     "scan_tables.onnx": ("heocr-scan-table-detector", "v1.3", "scan_tables.onnx"),
-    "heocr_lines_handwriting": ("heocr-reader-handwriting", "v1.4", "heocr_lines_handwriting"),
+    "heocr_lines_handwriting": ("heocr-reader-handwriting", "v1.2", "heocr_lines_handwriting"),
     "heocr_lines_pointed": ("heocr-reader-pointed", "v1.1", "heocr-lines-pointed"),
 }
 _MODEL_NAMES = {
@@ -186,9 +186,9 @@ POINTED_LINE_READER_V10 = ReleasedModel(
 # The reader of handwritten lines (heocr.ocr.handwriting_lines): HeOCR's own. A one-line image that the print readers
 # read badly is read by it as well, and the reading that looks like Hebrew is kept. Bundled in the release wheel.
 HANDWRITING_READER = ReleasedModel(
-    name="heocr_lines_handwriting", sha256="8cc46e527735330b49ecd077235fa64080e9d6f4cd039c26c8a466969f3e9d9f", size=47_218_690,
-    url="https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/3e9400e42bc281159818e11cc8d223fdceabf00f/heocr-reader-handwriting-v1.4.onnx",
-    doi=None, licence="Apache-2.0", bundled=True, hf_revision="3e9400e42bc281159818e11cc8d223fdceabf00f", suffix=".onnx")
+    name="heocr_lines_handwriting", sha256="8edc4ffefb1d0a606717391d635300b27796fd5fdb9bd8c48f81bf3c4606b120", size=47_218_690,
+    url="https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/72cf80e96d29636979009efa5e55132e67104677/heocr-reader-handwriting-v1.2.onnx",
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="72cf80e96d29636979009efa5e55132e67104677", suffix=".onnx")
 
 # The optional non-commercial handwriting line reader (heocr.ocr.handwriting_nc): an unchanged copy of the ONNX bundle of
 # Mishkefet-v1 by Itay Inbar, licensed CC BY-NC-SA 4.0 (non-commercial use only). Five files. Never bundled and never part
