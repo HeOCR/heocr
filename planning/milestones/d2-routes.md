@@ -97,6 +97,7 @@
 | **D2t** | Guard opt-in handwriting routing against machine-readable codes and dominant print. Require page and line confidence before replacing ordinary OCR. | D2r, D2s |
 | **D2u** | Compare ordinary OCR with original and rectified handwriting readings behind an explicit mode. Preserve code checks and report response-only coverage. | D2t |
 | **D2v** | Enable competing ruled responses in default Hebrew OCR using the bundled commercial reader. Retain explicit paths, opt-out and print safeguards. | D2u |
+| **D2x** | Pin the optional non-commercial handwriting reader to NC3 v1.1. Keep the Apache reader as the default and the NC download explicit. | D2q |
 
 **Order of the PRs:** D2a, D2b and D2h can go first, in parallel. D2e comes next. D2c and D2d follow D2b. D2f follows D2e, and D2g comes last.
 

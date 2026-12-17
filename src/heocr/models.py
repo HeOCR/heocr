@@ -190,13 +190,12 @@ HANDWRITING_READER = ReleasedModel(
     url="https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/72cf80e96d29636979009efa5e55132e67104677/heocr-reader-handwriting-v1.2.onnx",
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="72cf80e96d29636979009efa5e55132e67104677", suffix=".onnx")
 
-# The optional non-commercial handwriting line reader (heocr.ocr.handwriting_nc): an unchanged copy of the ONNX bundle of
-# Mishkefet-v1 by Itay Inbar, licensed CC BY-NC-SA 4.0 (non-commercial use only). Five files. Never bundled and never part
-# of "auto": downloaded only by `heocr --download-model heocr-reader-handwriting-nc`, read only with --hw-nc.
+# NC3 is a fine-tune of Mishkefet-v1 by Itay Inbar (CC BY-NC-SA 4.0). These five files stay out of the wheel
+# and "auto". Download with `heocr --download-model heocr-reader-handwriting-nc` and select with --hw-nc.
 HANDWRITING_NC = "heocr-reader-handwriting-nc"
-HANDWRITING_NC_VERSION = "v1.0"
+HANDWRITING_NC_VERSION = "v1.1"
 HANDWRITING_NC_LICENCE = "CC-BY-NC-SA-4.0"
-_NC_REVISION = "a8439bc6a9ab392b0fd89a84385c5cc62c753aa4"
+_NC_REVISION = "2b7e05d8982add1031f17e3fae540b100b55965d"
 
 
 def _nc_file(role: str, sha256: str, size: int) -> ReleasedModel:
@@ -209,8 +208,8 @@ def _nc_file(role: str, sha256: str, size: int) -> ReleasedModel:
 
 # role (the file's name in the bundle) -> its released file
 HANDWRITING_NC_FILES: dict[str, ReleasedModel] = {
-    "backbone.fp16.onnx": _nc_file("backbone.fp16.onnx", "d7cf4fb3c89016c52038ea6405e6080da62742eb75a589b6ad6d5388bdb48630", 63_034_046),
-    "head.bin": _nc_file("head.bin", "0460fa2c2abf6033efb192dce3da639513878f191d3da302db6b665a493dc687", 406_308),
+    "backbone.fp16.onnx": _nc_file("backbone.fp16.onnx", "3fb4e87782bafb1b1eaf9f151ad04221e68b84961c32b273aed2aecb860feabb", 63_028_702),
+    "head.bin": _nc_file("head.bin", "ef331a30e77f52a28713873f2d59a2479a423c8a67ef533a95291957936b15f0", 406_308),
     "charlm.bin": _nc_file("charlm.bin", "085190280be0bd967cb0013ef29a6e2d3451d425a8a0f3d30344d8092e0763f4", 8_367_336),
     "words.bin": _nc_file("words.bin", "25de5455bc73a79d7cc63c205e0bc137ceab0f9c2dfe1496e93aef8abc7ebe61", 2_654_282),
     "charset.json": _nc_file("charset.json", "e366e47b758c0174cf281a502d4e7e8ec2953795e7b29506bff0292a44bfa9a1", 1_096),
