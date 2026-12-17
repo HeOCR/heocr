@@ -99,6 +99,27 @@ class GeometryTest(unittest.TestCase):
         self.assertEqual(kept, [other])
         self.assertFalse(any(scantables.part_of(grid, kept, 2.0) for grid in fields))
 
+    def test_numbered_hebrew_prose_above_a_wide_grid_is_not_a_second_table(self):
+        from unittest.mock import patch
+
+        # Numbered sentences form two aligned bands. A tall detection would
+        # group the paragraph even after the short, closed grid is masked.
+        prose = [line((str(i + 1), 880, 910), ("בגינה", 700, 800), ("צומחים", 560, 680),
+                      ("פרחים", 420, 540), ("חדשים", 280, 400), y=90 + i * 60) for i in range(8)]
+        proposal = (.82, [60, 50, 960, 990])
+        ruled = [[55, 350, 465, 425]]  # points at two pixels per point
+        self.assertFalse(scantables.part_of(ruled[0], [proposal], 2))
+        with patch("heocr.pdf.ocrtables.image_rulings", return_value=([], [])):
+            self.assertIsNotNone(scantables.find(None, prose, 2, True, [], ruled, [proposal]))
+            boxes = scantables.compatible_boxes([proposal], ruled, 2)
+            self.assertIsNone(scantables.find(None, prose, 2, True, [], ruled, boxes))
+
+    def test_wide_grid_guards_only_a_tall_enclosing_detection(self):
+        proposal = (.82, [60, 50, 960, 990])
+        for grid in ([100, 120, 930, 900], [100, 930, 930, 1100], [110, 450, 110, 550]):
+            with self.subTest(grid=grid):
+                self.assertEqual(scantables.compatible_boxes([proposal], [grid], 1), [proposal])
+
     def test_open_frame_keeps_inner_columns_and_unrelated_boxes(self):
         boxes = [(0.7, [0, 0, 1000, 1000])]
         inner = [250, 200, 750, 800]  # exactly the vertical rule threshold

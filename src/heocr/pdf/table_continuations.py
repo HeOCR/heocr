@@ -25,7 +25,40 @@ def _header(block: Block) -> tuple[str, ...] | None:
     return header
 
 
-def _edge(blocks: list[Block], page: Page, *, bottom: bool) -> Block | None:
+def _running_line(block: Block, page: Page, opposite: list[Block], other: Page, bottom: bool) -> bool:
+    """A running title or folio still labelled as body text on both pages."""
+    if block.kind != "text" or not block.text or block.bbox[3] - block.bbox[1] > .035 * page.height:
+        return False
+    in_margin = block.bbox[1] >= .86 * page.height if bottom else block.bbox[3] <= .14 * page.height
+    if not in_margin:
+        return False
+    text = _norm(block.text)
+    if not text:
+        return False
+    for peer in opposite:
+        if peer.kind != "text" or not peer.bbox or not peer.text or peer.half:
+            continue
+        if any(abs(block.bbox[i] / page.width - peer.bbox[i] / other.width) > .01 for i in (0, 2)):
+            continue
+        if any(abs(block.bbox[i] / page.height - peer.bbox[i] / other.height) > .01 for i in (1, 3)):
+            continue
+        value = _norm(peer.text)
+        if text == value:
+            return True
+        # A numbered section title is a real boundary. Only allow an advancing folio below the body.
+        if not bottom:
+            continue
+        a, b = re.split(r"(\d+)", text), re.split(r"(\d+)", value)
+        if len(a) == len(b) and a[::2] == b[::2]:
+            changes = [(x, y) for x, y in zip(a[1::2], b[1::2]) if x != y]
+            if len(changes) == 1:
+                x, y = changes[0]
+                if max(len(x), len(y)) <= 6 and int(y) - int(x) == other.index - page.index:
+                    return True
+    return False
+
+
+def _edge(blocks: list[Block], page: Page, *, bottom: bool, opposite: tuple[list[Block], Page] | None = None) -> Block | None:
     # Page-edge support plus a unique table. Repeated headers alone are
     # common in reports with unrelated tables on successive pages.
     eligible = [b for b in blocks if b.kind == "table" and b.role == "body" and b.bbox and not b.half
@@ -38,9 +71,9 @@ def _edge(blocks: list[Block], page: Page, *, bottom: bool) -> Block | None:
     for block in blocks:
         if block is table or not block.bbox or block.role not in {"body", "textbox"}:
             continue
-        if bottom and block.bbox[1] > edge + 2 and block.bbox[1] < page.height - allowance:
-            return None
-        if not bottom and allowance < block.bbox[3] < edge - 2:
+        between = (edge + 2 < block.bbox[1] < page.height - allowance if bottom
+                   else allowance < block.bbox[3] < edge - 2)
+        if between and not (opposite and _running_line(block, page, *opposite, bottom)):
             return None
     return table
 
@@ -298,6 +331,17 @@ def mark(doc: Document) -> None:
         earlier = _edge(blocks[index], left, bottom=True)
         later = _edge(blocks[index + 1], right, bottom=False)
         basis = None if earlier is None or later is None else _compatible(earlier, later, left, right)
+        if earlier is None or later is None:
+            # A running title can escape the document-wide furniture classifier.
+            # Require an established body (two rows), a repeated header and matching internal edges.
+            # A heading and a single record may be a self-contained summary.
+            a = earlier or _edge(blocks[index], left, bottom=True, opposite=(blocks[index + 1], right))
+            b = later or _edge(blocks[index + 1], right, bottom=False, opposite=(blocks[index], left))
+            if (a and b and len(a.cells or ()) >= 3 and _compatible(a, b, left, right) == "header"
+                    and _header(a) == _header(b)):
+                xs, ys = _edges(a.cells[0], left.width), _edges(b.cells[0], right.width)
+                if xs and ys and len(xs) == len(ys) and all(abs(x - y) <= COLUMN_SLACK for x, y in zip(xs, ys)):
+                    earlier, later, basis = a, b, "header"
         links.append((index, earlier, later, basis))
     links = _scan_links(pages, blocks, links)
     groups = {}

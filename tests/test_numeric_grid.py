@@ -8,7 +8,7 @@ import heocr
 from heocr.cli import _parser
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf import numeric_grid
-from tests.synth.numeric_scan import numeric_sheet
+from tests.synth.numeric_scan import mixed_sheet, numeric_sheet
 
 
 def rows(count=20, cols=10, label=None):
@@ -35,6 +35,16 @@ class NumericGridTest(unittest.TestCase):
         self.assertGreater(table.cell_boxes[0][0][0], table.cell_boxes[0][-1][0])
         self.assertCountEqual([id(w) for line in result.lines for w in line.words],
                               [id(w) for row in table.rows for cell in row for piece in cell for w in piece.words])
+
+    def test_mixed_prose_skips_the_four_orientation_reads(self):
+        from heocr.pdf.reader import _automatic_sheet
+
+        for angle in (0, 90, 180, 270):
+            image = mixed_sheet().rotate(angle, expand=True)
+            with self.subTest(angle=angle), patch("heocr.ocr.table_turns.numeric_turn") as probe:
+                self.assertFalse(_automatic_sheet(Mock(_deadline=None, _ocr_settings={}), 0, Mock(),
+                                                 image, 2, 480, 525, "T5", {}, None, []))
+                probe.assert_not_called()
 
     def test_sparse_columns_and_prose_abstain(self):
         for result in (rows(2), rows(cols=2), rows()):

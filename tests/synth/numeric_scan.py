@@ -39,3 +39,17 @@ def header_sheet(*, titles=0, ruled=True, wrap=False, stub=False):
         y = (titles + 1) * 30
         draw.line((0, y, page.width - 1, y), fill=0)
     return page, OcrResult(lines)
+
+
+def mixed_sheet():
+    """Paragraphs with recurring short labels that look like columns when viewed sideways."""
+    page = Image.new("L", (960, 1050), 255)
+    draw = ImageDraw.Draw(page)
+    for i in range(30):
+        y = 25 + i * 32
+        if i % 2:
+            for x in range(35, 860, 150):
+                draw.text((x, y), "AB 19", fill=0)
+        else:
+            draw.text((35, y), "The long paragraph has individual words. " * 4, fill=0)
+    return page
