@@ -11,6 +11,8 @@ Every decision is recorded in the output. Text that could not be read is reporte
 
 The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face and Zenodo.
 
+For searchable scanned PDFs, use the optional [OCRmyPDF plugin and Paperless-ngx setup](integrations/ocrmypdf-heocr/).
+
 <div dir="rtl">
 
 ## עברית

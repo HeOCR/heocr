@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ocrmypdf-heocr"
+version = "0.1.0"
+description = "Local Hebrew OCR for OCRmyPDF with HeOCR"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+readme = "README.md"
+dependencies = ["heocr>=0.4.17,<0.5", "ocrmypdf>=17.12,<18", "fpdf2>=2.8.5,<3", "Pillow>=10"]
+
+[project.urls]
+Repository = "https://github.com/HeOCR/heocr"
+
+[tool.setuptools.packages.find]
+where = ["src"]
