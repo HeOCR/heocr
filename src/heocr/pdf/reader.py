@@ -4203,6 +4203,9 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl)
         if not found or time_up(doc):
             return False
+        if ((doc._ocr_settings or {}).get("auto_numeric")
+                and numeric_grid.engulfs_grid(found[0], tables_in(gray, scale), scale)):
+            return False
         if not route_probed and routes.pending(doc):
             last = index + 1 >= min(doc.page_count or index + 1, doc._max_pages)
             if routes.observe(doc, stripped, result, dpi, last_page=last):

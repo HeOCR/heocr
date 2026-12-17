@@ -55,6 +55,33 @@ class TableContinuationsTest(unittest.TestCase):
             self.assertNotIn("xl/worksheets/sheet2.xml", file.namelist())
             self.assertEqual(file.read("xl/worksheets/sheet1.xml").decode().count("קטגוריה"), 1)
 
+    def test_running_title_and_folio_between_matching_fragments(self):
+        def furniture(n):
+            return [TextLine("רשימת גוונים", 410, 755), TextLine(f"עמוד {n} מתוך 20", 340, 75)]
+
+        first = fragment(215, [("2", "אור", "סגול"), ("9", "צל", "ירוק")], furniture(8))
+        second = fragment(710, [("4", "צל", "צהוב")], furniture(9))
+        doc = heocr.extract(make_pdf([first, second]), ocr=False, join_tables=True)
+        tables = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual([b.page for b in tables], [0, 1])
+        self.assertEqual([b.checks["table_continuation"]["part"] for b in tables], [0, 1])
+        self.assertEqual(len(doc.tables_csv()), 1)
+        self.assertEqual(len(doc.tables_csv()[0].splitlines()), 4)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+        for extra in (furniture(12), [*furniture(9), TextLine("פסקה חדשה", 460, 727)],
+                      [TextLine("רשימת עצים", 410, 755), furniture(9)[1]]):
+            other = fragment(710, [("4", "צל", "צהוב")], extra)
+            separate = heocr.extract(make_pdf([first, other]), ocr=False, join_tables=True)
+            self.assertEqual(len(separate.tables_csv()), 2)
+
+    def test_running_title_alone_cannot_link_a_single_summary_row(self):
+        title = [TextLine("מסמך דוגמאות", 410, 755)]
+        first = fragment(180, [("2", "אור", "סגול")], title)
+        second = fragment(710, [("4", "צל", "צהוב")], title)
+        doc = heocr.extract(make_pdf([first, second]), ocr=False, join_tables=True)
+        self.assertEqual(len(doc.tables_csv()), 2)
+
     def test_headings_between_fragments_or_conflicting_headers_abstain(self):
         first = fragment(150, [("2", "אור", "סגול"), ("9", "צל", "ירוק")])
         variants = (

@@ -173,6 +173,28 @@ def reconstruct(result, width, *, default_rtl):
     return TableRows(grid, lines, cell_boxes=cell_boxes), rtl
 
 
+def engulfs_grid(table, grids, scale):
+    """Reject a full-sheet guess spanning prose around an independent closed grid.
+
+    OCR cell boxes are pixels in the deskewed image. Rule boxes are points.
+    A short inner grid cannot supply the minimum number of numeric rows.
+    """
+    if not grids:
+        return False
+    first, last = table.cell_boxes[0], table.cell_boxes[-1]
+    top, bottom = first[0][1], last[0][3]
+    left, right = min(c[0] for c in first), max(c[2] for c in first)
+    for grid in grids:
+        if not (2 <= len(grid.rows) < MIN_ROWS and max(map(len, grid.rows)) >= MIN_COLUMNS):
+            continue
+        a, b, c, d = (v * scale for v in grid.bbox)
+        overlap = min(c, right) - max(a, left)
+        if (overlap >= .5 * (right - left) and top < b and bottom > d
+                and bottom - top >= 2 * (d - b)):
+            return True
+    return False
+
+
 def candidate(image):
     """Look for repeated, separated ink tracks before spending OCR calls on a scan.
 
@@ -194,12 +216,14 @@ def candidate(image):
         if np.count_nonzero(runs >= 12) < 12:
             return False
     step = max(4, round(max(ink.shape) / 180))
+    supported = False
     for view in (ink, ink.T):
         h, w = view.shape
         strips = view[:h // step * step].reshape(-1, step, w).sum(axis=1)
         peaks = np.zeros(w, dtype=int)
         count = 0
-        for strip in strips:
+        prose, previous = 0, -2
+        for i, strip in enumerate(strips):
             x = np.flatnonzero(strip)
             if len(x) < max(16, .025 * w):
                 continue
@@ -207,7 +231,18 @@ def candidate(image):
             start, end = np.r_[x[0], x[1:][gaps]], np.r_[x[:-1][gaps], x[-1]]
             lengths = end - start
             short = (lengths >= 9) & (lengths <= max(.12 * w, 40))
-            if short.sum() < 4 or lengths.sum() > .69 * w:
+            # Across a paragraph, the spaces between text lines can look like
+            # column gutters when viewed sideways. Check both directions before
+            # spending four orientation reads. Solid rules are not prose.
+            if short.sum() < 4:
+                if lengths.max() > .32 * w and .18 * w < len(x) < .85 * lengths.sum():
+                    if i > previous + 1:
+                        prose += 1
+                    previous = i
+                    if prose >= MIN_ROWS:
+                        return False
+                continue
+            if lengths.sum() > .69 * w:
                 continue
             peaks[(start[short] + end[short]) // 2] += 1
             count += 1
@@ -221,5 +256,5 @@ def candidate(image):
             support[max(0, x - 20):x + 21] = 0
             tracks += 1
         if 4 <= tracks <= 24:
-            return True
-    return False
+            supported = True
+    return supported
