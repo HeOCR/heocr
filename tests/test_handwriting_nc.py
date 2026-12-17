@@ -40,6 +40,26 @@ class Registry(TestCase):
         names = files_for("heocr-reader-handwriting-nc")
         self.assertEqual(names, tuple(m.name for m in HANDWRITING_NC_FILES.values()))
 
+    def test_nc3_release_has_one_revision_and_its_own_cache_namespace(self):
+        bundle = "heocr-reader-handwriting-nc"
+        names = files_for(f"{bundle}-v1.1")
+        self.assertEqual(names, files_for(bundle))
+        self.assertEqual(len(set(names)), 5)
+        for model in HANDWRITING_NC_FILES.values():
+            self.assertTrue(model.public_id.startswith(f"{bundle}-v1.1-"))
+            self.assertEqual(model.hf_revision, "2b7e05d8982add1031f17e3fae540b100b55965d")
+
+    def test_v10_cache_does_not_satisfy_an_nc3_download(self):
+        model = HANDWRITING_NC_FILES["charset.json"]
+        with tempfile.TemporaryDirectory() as cache, patch.dict("os.environ", {"HEOCR_MODELS": cache}):
+            old = Path(cache) / f"heocr-reader-handwriting-nc-v1.0-charset{model.suffix}"
+            old.write_bytes(b"old")
+            with patch("urllib.request.urlopen", side_effect=OSError("offline")) as fetch:
+                with self.assertRaises(OSError):
+                    download(model.name)
+            fetch.assert_called_once()
+            self.assertEqual(old.read_bytes(), b"old")
+
     def test_never_part_of_auto(self):
         from heocr.models import other_files
 
@@ -68,7 +88,7 @@ class Options(TestCase):
         with self.assertRaises(ValueError):
             HandwritingPageConfig("kraken-blla", reader_model="m.onnx", reader_sha256="0" * 64, reader_nc=True)
         pins = HandwritingPageConfig("kraken-blla", reader_nc=True).provenance()
-        self.assertEqual(pins["reader"], "heocr-reader-handwriting-nc-v1.0")
+        self.assertEqual(pins["reader"], "heocr-reader-handwriting-nc-v1.1")
         self.assertEqual(pins["reader_licence"], "CC-BY-NC-SA-4.0")
         with self.assertRaisesRegex(ValueError, "requires an NC handwriting reader"):
             HandwritingPageConfig("kraken-blla", reader_nc_half_char_lm=True)
@@ -85,11 +105,11 @@ class Options(TestCase):
     def test_one_line_route_loads_the_nc_reader_and_names_it(self):
         doc = Document(sha256="0" * 64, size=1, format="png", format_evidence="test")
         doc._ocr_settings, doc._handwriting_lines, doc._handwriting_nc = {"model": "m"}, True, True
-        with patch("heocr.ocr.handwriting_nc.load", return_value=(StandIn(), "heocr-reader-handwriting-nc v1.0",
+        with patch("heocr.ocr.handwriting_nc.load", return_value=(StandIn(), "heocr-reader-handwriting-nc v1.1",
                                                                    {"backbone.fp16.onnx": "sha256:" + "1" * 64})) as load:
             self.assertIsInstance(handwriting_lines._reader(doc), StandIn)
         load.assert_called_once_with(None, half_char_lm=False)
-        self.assertEqual(handwriting_lines._tool(doc), "heocr-reader-handwriting-nc v1.0")
+        self.assertEqual(handwriting_lines._tool(doc), "heocr-reader-handwriting-nc v1.1")
         self.assertEqual(doc.components["handwriting_reader_licence"], "CC-BY-NC-SA-4.0")
 
     def test_missing_download_keeps_the_print_reading(self):
