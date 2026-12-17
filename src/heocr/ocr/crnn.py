@@ -563,39 +563,36 @@ class CrnnReader:
 MODERN_STANDS_IN = frozenset({"heocr_phist_measured"})
 
 
-def _installed_pointed_reader() -> CrnnReader | None:
-    """Prefer the pinned v1.1 when present. A bad local copy must leave the v1.0 download usable."""
-    from heocr.models import POINTED_V11_ID, POINTED_V11_SHA256, POINTED_V11_SIZE, cache_dir
+def _load_line_reader(model) -> CrnnReader:
+    """Use the current pin first and keep older pointed installations working offline."""
+    from heocr.models import POINTED_LINE_READER, POINTED_LINE_READER_V10, ModelError, locate
 
-    path = cache_dir() / f"{POINTED_V11_ID}.onnx"
     try:
-        if path.is_file() and path.stat().st_size == POINTED_V11_SIZE:
-            return CrnnReader(path, POINTED_V11_SHA256)  # verifies the bytes before opening a session
-    except (OSError, ValueError):
-        return None
-    return None
+        return CrnnReader(locate(model), model.sha256)
+    except (ModelError, OSError, ValueError):
+        if model is not POINTED_LINE_READER:
+            raise
+        return CrnnReader(locate(POINTED_LINE_READER_V10), POINTED_LINE_READER_V10.sha256)
 
 
 def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
     """HeOCR's own line reader that goes with a Tesseract model (``heocr.models.LINE_READERS``), loaded once for the document; None
     when it cannot run here. The document then has a flag, and the command line says how to get the reader of older print.
     Old print without its reader gets the bundled modern reader instead (flag ``modern_line_reader_for_print``)."""
-    from heocr.models import LINE_READER, LINE_READERS, POINTED_LINE_READER, PRINT_LINE_READER, ModelError, locate
+    from heocr.models import LINE_READER, LINE_READERS, POINTED_LINE_READER, PRINT_LINE_READER, ModelError
 
     model, limit = LINE_READERS[tesseract_model]
     key = ("line_reader", tesseract_model)
     if key not in doc._ocr_engines:
         try:
-            reader = _installed_pointed_reader() if model is POINTED_LINE_READER else None
-            if reader is None:
-                reader = CrnnReader(locate(model), model.sha256)
+            reader = _load_line_reader(model)
             reader.canonical_marks = getattr(reader, "canonical_marks", False) or model.name == PRINT_LINE_READER.name  # convention readers set it
             if limit is not None:
                 reader.min_confidence = limit
             reader.settles_words = model.name == LINE_READER.name  # ``settle_unsure_words`` was chosen on modern documents
             doc._ocr_engines[key] = reader
             doc.components[f"line_reader:{model.name}"] = f"sha256:{reader.sha256}"
-        except (ModelError, ValueError):  # its file, onnxruntime or numpy is missing
+        except (ModelError, OSError, ValueError):  # its file, onnxruntime or numpy is missing
             doc._ocr_engines[key] = None
             if model.name == POINTED_LINE_READER.name:  # pointed print falls back to the print reader, as before it had its own
                 if "pointed_line_reader_unavailable" not in doc.flags:

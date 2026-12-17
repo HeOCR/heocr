@@ -640,7 +640,7 @@ def _main(argv: list[str] | None = None) -> int:
             status = 1
         if "pointed_line_reader_unavailable" in doc.flags:
             print("heocr: pointed print is read better with its own line reader, which is not installed, so the print line reader "
-                  "read it. Run heocr --download-model pointed once (18 MB).", file=sys.stderr)
+                  "read it. Run heocr --download-model pointed once (18.7 MB).", file=sys.stderr)
         if "ocr_old_print_model_unavailable" in doc.flags:
             print("heocr: warning: the local P-hist v2 model is missing or failed its pin. Using router v2.", file=sys.stderr)
         if "ocr_hybrid_local_fallback" in doc.flags:
