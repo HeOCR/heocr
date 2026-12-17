@@ -14,6 +14,11 @@ and SHA-256. A checkout without a valid local copy can fetch just this file from
 With `HF_HUB_OFFLINE=1`, a time limit or a failed download, the simple grid and grammar remain
 available and the page reports `ocr_numeric_lattice_unavailable`.
 
+The separate [modern table cell reader](https://huggingface.co/HeOCR/heocr-reader-table) is
+downloaded into the user cache on the first eligible table. It adds no weight to the wheel.
+Use `HF_HUB_OFFLINE=1` to prevent this download or prefetch with
+`heocr --download-model heocr-reader-table-v1.0`. A time limit disables automatic downloads.
+
 The release wheel bundles nine more files here. The release build fetches them by their
 pinned revision (`scripts/fetch_models.py`), checks their size and sha256 against `heocr/models.py`, and
 the repository does not hold them. A GitHub install has none of them.

@@ -33,9 +33,9 @@ The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face 
 pip install heocr
 ```
 
-Upgrade with `pip install -U heocr`. The CLI and Python extraction API share one optional, anonymous check for a newer stable GitHub release every 24 hours. The check sends no document, path, user ID or installed version. GitHub can see the connection IP. A notice goes to stderr. Nothing installs automatically. Set `HEOCR_NO_UPDATE_CHECK=1` before running either interface to disable the request entirely. Imports and OCR work offline.
+Upgrade with `pip install -U heocr`. The CLI and Python extraction API share one optional, anonymous check for a newer stable GitHub release every 24 hours. The check sends no document, path, user ID or installed version. GitHub can see the connection IP. A notice goes to stderr. The update check never installs software. Set `HEOCR_NO_UPDATE_CHECK=1` before running either interface to disable the request entirely. Imports and OCR work offline.
 
-With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs, the network that flattens photographed sheets, the line readers of scans and of old, pointed and literary print, the handwriting line reader, and the detector that finds tables on scans, so nothing more is downloaded. The release wheel is about 97 MB. The modern line reader is on by default for ordinary scans. Use `--no-ocr-line-reader` or Python's `ocr_line_reader=False` to read with Tesseract alone. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
+With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs, the network that flattens photographed sheets, the line readers of scans and of old, pointed and literary print, the handwriting line reader, and the detector that finds tables on scans. On the first eligible modern table, HeOCR downloads a [16.9 MB cell reader](https://huggingface.co/HeOCR/heocr-reader-table) and verifies its SHA-256. Set `HF_HUB_OFFLINE=1` to use only local models. The bundled reader remains available when the download is unavailable. The release wheel is about 97 MB. The modern line reader is on by default for ordinary scans. Use `--no-ocr-line-reader` or Python's `ocr_line_reader=False` to read with Tesseract alone. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
 
 ```python
 import heocr
@@ -109,10 +109,9 @@ heocr book.pdf --ocr-model old-print
 In Python, pass the same selector to `heocr.extract("scan.pdf", ocr_model="auto")`.
 On eligible OCR pages, Automatic uses the line reader for the chosen model.
 Each print kind's 5.7 MB Tesseract model and the line reader they share are in
-the release wheel; only pointed print's own line reader is a download
-(`heocr --download-model pointed`). Downloads are checked against their pinned
-sizes and SHA-256 digests. Extraction runs
-offline. On an Apple M4 core the modern line reader adds about 0.5 to 1 second
+the release wheel. To prefetch the additional readers for offline use, run
+`heocr --download-model pointed` and `heocr --download-model heocr-reader-table`.
+HeOCR verifies each file against its pinned size and SHA-256 digest. On an Apple M4 core the modern line reader adds about 0.5 to 1 second
 per scan page. See the [guide](docs/guide.md#the-line-reader-of-scans).
 
 | Manual selector | Hugging Face release | Zenodo DOI |

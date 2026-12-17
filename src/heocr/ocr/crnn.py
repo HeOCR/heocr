@@ -563,35 +563,41 @@ class CrnnReader:
 MODERN_STANDS_IN = frozenset({"heocr_phist_measured"})
 
 
-TABLE_READER_FILE = "heocr-reader-table-v1.0.onnx"
-TABLE_READER_SHA256 = "179904567a8c16b993443de443217669d3621c8356bc6e2144593c6936c2c34a"
-
-
 def table_document(doc, engine):
-    """Use a verified local specialist within a table call, leaving the page reader intact."""
+    """Scope the modern cell reader to this table without changing the page reader."""
+    import os
     from copy import copy
+    from http.client import HTTPException
 
     from heocr import models
 
-    settings = doc._ocr_settings or {}
+    settings = getattr(doc, "_ocr_settings", None) or {}
     if (not settings.get("line_reader") or settings.get("crnn_model")
             or getattr(engine, "lang", None) != "heocr_modern_measured"
             or (doc._crnn is not None and getattr(doc._crnn, "sha256", None) != models.LINE_READER.sha256)):
         return doc
-    key = ("line_reader", TABLE_READER_FILE)
+    model = models.TABLE_LINE_READER
+    key = ("line_reader", model.name)
     if key not in doc._ocr_engines:
         try:
-            reader = CrnnReader(models.cache_dir() / TABLE_READER_FILE, TABLE_READER_SHA256)
+            try:
+                path = models.locate(model)
+            except models.ModelError:
+                offline = os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "YES", "TRUE", "ON"}
+                if offline or getattr(doc, "_deadline", None) is not None:
+                    raise
+                path = models.download(model.public_id, timeout=10)
+            reader = CrnnReader(path, model.sha256)
             reader.settles_words = True
             doc._ocr_engines[key] = reader
-        except (OSError, ValueError):
+        except (models.ModelError, HTTPException, OSError, ValueError):
             doc._ocr_engines[key] = None
     reader = doc._ocr_engines[key]
     if reader is None:
         return doc
     scoped = copy(doc)
     scoped._crnn = reader
-    doc.components["line_reader:heocr-reader-table-v1.0"] = f"sha256:{TABLE_READER_SHA256}"
+    doc.components[f"line_reader:{model.public_id}"] = f"sha256:{model.sha256}"
     return scoped
 
 

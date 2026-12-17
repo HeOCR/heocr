@@ -4,7 +4,8 @@ Each model is an openly released file pinned by SHA-256.
 The registry includes HeOCR's releases and optional upstream components.
 
 - **Release installs work offline.** A source install missing the small numeric table classifier can
-  fetch that file on its first supported grid, unless offline mode is set. Other models are files
+  fetch that file on its first supported grid. Modern tables can fetch a cell reader on first use.
+  Offline mode and time limits suppress these fetches. Other models are files
   supplied by path or downloaded explicitly with ``heocr --download-model NAME``
   (``download()``). The download is checked against the pinned sha256 and size before it is
   kept.
@@ -68,6 +69,7 @@ MODEL_IDENTITIES = {
     "heocr_phist_measured": ("heocr-tess-oldprint", "v1.2", "heocr-p-hist-measured"),
     "heocr_literature": ("heocr-tess-literature", "v1.1", "heocr-literature-measured"),
     "heocr_pointed": ("heocr-tess-pointed", "v1.0", "heocr-pointed-measured"),
+    "heocr_lines_table": ("heocr-reader-table", "v1.0", "heocr-lines-table"),
     "heocr_lines_modern": ("heocr-reader-modern", "v1.0", "heocr-lines-modern"),
     "heocr_lines_print": ("heocr-reader-print", "v1.1", "heocr-lines-print"),
     "heocr_lines_n2": ("heocr-reader-literature", "v1.0", "heocr-lines-n2"),
@@ -154,6 +156,12 @@ LINE_READER = ReleasedModel(
     name="heocr_lines_modern", sha256="e541e4b3c271e75876200eba6d406a6c955f9ed9206d99d72632ad549f9ebd18", size=16_933_302,
     url="https://huggingface.co/HeOCR/heocr-reader-modern/resolve/569a601b9349deb7ed743b28cb3a5d204966f0a5/heocr-reader-modern-v1.0.onnx",
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="569a601b9349deb7ed743b28cb3a5d204966f0a5", suffix=".onnx")
+
+# Cell-only companion for modern tables. The page reader remains the bundled scan model.
+TABLE_LINE_READER = ReleasedModel(
+    name="heocr_lines_table", sha256="179904567a8c16b993443de443217669d3621c8356bc6e2144593c6936c2c34a", size=16_933_301,
+    url="https://huggingface.co/HeOCR/heocr-reader-table/resolve/05c21f4acf64d4280a173982b57d9fd8080697e1/heocr-reader-table-v1.0.onnx",
+    doi=None, licence="Apache-2.0", hf_revision="05c21f4acf64d4280a173982b57d9fd8080697e1", suffix=".onnx")
 
 # The line reader of old, pointed and literary print, used when one of their Tesseract models is asked for. Bundled in the
 # release wheel since 0.4.10 as v1.1, an int8 copy of v1.0 (30.6 MB, weights in 16 bits) that reads the same.
@@ -294,7 +302,7 @@ _MAX_BYTES = 200_000_000
 def other_files() -> dict[str, ReleasedModel]:
     """The files that are no Tesseract models but are downloaded and bundled like them, by name."""
     return {model.name: model for model in (PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER, POINTED_LINE_READER,
-                                                 HANDWRITING_READER, NUMERIC_LATTICE)}
+                                                 HANDWRITING_READER, NUMERIC_LATTICE, TABLE_LINE_READER)}
 
 
 def files_for(name: str) -> tuple[str, ...]:
@@ -419,8 +427,11 @@ def download(name: str, *, timeout: float = 120.0) -> Path:
     size = 0
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{name}-", suffix=".part", delete=False) as part:
         try:
-            with urllib.request.urlopen(model.url, timeout=timeout) as response:  # noqa: S310 (pinned https URL)
-                limit = model.size if model.name == "numeric_lattice" else _MAX_BYTES
+            url = model.url
+            if model is TABLE_LINE_READER:
+                url = urllib.request.Request(url, headers={"User-Agent": "research-crawler/1.0"})
+            with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310 (pinned https URL)
+                limit = model.size if model.name == "numeric_lattice" or model is TABLE_LINE_READER else _MAX_BYTES
                 for chunk in iter(lambda: response.read(min(1 << 20, limit + 1)), b""):
                     size += len(chunk)
                     if size > limit:

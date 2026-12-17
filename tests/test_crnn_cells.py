@@ -17,6 +17,7 @@ from unittest import mock
 from PIL import Image
 
 import heocr
+from heocr import models
 from heocr.ocr import crnn
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from tests.test_ocr_tables import FAKE, LEVELS, TEXTS, scan, scanned_pdf
@@ -499,22 +500,52 @@ class TableReaderScope(unittest.TestCase):
         self.doc = SimpleNamespace(_ocr_settings={"line_reader": True}, _ocr_engines={}, _crnn=None, components={})
 
     def test_scoped_and_cached(self):
-        from heocr import models
-
         original = self.doc._crnn = SimpleNamespace(sha256=models.LINE_READER.sha256)
-        with mock.patch.object(crnn, "CrnnReader") as load:
+        with mock.patch.object(models, "locate", return_value=Path("installed.onnx")), mock.patch.object(crnn, "CrnnReader") as load:
             for _ in range(2):
                 table = crnn.table_document(self.doc, self.engine)
                 self.assertIs(table._crnn, load.return_value)
                 self.assertIs(self.doc._crnn, original)
                 self.assertIs(crnn.table_document(table, self.engine), table)
-            load.assert_called_once_with(models.cache_dir() / crnn.TABLE_READER_FILE, crnn.TABLE_READER_SHA256)
+            load.assert_called_once_with(Path("installed.onnx"), models.TABLE_LINE_READER.sha256)
+
+    def test_without_settings_keeps_document(self):
+        doc = SimpleNamespace()
+        self.assertIs(crnn.table_document(doc, self.engine), doc)
+
+    def test_first_use_downloads_once_and_checks_the_pin(self):
+        model = models.TABLE_LINE_READER
+        self.assertIs(models.other_files()[models.internal_model_name(model.public_id)], model)
+        self.assertIn("/resolve/" + model.hf_revision + "/", model.url)
+        with mock.patch.dict(os.environ, HF_HUB_OFFLINE="0"), mock.patch.object(
+            models, "download", return_value=Path("cell.onnx")
+        ) as fetch, mock.patch.object(crnn, "CrnnReader") as load:
+            for _ in range(2):
+                self.assertIs(crnn.table_document(self.doc, self.engine)._crnn, load.return_value)
+            fetch.assert_called_once_with("heocr-reader-table-v1.0", timeout=10)
+            load.assert_called_once_with(Path("cell.onnx"), model.sha256)
+
+    def test_offline_and_deadline_never_fetch_and_failure_falls_back_once(self):
+        with mock.patch.object(models, "download", side_effect=TimeoutError) as fetch:
+            for offline, deadline in (("YES", None), ("0", 0)):
+                self.doc._ocr_engines.clear()
+                self.doc._deadline = deadline
+                with mock.patch.dict(os.environ, HF_HUB_OFFLINE=offline):
+                    self.assertIs(crnn.table_document(self.doc, self.engine), self.doc)
+            fetch.assert_not_called()
+            self.doc._deadline = None
+            self.doc._ocr_engines.clear()
+            with mock.patch.dict(os.environ, HF_HUB_OFFLINE="0"):
+                for _ in range(2):
+                    self.assertIs(crnn.table_document(self.doc, self.engine), self.doc)
+            fetch.assert_called_once()
+            self.assertFalse(self.doc.components)
 
     def test_missing_or_corrupt(self):
         with tempfile.TemporaryDirectory() as root, mock.patch("heocr.models.cache_dir", return_value=Path(root)):
             self.assertIs(crnn.table_document(self.doc, self.engine), self.doc)
             self.doc._ocr_engines.clear()
-            (Path(root) / crnn.TABLE_READER_FILE).write_bytes(b"wrong")
+            (Path(root) / "heocr-reader-table-v1.0.onnx").write_bytes(b"wrong")
             self.assertIs(crnn.table_document(self.doc, self.engine), self.doc)
             self.assertFalse(self.doc.components)
 
