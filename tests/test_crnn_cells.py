@@ -493,5 +493,42 @@ class CellReadingTest(unittest.TestCase):
         self.assertNotIn("local.onnx", doc.to_json())
 
 
+class TableReaderScope(unittest.TestCase):
+    def setUp(self):
+        self.engine = SimpleNamespace(lang="heocr_modern_measured")
+        self.doc = SimpleNamespace(_ocr_settings={"line_reader": True}, _ocr_engines={}, _crnn=None, components={})
+
+    def test_scoped_and_cached(self):
+        from heocr import models
+
+        original = self.doc._crnn = SimpleNamespace(sha256=models.LINE_READER.sha256)
+        with mock.patch.object(crnn, "CrnnReader") as load:
+            for _ in range(2):
+                table = crnn.table_document(self.doc, self.engine)
+                self.assertIs(table._crnn, load.return_value)
+                self.assertIs(self.doc._crnn, original)
+                self.assertIs(crnn.table_document(table, self.engine), table)
+            load.assert_called_once_with(models.cache_dir() / crnn.TABLE_READER_FILE, crnn.TABLE_READER_SHA256)
+
+    def test_missing_or_corrupt(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch("heocr.models.cache_dir", return_value=Path(root)):
+            self.assertIs(crnn.table_document(self.doc, self.engine), self.doc)
+            self.doc._ocr_engines.clear()
+            (Path(root) / crnn.TABLE_READER_FILE).write_bytes(b"wrong")
+            self.assertIs(crnn.table_document(self.doc, self.engine), self.doc)
+            self.assertFalse(self.doc.components)
+
+    def test_other_routes_and_overrides(self):
+        with mock.patch.object(crnn, "CrnnReader") as load:
+            self.assertIs(crnn.table_document(self.doc, SimpleNamespace(lang="heocr_pointed")), self.doc)
+            for settings in ({"line_reader": False}, {"line_reader": True, "crnn_model": "custom"}):
+                self.doc._ocr_settings = settings
+                self.assertIs(crnn.table_document(self.doc, self.engine), self.doc)
+            self.doc._ocr_settings = {"line_reader": True}
+            self.doc._crnn = object()
+            self.assertIs(crnn.table_document(self.doc, self.engine), self.doc)
+            load.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

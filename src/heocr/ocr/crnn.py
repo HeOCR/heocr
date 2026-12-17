@@ -563,6 +563,38 @@ class CrnnReader:
 MODERN_STANDS_IN = frozenset({"heocr_phist_measured"})
 
 
+TABLE_READER_FILE = "heocr-reader-table-v1.0.onnx"
+TABLE_READER_SHA256 = "179904567a8c16b993443de443217669d3621c8356bc6e2144593c6936c2c34a"
+
+
+def table_document(doc, engine):
+    """Use a verified local specialist within a table call, leaving the page reader intact."""
+    from copy import copy
+
+    from heocr import models
+
+    settings = doc._ocr_settings or {}
+    if (not settings.get("line_reader") or settings.get("crnn_model")
+            or getattr(engine, "lang", None) != "heocr_modern_measured"
+            or (doc._crnn is not None and getattr(doc._crnn, "sha256", None) != models.LINE_READER.sha256)):
+        return doc
+    key = ("line_reader", TABLE_READER_FILE)
+    if key not in doc._ocr_engines:
+        try:
+            reader = CrnnReader(models.cache_dir() / TABLE_READER_FILE, TABLE_READER_SHA256)
+            reader.settles_words = True
+            doc._ocr_engines[key] = reader
+        except (OSError, ValueError):
+            doc._ocr_engines[key] = None
+    reader = doc._ocr_engines[key]
+    if reader is None:
+        return doc
+    scoped = copy(doc)
+    scoped._crnn = reader
+    doc.components["line_reader:heocr-reader-table-v1.0"] = f"sha256:{TABLE_READER_SHA256}"
+    return scoped
+
+
 def _load_line_reader(model) -> CrnnReader:
     """Use the current pin first and keep older pointed installations working offline."""
     from heocr.models import POINTED_LINE_READER, POINTED_LINE_READER_V10, ModelError, locate
