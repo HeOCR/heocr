@@ -1,7 +1,9 @@
 """HeOCR's line reader is the default on scans, and only there (``heocr.pdf.reader._own_line_reader``)."""
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -65,6 +67,50 @@ class WhereTest(unittest.TestCase):
 
 
 class LoadTest(unittest.TestCase):
+    def setUp(self):
+        cache = tempfile.TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        self.cache = Path(cache.name)
+        patch = mock.patch.object(models, "cache_dir", return_value=self.cache)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_pointed_prefers_pinned_local_reader_and_records_its_version(self):
+        doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
+        path = self.cache / "heocr-reader-pointed-v1.1.onnx"
+        path.write_bytes(b"fixture")
+        with mock.patch.object(models, "POINTED_V11_SIZE", path.stat().st_size), \
+                mock.patch("heocr.ocr.crnn.CrnnReader", return_value=SimpleNamespace(sha256=models.POINTED_V11_SHA256)) as load:
+            pointed = line_reader_for(doc, "heocr_pointed")
+            self.assertIs(line_reader_for(doc, "heocr_pointed"), pointed)
+            load.assert_called_once_with(path, models.POINTED_V11_SHA256)
+        self.assertEqual(pointed.min_confidence, 0.80)
+        self.assertFalse(pointed.settles_words)
+        components = models.component_aliases(doc.components)
+        for name in ("heocr_lines_pointed", "heocr-reader-pointed-v1.1"):
+            self.assertEqual(components["line_reader:" + name], "sha256:" + models.POINTED_V11_SHA256)
+        self.assertNotIn("line_reader:heocr-reader-pointed-v1.0", components)
+
+    def test_bad_local_pointed_pin_keeps_the_downloaded_reader(self):
+        doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
+        path = self.cache / "heocr-reader-pointed-v1.1.onnx"
+        path.write_bytes(b"wrong")
+        from heocr.ocr.crnn import CrnnReader
+
+        def load(file, pin):
+            if file == path:
+                return CrnnReader(file, pin)  # real digest check, before importing ONNX Runtime
+            return SimpleNamespace(sha256=pin)
+
+        with mock.patch.object(models, "POINTED_V11_SIZE", path.stat().st_size), \
+                mock.patch.object(models, "locate", return_value="download"), \
+                mock.patch("heocr.ocr.crnn.CrnnReader", side_effect=load) as factory:
+            reader = line_reader_for(doc, "heocr_pointed")
+            self.assertEqual(factory.call_count, 2)
+        self.assertEqual(reader.sha256, models.POINTED_LINE_READER.sha256)
+        self.assertIn("line_reader:heocr-reader-pointed-v1.0", models.component_aliases(doc.components))
+        self.assertEqual(doc.flags, [])
+
     def test_without_the_file_the_document_says_so_once(self):
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
         with mock.patch.object(models, "locate", side_effect=models.ModelError("not here")):
