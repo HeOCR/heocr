@@ -119,7 +119,10 @@ def component_aliases(components: dict[str, str]) -> dict[str, str]:
         else:
             ending = ""
         if name in MODEL_IDENTITIES:
-            out[f"{family}:{public_model_id(name)}{ending}"] = value
+            public_id = public_model_id(name)
+            if family == "line_reader" and name == POINTED_LINE_READER.name and value == f"sha256:{POINTED_V11_SHA256}":
+                public_id = POINTED_V11_ID
+            out[f"{family}:{public_id}{ending}"] = value
     return out
 
 
@@ -165,6 +168,11 @@ POINTED_LINE_READER = ReleasedModel(
     name="heocr_lines_pointed", sha256="6c9e37bdc6703603ff6ba27cd9e6a1ca09298f36574bbf8ae870611d38d0bc69", size=17_897_531,
     url="https://huggingface.co/HeOCR/heocr-reader-pointed/resolve/d3434bc477926c51e1901ecef1af48beb744ba66/heocr-reader-pointed-v1.0.onnx",
     doi=None, licence="Apache-2.0", bundled=False, hf_revision="d3434bc477926c51e1901ecef1af48beb744ba66", suffix=".onnx")
+
+# The independently installed pointed reader takes precedence. Keep the published download pinned separately.
+POINTED_V11_ID = "heocr-reader-pointed-v1.1"
+POINTED_V11_SHA256 = "e80bfd1813f6b68f61608d7b924d84c2c7d4839edbeffffaee7d571632f4e319"
+POINTED_V11_SIZE = 18_741_709
 
 # The reader of handwritten lines (heocr.ocr.handwriting_lines): HeOCR's own. A one-line image that the print readers
 # read badly is read by it as well, and the reading that looks like Hebrew is kept. Bundled in the release wheel.
