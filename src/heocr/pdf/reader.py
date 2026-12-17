@@ -4257,7 +4257,10 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     before = [line for line in other if line.bbox[1] < top]
     after = [line for line in other if line.bbox[1] >= top]
     read = _ocr_blocks(doc, index, engine, OcrResult(before), scale)
-    blocks, chars = _ocr_row_tables(doc, index, engine, [table], scale)
+    from heocr.ocr.crnn import table_document
+
+    table_doc = table_document(doc, engine)
+    blocks, chars = _ocr_row_tables(table_doc, index, engine, [table], scale, gray if table_doc is not doc else None)
     block, = blocks
     block.direction = "rtl" if rtl else "ltr"
     block.flags.append("ocr_numeric_grid")
@@ -5260,6 +5263,8 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
     blocks and their characters. With ``image``, the page they were found on, a line model reads the cells."""
     from heocr.ocr import crnn
 
+    if image is not None and tables:
+        doc = crnn.table_document(doc, engine)
     to_pt = 1 / scale
     remember_figures = doc._crnn is not None and not doc._photo and round(scale * 72) < ocrretryfigures.RETRY_DPI
     blocks: list[Block] = []
@@ -5481,8 +5486,11 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     ``offset`` (points) places an image that is a crop of the page (an image region, T6).
     ``text_scale`` enables tight, padded text crops inside rectified cells.
     """
+    from heocr.ocr.crnn import table_document
     from heocr.ocr.plusminus import checked_reading, number_value
 
+    if grids:
+        doc = table_document(doc, engine)
     ox, oy = offset
     layout = (doc._ocr_settings or {}).get("layout") == "v1"
     locate_numbers = _number_flags_enabled(doc)
