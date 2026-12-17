@@ -44,6 +44,7 @@ BASE_MODEL = "Qwen/Qwen3-VL-8B-Instruct"  # the light arms' base
 BASE_REVISION = "0c351dd01ed87e9c1b53cbc748cba10e6187ff3b"
 HEAVY_BASE_MODEL = "Qwen/Qwen3-VL-32B-Instruct"
 HEAVY_BASE_REVISION = "0cfaf48183f594c314753d30a4c4974bc75f3ccb"
+LIGHT_ADAPTER_HUB = "hf://HeOCR/heocr-vlm-documents-light@f40d43ce8878bc2296e8755936645e25b3141e56"
 # The heavy adapter, heocr-vlm-documents v6.0 on Hugging Face (tag v6.0), at its commit: the default when no adapter is given.
 HEAVY_ADAPTER_HUB: str | None = "hf://HeOCR/heocr-vlm-documents@9f560cf768a9018c768e1bb78195d05905a41382"
 EOS = "<|im_end|>"
@@ -84,7 +85,7 @@ ARMS = {
     # vlm-dev-v2 arms (restricted-eval #3223 and #3224). Both are LoRA adapters (r 16, q/v projections) on the 8B base.
     # v4 is the light mode's arm and routes by v03 (a reading with under 0.9 of heocr's numbers keeps heocr's page).
     "v4": Arm("heocr-vlm-documents v4", "8e3c3370874b27cd53c2234fbaa018a0d129df12640db29ea2b9aad3bf727f1a",
-              "48f3d213845a47caa94951780461c7b7841be83b8786c406da30cb508f1964e2", number_share=0.9),
+              "48f3d213845a47caa94951780461c7b7841be83b8786c406da30cb508f1964e2", number_share=0.9, hub=LIGHT_ADAPTER_HUB),
     "v5": Arm("heocr-vlm-documents v5", "c96d134af6328c540f4ccd3e72c0f0ee9c2857794b24e85c5458f490f67d71cf",
               "ea14896a9ba2154177e23e95038c9b036a32a431a7f127bd75474524914b440e", row_stop=True, decode_a=True),
     # The heavy arm: the v4 recipe (LoRA r 16, q/v projections) on the 32B base, merged into bf16 and served with vLLM
@@ -174,7 +175,7 @@ class VlmConfig:
 
 
 AUTO_ENV = "HEOCR_VLM"  # "off" (or 0, false, no) turns the automatic pass off
-LIGHT_ADAPTER_ENV = "HEOCR_VLM_ADAPTER"  # the light arm's adapter directory (the 8B adapter is not published)
+LIGHT_ADAPTER_ENV = "HEOCR_VLM_ADAPTER"  # local directory override for the pinned light adapter
 LIGHT_MIN_GPU_GIB = 22  # the 8B reads in bf16 in about 20 GB
 
 
@@ -200,11 +201,21 @@ def _cached_snapshot(repo: str, revision: str, names=None) -> Path | None:
     return snapshot if all((snapshot / name).is_file() for name in names) else None
 
 
+def _cached_adapter(arm: Arm, override: str = "") -> Path | None:
+    names = (_ADAPTER_CONFIG, _ADAPTER_WEIGHTS)
+    if override:
+        directory = Path(override).expanduser()
+        return directory if all((directory / name).is_file() for name in names) else None
+    if arm.hub and (hub := _HF.fullmatch(arm.hub)):
+        return _cached_snapshot(hub.group(1), hub.group(2), names)
+    return None
+
+
 def auto_config(merged_dir: str | Path | None = None) -> VlmConfig | None:
     """The automatic VLM pass for heocr's default reading, or None when it does not apply: only on a CUDA GPU with
     the memory the arm needs, with the arm's packages installed, and with its pinned base and adapter already on this
     machine (nothing is downloaded or merged for it). The heavy arm is preferred when its merged copy is on disk; then
-    the light arm, when ``$HEOCR_VLM_ADAPTER`` names its adapter. Either way only pages on which heocr found a table
+    the light arm, whose cached adapter can be overridden by ``$HEOCR_VLM_ADAPTER``. Only pages with a detected table
     are read again (``tables_only``). ``$HEOCR_VLM=off`` turns it off. The model files are looked for before torch is
     imported, so a machine without them pays nothing. On CPU the light arm takes minutes and about 38 GB per page,
     and Apple's MPS is not a supported device, so neither is used automatically."""
@@ -212,9 +223,8 @@ def auto_config(merged_dir: str | Path | None = None) -> VlmConfig | None:
         return None
     candidates = []
     heavy = ARMS[MODES["heavy"]]
-    hub = _HF.fullmatch(heavy.hub) if heavy.hub else None
     base = _cached_snapshot(heavy.base_model, heavy.base_revision)
-    adapter = hub and _cached_snapshot(hub.group(1), hub.group(2), (_ADAPTER_CONFIG, _ADAPTER_WEIGHTS))
+    adapter = _cached_adapter(heavy)
     if base and adapter and importlib.util.find_spec("vllm") is not None:
         from heocr.ocr import vlm_vllm
 
@@ -223,11 +233,9 @@ def auto_config(merged_dir: str | Path | None = None) -> VlmConfig | None:
             candidates.append((vlm_vllm.MIN_GPU_GIB, config))
     light = ARMS[MODES["light"]]
     base = _cached_snapshot(light.base_model, light.base_revision)
-    adapter = os.environ.get(LIGHT_ADAPTER_ENV, "").strip()
-    if (base and adapter and all((Path(adapter).expanduser() / name).is_file() for name in (_ADAPTER_CONFIG, _ADAPTER_WEIGHTS))
-            and all(importlib.util.find_spec(name) is not None for name in ("transformers", "peft"))):
-        candidates.append((LIGHT_MIN_GPU_GIB, VlmConfig(base, Path(adapter).expanduser(), mode="light", device="cuda",
-                                                        tables_only=True)))
+    adapter = _cached_adapter(light, os.environ.get(LIGHT_ADAPTER_ENV, "").strip())
+    if base and adapter and all(importlib.util.find_spec(name) is not None for name in ("transformers", "peft")):
+        candidates.append((LIGHT_MIN_GPU_GIB, VlmConfig(base, adapter, mode="light", device="cuda", tables_only=True)))
     if not candidates or importlib.util.find_spec("torch") is None:
         return None
     import torch

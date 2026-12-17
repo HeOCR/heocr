@@ -6,6 +6,8 @@ import hashlib
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -398,6 +400,33 @@ class PinsTest(unittest.TestCase):
                           adapter_config_sha256=hashlib.sha256((root / "adapter_config.json").read_bytes()).hexdigest())
             with patch.dict(vlm.ARMS, {LIGHT: arm}):
                 self.assertEqual(_verified_adapter(config), root)
+
+    def test_light_fetches_only_the_pinned_pair_and_checks_the_bytes(self):
+        config = VlmConfig("base", mode="light")
+        repo, revision = config.adapter.removeprefix("hf://").split("@")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            calls = []
+
+            def download(model, name, *, revision, headers):
+                calls.append((model, name, revision))
+                return str(root / name)
+
+            hub = SimpleNamespace(hf_hub_download=download)
+            utils = SimpleNamespace(HfHubHTTPError=OSError)
+            (root / "adapter_config.json").write_bytes(b"{}")
+            weights = root / "adapter_model.safetensors"
+            weights.write_bytes(b"fixture")
+            arm = replace(ARMS[LIGHT], adapter_sha256=hashlib.sha256(b"fixture").hexdigest(),
+                          adapter_config_sha256=hashlib.sha256(b"{}").hexdigest())
+            with patch.dict(sys.modules, {"huggingface_hub": hub, "huggingface_hub.utils": utils}), \
+                    patch.dict(ARMS, {LIGHT: arm}):
+                self.assertEqual(_verified_adapter(config), root)
+                self.assertEqual(calls, [(repo, "adapter_config.json", revision),
+                                         (repo, "adapter_model.safetensors", revision)])
+                weights.write_bytes(b"wrong")
+                with self.assertRaisesRegex(ValueError, "not the pinned"):
+                    _verified_adapter(config)
 
     def test_arms_are_complete_pins(self):
         for arm in ARMS.values():

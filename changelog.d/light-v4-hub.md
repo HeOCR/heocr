@@ -1,0 +1,1 @@
+- **Light VLM mode can fetch its published v4 adapter.** Pass `--vlm-mode light` with `--vlm-base` pointing to the pinned local 8B base. Automatic table reading also recognizes the pinned adapter in the Hugging Face cache and stays offline. `HEOCR_VLM_ADAPTER` still overrides the cache for automatic reading.

@@ -1354,10 +1354,9 @@ only the pages on which heocr itself found a table (`options.vlm.pages` is `"tab
 - a CUDA GPU is present, with at least 78 GiB for the heavy mode or 22 GiB for the light mode (Apple's MPS and CPUs
   are never used by themselves);
 - the mode's packages are installed (`heocr[heavy]` or `heocr[vlm]`);
-- its pinned models are already on the machine, so nothing is downloaded or merged for it: for the heavy mode the
-  base and adapter in the Hugging Face cache and the merged copy under the model cache; for the light mode the base
-  in the Hugging Face cache and the adapter in the folder named by `$HEOCR_VLM_ADAPTER` (the 8B adapter is not
-  published).
+- the pinned base and adapter are already in the Hugging Face cache. Heavy mode also needs the merged copy in
+  the model cache. For light mode, `$HEOCR_VLM_ADAPTER` can point to a local adapter directory instead. An incomplete
+  override disables automatic light mode. The automatic pass never downloads or merges models.
 
 The heavy mode is preferred when both qualify. Everywhere else heocr's reading is unchanged, byte for byte, and the
 model files are looked for before torch is imported, so a machine without them pays nothing. `--no-vlm`,
@@ -1407,7 +1406,7 @@ heocr scan.pdf -f markdown --vlm-base /path/to/Qwen3-VL-32B-Instruct
 heocr scan.pdf -f markdown --vlm-base hf://Qwen/Qwen3-VL-32B-Instruct@0cfaf48183f594c314753d30a4c4974bc75f3ccb \
     --vlm-merged-dir /scratch/heocr-merged
 # light
-heocr scan.pdf -f markdown --vlm-mode light --vlm-base /path/to/Qwen3-VL-8B-Instruct --vlm-adapter /path/to/v4-adapter
+heocr scan.pdf -f markdown --vlm-mode light --vlm-base /path/to/Qwen3-VL-8B-Instruct
 ```
 
 ```python
@@ -1415,7 +1414,7 @@ from heocr import VlmConfig, extract
 
 if __name__ == "__main__":  # needed in a script: vLLM may start its engine in a new process that imports it
     heavy = extract("scan.pdf", vlm=VlmConfig(base=base_32b))
-    light = extract("scan.pdf", vlm=VlmConfig(base=base_8b, adapter=adapter_v4, mode="light"))
+    light = extract("scan.pdf", vlm=VlmConfig(base=base_8b, mode="light"))
 ```
 
 heocr checks the GPU without starting CUDA in the calling process, so vLLM can start its engine process by forking.
@@ -1423,11 +1422,15 @@ If CUDA is already started there (by the caller, or because `nvidia-smi` is miss
 process instead, which imports the caller's script again; the `if __name__ == "__main__":` guard keeps that import
 from reading the document a second time.
 
-The adapter files are checked against the arm's SHA-256 pins before they load. The adapter can be a local directory
-or a Hugging Face reference with a full commit, `hf://OWNER/REPO@COMMIT`; only its two adapter files are fetched. The
-v6 adapter is published as [HeOCR/heocr-vlm-documents](https://huggingface.co/HeOCR/heocr-vlm-documents) (tag
-`v6.0`, commit `9f560cf768a9018c768e1bb78195d05905a41382`), and that commit is the heavy mode's default when
-`--vlm-adapter` is left out. The light mode needs `--vlm-adapter`.
+When you request a mode explicitly and omit `--vlm-adapter`, heocr fetches the two adapter files at a pinned
+Hugging Face revision. It checks their SHA-256 digests before loading them.
+
+- Light mode uses [HeOCR/heocr-vlm-documents-light v4.0](https://huggingface.co/HeOCR/heocr-vlm-documents-light/tree/f40d43ce8878bc2296e8755936645e25b3141e56)
+  with a local snapshot of `Qwen/Qwen3-VL-8B-Instruct` at `0c351dd01ed87e9c1b53cbc748cba10e6187ff3b`.
+- Heavy mode uses [HeOCR/heocr-vlm-documents v6.0](https://huggingface.co/HeOCR/heocr-vlm-documents/tree/9f560cf768a9018c768e1bb78195d05905a41382).
+
+To supply the adapter yourself, pass a local directory or `hf://OWNER/REPO@COMMIT` with a full commit hash.
+The experimental light arm `v5` still requires an explicit adapter.
 
 In the heavy mode the base is a local directory or `hf://Qwen/Qwen3-VL-32B-Instruct@0cfaf48183f594c314753d30a4c4974bc75f3ccb`,
 downloaded into the Hugging Face cache. Its config and weight index are checked by SHA-256 on every run and its

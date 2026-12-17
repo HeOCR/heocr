@@ -77,6 +77,26 @@ class AutoConfigTest(unittest.TestCase):
         self.assertEqual((config.arm, config.device, config.tables_only), (MODES["light"], "cuda", True))
         self.assertEqual(Path(config.base), base)
 
+    def test_light_uses_only_the_complete_pinned_cache_unless_overridden(self):
+        snapshot(self.tmp.name, LIGHT.base_model, LIGHT.base_revision)
+        repo, revision = LIGHT.hub.removeprefix("hf://").split("@")
+        root = Path(self.tmp.name) / ("models--" + repo.replace("/", "--")) / "snapshots"
+        adapter = adapter_dir(self.tmp.name)
+        root.mkdir(parents=True)
+        adapter.rename(root / "wrong-revision")
+        with patch.object(vlm.importlib.util, "find_spec", side_effect=specs("torch", "transformers", "peft")), \
+                patch.dict(sys.modules, {"torch": fake_torch(gib=22)}):
+            self.assertIsNone(auto_config())
+            folder = (root / "wrong-revision").rename(root / revision)
+            config = auto_config()
+            self.assertEqual((config.adapter, config.arm, config.tables_only), (folder, MODES["light"], True))
+            os.environ["HEOCR_VLM_ADAPTER"] = str(adapter)
+            self.assertIsNone(auto_config())
+            self.assertEqual(adapter_dir(self.tmp.name), auto_config().adapter)
+            del os.environ["HEOCR_VLM_ADAPTER"]
+            (folder / "adapter_model.safetensors").unlink()
+            self.assertIsNone(auto_config())
+
     def test_not_on_cpu_a_small_gpu_or_when_turned_off(self):
         self.light_ready()
         found = specs("torch", "transformers", "peft")
