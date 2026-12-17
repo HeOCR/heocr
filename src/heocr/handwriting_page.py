@@ -1,5 +1,5 @@
 """Whole handwritten pages, line by line: a line segmenter, crops cut as the handwriting reader's training crops were
-cut, and HeOCR's handwriting line reader (heocr-reader-handwriting v1.4) on each line. Opt-in only.
+cut, and HeOCR's handwriting line reader (heocr-reader-handwriting v1.2) on each line. Opt-in only.
 
 Whole handwritten pages read through the ordinary page OCR lose most of their lines: Tesseract finds little of the ink
 of a handwritten page. This path finds the lines first and reads each with the handwriting line reader:
@@ -58,7 +58,7 @@ SEGMENTERS = ("kraken-blla", "kraken-own", "heocr", "ruled")
 # include a non-commercial set, so nothing selects it but an explicit force-mode request.
 AUTO_SEGMENTERS = ("kraken-own", "heocr", "ruled")
 SHA256 = re.compile(r"[0-9a-f]{64}")
-TOOL = "heocr-reader-handwriting v1.4"
+TOOL = "heocr-reader-handwriting v1.2"
 ENGINE = "heocr-reader-handwriting"
 LOCAL_TOOL = "local handwriting line reader"
 
@@ -390,7 +390,7 @@ def load_segmenter(config: HandwritingPageConfig) -> Segmenter:
 
 
 def load_line_reader(model=None, sha256: str | None = None):
-    """The bundled handwriting line reader (v1.4), or a local ONNX line reader with the same contract."""
+    """The bundled handwriting line reader (v1.2), or a local ONNX line reader with the same contract."""
     from heocr.models import HANDWRITING_READER, bundled_dir, locate
     from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256
     from heocr.ocr.handwriting_reader import HandwritingLineReader
