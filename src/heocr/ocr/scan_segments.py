@@ -129,8 +129,8 @@ def repair_lines(gray, result):
     return (OcrResult(rows, result.line_model_sha256) if split or joined else result), split, joined
 
 
-def _colon_gap(gray, right, left):
-    """Look for two aligned dots outside the Hebrew word box, closer to it than to the next word."""
+def _colon_gap(gray, right, left, *, mark=None):
+    """Locate two aligned dots between words and check the proposed spacing."""
     h = min(_height(right), _height(left))
     top, bottom = max(left[1], right[1]), min(left[3], right[3])
     if h < 10 or bottom - top < .65 * h or not .25 * h <= right[0] - left[2] <= 1.5 * h:
@@ -157,7 +157,17 @@ def _colon_gap(gray, right, left):
         dots.append((cols[0], cols[-1]))
     (x, r), (u, v) = dots
     gap = ink.shape[1] - 1 - max(r, v)
-    return max(x, u) <= min(r, v) and 0 < gap < min(x, u)
+    if max(x, u) > min(r, v):
+        return False
+    if mark is None:
+        return 0 < gap < min(x, u)
+
+    # A separately boxed colon needs word-sized gaps on both sides. Check
+    # all four edges against the actual ink, allowing for OCR box rounding.
+    small, large = sorted((gap, min(x, u)))
+    bounds = (ceil(left[2]) + min(x, u), ceil(y) + a, floor(right[0]) - gap, ceil(y) + d)
+    return (small >= .25 * h and large <= 1.75 * small
+            and all(abs(actual - reported) <= .1 * h for actual, reported in zip(bounds, mark, strict=True)))
 
 
 def _join_colon(gray, source, tokens, seen, got):
@@ -179,16 +189,31 @@ def _join_colon(gray, source, tokens, seen, got):
     return tokens[i].start(), tokens[i + 1].end(), seen[i]
 
 
+def _split_colon(gray, source, tokens, seen, got):
+    """An isolated Hebrew label and numeric value with a separately read colon."""
+    if (len(seen) != 3 or seen[1] != ":" or not _HEBREW.fullmatch(seen[0])
+            or not re.fullmatch(r"[0-9]+(?:[-/][0-9]+)*", seen[2])
+            or got != [seen[0] + ":", seen[2]]):
+        return None
+    label, mark, value = source.words
+    if (any(w.confidence < 85 or w.inserted or w.unconfirmed for w in source.words)
+            or not _colon_gap(gray, label.bbox, value.bbox, mark=mark.bbox)):
+        return None
+    return tokens[0].start(), tokens[0].end(), seen[0] + " :"
+
+
 def _word_change(gray, source, line):
     text = line.text
     original = source.words
     tokens = list(re.finditer(r"\S+", text))
     seen = [word.text for word in original]
     got = [token[0] for token in tokens]
-    if (" : " in text and line.direction == "rtl" and not line.number_boxes
-            and (not line.words or line._word_source is not None)
-            and (edit := _join_colon(gray, source, tokens, seen, got))):
-        return edit
+    if (":" in text and line.direction == "rtl" and not line.number_boxes
+            and (not line.words or line._word_source is not None)):
+        if " : " in text and (edit := _join_colon(gray, source, tokens, seen, got)):
+            return edit
+        if edit := _split_colon(gray, source, tokens, seen, got):
+            return edit
     if len(seen) < 2 or abs(len(seen) - len(got)) != 1 or "".join(seen) != "".join(got):
         return None
     # Align an otherwise identical line from both ends. At least one exact word anchors the disagreement.

@@ -1,0 +1,1 @@
+- **Keep a printed space before a colon on Hebrew scans.** When a label and number occupy a line together, OCR checks the two printed dots and the gaps on both sides before restoring the space. The number stays unchanged. Use `--no-repairs` to keep the line reader’s spacing.
