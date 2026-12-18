@@ -5200,6 +5200,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             combined, removed = overprint.coalesce(doc.blocks[first:stamp_start], doc.blocks[stamp_start:], untabled.lines, scale)
             doc.blocks[first:] = combined
             read -= removed
+        if review_admin_marks and not time_up(doc):
+            if borders := overprint.review_border(doc.blocks[first:], stamps, inked, reading_image, scale):
+                flags = flags + ["ocr_stamp_border"]
+                signals["ocr_stamp_border"] = borders
+                read -= borders
     if digit_rows:
         signals["ocr_digit_boxes"] = {"read": sum(r.text is not None for r in digit_rows), "unsure": sum(r.text is None for r in digit_rows),
                                       "check_digit": [[round(v / scale, 1) for v in r.bbox] for r in digit_rows if not r.check]}
