@@ -360,11 +360,25 @@ def bundled_dir() -> Path:
     return Path(str(files("heocr") / "models_data"))
 
 
+def _installed_handwriting_weights():
+    """Find release wheels shadowed by a source checkout, without importing their code."""
+    from importlib.metadata import distributions
+
+    filename = f"heocr/models_data/{HANDWRITING_READER.name}{HANDWRITING_READER.suffix}"
+    for dist in distributions(name="heocr"):
+        # An editable install can coexist with a wheel. Only use an actual
+        # installed weight, never follow a reference to a download or run a loader.
+        path = dist.locate_file(filename)
+        if isinstance(path, Path) and path.is_file():
+            yield path
+
+
 def locate(model: ReleasedModel) -> Path:
     """The file of a released model that is here: its name in the download cache (``cache_dir``), then, for a
     bundled model, in the package (``bundled_dir``). The first one whose sha256 is the pin wins, so a wrong
     file in the cache (a partial or older download) does not hide a good packaged copy. ModelError when
-    neither is there, or when what is there is not the released file."""
+    no pinned copy is available. A source checkout can also use the exact handwriting reader
+    from an installed release wheel shadowed by PYTHONPATH."""
     name = f"{model.name}{model.suffix}"
     canonical = f"{model.public_id}{model.suffix}"
     cache = cache_dir()
@@ -374,6 +388,8 @@ def locate(model: ReleasedModel) -> Path:
     if model.bundled:
         places.extend(bundled_dir() / filename for filename in dict.fromkeys((canonical, name)))
     present = [place for place in places if place.is_file()]
+    if not present and model is HANDWRITING_READER:
+        present = list(_installed_handwriting_weights())
     if not present:
         raise ModelError(f"model {model.public_id} is not downloaded; run: heocr --download-model {model.public_id}")
     for place in present:

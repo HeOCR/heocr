@@ -1,9 +1,13 @@
 """Notebook geometry and the normal PDF/image entry points, offline."""
 
 from contextlib import redirect_stderr
+from dataclasses import replace
+from hashlib import sha256
 from io import BytesIO, StringIO
 import json
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -89,6 +93,54 @@ class NotebookTest(unittest.TestCase):
                     self.assertEqual((s["image_only"], s["geometry"], s["scan_layer"]), (0, -1, 1))
                     self.assertEqual((s["tried"], s["projection"], s["notebook"], s["nc"]), (1, 1, 1, int(nc)))
                     self.assertEqual((s["ink_rows"], s["read"], s["tables"]), (20, 20, 0))
+
+    def test_checkout_can_read_pinned_weights_from_shadowed_wheel(self):
+        from heocr import models
+        from heocr.handwriting_page import load_line_reader
+
+        data = b"synthetic reader"
+        pin = replace(models.HANDWRITING_READER, sha256=sha256(data).hexdigest(), size=len(data))
+        with TemporaryDirectory() as tmp:
+            wheel = Path(tmp) / "site-packages"
+            path = wheel / "heocr" / "models_data" / (pin.name + pin.suffix)
+            path.parent.mkdir(parents=True)
+            dist = Mock()
+            dist.locate_file.side_effect = wheel.joinpath
+            with (patch.object(models, "HANDWRITING_READER", pin),
+                  patch.object(models, "cache_dir", return_value=Path(tmp) / "empty"),
+                  patch.object(models, "bundled_dir", return_value=Path(tmp) / "checkout"),
+                  patch("importlib.metadata.distributions", return_value=[dist]),
+                  patch("heocr.ocr.handwriting_reader.HandwritingLineReader") as init):
+                with self.assertRaises(models.ModelError):
+                    load_line_reader()
+                path.write_bytes(b"wrong version")
+                with self.assertRaises(models.ModelError):
+                    load_line_reader()
+                init.assert_not_called()
+                path.write_bytes(data)
+                load_line_reader()
+                self.assertEqual(init.call_args.args[0], path)
+                self.assertEqual(init.call_args.kwargs["model_sha256"], pin.sha256)
+
+    def test_missing_reader_keeps_print_and_reports_numeric_failure_once_per_page(self):
+        from heocr import models
+        from heocr.contract import Page
+
+        def capture(doc, index, page, w, h, kind, signals, text, flags, *args, **kwargs):
+            doc.pages.append(Page(index, w, h, kind, "ocr", signals, {"status": "ocr"}, flags))
+
+        with (patch.dict(os.environ, HEOCR_NOTEBOOK_DIAGNOSTICS="1"),
+              patch("heocr.handwriting_page._contains_code", return_value=False),
+              patch("heocr.handwriting_page.load_line_reader", side_effect=models.ModelError("secret")) as load,
+              patch("heocr.pdf.reader._ocr_page_print", side_effect=capture) as fallback,
+              redirect_stderr(StringIO()) as err):
+            doc = heocr.extract(layered_notebook())
+        load.assert_called_once()
+        self.assertEqual(fallback.call_count, 2)
+        self.assertEqual(doc.flags.count("handwriting_reader_unavailable"), 1)
+        evidence = [json.loads(s.removeprefix("HEOCR_NOTEBOOK ")) for s in err.getvalue().splitlines()]
+        self.assertEqual([(s["model_loaded"], s["load_error"]) for s in evidence], [(0, 1), (0, 1)])
+        self.assertNotIn("secret", err.getvalue() + doc.to_json())
 
     def test_partial_guides_protect_print_and_codes(self):
         for phone in (False, True):

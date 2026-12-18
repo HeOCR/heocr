@@ -500,6 +500,7 @@ class HandwritingPageReader:
     nc_tool: str | None = None
     nc_pins: dict | None = None
     rectification: str | None = None
+    load_error: int = 0
 
     def _flat_read(self, doc, image) -> tuple[PageReading, list[list[float]]] | None:
         """Try the pinned sheet model. Reject a bad map for the entire page, never drop individual lines."""
@@ -547,8 +548,16 @@ class HandwritingPageReader:
                         half_char_lm=self.config.reader_nc_half_char_lm)
                 else:
                     self.reader = load_line_reader(self.config.reader_model, self.config.reader_sha256)
-            except Exception:
-                # Backend import, version and weight errors: the page is unread (force) or takes ordinary OCR (auto).
+            except Exception as exc:
+                from heocr.models import ModelError
+
+                # Remember only the category, never paths or backend messages.
+                if isinstance(exc, (ModelError, FileNotFoundError)):
+                    self.load_error = 1
+                elif isinstance(exc, ImportError):
+                    self.load_error = 2
+                else:
+                    self.load_error = 3
                 self.segmenter, self.reader, self.load_failed = None, None, True
 
     def read(self, doc, image, *, mapped_only=False) -> tuple[str, list]:
@@ -836,8 +845,10 @@ def read_notebook(doc: Document, image, page: Page, scale: float, reader: Handwr
             metrics["code_unavailable"] = 1
             return False
     reader._load()
-    metrics["model_loaded"] = int(reader.reader is not None)
+    metrics.update(model_loaded=int(reader.reader is not None), load_error=reader.load_error)
     if reader.reader is None:
+        if "handwriting_reader_unavailable" not in doc.flags:
+            doc.flags.append("handwriting_reader_unavailable")
         return False
     # Share the model, never the page-specific guides or last reading.
     trial = replace(reader, config=replace(reader.config, rectify=False), segmenter=NotebookSegmenter(lines))

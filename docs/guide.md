@@ -1299,6 +1299,16 @@ compare `guides` with `projection_min` and `ink_span` with `span_min`. The ordin
 count and span thresholds only apply to cutting by the rules themselves.
 The optional geometry probe can add processing time. It does not change the routing criteria.
 
+If `tried=1` and `model_loaded=0`, the line reader could not start. The document carries
+`handwriting_reader_unavailable`. Check `load_error` for the cause (1 for missing or
+unverified weights, 2 for an import failure, 3 for other initialization errors).
+Release wheels include the default reader. A source checkout can reuse the same
+pinned weights from an installed wheel in that Python environment. If neither copy
+is available, install the default reader explicitly with
+`python -m heocr --download-model heocr-reader-handwriting-v1.2`. For `--hw-nc`,
+install the separate non-commercial bundle with
+`python -m heocr --download-model heocr-reader-handwriting-nc`.
+
 By default, ordinary Hebrew OCR also compares printed text with handwritten responses on ruled
 worksheets. It tries the original page and a straightened view using the bundled handwriting
 reader. A winning response reading omits printed prompts and marks that limitation in the
