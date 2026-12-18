@@ -5125,10 +5125,14 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 signals["ocr_scan_word_boundaries"] = dict(boundaries)
         if review_admin_marks:
             from heocr.ocr.contact_fields import review as review_contacts
+            from heocr.ocr.repeated_heading import review as review_headings
 
             if contacts := review_contacts(doc.blocks[first:], line_records.by_line):
                 flags = flags + ["ocr_contact_fields"]
                 signals["ocr_contact_fields"] = contacts
+            if headings := review_headings(doc.blocks[first:], line_records.by_line, gray.height):
+                flags = flags + ["ocr_repeated_heading"]
+                signals["ocr_repeated_heading"] = headings
     if verify_gutters and seams:
         from heocr.pdf.verified_gutters import split_notes
 
