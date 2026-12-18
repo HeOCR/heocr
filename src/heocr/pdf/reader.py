@@ -2372,6 +2372,12 @@ def _batch_number_words(numbers, image, result, dpi: int) -> dict[tuple[int, int
     return readings
 
 
+def _small_form(grids) -> bool:
+    """A bounded set of regular three-column grids, suitable for reading ahead."""
+    return (bool(grids) and all(len(g.xs) == 4 and all(len(row) == 3 for row in g.rows) for g in grids)
+            and sum(len(g.rows) for g in grids) * 3 <= 64)
+
+
 def _number_words_ahead(numbers, image, result, dpi: int) -> None:
     """Read ahead the crops ``_reread_number_words`` will ask for, so that a page's crops share a few processes. It is
     found by running it on copies of the lines, so its rules are written once, there."""
@@ -4680,7 +4686,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     number_words = None
     if numbers is not None and numbers is not engine:
         batch_numbers = settings.get("number_batch") or (page is None and settings.get("phone_geometry"))
-        if not batch_numbers and doc._deadline is None:
+        if not batch_numbers and (doc._deadline is None or (
+                _small_form(grids) and sum(len(line.words) for line in result.lines) <= 64 and time_left(doc) >= 30)):
             _number_words_ahead(numbers, page_image, result, dpi)
         number_words = _reread_number_words(numbers, page_image, result, dpi,
                                            batch=bool(batch_numbers) and doc._deadline is None)
@@ -5521,9 +5528,13 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     read = 0
     if doc._deadline is None:
         _cells_ahead(engine, numbers, image, scale, grids, text_scale, ticks)
+    elif _small_form(grids):
+        # Reuse the number engine for half-size and second readings too.
+        if time_left(doc) >= 30:
+            _cells_ahead(engine, numbers, image, scale, grids, text_scale, ticks)
     elif (any("table_faint_frame" in grid.flags for grid in grids)
           and sum(len(row) for grid in grids for row in grid.rows) <= 64 and time_left(doc) >= 30):
-        # One small form. Batch only primary reads, never speculative number retries.
+        # Other faint grids still batch primary readings only.
         _cells_ahead(engine, None, image, scale, grids, text_scale, ticks)
     pending_checks = []
     for grid in grids:

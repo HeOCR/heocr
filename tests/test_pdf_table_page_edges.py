@@ -1,6 +1,8 @@
 """Invented raster form with a native text layer and a table crossing the page edge."""
 
 from contextlib import closing
+import csv
+import io
 import unittest
 
 from PIL import Image, ImageChops, ImageDraw
@@ -18,7 +20,7 @@ HEADING = "הערות על החלון"
 FREE = "הווילון ייבדק מחר בבוקר"
 
 
-def form_page(second=False, edge_rule=True):
+def form_page(second=False, edge_rule=True, *, split_question=False):
     image = Image.new("L", (2 * W, 2 * H), 255)
     draw = ImageDraw.Draw(image)
 
@@ -36,7 +38,20 @@ def form_page(second=False, edge_rule=True):
     lines = [part for i, y in enumerate(grid[:-1], 1) for part in (
         text(f"בדיקה מספר {i}", 538, y + 20), text("בוצע", 310, y + 20),
     )]
-    if second:
+    if split_question:
+        if second:
+            for y in (124, 155, 186):
+                line(y, 28)
+            for x in XS:
+                draw.line((2*x, 2*93, 2*x, 2*186), fill=28, width=3)
+            lines += [text("בכניסה לאולם", 538, 115), text("האם החלון סגור", 538, 145),
+                      text("כן", 310, 145), text("כמה מדפים נותרו", 538, 176), text("חמישה", 310, 176)]
+        else:
+            line(725, 239)
+            for x in XS:
+                draw.line((2*x, 2*725, 2*x, 2*753), fill=239, width=3)
+            lines += [text("האם הוחלפה המנורה", 538, 743), text("כן", 310, 743)]
+    elif second:
         if edge_rule:
             line(124, 239)
         lines += [text(NEXT, 538, 115), text("בוצע", 310, 115),
@@ -57,6 +72,14 @@ def form_page(second=False, edge_rule=True):
 
 
 class TablePageEdgeTest(unittest.TestCase):
+    def test_short_open_row_and_question_ending_form_one_logical_record(self):
+        data = make_pdf([form_page(second=second, split_question=True) for second in (False, True)])
+        doc = heocr.extract(data, ocr=False, join_tables=True)
+        rows = [row for table in doc.tables_csv() for row in csv.reader(io.StringIO(table))]
+        self.assertIn(["האם הוחלפה המנורה\nבכניסה לאולם", "כן", ""], rows)
+        self.assertIn(["האם החלון סגור", "כן", ""], rows)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
     def test_page_edge_rows_are_joinable_and_new_section_is_free_text(self):
         data = make_pdf([form_page(), form_page(second=True)])
         doc = heocr.extract(data, ocr=False, join_tables=True)
