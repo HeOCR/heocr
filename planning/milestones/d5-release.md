@@ -47,6 +47,7 @@ Each slice is its own PR from main.
 | **D5g** | Daily pip upgrade notice for CLI and Python users, with an offline opt-out. |
 | **D5h** | **Prepare 0.4.16.** Align the package and import versions and collect the release notes. Keep the scan-table finder on with OCR as merged in #602. Before tagging, check paired outcomes on every reported type for the exact candidate, including table accuracy and Office coverage. Leave the new experimental routes opt-in. |
 | **D5i** | **Prepare 0.4.17.** Align the package and import versions and collect the release notes. The table reader (#633) is on by default; handwriting stays on reader v1.2 (#634 reverts #622 after the paired gate). Before tagging, check paired outcomes on every reported type against 0.4.16 for the exact candidate, and score every benchmark set on the site. |
+| **D5j** | Build and validate the OCRmyPDF and Docling plugins independently on pull requests. Publish each through its own PyPI trusted publisher on a matching version tag. |
 
 ## Local package preparation
 

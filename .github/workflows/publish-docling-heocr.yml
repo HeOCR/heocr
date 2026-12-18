@@ -1,0 +1,66 @@
+name: Publish docling-heocr
+
+on:
+  pull_request:
+    paths:
+      - "integrations/docling-heocr/**"
+      - ".github/workflows/publish-docling-heocr.yml"
+  push:
+    tags: ["docling-heocr-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name == 'pull_request' || !github.event.deleted
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: integrations/docling-heocr
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check project identity and release tag
+        run: |
+          python - <<'PYTHON'
+          import os
+          import tomllib
+
+          with open("pyproject.toml", "rb") as f:
+              project = tomllib.load(f)["project"]
+          if project["name"] != "docling-heocr":
+              raise SystemExit("Unexpected project name")
+          expected = f"docling-heocr-v{project['version']}"
+          if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != expected:
+              raise SystemExit(f"Expected tag {expected}")
+          PYTHON
+      - run: python -m pip install build==1.6.1 twine==7.0.0
+      - run: python -m build --outdir "$RUNNER_TEMP/dist"
+      - run: python -m twine check --strict "$RUNNER_TEMP"/dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: github.ref_type == 'tag'
+        with:
+          name: docling-heocr-dist
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi-docling-heocr
+      url: https://pypi.org/project/docling-heocr/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: docling-heocr-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
