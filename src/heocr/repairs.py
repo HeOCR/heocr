@@ -234,6 +234,14 @@ OCR_LATIN_PARENTHESES = Rule(
     evidence="Positioned words and printed bracket shapes confirm the wrap or a low dot outside both parentheses.",
 )
 
+OCR_SLANTED_QUOTES = Rule(
+    rule_id="ocr_slanted_quotes",
+    reason="OCR can read slanted Hebrew gershayim as straight double quotes.",
+    example=('תנ"ך', 'תנ״ך'),
+    formats=("ocr",),
+    evidence="Two raised strokes slope like a nearby Hebrew mark of the same size.",
+)
+
 OCR_PAIRED_QUOTES = Rule(
     rule_id="ocr_paired_quotes",
     reason="The line reader can lose a closing quote just inside a parenthesis.",
@@ -465,7 +473,7 @@ RULES: dict[str, Rule] = {
     rule.rule_id: rule
     for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS, PDF_CELL_DATE_ORDER,
                  LATIN_WRAP_BRACKETS, HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
-                 OCR_ADMIN_MARKS, OCR_UNDERLINED_COMMA, OCR_CONTACT_FIELDS, OCR_CONTACT_SEPARATORS,
+                 OCR_ADMIN_MARKS, OCR_UNDERLINED_COMMA, OCR_SLANTED_QUOTES, OCR_CONTACT_FIELDS, OCR_CONTACT_SEPARATORS,
                  OCR_DETACHED_HEH, OCR_LATIN_PARENTHESES, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING, OCR_HEADING_LETTERS,
                  OCR_HEADER_GRAPHIC, OCR_STAMP_BORDER, OCR_SMALL_HEADING, OCR_CELL_FINAL_NUN,
                  OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
