@@ -94,6 +94,41 @@ class NotebookTest(unittest.TestCase):
                     self.assertEqual((s["tried"], s["projection"], s["notebook"], s["nc"]), (1, 1, 1, int(nc)))
                     self.assertEqual((s["ink_rows"], s["read"], s["tables"]), (20, 20, 0))
 
+    def test_faint_flatbed_after_phone_with_ten_confident_lines(self):
+        # Page two has 140 confident characters and 101 less certain ones.
+        # All 18 rows are present, but the ordinary 70% support rule fails.
+        pdf = layered_notebook(faint=True)
+        for diagnostics in ("0", "1"):
+            reader = Mock()
+            reader.read.side_effect = ([("א" * 14, .94)] * 30 + [("ב" * 13, .78)] * 5 + [("ג" * 12, .71)] * 3)
+            with (self.subTest(diagnostics=diagnostics), patch.dict(os.environ, HEOCR_NOTEBOOK_DIAGNOSTICS=diagnostics),
+                  patch("heocr.handwriting_page.load_line_reader", return_value=reader),
+                  patch("heocr.pdf.reader._ocr_page_print", side_effect=AssertionError("print fallback")),
+                  redirect_stderr(StringIO()) as err):
+                doc = heocr.extract(pdf)
+                self.assertEqual([b.page for b in doc.blocks], [0] * 20 + [1] * 18)
+                page = doc.pages[1]
+                self.assertIn("handwriting_notebook", page.flags)
+                self.assertEqual(page.signals["hw_page_auto"]["confident_lines"], 10)
+                self.assertEqual(page.signals["handwriting_page"]["lines_unread"], 0)
+                if diagnostics == "1":
+                    stats = json.loads(err.getvalue().splitlines()[1].removeprefix("HEOCR_NOTEBOOK "))
+                    self.assertEqual((stats["guides"], stats["ink_rows"], stats["read"]), (6, 18, 18))
+                    self.assertEqual((stats["support"], stats["support_min"], stats["routed"]), (.5809, .55, 1))
+
+    def test_smaller_majority_requires_complete_strong_projection(self):
+        from heocr.handwriting_page import _notebook_support_percent
+
+        good = dict(projection=1, blue_share=.98, agreement=1., score=1., ink_rows=18)
+        self.assertEqual(_notebook_support_percent(good, 10, 18), 55)
+        for key, value in (("projection", 0), ("blue_share", .6), ("agreement", .7),
+                           ("score", .7), ("ink_rows", 19)):
+            with self.subTest(key=key):
+                self.assertEqual(_notebook_support_percent({**good, key: value}, 10, 18), 70)
+        self.assertEqual(_notebook_support_percent(good, 9, 18), 70)
+        self.assertEqual(_notebook_support_percent({**good, "ink_rows": 20}, 10, 20), 70)
+        self.assertEqual(_notebook_support_percent({"projection": 0}, 12, 18), 60)
+
     def test_checkout_can_read_pinned_weights_from_shadowed_wheel(self):
         from heocr import models
         from heocr.handwriting_page import load_line_reader

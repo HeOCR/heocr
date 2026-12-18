@@ -823,6 +823,17 @@ def _confidence_votes(reading: PageReading) -> tuple[int, int, int]:
     return count, supported, total
 
 
+def _notebook_support_percent(evidence, confident, read):
+    # Faint ruling can leave difficult crops even when the writing itself
+    # follows the guides. Accept a smaller character majority only if every
+    # projected row was read and a majority of lines are confident.
+    if (evidence["projection"] and evidence["blue_share"] >= .85
+            and evidence["agreement"] >= .9 and evidence["score"] >= .9
+            and read == evidence["ink_rows"] and confident >= 10 and 2 * confident > read):
+        return 55
+    return 60 if confident >= 12 else 70
+
+
 def read_notebook(doc: Document, image, page: Page, scale: float, reader: HandwritingPageReader) -> bool:
     """Commit only a supported notebook reading. Otherwise leave print and worksheet routing intact."""
     if time_up(doc):
@@ -831,7 +842,7 @@ def read_notebook(doc: Document, image, page: Page, scale: float, reader: Handwr
 
     metrics = doc._hw_diagnostics.get(page.index, {}) if doc._hw_diagnostics is not None else {}
     metrics.update(tried=1, confidence_min=.85, confident_min=5)
-    lines = notebook_lines(image)
+    lines = notebook_lines(image, metrics)
     if not lines:
         return False
     gray = image.convert("L")
@@ -857,8 +868,10 @@ def read_notebook(doc: Document, image, page: Page, scale: float, reader: Handwr
     if not readings or time_up(doc) or trial.last.lines_unread_time:
         return False
     count, supported, total = _confidence_votes(trial.last)
-    metrics.update(confident=count, support=supported / max(total, 1), support_min=.6 if count >= 12 else .7)
-    if not _guarded_votes(count, supported, total, ruled=False):
+    percent = _notebook_support_percent(metrics, count, len(readings))
+    metrics.update(confident=count, support=supported / max(total, 1),
+                   strong_projection=int(percent == 55), support_min=percent / 100)
+    if count < metrics["confident_min"] or total <= 0 or 100 * supported < percent * total:
         return False
     page.flags.extend([status, "handwriting_notebook"])
     page.signals["hw_page_auto"] = {"gate": "notebook", "handwritten": True, "routed": True,

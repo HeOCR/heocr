@@ -1283,8 +1283,11 @@ for a gap between strokes before cutting the next line. Use `--no-join-paragraph
 for separate lines in plain text. Wide gaps between words can stay on one line.
 Scans with an unusable OCR layer get the same notebook check as image-only pages.
 When only part of the ruling survives, HeOCR can use the spacing of blue pen strokes
-to locate the lines. This fallback needs a colour scan. If the writing or recognition
-evidence is weak, ordinary OCR continues. Spreads and sparse notes can still be missed.
+to locate the lines. This fallback needs a colour scan. When blue ink, stroke variation
+and guide spacing agree strongly, a reading can qualify with 55% character support.
+The reader must return text for every projected row. At least ten lines must have
+high confidence, and they must outnumber the rest. Otherwise the usual thresholds apply.
+Spreads and sparse notes can still be missed.
 
 `heocr --hw-nc page.pdf` uses the separately installed **non-commercial** line reader
 for the same notebook check. Reserve `--hw-nc-line` for an image of one cropped line.

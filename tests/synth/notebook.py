@@ -97,13 +97,32 @@ def partial_guides(*, phone, level=False):
     return page.resize((2004 if phone else 2293, 3301))
 
 
-def layered_notebook():
+def faint_scan():
+    """Eighteen blue ink rows. Only a short run of the grey-blue rules survives."""
+    page = Image.new("RGB", (1100, 1584), (248, 248, 246))
+    draw = ImageDraw.Draw(page)
+    for i in range(18):
+        y = 172 + i * 64
+        if i in (4, 5, 6, 8, 10, 11):
+            draw.line((70, y, 1065, y), fill=(232, 236, 242), width=2)
+        elif i in (2, 9, 15):
+            draw.line((70, y, 405, y), fill=(232, 236, 242), width=2)
+        else:
+            draw.line((70, y, 1065, y), fill=(246, 247, 245), width=2)
+        for j, x in enumerate(range(155 + (i * 57) % 250, 1000, 24)):
+            b = y - 3 - (j * 5 + i) % 16
+            draw.line([(x, b - 19), (x + 6, b), (x + 12, b - 27), (x + 16, b - 4)],
+                      fill=(30, 50, 130), width=3)
+    return page.resize((2293, 3301))
+
+
+def layered_notebook(*, faint=False):
     """A scanner has placed unusable invisible Latin OCR over the two page images."""
     from tests.synth.pdf import PdfPage, TextLine, make_pdf
 
     pages = []
     for phone in (True, False):
-        picture = partial_guides(phone=phone)
+        picture = faint_scan() if faint and not phone else partial_guides(phone=phone)
         w, h = (picture.width - .1) * 72 / 300, (picture.height - .1) * 72 / 300
         pages.append(PdfPage(width=w, height=h, invisible=True, rgb_rasters=True,
                              lines=[TextLine("unusable scanner layer with misplaced letters", 16, 48, rtl=False)],
