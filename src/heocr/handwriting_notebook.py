@@ -47,6 +47,11 @@ def _band(gray, xs, guide, pitch, factor, previous, current):
     band = worksheet.sample_rows(gray, base + offsets[:, None]).astype(np.float32)
     paper = band.max(axis=0)
     ink = (paper - band > 60) & (paper > .65 * np.median(paper))
+    return _ink_line(ink, xs, base, offsets, len(gray), pitch, factor)
+
+
+def _ink_line(ink, xs, base, offsets, height, pitch, factor):
+    start, stop = offsets[0], offsets[-1] + 1
     rows = np.flatnonzero(ink.sum(axis=1) >= 4)
     active = np.flatnonzero(ink.sum(axis=0) >= 2)
     if len(rows) < .14 * pitch or len(active) < 12:
@@ -65,18 +70,17 @@ def _band(gray, xs, guide, pitch, factor, previous, current):
     top, bottom = max(start, offsets[rows[0]] - 4), min(stop, offsets[rows[-1]] + 4)
 
     def points(offset):
-        yy = np.clip(base[xx] + offset, 0, len(gray) - 1)
+        yy = np.clip(base[xx] + offset, 0, height - 1)
         return tuple((float(x * factor), float(y * factor)) for x, y in zip(xx, yy))
 
     return TextLine(points(bottom), points(top) + points(bottom)[::-1]), cursive
 
 
-def _regular_guides(guides, coverage, height, stats):
+def _regular_guides(guides, coverage, stats):
     """Repair isolated breaks in an otherwise regular sequence of guides."""
     gaps = np.diff(guides, axis=0)
-    pitch = np.median(gaps)
-    stats.update(pitch=float(pitch), span=float(np.median(guides[-1] - guides[0]) / height))
-    if not stats["pitch_min"] <= pitch <= stats["pitch_max"] or stats["span"] < stats["span_min"]:
+    pitch = stats["pitch"]
+    if not stats["pitch_min"] <= pitch <= stats["pitch_max"]:
         return None
     # A short underline or JPEG ringing can trace like an extra rule.
     # Discard it only between two stronger guides one regular pitch apart.
@@ -104,12 +108,102 @@ def _regular_guides(guides, coverage, height, stats):
     return guides
 
 
+def _row_centres(counts, gaps, stats):
+    """Estimate row spacing from recurring ink peaks and multiples of the visible ruling."""
+    profile = np.convolve(counts, np.ones(7) / 7, mode="same")
+    centred = profile - profile.mean()
+    corr = np.correlate(centred, centred, mode="full")[len(profile) - 1:]
+    if corr[0] <= 0:
+        return []
+    pitches = np.arange(32, 121)
+    steps = gaps[:, None] / pitches
+    agreement = (abs(steps - np.maximum(1, np.rint(steps))) < .2).mean(0)
+    best = np.argmax(corr[pitches] / corr[0] + .35 * agreement)
+    pitch = int(pitches[best])
+    stats.update(ink_pitch=pitch, agreement=float(agreement[best]), agreement_min=.5)
+    if stats["agreement"] < stats["agreement_min"]:
+        return []
+
+    # Suppress multiple peaks from individual letters or underlining, while
+    # allowing the distance to vary where the pen crosses a printed guide.
+    radius = round(.35 * pitch)
+    kernel = np.exp(-.5 * (np.arange(-radius, radius + 1) / (.14 * pitch)) ** 2)
+    density = np.convolve(counts, kernel / kernel.sum(), mode="same")
+    peaks = np.flatnonzero((density == worksheet.extreme(density, 7))
+                           & (density > max(4, .06 * np.percentile(density, 95))))
+    rows = []
+    for peak in peaks[np.argsort(density[peaks])[::-1]]:
+        if all(abs(peak - row) > .49 * pitch for row in rows):
+            rows.append(peak)
+    return sorted(rows)
+
+
+def _project_pen(image, gray, xs, guides, stats):
+    """Use the pen strokes themselves where too few guides survived the scan."""
+    height = len(gray)
+    stats["projection"] = 1
+    # A sparse grid alone is weak evidence. Require blue pen throughout
+    # the writing area. Ignore the dark desk beside a photographed sheet.
+    rgb = np.asarray(image.resize((WIDTH, height)).convert("RGB"), dtype=np.int16)
+    dark = gray < 180
+    blue = dark & (rgb[:, :, 2] - rgb[:, :, 0] > 17) & (rgb[:, :, 2] - rgb[:, :, 1] > 10)
+    middle = np.s_[:, WIDTH // 6:-WIDTH // 6]
+    stats.update(blue_share=float(blue[middle].sum() / max(1, dark[middle].sum())), blue_min=.35)
+    if stats["blue_share"] < stats["blue_min"]:
+        return []
+    # Project parallel to the median visible rule, in the same coordinates
+    # as the ordinary guide-following crop. Do not rotate the original.
+    slope = np.median((guides[:, -1] - guides[:, 0]) / (xs[-1] - xs[0]))
+    y, x = np.nonzero(blue)
+    row = np.rint(y - slope * (x - WIDTH / 2)).astype(int)
+    valid = (row >= 0) & (row < height)
+    ink = np.zeros_like(dark)
+    ink[row[valid], x[valid]] = True
+    counts = ink.sum(1)
+    centres = _row_centres(counts, np.diff(np.median(guides, axis=1)), stats)
+    stats.update(ink_rows=len(centres), ink_rows_min=10)
+    if len(centres) < stats["ink_rows_min"]:
+        return []
+    pitch = stats["ink_pitch"]
+    stats["ink_span"] = float((centres[-1] - centres[0]) / height)
+    if stats["ink_span"] < stats["span_min"] or not .76 * pitch <= np.median(np.diff(centres)) <= 1.3 * pitch:
+        return []
+
+    # Separate neighbouring lines at a local trough. Never extrapolate a
+    # stack of unobserved rules through the unwritten part of a page.
+    smooth = np.convolve(counts, [1, 2, 1], mode="same")
+    cuts = [0]
+    for a, b in zip(centres, centres[1:]):
+        pad = round(.2 * (b - a))
+        area = np.arange(a + pad, b - pad + 1)
+        cuts.append(int(area[np.argmin(smooth[area] + abs(area - (a + b) / 2))]))
+    cuts.append(height)
+    lines, votes = [], 0
+    for i, centre in enumerate(centres):
+        start = max(cuts[i], centre - round(.7 * pitch))
+        stop = min(cuts[i + 1], centre + round(.7 * pitch))
+        base = centre + slope * (np.arange(WIDTH) - WIDTH / 2)
+        line, cursive = _ink_line(ink[start:stop], xs, base, np.arange(start, stop) - centre,
+                                 height, pitch, image.width / WIDTH)
+        if line is not None:
+            lines.append(line)
+            votes += int(cursive)
+    return _supported(lines, votes, stats)
+
+
+def _supported(lines, votes, stats):
+    stats.update(bands=len(lines), votes=votes, score=votes / max(1, len(lines)))
+    if stats["projection"] and len(lines) < stats["ink_rows_min"]:
+        return []
+    return lines if votes >= max(stats["votes_min"], stats["score_min"] * len(lines)) else []
+
+
 def notebook_lines(image, stats=None):
-    """Abstain unless a regular run of guides spans most of a written page."""
+    """Follow regular guides or, with partial ruling, corroborate them with repeated blue ink rows."""
     if stats is None:
         stats = {}
-    stats.update(width=image.width, height=image.height, guides_min=8, span_min=.6, pitch_min=22,
-                 pitch_max=140, width_min=.55, deviation_max=.22, margin_max=.18, contrast_max=70,
+    stats.update(width=image.width, height=image.height, guides_min=8, projection_min=6, projection=0, span_min=.6,
+                 pitch_min=22, pitch_max=140, width_min=.55, deviation_max=.22, margin_max=.18, contrast_max=70,
                  score_min=.6, votes_min=5, score=-1)
     height = round(image.height * WIDTH / image.width)
     if image.width < 480 or not 800 <= height <= 1900:
@@ -130,7 +224,7 @@ def notebook_lines(image, stats=None):
             coverage.append(width)
     guides = np.asarray(guides)
     stats.update(anchors=len(raw), guides=len(guides), best_width=float(widths.max(initial=0)))
-    if len(guides) < stats["guides_min"] and not stats.get("diagnostic"):
+    if len(guides) < stats["projection_min"] and not stats.get("diagnostic"):
         return []
     # One pale stroke near an edge can be a notebook margin. An internal
     # divider, a dark stroke or more than one vertical rule still vetoes it.
@@ -144,9 +238,13 @@ def notebook_lines(image, stats=None):
         edge = min(stats["vertical_x"], 1 - stats["vertical_x"])
         if edge < stats["margin_max"] and stats["vertical_contrast"] < stats["contrast_max"]:
             stats["margin"] = 1
-    if len(vertical) > stats["margin"] or len(guides) < stats["guides_min"]:
+    if len(vertical) > stats["margin"] or len(guides) < stats["projection_min"]:
         return []
-    guides = _regular_guides(guides, coverage, height, stats)
+    stats.update(pitch=float(np.median(np.diff(guides, axis=0))),
+                 span=float(np.median(guides[-1] - guides[0]) / height))
+    if len(guides) < stats["guides_min"] or stats["span"] < stats["span_min"]:
+        return _project_pen(image, gray, xs, guides, stats)
+    guides = _regular_guides(guides, coverage, stats)
     if guides is None:
         return []
     gaps = np.diff(guides, axis=0)
@@ -163,8 +261,7 @@ def notebook_lines(image, stats=None):
         if line is not None:
             lines.append(line)
             votes += int(cursive)
-    stats.update(bands=len(lines), votes=votes, score=votes / max(1, len(lines)))
-    return lines if votes >= max(stats["votes_min"], stats["score_min"] * len(lines)) else []
+    return _supported(lines, votes, stats)
 
 
 class NotebookSegmenter:

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 import heocr
 from heocr.handwriting_notebook import NotebookSegmenter, notebook_lines
-from tests.synth.notebook import faint_notebook, notebook
+from tests.synth.notebook import faint_notebook, layered_notebook, notebook, partial_guides
 from tests.test_handwriting_page import png, tiff
 
 
@@ -48,6 +48,59 @@ class NotebookTest(unittest.TestCase):
         for missing in ((6, 7), (6, 8), (2, 6, 10, 14)):
             with self.subTest(missing=missing):
                 self.assertEqual(notebook_lines(faint_notebook(missing=missing)), [])
+
+    def test_layered_scan_with_partial_guides_precedes_table_inference(self):
+        from heocr.ocr.tesseract import OcrLine, OcrWord
+        from heocr.pdf.ocrrows import table_rows
+
+        # The 17 aligned body rows of the phone fixture, supplied as
+        # column-major print OCR words, really do produce a false grid.
+        words = []
+        for x in reversed(range(90, 1000, 120)):
+            for i in range(2, 19):
+                y = 150 + 70 * i
+                box = [v * 2004 / 1100 for v in (x, y - 32, x + 65, y)]
+                word = OcrWord("דוגמה", box, 90)
+                words.append(OcrLine(word.text, box, [90], (str(x), "1"), [word]))
+        grid, = table_rows(words, 300 / 72, rtl=True)
+        self.assertEqual((len(grid.rows), len(grid.rows[0])), (17, 8))
+
+        pdf = layered_notebook()
+        for nc in (False, True):
+            reader = Mock()
+            reader.read.return_value = ("כתב יד על שורה", .98)
+            bundle = reader, "test-nc", {"backbone.fp16.onnx": "sha256:" + "a" * 64}
+            with (self.subTest(nc=nc), patch.dict(os.environ, HEOCR_NOTEBOOK_DIAGNOSTICS="1"),
+                  patch("heocr.handwriting_page._gate_score", side_effect=ImportError("optional extra")),
+                  patch("heocr.handwriting_page.load_line_reader", return_value=reader),
+                  patch("heocr.ocr.handwriting_nc.load", return_value=bundle),
+                  patch("heocr.pdf.reader._ocr_page_print", side_effect=AssertionError("table route")),
+                  redirect_stderr(StringIO()) as err):
+                doc = heocr.extract(pdf, handwriting_nc=nc or None)
+                self.assertFalse(heocr.validate(doc.to_dict()))
+                self.assertEqual([p.page_class for p in doc.pages], ["T4", "T4"])
+                self.assertTrue(all("text_layer_ignored" in p.flags for p in doc.pages))
+                self.assertEqual([b.page for b in doc.blocks], [0] * 20 + [1] * 20)
+                stats = [json.loads(s.removeprefix("HEOCR_NOTEBOOK ")) for s in err.getvalue().splitlines()]
+                self.assertEqual([(s["anchors"], s["guides"]) for s in stats], [(12, 10), (9, 6)])
+                self.assertAlmostEqual(stats[0]["span"], .426, delta=.005)
+                self.assertEqual([(s["horizontal_rules"], s["vertical_rules"]) for s in stats], [(2, 0), (1, 0)])
+                for s in stats:
+                    self.assertEqual((s["image_only"], s["geometry"], s["scan_layer"]), (0, -1, 1))
+                    self.assertEqual((s["tried"], s["projection"], s["notebook"], s["nc"]), (1, 1, 1, int(nc)))
+                    self.assertEqual((s["ink_rows"], s["read"], s["tables"]), (20, 20, 0))
+
+    def test_partial_guides_protect_print_and_codes(self):
+        for phone in (False, True):
+            self.assertFalse(notebook_lines(partial_guides(phone=phone, level=True)))
+        self.assertFalse(notebook_lines(partial_guides(phone=False).convert("L")))
+        pdf = layered_notebook()
+        for nc in (False, True):
+            with (self.subTest(nc=nc), patch("heocr.handwriting_page._contains_code", return_value=True) as veto,
+                  patch("heocr.pdf.reader._ocr_page_print", side_effect=AssertionError("print retained")),
+                  self.assertRaisesRegex(AssertionError, "print retained")):
+                heocr.extract(pdf, handwriting_nc=nc or None)
+            veto.assert_called_once()
 
     def test_keep_grids_printed_rows_and_empty_paper_out(self):
         for opts in (dict(vertical=True), dict(vertical=True, slope=.04), dict(printed=True),

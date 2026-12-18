@@ -63,3 +63,49 @@ def faint_notebook(*, phone=False, divider=False, printed=False, missing=()):
                                 Image.Resampling.BICUBIC, fillcolor=(77, 62, 57))
         image = image.filter(ImageFilter.GaussianBlur(.6))
     return image
+
+
+def partial_guides(*, phone, level=False):
+    """Faded notebook with eight aligned word groups across 17 body rows."""
+    height, pitch, top = (1812, 70, 150) if phone else (1584, 65, 95)
+    page = Image.new("RGB", (1100, height), (249, 248, 245))
+    draw = ImageDraw.Draw(page)
+    draw.rectangle((0, 0, 1099, 42), fill=(237, 165, 189))
+    visible = {*range(5, 14), 16} if phone else {3, 4, 6, 11, 14, 17}
+    partial = {3, 18} if phone else {5, 12, 19}
+    ink = (29, 50, 134)
+    for i in range(1, 21):
+        y = top + i * pitch
+        shade = (223, 231, 239) if i in visible | partial else (246, 247, 246)
+        draw.line((18 if phone else 70, y, 390 if i in partial else 1065, y), fill=shade, width=2)
+        groups = range(90, 1000, 120) if 2 <= i <= 18 else range(330, 790, 80)
+        for j, left in enumerate(groups):
+            for k in range(4):
+                x = left + k * 17
+                b = y - 6 if level else y - (7 * j + 5 * k + i) % 15 + i % 8
+                draw.line([(x, b), (x + 6, b - 26), (x + 11, b - 3), (x + 14, b - 16)], fill=ink, width=3)
+        if i == 1 or (phone and i == 19):
+            draw.line((340, y + 6, 795, y + 6), fill=ink, width=3)
+    if phone:
+        page = page.transform(page.size, Image.Transform.PERSPECTIVE,
+                              (1.012, -.012, 1, -.033, 1.009, 4, .000011, .000003),
+                              Image.Resampling.BICUBIC, fillcolor=(189, 176, 170))
+        # Two short, level pen marks appear as horizontal rulings in the
+        # print detector. Neither is a full notebook guide.
+        for y in (270, 1460):
+            ImageDraw.Draw(page).line((710, y, 833, y), fill=ink, width=2)
+    return page.resize((2004 if phone else 2293, 3301))
+
+
+def layered_notebook():
+    """A scanner has placed unusable invisible Latin OCR over the two page images."""
+    from tests.synth.pdf import PdfPage, TextLine, make_pdf
+
+    pages = []
+    for phone in (True, False):
+        picture = partial_guides(phone=phone)
+        w, h = (picture.width - .1) * 72 / 300, (picture.height - .1) * 72 / 300
+        pages.append(PdfPage(width=w, height=h, invisible=True, rgb_rasters=True,
+                             lines=[TextLine("unusable scanner layer with misplaced letters", 16, 48, rtl=False)],
+                             rasters=[(0, 0, w, h, picture)]))
+    return make_pdf(pages)

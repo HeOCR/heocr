@@ -826,7 +826,8 @@ def read_notebook(doc: Document, image, page: Page, scale: float, reader: Handwr
     if not lines:
         return False
     gray = image.convert("L")
-    if reader.config.reader_nc:  # the default competing route already checked codes in gate()
+    # Only the ordinary image-only route already checked codes in gate().
+    if reader.config.reader_nc or page.page_class != "T5":
         try:
             if _contains_code(gray):
                 metrics["code"] = 1

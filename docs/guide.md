@@ -1281,9 +1281,10 @@ guides that cross most of the page. One faint margin line near an edge is allowe
 Interior dividers still block the notebook route. Where ink crosses a guide, HeOCR looks
 for a gap between strokes before cutting the next line. Use `--no-join-paragraphs`
 for separate lines in plain text. Wide gaps between words can stay on one line.
-If the writing or recognition evidence is weak, ordinary OCR continues. This check is
-intended for upright pages with several written rows. Faint rules, intersecting strokes,
-spreads and sparse notes can still be missed.
+Scans with an unusable OCR layer get the same notebook check as image-only pages.
+When only part of the ruling survives, HeOCR can use the spacing of blue pen strokes
+to locate the lines. This fallback needs a colour scan. If the writing or recognition
+evidence is weak, ordinary OCR continues. Spreads and sparse notes can still be missed.
 
 `heocr --hw-nc page.pdf` uses the separately installed **non-commercial** line reader
 for the same notebook check. Reserve `--hw-nc-line` for an image of one cropped line.
@@ -1293,6 +1294,9 @@ For numeric notebook diagnostics, run
 The command discards the transcription and filters standard error to just the diagnostic
 records. Each record contains numeric values for one page, including the rule and table
 counts, recognition support and thresholds. A score of `-1` means unavailable or untested.
+`scan_layer=1` identifies a scan with a text layer selected for OCR. When `projection=1`,
+compare `guides` with `projection_min` and `ink_span` with `span_min`. The ordinary guide
+count and span thresholds only apply to cutting by the rules themselves.
 The optional geometry probe can add processing time. It does not change the routing criteria.
 
 By default, ordinary Hebrew OCR also compares printed text with handwritten responses on ruled
