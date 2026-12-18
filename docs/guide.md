@@ -1230,12 +1230,13 @@ An explicit page configuration overrides the automatic comparison on ruled works
   `--hw-page-segmenter MODEL.safetensors --hw-page-segmenter-sha256 HEX` and checked against that pin before it is
   loaded. On pages with at least three long lines, HeOCR uses their typical height to repair short crops
   that cut through the writing. Where masks overlap, adjacent baselines limit how far a crop can reach.
-  A short margin note that jumped past a full row can rejoin its matching line. This needs at least five
-  wide lines in top-to-bottom order. Right margin notes precede their line, and left notes follow it.
-  The line count stays the same. A line with no detected baseline cannot be recovered this way.
+  HeOCR reads a dominant manuscript column from top to bottom, taking fragments on the same row
+  from right to left. Short notes outside the usual left and right edges follow the body in the same
+  spatial order. This requires at least five wide lines. On sparse pages or separate columns, HeOCR
+  keeps Kraken's region order. A line without a detected baseline may still be missed.
 - `heocr`: a segmenter from a local ONNX file pinned by SHA-256. Its input and output contract is provisional; it is
-  described in `heocr.handwriting_page.HeocrSegmenter`. Separate fragments on the same row read right
-  to left. Overlapping strokes between successive rows do not make them a single right-to-left run.
+  described in `heocr.handwriting_page.HeocrSegmenter`. The same body-first rule applies to margin
+  notes. Without a dominant column the regions follow top-to-bottom, right-to-left row order.
 
 ```sh
 heocr worksheet.png -f json --hw-page-path ruled --hw-page-mode confident
