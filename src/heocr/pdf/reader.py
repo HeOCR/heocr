@@ -4385,8 +4385,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     settings = doc._ocr_settings or {}
     from heocr.pdf.table_edges import faint_forms, sparse_form
 
-    forms = [] if doc._photo or camera_jpeg or hybrid or time_up(doc) else faint_forms(
-        image, scale, doc, index, width, height)
+    forms = []
+    if settings.get("scan_tables") and not (doc._photo or camera_jpeg or hybrid or time_up(doc)):
+        forms = faint_forms(image, scale, doc, index, width, height)
     if ((settings.get("numeric_grid") or settings.get("auto_numeric"))
             and not (doc._photo or camera_jpeg or hybrid or doc._handwriting or photo_turn or time_up(doc))):
         if settings.get("numeric_grid") and _numeric_sheet(
@@ -5518,11 +5519,10 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     dpi = round(scale * 72)
     blocks: list[Block] = []
     read = 0
-    remaining = time_left(doc)
-    if remaining is None:
+    if doc._deadline is None:
         _cells_ahead(engine, numbers, image, scale, grids, text_scale, ticks)
-    elif (remaining >= 30 and any("table_faint_frame" in grid.flags for grid in grids)
-          and sum(len(row) for grid in grids for row in grid.rows) <= 64):
+    elif (any("table_faint_frame" in grid.flags for grid in grids)
+          and sum(len(row) for grid in grids for row in grid.rows) <= 64 and time_left(doc) >= 30):
         # One small form. Batch only primary reads, never speculative number retries.
         _cells_ahead(engine, None, image, scale, grids, text_scale, ticks)
     pending_checks = []

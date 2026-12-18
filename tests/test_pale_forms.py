@@ -80,6 +80,18 @@ class FaintFormsTest(unittest.TestCase):
         self.assertFalse(sparse_form(recover(full), full, 1))
         self.assertFalse(sparse_form([], full, 1))
 
+    def test_disabled_scan_tables_skip_the_faint_form_probe(self):
+        buf = io.BytesIO()
+        draw_grid(sheet(), (100, 155, 210), filled=True).save(buf, "PNG", dpi=(72, 72))
+        engine = Mock(lang="heb", psm=3, version="fixture", route=None, failures=0)
+        engine.recognize.return_value = OcrResult([])
+        with (patch("heocr.pdf.reader.engine_for", return_value=engine),
+              patch("heocr.pdf.table_edges.faint_forms", return_value=[]) as probe):
+            heocr.extract(buf.getvalue(), ocr_scan_tables=False, ocr_try_turns=False,
+                          ocr_photo_pieces=False, ocr_line_reader=False, check_numbers=False)
+        engine.recognize.assert_called()
+        probe.assert_not_called()
+
     def test_scan_skips_orientation_and_reads_independent_cells(self):
         page = draw_grid(sheet(), (100, 155, 210), filled=True)
         draw_grid(page, (355, 410, 465), filled=True)
