@@ -93,6 +93,7 @@
 | **D2e41a** | Honor OCRmyPDF page timeouts, isolate offline settings and preserve word spacing and bounds in Hebrew hOCR. | D2e41 |
 | **D2e42** | Repair a split Hebrew heading word when two separate lines on the page confirm the intact phrase in both readers. | D2e |
 | **D2e42a** | Verify broad strokes in a compact Hebrew heading against narrow letters in the same type and a larger copy of the phrase. | D2e42 |
+| **D2e42b** | Retry a fragmented Hebrew heading when the printed letters are very short and wide. | D2e42 |
 | **D2e43** | Recover detached Hebrew list numbers when the page and number readers confirm the digit separately from its dot. | D2e |
 | **D2e46** | Index Hebrew text and display its boxes in Immich through an optional local CPU proxy. | D2e |
 | **D2e48** | Finish the left column before a centred section heading and keep dense two-column prose out of unruled scan tables. | D2e |
@@ -147,6 +148,7 @@ Each rule needs its evidence before it fires, and logs what it changed.
 | `ocr_boundary_punctuation` | Detached punctuation ink lies between two independently matched words, and a reread of the same line crop confirms the mark at that boundary. | insert or replace one period, comma, colon or semicolon | D2e25 |
 | `ocr_paired_quotes` | A Hebrew phrase has an opening quote inside parentheses. Both ends show matching pairs of raised strokes immediately inside the parentheses. | restore the closing quote in the same form as the opening quote | D2e44 |
 | `ocr_heading_letters` | Both readers agree on a larger repetition with the same opening words. An isolated glyph in the heading has a wider roof than a similar-height example of the narrow letter. The lower stroke distinguishes resh from kaf. | restore ו → ר or נ → כ without changing word boundaries | D2e42a |
+| `ocr_small_heading` | Two smoothed, narrowed crops agree on the Hebrew reading of a weak opening line. It retains the first fragment and matches the number and widths of the printed word groups. | replace the fragmented reading and log the full original line | D2e42b |
 | `ocr_header_graphic` | A low-confidence pair of digits in a fallback reading spans two aligned Hebrew heading rows. Two ink thresholds show one dense shape with at least five large holes and no narrow join across its centre. | omit the spurious prefix and record the original reading | D2e49 |
 | `ocr_stamp_border` | A weak stack of aligned fragments on a pale stamp leaves only a 1. The original scan shows a continuous frame edge through that box and the adjacent fragments. Cleaning breaks the edge. | omit the stray 1 and retain the original reading in the repair log | D2e49a |
 | `ocr_detached_heh` | The line reader sees ח, the page reader confidently sees ה, and two ink thresholds show a detached left leg at the same letter position in a Hebrew word. | restore the single disputed ה | D2e45 |
