@@ -1,0 +1,5 @@
+heocr==0.4.17
+httpx==0.29.0
+python-multipart==0.0.36
+starlette==1.10.0
+uvicorn==0.58.0

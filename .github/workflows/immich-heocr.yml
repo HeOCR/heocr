@@ -1,0 +1,27 @@
+name: Immich OCR adapter
+
+on:
+  pull_request:
+    paths:
+      - "integrations/immich-heocr/**"
+      - ".github/workflows/immich-heocr.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: integrations/immich-heocr
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the CPU proxy
+        run: docker build -t immich-heocr-test .
+      - name: Check model loading and the adapter contract offline
+        run: |
+          docker run --rm --network none immich-heocr-test python -c 'from reader import Reader; Reader()'
+          docker run --rm --network none -i immich-heocr-test python - < tests/test_proxy.py
