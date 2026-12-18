@@ -308,6 +308,8 @@ def _with_open_sides(table: Table, horizontal: list[Rule], vertical: list[Rule])
     if len(within) != 1:
         return None
     within[0].flags.append("table_open_sides_closed")
+    if y1 is not None:
+        within[0].flags.append("table_open_bottom")
     return within[0]
 
 

@@ -1,4 +1,4 @@
-"""Recover one-row fragments of a raster form at a page break.
+"""Recover ruled forms and their open rows at a page break.
 
 A closed grid supplies the columns. Two matching horizontal rules enclose the
 bottom row. At the next page's head, a matching closing rule and the previous
@@ -8,7 +8,7 @@ the ordinary page flow.
 
 from heocr.ocr.regions import INK_LEVEL, paper_level
 from heocr.pdf.ocrtables import FAINT_DARK_SHARE, FAINT_INNER_DELTA, image_rulings
-from heocr.pdf.tables import SNAP, Table
+from heocr.pdf.tables import SNAP, Rule, Table
 
 ROW_MIN, ROW_MAX = 10., 42.
 
@@ -86,3 +86,103 @@ def recover(gray, scale, tables, lines, doc, index, width, height):
             continue
         recovered.append(candidate)
     return recovered
+
+
+def _prior_columns(doc, index, width):
+    """A single grid at the preceding page's foot can corroborate an open first row."""
+    if index <= 0:
+        return None
+    page = next((p for p in reversed(doc.pages) if p.index == index - 1), None)
+    if not page or not page.width or abs(page.width - width) > .04 * width:
+        return None
+    prior = [b for b in doc.blocks if b.page == index - 1 and b.bbox and b.bbox[3] >= .8 * page.height
+             and "ruled_table" in b.flags and len(b.cells or ()) >= 2]
+    if len(prior) != 1:
+        return None
+    row = prior[0].cells[-1]
+    if len(row) < 3 or any(c.colspan != 1 or not c.bbox for c in row):
+        return None
+    return sorted({x * width / page.width for cell in row for x in (cell.bbox[0], cell.bbox[2])})
+
+
+def _open_head(horizontal, vertical, xs, height):
+    """Complete only the missing top rail, with every column independently visible."""
+    tracks = []
+    for x in xs:
+        matches = [r for r in vertical if abs(r.pos - x) <= SNAP and r.start <= .2 * height]
+        if len(matches) != 1:
+            return None
+        tracks.append(matches[0])
+    top, bottom = min(r.start for r in tracks), max(r.end for r in tracks)
+    if any(r.start - top > SNAP or bottom - r.end > SNAP for r in tracks):
+        return None
+    margin = .013 * (xs[-1] - xs[0])
+    rails = [r.pos for r in horizontal if top - SNAP <= r.pos <= bottom + SNAP
+             and max(abs(r.start - xs[0]), abs(r.end - xs[-1])) <= margin]
+    if (len(rails) < 2 or min(rails) - top < ROW_MIN or abs(max(rails) - bottom) > SNAP):
+        return None
+    return Rule(top, tracks[0].pos, tracks[-1].pos)
+
+
+def faint_forms(image, scale, doc, index, width, height):
+    """Recover pale form grids only within independently visible, darker borders."""
+    from heocr.pdf.ocrtables import _tables_at
+
+    gray = image.convert("L")
+    paper = paper_level(gray)
+    level = paper - FAINT_INNER_DELTA
+    if level <= INK_LEVEL or sum(gray.histogram()[:level]) > FAINT_DARK_SHARE * gray.width * gray.height:
+        return []
+    # Look slightly below the existing frame threshold before examining pale
+    # interior rules. The independent border must span most of the page.
+    borders, dark_columns = image_rulings(gray, scale, paper - 20)
+    borders = [r for r in borders if r.end - r.start >= .5 * width]
+    if not borders:
+        return []
+    horizontal, vertical = image_rulings(gray, scale, level)
+    xs = _prior_columns(doc, index, width)
+    head = _open_head(horizontal, vertical, xs, height) if xs else None
+    if head:
+        horizontal = sorted([*horizontal, head], key=lambda r: r.pos)
+    found = []
+    for table in _tables_at(gray, scale, level, (horizontal, vertical)):
+        left, top, right, bottom = table.bbox
+        if len(table.xs) < 4 or any(left < x1 and right > x0 and top < y1 and bottom > y0
+                                    for x0, y0, x1, y1 in (other.bbox for other in found)):
+            continue
+        if any(left + SNAP < r.pos < right - SNAP and r.start <= top + SNAP and r.end >= bottom - SNAP
+               for r in dark_columns):
+            continue  # ordinary dark grids already have their own route
+        matching = [r for r in borders if abs(r.start - left) <= SNAP and abs(r.end - right) <= SNAP]
+        upper, lower = (any(abs(r.pos - y) <= SNAP for r in matching) for y in (top, bottom))
+        if head and abs(top - head.pos) <= SNAP:
+            if (not lower or len(table.rows) < 2 or len(xs) != len(table.xs)
+                    or any(abs(x - y) > SNAP for x, y in zip(xs, table.xs))):
+                continue
+            table.flags.append("table_open_top_matched")
+        elif not (upper and (lower or "table_open_bottom" in table.flags and bottom >= .8 * height)):
+            continue
+        table.flags.append("table_faint_frame")
+        found.append(table)
+    return found
+
+
+def sparse_form(forms, image, scale):
+    """Skip speculative numeric orientation reads on sparse three-field forms."""
+    from heocr.pdf.numeric_grid import MIN_NUMBERS
+    from heocr.pdf.ocrtables import cell_crop, cell_has_ink
+
+    if not forms or any(len(t.xs) != 4 for t in forms):
+        return False
+    occupied = 0
+    for table in forms:
+        for row in table.rows:
+            for cell in row:
+                if cell["box"] is None:
+                    return False
+                crop = cell_crop(image, cell["box"], scale)
+                if crop is not None and cell_has_ink(crop):
+                    occupied += 1
+                    if occupied >= MIN_NUMBERS:
+                        return False
+    return True
