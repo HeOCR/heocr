@@ -1,0 +1,1 @@
+- **Keep decorative marks out of Hebrew scan headings.** HeOCR now checks the ink when a large mark beside a two-line heading reads as two uncertain digits. The block records the original reading. Use `--no-repairs` to keep it in the text.
