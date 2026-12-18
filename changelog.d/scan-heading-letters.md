@@ -1,0 +1,1 @@
+- **Recover wide letters in small Hebrew scan headings.** OCR checks the shape of a disputed ו or נ against other letters in the heading and a larger copy of the phrase on the same page before restoring ר or כ. Use `--no-repairs` to retain the original reading.

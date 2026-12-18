@@ -88,6 +88,7 @@ class RuleListTest(unittest.TestCase):
                 repairs.OCR_LATIN_PARENTHESES,
                 repairs.OCR_PAIRED_QUOTES,
                 repairs.OCR_REPEATED_HEADING,
+                repairs.OCR_HEADING_LETTERS,
                 repairs.OCR_SCAN_WORD_BOUNDARIES,
                 repairs.OCR_RTL_NUMBER_COMMAS,
                 repairs.OCR_NUMERIC_ALTERNATIVES,
