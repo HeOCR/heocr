@@ -1,0 +1,1 @@
+- **Recover printed full stops on Hebrew scans.** OCR checks the ink and rereads the crop before adding a period to a separately detected list number or correcting a comma at the end of a paragraph. Use `--no-repairs` to keep the initial reading.

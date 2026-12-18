@@ -13,6 +13,7 @@ from heocr.models import LINE_READER
 from heocr.ocr.admin_marks import MAX_CROPS, nominate, review
 from heocr.ocr.crnn import LineReading
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
+from tests.synth.scan_stops import stops
 
 
 def source(text, y=10):
@@ -206,3 +207,121 @@ class AdminMarkRereadTest(unittest.TestCase):
                     self.assertEqual(len(engine.recognize_line_batch.call_args.args[0]), MAX_CROPS)
                 else:
                     engine.recognize_line_batch.assert_not_called()
+
+
+class PrintedStopTest(unittest.TestCase):
+    def _review(self, page, rows, *, vote=None, move=0, confidence=98, draft=None, guide=True):
+        doc = Document("0" * 64, 1, "png", "fixture")
+        lines = [Line(row.text, row.bbox) for row in rows]
+        if len(rows) == 1:
+            lines[0].text = rows[0].text[:-1] + ","
+        if draft is not None:
+            lines[0].text = draft
+        block = Block("text", "\n".join(line.text for line in lines), lines=lines, ocr={"engine": "crnn"})
+        engine = Mock()
+        words = list(rows[0].words)
+        if vote is not None:
+            words[-1] = replace(words[-1], text=vote)
+        engine.recognize_line_batch.return_value = [crop_reply(words, move=move, confidence=confidence)]
+        sources = dict(zip(map(id, lines), rows))
+        blocks = [block]
+        if len(rows) > 1 and guide:
+            prior = source("23. תכולת המדף", y=5)
+            for word in prior.words:
+                word.bbox[0] -= 64
+                word.bbox[2] -= 64
+            prior.bbox = [prior.words[-1].bbox[0], 5, prior.words[0].bbox[2], 21]
+            heading = Line(prior.text, prior.bbox)
+            sources[id(heading)] = prior
+            blocks.insert(0, Block("text", prior.text, lines=[heading], ocr={"engine": "crnn"}))
+        result = review(doc, engine, blocks, sources, page, 1, 0)
+        return result, block, engine
+
+    def test_number_stop_needs_the_same_digits_and_the_same_position(self):
+        for vote in ("24.", ".24"):
+            result, block, engine = self._review(*stops(marker=True), vote=vote)
+            self.assertEqual(result, (1, 1))
+            self.assertEqual(block.text, "24.\nאריזה סגורה")
+            self.assertEqual(block.repairs, [{"rule": "ocr_admin_marks", "from": "", "to": ".", "count": 1}])
+            engine.recognize_line_batch.assert_called_once()
+        for options in (dict(vote="42."), dict(vote="24"), dict(vote=".24", move=40),
+                        dict(vote="24.", confidence=42)):
+            result, block, _ = self._review(*stops(marker=True), **options)
+            self.assertEqual(result, (0, 0))
+            self.assertEqual(block.lines[0].text, "24")
+
+    def test_leading_decimal_outside_a_numbered_list_stays_untouched(self):
+        result, _, engine = self._review(*stops(marker=True), vote=".24", guide=False)
+        self.assertEqual(result, (0, 0))
+        engine.recognize_line_batch.assert_not_called()
+
+    def test_number_above_the_text_or_an_unconfirmed_anchor_is_not_a_clause(self):
+        for reason in ("different row", "another column", "unconfirmed"):
+            page, rows = stops(marker=True)
+            anchor = rows[1].words[0]
+            if reason == "different row":
+                anchor.bbox = [204, 70, 246, 86]
+            elif reason == "another column":
+                anchor.bbox = [90, 30, 132, 46]
+            else:
+                anchor.unconfirmed = True
+            result, _, engine = self._review(page, rows, vote=".24")
+            self.assertEqual(result, (0, 0))
+            engine.recognize_line_batch.assert_not_called()
+
+    def test_final_comma_correction_requires_a_matching_crop(self):
+        result, block, _ = self._review(*stops())
+        self.assertEqual(result, (1, 0))
+        self.assertEqual(block.text, "אריזה סגורה.")
+        self.assertEqual(block.repairs, [{"rule": "ocr_admin_marks", "from": ",", "to": ".", "count": 1}])
+        for options in (dict(vote="סגורה,"), dict(draft="אריזה קטנה,"), dict(draft="תיבה סגורה,")):
+            result, block, _ = self._review(*stops(), **options)
+            self.assertEqual(result, (0, 0))
+            self.assertFalse(block.repairs)
+
+    def test_existing_crop_requests_keep_priority_at_the_limit(self):
+        page, rows = stops()
+        label = Line("אריזה סגורה,", rows[0].bbox)
+        original = source("הערה: לבדוק מסירה", 110)
+        lines = [Line("הערה לבדוק מסירה", original.bbox) for _ in range(MAX_CROPS)]
+        blocks = [Block("text", label.text, ocr={"engine": "crnn"}, lines=[label]),
+                  Block("text", "\n".join(line.text for line in lines), ocr={"engine": "crnn"}, lines=lines)]
+        sources = {id(line): original for line in lines}
+        sources[id(label)] = rows[0]
+        engine = Mock()
+        engine.recognize_line_batch.return_value = [crop_reply(original.words[:2]) for _ in lines]
+        result = review(Document("0" * 64, 1, "png", "fixture"), engine, blocks, sources, page, 1, 0)
+        engine.recognize_line_batch.assert_called_once()
+        self.assertEqual(len(engine.recognize_line_batch.call_args.args[0]), MAX_CROPS)
+        self.assertEqual(result, (MAX_CROPS, MAX_CROPS))
+        self.assertEqual(label.text, "אריזה סגורה,")
+
+    def test_no_probe_without_ink_or_for_a_tail_below_the_box(self):
+        for marker in (True, False):
+            for dot in (None, (0, 8, 3, 11), (0, 12, 0, 12), (0, 12, 3, 19), (0, 12, 8, 15)):
+                with self.subTest(marker=marker, dot=dot):
+                    result, _, engine = self._review(*stops(marker=marker, dot=dot), vote=".24" if marker else None)
+                    self.assertEqual(result, (0, 0))
+                    engine.recognize_line_batch.assert_not_called()
+
+    def test_scan_reports_the_terminal_edit_only_with_repairs_enabled(self):
+        for enabled in (True, False):
+            page, rows = stops()
+            draft = "אריזה סגורה,"
+            data = BytesIO()
+            page.save(data, "PNG", dpi=(192, 192))
+            engine = Mock(lang="heocr_modern_measured", route=None, version="fixture", psm=3)
+            engine.recognize.return_value = OcrResult(rows)
+            engine.recognize_line_batch.return_value = [crop_reply(rows[0].words)]
+            reader = Mock(sha256=LINE_READER.sha256, alphabet=tuple(draft + "."), version="fixture", settles_words=False)
+            reader.read_many.return_value = [LineReading(draft)]
+            with (patch("heocr.pdf.reader.engine_for", return_value=engine),
+                  patch("heocr.ocr.crnn.line_reader_for", return_value=reader),
+                  patch("heocr.pdf.reader._taken_by_camera", return_value=False),
+                  patch("heocr.pdf.reader.short_for_ink", return_value=(False, 0))):
+                doc = heocr.extract(data.getvalue(), repairs=enabled, check_numbers=False,
+                                    ocr_try_turns=False, ocr_recover_lines=False)
+            self.assertEqual(doc.text.strip(), rows[0].text if enabled else draft)
+            self.assertEqual(doc.pages[0].signals.get("ocr_admin_marks", 0), int(enabled))
+            self.assertEqual(engine.recognize_line_batch.call_count, int(enabled))
+            self.assertEqual(heocr.validate(doc.to_dict()), [])
