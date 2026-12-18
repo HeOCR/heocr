@@ -99,6 +99,7 @@
 | **D2v** | Enable competing ruled responses in default Hebrew OCR using the bundled commercial reader. Retain explicit paths, opt-out and print safeguards. | D2u |
 | **D2x** | Pin the optional non-commercial handwriting reader to NC3 v1.1. Keep the Apache reader as the default and the NC download explicit. | D2q |
 | **D2y** | Expose HeOCR as a local Hebrew OCRmyPDF engine with a searchable RTL text layer and Paperless-ngx configuration. | D2e, D2f |
+| **D2z** | Add a local Hebrew OCR engine to Docling with right-first reading order for parallel Hebrew prose columns. | D2e, D2f |
 
 **Order of the PRs:** D2a, D2b and D2h can go first, in parallel. D2e comes next. D2c and D2d follow D2b. D2f follows D2e, and D2g comes last.
 

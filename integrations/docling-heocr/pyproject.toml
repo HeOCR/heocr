@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docling-heocr"
+version = "0.1.0"
+description = "Local Hebrew OCR and right-to-left column ordering for Docling"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+readme = "README.md"
+dependencies = [
+    "docling>=2.152.0,<3",
+    "docling-core>=2.109,<3",
+    "heocr>=0.4.17,<0.5",
+    "Pillow>=10",
+]
+
+[project.entry-points."docling"]
+heocr = "docling_heocr"
+
+[project.urls]
+Repository = "https://github.com/HeOCR/heocr"
+
+[tool.setuptools.packages.find]
+where = ["src"]
