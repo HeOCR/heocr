@@ -145,6 +145,11 @@ class NumberWordsAheadTest(_Counted, unittest.TestCase):
 class CellsAheadTest(_Counted, unittest.TestCase):
     setUp = test_ocr_tables.OcrTableTest.setUp
 
+    def test_timed_three_column_form_preserves_record_with_fewer_processes(self) -> None:
+        data = scanned_pdf(scan(LEVELS))
+        record, _, _ = self.both(lambda: heocr.extract(data, tesseract=FAKE, time_limit=140))
+        self.assertTrue(any(block["kind"] == "table" for block in record["blocks"]))
+
     def test_cells_and_their_second_readings(self) -> None:
         folder = Path(self.tmp.name)
         (folder / "tessdata" / "eng.traineddata").write_bytes(b"fake eng model")

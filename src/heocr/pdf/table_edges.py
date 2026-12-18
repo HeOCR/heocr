@@ -2,12 +2,12 @@
 
 A closed grid supplies the columns. Two matching horizontal rules enclose the
 bottom row. At the next page's head, a matching closing rule and the previous
-fragment corroborate the first row. Without this evidence the text stays in
-the ordinary page flow.
+fragment corroborate the first row. A lone rule can also bound an open row
+when all four vertical strokes match a known form and end together.
 """
 
 from heocr.ocr.regions import INK_LEVEL, paper_level
-from heocr.pdf.ocrtables import FAINT_DARK_SHARE, FAINT_INNER_DELTA, image_rulings
+from heocr.pdf.ocrtables import FAINT_DARK_SHARE, FAINT_INNER_DELTA, image_rulings, short_verticals
 from heocr.pdf.tables import SNAP, Rule, Table
 
 ROW_MIN, ROW_MAX = 10., 42.
@@ -39,9 +39,44 @@ def _fragment(xs, top, bottom, end):
     return Table([xs[0], top, xs[-1], bottom], [cells], ["table_page_edge_fragment", f"table_page_edge_{end}"], list(xs))
 
 
+def _open_band(gray, scale, level, xs, rails, head):
+    """A single open row: all four verticals meet one rail and stop together.
+
+    Search only around a wide rule near the margin. A crop ending at the
+    search limit cannot establish where an open row ends.
+    """
+    height = gray.height / scale
+    margin = 2 * SNAP
+    reach = 2 * ROW_MAX
+    start, end = (.06, .23) if head else (.80, .94)
+    for y in rails:
+        if not start * height <= y <= end * height:
+            continue
+        lo, hi = (y - reach, y + margin) if head else (y - margin, y + reach)
+        window = (max(0, round((xs[0] - margin) * scale)), max(0, round(lo * scale)),
+                  min(gray.width, round((xs[-1] + margin) * scale)), min(gray.height, round(hi * scale)))
+        tracks = short_verticals(gray, scale, level, window)
+        tracks = sorted((r for r in tracks if abs((r.end if head else r.start) - y) <= SNAP),
+                        key=lambda r: r.pos)
+        if len(tracks) != 4 or any(abs(r.pos - x) > SNAP for r, x in zip(tracks, xs)):
+            continue
+        ends = [r.start if head else r.end for r in tracks]
+        if max(ends) - min(ends) > SNAP:
+            continue
+        top, bottom = (min(ends), y) if head else (y, max(ends))
+        if (not ROW_MIN <= bottom - top < reach - SNAP
+                or top <= SNAP or bottom >= height - SNAP
+                or any(top - SNAP <= other <= bottom + SNAP and abs(other - y) > SNAP for other in rails)):
+            continue
+        row = _fragment([r.pos for r in tracks], top, bottom, "head" if head else "tail")
+        row.flags.append("table_open_top_matched" if head else "table_open_bottom")
+        yield row
+
+
 def recover(gray, scale, tables, lines, doc, index, width, height):
     candidates = [t.xs for t in tables if len(t.rows) >= 2 and 3 <= len(t.xs) <= 4]
-    if not candidates:
+    previous_open = _prior_columns(doc, index, width, open_only=True)
+    if not candidates and not previous_open:
         return []
     level = paper_level(gray) - FAINT_INNER_DELTA
     counts = gray.histogram()
@@ -57,6 +92,17 @@ def recover(gray, scale, tables, lines, doc, index, width, height):
             previous = sorted({x * width / old_width for cell in prior.cells[0] for x in (cell.bbox[0], cell.bbox[2])})
 
     out = {}
+    templates = [(xs, False) for xs in dict.fromkeys(tuple(xs) for xs in candidates if len(xs) == 4)]
+    if previous_open and len(previous_open) == 4:
+        templates.append((previous_open, True))
+    for xs, head in templates:
+        rails = sorted({r.pos for r in horizontal
+                        if max(abs(r.start - xs[0]), abs(r.end - xs[-1])) <= SNAP})
+        for row in _open_band(gray, scale, level, xs, rails, head):
+            if any(row.bbox[1] < (line.bbox[1] + line.bbox[3]) / 2 < row.bbox[3]
+                   and any(left <= line.bbox[0] < line.bbox[2] <= right for left, right in zip(xs, xs[1:]))
+                   for line in lines):
+                out.setdefault("head" if head else "tail", []).append(row)
     for xs in candidates:
         # A faded horizontal can lose a little ink at each end.
         rails = sorted({r.pos for r in horizontal
@@ -88,7 +134,7 @@ def recover(gray, scale, tables, lines, doc, index, width, height):
     return recovered
 
 
-def _prior_columns(doc, index, width):
+def _prior_columns(doc, index, width, *, open_only=False):
     """A single grid at the preceding page's foot can corroborate an open first row."""
     if index <= 0:
         return None
@@ -97,7 +143,7 @@ def _prior_columns(doc, index, width):
         return None
     prior = [b for b in doc.blocks if b.page == index - 1 and b.bbox and b.bbox[3] >= .8 * page.height
              and "ruled_table" in b.flags and len(b.cells or ()) >= 2]
-    if len(prior) != 1:
+    if len(prior) != 1 or (open_only and "table_open_bottom" not in prior[0].flags):
         return None
     row = prior[0].cells[-1]
     if len(row) < 3 or any(c.colspan != 1 or not c.bbox for c in row):

@@ -180,20 +180,21 @@ def _faint_tables(image, scale: float) -> list[Table]:
     levels = gray.histogram()
     if sum(levels[:level]) > FAINT_DARK_SHARE * sum(levels):
         return []
-    found = _tables_at(gray, scale, level)
-    return found or _inside_faint_frames(gray, scale, level)
+    rulings = image_rulings(gray, scale, level)
+    found = _tables_at(gray, scale, level, rulings)
+    return found or _inside_faint_frames(gray, scale, rulings)
 
 
 FAINT_INNER_DELTA = 6  # grey levels below the paper that a form's lightest inner rulings reach, at least (seen: 9-13)
 
 
-def _inside_faint_frames(gray, scale: float, level: int) -> list[Table]:
-    """Forms whose cell rulings are lighter still than their frame: the frame is found at ``level`` but its rows and
+def _inside_faint_frames(gray, scale: float, rulings: tuple[list[Rule], list[Rule]]) -> list[Table]:
+    """Forms whose cell rulings are lighter still than their frame: the frame is found in ``rulings`` but its rows and
     columns are not. Inside each closed frame, and only there, rulings are looked for at a level close to the paper.
     The frame is the evidence that a table is there; outside it the page is painted paper and nothing is searched."""
     from PIL import Image
 
-    frames = [t for t in find_tables(*image_rulings(gray, scale, level), require_closed=True) if not t.rows]
+    frames = [t for t in find_tables(*rulings, require_closed=True) if not t.rows]
     if not frames:
         return []
     paper = paper_level(gray)
@@ -225,6 +226,17 @@ def _tables_at(image, scale: float, level: int = INK_LEVEL, rulings: tuple[list[
 SHORT_ROW_PT = 10.0  # a row of a grid shorter than a ruling's least length is this tall, at least
 
 
+def short_verticals(image, scale, level, window):
+    """Short vertical strokes inside a pixel window, in page points."""
+    left, upper, _, _ = window
+    band = image.crop(window).convert("L")
+    binary = band.point(lambda v: 0 if v < level else 255).transpose(method=_TRANSPOSE)
+    width, height = binary.size
+    short = [Rule((left + x) / scale, (upper + y0) / scale, (upper + y1) / scale)
+             for x, y0, y1 in _lines(_runs(binary.tobytes(), width, height, max(int(SHORT_ROW_PT * scale), 4)))]
+    return _merge(short)
+
+
 def _short_grids(image, scale: float, level: int, horizontal: list[Rule], vertical: list[Rule], tables: list[Table],
                  min_extent: float) -> list[Table]:
     """Closed grids shorter than a ruling's least length: a table of one row, or a row of column names and one row. Their
@@ -240,12 +252,8 @@ def _short_grids(image, scale: float, level: int, horizontal: list[Rule], vertic
     upper = max(0, int(min(top.pos for top, _ in pairs) * scale) - 2 * OPEN_END_PT * scale)
     right = int(max(max(top.end, bottom.end) for top, bottom in pairs) * scale) + 3
     lower = int(max(bottom.pos for _, bottom in pairs) * scale + 2 * OPEN_END_PT * scale) + 1
-    band = image.convert("L").crop((left, int(upper), right, lower))
-    binary = band.point(lambda v: 0 if v < level else 255).transpose(method=_TRANSPOSE)
-    width, height = binary.size
-    short = [Rule((left + x) / scale, (int(upper) + y0) / scale, (int(upper) + y1) / scale)
-             for x, y0, y1 in _lines(_runs(binary.tobytes(), width, height, max(int(SHORT_ROW_PT * scale), 4)))]
-    closing = [rule for rule in _merge(short) if rule.end - rule.start < min_extent and any(
+    short = short_verticals(image, scale, level, (left, int(upper), right, lower))
+    closing = [rule for rule in short if rule.end - rule.start < min_extent and any(
         abs(rule.start - top.pos) <= OPEN_END_PT and abs(rule.end - bottom.pos) <= OPEN_END_PT
         and all(line.start - SNAP <= rule.pos <= line.end + SNAP for line in (top, bottom)) for top, bottom in pairs)]
     if not closing:
@@ -308,6 +316,8 @@ def _with_open_sides(table: Table, horizontal: list[Rule], vertical: list[Rule])
     if len(within) != 1:
         return None
     within[0].flags.append("table_open_sides_closed")
+    if y0 is not None:
+        within[0].flags.append("table_open_top")
     if y1 is not None:
         within[0].flags.append("table_open_bottom")
     return within[0]

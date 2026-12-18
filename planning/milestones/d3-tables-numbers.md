@@ -108,6 +108,10 @@ paragraphs, and verify repeated page furniture when joining adjacent table fragm
 open first row across pages. Preserve page evidence when joining a split answer in the logical table.
 Skip dense-sheet orientation probes on sparse three-column forms.
 
+**D3g24.** Recover a single open form row at a page edge when its tracks match the grid. Join
+split questions, answers and notes by column in logical exports. Batch the number checks for
+small three-column scans when the document time limit allows it.
+
 ## Measures
 
 Evaluation measures on D-bench, at pinned commits, following the proposal's §5.4. The relevant measures:

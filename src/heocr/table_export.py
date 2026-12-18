@@ -54,10 +54,10 @@ def tables(doc: "Document") -> list["Block"]:
         for _, repeated, block in parts:
             rows = [[replace(cell, bbox=None) for cell in row] for row in block.cells[repeated:]]
             if cells and rows and "table_row_continuation" in block.flags:
-                # Keep both physical rows and their boxes in the document. In logical
-                # exports the leading fragment belongs to the next row's answer.
-                previous = cells.pop()
-                rows[0][1].text = previous[1].text + "\n" + rows[0][1].text
+                # Join in logical column order only. The physical rows and
+                # both sets of boxes stay on their respective pages.
+                for before, after in zip(cells.pop(), rows[0], strict=True):
+                    after.text = "\n".join(text for text in (before.text, after.text) if text)
             cells.extend(rows)
         joined[key] = replace(parts[0][2], cells=cells)
     return [joined[entry] if isinstance(entry, str) else entry for entry in output]

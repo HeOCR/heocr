@@ -104,14 +104,31 @@ def _folio(block, page, peers, other):
         and re.findall(r"\d+", peer.text) == [str(number + 1), str(total)] for peer in peers)
 
 
-def _split_answer(a, b):
-    """Only the answer crosses the break. The question starts with its remaining text."""
-    if "table_open_bottom" not in a.flags or "table_open_top_matched" not in b.flags:
+def _split_row(a, b):
+    """Join a lone text fragment to the same field of a question/answer row."""
+    matched = "table_open_top_matched" in b.flags or (
+        "table_page_edge_tail" in a.flags and "table_open_top" in b.flags)
+    if "table_open_bottom" not in a.flags or not matched:
         return False
     tail, head = a.cells[-1], b.cells[0]
-    return (len(tail) == len(head) == 3 and all(c.colspan == c.rowspan == 1 for c in tail + head)
-            and not tail[0].text.strip() and not tail[2].text.strip()
-            and all(len(c.text.split()) >= 2 for c in (tail[1], head[0], head[1])))
+    if len(tail) != 3 or len(head) != 3 or any(c.colspan != 1 or c.rowspan != 1 for c in tail + head):
+        return False
+    for fragment, row in ((tail, head), (head, tail)):
+        occupied = [i for i, c in enumerate(fragment) if c.text.strip()]
+        if len(occupied) != 1 or not row[0].text.strip() or not row[1].text.strip():
+            continue
+        col = occupied[0]
+        if len(row[0].text.split()) < 2 or len(row[col].text.split()) < 2:
+            continue
+        text = fragment[col].text
+        if not all(any(ch.isalpha() for ch in s) for s in (row[col].text, text)):
+            continue
+        # A single finishing word needs the four verified tracks of a
+        # standalone page-head fragment, never just a sparse table row.
+        if len(text.split()) >= 2 or (fragment is head and col == 0 and "table_page_edge_head" in b.flags
+                                     and sum(ch.isalpha() for ch in text) >= 3):
+            return True
+    return False
 
 
 def _edge(blocks: list[Block], page: Page, *, bottom: bool, opposite: tuple[list[Block], Page] | None = None) -> Block | None:
@@ -206,7 +223,7 @@ def _same_columns(earlier: Block, later: Block, left: Page, right: Page) -> str 
     if not (last is not None and first is not None and len(last) == len(first)
             and all(abs(a - b) <= (SCAN_SLACK if _scanned(earlier, later) else COLUMN_SLACK) for a, b in zip(last, first))):
         return None
-    if not _header_like(later.cells[0]) or _split_answer(earlier, later):
+    if not _header_like(later.cells[0]) or _split_row(earlier, later):
         return "columns"
     if _runs_into_bottom(earlier, left) and _row_goes_on(earlier, later):
         return "page_bottom"
@@ -414,7 +431,7 @@ def mark(doc: Document) -> None:
             groups[id(earlier)] = (group, part, None, False)
         # A part the link head joined may still open with the table's header again, read a little differently.
         repeated = basis == "header" or basis == "scan_link" and _same_header(_header(earlier), _header(later), True)
-        if basis == "columns" and _split_answer(earlier, later):
+        if basis == "columns" and _split_row(earlier, later):
             later.flags = [*later.flags, "table_row_continuation"]
         groups[id(later)] = (group, part + 1, basis, repeated)
     for block in doc.blocks:
