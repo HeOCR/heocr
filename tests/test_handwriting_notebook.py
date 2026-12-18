@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 import heocr
 from heocr.handwriting_notebook import NotebookSegmenter, notebook_lines
-from tests.synth.notebook import notebook
+from tests.synth.notebook import faint_notebook, notebook
 from tests.test_handwriting_page import png, tiff
 
 
@@ -24,6 +24,30 @@ class NotebookTest(unittest.TestCase):
             crop = NotebookSegmenter.crop(image.convert("L"), lines[0])
             self.assertLess(crop.height, 55)
             self.assertLess(crop.getextrema()[0], 100)
+
+    def test_faint_short_rules_and_crossing_ink(self):
+        for phone in (False, True):
+            with self.subTest(phone=phone):
+                stats = {}
+                lines = notebook_lines(faint_notebook(phone=phone), stats)
+                self.assertEqual(len(lines), 20)
+                self.assertGreater(stats["shifted"], 0)
+                self.assertTrue(all(a.bbox[1] < b.bbox[1] for a, b in zip(lines, lines[1:])))
+                if not phone:
+                    # The third row descends below the guide. It belongs
+                    # in this crop, not the start of the following one.
+                    self.assertGreater(lines[2].bbox[3], 80 + 3 * 66 + 8)
+                    self.assertEqual(stats["margin"], 1)
+                self.assertEqual(notebook_lines(faint_notebook(phone=phone, divider=True)), [])
+                self.assertEqual(notebook_lines(faint_notebook(phone=phone, printed=True)), [])
+
+    def test_bridge_only_isolated_missing_guides(self):
+        stats = {}
+        self.assertEqual(len(notebook_lines(faint_notebook(missing=(4, 13)), stats)), 20)
+        self.assertEqual(stats["interpolated"], 2)
+        for missing in ((6, 7), (6, 8), (2, 6, 10, 14)):
+            with self.subTest(missing=missing):
+                self.assertEqual(notebook_lines(faint_notebook(missing=missing)), [])
 
     def test_keep_grids_printed_rows_and_empty_paper_out(self):
         for opts in (dict(vertical=True), dict(vertical=True, slope=.04), dict(printed=True),

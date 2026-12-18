@@ -1277,8 +1277,9 @@ Check `hw_page_auto.veto` for a blocked decision. These checks can miss small or
 can keep handwriting on the print path. The ruled path still reads responses only.
 
 For a single ruled notebook page, use `heocr page.pdf`. HeOCR looks for regularly spaced
-guides that cross most of the page, with no vertical dividers. It follows each guide across
-the scan and reads the ink between guides in top-to-bottom order. Use `--no-join-paragraphs`
+guides that cross most of the page. One faint margin line near an edge is allowed.
+Interior dividers still block the notebook route. Where ink crosses a guide, HeOCR looks
+for a gap between strokes before cutting the next line. Use `--no-join-paragraphs`
 for separate lines in plain text. Wide gaps between words can stay on one line.
 If the writing or recognition evidence is weak, ordinary OCR continues. This check is
 intended for upright pages with several written rows. Faint rules, intersecting strokes,
