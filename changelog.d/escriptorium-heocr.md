@@ -1,0 +1,1 @@
+- **eScriptorium** users can run the separate `escriptorium-heocr` worker to create a Hebrew transcription layer from page images, using existing line masks where available.
