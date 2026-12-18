@@ -3407,6 +3407,11 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
                                and _letters_by_sureness(pieces[0]) * PIECES_AGAINST >= _letters_by_sureness(doc.blocks[first_block:])
                                or _on_end(doc.blocks[first_block:]) >= ON_END > _on_end(pieces[0])):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
+    elif (pieces is not None and sure >= PIECES_MIN_CONFIDENCE and turn is None and not late_rows
+          and len(doc.pages) == first_page + 1):
+        from heocr.ocr.verse import recover
+
+        recover(doc.blocks[first_block:], pieces[0], doc.pages[-1])
     if sure is not False:  # it was read as a photo first
         _photo_unsure(doc, index, first_block, first_page)
     elif not by_camera and page_class in OCR_CLASSES:
