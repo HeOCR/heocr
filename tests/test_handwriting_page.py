@@ -155,8 +155,80 @@ class HeocrSegmenterTest(unittest.TestCase):
 
 
 class KrakenAdapterTest(unittest.TestCase):
+    @staticmethod
+    def _row(x, y, width, above=20, below=6):
+        return TextLine(((x, y), (x + width, y)),
+                        ((x, y - above), (x + width, y - above), (x + width, y + below), (x, y + below)))
+
+    def _page(self, *notes, own=True):
+        # Three long rows establish the height. No model or manuscript is needed.
+        rows = [self._row(8, y, 220) for y in (30, 64, 98)]
+        page = Image.new("L", (360, 160), 255)
+        draw = ImageDraw.Draw(page)
+        for row in [*rows, *notes]:
+            for (x0, y0), (x1, y1) in zip(row.baseline, row.baseline[1:]):
+                for x in range(x0 + 2, x1 - 5, 9):
+                    y = round(y0 + (y1 - y0) * (x - x0) / (x1 - x0))
+                    draw.line([(x, y - 12), (x + 2, y), (x + 5, y - 14)], fill=0, width=2)
+        segmenter = object.__new__(KrakenBllaSegmenter)
+        segmenter.name = "kraken-own" if own else "kraken-blla"
+        segmenter.config = "config"
+        segmenter.model = Mock()
+        segmenter.model.predict.return_value = SimpleNamespace(lines=[*rows, *notes])
+        return page, segmenter
+
+    def test_short_margin_word_recovers_ink_above_collapsed_boundary(self):
+        word = self._row(260, 50, 56, above=2)
+        page, segmenter = self._page(word)
+        reader = Mock()
+        reader.read.side_effect = lambda crop: ("מילה" if crop.height >= 16 else "", .95)
+        reading = read_lines(page, segmenter, reader)
+        self.assertEqual(reading.lines_detected, 4)
+        self.assertEqual(reading.lines[-1].text, "מילה")
+        crop = reader.read.call_args.args[0]
+        self.assertGreater(crop.histogram()[0], crop_line(page, word.boundary).histogram()[0])
+        self.assertEqual(reading.lines[-1].line.baseline, word.baseline)
+
+    def test_stacked_margin_notes_keep_neighbour_ink_out(self):
+        upper = self._row(260, 50, 62, below=18)
+        lower = self._row(260, 74, 62, above=28)
+        page, segmenter = self._page(upper, lower)
+        a, b = segmenter.segment(page)[-2:]
+        self.assertEqual([a.baseline, b.baseline], [upper.baseline, lower.baseline])
+        self.assertLessEqual(a.bbox[3], b.bbox[1])
+        self.assertLess(a.bbox[3], 60)
+        self.assertGreater(b.bbox[1], 50)
+        for line in (a, b):
+            self.assertGreater(crop_line(page, line.boundary).histogram()[0], 0)
+
+    def test_probe_sparse_pages_and_separate_columns_keep_detector_masks(self):
+        short = self._row(260, 50, 62, above=3)
+        page, probe = self._page(short, own=False)
+        self.assertEqual(probe.segment(page)[-1], short)
+        other = self._row(250, 52, 70, above=20, below=12)
+        page, segmenter = self._page(other)
+        self.assertEqual(segmenter.segment(page)[-1], other)
+        segmenter.model.predict.return_value.lines = [short, other]
+        self.assertEqual(segmenter.segment(page), [short, other])
+
+    def test_clipped_sloping_baseline_stays_on_the_page(self):
+        note = TextLine(((254, 9), (300, 26), (340, 24)),
+                        ((254, 7), (300, 24), (340, 22), (340, 27), (300, 29), (254, 12)))
+        page, segmenter = self._page(note)
+        repaired = segmenter.segment(page)[-1]
+        self.assertEqual(repaired.bbox[1], 0)
+        self.assertGreater(repaired.boundary[1][1], repaired.boundary[0][1])
+        self.assertEqual(repaired.baseline, note.baseline)
+
+    def test_folded_baseline_and_missing_boundary_stay_intact(self):
+        folded = TextLine(((270, 65), (299, 64), (285, 67)), self._row(270, 65, 36, above=2).boundary)
+        missing = TextLine(((250, 66), (300, 65)), ())
+        page, segmenter = self._page(folded, missing)
+        self.assertEqual(segmenter.segment(page)[-2:], [folded, missing])
+
     def test_kraken_lines_keep_their_order_and_wide_pages_are_padded_below(self):
         segmenter = object.__new__(KrakenBllaSegmenter)
+        segmenter.name = "kraken-blla"
         segmenter.config = "config"
         lines = [SimpleNamespace(baseline=[(5, 20), (90, 21)], boundary=[(5, 10), (90, 10), (90, 22), (5, 22)]),
                  SimpleNamespace(baseline=[(5, 50), (90, 50)], boundary=None)]
