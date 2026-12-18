@@ -1,0 +1,1 @@
+- **Restore missing closing quotes on Hebrew scans.** When a quoted phrase sits inside parentheses, OCR now checks the ink at both ends before restoring a missing closing quote. The repair preserves the opening quote’s form and can be disabled with `--no-repairs`.
