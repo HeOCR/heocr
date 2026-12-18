@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from heocr import __version__
-from heocr.api import DEFAULT_MODEL, PHOTO_PREPROCESS_MODES, extract
+from heocr.api import DEFAULT_MODEL, PHOTO_PREPROCESS_MODES, _source_bytes, extract
 from heocr.contract import MAX_PAGES
 from heocr.handwriting import HandwritingConfig
 from heocr.handwriting_page import SEGMENTERS as HW_PAGE_SEGMENTERS, HandwritingPageConfig
@@ -26,8 +26,9 @@ from heocr.ocr.vlm import (ARMS as VLM_ARMS, BASE_MODEL as VLM_BASE, BASE_REVISI
 from heocr.ocr.vlm_vllm import VlmUnavailable
 
 
-_FORMATS = ("text", "markdown", "json", "docx", "xlsx", "csv", "forms")
-_BY_SUFFIX = {".md": "markdown", ".markdown": "markdown", ".json": "json", ".txt": "text", ".docx": "docx", ".xlsx": "xlsx", ".csv": "csv"}
+_FORMATS = ("text", "markdown", "json", "docx", "xlsx", "csv", "forms", "hocr", "alto")
+_BY_SUFFIX = {".md": "markdown", ".markdown": "markdown", ".json": "json", ".txt": "text", ".docx": "docx", ".xlsx": "xlsx", ".csv": "csv",
+              ".hocr": "hocr", ".alto": "alto"}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -43,7 +44,7 @@ def _parser() -> argparse.ArgumentParser:
         "-f",
         "--format",
         choices=_FORMATS,
-        help="output format: text, markdown, json, forms (hdoc_form.v1 JSON), docx (a Word file), xlsx (the tables, a sheet each) or csv (the tables: one file each with -o NAME.csv as NAME-1.csv, NAME-2.csv..., else separated by an empty line) (default: from the output suffix, else text)",
+        help="output format: text, markdown, hocr, alto, json, forms (hdoc_form.v1 JSON), docx (a Word file), xlsx (the tables, a sheet each) or csv (the tables: one file each with -o NAME.csv as NAME-1.csv, NAME-2.csv..., else separated by an empty line) (default: from the output suffix, else text)",
     )
     parser.add_argument(
         "--no-repairs",
@@ -414,8 +415,10 @@ def _main(argv: list[str] | None = None) -> int:
             parser.error("with several input files, -o must name an output folder")
         if "-" in args.file:
             parser.error("standard input (-) can only be read on its own")
-    fmt = args.format or ("text" if len(args.file) > 1 else
-                          _BY_SUFFIX.get(args.output.suffix.lower(), "text") if args.output else "text")
+    fmt = args.format or "text"
+    if not args.format and len(args.file) == 1 and args.output:
+        fmt = ("alto" if args.output.name.lower().endswith(".alto.xml")
+               else _BY_SUFFIX.get(args.output.suffix.lower(), "text"))
     if fmt in ("docx", "xlsx") and not args.output and sys.stdout.isatty():
         parser.error(f"a {'Word' if fmt == 'docx' else 'workbook'} file is not shown on a terminal: give -o FILE.{fmt}, or redirect the output")
     try:
@@ -470,7 +473,7 @@ def _main(argv: list[str] | None = None) -> int:
         print(f"heocr: {exc}", file=sys.stderr)
         return 1
     if len(args.file) > 1:
-        suffix = {"text": ".txt", "markdown": ".md", "json": ".json", "forms": ".json"}.get(fmt, f".{fmt}")
+        suffix = {"text": ".txt", "markdown": ".md", "json": ".json", "forms": ".json", "alto": ".alto.xml"}.get(fmt, f".{fmt}")
         outputs = [(name, args.output / f"{Path(name).stem}{suffix}") for name in args.file]
         if len({str(output) for _, output in outputs}) != len(outputs):
             parser.error("several input files would write to the same output file; rename one of them")
@@ -484,8 +487,12 @@ def _main(argv: list[str] | None = None) -> int:
     status = 0
     for name, output in outputs:
         try:
+            source = _input_source(name)
+            if fmt in ("hocr", "alto"):
+                # Use exactly the same bytes for recognition and ink fitting.
+                source = _source_bytes(source)
             doc = extract(
-                _input_source(name),
+                source,
                 repairs=not args.no_repairs,
                 ocr=not args.no_ocr,
                 ocr_lang=args.ocr_lang,
@@ -583,6 +590,10 @@ def _main(argv: list[str] | None = None) -> int:
                 join_tables=args.join_tables,
                 join_paragraphs=args.join_paragraphs,
             )
+            if fmt == "hocr":
+                layout = doc.to_hocr(source)
+            elif fmt == "alto":
+                layout = doc.to_alto(source)
         except ImportError as exc:
             if args.tables is None and args.profile not in FAST_MIX_TABLE_PROFILES:
                 raise
@@ -594,7 +605,9 @@ def _main(argv: list[str] | None = None) -> int:
             print(f"heocr: {where}{exc}", file=sys.stderr)
             status = 1
             continue
-        if fmt == "csv":
+        if fmt in ("hocr", "alto"):
+            out = layout
+        elif fmt == "csv":
             text = _csv(doc, output)
             out = None if text is None else text.encode("utf-8")  # bytes: CRLF stays CRLF on every platform
         elif fmt == "docx":
