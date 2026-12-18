@@ -181,12 +181,14 @@ OCR_BOUNDARY_PUNCTUATION = Rule(
 
 OCR_ADMIN_MARKS = Rule(
     rule_id="ocr_admin_marks",
-    reason="Line recognition can omit or misread small marks and dates on a scan.",
+    reason="Line recognition can misread small marks, dates or email domain case on a scan.",
     example=("נדרש טופס", "4. נדרש טופס"),
     formats=("ocr",),
     evidence="A localized crop confirms page OCR or both crop readers agree on a partially read clause marker. "
              "The words used to locate the edit agree with the line reading. A detached number or a "
-             "disputed final comma needs a visible low dot and a matching crop to restore a period.",
+             "disputed final comma needs a visible low dot and a matching crop to restore a period. "
+             "Email domain capitals require matching page and crop readings of the complete address "
+             "with identical spelling and local part.",
 )
 
 OCR_CONTACT_FIELDS = Rule(

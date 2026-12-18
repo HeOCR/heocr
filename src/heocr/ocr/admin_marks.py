@@ -1,4 +1,4 @@
-"""Confirm disputed clause markers, dates, and separators on local print crops."""
+"""Confirm disputed clause markers, dates, separators, and email domain case on local print crops."""
 
 from collections import Counter
 from dataclasses import dataclass
@@ -11,6 +11,7 @@ from PIL import Image, ImageOps
 from heocr import repairs
 from heocr.contract import Block, Line, time_up
 from heocr.ocr.boundary_punctuation import _overlap
+from heocr.ocr.contact_fields import _EMAIL
 from heocr.ocr.tesseract import OcrLine, OcrUnavailable, OcrWord
 from heocr.pdf.numberflags import number_locations
 
@@ -180,6 +181,30 @@ def nominate(source, text):
     return edits[0] if len(edits) == 1 else None
 
 
+def _domain_case(source, text):
+    """Propose only a case change inside a single, otherwise identical address."""
+    if text.count("@") != 1 or not _HEBREW.search(text):
+        return None
+    addresses = [word for word in source.words if "@" in word.text]
+    if len(addresses) != 1 or addresses[0].confidence < 80:
+        return None
+    word = addresses[0]
+    printed = _EMAIL.fullmatch(word.text)
+    if not printed or not printed[2].isupper():
+        return None
+    token = next(m for m in re.finditer(r"\S+", text) if "@" in m[0])
+    draft = _EMAIL.fullmatch(token[0])
+    if not draft or draft[1] != printed[1] or draft[2].upper() != printed[2]:
+        return None
+    # Leave consistently cased domains alone. Only investigate stray lowercase
+    # letters among capitals, and require a fresh read of the complete address.
+    if any(label.islower() for label in draft[2].split(".")):
+        return None
+    if not 1 <= sum(c.islower() for c in draft[2]) <= 2:
+        return None
+    return Edit(token.start() + draft.start(2), token.end(), printed[2], (word,))
+
+
 def _low_dot(image, box):
     """A compact, detached stop at the left edge of a printed RTL token."""
     x, y, right, bottom = map(round, box)
@@ -339,7 +364,7 @@ def _confirm_margin(doc, candidates):
 
 def review(doc, engine, blocks, sources, image, scale, page) -> tuple[int, int]:
     """Return the number of corroborated edits and the non-space character change."""
-    jobs, stops = [], []
+    jobs, stops, domains = [], [], []
     guides = _clause_guides(blocks, sources)
     for block in blocks:
         if (block.ocr or {}).get("engine") != "crnn":
@@ -357,9 +382,15 @@ def review(doc, engine, blocks, sources, image, scale, page) -> tuple[int, int]:
             if len(stops) < MAX_CROPS and (edit := _terminal_stop(image, block, line, source, sources, guides)):
                 if located := _crop(image, edit):
                     stops.append(Job(block, line, source, edit, *located))
+                    continue
+            if (not line.number_boxes and len(jobs) + len(stops) + len(domains) < MAX_CROPS
+                    and (edit := _domain_case(source, line.text))):
+                if located := _crop(image, edit):
+                    domains.append(Job(block, line, source, edit, *located))
 
     # Leave the original review requests first within the per-page budget.
     jobs.extend(stops[:MAX_CROPS - len(jobs)])
+    jobs.extend(domains[:MAX_CROPS - len(jobs)])
     if not jobs or time_up(doc):
         return 0, 0
     doc._ocr_engines["admin_marks_review", page] = True

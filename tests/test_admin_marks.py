@@ -13,6 +13,7 @@ from heocr.models import LINE_READER
 from heocr.ocr.admin_marks import MAX_CROPS, nominate, review
 from heocr.ocr.crnn import LineReading
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
+from tests.synth.contact_fields import mailbox
 from tests.synth.scan_stops import stops
 
 
@@ -73,6 +74,74 @@ class AdminMarkRereadTest(unittest.TestCase):
             words = original.words[piece]
             self.assertEqual(crop.size, (words[0].bbox[2] - words[-1].bbox[0] + 10, 26))
             self.assertEqual(crop.histogram()[0], sum(16 * (w.bbox[2] - w.bbox[0]) for w in words))
+
+    def test_domain_case_needs_the_whole_positioned_address(self):
+        original, draft = mailbox()
+        word = original.words[1]
+        for reply, expected in (
+            (crop_reply([word]), original.text),
+            (crop_reply([replace(word, text="lab-8@ORCHARD.EXAMPLE")]), draft),
+            (crop_reply([replace(word, text="Lab-8@OrCHArD.EXAMPLE")]), draft),
+            (crop_reply([word], move=24), draft),
+            (crop_reply([word], confidence=60), draft),
+        ):
+            with self.subTest(reply=reply):
+                line = Line(draft, original.bbox)
+                block = Block("text", draft, lines=[line], ocr={"engine": "crnn"})
+                doc = Document("0" * 64, 1, "png", "fixture")
+                engine = Mock()
+                engine.recognize_line_batch.return_value = [reply]
+                args = doc, engine, [block], {id(line): original}, page_image([original]), 1, 0
+                changed = expected != draft
+                self.assertEqual(review(*args), (int(changed), 0))
+                self.assertEqual((line.text, block.text), (expected, expected))
+                if changed:
+                    self.assertEqual(block.repairs, [{"rule": "ocr_admin_marks", "from": "OrCHArD.EXAMPLE",
+                                                      "to": "ORCHARD.EXAMPLE", "count": 1}])
+                    self.assertEqual(review(*args), (0, 0))
+                else:
+                    self.assertEqual(block.repairs, [])
+                engine.recognize_line_batch.assert_called_once()
+
+    def test_domain_case_skips_ambiguous_or_protected_addresses(self):
+        original, draft = mailbox()
+        word = original.words[1]
+        for text, words, boxes in (
+            (draft.replace("Lab", "lab"), [word], None),
+            (draft.replace("ArD", "ArT"), [word], None),
+            (original.text.replace("EXAMPLE", "io"), [replace(word, text="Lab-8@ORCHARD.IO")], None),
+            (draft.replace("OrCHArD.EXAMPLE", "orchard.example"), [word], None),
+            (draft + " " + draft, [word], None),
+            (draft.split()[1], [word], None),
+            (draft, [word, word], None),
+            (draft, [replace(word, confidence=45)], None),
+            (draft, [replace(word, unconfirmed=True)], None),
+            (draft, [replace(word, inserted=True)], None),
+            (draft, [word], [{"start": 9, "end": 10}]),
+        ):
+            with self.subTest(text=text, words=words):
+                line = Line(text, original.bbox, number_boxes=boxes)
+                block = Block("text", text, lines=[line], ocr={"engine": "crnn"})
+                page = replace(original, words=[original.words[0], *words, original.words[2]])
+                engine = Mock()
+                doc = Document("0" * 64, 1, "png", "fixture")
+                self.assertEqual(review(doc, engine, [block], {id(line): page}, page_image([page]), 1, 0), (0, 0))
+                engine.recognize_line_batch.assert_not_called()
+                self.assertEqual((line.text, block.repairs), (text, []))
+
+    def test_address_does_not_displace_existing_mark_checks(self):
+        original, draft = mailbox()
+        rows = [original] + [source("יעד: חדר צפוני", 10 + 44 * i) for i in range(1, MAX_CROPS + 1)]
+        lines = [Line(draft, original.bbox)] + [Line("יעד חדר צפוני", row.bbox) for row in rows[1:]]
+        block = Block("text", "\n".join(line.text for line in lines), lines=lines, ocr={"engine": "crnn"})
+        doc = Document("0" * 64, 1, "png", "fixture")
+        engine = Mock()
+        engine.recognize_line_batch.return_value = [crop_reply(row.words[:2]) for row in rows[1:]]
+        sources = dict(zip(map(id, lines), rows, strict=True))
+        self.assertEqual(review(doc, engine, [block], sources, page_image(rows), 1, 0), (MAX_CROPS, MAX_CROPS))
+        engine.recognize_line_batch.assert_called_once()
+        self.assertEqual(len(engine.recognize_line_batch.call_args.args[0]), MAX_CROPS)
+        self.assertEqual([line.text for line in lines], [draft] + [row.text for row in rows[1:]])
 
     def test_ambiguous_anchors_and_other_numbers_are_ineligible(self):
         for primary, kept in (
