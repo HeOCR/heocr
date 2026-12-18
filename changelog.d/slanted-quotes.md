@@ -1,0 +1,1 @@
+- Hebrew scan OCR now preserves slanted gershayim when the strokes match a nearby Hebrew mark in an abbreviation or on both sides of a phrase.

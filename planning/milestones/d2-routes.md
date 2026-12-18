@@ -95,6 +95,7 @@
 | **D2e42a** | Verify broad strokes in a compact Hebrew heading against narrow letters in the same type and a larger copy of the phrase. | D2e42 |
 | **D2e42b** | Retry a fragmented Hebrew heading when the printed letters are very short and wide. | D2e42 |
 | **D2e43** | Recover detached Hebrew list numbers when the page and number readers confirm the digit separately from its dot. | D2e |
+| **D2e44a** | Distinguish slanted gershayim from upright double quotes using a nearby Hebrew printing of the mark. | D2e |
 | **D2e46** | Index Hebrew text and display its boxes in Immich through an optional local CPU proxy. | D2e |
 | **D2e48** | Finish the left column before a centred section heading and keep dense two-column prose out of unruled scan tables. | D2e |
 | **D2e48a** | Keep a short upper-left continuation ahead of an intact heading across two RTL columns. | D2e48 |
@@ -148,6 +149,7 @@ Each rule needs its evidence before it fires, and logs what it changed.
 | `ocr_date_bracket_order` | An RTL OCR line has only a closing bracket after a day and an opening bracket before its four-digit year, with a Hebrew Gregorian month between them. The date must be valid and moving the pair must balance the OCR block. | move the parentheses to the date's outer edges | D2c |
 | `ocr_mark_shape` | In an OCR line, the ink in the box Tesseract gives a bracket, "<" or ">" opens clearly to one side, and the characters before and after it in the text agree on the way the text runs there. A bracket whose shape is unclear may go by its partner in the same word. | the mark that shape stands for in that direction; "≤" or "≥" where a level bar lies under the sign | 0.4.1 |
 | `ocr_boundary_punctuation` | Detached punctuation ink lies between two independently matched words, and a reread of the same line crop confirms the mark at that boundary. | insert or replace one period, comma, colon or semicolon | D2e25 |
+| `ocr_slanted_quotes` | The two raised strokes match nearby Hebrew gershayim in size and slope. For a quoted phrase both ends must agree. | restore gershayim and count each change | D2e44a |
 | `ocr_paired_quotes` | A Hebrew phrase has an opening quote inside parentheses. Both ends show matching pairs of raised strokes immediately inside the parentheses. | restore the closing quote in the same form as the opening quote | D2e44 |
 | `ocr_heading_letters` | Both readers agree on a larger repetition with the same opening words. An isolated glyph in the heading has a wider roof than a similar-height example of the narrow letter. The lower stroke distinguishes resh from kaf. | restore ו → ר or נ → כ without changing word boundaries | D2e42a |
 | `ocr_small_heading` | Two smoothed, narrowed crops agree on the Hebrew reading of a weak opening line. It retains the first fragment and matches the number and widths of the printed word groups. | replace the fragmented reading and log the full original line | D2e42b |
