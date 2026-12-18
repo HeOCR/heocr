@@ -95,6 +95,7 @@
 | **D2e42** | Repair a split Hebrew heading word when two separate lines on the page confirm the intact phrase in both readers. | D2e |
 | **D2e42a** | Verify broad strokes in a compact Hebrew heading against narrow letters in the same type and a larger copy of the phrase. | D2e42 |
 | **D2e42b** | Retry a fragmented Hebrew heading when the printed letters are very short and wide. | D2e42 |
+| **D2e45a** | Check an initial tav against repeated print and the detached leg of a heh. | D2e |
 | **D2e43** | Recover detached Hebrew list numbers when the page and number readers confirm the digit separately from its dot. | D2e |
 | **D2e46** | Index Hebrew text and display its boxes in Immich through an optional local CPU proxy. | D2e |
 | **D2e48** | Finish the left column before a centred section heading and keep dense two-column prose out of unruled scan tables. | D2e |
@@ -155,7 +156,7 @@ Each rule needs its evidence before it fires, and logs what it changed.
 | `ocr_small_heading` | Two smoothed, narrowed crops agree on the Hebrew reading of a weak opening line. It retains the first fragment and matches the number and widths of the printed word groups. | replace the fragmented reading and log the full original line | D2e42b |
 | `ocr_header_graphic` | A low-confidence pair of digits in a fallback reading spans two aligned Hebrew heading rows. Two ink thresholds show one dense shape with at least five large holes and no narrow join across its centre. | omit the spurious prefix and record the original reading | D2e49 |
 | `ocr_stamp_border` | A weak stack of aligned fragments on a pale stamp leaves only a 1. The original scan shows a continuous frame edge through that box and the adjacent fragments. Cleaning breaks the edge. | omit the stray 1 and retain the original reading in the repair log | D2e49a |
-| `ocr_detached_heh` | The line reader sees ח, the page reader confidently sees ה, and two ink thresholds show a detached left leg at the same letter position in a Hebrew word. | restore the single disputed ה | D2e45 |
+| `ocr_detached_heh` | Two thresholds show a detached left leg. The page reader confirms ה against ח, or two nearby copies support ה against initial ת with one clear printed witness. | restore the disputed ה | D2e45, D2e45a |
 | `ocr_contact_separators` | Two positioned field dividers match the ink and adjacent words, or two isolated dots on an RTL address line agree with a single-word reread. | restore the disputed divider or the address dot and sentence stop without changing the host | D2e46 |
 | `ocr_latin_parentheses` | A Latin insertion in a Hebrew scan ends with a direction mark. Positioned words match the text and the scan shows mirrored parentheses on adjacent lines or a separate low dot outside the pair. | place the closing bracket after the wrapped Latin word or restore the printed sentence stop | D2e47 |
 | `ocr_rtl_number_commas` | Separately boxed numbers on a Hebrew scan have visible commas near the bottom left of their owning number. Word gaps and both OCR readings agree on the numbers and separator count. | keep the digit strings and write the list in RTL order with a space after each internal comma | D2e26 |

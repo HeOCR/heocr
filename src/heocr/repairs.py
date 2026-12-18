@@ -220,10 +220,10 @@ OCR_CONTACT_SEPARATORS = Rule(
 
 OCR_DETACHED_HEH = Rule(
     rule_id="ocr_detached_heh",
-    reason="The line reader can mistake a printed ה for ח when the gap above the left leg is small.",
+    reason="A small gap above the left leg can make printed ה look like ח or ת.",
     example=("צבע חחול", "צבע החול"),
     formats=("ocr",),
-    evidence="The page reader sees ה and the scan shows a separate left leg at two ink thresholds.",
+    evidence="Two thresholds show a detached leg. Page OCR supports ה against ח, or two nearby copies support ה against initial ת.",
 )
 
 OCR_LATIN_PARENTHESES = Rule(
