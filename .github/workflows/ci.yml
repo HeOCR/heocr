@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Run the same matrix on Apple Silicon on demand. Automatic checks use
+  # the Intel pool because arm64 jobs have been expiring before checkout.
+  workflow_dispatch:
 env:
   HEOCR_NO_UPDATE_CHECK: "1"
 jobs:
@@ -16,22 +19,24 @@ jobs:
       - run: python -m pip install . ./integrations/ocrmypdf-heocr
       - run: python -m unittest discover -s integrations/ocrmypdf-heocr/tests -v
   test:
-    # Hosted macOS runners can time out before checkout when all three jobs
-    # request capacity together. Queue them within this run. Pull requests run
-    # macOS on Python 3.13 only; pushes to main keep both versions and the
-    # package smoke. When capacity still drops a macOS job, run the same
-    # commands on a maintainer Mac. Other platforms stay parallel.
-    concurrency:
-      group: ci-${{ github.run_id }}-${{ matrix.os }}-${{ startsWith(matrix.os, 'macos-') && 'shared' || matrix.python-version }}
-      queue: max
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - ${{ github.event_name == 'workflow_dispatch' && 'macos-26' || 'macos-26-intel' }}
         python-version: ["3.11", "3.13"]
+        # Only macOS needs two runners. The other systems use ordinary
+        # discovery in their single job.
+        shard: [1, 2]
         exclude:
+          - os: ubuntu-latest
+            shard: 2
+          - os: windows-latest
+            shard: 2
           # Matches nothing on push, so main keeps the full matrix.
-          - os: macos-latest
+          - os: macos-26-intel
             python-version: ${{ github.event_name == 'pull_request' && '3.11' || 'none' }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -41,11 +46,16 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install ".[test]"
       # Offline fixture tests only: no downloads, no services, no external programs.
-      - run: python -m unittest discover -s tests -t .
+      - if: runner.os != 'macOS'
+        run: python -m unittest discover -s tests -t .
+      # Divide whole suites between two Macs and bound nested thread pools.
+      - if: runner.os == 'macOS'
+        env:
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
+          VECLIB_MAXIMUM_THREADS: "1"
+        run: python -m scripts.ci_unittest --shard ${{ matrix.shard }} --workers ${{ matrix.os == 'macos-26-intel' && 4 || 3 }}
   package:
-    concurrency:
-      group: ci-${{ github.run_id }}-${{ matrix.os }}-shared
-      queue: max
     # D5a: the built package, not the source tree. Build the sdist and wheel, check their metadata,
     # install each into a fresh venv, and run the CLI on the synthetic fixtures (no OCR, no LibreOffice).
     # It builds without the three bundled model files, which the release build (publish.yml) fetches: a CI run must not
@@ -54,7 +64,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - ${{ github.event_name == 'workflow_dispatch' && 'macos-26' || 'macos-26-intel' }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
