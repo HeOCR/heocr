@@ -1,1 +1,0 @@
-- **Recognize Hebrew scans in OCR-D.** The optional ocrd-heocr-recognize processor writes PAGE-XML with logical Hebrew text, line and word coordinates, and support for OCR-D model resources.

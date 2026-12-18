@@ -1,1 +1,0 @@
-- **Recover contact fields on Hebrew scans.** When page OCR confirms the separator and the adjacent words, the line reader now orders a website and email address right to left across a vertical divider and restores a misread at sign inside an address. Disable these repairs with `--no-repairs`.

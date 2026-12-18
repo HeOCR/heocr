@@ -1,1 +1,0 @@
-- **Finish both Hebrew columns before the next heading.** In two-column scans, HeOCR now keeps a short left-column continuation with its section when the reading order would otherwise move it past a centred heading.

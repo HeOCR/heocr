@@ -1,1 +1,0 @@
-- **Better crops for short handwritten lines.** With `--hw-page-path kraken-own`, HeOCR uses nearby baselines to keep adjacent notes apart and recover strokes clipped above a detected line. Reading order stays the same.

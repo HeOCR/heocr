@@ -1,1 +1,0 @@
-- **Respect OCRmyPDF page timeouts.** The Hebrew plugin now isolates offline settings per page, honors local model paths, separates words in hOCR and improves bounding boxes for pointed and mixed-direction text.

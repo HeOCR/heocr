@@ -1,1 +1,0 @@
-- **Recover split words in Hebrew scan headings.** When two other lines on the same page confirm the full phrase in both readers, OCR can restore a heading’s last word from two uncertain fragments. Each correction is logged and can be disabled with `--no-repairs`.

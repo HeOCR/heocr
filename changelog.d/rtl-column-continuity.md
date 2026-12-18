@@ -1,1 +1,0 @@
-- **Preserve reading order in two-column Hebrew scans.** HeOCR now finishes the preceding left column before a split section heading and keeps tightly spaced prose from being mistaken for a table.

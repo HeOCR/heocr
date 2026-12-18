@@ -1,1 +1,0 @@
-- **Install Hebrew OCR plugins with pip.** The OCRmyPDF and Docling integrations have separate PyPI release workflows and installation instructions.

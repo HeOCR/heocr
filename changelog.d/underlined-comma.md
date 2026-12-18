@@ -1,1 +1,0 @@
-- **Recover commas on underlined Hebrew scan lines.** HeOCR can correct an uncertain period when the printed mark matches another comma above the same underline. The block records the repair. Use `--no-repairs` to keep the original reading.
