@@ -197,6 +197,14 @@ OCR_CONTACT_FIELDS = Rule(
              "fields or an at sign between the local part and host.",
 )
 
+OCR_REPEATED_HEADING = Rule(
+    rule_id="ocr_repeated_heading",
+    reason="A weak heading can split one Hebrew word into two uncertain fragments.",
+    example=("המשח קים", "המשחקים"),
+    formats=("ocr",),
+    evidence="The same opening words and intact completion agree in both readers on two separate lines.",
+)
+
 OCR_SCAN_WORD_BOUNDARIES = Rule(
     rule_id="ocr_scan_word_boundaries",
     reason="The scan line reader can join separate words or split one printed word.",
@@ -369,7 +377,8 @@ RULES: dict[str, Rule] = {
     rule.rule_id: rule
     for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS, PDF_CELL_DATE_ORDER,
                  LATIN_WRAP_BRACKETS, HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
-                 OCR_ADMIN_MARKS, OCR_CONTACT_FIELDS, OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
+                 OCR_ADMIN_MARKS, OCR_CONTACT_FIELDS, OCR_REPEATED_HEADING,
+                 OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
 }
 
