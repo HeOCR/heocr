@@ -1,0 +1,1 @@
+- **Keep Latin phrases in parentheses readable on Hebrew scans.** OCR checks the printed marks before repairing a bracket across a line break or restoring a sentence stop. The words stay on their original lines. Use `--no-repairs` to keep the initial reading.
