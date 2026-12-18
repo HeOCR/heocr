@@ -1,0 +1,1 @@
+- **Recover punctuation around contact details on Hebrew scans.** OCR checks the printed separators before restoring a field divider or joining a split web address. It preserves the spelling of the address and logs the repair. Use `--no-repairs` to keep the original reading.

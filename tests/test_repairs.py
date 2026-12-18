@@ -83,6 +83,7 @@ class RuleListTest(unittest.TestCase):
                 repairs.OCR_BOUNDARY_PUNCTUATION,
                 repairs.OCR_ADMIN_MARKS,
                 repairs.OCR_CONTACT_FIELDS,
+                repairs.OCR_CONTACT_SEPARATORS,
                 repairs.OCR_DETACHED_HEH,
                 repairs.OCR_PAIRED_QUOTES,
                 repairs.OCR_REPEATED_HEADING,
