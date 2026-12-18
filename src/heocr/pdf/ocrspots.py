@@ -10,6 +10,7 @@ is left of the page's ink when everything read is painted out:
   marks, printed codes, marks on the page's rim and pieces of a word already read are no spots.
 - **Reading** (``read``): each spot is cut out, brought to a good size and contrast and read at two sizes; all of a page
   together. A reading counts only when both agree and are sure, and a figure only when the number model reads the same figure.
+  For a detached Hebrew list label the number model can retry the digit without the printed dot.
 - **Place** (``place``, ``into_rows``): between its neighbours of the column when Tesseract read the column by itself, else in
   the line of its row.
 - What looks like text and is not read surely is reported, not dropped.
@@ -26,7 +27,7 @@ from statistics import median
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-from heocr.ocr.regions import paper_level, text_marks
+from heocr.ocr.regions import INK_LEVEL, paper_level, text_marks
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
 from heocr.pdf.ocrtables import _runs
 from heocr.pdf.perspective import _outlines
@@ -376,7 +377,7 @@ def looks_like_text(spot, said) -> bool:
             or spot.solid < OPEN and any(len(key) > 1 and confidence >= DOUBT for key, confidence in sure.items()))
 
 
-def read(engine, numbers, gray, spots) -> list[OcrLine | bool]:
+def read(engine, numbers, gray, spots, *, list_lines=(), stop=lambda: False) -> list[OcrLine | bool]:
     """Each spot read by itself: a line when its readings settle it; else whether they look like text at all.
     ``numbers()`` gives the number model."""
     paper = paper_level(gray)
@@ -409,7 +410,93 @@ def read(engine, numbers, gray, spots) -> list[OcrLine | bool]:
         else:
             placed = [OcrWord(text, box, min(main[i][0][1], main[i][1][1]) if main[i][0][0] == text else main[i][1][1])]
         lines.append(OcrLine(text, box, [word.confidence for word in placed], ("heocr-spot", str(i)), placed))
+    if list_lines and second and any(line is True for line in lines):
+        _list_labels(gray, model, list_lines, spots, lines, main, second, stop)
     return lines
+
+
+def _beside_hebrew(lines, box, height):
+    """A detached label must be just to the right of the first Hebrew word."""
+    before, after = _row_neighbour(lines, box, height, True)
+    if before is not None or after is None:
+        return False
+    line = lines[after]
+    return (0 < box[0] - line.bbox[2] <= 2 * height
+            and re.match("[א-ת]{2}", line.text) is not None)
+
+
+def _digit_cut(gray, spot):
+    """Require a separate low dot on the left. Only the numeral goes to the number reader."""
+    crop = gray.crop(spot.bbox)
+    ink = crop.point(lambda v: 255 if v < INK_LEVEL else 0)
+    columns, _ = ink.getprojection()
+    runs = list(re.finditer(b"\x01+", bytes(columns)))
+    if len(runs) != 2:
+        return None
+    dot, digit = runs
+    h = crop.height
+    mark = ink.crop((0, 0, dot.end(), h)).getbbox()
+    if (mark is None or mark[1] < .65 * h or not .06 * h <= dot.end() - dot.start() <= .3 * h
+            or not .06 * h <= mark[3] - mark[1] <= .3 * h
+            or not .25 * h <= digit.end() - digit.start() <= .9 * h):
+        return None
+    return crop.crop((digit.start(), 0, crop.width, h))
+
+
+def _list_labels(gray, model, lines, spots, found, main, second, stop):
+    """Recheck a rejected list number without its dot. Never infer a digit from position."""
+    anchors = [(line.bbox, int(line.text[0])) for line in lines
+               if re.match(r"[1-9]\. [א-ת]", line.text) and line.words
+               and line.words[0].text == line.text[:2] and line.words[0].confidence >= SURE_FIGURE]
+    for spot, label in zip(spots, found):
+        if (isinstance(label, OcrLine) and re.fullmatch(r"\.[1-9]|[1-9]\.", label.text)
+                and _beside_hebrew(lines, spot.bbox, spot.height)):
+            anchors.append((spot.bbox, int(label.text.strip("."))))
+    if not anchors:
+        return
+    # Resolve only against prior, independent evidence. A recovered label
+    # cannot license a second recovery farther down the list.
+    pending, cuts = [], []
+    for i, spot in enumerate(spots):
+        if found[i] is not True or i not in second or spot.marks != 1 or spot.solid >= OPEN:
+            continue
+        x, y, right, bottom = spot.bbox
+        if x < .7 * gray.width or not _beside_hebrew(lines, spot.bbox, spot.height):
+            continue
+        # Page model at both sizes and as one word. No competing numeral
+        # may appear in either of the original number-model readings.
+        digit = main[i][0][0].strip(".")
+        if (not re.fullmatch("[1-9]", digit)
+                or not all(t in (digit, "." + digit, digit + ".") and score >= DOUBT for t, score in main[i])
+                or sum("." in t for t, _ in main[i]) < 2
+                or any(re.search(r"\d", t) and _figure(t) != digit for t, _ in second[i])):
+            continue
+        if not any(abs(box[2] - right) <= .5 * spot.height
+                   and ((0 < y - box[3] <= gray.height / 4 and n + 1 == int(digit))
+                        or (0 < box[1] - bottom <= gray.height / 4 and n - 1 == int(digit)))
+                   for box, n in anchors):
+            continue
+        crop = _digit_cut(gray, spot)
+        if crop is None:
+            continue
+        pending.append((i, digit))
+        for height, _ in READ_SIZES:
+            size = (round(crop.width * height / crop.height), height)
+            cuts.append(ImageOps.expand(crop.resize(size), border=height // 2, fill=255))
+    if not cuts or stop():
+        return
+    try:
+        readings = _readings(model, cuts, LINE_PSM)
+    except OcrUnavailable:
+        return
+    if len(readings) != len(cuts) or stop():
+        return
+    for k, (i, digit) in enumerate(pending):
+        votes = [_said(r) for r in readings[2 * k:2 * k + 2]]
+        if all(t == digit and score >= SURE_TWICE for t, score in votes):
+            box = spots[i].bbox
+            word = OcrWord(digit + ".", box, min(score for _, score in votes))
+            found[i] = OcrLine(word.text, box, [word.confidence], ("heocr-spot", str(i)), [word])
 
 
 def _across(a, b) -> float:
@@ -524,7 +611,10 @@ def recover(engine, numbers, gray, result, tables=(), rtl=True, stop=lambda: Fal
     if not spots or stop():
         return Recovered(result)
     try:
-        found = read(engine, numbers, _painted(gray, seen.rules), spots)
+        list_lines = ()
+        if rtl and getattr(engine, "lang", None) == "heocr_modern_measured":
+            list_lines = [line for line in result.lines if id(line) not in whole]
+        found = read(engine, numbers, _painted(gray, seen.rules), spots, list_lines=list_lines, stop=stop)
     except OcrUnavailable:
         return Recovered(result)
     height = spots[0].height
