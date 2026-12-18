@@ -187,6 +187,22 @@ def _prose(grid, lefts, rights) -> bool:
     return True
 
 
+def _dense_columns(grid, lefts, rights):
+    """Tight leading can collapse dozens of prose lines into one apparent row.
+
+    Count the individual lines in that case. Only independent lines on both
+    sides qualify, never a table row that OCR read across the gutter.
+    """
+    for c in range(2):
+        width = rights[c] - lefts[c]
+        lines = [piece for row in grid for piece in row[c]]
+        long = sum(len(p.words) == len(p.line.words) and len(p.words) >= PROSE_WORDS
+                   and p.bbox[2] - p.bbox[0] >= PROSE_FILL * width for p in lines)
+        if long < max(8, PROSE_SHARE * len(lines)):
+            return False
+    return True
+
+
 def build(lines, box, scale: float, rtl: bool, rulings=((), ())) -> TableRows | None:
     """The table in ``box`` (pixels) made of the OCR ``lines`` in it, or None."""
     words = [w for line in lines for w in line.words]
@@ -244,7 +260,8 @@ def build(lines, box, scale: float, rtl: bool, rulings=((), ())) -> TableRows | 
         return None
     lefts = [box[0]] + seams
     rights = seams + [box[2]]
-    if len(seams) == 1 and _prose(grid, lefts, rights):
+    if len(seams) == 1 and (_prose(grid, lefts, rights)
+                            or (not ruled and not rules and _dense_columns(grid, lefts, rights))):
         return None
     boxes = []
     row_edges = [min(p.bbox[1] for cell in row for p in cell) for row in grid] + [box[3]]
