@@ -5128,13 +5128,19 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 flags = flags + ["ocr_detached_heh"]
                 signals["ocr_detached_heh"] = letters
         if review_admin_marks:
-            from heocr.ocr.contact_fields import review as review_contacts
+            from heocr.ocr.contact_fields import review as review_contacts, review_separators
             from heocr.ocr.paired_quotes import review as review_quotes
             from heocr.ocr.repeated_heading import review as review_headings
 
             if contacts := review_contacts(doc.blocks[first:], line_records.by_line):
                 flags = flags + ["ocr_contact_fields"]
                 signals["ocr_contact_fields"] = contacts
+            changes, delta = review_separators(doc, engine, doc.blocks[first:], line_records.by_line,
+                                               gray, round(scale * 72))
+            if changes:
+                flags = flags + ["ocr_contact_separators"]
+                signals["ocr_contact_separators"] = changes
+                read += delta
             if quotes := review_quotes(doc.blocks[first:], line_records.by_line, gray):
                 flags = flags + ["ocr_paired_quotes"]
                 signals["ocr_paired_quotes"] = quotes
