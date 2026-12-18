@@ -5118,11 +5118,15 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 flags = flags + ["ocr_admin_marks"]
                 signals["ocr_admin_marks"] = changes
         if check_scan_segments and not time_up(doc):
+            from heocr.ocr.heh import review as review_heh
             from heocr.ocr.scan_segments import repair_words
 
             if boundaries := repair_words(gray, doc.blocks[first:], line_records.by_line, scale):
                 flags = flags + ["ocr_scan_word_boundaries"]
                 signals["ocr_scan_word_boundaries"] = dict(boundaries)
+            if letters := review_heh(gray, doc.blocks[first:], line_records.by_line):
+                flags = flags + ["ocr_detached_heh"]
+                signals["ocr_detached_heh"] = letters
         if review_admin_marks:
             from heocr.ocr.contact_fields import review as review_contacts
             from heocr.ocr.paired_quotes import review as review_quotes

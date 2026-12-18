@@ -197,6 +197,14 @@ OCR_CONTACT_FIELDS = Rule(
              "fields or an at sign between the local part and host.",
 )
 
+OCR_DETACHED_HEH = Rule(
+    rule_id="ocr_detached_heh",
+    reason="The line reader can mistake a printed ה for ח when the gap above the left leg is small.",
+    example=("צבע חחול", "צבע החול"),
+    formats=("ocr",),
+    evidence="The page reader sees ה and the scan shows a separate left leg at two ink thresholds.",
+)
+
 OCR_PAIRED_QUOTES = Rule(
     rule_id="ocr_paired_quotes",
     reason="The line reader can lose a closing quote just inside a parenthesis.",
@@ -385,7 +393,7 @@ RULES: dict[str, Rule] = {
     rule.rule_id: rule
     for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS, PDF_CELL_DATE_ORDER,
                  LATIN_WRAP_BRACKETS, HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
-                 OCR_ADMIN_MARKS, OCR_CONTACT_FIELDS, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING,
+                 OCR_ADMIN_MARKS, OCR_CONTACT_FIELDS, OCR_DETACHED_HEH, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING,
                  OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
 }
