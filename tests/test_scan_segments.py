@@ -13,7 +13,9 @@ from heocr.models import LINE_READER
 from heocr.ocr.crnn import LineReading
 from heocr.ocr.scan_segments import repair_lines, repair_words
 from heocr.ocr.tesseract import OcrResult
-from tests.synth.admin_scan_segments import draw_page, label_row, letter, letter_with_label, line, png, row, thin_rule_rows
+from tests.synth.admin_scan_segments import (
+    draw_page, label_row, letter, letter_with_label, line, numbered_label, png, row, thin_rule_rows,
+)
 
 
 class ScanSegmentsTest(unittest.TestCase):
@@ -122,6 +124,60 @@ class ScanSegmentsTest(unittest.TestCase):
         source.words[1].confidence = 40
         unchanged()
 
+    def test_restore_separately_boxed_colon_before_numeric_value(self):
+        for value in ("73-802", "98/6", "123"):
+            with self.subTest(value=value):
+                image, source = numbered_label(before=7, after=10, value=value)
+                draft = source.text.replace(" :", ":")
+                kept = Line(draft, source.bbox)
+                block = Block("text", draft, ocr={"engine": "crnn"}, lines=[kept])
+                args = image, [block], {id(kept): source}, 1
+                self.assertEqual(repair_words(*args), {"split_words": 1})
+                self.assertEqual((block.text, kept.text), (source.text, source.text))
+                self.assertEqual(block.repairs, [{
+                    "rule": "ocr_scan_word_boundaries", "from": "מלאי:", "to": "מלאי :", "count": 1,
+                }])
+                self.assertFalse(repair_words(*args))
+
+    def test_keep_attached_colon_without_two_centered_dots(self):
+        for options in (dict(before=2), dict(after=2), dict(before=5, after=12),
+                        dict(dots=()), dict(dots=((0, 4),)), dict(dots=((0, 4), (4, 11))),
+                        dict(dots=((4, 4), (4, 11))), dict(value="08:30"), dict(value="דוגמה")):
+            with self.subTest(options=options):
+                image, source = numbered_label(**options)
+                draft = source.text.replace(" :", ":")
+                kept = Line(draft, source.bbox)
+                block = Block("text", draft, ocr={"engine": "crnn"}, lines=[kept])
+                self.assertFalse(repair_words(image, [block], {id(kept): source}, 1))
+                self.assertEqual((block.text, kept.text, block.repairs), (draft, draft, []))
+
+    def test_skip_unreliable_numbered_labels_and_protected_positions(self):
+        image, source = numbered_label()
+        draft = source.text.replace(" :", ":")
+
+        def unchanged(text=draft, **options):
+            kept = Line(text, source.bbox, **options)
+            block = Block("text", text, ocr={"engine": "crnn"}, lines=[kept])
+            self.assertFalse(repair_words(image, [block], {id(kept): source}, 1))
+            self.assertEqual((kept.text, block.repairs), (text, []))
+
+        unchanged(direction="ltr")
+        unchanged(_inserted=True)
+        unchanged(number_boxes=[{"start": 6, "end": 12}])
+        unchanged(draft.replace("מלאי", "פריט"))
+        unchanged(draft.replace("73", "74"))
+        unchanged(draft.replace("-", "–"))
+        unchanged("ערך " + draft)
+        mark = source.words[1]
+        mark.bbox[1] -= 5
+        unchanged()
+        mark.bbox[1] += 5
+        mark.confidence = 50
+        unchanged()
+        mark.confidence = 93
+        source.words[2].unconfirmed = True
+        unchanged()
+
     def test_extract_runs_both_repairs_only_when_enabled(self):
         image, raw, corrected, drafts = letter_with_label()
         for repairs, expected in ((False, [drafts.get(src.text, src.text) for src in raw]),
@@ -146,7 +202,7 @@ class ScanSegmentsTest(unittest.TestCase):
                 changes = doc.pages[0].signals
                 if repairs:
                     self.assertEqual(changes["ocr_scan_line_segments"], {"split": 1, "joined": 1})
-                    self.assertEqual(changes["ocr_scan_word_boundaries"], {"split_words": 1, "joined_words": 2})
+                    self.assertEqual(changes["ocr_scan_word_boundaries"], {"split_words": 2, "joined_words": 2})
                 else:
                     self.assertNotIn("ocr_scan_line_segments", changes)
                     self.assertNotIn("ocr_scan_word_boundaries", changes)

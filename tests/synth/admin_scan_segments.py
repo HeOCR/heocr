@@ -85,11 +85,32 @@ def label_row(*, dots=((11, 4), (11, 10)), offset=0):
 
 
 def letter_with_label():
-    """Add a label below the heading without changing the other word and row cases."""
+    """Add labels with attached and freestanding colons to the segmentation fixture."""
     image, raw, corrected, drafts = letter()
     label_image, label = label_row()
     image.paste(label_image.crop((0, 72, image.width, 88)), (0, 72))
     raw.insert(1, label)
     corrected.insert(2, label)
     drafts[label.text] = label.text.replace(":", " :")
+    stock_image, stock = numbered_label()
+    image.paste(stock_image.crop((0, 302, image.width, 322)), (0, 302))
+    raw.append(stock)
+    corrected.append(stock)
+    drafts[stock.text] = stock.text.replace(" :", ":")
     return image, raw, corrected, drafts
+
+
+def numbered_label(*, before=8, after=8, dots=((0, 4), (0, 11)), value="73-802"):
+    """An invented stock code with a separately printed RTL separator."""
+    right, y = 300, 302
+    x = right - before - 3
+    end = x - after
+    label = OcrWord("מלאי", [right, y, 342, y + 20], 96)
+    mark = OcrWord(":", [x, y + 4, x + 3, y + 14], 93)
+    code = OcrWord(value, [end - 66, y, end, y + 20], 94)
+    source = line([label, mark, code])
+    image = draw_page([line([label, code])])
+    draw = ImageDraw.Draw(image)
+    for dx, dy in dots:
+        draw.rectangle((x + dx, y + dy, x + dx + 2, y + dy + 2), fill=0)
+    return image, source
