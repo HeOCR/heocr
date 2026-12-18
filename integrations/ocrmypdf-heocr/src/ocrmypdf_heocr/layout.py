@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import re
+import unicodedata
 from xml.etree import ElementTree as ET
 
 from fpdf.bidi import BidiParagraph
@@ -54,14 +56,51 @@ def _words(text, box, direction):
     base = TextDirection.RTL if direction == "rtl" else TextDirection.LTR
     visual = BidiParagraph(text, base_direction=base).get_reordered_characters()
     pos = {c.character_index: i for i, c in enumerate(visual)}
-    scale = (right - left) / max(1, len(visual))
-    for match in re.finditer(r"\S+", text):
-        indices = [pos[i] for i in range(*match.span()) if i in pos]
-        if indices:
-            x0 = left + round(scale * min(indices))
-            x1 = left + round(scale * (1 + max(indices)))
-            x0 = min(x0, right - 1)
-            yield match.group(), (x0, top, max(x0 + 1, x1), bottom)
+    words = list(re.finditer(r"\S+", text))
+    anchors = []
+    widths = []
+    for match in words:
+        spacing = [
+            i
+            for i in range(*match.span())
+            if i in pos and unicodedata.category(text[i]) not in {"Mn", "Me", "Cf"}
+        ]
+        # A bracket can reorder past a neighbouring word. Anchor the whole
+        # logical token on its letters/digits and allocate one contiguous box.
+        core = [i for i in spacing if text[i].isalnum()] or spacing
+        anchors.append(pos[core[len(core) // 2]] if core else match.start())
+        widths.append(len(spacing))
+
+    scale = (right - left) / max(1, sum(widths) + len(words) - 1)
+    boxes = {}
+    cursor = 0
+    for i in sorted(range(len(words)), key=anchors.__getitem__):
+        x0 = min(right - 1, left + round(scale * cursor))
+        cursor += widths[i]
+        x1 = max(x0 + 1, left + round(scale * cursor))
+        boxes[i] = (x0, top, x1, bottom)
+        cursor += 1
+    for i, match in enumerate(words):
+        yield match.group(), boxes[i]
+
+
+def _resolution(dpi):
+    try:
+        x, y = map(round, dpi)
+    except (ValueError, TypeError, OverflowError):
+        return 300, 300
+    return (x, y) if x > 0 and y > 0 else (300, 300)
+
+
+def _extent(start, end, scale, limit):
+    if not (math.isfinite(start) and math.isfinite(end) and start < end):
+        raise ValueError("HeOCR returned an invalid bounding box")
+    start, end = max(0, start * scale), min(limit, end * scale)
+    if end <= start:
+        raise ValueError("HeOCR returned an off-page bounding box")
+    # A valid subpixel band can collapse on rounding, even at the far edge.
+    lo = min(round(start), limit - 1)
+    return lo, max(lo + 1, round(end))
 
 
 def _bbox(box):
@@ -71,12 +110,18 @@ def _bbox(box):
 def render(doc, size, dpi):
     page = doc.pages[0]
     width, height = size
+    if not all(
+        v and math.isfinite(v) and v > 0
+        for v in (page.width, page.height, width, height)
+    ):
+        raise ValueError("HeOCR expected positive page dimensions")
+    dx, dy = _resolution(dpi)
     sx, sy = width / page.width, height / page.height
     root = ET.Element("html", xmlns="http://www.w3.org/1999/xhtml", lang="he")
     head = ET.SubElement(root, "head")
     ET.SubElement(head, "meta", name="ocr-system", content="HeOCR")
     body = ET.SubElement(root, "body")
-    title = f"bbox 0 0 {width} {height}; scan_res {round(dpi[0])} {round(dpi[1])}"
+    title = f"bbox 0 0 {width} {height}; scan_res {dx} {dy}"
     area = ET.SubElement(
         body, "div", {"class": "ocr_page", "id": "page_1", "title": title}
     )
@@ -84,14 +129,10 @@ def render(doc, size, dpi):
     for block in doc.blocks:
         for text, coords, direction in _lines(block):
             x0, y0, x1, y1 = coords
-            box = (
-                max(0, round(x0 * sx)),
-                max(0, round(y0 * sy)),
-                min(width, round(x1 * sx)),
-                min(height, round(y1 * sy)),
-            )
-            if box[2] <= box[0] or box[3] <= box[1]:
-                raise ValueError("HeOCR returned an empty or off-page bounding box")
+            left, right = _extent(x0, x1, sx, width)
+            top, bottom = _extent(y0, y1, sy, height)
+            box = (left, top, right, bottom)
+            direction = "ltr" if direction.lower() == "ltr" else "rtl"
             n = len(lines) + 1
             para = ET.SubElement(
                 area,
@@ -114,6 +155,8 @@ def render(doc, size, dpi):
                 },
             )
             for j, (word, rect) in enumerate(_words(text, box, direction), 1):
+                if len(line):
+                    line[-1].tail = " "
                 node = ET.SubElement(
                     line,
                     "span",
