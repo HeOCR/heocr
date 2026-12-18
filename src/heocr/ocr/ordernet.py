@@ -171,29 +171,59 @@ def best_order(before, after, rounds: int = 60) -> list[int]:
     return [int(k) for k in order]
 
 
+def _intact_crossing(pieces, order, first, last, above, below, height):
+    """Confirm a single swap of complete runs across an unsplit heading."""
+    title = pieces[order[first]]
+    middle = (title.x0 + title.x1) / 2
+    # The title extends into both columns. Check the outside neighbours
+    # as well, so a right-column subheading cannot draw in a left sidebar.
+    if (max(pieces[k].x1 for k in above) < title.x0 + height
+            or min(pieces[k].x0 for k in below) > title.x1 - height):
+        return False
+    prev, following = pieces[order[first - 1]], pieces[order[last + 1]]
+    if not (prev.x0 > middle and prev.y1 < title.y0 and following.x1 < middle and following.y0 > title.y1):
+        return False
+    # The source has upper left / title / lower right. Only undo the
+    # model's title / lower right / upper left, with no internal reordering.
+    return (order[first + 1:last + 1] == below + above
+            and [*above, order[first], *below] == list(range(order[first - 1] + 1, order[last + 1])))
+
+
 def _spanning_headings(pieces, order, height):
     """Keep a short centred title between the two sets of columns it separates.
 
-    A space in the title can line up with the gutter. The network then reads its
-    right half and the prose below it before finishing the preceding left column.
-    Require both geometry and the original line sequence to contradict that jump.
+    A space in the title can line up with the gutter. The network may read
+    its right half, or the entire title, before the preceding left column.
+    Require both geometry and the original line sequence to contradict the jump.
     """
     positions = {}
     for i, k in enumerate(order):
         positions.setdefault(pieces[k].number, []).append(i)
     for number, places in positions.items():
-        if len(places) != 2:
+        first = places[0]
+        if len(places) == 2:
+            last = places[1]
+            right, left = pieces[order[first]], pieces[order[last]]
+            if not (0 < right.x0 - left.x1 <= height and min(len(right.words), len(left.words)) >= 2):
+                continue
+            middle = (right.x0 + left.x1) / 2
+            stop = last
+        elif len(places) == 1 and number - 1 in positions:
+            # An intact title can jump over a short left column. The final
+            # displaced piece must finish the source line just before the title.
+            last = positions[number - 1][-1]
+            left = right = pieces[order[first]]
+            if not first or last + 1 >= len(order) or len(right.words) < 2:
+                continue
+            middle = (right.x0 + right.x1) / 2
+            stop = last + 1
+        else:
             continue
-        first, last = places
-        if last - first < 7:
+        if stop - first < 7:
             continue
-        right, left = pieces[order[first]], pieces[order[last]]
-        if not (0 < right.x0 - left.x1 <= height and min(len(right.words), len(left.words)) >= 2):
-            continue
-        middle = (right.x0 + left.x1) / 2
         top, bottom = min(left.y0, right.y0), max(left.y1, right.y1)
         above, below = [], []
-        for k in order[first + 1:last]:
+        for k in order[first + 1:stop]:
             piece = pieces[k]
             if piece.number < number and piece.x1 < middle and piece.y1 < top:
                 above.append(k)
@@ -210,9 +240,11 @@ def _spanning_headings(pieces, order, height):
             groups = [{pieces[k].number for k in group} for group in (above, below)]
             if any(len(group) < 3 for group in groups):
                 continue
-            if any(positions[n][0] <= first or positions[n][-1] >= last for group in groups for n in group):
+            if any(positions[n][0] <= first or positions[n][-1] >= stop for group in groups for n in group):
                 continue
-            order[first:last + 1] = [*above, order[first], order[last], *below]
+            if len(places) == 1 and not _intact_crossing(pieces, order, first, last, above, below, height):
+                continue
+            order[first:last + 1] = [*above, *(order[i] for i in places), *below]
             break  # positions refer to the original permutation
 
 

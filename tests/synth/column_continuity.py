@@ -21,3 +21,10 @@ def agenda(gap=14):
                  ("הדיון", 405, 500), ("הבא", 320, 400), y=140)
     later = [prose(920, y) for y in (190, 220, 250)]
     return earlier + [title] + later
+
+
+def short_columns():
+    """An intact heading between two pairs of RTL columns."""
+    title = line(("ב.", 592, 622), ("שאלות", 493, 585), ("ותשובות", 378, 486), y=140)
+    return ([prose(920, y) for y in (30, 60, 90)] + [prose(480, y) for y in (30, 60, 90)]
+            + [title] + [prose(920, y) for y in (190, 220, 250)] + [prose(480, y) for y in (190, 220, 250)])
