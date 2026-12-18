@@ -1225,14 +1225,17 @@ An explicit page configuration overrides the automatic comparison on ruled works
   same checksum-pinned weights the Kraken route above uses). Its lines keep Kraken's own reading order. It is a probe
   option only: its weights were trained on data that include a set under a non-commercial licence, so it is not used
   by default and automatic mode never uses it. It runs only when selected in force mode.
-- `kraken-own`: the same Kraken path (loader, inference settings and reading order) with a segmentation
+- `kraken-own`: the same Kraken loader and inference settings with a segmentation
   model of our own: a local Kraken `.safetensors` file, as `ketos` 7.2 writes it, given with
   `--hw-page-segmenter MODEL.safetensors --hw-page-segmenter-sha256 HEX` and checked against that pin before it is
   loaded. On pages with at least three long lines, HeOCR uses their typical height to repair short crops
   that cut through the writing. Where masks overlap, adjacent baselines limit how far a crop can reach.
-  This preserves the detector’s order and line count. It cannot recover a line with no detected baseline.
+  A short margin note that jumped past a full row can rejoin its matching line. This needs at least five
+  wide lines in top-to-bottom order. Right margin notes precede their line, and left notes follow it.
+  The line count stays the same. A line with no detected baseline cannot be recovered this way.
 - `heocr`: a segmenter from a local ONNX file pinned by SHA-256. Its input and output contract is provisional; it is
-  described in `heocr.handwriting_page.HeocrSegmenter`.
+  described in `heocr.handwriting_page.HeocrSegmenter`. Separate fragments on the same row read right
+  to left. Overlapping strokes between successive rows do not make them a single right-to-left run.
 
 ```sh
 heocr worksheet.png -f json --hw-page-path ruled --hw-page-mode confident
