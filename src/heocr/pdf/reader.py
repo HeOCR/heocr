@@ -1741,10 +1741,14 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     if not tables and "text_layer_is_ocr" in flags and not layer.sideways and not page.get_rotation():
         # Someone's OCR over a scan: the rulings are in the image (an outside retest's light-ruled forms).
         from heocr.pdf.ocrlayertables import image_tables
-        from heocr.pdf.table_edges import recover
+        from heocr.pdf.table_edges import faint_forms, recover
 
         image, scale = _render(page)
         tables, image_flags = image_tables(page, lambda _: (image, scale))
+        if not tables and (extra := faint_forms(image, scale, doc, index, width, height)):
+            from heocr.pdf.ocrlayertables import mark_ink
+
+            tables, image_flags = mark_ink(image.convert("L"), scale, extra)
         tables.extend(recover(image.convert("L"), scale, tables, built.lines, doc, index, width, height))
         table_flags = table_flags + image_flags
     if doc._table_proposer is not None:
@@ -4379,13 +4383,17 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             signals["ocr_page_turn_degrees"] = quarter_turn
         quarter_read = (image, reading)
     settings = doc._ocr_settings or {}
+    from heocr.pdf.table_edges import faint_forms, sparse_form
+
+    forms = [] if doc._photo or camera_jpeg or hybrid or time_up(doc) else faint_forms(
+        image, scale, doc, index, width, height)
     if ((settings.get("numeric_grid") or settings.get("auto_numeric"))
             and not (doc._photo or camera_jpeg or hybrid or doc._handwriting or photo_turn or time_up(doc))):
         if settings.get("numeric_grid") and _numeric_sheet(
                 doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
                 quarter_turn, route_probed):
             return None
-        if settings.get("auto_numeric") and _automatic_sheet(
+        if settings.get("auto_numeric") and not sparse_form(forms, image, scale) and _automatic_sheet(
                 doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
                 quarter_turn, route_probed):
             return None
@@ -4418,6 +4426,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             if not grids:
                 shallow_turn = (turned, deskew)
             deskew = 0.0
+    if not scanned_turn:
+        for form in forms:
+            left, top, right, bottom = form.bbox
+            if not any(left < x1 and right > x0 and top < y1 and bottom > y0
+                       for x0, y0, x1, y1 in (grid.bbox for grid in grids)):
+                grids.append(form)
     # Ruled tables in the image are read cell by cell; the rest of the page once, without them (D3e).
     legacy_grid = rectify_grid(image, scale, tolerate_gaps=camera_jpeg) if not grids else None
     rectified = [legacy_grid] if legacy_grid is not None else []
@@ -5504,8 +5518,13 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     dpi = round(scale * 72)
     blocks: list[Block] = []
     read = 0
-    if doc._deadline is None:
+    remaining = time_left(doc)
+    if remaining is None:
         _cells_ahead(engine, numbers, image, scale, grids, text_scale, ticks)
+    elif (remaining >= 30 and any("table_faint_frame" in grid.flags for grid in grids)
+          and sum(len(row) for grid in grids for row in grid.rows) <= 64):
+        # One small form. Batch only primary reads, never speculative number retries.
+        _cells_ahead(engine, None, image, scale, grids, text_scale, ticks)
     pending_checks = []
     for grid in grids:
         rows: list[list[Cell]] = []
@@ -5615,7 +5634,10 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 second = None
                 first = {"model": "crnn" if cell_crnn else engine.lang, "text": text,
                          "confidence": None if cell_crnn else (result.mean_confidence if text.strip() else None)}
-                checked = bool(text.strip()) and numbers is not None and any(ch.isdigit() for ch in text)
+                # A number-only model cannot adjudicate an entire Hebrew sentence.
+                # Keep checking isolated amounts and any digits the readers disagree on.
+                corroborated = (cell_crnn and _prose_cell(text) and _line_fold(text) == _line_fold(tesseract_text))
+                checked = not corroborated and numbers is not None and any(ch.isdigit() for ch in text)
                 if checked:
                     text, readings, second = _second_number_reading(numbers, crop, dpi, psm, first, cell_flags, checks)
                     if readings:
@@ -5660,7 +5682,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             doc.unread.append(Unread(scope="block", reason="table_cell_sign_unconfirmed", page=index,
                                                      bbox=cell_bbox.copy(),
                                                      detail=f"row {len(rows)}, column {len(out_row)}: the readings disagree on the sign: {named}"))
-                if (_GARBLED_CELL.search(text) and number_value(text) is None
+                if (_garbled_cell(text) and number_value(text) is None
                         and not any(f.startswith("number_read_") for f in cell_flags)):
                     # Letters and marks no table cell holds (letters and commas for an amount, ₪ fused with
                     # letters): a misreading, flagged on the cell itself, whatever the other cells' readings.
@@ -5766,6 +5788,18 @@ CELL_HALF_MIN_CONFIDENCE = 85.0  # alone, without the other evidence below
 _CELL_NUMBER_SHAPE = re.compile(r"^[\d.,/%₪\-]+$")
 
 
+def _prose_cell(text):
+    return len(_HEBREW_WORD_IN.findall(text)) >= 4
+
+
+def _garbled_cell(text):
+    # A single footnote after a parenthetical note is ordinary prose. Check
+    # the rest of the cell for corruption even when the marker is present.
+    if text.endswith(")*") and "(" in text and _prose_cell(text):
+        text = text[:-1]
+    return _GARBLED_CELL.search(text) is not None
+
+
 NUMBER_COLUMN_SHARE = 2 / 3  # a column whose body cells mostly hold digits is a column of numbers
 NUMBER_COLUMN_MIN_CELLS = 3
 
@@ -5784,7 +5818,9 @@ def _flag_cells_out_of_column(doc: Document, index: int, grid, rows: list[list[C
             if cell.colspan == 1 and cell.text.strip():
                 columns[geometry["col"]].append((r, c, cell, geometry["box"] or grid.bbox))
     for body in columns.values():
-        if len(body) < NUMBER_COLUMN_MIN_CELLS or sum(any(ch.isdigit() for ch in cell.text) for _, _, cell, _ in body) < NUMBER_COLUMN_SHARE * len(body):
+        numeric = sum(not _prose_cell(cell.text) and any(ch.isdigit() for ch in cell.text)
+                      for _, _, cell, _ in body)
+        if len(body) < NUMBER_COLUMN_MIN_CELLS or numeric < NUMBER_COLUMN_SHARE * len(body):
             continue
         for r, c, cell, box in body:
             if any(ch.isdigit() for ch in cell.text) or "table_cell_garbled" in (cell.flags or []):

@@ -65,6 +65,11 @@ def image_tables(page, render) -> tuple[list[Table], list[str]]:
     found = tables_in(image, scale)
     gray = image.convert("L")
     found.extend(_faint_siblings(gray, scale, found))
+    return mark_ink(gray, scale, found)
+
+
+def mark_ink(gray, scale, found):
+    """Attach the same cell ink evidence to ordinary and recovered grids."""
     ink = PageInk(gray, scale)
     for table in found:
         table.ink = ink

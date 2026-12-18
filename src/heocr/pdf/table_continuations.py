@@ -58,6 +58,62 @@ def _running_line(block: Block, page: Page, opposite: list[Block], other: Page, 
     return False
 
 
+def _open_pair(index, pages, blocks):
+    """Check the margins around a grid whose open head matched the previous page.
+
+    Allow a repeated running title even if it is absent from the preceding page.
+    A damaged folio must still show the advancing page number and the same total.
+    """
+    left, right = pages[index], pages[index + 1]
+    heads = [b for b in blocks[index + 1] if "table_open_top_matched" in b.flags]
+    if len(heads) != 1:
+        return None
+    later = heads[0]
+
+    # Do not let a heading or an intervening paragraph disappear into the join.
+    def content(page, other, bottom):
+        for b in blocks[page.index]:
+            if b.kind == "text" and b.bbox:
+                if _running_line(b, page, blocks[other.index], other, bottom):
+                    continue
+                if not bottom and index - 1 in pages and _running_line(
+                        b, page, blocks[index - 1], pages[index - 1], False):
+                    continue
+                if bottom and _folio(b, page, blocks[other.index], other):
+                    continue
+            yield b
+
+    a = _edge(list(content(left, right, True)), left, bottom=True)
+    b = _edge(list(content(right, left, False)), right, bottom=False)
+    if a and b is later and _compatible(a, b, left, right) == "columns":
+        return a, b
+    return None
+
+
+def _folio(block, page, peers, other):
+    if (block.bbox[1] < .9 * page.height or block.bbox[3] - block.bbox[1] > .035 * page.height
+            or abs((block.bbox[0] + block.bbox[2]) / page.width - 1) > .05):
+        return False
+    digits = re.findall(r"\d+", block.text)
+    if len(digits) != 2 or max(map(len, digits)) > 6:
+        return False
+    number, total = map(int, digits)
+    return 0 < number < total and any(
+        peer.kind == "text" and peer.role == "footer" and peer.bbox
+        and abs(block.bbox[1] / page.height - peer.bbox[1] / other.height) <= .01
+        and re.findall(r"\d+", peer.text) == [str(number + 1), str(total)] for peer in peers)
+
+
+def _split_answer(a, b):
+    """Only the answer crosses the break. The question starts with its remaining text."""
+    if "table_open_bottom" not in a.flags or "table_open_top_matched" not in b.flags:
+        return False
+    tail, head = a.cells[-1], b.cells[0]
+    return (len(tail) == len(head) == 3 and all(c.colspan == c.rowspan == 1 for c in tail + head)
+            and not tail[0].text.strip() and not tail[2].text.strip()
+            and all(len(c.text.split()) >= 2 for c in (tail[1], head[0], head[1])))
+
+
 def _edge(blocks: list[Block], page: Page, *, bottom: bool, opposite: tuple[list[Block], Page] | None = None) -> Block | None:
     # Page-edge support plus a unique table. Repeated headers alone are
     # common in reports with unrelated tables on successive pages.
@@ -150,7 +206,7 @@ def _same_columns(earlier: Block, later: Block, left: Page, right: Page) -> str 
     if not (last is not None and first is not None and len(last) == len(first)
             and all(abs(a - b) <= (SCAN_SLACK if _scanned(earlier, later) else COLUMN_SLACK) for a, b in zip(last, first))):
         return None
-    if not _header_like(later.cells[0]):
+    if not _header_like(later.cells[0]) or _split_answer(earlier, later):
         return "columns"
     if _runs_into_bottom(earlier, left) and _row_goes_on(earlier, later):
         return "page_bottom"
@@ -263,7 +319,7 @@ def _mark_headings(doc: Document, pages: dict, blocks: dict) -> None:
             continue
         left, right = pages[index], pages[index + 1]
         below, above = _content(blocks[index]), _content(blocks[index + 1])
-        if not below or not above:
+        if not below or not above or _open_pair(index, pages, blocks):
             continue
         heading = max(below, key=lambda b: (b.bbox[3], b.bbox[1]))
         prose = min(above, key=lambda b: (b.bbox[1], b.bbox[3]))
@@ -331,6 +387,9 @@ def mark(doc: Document) -> None:
         earlier = _edge(blocks[index], left, bottom=True)
         later = _edge(blocks[index + 1], right, bottom=False)
         basis = None if earlier is None or later is None else _compatible(earlier, later, left, right)
+        if (earlier is None or later is None) and (pair := _open_pair(index, pages, blocks)):
+            earlier, later = pair
+            basis = "columns"
         if earlier is None or later is None:
             # A running title can escape the document-wide furniture classifier.
             # Require an established body (two rows), a repeated header and matching internal edges.
@@ -355,6 +414,8 @@ def mark(doc: Document) -> None:
             groups[id(earlier)] = (group, part, None, False)
         # A part the link head joined may still open with the table's header again, read a little differently.
         repeated = basis == "header" or basis == "scan_link" and _same_header(_header(earlier), _header(later), True)
+        if basis == "columns" and _split_answer(earlier, later):
+            later.flags = [*later.flags, "table_row_continuation"]
         groups[id(later)] = (group, part + 1, basis, repeated)
     for block in doc.blocks:
         if id(block) not in groups:
