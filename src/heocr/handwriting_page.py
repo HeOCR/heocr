@@ -12,9 +12,9 @@ of a handwritten page. This path finds the lines first and reads each with the h
      come in Kraken's own reading order for ``horizontal-rl`` text. A probe option only: its weights were trained on
      data that include a non-commercial set, so it is never a default and automatic mode never uses it; it runs only
      when the user selects it in force mode.
-   - ``"kraken-own"``: the same Kraken code path (loader, inference settings, polygons and reading order) with a
+   - ``"kraken-own"``: the same Kraken code path (loader, inference settings and reading order) with a
      segmentation model of our own, a local Kraken ``.safetensors`` file (as ``ketos`` 7.2 writes it) pinned by
-     SHA-256 and checked before it is loaded. Only the weights differ from ``"kraken-blla"``.
+     SHA-256 and checked before it is loaded. The page adapter also repairs overlapping and clipped masks.
    - ``"ruled"``: response bands on ruled worksheets. Follow the writing guides across the page, then flatten
      the bands before reading. The printed prompts are outside the target.
    - ``"heocr"``: a segmenter from a local ONNX file pinned by SHA-256 (``HeocrSegmenter``). Its input and output
@@ -177,7 +177,89 @@ class KrakenBllaSegmenter:
 
             view = ImageOps.expand(image, (0, 0, 0, image.width - image.height), fill="white")
         lines = self.model.predict(view.convert("RGB"), self.config).lines or []
-        return [TextLine(tuple(map(tuple, line.baseline or ())), tuple(map(tuple, line.boundary or ()))) for line in lines]
+        detected = [TextLine(tuple(map(tuple, line.baseline or ())), tuple(map(tuple, line.boundary or ())))
+                    for line in lines]
+        if self.name == "kraken-own":
+            return _separate_manuscript_lines(detected, image.size)
+        return detected
+
+
+def _separate_manuscript_lines(lines: list[TextLine], size: tuple[int, int]) -> list[TextLine]:
+    """Repair collapsed short masks and keep adjacent rows out of one another's crops.
+
+    The detector follows the baseline even when its polygon runs through the
+    word. Estimate the usual ascent from long rows. Only compare overlapping
+    boxes and bound the pairwise work on pathological pages.
+    """
+    import numpy as np
+
+    if not 4 <= len(lines) <= 512:
+        return lines
+    valid = {}
+    ascents = []
+    for i, line in enumerate(lines):
+        if len(line.boundary) < 3 or len(line.baseline) < 2:
+            continue
+        x, y = np.asarray(line.baseline).T
+        if (np.any(np.diff(x) <= 0) or x[0] < 0 or x[-1] >= size[0]
+                or y.min() < 0 or y.max() >= size[1]):
+            continue
+        left, top, right, bottom = line.bbox
+        if not (0 <= left < right < size[0] and 0 <= top < bottom < size[1]):
+            continue
+        valid[i] = ((left, top, right, bottom), x, y)
+        if right - left >= 6 * (bottom - top):
+            ascents.append(float(np.median(y)) - top)
+    if len(ascents) < 3:
+        return lines
+    height = float(np.median(ascents))
+    if height < 4:
+        return lines
+
+    result = lines.copy()
+    for i, ((left, top, right, bottom), bx, by) in valid.items():
+        line = lines[i]
+        points = line.boundary
+        # Long rows already have a contour following the script. Restrict
+        # repair to short runs, where an errant edge can hide a whole word.
+        if right - left > 5 * height or bottom - top > 2 * height:
+            continue
+        if right - left >= height:
+            points = _short_line_mask(line, height, size)
+            if points is not line.boundary:
+                left, top, right, bottom = TextLine(line.baseline, points).bbox
+        x, y = np.asarray(points).T
+        baseline = np.interp(x, bx, by)
+        for j, ((a, b, c, d), ox, oy) in valid.items():
+            if i == j or a >= right or c <= left or b > bottom or d < top:
+                continue
+            gap = np.interp(x, ox, oy) - baseline
+            shared = (x >= a) & (x <= c) & (abs(gap) > .5 * height) & (abs(gap) < 2 * height)
+            # At a shared x, leave about a quarter pitch for descenders
+            # and the remainder for the body of the lower line.
+            y = np.where(shared & (gap > 0), np.minimum(y, baseline + .24 * gap), y)
+            y = np.where(shared & (gap < 0), np.maximum(y, baseline + .76 * gap), y)
+        boundary = tuple(zip(map(int, x), map(round, y)))
+        if boundary != line.boundary and len(set(boundary)) >= 3:
+            result[i] = TextLine(line.baseline, boundary)
+    return result
+
+
+def _short_line_mask(line: TextLine, height: float, size: tuple[int, int]) -> tuple[Point, ...]:
+    """Rebuild a short line only when most columns lack room above the baseline."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    left, top, right, bottom = map(int, line.bbox)
+    mask = Image.new("1", (right - left + 1, bottom - top + 1))
+    ImageDraw.Draw(mask).polygon([(x - left, y - top) for x, y in line.boundary], 1)
+    baseline = np.interp(np.arange(left, right + 1), *np.asarray(line.baseline).T)
+    ascent = baseline - (top + np.asarray(mask).argmax(0))
+    if np.median(ascent) >= .6 * height:
+        return line.boundary
+    upper = [(x, max(0, int(y - .85 * height))) for x, y in line.baseline]
+    lower = [(x, min(size[1] - 1, int(y + .25 * height))) for x, y in reversed(line.baseline)]
+    return tuple(upper + lower)
 
 
 # --- backend 2: an ONNX segmenter (provisional hook) ---------------------------------------------------------------
