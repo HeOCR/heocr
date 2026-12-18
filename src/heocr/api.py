@@ -200,9 +200,10 @@ def extract(
     With the default model, raster pages with sustained vowel marks (a sample of up to three pages) are read with
     the pointed model when it is installed (``model_route.reason`` is ``sustained_vowel_marks``); without it, the
     route record suggests installing it. Set ``ocr_pointed=False`` to keep the default model and skip the sample.
-    ``handwriting_auto_page`` compares ordinary Hebrew OCR with handwritten responses on ruled
-    sheets by default. Only the bundled reader is selected automatically. Set it to False to skip
-    this check. Explicit handwriting settings override it. The separate line option
+    ``handwriting_auto_page`` checks for full-width notebook ruling before table recovery and
+    compares ordinary Hebrew OCR with handwritten responses on worksheets. Notebook pages
+    use the bundled line reader unless ``handwriting_nc`` is requested. Set it to False to skip
+    these checks. Explicit page settings override them. The separate line option
     ``handwriting_lines`` (on by default) reads a one-line image again with the bundled handwriting reader
     (heocr-reader-handwriting v1.2) when the print readers read it badly or not at all, and keeps that reading when
     it holds more Hebrew (``heocr.ocr.handwriting_lines``). Set it to False to keep the print reading always.
@@ -826,15 +827,21 @@ def extract(
         doc.options["handwriting"] = handwriting.provenance()
     if (handwriting_auto_page and handwriting_lines and ocr and ocr_lang == DEFAULT_LANG
             and (kind.format == "pdf" or kind.format in IMAGE_FORMATS)
-            and default_model and not (handwriting_nc or handwriting_auto_line or fast_mix)
+            and default_model and not (handwriting_nc_line or handwriting_auto_line or fast_mix)
             and vlm in (None, "auto") and all(x is None for x in (
                 handwriting, hw_page_auto, hybrid, crnn_model, ocr_router, phone_profile, ocr_capture_type,
                 ocr_old_print_model, ocr_line_v6, tables))):
-        hw_page_auto = HandwritingPageConfig("ruled", mode="competing", rectify=True)
+        if handwriting_nc:
+            # NC opts into notebook lines, not general worksheet competition.
+            doc._hw_notebook = HandwritingPageReader(HandwritingPageConfig(
+                "ruled", reader_nc=handwriting_nc, reader_nc_half_char_lm=handwriting_nc_half_char_lm))
+        else:
+            hw_page_auto = HandwritingPageConfig("ruled", mode="competing", rectify=True)
+            doc._hw_notebook = HandwritingPageReader(hw_page_auto)
     if hw_page_auto is not None:
         doc.options["handwriting"] = hw_page_auto.provenance()
         if hw_page_auto.segmenter in AUTO_SEGMENTERS:
-            doc._hw_page_auto = HandwritingPageReader(hw_page_auto)
+            doc._hw_page_auto = doc._hw_notebook or HandwritingPageReader(hw_page_auto)
         else:  # kraken-blla is a probe option: never selected automatically
             doc.options["handwriting"]["routing"] = "off"
             doc.flags.append("hw_page_auto_needs_own_segmenter")

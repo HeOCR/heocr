@@ -1,0 +1,83 @@
+"""Notebook geometry and the normal PDF/image entry points, offline."""
+
+from io import BytesIO
+import unittest
+from unittest.mock import Mock, patch
+
+import heocr
+from heocr.handwriting_notebook import NotebookSegmenter, notebook_lines
+from tests.synth.notebook import notebook
+from tests.test_handwriting_page import png, tiff
+
+
+class NotebookTest(unittest.TestCase):
+    def test_project_along_rules_and_skip_blanks(self):
+        for slope in (.04, -.035):
+            image = notebook(slope=slope, skip=(2, 7))
+            lines = notebook_lines(image)
+            self.assertEqual(len(lines), 18)
+            self.assertGreater(lines[1].bbox[1] - lines[0].bbox[1], 120)
+            self.assertGreater(lines[0].bbox[2] - lines[0].bbox[0], 850)
+            crop = NotebookSegmenter.crop(image.convert("L"), lines[0])
+            self.assertLess(crop.height, 55)
+            self.assertLess(crop.getextrema()[0], 100)
+
+    def test_keep_grids_printed_rows_and_empty_paper_out(self):
+        for opts in (dict(vertical=True), dict(vertical=True, slope=.04), dict(printed=True),
+                     dict(printed=True, slope=-.035), dict(blank=True)):
+            with self.subTest(**opts):
+                self.assertEqual(len(notebook_lines(notebook(**opts))), 0)
+
+    def test_pdf_uses_selected_reader_before_table_recovery(self):
+        pdf = BytesIO()
+        notebook().save(pdf, format="PDF", resolution=300)
+        for nc in (False, True):
+            reader = Mock()
+            reader.read.side_effect = [(f"שורה בכתב יד {i}", .95) for i in range(20)]
+            bundle = reader, "test-nc", {"backbone.fp16.onnx": "sha256:" + "a" * 64}
+            with (patch("heocr.handwriting_page._contains_code", return_value=False),
+                  patch("heocr.handwriting_page.load_line_reader", return_value=reader) as ordinary,
+                  patch("heocr.ocr.handwriting_nc.load", return_value=bundle) as opt_in,
+                  patch("heocr.pdf.reader._ocr_page_print", side_effect=AssertionError("table route"))):
+                doc = heocr.extract(pdf.getvalue(), handwriting_nc=nc or None)
+            self.assertFalse(heocr.validate(doc.to_dict()))
+            self.assertEqual(opt_in.called, nc)
+            self.assertEqual(ordinary.called, not nc)
+            self.assertEqual("handwriting_reader_licence" in doc.components, nc)
+            self.assertEqual([b.text for b in doc.blocks], [f"שורה בכתב יד {i}" for i in range(20)])
+            self.assertEqual(doc.pages[0].signals["handwriting_page"]["lines_read"], 20)
+            self.assertIn("handwriting_notebook", doc.pages[0].flags)
+            self.assertNotIn("handwriting_responses_only", doc.pages[0].flags)
+            self.assertTrue(all(b.kind == "text" and b.direction == "rtl" for b in doc.blocks))
+
+    def test_guides_are_per_page_and_failed_lines_are_counted(self):
+        data = tiff(notebook(), notebook(slope=.035, skip=(2, 7)))
+        reader = Mock()
+        reader.read.side_effect = [("שורה בכתב יד", .98)] * 37 + [ValueError("private")]
+        with (patch("heocr.handwriting_page._contains_code", return_value=False),
+              patch("heocr.handwriting_page.load_line_reader", return_value=reader) as load,
+              patch("heocr.pdf.reader._ocr_page_print", side_effect=AssertionError("print route"))):
+            doc = heocr.extract(data)
+        load.assert_called_once()
+        self.assertEqual([p.signals["handwriting_page"]["lines_detected"] for p in doc.pages], [20, 18])
+        self.assertEqual([p.signals["handwriting_page"]["lines_read"] for p in doc.pages], [20, 17])
+        self.assertIn("handwriting_lines_unread", doc.pages[1].flags)
+        self.assertNotIn("private", str(doc.to_dict()))
+        self.assertFalse(heocr.validate(doc.to_dict()))
+
+    def test_code_opt_out_and_uncertain_read_keep_print(self):
+        class PrintChosen(Exception):
+            pass
+
+        image = png(notebook())
+        for code, auto, nc in [(True, True, True), (True, True, False), (False, False, False), (False, True, False)]:
+            reader = Mock()
+            reader.read.return_value = ("מעט מאד", .2)
+            with (patch("heocr.handwriting_page._contains_code", return_value=code),
+                  patch("heocr.handwriting_page.load_line_reader", return_value=reader),
+                  patch("heocr.ocr.handwriting_nc.load") as nc_load,
+                  patch("heocr.pdf.reader._ocr_page_print", side_effect=PrintChosen),
+                  self.assertRaises(PrintChosen)):
+                heocr.extract(image, handwriting_auto_page=auto, handwriting_nc=nc or None)
+            nc_load.assert_not_called()
+            self.assertEqual(reader.read.called, auto and not code)

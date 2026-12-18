@@ -39,7 +39,7 @@ def _trace(ridge, x):
         y, slope = anchors.astype(float), slopes
         path = [(x, y, np.ones(len(y)))]
         stride = sign * STEP
-        for center in range(x + stride, WIDTH - 23 if sign == 1 else 23, stride):
+        for center in range(x + stride, ridge.shape[1] - 23 if sign == 1 else 23, stride):
             slope = slope.clip(-.45, .45)
             trials = (y + slope * stride)[:, None] + shifts
             angles = (trials - y[:, None]) / stride

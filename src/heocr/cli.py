@@ -173,7 +173,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-handwriting-lines", dest="handwriting_lines", action="store_false",
                         help="never read a one-line image again with the handwriting reader; keep the print reading")
     parser.add_argument("--hw-auto-page", action=argparse.BooleanOptionalAction, default=True,
-                        help="compare ordinary Hebrew OCR with handwritten responses on ruled sheets (default: on)")
+                        help="detect ruled notebooks and compare handwritten worksheet responses (default: on)")
     parser.add_argument("--hw-auto-line", action="store_true",
                         help="try the handwriting reader first on a detected single line in a wide single-frame image")
     parser.add_argument("--hw-nc", action="store_true",

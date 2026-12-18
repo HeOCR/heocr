@@ -1276,7 +1276,18 @@ Explicit `force`, `auto` and `confident` modes keep their own routing rules.
 Check `hw_page_auto.veto` for a blocked decision. These checks can miss small or damaged codes and
 can keep handwriting on the print path. The ruled path still reads responses only.
 
-By default, ordinary Hebrew OCR compares printed text with handwritten responses on ruled
+For a single ruled notebook page, use `heocr page.pdf`. HeOCR looks for regularly spaced
+guides that cross most of the page, with no vertical dividers. It follows each guide across
+the scan and reads the ink between guides in top-to-bottom order. Use `--no-join-paragraphs`
+for separate lines in plain text. Wide gaps between words can stay on one line.
+If the writing or recognition evidence is weak, ordinary OCR continues. This check is
+intended for upright pages with several written rows. Faint rules, intersecting strokes,
+spreads and sparse notes can still be missed.
+
+`heocr --hw-nc page.pdf` uses the separately installed **non-commercial** line reader
+for the same notebook check. Reserve `--hw-nc-line` for an image of one cropped line.
+
+By default, ordinary Hebrew OCR also compares printed text with handwritten responses on ruled
 worksheets. It tries the original page and a straightened view using the bundled handwriting
 reader. A winning response reading omits printed prompts and marks that limitation in the
 document. Use `--no-hw-auto-page` or `handwriting_auto_page=False` to preserve ordinary OCR.
