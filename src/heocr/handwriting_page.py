@@ -14,7 +14,7 @@ of a handwritten page. This path finds the lines first and reads each with the h
      when the user selects it in force mode.
    - ``"kraken-own"``: the same Kraken code path (loader and inference settings) with a
      segmentation model of our own, a local Kraken ``.safetensors`` file (as ``ketos`` 7.2 writes it) pinned by
-     SHA-256 and checked before it is loaded. The adapter repairs clipped masks and reattaches displaced margin notes.
+     SHA-256 and checked before it is loaded. The adapter repairs clipped masks and reads margin notes after the body.
    - ``"ruled"``: response bands on ruled worksheets. Follow the writing guides across the page, then flatten
      the bands before reading. The printed prompts are outside the target.
    - ``"heocr"``: a segmenter from a local ONNX file pinned by SHA-256 (``HeocrSegmenter``). Its input and output
@@ -88,7 +88,11 @@ class Segmenter(Protocol):
 
 
 def reading_order(lines: Sequence[TextLine]) -> list[TextLine]:
-    """Read down the page, then right to left within a row of separate fragments."""
+    """Read top to bottom and RTL within rows, followed by distinct margin notes."""
+    return _manuscript_order(lines, preserve_columns=False)
+
+
+def _row_order(lines: Sequence[TextLine]) -> list[TextLine]:
     rows = []
     entries = [(line.bbox, line) for line in lines]
     for box, line in sorted(entries, key=lambda item: item[0][1] + item[0][3]):
@@ -107,40 +111,37 @@ def _side_by_side(a, b) -> bool:
             and down > .5 * min(a[3] - a[1], b[3] - b[1]))
 
 
-def _place_margin_notes(lines: list[TextLine]) -> list[TextLine]:
-    """Attach displaced short notes to spanning rows without sorting the manuscript anew."""
-    if not 6 <= len(lines) <= 512:
-        return lines
-    if any(not line.boundary for line in lines):
-        return lines
-    boxes = [line.bbox for line in lines]
-    left = min(b[0] for b in boxes)
-    width = max(b[2] for b in boxes) - left
-    body = [i for i, (x, _, end, _) in enumerate(boxes) if end - x >= .55 * width]
-    # Leave columns and non-linear layouts in the detector's order.
-    if width <= 0 or len(body) < 5 or body != sorted(body, key=lambda i: boxes[i][1] + boxes[i][3]):
-        return lines
+def _manuscript_order(lines: Sequence[TextLine], *, preserve_columns: bool) -> list[TextLine]:
+    """Only infer margins when a dominant column can be established.
 
-    positions = {}
-    for i, (x, top, end, bottom) in enumerate(boxes):
-        if end - x > .2 * width or (x < left + .7 * width and end > left + .3 * width):
-            continue
-        # Only intervene on an actual jump past a completely separate row.
-        if not any((j < i and boxes[j][1] > bottom) or (j > i and boxes[j][3] < top) for j in body):
-            continue
-        best = .5
-        for j in body:
-            a, b, c, d = boxes[j]
-            if (a < end and x < c) or min(d - b, bottom - top) <= 0:
-                continue
-            overlap = (min(d, bottom) - max(b, top)) / min(d - b, bottom - top)
-            if overlap > best:
-                best = overlap
-                positions[i] = (j, -1 if x >= c else 1)
-    if not positions:
-        return lines
-    order = sorted(range(len(lines)), key=lambda i: (positions.get(i, (i, 0)), boxes[i][1] + boxes[i][3], -boxes[i][2]))
-    return [lines[i] for i in order]
+    A short line ending a paragraph can be as narrow as a note. Require
+    a note to lie outside the usual body edges and beside the writing,
+    so headings, indents and signatures remain in the main sequence.
+    """
+    from statistics import median
+
+    if not lines or any(not (line.boundary or line.baseline) for line in lines):
+        return list(lines)
+    boxes = [line.bbox for line in lines]
+    span = max(b[2] for b in boxes) - min(b[0] for b in boxes)
+    wide = [b for b in boxes if b[2] - b[0] >= .55 * span]
+    if span <= 0 or len(wide) < max(5, len(lines) / 4):
+        # On sparse pages or columns keep Kraken's region order. ONNX
+        # regions have no layout order of their own.
+        return list(lines) if preserve_columns else _row_order(lines)
+
+    left = median(b[0] for b in wide)
+    right = median(b[2] for b in wide)
+    top = min(b[1] for b in wide)
+    bottom = max(b[3] for b in wide)
+    body, notes = [], []
+    for line, (x0, y0, x1, y1) in zip(lines, boxes, strict=True):
+        outside = x1 <= left or x0 >= right
+        if outside and x1 - x0 <= .2 * span and top < (y0 + y1) / 2 < bottom:
+            notes.append(line)
+        else:
+            body.append(line)
+    return _row_order(body) + _row_order(notes)
 
 
 def crop_line(gray, polygon: Sequence[Point]):
@@ -219,7 +220,7 @@ class KrakenBllaSegmenter:
         detected = [TextLine(tuple(map(tuple, line.baseline or ())), tuple(map(tuple, line.boundary or ())))
                     for line in lines]
         if self.name == "kraken-own":
-            return _place_margin_notes(_separate_manuscript_lines(detected, image.size))
+            return _manuscript_order(_separate_manuscript_lines(detected, image.size), preserve_columns=True)
         return detected
 
 

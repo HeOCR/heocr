@@ -134,21 +134,51 @@ class ManuscriptOrderTest(unittest.TestCase):
         segmenter.model.predict.return_value = SimpleNamespace(lines=lines)
         return segmenter.segment(Image.new("L", (300, 160), 255))
 
-    def test_displaced_margin_notes_bracket_their_body_line(self):
-        lines = [self.left, *self.body, self.right]
-        expected = [*self.body[:2], self.right, self.body[2], self.left, *self.body[3:]]
-        self.assertEqual(self.segment(lines), expected)
-        self.assertEqual(self.segment(expected), expected)
-        self.assertEqual(self.segment(lines, "kraken-blla"), lines)
-
-    def test_no_reordering_without_a_clear_body_and_a_matching_row(self):
-        columns = [box_line(x, y, x + 100, y + 20) for x in (170, 10) for y in (10, 40, 70)]
-        for lines in ([self.left, *reversed(self.body)], [self.left, *self.body[:4]],
-                      [self.left, *columns], [box_line(260, 93, 290, 102), *self.body],
-                      [box_line(190, 70, 230, 90), *self.body], [*self.body, TextLine((), ())]):
+    def test_body_first_then_margin_notes_in_rtl_order(self):
+        expected = [*self.body, self.right, self.left]
+        for lines in ([self.left, *self.body, self.right], list(reversed(expected)),
+                      [*self.body[:2], self.left, self.right, *self.body[2:]], expected):
             with self.subTest(lines=lines):
-                # Existing mask repairs can change the boundary independently.
-                self.assertEqual([line.baseline for line in self.segment(lines)], [line.baseline for line in lines])
+                self.assertEqual(self.segment(lines), expected)
+                self.assertEqual(reading_order(lines), expected)
+                self.assertEqual(self.segment(lines, "kraken-blla"), lines)
+
+    def test_reader_emits_body_before_notes_without_reversing_hebrew(self):
+        page = Image.new("L", (300, 160), 255)
+        draw = ImageDraw.Draw(page)
+        sequence = [*self.body, self.right, self.left]
+        labels = ["אחת", "שתיים", "שלוש", "ארבע", "חמש", "הערה מימין", "הערה משמאל"]
+        for index, line in enumerate(sequence):
+            draw.rectangle(line.bbox, fill=index)
+        detector = Mock(spec=["segment"])
+        detector.segment.return_value = self.segment([self.left, self.right, *self.body])
+        reader = Mock()
+        reader.read.side_effect = lambda crop: (labels[crop.getextrema()[0]], .95)
+        result = read_lines(page, detector, reader)
+        self.assertEqual(result.text.splitlines(), labels)
+
+    def test_multiple_notes_and_body_fragments(self):
+        early = box_line(4, 18, 40, 34)
+        late = box_line(258, 135, 280, 149)
+        left = box_line(65, 62, 118, 69)
+        right = box_line(155, 62, 240, 69)
+        lines = [late, *self.body, left, right, early]
+        expected = [*self.body[:2], right, left, *self.body[2:], early, late]
+        self.assertEqual(reading_order(lines), expected)
+
+    def test_heading_signature_and_short_indented_line_stay_in_body(self):
+        heading = box_line(260, 0, 290, 8)
+        indent = box_line(210, 63, 248, 69)
+        signature = box_line(4, 151, 40, 159)
+        expected = [heading, *self.body[:2], indent, *self.body[2:], signature, self.left]
+        self.assertEqual(reading_order([self.left, *self.body, signature, indent, heading]), expected)
+
+    def test_kraken_keeps_region_order_without_a_dominant_body(self):
+        columns = [box_line(x, y, x + 100, y + 20) for x in (170, 10) for y in (10, 40, 70)]
+        for lines in ([self.left, *self.body[:4]], [self.left, *columns],
+                      [*self.body, TextLine((), ())], [], columns):
+            with self.subTest(lines=lines):
+                self.assertEqual(self.segment(lines), lines)
 
 
 class HeocrSegmenterTest(unittest.TestCase):
