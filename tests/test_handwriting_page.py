@@ -102,6 +102,54 @@ class OrderTest(unittest.TestCase):
         lower = box_line(10, 60, 200, 80)
         self.assertEqual(reading_order([lower, upper_left, upper_right]), [upper_right, upper_left, lower])
 
+    def test_overlapping_successive_lines_are_not_an_rtl_row(self):
+        upper = box_line(5, 10, 135, 44)
+        lower = box_line(5, 25, 150, 59)
+        self.assertEqual(reading_order([lower, upper]), [upper, lower])
+
+    def test_tall_fragment_cannot_bridge_two_rows(self):
+        top = box_line(10, 10, 60, 30)
+        tall = box_line(70, 12, 120, 52)
+        bottom = box_line(130, 35, 180, 55)
+        self.assertEqual(reading_order([bottom, tall, top]), [tall, top, bottom])
+
+    def test_three_fragments_with_small_bbox_overhang_are_read_rtl(self):
+        left = box_line(10, 11, 54, 31)
+        middle = box_line(52, 10, 96, 30)
+        right = box_line(95, 12, 140, 32)
+        self.assertEqual(reading_order([left, right, middle]), [right, middle, left])
+
+
+class ManuscriptOrderTest(unittest.TestCase):
+    def setUp(self):
+        self.body = [box_line(50, y, 250, y + 20) for y in (10, 40, 70, 100, 130)]
+        self.right = box_line(260, 73, 290, 90)
+        self.left = box_line(4, 71, 40, 89)
+
+    def segment(self, lines, name="kraken-own"):
+        segmenter = object.__new__(KrakenBllaSegmenter)
+        segmenter.name = name
+        segmenter.config = "config"
+        segmenter.model = Mock()
+        segmenter.model.predict.return_value = SimpleNamespace(lines=lines)
+        return segmenter.segment(Image.new("L", (300, 160), 255))
+
+    def test_displaced_margin_notes_bracket_their_body_line(self):
+        lines = [self.left, *self.body, self.right]
+        expected = [*self.body[:2], self.right, self.body[2], self.left, *self.body[3:]]
+        self.assertEqual(self.segment(lines), expected)
+        self.assertEqual(self.segment(expected), expected)
+        self.assertEqual(self.segment(lines, "kraken-blla"), lines)
+
+    def test_no_reordering_without_a_clear_body_and_a_matching_row(self):
+        columns = [box_line(x, y, x + 100, y + 20) for x in (170, 10) for y in (10, 40, 70)]
+        for lines in ([self.left, *reversed(self.body)], [self.left, *self.body[:4]],
+                      [self.left, *columns], [box_line(260, 93, 290, 102), *self.body],
+                      [box_line(190, 70, 230, 90), *self.body], [*self.body, TextLine((), ())]):
+            with self.subTest(lines=lines):
+                # Existing mask repairs can change the boundary independently.
+                self.assertEqual([line.baseline for line in self.segment(lines)], [line.baseline for line in lines])
+
 
 class HeocrSegmenterTest(unittest.TestCase):
     def model(self, directory, **names):

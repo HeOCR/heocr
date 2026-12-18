@@ -12,9 +12,9 @@ of a handwritten page. This path finds the lines first and reads each with the h
      come in Kraken's own reading order for ``horizontal-rl`` text. A probe option only: its weights were trained on
      data that include a non-commercial set, so it is never a default and automatic mode never uses it; it runs only
      when the user selects it in force mode.
-   - ``"kraken-own"``: the same Kraken code path (loader, inference settings and reading order) with a
+   - ``"kraken-own"``: the same Kraken code path (loader and inference settings) with a
      segmentation model of our own, a local Kraken ``.safetensors`` file (as ``ketos`` 7.2 writes it) pinned by
-     SHA-256 and checked before it is loaded. The page adapter also repairs overlapping and clipped masks.
+     SHA-256 and checked before it is loaded. The adapter repairs clipped masks and reattaches displaced margin notes.
    - ``"ruled"``: response bands on ruled worksheets. Follow the writing guides across the page, then flatten
      the bands before reading. The printed prompts are outside the target.
    - ``"heocr"``: a segmenter from a local ONNX file pinned by SHA-256 (``HeocrSegmenter``). Its input and output
@@ -88,20 +88,59 @@ class Segmenter(Protocol):
 
 
 def reading_order(lines: Sequence[TextLine]) -> list[TextLine]:
-    """Hebrew reading order: top to bottom; lines side by side (their vertical spans overlap by more than half the
-    shorter one) right to left."""
-    rows: list[list[TextLine]] = []
-    span = (0.0, 0.0)
-    for line in sorted(lines, key=lambda line: (line.bbox[1] + line.bbox[3]) / 2):
-        top, bottom = line.bbox[1], line.bbox[3]
-        overlap = min(bottom, span[1]) - max(top, span[0])
-        if rows and overlap > 0.5 * min(bottom - top, span[1] - span[0]):
-            rows[-1].append(line)
-            span = (min(top, span[0]), max(bottom, span[1]))
-        else:
-            rows.append([line])
-            span = (top, bottom)
-    return [line for row in rows for line in sorted(row, key=lambda line: -line.bbox[2])]
+    """Read down the page, then right to left within a row of separate fragments."""
+    rows = []
+    entries = [(line.bbox, line) for line in lines]
+    for box, line in sorted(entries, key=lambda item: item[0][1] + item[0][3]):
+        # A tall fragment must not connect two consecutive lines into one
+        # RTL row. Require every pair in a row to be side by side.
+        if not rows or not all(_side_by_side(box, other) for other, _ in rows[-1]):
+            rows.append([])
+        rows[-1].append((box, line))
+    return [line for row in rows for _, line in sorted(row, key=lambda item: -item[0][2])]
+
+
+def _side_by_side(a, b) -> bool:
+    across = min(a[2], b[2]) - max(a[0], b[0])
+    down = min(a[3], b[3]) - max(a[1], b[1])
+    return (across <= .1 * min(a[2] - a[0], b[2] - b[0])
+            and down > .5 * min(a[3] - a[1], b[3] - b[1]))
+
+
+def _place_margin_notes(lines: list[TextLine]) -> list[TextLine]:
+    """Attach displaced short notes to spanning rows without sorting the manuscript anew."""
+    if not 6 <= len(lines) <= 512:
+        return lines
+    if any(not line.boundary for line in lines):
+        return lines
+    boxes = [line.bbox for line in lines]
+    left = min(b[0] for b in boxes)
+    width = max(b[2] for b in boxes) - left
+    body = [i for i, (x, _, end, _) in enumerate(boxes) if end - x >= .55 * width]
+    # Leave columns and non-linear layouts in the detector's order.
+    if width <= 0 or len(body) < 5 or body != sorted(body, key=lambda i: boxes[i][1] + boxes[i][3]):
+        return lines
+
+    positions = {}
+    for i, (x, top, end, bottom) in enumerate(boxes):
+        if end - x > .2 * width or (x < left + .7 * width and end > left + .3 * width):
+            continue
+        # Only intervene on an actual jump past a completely separate row.
+        if not any((j < i and boxes[j][1] > bottom) or (j > i and boxes[j][3] < top) for j in body):
+            continue
+        best = .5
+        for j in body:
+            a, b, c, d = boxes[j]
+            if (a < end and x < c) or min(d - b, bottom - top) <= 0:
+                continue
+            overlap = (min(d, bottom) - max(b, top)) / min(d - b, bottom - top)
+            if overlap > best:
+                best = overlap
+                positions[i] = (j, -1 if x >= c else 1)
+    if not positions:
+        return lines
+    order = sorted(range(len(lines)), key=lambda i: (positions.get(i, (i, 0)), boxes[i][1] + boxes[i][3], -boxes[i][2]))
+    return [lines[i] for i in order]
 
 
 def crop_line(gray, polygon: Sequence[Point]):
@@ -180,7 +219,7 @@ class KrakenBllaSegmenter:
         detected = [TextLine(tuple(map(tuple, line.baseline or ())), tuple(map(tuple, line.boundary or ())))
                     for line in lines]
         if self.name == "kraken-own":
-            return _separate_manuscript_lines(detected, image.size)
+            return _place_margin_notes(_separate_manuscript_lines(detected, image.size))
         return detected
 
 
