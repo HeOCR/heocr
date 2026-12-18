@@ -114,6 +114,7 @@
 | **D2o** | Opt-in geometry routing for a single handwritten line. Prefer the selected handwriting reader when a wide single-frame image contains one text band. | D2l |
 | **D2q** | Opt-in reduced character language model weight for NC handwriting line recognition. Apply it to line crops and lines cut from handwritten pages. | D2l, D2n |
 | **D2r** | Opt-in handwritten response bands on ruled worksheets and confidence-based page routing. Preserve source boxes and report the limited reading scope. | D2l, D2m |
+| **D2r1** | Detect regular notebook ruling and read handwritten rows before horizontal table recovery. Honour the selected line reader. | D2r, D2v |
 | **D2s** | Optional sheet rectification before handwriting line detection, with line boxes mapped to the source. | D2r |
 | **D2t** | Guard opt-in handwriting routing against machine-readable codes and dominant print. Require page and line confidence before replacing ordinary OCR. | D2r, D2s |
 | **D2u** | Compare ordinary OCR with original and rectified handwriting readings behind an explicit mode. Preserve code checks and report response-only coverage. | D2t |

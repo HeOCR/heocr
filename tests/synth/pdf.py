@@ -154,6 +154,7 @@ class PdfPage:
     inherit: tuple[str, ...] = ()  # "MediaBox" and/or "CropBox": written on the parent /Pages node, not on the page
     # Same-page XYZ destinations for synthetic reciprocal annotations.
     links: list[tuple[tuple[float, float, float, float], tuple[float, float]]] = field(default_factory=list)
+    rgb_rasters: bool = False  # preserve pen colour when the scan is a colour image
 
 
 def lines_block(texts: list[str], *, right: float = 545.0, top: float = 780.0, leading: float = 18.0, size: float = 12.0) -> list[TextLine]:
@@ -258,9 +259,11 @@ def make_pdf(pages: list[PdfPage], *,
         for n, (x, y, w, h, picture) in enumerate(page.rasters):
             import zlib
 
-            gray = picture.convert("L")
-            data = zlib.compress(gray.tobytes())
-            extra = f"/Type /XObject /Subtype /Image /Width {gray.size[0]} /Height {gray.size[1]} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode "
+            raster = picture.convert("RGB" if page.rgb_rasters else "L")
+            space = "DeviceRGB" if page.rgb_rasters else "DeviceGray"
+            data = zlib.compress(raster.tobytes())
+            extra = (f"/Type /XObject /Subtype /Image /Width {raster.width} /Height {raster.height} "
+                     f"/ColorSpace /{space} /BitsPerComponent 8 /Filter /FlateDecode ")
             image = new(stream(data, extra))
             xobjects.append(f"/Ra{n} {image} 0 R")
             content.append(f"q {w:g} 0 0 {h:g} {x:g} {y:g} cm /Ra{n} Do Q")

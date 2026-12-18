@@ -1276,7 +1276,43 @@ Explicit `force`, `auto` and `confident` modes keep their own routing rules.
 Check `hw_page_auto.veto` for a blocked decision. These checks can miss small or damaged codes and
 can keep handwriting on the print path. The ruled path still reads responses only.
 
-By default, ordinary Hebrew OCR compares printed text with handwritten responses on ruled
+For a single ruled notebook page, use `heocr page.pdf`. HeOCR looks for regularly spaced
+guides that cross most of the page. One faint margin line near an edge is allowed.
+Interior dividers still block the notebook route. Where ink crosses a guide, HeOCR looks
+for a gap between strokes before cutting the next line. Use `--no-join-paragraphs`
+for separate lines in plain text. Wide gaps between words can stay on one line.
+Scans with an unusable OCR layer get the same notebook check as image-only pages.
+When only part of the ruling survives, HeOCR can use the spacing of blue pen strokes
+to locate the lines. This fallback needs a colour scan. When blue ink, stroke variation
+and guide spacing agree strongly, a reading can qualify with 55% character support.
+The reader must return text for every projected row. At least ten lines must have
+high confidence, and they must outnumber the rest. Otherwise the usual thresholds apply.
+Spreads and sparse notes can still be missed.
+
+`heocr --hw-nc page.pdf` uses the separately installed **non-commercial** line reader
+for the same notebook check. Reserve `--hw-nc-line` for an image of one cropped line.
+
+For numeric notebook diagnostics, run
+`HEOCR_NOTEBOOK_DIAGNOSTICS=1 heocr page.pdf 2>&1 >/dev/null | grep '^HEOCR_NOTEBOOK '`.
+The command discards the transcription and filters standard error to just the diagnostic
+records. Each record contains numeric values for one page, including the rule and table
+counts, recognition support and thresholds. A score of `-1` means unavailable or untested.
+`scan_layer=1` identifies a scan with a text layer selected for OCR. When `projection=1`,
+compare `guides` with `projection_min` and `ink_span` with `span_min`. The ordinary guide
+count and span thresholds only apply to cutting by the rules themselves.
+The optional geometry probe can add processing time. It does not change the routing criteria.
+
+If `tried=1` and `model_loaded=0`, the line reader could not start. The document carries
+`handwriting_reader_unavailable`. Check `load_error` for the cause (1 for missing or
+unverified weights, 2 for an import failure, 3 for other initialization errors).
+Release wheels include the default reader. A source checkout can reuse the same
+pinned weights from an installed wheel in that Python environment. If neither copy
+is available, install the default reader explicitly with
+`python -m heocr --download-model heocr-reader-handwriting-v1.2`. For `--hw-nc`,
+install the separate non-commercial bundle with
+`python -m heocr --download-model heocr-reader-handwriting-nc`.
+
+By default, ordinary Hebrew OCR also compares printed text with handwritten responses on ruled
 worksheets. It tries the original page and a straightened view using the bundled handwriting
 reader. A winning response reading omits printed prompts and marks that limitation in the
 document. Use `--no-hw-auto-page` or `handwriting_auto_page=False` to preserve ordinary OCR.

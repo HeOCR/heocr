@@ -3304,19 +3304,48 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     """Read a page by OCR. With page-level handwriting routing on (``HandwritingPageConfig(mode="auto")``), a page
     the geometry gate finds handwritten and whose print reading is weak is read again line by line
     (``heocr.handwriting_page.reconsider``); every other page is read exactly as without it."""
-    if doc._form_catalog is not None and page_class == "T5":
-        source = rendered if rendered is not None else _render(page)
-        match = doc._form_catalog.register(source[0], width, height)
-        if match is not None:
-            signals["form_registration"] = match
-    if doc._hw_page_auto is None or page_class != "T5":
+    notebook = getattr(doc, "_hw_notebook", None)
+    diagnostics = getattr(doc, "_hw_diagnostics", None)
+    # A scanner can add a bad invisible text layer. These scans have already
+    # been sent for OCR, but are not image-only T5 pages. Limit the extra
+    # trial to notebooks. Never reconsider a usable native text layer.
+    scan_layer = (notebook is not None and page_class != "T5"
+                  and (page_class == "T4" or signals.get("image_coverage", 0) >= PAGE_IMAGE))
+    automatic = page_class == "T5" and doc._hw_page_auto is not None
+    trial = notebook is not None and (scan_layer or page_class == "T5")
+    register = doc._form_catalog is not None and (page_class == "T5" or scan_layer)
+    if not (automatic or trial or register or diagnostics is not None):
         _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
         return
     from heocr import handwriting_page
 
     image, scale = rendered if rendered is not None else _render(page)
+    match = doc._form_catalog.register(image, width, height) if register else None
+    if match is not None:
+        trial = False
+        if not scan_layer:
+            signals["form_registration"] = match
     first = len(doc.blocks), len(doc.unread), len(doc.pages)
-    judged = handwriting_page.gate(doc, image, signals)
+    judged = automatic and handwriting_page.gate(doc, image, signals)
+    if diagnostics is not None:
+        from heocr.handwriting_notebook import probe
+
+        veto = signals.get("hw_page_auto", {}).get("veto")
+        diagnostics[index] = probe(image, scale)
+        diagnostics[index].update(enabled=int(notebook is not None), form=int(match is not None),
+                                  scan_layer=int(scan_layer), nc=int(bool(doc._handwriting_nc)), tried=0,
+                                  code=int(veto == "code"), code_unavailable=int(veto == "code_check_unavailable"))
+    # A wide space in the writing can make notebook rules look like table
+    # rows. Check before a table reading vetoes all handwriting hypotheses.
+    if trial and (judged or not automatic) and "form_registration" not in signals:
+        record = Page(index, width, height, page_class, "ocr", dict(signals),
+                      {"chars_total": text.chars_total}, list(flags))
+        if page_class == "T4":
+            record.flags.append("text_layer_ignored")
+        elif page_class == "T3":
+            record.flags.append("text_layer_ignored_broken_mapping")
+        if handwriting_page.read_notebook(doc, image, record, scale, notebook):
+            return
     before = copy.deepcopy(signals), list(flags)
     _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
     if judged:

@@ -47,7 +47,7 @@ import hashlib
 import math
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, Protocol, Sequence
 
@@ -500,6 +500,7 @@ class HandwritingPageReader:
     nc_tool: str | None = None
     nc_pins: dict | None = None
     rectification: str | None = None
+    load_error: int = 0
 
     def _flat_read(self, doc, image) -> tuple[PageReading, list[list[float]]] | None:
         """Try the pinned sheet model. Reject a bad map for the entire page, never drop individual lines."""
@@ -547,8 +548,16 @@ class HandwritingPageReader:
                         half_char_lm=self.config.reader_nc_half_char_lm)
                 else:
                     self.reader = load_line_reader(self.config.reader_model, self.config.reader_sha256)
-            except Exception:
-                # Backend import, version and weight errors: the page is unread (force) or takes ordinary OCR (auto).
+            except Exception as exc:
+                from heocr.models import ModelError
+
+                # Remember only the category, never paths or backend messages.
+                if isinstance(exc, (ModelError, FileNotFoundError)):
+                    self.load_error = 1
+                elif isinstance(exc, ImportError):
+                    self.load_error = 2
+                else:
+                    self.load_error = 3
                 self.segmenter, self.reader, self.load_failed = None, None, True
 
     def read(self, doc, image, *, mapped_only=False) -> tuple[str, list]:
@@ -634,9 +643,10 @@ def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPa
     from heocr.ocr.tesseract import OcrResult
 
     config, segmenter = reader.config, reader.segmenter
+    responses_only = config.segmenter == "ruled" and segmenter.name != "notebook"
     if segmenter.sha256 is not None:
         doc.components[f"handwriting_segmenter:{segmenter.name}"] = f"sha256:{segmenter.sha256}"
-    if config.segmenter == "ruled":
+    if responses_only:
         page.flags.append("handwriting_responses_only")
     if getattr(segmenter, "version", None):
         doc.components["kraken"] = segmenter.version
@@ -668,7 +678,7 @@ def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPa
     if reader.last.lines_unread_time and "time_limit_reached" not in doc.flags:
         doc.flags.append("time_limit_reached")
     short, outside = short_for_ink(gray, OcrResult(readings))
-    if config.segmenter == "ruled":
+    if responses_only:
         doc.unread.append(Unread(scope="page", page=page.index, reason="handwriting_responses_only",
                                  detail="Only response bands were read. Check other content outside the guides."))
     if short:
@@ -677,7 +687,7 @@ def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPa
                                  detail=f"{outside:.0%} of the ink lies outside every OCR line"))
     page.signals.update(render_dpi=dpi, ocr_engine=ENGINE)
     page.coverage.update(chars_read=0, chars_ocr=sum(len(read.text) for read in readings),
-                         ink_outside_ocr_share=outside, status="partial" if short or config.segmenter == "ruled" else "ocr")
+                         ink_outside_ocr_share=outside, status="partial" if short or responses_only else "ocr")
     page.route = "ocr"
     doc.pages.append(page)
 
@@ -811,6 +821,64 @@ def _confidence_votes(reading: PageReading) -> tuple[int, int, int]:
             count += 1
             supported += length
     return count, supported, total
+
+
+def _notebook_support_percent(evidence, confident, read):
+    # Faint ruling can leave difficult crops even when the writing itself
+    # follows the guides. Accept a smaller character majority only if every
+    # projected row was read and a majority of lines are confident.
+    if (evidence["projection"] and evidence["blue_share"] >= .85
+            and evidence["agreement"] >= .9 and evidence["score"] >= .9
+            and read == evidence["ink_rows"] and confident >= 10 and 2 * confident > read):
+        return 55
+    return 60 if confident >= 12 else 70
+
+
+def read_notebook(doc: Document, image, page: Page, scale: float, reader: HandwritingPageReader) -> bool:
+    """Commit only a supported notebook reading. Otherwise leave print and worksheet routing intact."""
+    if time_up(doc):
+        return False
+    from heocr.handwriting_notebook import NotebookSegmenter, notebook_lines
+
+    metrics = doc._hw_diagnostics.get(page.index, {}) if doc._hw_diagnostics is not None else {}
+    metrics.update(tried=1, confidence_min=.85, confident_min=5)
+    lines = notebook_lines(image, metrics)
+    if not lines:
+        return False
+    gray = image.convert("L")
+    # Only the ordinary image-only route already checked codes in gate().
+    if reader.config.reader_nc or page.page_class != "T5":
+        try:
+            if _contains_code(gray):
+                metrics["code"] = 1
+                return False
+        except Exception:
+            metrics["code_unavailable"] = 1
+            return False
+    reader._load()
+    metrics.update(model_loaded=int(reader.reader is not None), load_error=reader.load_error)
+    if reader.reader is None:
+        if "handwriting_reader_unavailable" not in doc.flags:
+            doc.flags.append("handwriting_reader_unavailable")
+        return False
+    # Share the model, never the page-specific guides or last reading.
+    trial = replace(reader, config=replace(reader.config, rectify=False), segmenter=NotebookSegmenter(lines))
+    status, readings = trial.read(doc, gray)
+    metrics.update(read=len(readings), timeout=int(time_up(doc)))
+    if not readings or time_up(doc) or trial.last.lines_unread_time:
+        return False
+    count, supported, total = _confidence_votes(trial.last)
+    percent = _notebook_support_percent(metrics, count, len(readings))
+    metrics.update(confident=count, support=supported / max(total, 1),
+                   strong_projection=int(percent == 55), support_min=percent / 100)
+    if count < metrics["confident_min"] or total <= 0 or 100 * supported < percent * total:
+        return False
+    page.flags.extend([status, "handwriting_notebook"])
+    page.signals["hw_page_auto"] = {"gate": "notebook", "handwritten": True, "routed": True,
+                                   "confident_lines": count, "confident_weight": supported, "total_weight": total}
+    page.signals["handwriting_page"] = {"segmenter": "notebook", **trial.last.counts()}
+    _append(doc, page, gray, scale, trial, readings)
+    return True
 
 
 def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], before: tuple[dict, list],
