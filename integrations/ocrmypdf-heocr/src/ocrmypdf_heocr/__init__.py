@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 
-import heocr
 from ocrmypdf import hookimpl
 from ocrmypdf.builtin_plugins.tesseract_ocr import TesseractOcrEngine
 from ocrmypdf.exceptions import BadArgsError, SubprocessOutputError
@@ -18,6 +19,25 @@ from .layout import render
 
 _log = logging.getLogger(__name__)
 _lock = Lock()
+_worker_python = os.environ.get("OCRMYPDF_HEOCR_PYTHON")
+if not _worker_python:
+    import heocr
+
+
+def _worker(*args):
+    # Paperless and HeOCR need different native barcode libraries. Pass only
+    # paths and runtime settings, never the web app's secrets or this switch.
+    allowed = ("PATH", "HOME", "TMPDIR", "LANG", "TESSDATA_PREFIX", "OMP_THREAD_LIMIT")
+    try:
+        return subprocess.run(
+            [_worker_python, "-I", "-m", "ocrmypdf_heocr.worker", *args],
+            env={key: os.environ[key] for key in allowed if key in os.environ},
+            check=True,
+            stdout=subprocess.PIPE,
+            text=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise SubprocessOutputError("HeOCR worker failed") from exc
 
 
 def _read(path):
@@ -46,12 +66,13 @@ def _read(path):
 
 class HeOcrEngine(OcrEngine):
     @staticmethod
+    @lru_cache(maxsize=1)
     def version():
-        return heocr.__version__
+        return _worker("--version") if _worker_python else heocr.__version__
 
     @staticmethod
     def creator_tag(options):
-        return f"HeOCR {heocr.__version__}"
+        return f"HeOCR {HeOcrEngine.version()}"
 
     def __str__(self):
         return self.creator_tag(None)
@@ -67,6 +88,9 @@ class HeOcrEngine(OcrEngine):
 
     @staticmethod
     def generate_hocr(input_file, output_hocr, output_text, options):
+        if _worker_python:
+            _worker(input_file, output_hocr, output_text)
+            return
         with Image.open(input_file) as image:
             size = image.size
             dpi = image.info.get("dpi", (300, 300))

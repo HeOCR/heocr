@@ -1,0 +1,1 @@
+- **Search Hebrew scans in Paperless-ngx.** The OCRmyPDF integration now includes a Docker Compose example that runs HeOCR locally and preserves the worker’s barcode dependencies.
