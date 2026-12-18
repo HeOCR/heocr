@@ -129,11 +129,66 @@ def repair_lines(gray, result):
     return (OcrResult(rows, result.line_model_sha256) if split or joined else result), split, joined
 
 
-def _word_change(gray, source, text):
+def _colon_gap(gray, right, left):
+    """Look for two aligned dots outside the Hebrew word box, closer to it than to the next word."""
+    h = min(_height(right), _height(left))
+    top, bottom = max(left[1], right[1]), min(left[3], right[3])
+    if h < 10 or bottom - top < .65 * h or not .25 * h <= right[0] - left[2] <= 1.5 * h:
+        return False
+    y = min(left[1], right[1])
+    ink = _ink(gray, (left[2], y, right[0], max(left[3], right[3])))
+    if ink is None:
+        return False
+    rows = np.flatnonzero(np.diff(np.r_[False, ink.any(axis=1), False]))
+    if len(rows) != 4:
+        return False
+    a, b, c, d = rows
+    # Ascenders and descenders can shift the word boxes. Both dots must
+    # sit in the strip common to the two words.
+    if y + a < top or y + d > bottom or not .08 * h <= c - b <= .45 * h:
+        return False
+    dots = []
+    for band in (ink[a:b], ink[c:d]):
+        cols = np.flatnonzero(band.any(axis=0))
+        width = cols[-1] - cols[0] + 1
+        if not (2 <= width <= .3 * h and 2 <= len(band) <= .3 * h
+                and len(cols) == width and band.sum() >= .45 * width * len(band)):
+            return False
+        dots.append((cols[0], cols[-1]))
+    (x, r), (u, v) = dots
+    gap = ink.shape[1] - 1 - max(r, v)
+    return max(x, u) <= min(r, v) and 0 < gap < min(x, u)
+
+
+def _join_colon(gray, source, tokens, seen, got):
+    """Require the same colon in both readings and intact Hebrew words on both sides."""
+    if len(got) != len(seen) + 1 or got.count(":") != 1:
+        return None
+    i = got.index(":") - 1
+    if not 0 < i < len(seen) - 1 or not all(_HEBREW.fullmatch(got[j]) for j in (i - 1, i, i + 2)):
+        return None
+    joined = got[:i] + [got[i] + ":"] + got[i + 2:]
+    # Allow a final period only in the line reading. Leave it untouched.
+    if joined != seen and not (joined[:-1] == seen[:-1] and joined[-1] == seen[-1] + "."):
+        return None
+    prev, word, following = source.words[i - 1:i + 2]
+    if any(w.confidence < 85 or w.inserted or w.unconfirmed for w in (prev, word, following)):
+        return None
+    if prev.bbox[0] <= word.bbox[2] or not _colon_gap(gray, word.bbox, following.bbox):
+        return None
+    return tokens[i].start(), tokens[i + 1].end(), seen[i]
+
+
+def _word_change(gray, source, line):
+    text = line.text
     original = source.words
     tokens = list(re.finditer(r"\S+", text))
     seen = [word.text for word in original]
     got = [token[0] for token in tokens]
+    if (" : " in text and line.direction == "rtl" and not line.number_boxes
+            and (not line.words or line._word_source is not None)
+            and (edit := _join_colon(gray, source, tokens, seen, got))):
+        return edit
     if len(seen) < 2 or abs(len(seen) - len(got)) != 1 or "".join(seen) != "".join(got):
         return None
     # Align an otherwise identical line from both ends. At least one exact word anchors the disagreement.
@@ -175,7 +230,7 @@ def repair_words(gray, blocks, sources, scale):
         edits = Counter()
         for line in block.lines:
             source = sources.get(id(line))
-            if source is None or line._inserted or not (edit := _word_change(gray, source, line.text)):
+            if source is None or line._inserted or not (edit := _word_change(gray, source, line)):
                 continue
             start, end, replacement = edit
             before = line.text[start:end]

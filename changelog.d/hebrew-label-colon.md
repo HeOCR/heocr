@@ -1,0 +1,1 @@
+- **Keep a colon with its Hebrew label on scans.** When the line reader separates a colon, OCR checks the page reading and the positions of both printed dots before removing the space. The repair is logged and can be disabled with `--no-repairs`.

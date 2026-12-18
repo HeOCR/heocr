@@ -67,3 +67,29 @@ def png(image):
     buf = BytesIO()
     image.save(buf, "PNG", dpi=(192, 192))
     return buf.getvalue()
+
+
+def label_row(*, dots=((11, 4), (11, 10)), offset=0):
+    """Two dots between a label and its value, outside both word boxes."""
+    source = row("מדור אחסון: חלפים בלבד", 72)
+    for word in source.words[2:]:
+        x, y, r, b = word.bbox
+        word.bbox = [x - 12, y + offset, r - 12, b + offset]
+    source = line(source.words)
+    image = draw_page([source])
+    draw = ImageDraw.Draw(image)
+    edge = source.words[2].bbox[2]
+    for dx, dy in dots:
+        draw.rectangle((edge + dx, 72 + dy, edge + dx + 2, 74 + dy), fill=0)
+    return image, source
+
+
+def letter_with_label():
+    """Add a label below the heading without changing the other word and row cases."""
+    image, raw, corrected, drafts = letter()
+    label_image, label = label_row()
+    image.paste(label_image.crop((0, 72, image.width, 88)), (0, 72))
+    raw.insert(1, label)
+    corrected.insert(2, label)
+    drafts[label.text] = label.text.replace(":", " :")
+    return image, raw, corrected, drafts
