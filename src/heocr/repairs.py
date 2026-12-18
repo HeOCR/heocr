@@ -259,6 +259,14 @@ OCR_HEADER_GRAPHIC = Rule(
     evidence="The isolated mark spans both lines and has a dense core and at least five large enclosed spaces.",
 )
 
+OCR_CELL_FINAL_NUN = Rule(
+    rule_id="ocr_cell_final_nun",
+    reason="The lower edge of a table cell can clip a final nun, leaving what looks like a second vav.",
+    example=("חלוו", "חלון"),
+    formats=("ocr",),
+    evidence="Two narrow stems start together. Only the last extends below the other letters to the crop edge.",
+)
+
 OCR_SMALL_HEADING = Rule(
     rule_id="ocr_small_heading",
     reason="A tiny stretched heading can break into weak fragments in page OCR.",
@@ -459,7 +467,7 @@ RULES: dict[str, Rule] = {
                  LATIN_WRAP_BRACKETS, HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
                  OCR_ADMIN_MARKS, OCR_UNDERLINED_COMMA, OCR_CONTACT_FIELDS, OCR_CONTACT_SEPARATORS,
                  OCR_DETACHED_HEH, OCR_LATIN_PARENTHESES, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING, OCR_HEADING_LETTERS,
-                 OCR_HEADER_GRAPHIC, OCR_STAMP_BORDER, OCR_SMALL_HEADING,
+                 OCR_HEADER_GRAPHIC, OCR_STAMP_BORDER, OCR_SMALL_HEADING, OCR_CELL_FINAL_NUN,
                  OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
 }

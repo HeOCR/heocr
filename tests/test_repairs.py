@@ -92,6 +92,7 @@ class RuleListTest(unittest.TestCase):
                 repairs.OCR_HEADING_LETTERS,
                 repairs.OCR_HEADER_GRAPHIC,
                 repairs.OCR_SMALL_HEADING,
+                repairs.OCR_CELL_FINAL_NUN,
                 repairs.OCR_STAMP_BORDER,
                 repairs.OCR_SCAN_WORD_BOUNDARIES,
                 repairs.OCR_RTL_NUMBER_COMMAS,

@@ -85,6 +85,7 @@
 | **D2e34** | Prefer an installed, SHA-256-verified heocr-reader-pointed v1.1 on the pointed route. Preserve the v1.0 download, print fallback and confidence limit. | D2e31 |
 | **D2e35** | Pin the published heocr-reader-pointed v1.1 download. Keep v1.0 usable by exact name and from existing offline caches. | D2e34 |
 | **D2e36** | Use a verified installed specialist for modern table cells while keeping the page reader for surrounding prose. | D2e35 |
+| **D2e36a** | Check a possible clipped final nun against its neighbouring vav at the bottom of a ruled cell. | D2e36 |
 | **D2e37** | Use positioned page words to recover contact field order and email separators on modern Hebrew scans. | D2e36 |
 | **D2e38** | Provide Hebrew recognition in OCR-D workspaces with PAGE-XML line and word polygons, logical RTL text and pinned model resources. | D2e, D2f |
 | **D2e39** | Export logical Hebrew reading order and pixel boxes as native hOCR and ALTO XML from the CLI and Python. | D2e38 |
@@ -149,6 +150,7 @@ Each rule needs its evidence before it fires, and logs what it changed.
 | `ocr_boundary_punctuation` | Detached punctuation ink lies between two independently matched words, and a reread of the same line crop confirms the mark at that boundary. | insert or replace one period, comma, colon or semicolon | D2e25 |
 | `ocr_paired_quotes` | A Hebrew phrase has an opening quote inside parentheses. Both ends show matching pairs of raised strokes immediately inside the parentheses. | restore the closing quote in the same form as the opening quote | D2e44 |
 | `ocr_heading_letters` | Both readers agree on a larger repetition with the same opening words. An isolated glyph in the heading has a wider roof than a similar-height example of the narrow letter. The lower stroke distinguishes resh from kaf. | restore ו → ר or נ → כ without changing word boundaries | D2e42a |
+| `ocr_cell_final_nun` | A Hebrew word ends in two vav shapes in the last line of a ruled cell. Only the left stem extends below the common baseline to the crop boundary. | change the last vav to final nun and flag the cell | D2e36a |
 | `ocr_small_heading` | Two smoothed, narrowed crops agree on the Hebrew reading of a weak opening line. It retains the first fragment and matches the number and widths of the printed word groups. | replace the fragmented reading and log the full original line | D2e42b |
 | `ocr_header_graphic` | A low-confidence pair of digits in a fallback reading spans two aligned Hebrew heading rows. Two ink thresholds show one dense shape with at least five large holes and no narrow join across its centre. | omit the spurious prefix and record the original reading | D2e49 |
 | `ocr_stamp_border` | A weak stack of aligned fragments on a pale stamp leaves only a 1. The original scan shows a continuous frame edge through that box and the adjacent fragments. Cleaning breaks the edge. | omit the stray 1 and retain the original reading in the repair log | D2e49a |
