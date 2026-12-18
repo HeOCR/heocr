@@ -5129,6 +5129,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 signals["ocr_detached_heh"] = letters
         if review_admin_marks:
             from heocr.ocr.contact_fields import review as review_contacts, review_separators
+            from heocr.ocr.heading_letters import review as review_heading_letters
             from heocr.ocr.latin_parentheses import review as review_latin_parentheses
             from heocr.ocr.paired_quotes import review as review_quotes
             from heocr.ocr.repeated_heading import review as review_headings
@@ -5151,6 +5152,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 flags = flags + ["ocr_paired_quotes"]
                 signals["ocr_paired_quotes"] = quotes
                 read += quotes
+            if review_heading_letters(gray, doc.blocks[first:], line_records.by_line):
+                flags = flags + ["ocr_heading_letters"]
+                signals["ocr_heading_letters"] = 1
             if headings := review_headings(doc.blocks[first:], line_records.by_line, gray.height):
                 flags = flags + ["ocr_repeated_heading"]
                 signals["ocr_repeated_heading"] = headings
