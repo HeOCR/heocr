@@ -5146,6 +5146,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             from heocr.ocr.latin_parentheses import review as review_latin_parentheses
             from heocr.ocr.paired_quotes import review as review_quotes
             from heocr.ocr.repeated_heading import review as review_headings
+            from heocr.ocr.small_heading import review as review_small_heading
             from heocr.ocr.underlined_comma import review as review_commas
 
             if contacts := review_contacts(doc.blocks[first:], line_records.by_line):
@@ -5176,6 +5177,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 flags = flags + ["ocr_header_graphic"]
                 signals["ocr_header_graphic"] = 1
                 read -= removed
+            if not time_up(doc):
+                delta = review_small_heading(gray, doc.blocks[first:], line_records.by_line, doc._crnn)
+                if delta is not None:
+                    flags = flags + ["ocr_small_heading"]
+                    signals["ocr_small_heading"] = 1
+                    read += delta
             if headings := review_headings(doc.blocks[first:], line_records.by_line, gray.height):
                 flags = flags + ["ocr_repeated_heading"]
                 signals["ocr_repeated_heading"] = headings

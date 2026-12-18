@@ -1,0 +1,1 @@
+- **Recover fragmented Hebrew headings in small, wide print.** HeOCR retries a weak opening line when the scan shows fewer words than OCR found. Both adjusted crops must agree with each other and the printed spacing. Use `--no-repairs` to keep the original reading.
