@@ -1,0 +1,1 @@
+- **Keep stamp borders out of the text on Hebrew scans.** HeOCR checks a stray 1 against the original scan when removing pale ink breaks a frame into fragments. The block records the correction. Use `--no-repairs` to keep the original reading.

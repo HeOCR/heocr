@@ -242,6 +242,15 @@ OCR_PAIRED_QUOTES = Rule(
     evidence="Matching pairs of raised strokes appear inside both parentheses of the same Hebrew phrase.",
 )
 
+OCR_STAMP_BORDER = Rule(
+    rule_id="ocr_stamp_border",
+    reason="Removing pale ink can split a stamp border into fragments that resemble a digit.",
+    example=("1", ""),
+    formats=("ocr",),
+    evidence="The original scan shows a continuous frame edge across a stack of otherwise empty lines. "
+             "The same stroke is broken in the cleaned image.",
+)
+
 OCR_HEADER_GRAPHIC = Rule(
     rule_id="ocr_header_graphic",
     reason="A decorative mark can be read as a number beside a two-line heading.",
@@ -441,7 +450,7 @@ RULES: dict[str, Rule] = {
                  LATIN_WRAP_BRACKETS, HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
                  OCR_ADMIN_MARKS, OCR_UNDERLINED_COMMA, OCR_CONTACT_FIELDS, OCR_CONTACT_SEPARATORS,
                  OCR_DETACHED_HEH, OCR_LATIN_PARENTHESES, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING, OCR_HEADING_LETTERS,
-                 OCR_HEADER_GRAPHIC,
+                 OCR_HEADER_GRAPHIC, OCR_STAMP_BORDER,
                  OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
 }

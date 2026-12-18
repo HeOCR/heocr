@@ -278,3 +278,84 @@ def covered(lines, patches: list[Patch]) -> list[list[float]]:
                     for p in patches):
                 out.append(list(word.bbox))
     return out
+
+
+def _border_ink(original, cleaned, patch, boxes):
+    """The stamp has a frame. Its left rule only breaks up after ink removal."""
+    import numpy as np
+
+    left, top, right, bottom = patch.bbox
+    width, height = right - left, bottom - top
+    if not (0 <= left < right <= original.width and 0 <= top < bottom <= original.height
+            and 0 < width <= 768 and height <= 768 and .5 * height <= width <= 2 * height):
+        return False
+    x, y, end, base = boxes[-1]
+    h = base - y
+    start, stop = boxes[0][1] - h // 2 - top, base + h // 2 - top
+    if not (0 < start < stop < height and stop - start >= .4 * height
+            and left <= x < end <= left + .2 * width and 2 <= end - x <= h / 2):
+        return False
+    # Follow the stroke beyond both ends of the stack. An isolated numeral
+    # beside a frame must not qualify just because a border is nearby.
+    ink = np.asarray(original.crop(patch.bbox).convert("L")) < 128
+    through = ink[start:stop].all(axis=0)
+    stroke = through[x - left:end - left]
+    if stroke.sum() < max(2, .5 * len(stroke)) or through[-(width // 5):].sum() < 2:
+        return False
+    if (ink[:start].mean(axis=1) >= .8).sum() < 2:
+        return False
+    kept = np.asarray(cleaned.crop((x, start + top, end, stop + top)).convert("L")) < 128
+    # A surviving fragment must overlap the rule within the digit box.
+    fragment = kept[y - top - start:base - top - start, stroke]
+    return bool(fragment.mean() >= .25 and (kept[:, stroke].mean(axis=0) < .9).all())
+
+
+def _fragment_stack(lines, scale):
+    """A close stack of aligned, single-character boxes with only a final 1 left."""
+    if (len(lines) < 4 or lines[-1].text != "1" or any(line.text for line in lines[:-1])
+            or any(line._inserted or line._scan_verified or line.number_boxes or line.words
+                   or len(line._words) != 1 for line in lines)):
+        return None
+    token, confidence = lines[-1]._words[0]
+    if token != "1" or not 0 <= confidence < STAMP_SURE:
+        return None
+    for line in lines[:-1]:
+        token, confidence = line._words[0]
+        if len(token) != 1 or token.isdecimal() or not 0 <= confidence < COVERED_BELOW:
+            return None
+    boxes = [tuple(round(v * scale) for v in line.bbox) for line in lines]
+    x, y, _, base = boxes[-1]
+    h = base - y
+    if not 8 <= h <= 96:
+        return None
+    for left, top, right, bottom in boxes:
+        if abs(left - x) > .1 * h or not .7 * h <= bottom - top <= 1.3 * h or not 0 < right - left <= 1.5 * h:
+            return None
+    if any(not 0 <= b[1] - a[3] <= h / 2 for a, b in zip(boxes, boxes[1:])):
+        return None
+    return boxes
+
+
+def review_border(blocks, patches, original, cleaned, scale):
+    """Reject a lone 1 from a stack of weak fragments along a stamp edge."""
+    from heocr import repairs
+
+    removed = 0
+    for block in blocks:
+        lines = block.lines
+        if (block.kind != "text" or (block.ocr or {}).get("engine") != "crnn"
+                or "covered_by_stamp" not in block.flags or "crnn_empty_line" not in block.flags
+                or block.checks or block.repairs or not lines or block.text != "\n".join(line.text for line in lines)):
+            continue
+        boxes = _fragment_stack(lines, scale)
+        if not boxes or not any(_border_ink(original, cleaned, patch, boxes)
+                                for patch in patches if patch.kind == "pale"):
+            continue
+        digit = lines[-1]
+        digit.text = ""
+        digit._scan_digits = ()
+        digit._words = ()
+        block.text = "\n".join(line.text for line in lines)
+        block.repairs.extend(repairs.record(repairs.OCR_STAMP_BORDER, Counter({("1", ""): 1})))
+        removed += 1
+    return removed
