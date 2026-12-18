@@ -5642,6 +5642,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
         unread_cells = 0
         psms: Counter = Counter()
         preserved = 0
+        final_nuns = Counter()
         checks = {"numbers": 0, "agreed": 0, "disagreed": 0, "read_by_number_model": 0}
         cell_numbers: list[dict] = []  # cells whose figures Tesseract and the line model read differently
         for row in grid.rows:
@@ -5815,6 +5816,14 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                         if cell_crnn:   # the text is Tesseract's again, and the cell says so
                             cell_crnn = False
                             cell_flags.remove("crnn_cell_read")
+                if cell_crnn and doc._rtl and doc.options.get("repairs", True) and "וו" in text:
+                    from heocr.ocr.cell_nun import clipped_nun
+
+                    corrected = clipped_nun(crop, result.lines, text)
+                    if corrected != text:
+                        final_nuns["ו", "ן"] += corrected.count("ן") - text.count("ן")
+                        text = corrected
+                        cell_flags.append(repairs.OCR_CELL_FINAL_NUN.rule_id)
                 first_kept = None
                 if flagger is not None:
                     first_kept = {"model": "crnn" if cell_crnn else engine.lang, "text": text,
@@ -5864,7 +5873,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 checks={**(checks if checks["numbers"] or checks["read_by_number_model"] else {}),
                         **({"number_readings": cell_numbers} if cell_numbers else {})} or None,
                 flags=flags + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else []) + _unsure_marks(lines_all),
-                repairs=_turned_marks(lines_all),
+                repairs=_turned_marks(lines_all) + repairs.record(repairs.OCR_CELL_FINAL_NUN, final_nuns),
             )
         )
     if pending_checks:

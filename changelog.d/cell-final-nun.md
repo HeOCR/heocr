@@ -1,0 +1,1 @@
+- Scanned Hebrew tables now distinguish a clipped final nun from an adjacent vav when the last stroke extends below the word to the cell edge.
