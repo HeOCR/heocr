@@ -1,0 +1,1 @@
+- **Distinguish ה from ח on Hebrew scans.** When the page and line readers disagree, OCR now checks the gap above the left stroke before restoring ה. The change is logged and can be disabled with `--no-repairs`.
