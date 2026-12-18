@@ -61,6 +61,14 @@ class SlantedQuotesTest(unittest.TestCase):
         self.row('בי"ס', 145, slopes=(-3,))
         self.assertEqual(self.run_review(), 0)
 
+    def test_keep_confident_typed_agreement_even_with_slanted_ink(self):
+        self.row("תנ״ך", 10)
+        line = self.row('בי"ס', 55, confidence=96)
+        self.assertEqual(self.run_review(), 0)
+        self.sources[id(line)].words[0].text = "בייס"
+        self.assertEqual(self.run_review(), 1)
+        self.assertEqual(line.text, "בי״ס")
+
     def test_require_local_witness_and_matching_size(self):
         self.row('בי"ס', 20)
         self.assertEqual(self.run_review(), 0)

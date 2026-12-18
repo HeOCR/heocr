@@ -77,7 +77,8 @@ def review(gray, blocks, sources):
                     if "״" in token:
                         if profile:
                             peers.append(profile)
-                    else:
+                    elif profile and (word.text != token or 0 <= word.confidence < 80):
+                        # Keep a confident literal quote when both readers agree.
                         pos = match.start() + token.index('"')
                         candidates.append((block, line, (pos,), (profile,)))
                 elif token == word.text and '"' in token and 0 <= word.confidence < 80:
