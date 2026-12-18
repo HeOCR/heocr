@@ -5015,6 +5015,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if signatories is not None:
             untabled = OcrResult(signatories, untabled.line_model_sha256)
             flags = flags + ["reading_order_ocr_signatories"]
+        if "reading_order_network" in flags and not rectified:
+            from heocr.ocr.letterhead import order_letterhead
+
+            letterhead = order_letterhead(untabled.lines, page_image.width, page_image.height)
+            if letterhead is not None:
+                untabled = OcrResult(letterhead, untabled.line_model_sha256)
+                flags = flags + ["reading_order_ocr_letterhead"]
     if gutter_reread and seams:
         from heocr.pdf.verified_gutters import split_line_crops
 
