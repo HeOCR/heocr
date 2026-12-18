@@ -8,7 +8,7 @@ import numpy as np
 from heocr.ocr import ordernet
 from heocr.pdf import scantables
 from heocr.pdf.tables import Rule
-from tests.synth.column_continuity import agenda, line, prose
+from tests.synth.column_continuity import agenda, line, prose, short_columns
 
 
 class HeadingTest(unittest.TestCase):
@@ -48,6 +48,56 @@ class HeadingTest(unittest.TestCase):
                 result = self.predict(rows)
                 self.assertEqual(len(result), 8)
                 self.assertEqual(result[0].words, rows[3].words[:2])
+
+
+class IntactHeadingTest(unittest.TestCase):
+    # The network reads the whole title and next right column before the
+    # short upper left. The two outside runs should not move.
+    jump = [0, 1, 2, 6, 7, 8, 9, 3, 4, 5, 10, 11, 12]
+
+    def predict(self, rows, order):
+        pieces, _ = ordernet.cut(rows)
+        self.assertEqual([p.number for p in pieces], list(range(len(rows))))
+        scores = np.full((len(rows), len(rows)), 4.0)
+        with (patch.object(ordernet, "scores", return_value=(scores, scores)),
+              patch.object(ordernet, "best_order", return_value=order.copy())):
+            return ordernet.in_order(rows, "unused")
+
+    def test_whole_heading_after_short_left_column(self):
+        rows = short_columns()
+        # Even a short last line belongs to the upper column.
+        rows[5] = line(("סוף", 434, 480), y=90)
+        expected = [id(w) for row in rows for w in row.words]
+        result = self.predict(rows, self.jump)
+        self.assertEqual([id(row) for row in result], [id(row) for row in rows])
+        self.assertEqual([id(w) for row in result for w in row.words], expected)
+
+    def test_ambiguous_crossings_retain_model_order(self):
+        for case in ("one column", "overlap", "mixed", "reordered", "no lower left", "no upper right",
+                     "sidebar", "narrow", "too few lines"):
+            with self.subTest(case=case):
+                rows, order = short_columns(), self.jump.copy()
+                if case == "one column":
+                    rows[6] = line(("שאלה", 664, 740), ("נוספת", 580, 657), y=140)
+                if case == "overlap":
+                    rows[5] = prose(480, 130)
+                if case == "mixed":
+                    order[5], order[7] = order[7], order[5]
+                if case == "reordered":
+                    order[7], order[8] = order[8], order[7]
+                if case == "no lower left":
+                    rows, order = rows[:10], order[:10]
+                if case == "no upper right":
+                    rows, order = rows[3:], [i - 3 for i in order[3:]]
+                if case == "sidebar":
+                    rows[10] = prose(920, 260)
+                if case == "narrow":
+                    rows[6] = line(("ב.", 506, 520), ("דיון", 480, 500), y=140)
+                if case == "too few lines":
+                    rows.pop(5)
+                    order = [0, 1, 2, 5, 6, 7, 8, 3, 4, 9, 10, 11]
+                result = self.predict(rows, order)
+                self.assertEqual([id(row) for row in result], [id(rows[i]) for i in order])
 
 
 class ProseTest(unittest.TestCase):
