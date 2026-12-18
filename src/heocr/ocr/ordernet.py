@@ -171,6 +171,51 @@ def best_order(before, after, rounds: int = 60) -> list[int]:
     return [int(k) for k in order]
 
 
+def _spanning_headings(pieces, order, height):
+    """Keep a short centred title between the two sets of columns it separates.
+
+    A space in the title can line up with the gutter. The network then reads its
+    right half and the prose below it before finishing the preceding left column.
+    Require both geometry and the original line sequence to contradict that jump.
+    """
+    positions = {}
+    for i, k in enumerate(order):
+        positions.setdefault(pieces[k].number, []).append(i)
+    for number, places in positions.items():
+        if len(places) != 2:
+            continue
+        first, last = places
+        if last - first < 7:
+            continue
+        right, left = pieces[order[first]], pieces[order[last]]
+        if not (0 < right.x0 - left.x1 <= height and min(len(right.words), len(left.words)) >= 2):
+            continue
+        middle = (right.x0 + left.x1) / 2
+        top, bottom = min(left.y0, right.y0), max(left.y1, right.y1)
+        above, below = [], []
+        for k in order[first + 1:last]:
+            piece = pieces[k]
+            if piece.number < number and piece.x1 < middle and piece.y1 < top:
+                above.append(k)
+            elif piece.number > number and piece.x0 > middle and piece.y0 > bottom:
+                below.append(k)
+            else:
+                break
+        else:
+            # The heading is inset at both ends. A row of two aligned cells is
+            # not a heading, nor is a fragment of a line crossing the boundary.
+            if (left.x0 - min((pieces[k].x0 for k in above), default=left.x0) < 2 * height
+                    or max((pieces[k].x1 for k in below), default=right.x1) - right.x1 < 2 * height):
+                continue
+            groups = [{pieces[k].number for k in group} for group in (above, below)]
+            if any(len(group) < 3 for group in groups):
+                continue
+            if any(positions[n][0] <= first or positions[n][-1] >= last for group in groups for n in group):
+                continue
+            order[first:last + 1] = [*above, order[first], order[last], *below]
+            break  # positions refer to the original permutation
+
+
 def in_order(lines, path: str):
     """The lines in reading order, cut where they run on over a space between columns; None when they stay as they are."""
     lines_ = [line for line in lines if line.words]
@@ -185,6 +230,7 @@ def in_order(lines, path: str):
     LAST.update(sureness(before, order))
     if LAST.get("least", 1.0) < UNSURE:
         return None
+    _spanning_headings(pieces, order, height)
     runs: list[list] = []  # pieces of one line that follow one another are one line again
     for k in order:
         piece = pieces[k]
