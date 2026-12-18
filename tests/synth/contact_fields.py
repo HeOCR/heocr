@@ -50,3 +50,12 @@ def divided_line(mail, web, *, arm=False):
     if arm:
         draw.rectangle((73, 14, 80, 16), fill=0)
     return page, OcrLine(" ".join(w.text for w in words), [10, 14, 435, 34], [94] * 5, words=words)
+
+
+def mailbox():
+    """An invented return address, with the line reader lowering two capitals."""
+    printed = "לתיבת Lab-8@ORCHARD.EXAMPLE בלבד"
+    words = [OcrWord(token, box, 94) for token, box in zip(
+        printed.split(), ([298, 10, 345, 26], [110, 10, 280, 26], [46, 10, 92, 26]), strict=True
+    )]
+    return OcrLine(printed, [46, 10, 345, 26], [94] * 3, words=words), printed.replace("ORCHARD", "OrCHArD")
