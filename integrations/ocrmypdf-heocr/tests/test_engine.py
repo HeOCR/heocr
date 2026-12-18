@@ -1,6 +1,5 @@
 """Offline tests using invented text and raster geometry only."""
 
-import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,6 +15,7 @@ from PIL import Image
 
 from ocrmypdf_heocr import HeOcrEngine, get_ocr_engine
 from ocrmypdf_heocr.layout import render
+from ocrmypdf_heocr.worker import recognize
 
 
 def document(*blocks):
@@ -105,7 +105,7 @@ class EngineTests(unittest.TestCase):
         Image.new("L", (600, 900), 255).save(self.raster, dpi=(144, 144))
 
     def generate(self):
-        HeOcrEngine.generate_hocr(self.raster, self.hocr, self.sidecar, None)
+        recognize(self.raster, self.hocr, self.sidecar, 45.0)
 
     def test_round_trip_through_ocrmypdf_parser(self):
         sentences = ["אחד <שניים> & שלוש", "עוד שורה"]
@@ -124,11 +124,11 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(path, self.raster)
             self.assertEqual(kwargs["ocr_lang"], "heb")
             self.assertIsNone(kwargs["vlm"])
-            self.assertEqual(os.getenv("HF_HUB_OFFLINE"), "1")
+            self.assertEqual(kwargs["time_limit"], 45.0)
             return doc
 
         with (
-            patch("ocrmypdf_heocr.heocr.extract", extract),
+            patch("ocrmypdf_heocr.worker.heocr.extract", extract),
             self.assertLogs("ocrmypdf_heocr", "WARNING"),
         ):
             self.generate()
@@ -142,7 +142,7 @@ class EngineTests(unittest.TestCase):
         self.assertIn("scan_res 144 144", self.hocr.read_text(encoding="utf8"))
 
     def test_blank_is_not_failure(self):
-        with patch("ocrmypdf_heocr.heocr.extract", return_value=document()):
+        with patch("ocrmypdf_heocr.worker.heocr.extract", return_value=document()):
             self.generate()
         self.assertFalse(HocrParser(self.hocr).parse().children)
         self.assertEqual(self.sidecar.read_bytes(), b"")
@@ -151,7 +151,7 @@ class EngineTests(unittest.TestCase):
         doc = document()
         doc.unread.append(SimpleNamespace(reason="ocr_failed"))
         with (
-            patch("ocrmypdf_heocr.heocr.extract", return_value=doc),
+            patch("ocrmypdf_heocr.worker.heocr.extract", return_value=doc),
             self.assertRaises(SubprocessOutputError),
         ):
             self.generate()
@@ -159,13 +159,65 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(BadArgsError):
             HeOcrEngine.generate_pdf(self.raster, None, None, None)
 
-    def test_restore_offline_settings_on_exception(self):
+    def test_invalid_page_is_an_explicit_failure(self):
+        doc = document()
+        doc.pages[0].width = 0
         with (
-            patch.dict(os.environ, {"HF_HUB_OFFLINE": "0"}),
-            patch("ocrmypdf_heocr.heocr.extract", side_effect=RuntimeError),
+            patch("ocrmypdf_heocr.worker.heocr.extract", return_value=doc),
+            self.assertRaisesRegex(SubprocessOutputError, "dimensions"),
         ):
-            os.environ.pop("HEOCR_NO_UPDATE_CHECK", None)
-            with self.assertRaises(RuntimeError):
-                self.generate()
-            self.assertEqual(os.getenv("HF_HUB_OFFLINE"), "0")
-            self.assertIsNone(os.getenv("HEOCR_NO_UPDATE_CHECK"))
+            self.generate()
+        self.assertFalse(self.sidecar.exists())
+
+    def test_hocr_line_text_has_spaces_but_no_trailing_space(self):
+        doc = document(Block("text", "פתיחה ABC 123 סוף", bbox=[0, 0, 250, 40]))
+        xml, text = render(doc, (300, 450), (72, 72))
+        (line,) = nodes(xml, "ocr_line")
+        self.assertEqual("".join(line.itertext()), text)
+        self.assertEqual([w.tail for w in line], [" ", " ", " ", None])
+
+    def test_brackets_do_not_span_neighbouring_words(self):
+        text = "אב (a b) גד"
+        doc = document(Block("text", text, bbox=[0, 0, 250, 40], direction="RTL"))
+        xml, sidecar = render(doc, (300, 450), (72, 72))
+        self.assertEqual(nodes(xml, "ocr_par")[0].get("dir"), "rtl")
+        self.assertEqual(sidecar, text)
+        tokens = nodes(xml, "ocrx_word")
+        self.assertEqual([w.text for w in tokens], text.split())
+        ordered = sorted(tokens, key=box)
+        self.assertEqual([w.text for w in ordered], ["גד", "(a", "b)", "אב"])
+        for first, second in zip(ordered, ordered[1:]):
+            self.assertLessEqual(box(first)[2], box(second)[0])
+
+    def test_marks_and_direction_controls_do_not_move_boxes(self):
+        def boxes(text, direction):
+            doc = document(
+                Block("text", text, bbox=[0, 0, 250, 40], direction=direction)
+            )
+            xml, sidecar = render(doc, (300, 450), (72, 72))
+            self.assertEqual(sidecar, text)
+            self.assertEqual(nodes(xml, "ocr_par")[0].get("dir"), "rtl")
+            return [box(w) for w in nodes(xml, "ocrx_word")]
+
+        self.assertEqual(boxes("שָׁלוֹם\u200f עולם", "unknown"), boxes("שלום עולם", "rtl"))
+
+    def test_subpixel_bands_keep_their_text_at_page_edges(self):
+        doc = document(Block("text", "א\nב", bbox=[299.7, 449.5, 300, 450]))
+        xml, text = render(doc, (300, 450), (72, 72))
+        self.assertEqual(text, "א\nב")
+        self.assertEqual(
+            [box(w) for w in nodes(xml, "ocrx_word")], [(299, 449, 300, 450)] * 2
+        )
+
+    def test_invalid_resolution_falls_back_as_a_pair(self):
+        for dpi in (
+            None,
+            (0, 0),
+            (144, None),
+            (72, -3),
+            (float("inf"), 100),
+            (0.1, 72),
+        ):
+            with self.subTest(dpi=dpi):
+                xml, _ = render(document(), (300, 450), dpi)
+                self.assertIn(b"scan_res 300 300", xml)

@@ -13,9 +13,9 @@ ocrmypdf --plugin ocrmypdf_heocr -l heb in.pdf out.pdf
 
 Use `--sidecar out.txt` for a UTF-8 transcript. Add `--skip-text` for mixed scanned and searchable documents. Use `--rotate-pages` or `--deskew` for crooked scans. OCRmyPDF handles these operations with its Tesseract helpers before recognition.
 
-Choose `heb` alone and keep the automatic OCR engine. Other language selections (including `heb+eng`) and explicit engine selections leave engine choice to OCRmyPDF. The output PDF's Creator field includes `HeOCR` when this engine ran. Keep the default fpdf2 renderer. The Tesseract-only sandwich renderer is unsupported.
+The plugin targets OCRmyPDF 17.12 and later in the 17.x series. Choose `heb` alone and keep the automatic OCR engine. Other language selections (including `heb+eng`) and explicit engine selections leave engine choice to OCRmyPDF. The output PDF's Creator field includes `HeOCR` when this engine ran. Keep the default fpdf2 renderer. The Tesseract-only sandwich renderer is unsupported.
 
-The plugin calls `heocr.extract` on each OCR raster, with the update check, model downloads and VLM disabled. It uses models installed locally. Page OCR runs serially in threaded mode while the plugin temporarily sets offline environment variables. OCRmyPDF's usual worker processes can run in parallel.
+Each OCR page runs in a child process with the update check, model downloads and VLM disabled. OCRmyPDF can run pages concurrently even in threaded mode. The child reads local weights, including those under `HEOCR_MODELS` or `XDG_CACHE_HOME`. Process startup counts toward `--tesseract-timeout` (180 seconds by default). Zero skips recognition. A timed-out page keeps its image and gets `[skipped page]` in the sidecar.
 
 ## Paperless-ngx
 

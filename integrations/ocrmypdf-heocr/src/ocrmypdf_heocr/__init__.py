@@ -5,34 +5,53 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
+import sys
 from functools import lru_cache
+from importlib.metadata import version
 from pathlib import Path
-from threading import Lock
 
 from ocrmypdf import hookimpl
 from ocrmypdf.builtin_plugins.tesseract_ocr import TesseractOcrEngine
 from ocrmypdf.exceptions import BadArgsError, SubprocessOutputError
 from ocrmypdf.pluginspec import OcrEngine
-from PIL import Image
-
-from .layout import render
 
 _log = logging.getLogger(__name__)
-_lock = Lock()
 _worker_python = os.environ.get("OCRMYPDF_HEOCR_PYTHON")
-if not _worker_python:
-    import heocr
 
 
-def _worker(*args):
-    # Paperless and HeOCR need different native barcode libraries. Pass only
-    # paths and runtime settings, never the web app's secrets or this switch.
-    allowed = ("PATH", "HOME", "TMPDIR", "LANG", "TESSDATA_PREFIX", "OMP_THREAD_LIMIT")
+def _worker(*args, timeout):
+    # Paperless needs a separate venv for its barcode library. Standalone
+    # installs can include the user's site-packages. Neither needs the cwd.
+    command = [_worker_python, "-I"] if _worker_python else [sys.executable, "-P"]
+    allowed = (
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "SYSTEMROOT",
+        "USERPROFILE",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LD_LIBRARY_PATH",
+        "TESSDATA_PREFIX",
+        "OMP_THREAD_LIMIT",
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "HEOCR_MODELS",
+        "XDG_CACHE_HOME",
+        "LOCALAPPDATA",
+    )
+    env = {key: os.environ[key] for key in allowed if key in os.environ}
+    env.update(HEOCR_NO_UPDATE_CHECK="1", HF_HUB_OFFLINE="1")
     try:
+        # Leave stderr connected to the caller for worker diagnostics.
         return subprocess.run(
-            [_worker_python, "-I", "-m", "ocrmypdf_heocr.worker", *args],
-            env={key: os.environ[key] for key in allowed if key in os.environ},
+            [*command, "-m", "ocrmypdf_heocr.worker", *args],
+            env=env,
             check=True,
+            timeout=timeout,
             stdout=subprocess.PIPE,
             text=True,
         ).stdout.strip()
@@ -40,35 +59,16 @@ def _worker(*args):
         raise SubprocessOutputError("HeOCR worker failed") from exc
 
 
-def _read(path):
-    # OCRmyPDF normally runs in page processes. Protect restoration for its
-    # threaded mode too, including when a caller already set either variable.
-    offline = {"HEOCR_NO_UPDATE_CHECK": "1", "HF_HUB_OFFLINE": "1"}
-    with _lock:
-        old = {k: os.environ.get(k) for k in offline}
-        try:
-            os.environ.update(offline)
-            return heocr.extract(
-                path,
-                ocr_lang="heb",
-                vlm=None,
-                ocr_try_turns=False,
-                ocr_straighten_photos=False,
-                ocr_photo_pieces=False,
-            )
-        finally:
-            for key, value in old.items():
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value
-
-
 class HeOcrEngine(OcrEngine):
     @staticmethod
     @lru_cache(maxsize=1)
     def version():
-        return _worker("--version") if _worker_python else heocr.__version__
+        if not _worker_python:
+            return version("heocr")
+        try:
+            return _worker("--version", timeout=30)
+        except subprocess.TimeoutExpired as exc:
+            raise SubprocessOutputError("HeOCR version check timed out") from exc
 
     @staticmethod
     def creator_tag(options):
@@ -88,29 +88,20 @@ class HeOcrEngine(OcrEngine):
 
     @staticmethod
     def generate_hocr(input_file, output_hocr, output_text, options):
-        if _worker_python:
-            _worker(input_file, output_hocr, output_text)
-            return
-        with Image.open(input_file) as image:
-            size = image.size
-            dpi = image.info.get("dpi", (300, 300))
-        doc = _read(Path(input_file))
-        if len(doc.pages) != 1:
-            raise SubprocessOutputError("HeOCR expected exactly one raster page")
-        for item in doc.unread:
-            if item.reason in {
-                "ocr_failed",
-                "ocr_call_failed",
-                "ocr_route_unavailable",
-                "time_limit",
-            }:
-                raise SubprocessOutputError(
-                    f"HeOCR could not read the page ({item.reason})"
+        # OCRmyPDF 17 maps the CLI and API option into this namespace.
+        timeout = getattr(getattr(options, "tesseract", None), "timeout", 180.0)
+        if timeout:
+            try:
+                _worker(
+                    input_file, output_hocr, output_text, str(timeout), timeout=timeout
                 )
-            _log.warning("HeOCR reported an unread region (%s)", item.reason)
-        xml, text = render(doc, size, dpi)
-        Path(output_hocr).write_bytes(xml)
-        Path(output_text).write_text(text, encoding="utf-8")
+                return
+            except subprocess.TimeoutExpired:
+                _log.warning("HeOCR exceeded %s seconds, skipping page", timeout)
+        # Match OCRmyPDF's Tesseract hOCR timeout convention, including
+        # clearing any partial files left by an interrupted worker.
+        Path(output_hocr).write_bytes(b"")
+        Path(output_text).write_text("[skipped page]", encoding="utf-8")
 
     @staticmethod
     def generate_pdf(input_file, output_pdf, output_text, options):

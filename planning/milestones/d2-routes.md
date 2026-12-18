@@ -86,6 +86,7 @@
 | **D2e39** | Export logical Hebrew reading order and pixel boxes as native hOCR and ALTO XML from the CLI and Python. | D2e38 |
 | **D2e40** | Read eScriptorium pages locally and write a new Hebrew transcription layer while preserving existing segmentation and text. | D2e, D2e38 |
 | **D2e41** | Run the OCRmyPDF engine in a local Paperless-ngx Compose stack and search imported scans in Hebrew. | D2e |
+| **D2e41a** | Honor OCRmyPDF page timeouts, isolate offline settings and preserve word spacing and bounds in Hebrew hOCR. | D2e41 |
 | **D2e42** | Repair a split Hebrew heading word when two separate lines on the page confirm the intact phrase in both readers. | D2e |
 | **D2e43** | Recover detached Hebrew list numbers when the page and number readers confirm the digit separately from its dot. | D2e |
 | **D2f** | Coverage accounting, per page: characters read from the layer, characters from OCR, and regions left unread. Image regions are accounted on every class read through the text layer (T1, T2, T6), so a T2 page with large images also lists them (the lead's review of D2a). Region accounting: a region whose OCR text is too short for its ink (measured from the rendered image) is flagged `ocr_short_for_ink`, never passed. | D2e |
