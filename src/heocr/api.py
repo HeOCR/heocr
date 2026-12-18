@@ -1026,6 +1026,8 @@ def extract(
         )
         doc.flags.append("not_read")
         return doc
+    if os.environ.get("HEOCR_NOTEBOOK_DIAGNOSTICS") == "1":
+        doc._hw_diagnostics = {}
     doc._docx_fields = docx_fields and kind.format == "docx"
     doc._hybrid = hybrid
     if ocr and form_acceptance and kind.format in ("pdf", *IMAGE_FORMATS):
@@ -1102,6 +1104,10 @@ def extract(
         from heocr.ocr.vlm import read_pages
 
         read_pages(doc, body, vlm)
+    if doc._hw_diagnostics is not None:
+        from heocr.handwriting_notebook import report
+
+        report(doc)
     return doc
 
 

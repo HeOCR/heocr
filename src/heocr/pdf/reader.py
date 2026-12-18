@@ -3310,6 +3310,14 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         if match is not None:
             signals["form_registration"] = match
     notebook = getattr(doc, "_hw_notebook", None)
+    diagnostics = getattr(doc, "_hw_diagnostics", None)
+    if diagnostics is not None:
+        from heocr.handwriting_notebook import probe
+
+        source = rendered if rendered is not None else _render(page)
+        diagnostics[index] = probe(*source)
+        diagnostics[index].update(enabled=int(notebook is not None), form=int("form_registration" in signals),
+                                  nc=int(bool(doc._handwriting_nc)))
     if (doc._hw_page_auto is None and notebook is None) or page_class != "T5":
         _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
         return
@@ -3318,6 +3326,9 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     image, scale = rendered if rendered is not None else _render(page)
     first = len(doc.blocks), len(doc.unread), len(doc.pages)
     judged = doc._hw_page_auto is not None and handwriting_page.gate(doc, image, signals)
+    if diagnostics is not None:
+        veto = signals.get("hw_page_auto", {}).get("veto")
+        diagnostics[index].update(code=int(veto == "code"), code_unavailable=int(veto == "code_check_unavailable"))
     # A wide space in the writing can make notebook rules look like table
     # rows. Check before a table reading vetoes all handwriting hypotheses.
     if notebook is not None and (judged or doc._hw_page_auto is None) and "form_registration" not in signals:

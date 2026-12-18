@@ -386,6 +386,7 @@ class Document:
     _hybrid: Any = field(default=None, repr=False, compare=False)  # optional hosted page reader
     _crnn: Any = field(default=None, repr=False, compare=False)  # optional CPU line recognizer
     _handwriting: Any = field(default=None, repr=False, compare=False)  # optional handwriting route: Kraken, or whole-page lines (handwriting_page)
+    _hw_diagnostics: dict | None = field(default=None, repr=False, compare=False)  # numeric stderr diagnostics only
     _hw_notebook: Any = field(default=None, repr=False, compare=False)  # full ruled notebook pages only
     _hw_page_auto: Any = field(default=None, repr=False, compare=False)  # page-level routing to handwriting_page (mode auto)
     _handwriting_lines: bool = field(default=False, repr=False, compare=False)  # one-line images may go to the handwriting reader (0.4.8.4)

@@ -820,6 +820,8 @@ def read_notebook(doc: Document, image, page: Page, scale: float, reader: Handwr
         return False
     from heocr.handwriting_notebook import NotebookSegmenter, notebook_lines
 
+    metrics = doc._hw_diagnostics.get(page.index, {}) if doc._hw_diagnostics is not None else {}
+    metrics.update(tried=1, confidence_min=.85, confident_min=5)
     lines = notebook_lines(image)
     if not lines:
         return False
@@ -827,18 +829,23 @@ def read_notebook(doc: Document, image, page: Page, scale: float, reader: Handwr
     if reader.config.reader_nc:  # the default competing route already checked codes in gate()
         try:
             if _contains_code(gray):
+                metrics["code"] = 1
                 return False
         except Exception:
+            metrics["code_unavailable"] = 1
             return False
     reader._load()
+    metrics["model_loaded"] = int(reader.reader is not None)
     if reader.reader is None:
         return False
     # Share the model, never the page-specific guides or last reading.
     trial = replace(reader, config=replace(reader.config, rectify=False), segmenter=NotebookSegmenter(lines))
     status, readings = trial.read(doc, gray)
+    metrics.update(read=len(readings), timeout=int(time_up(doc)))
     if not readings or time_up(doc) or trial.last.lines_unread_time:
         return False
     count, supported, total = _confidence_votes(trial.last)
+    metrics.update(confident=count, support=supported / max(total, 1), support_min=.6 if count >= 12 else .7)
     if not _guarded_votes(count, supported, total, ruled=False):
         return False
     page.flags.extend([status, "handwriting_notebook"])

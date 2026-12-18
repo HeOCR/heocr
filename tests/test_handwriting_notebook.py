@@ -1,6 +1,9 @@
 """Notebook geometry and the normal PDF/image entry points, offline."""
 
-from io import BytesIO
+from contextlib import redirect_stderr
+from io import BytesIO, StringIO
+import json
+import os
 import unittest
 from unittest.mock import Mock, patch
 
@@ -49,6 +52,26 @@ class NotebookTest(unittest.TestCase):
             self.assertIn("handwriting_notebook", doc.pages[0].flags)
             self.assertNotIn("handwriting_responses_only", doc.pages[0].flags)
             self.assertTrue(all(b.kind == "text" and b.direction == "rtl" for b in doc.blocks))
+
+    def test_opt_in_diagnostic_is_numeric_even_with_private_text(self):
+        reader = Mock()
+        reader.read.return_value = ("מילים פרטיות", .98)
+        image = png(notebook())
+        for enabled in ("0", "1"):
+            with (patch.dict(os.environ, HEOCR_NOTEBOOK_DIAGNOSTICS=enabled),
+                  patch("heocr.handwriting_page._contains_code", return_value=False),
+                  patch("heocr.handwriting_page.load_line_reader", return_value=reader),
+                  redirect_stderr(StringIO()) as err):
+                doc = heocr.extract(image)
+            self.assertIn("פרטיות", doc.text)
+            if enabled == "0":
+                self.assertEqual(err.getvalue(), "")
+                continue
+            stats = json.loads(err.getvalue().removeprefix("HEOCR_NOTEBOOK "))
+            self.assertTrue(all(type(v) in (int, float) for v in stats.values()))
+            self.assertEqual((stats["page"], stats["read"], stats["tables"]), (1, 20, 0))
+            self.assertGreaterEqual(stats["score"], stats["score_min"])
+            self.assertNotIn("diagnostic", doc.to_json())
 
     def test_guides_are_per_page_and_failed_lines_are_counted(self):
         data = tiff(notebook(), notebook(slope=.035, skip=(2, 7)))

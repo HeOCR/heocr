@@ -1287,6 +1287,13 @@ spreads and sparse notes can still be missed.
 `heocr --hw-nc page.pdf` uses the separately installed **non-commercial** line reader
 for the same notebook check. Reserve `--hw-nc-line` for an image of one cropped line.
 
+For numeric notebook diagnostics, run
+`HEOCR_NOTEBOOK_DIAGNOSTICS=1 heocr page.pdf 2>&1 >/dev/null | grep '^HEOCR_NOTEBOOK '`.
+The command discards the transcription and filters standard error to just the diagnostic
+records. Each record contains numeric values for one page, including the rule and table
+counts, recognition support and thresholds. A score of `-1` means unavailable or untested.
+The optional geometry probe can add processing time. It does not change the routing criteria.
+
 By default, ordinary Hebrew OCR also compares printed text with handwritten responses on ruled
 worksheets. It tries the original page and a straightened view using the bundled handwriting
 reader. A winning response reading omits printed prompts and marks that limitation in the
