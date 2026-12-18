@@ -13,7 +13,7 @@ from heocr.models import LINE_READER
 from heocr.ocr.crnn import LineReading
 from heocr.ocr.scan_segments import repair_lines, repair_words
 from heocr.ocr.tesseract import OcrResult
-from tests.synth.admin_scan_segments import draw_page, letter, line, png, row, thin_rule_rows
+from tests.synth.admin_scan_segments import draw_page, label_row, letter, letter_with_label, line, png, row, thin_rule_rows
 
 
 class ScanSegmentsTest(unittest.TestCase):
@@ -77,8 +77,53 @@ class ScanSegmentsTest(unittest.TestCase):
                 self.assertFalse(repair_words(image, [block], {id(kept): source}, 1))
                 self.assertEqual(kept.text, draft)
 
+    def test_hebrew_label_colon_uses_the_gap_and_preserves_the_sentence_stop(self):
+        image, source = label_row(offset=3)
+        draft = "מדור אחסון : חלפים בלבד."
+        kept = Line(draft, source.bbox)
+        block = Block("text", draft, ocr={"engine": "crnn"}, lines=[kept])
+        changes = repair_words(image, [block], {id(kept): source}, 1)
+        self.assertEqual(changes, {"joined_words": 1})
+        self.assertEqual(block.text, "מדור אחסון: חלפים בלבד.")
+        self.assertEqual(kept.text, block.text)
+        self.assertEqual(block.repairs, [{
+            "rule": "ocr_scan_word_boundaries", "from": "אחסון :", "to": "אחסון:", "count": 1,
+        }])
+        self.assertFalse(repair_words(image, [block], {id(kept): source}, 1))
+
+    def test_colon_needs_two_aligned_dots_on_the_label_side(self):
+        for options in (dict(dots=()), dict(dots=((12, 8),)), dict(dots=((11, 4), (6, 10))),
+                        dict(dots=((3, 4), (3, 10))), dict(dots=((11, 1), (11, 6)), offset=4),
+                        dict(offset=12)):
+            with self.subTest(options=options):
+                image, source = label_row(**options)
+                draft = source.text.replace(":", " :")
+                kept = Line(draft, source.bbox)
+                block = Block("text", draft, ocr={"engine": "crnn"}, lines=[kept])
+                self.assertFalse(repair_words(image, [block], {id(kept): source}, 1))
+                self.assertEqual(block.text, draft)
+
+    def test_colon_requires_matching_hebrew_context_and_reliable_words(self):
+        image, source = label_row()
+        draft = source.text.replace(":", " :")
+
+        def unchanged(text=draft, **options):
+            kept = Line(text, source.bbox, **options)
+            block = Block("text", text, ocr={"engine": "crnn"}, lines=[kept])
+            self.assertFalse(repair_words(image, [block], {id(kept): source}, 1))
+            self.assertFalse(block.repairs)
+
+        unchanged(direction="ltr")
+        unchanged(_inserted=True)
+        unchanged(number_boxes=[dict(start=1, end=2)])
+        unchanged(draft.replace("בלבד", "בכלל"))
+        unchanged(draft.replace("אחסון", "קבלה"))
+        unchanged(draft.replace("אחסון : חלפים", "12 : 30"))
+        source.words[1].confidence = 40
+        unchanged()
+
     def test_extract_runs_both_repairs_only_when_enabled(self):
-        image, raw, corrected, drafts = letter()
+        image, raw, corrected, drafts = letter_with_label()
         for repairs, expected in ((False, [drafts.get(src.text, src.text) for src in raw]),
                                   (True, [src.text for src in corrected])):
             with self.subTest(repairs=repairs):
@@ -101,7 +146,7 @@ class ScanSegmentsTest(unittest.TestCase):
                 changes = doc.pages[0].signals
                 if repairs:
                     self.assertEqual(changes["ocr_scan_line_segments"], {"split": 1, "joined": 1})
-                    self.assertEqual(changes["ocr_scan_word_boundaries"], {"split_words": 1, "joined_words": 1})
+                    self.assertEqual(changes["ocr_scan_word_boundaries"], {"split_words": 1, "joined_words": 2})
                 else:
                     self.assertNotIn("ocr_scan_line_segments", changes)
                     self.assertNotIn("ocr_scan_word_boundaries", changes)
