@@ -1,0 +1,35 @@
+name: heocr-paperless
+services:
+  broker:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    volumes:
+      - redis:/data
+
+  webserver:
+    build:
+      context: ..
+      dockerfile: paperless/Dockerfile
+    depends_on:
+      - broker
+    ports:
+      - "127.0.0.1:${PAPERLESS_PORT:-8000}:8000"
+    environment:
+      PAPERLESS_REDIS: redis://broker:6379
+      PAPERLESS_SECRET_KEY: ${PAPERLESS_SECRET_KEY:?Set a persistent random secret key}
+      PAPERLESS_OCR_LANGUAGE: heb
+      PAPERLESS_OCR_USER_ARGS: '{"plugins":["ocrmypdf_heocr"]}'
+      PAPERLESS_OCR_OUTPUT_TYPE: pdf
+      PAPERLESS_TASK_WORKERS: "1"
+      PAPERLESS_THREADS_PER_WORKER: "1"
+    volumes:
+      - data:/usr/src/paperless/data
+      - media:/usr/src/paperless/media
+      - export:/usr/src/paperless/export
+      - consume:/usr/src/paperless/consume
+
+volumes:
+  redis:
+  data:
+  media:
+  export:
+  consume:

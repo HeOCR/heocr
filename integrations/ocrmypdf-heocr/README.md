@@ -19,16 +19,21 @@ The plugin calls `heocr.extract` on each OCR raster, with the update check, mode
 
 ## Paperless-ngx
 
-Install the plugin and its dependencies **inside the document worker's Python environment**. For containers, put the install in a derived worker image. Make Hebrew Tesseract data available there too. Set these [Paperless OCR options](https://docs.paperless-ngx.com/configuration/#PAPERLESS_OCR_USER_ARGS) and restart the workers. For example, in Compose use
+From the repository root, start a local [Paperless-ngx 3.6.2 stack](paperless/compose.yaml) with Docker Compose v2. Generate the secret once and keep it with the deployment.
 
-```yaml
-environment:
-  PAPERLESS_OCR_LANGUAGE: heb
-  PAPERLESS_OCR_LANGUAGES: heb
-  PAPERLESS_OCR_USER_ARGS: '{"plugins":["ocrmypdf_heocr"]}'
+```sh
+cd integrations/ocrmypdf-heocr/paperless
+(umask 077; set -C; printf 'PAPERLESS_SECRET_KEY=%s\n' "$(openssl rand -hex 48)" > .env)
+docker compose up -d --build
+# Once the web service is ready
+docker compose exec webserver python manage.py createsuperuser
 ```
 
-The plural setting installs extra language data in the official Docker image. The singular setting chooses recognition language. Merge the plugin list into any existing JSON options. Paperless decides which pages get OCR. Existing searchable pages can be skipped.
+Sign in at [localhost:8000](http://localhost:8000) and upload an image-only Hebrew PDF. Paperless can skip pages with existing text. The worker selects `PAPERLESS_OCR_LANGUAGE=heb` and passes `{"plugins":["ocrmypdf_heocr"]}` through [`PAPERLESS_OCR_USER_ARGS`](https://docs.paperless-ngx.com/configuration/#PAPERLESS_OCR_USER_ARGS). The image installs Hebrew data and uses `OCRMYPDF_HEOCR_PYTHON` to run each page in a separate Python environment, keeping Paperless's barcode library intact. The first build compiles a dependency and can take several minutes.
+
+To reproduce the search check, use `book.pdf` from [Validation](#validation) and Poppler. Run `pdfseparate -f 8 -l 9 book.pdf 'p%d.pdf'` and `pdfunite p8.pdf p9.pdf scan.pdf`. Upload `scan.pdf`, then search separately for `כחפצך` and `מבין` after processing. Both should find the same document. The archived PDF's Creator should include `HeOCR`.
+
+Run `docker compose down` to stop. The database, documents and index persist in named volumes.
 
 ## Text and coordinates
 
