@@ -4,10 +4,10 @@ Use [HeOCR](https://github.com/HeOCR/heocr) as a local Hebrew OCR engine in [Doc
 
 ## Install and use
 
-Use Python 3.11 or newer and install Tesseract with Hebrew language data (`heb`). In the Python environment that runs Docling, run these commands from the root of the HeOCR checkout.
+Use Python 3.11 or newer and install Tesseract with Hebrew language data (`heb`). In the Python environment that runs Docling, install the plugin and run it on a scan.
 
 ```sh
-python -m pip install ./integrations/docling-heocr
+python -m pip install docling-heocr
 docling --allow-external-plugins --ocr-engine heocr scan.pdf
 ```
 
@@ -48,7 +48,7 @@ Docling can put separate left-hand blocks first even when OCR delivered the righ
 
 ## Tests
 
-After installation, from this directory run `python -m unittest discover -s tests -v`. The tests use synthetic cells and images, the installed factory and Docling layout postprocessing. They require no downloaded weights, OCR executable or network.
+After installation, from the [integration source directory](https://github.com/HeOCR/heocr/tree/main/integrations/docling-heocr), run `python -m unittest discover -s tests -v`. The tests use synthetic cells and images, the installed factory and Docling layout postprocessing. They require no downloaded weights, OCR executable or network.
 
 For an end-to-end CLI check, use a Hebrew-capable font with Pillow's RAQM support, local Docling models, Tesseract and the released HeOCR wheel.
 

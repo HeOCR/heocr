@@ -4,10 +4,10 @@ Make a Hebrew scan searchable with the local CPU readers in [HeOCR](https://gith
 
 ## Install and run
 
-Use Python 3.11 or newer. Install [OCRmyPDF's system prerequisites](https://ocrmypdf.readthedocs.io/en/latest/installation.html) including Tesseract with Hebrew language data and the orientation data for rotation. From the root of the HeOCR checkout, in the same Python environment as OCRmyPDF, run
+Use Python 3.11 or newer. Install [OCRmyPDF's system prerequisites](https://ocrmypdf.readthedocs.io/en/latest/installation.html) including Tesseract with Hebrew language data and the orientation data for rotation. In the Python environment that runs OCRmyPDF, install the plugin and run it on a scan.
 
 ```sh
-python -m pip install ./integrations/ocrmypdf-heocr
+python -m pip install ocrmypdf-heocr
 ocrmypdf --plugin ocrmypdf_heocr -l heb in.pdf out.pdf
 ```
 
@@ -19,7 +19,7 @@ The plugin calls `heocr.extract` on each OCR raster, with the update check, mode
 
 ## Paperless-ngx
 
-From the repository root, start a local [Paperless-ngx 3.6.2 stack](paperless/compose.yaml) with Docker Compose v2. Generate the secret once and keep it with the deployment.
+From the root of a [HeOCR checkout](https://github.com/HeOCR/heocr), start a local [Paperless-ngx 3.6.2 stack](https://github.com/HeOCR/heocr/blob/main/integrations/ocrmypdf-heocr/paperless/compose.yaml) with Docker Compose v2. Generate the secret once and keep it with the deployment.
 
 ```sh
 cd integrations/ocrmypdf-heocr/paperless
@@ -43,7 +43,7 @@ Check the OCRmyPDF log for unread-region warnings. A failed recognition call or 
 
 ## Validation
 
-From this directory after installation, run the offline tests with `python -m unittest discover -s tests -v`. They generate synthetic fixtures and need no OCR executable.
+After installation, from the [integration source directory](https://github.com/HeOCR/heocr/tree/main/integrations/ocrmypdf-heocr), run the offline tests with `python -m unittest discover -s tests -v`. They generate synthetic fixtures and need no OCR executable.
 
 For a manual end-to-end check, download the original PDF of [Israel Chaim Tawiow's public-domain השורר בביתו (1900)](https://commons.wikimedia.org/wiki/File:ישראל_חיים_טביוב._השורר_בביתו._1900.pdf) as `book.pdf` (SHA-256 `ac3a81354a53249e90fa1025e51c5c8d3f956e0befc9ca798ef0344c7c1c9c4f`). Install Poppler's `pdftotext` and run
 
