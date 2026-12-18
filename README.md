@@ -54,7 +54,7 @@ doc.unread      # what was not read, and why
 
 ```sh
 heocr tender.pdf                      # text to standard output
-heocr tender.docx -o tender.md        # the format follows the suffix: .md, .json, .docx, else text
+heocr tender.docx -o tender.md        # the output suffix selects the format
 heocr scan.pdf -o scan.docx           # a Word file, for reading and editing in Word
 heocr scan.pdf -o tables.xlsx         # the tables as a workbook (or -o t.csv: t-1.csv, t-2.csv...)
 heocr scan.pdf -f json --ocr-lang heb+eng
@@ -65,7 +65,21 @@ heocr a.png b.png c.pdf -o out/       # several files in one call: out/a.txt, ou
 
 A one-line image of handwriting is read by the bundled handwriting line reader when the print readers read it badly ([handwritten lines](docs/guide.md#handwritten-lines); `--no-handwriting-lines` turns this off). Image-only pages can also use the [experimental opt-in Kraken handwriting route](docs/guide.md#experimental-handwriting-ocr) with local pinned weights.
 
-The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with 1 only when the file cannot be opened or an option is invalid. A document read only in part, or not at all, exits with 0, and its `unread` entries say why.
+The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with 1 if it cannot open a file, an option is invalid or a requested layout export lacks coordinates. A document read only in part, or not at all, exits with 0, and its `unread` entries say why.
+
+## hOCR and ALTO for digital collections
+
+```sh
+heocr page_001.jpg --format hocr -o page_001.hocr
+heocr page_001.jpg --format alto -o page_001.xml
+```
+
+In Python, call `doc.to_hocr("page_001.jpg")` or `doc.to_alto("page_001.jpg")` on the result of `heocr.extract`. Both return Unicode strings. Write them as UTF-8. The CLI also recognises `.hocr` and `.alto.xml` automatically.
+
+[hOCR](https://kba.github.io/hocr-spec/1.2/) and [ALTO 4.4](https://www.loc.gov/standards/alto/) keep the document's reading order and logical Hebrew text. Boxes use pixels from the top left of the oriented image or a PDF render at up to 300 dpi. The CLI fits words to ink within each line. Word boxes are estimates when ink touches or when you omit the original path or bytes in Python. Use paged inputs with coordinates.
+
+- **[FromThePage](https://content.fromthepage.com/project-owner-documentation/uploading-transcriptions-or-ocr-transcripts-with-page-images/)** — Zip each image with its matching ALTO XML (`page_001.jpg` and `page_001.xml`). Select **Import Text** when uploading the ZIP.
+- **[Omeka S](https://github.com/Daniel-KM/Omeka-S-module-IiifSearch#readme) and [Mirador](https://omeka.org/s/modules/Mirador/)** — Attach the image and matching XML to the same item. Enable IIIF Server and IIIF Search, then open the item's IIIF manifest in Mirador and check a search highlight against the image. Confirm support for ALTO v4 on your installation before importing a collection.
 
 ## Photos of pages
 

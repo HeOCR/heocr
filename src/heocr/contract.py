@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -420,6 +421,18 @@ class Document:
         from heocr.render import to_markdown
 
         return to_markdown(self)
+
+    def to_hocr(self, source: str | os.PathLike[str] | bytes | None = None) -> str:
+        """hOCR XHTML. Pass the original path or bytes for ink-fitted word boxes."""
+        from heocr.layout_export import to_hocr
+
+        return to_hocr(self, source)
+
+    def to_alto(self, source: str | os.PathLike[str] | bytes | None = None) -> str:
+        """ALTO 4.4 XML. Pass the original path or bytes for ink-fitted word boxes."""
+        from heocr.layout_export import to_alto
+
+        return to_alto(self, source)
 
     def to_docx(self) -> bytes:
         """The document as a Word file (DOCX): its bytes. See :func:`heocr.write_docx`."""
