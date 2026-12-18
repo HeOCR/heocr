@@ -5145,6 +5145,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             from heocr.ocr.latin_parentheses import review as review_latin_parentheses
             from heocr.ocr.paired_quotes import review as review_quotes
             from heocr.ocr.repeated_heading import review as review_headings
+            from heocr.ocr.underlined_comma import review as review_commas
 
             if contacts := review_contacts(doc.blocks[first:], line_records.by_line):
                 flags = flags + ["ocr_contact_fields"]
@@ -5160,6 +5161,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 flags = flags + ["ocr_latin_parentheses"]
                 signals["ocr_latin_parentheses"] = changes
                 read += delta
+            if commas := review_commas(gray, doc.blocks[first:], line_records.by_line):
+                flags = flags + ["ocr_underlined_comma"]
+                signals["ocr_underlined_comma"] = commas
             if quotes := review_quotes(doc.blocks[first:], line_records.by_line, gray):
                 flags = flags + ["ocr_paired_quotes"]
                 signals["ocr_paired_quotes"] = quotes
