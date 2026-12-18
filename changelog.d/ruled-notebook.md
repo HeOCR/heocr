@@ -1,1 +1,0 @@
-- **Read handwriting between notebook rules.** Plain Hebrew OCR and the opt-in `--hw-nc` reader now check full ruled pages for handwriting before wide gaps can turn notes into table cells.

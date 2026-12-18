@@ -1,1 +1,0 @@
-- **Make Hebrew scans searchable with OCRmyPDF.** The optional ocrmypdf-heocr plugin runs HeOCR locally and adds a right-to-left PDF text layer. The integration guide includes Paperless-ngx setup.

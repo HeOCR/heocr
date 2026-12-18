@@ -1,1 +1,0 @@
-- **Search Hebrew text in Immich photos.** An experimental local CPU proxy supplies OCR text and overlay boxes while Immich's stock service handles other machine learning tasks. The integration includes a Docker Compose demo.

@@ -1,2 +1,0 @@
-- **Keep questions, answers and notes together on pale ruled forms.** Scans and image-backed text layers can recover grids with stronger outer borders. With `--join-tables`, a split answer can follow its question across a page break in CSV and XLSX. The original page boxes remain in JSON.
-- **Reduce extra OCR on sparse forms.** Short three-column grids can skip numeric orientation probes. Long Hebrew answers with corroborated digits avoid a redundant number-only reading.

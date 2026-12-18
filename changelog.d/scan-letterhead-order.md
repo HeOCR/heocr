@@ -1,1 +1,0 @@
-- **Read the recipient first in Hebrew letterheads.** When the scan reading-order network groups two dates on the left with a salutation and recipient on the right, OCR now reads the right column first. Each line keeps its original text and box.

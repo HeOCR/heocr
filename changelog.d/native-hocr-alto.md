@@ -1,1 +1,0 @@
-- **hOCR and ALTO XML** exports preserve logical Hebrew reading order and include line and word boxes. Use `--format hocr` or `--format alto`, or call `doc.to_hocr()` or `doc.to_alto()` in Python.

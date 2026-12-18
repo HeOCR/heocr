@@ -1,1 +1,0 @@
-- **Recover printed capitals in email domains on Hebrew scans.** When the line reader gives mixed case, OCR can restore one or two capitals if the page and a fresh crop agree on the complete address. The part before `@` stays unchanged. Use `--no-repairs` to keep the original reading.

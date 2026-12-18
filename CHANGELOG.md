@@ -6,6 +6,89 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+## 0.4.18
+
+- **Light VLM mode can fetch its published v4 adapter.** Pass `--vlm-mode light` with `--vlm-base` pointing to the pinned local 8B base. Automatic table reading also recognizes the pinned adapter in the Hugging Face cache and stays offline. `HEOCR_VLM_ADAPTER` still overrides the cache for automatic reading.
+
+- **Keep small ruled tables separate from surrounding prose.** Automatic numeric OCR skips unnecessary
+  orientation checks on paragraphs. With `--join-tables`, matching column headers and boundaries can
+  now carry a table across a repeated running title or page number.
+
+- **Make Hebrew scans searchable with OCRmyPDF.** The optional ocrmypdf-heocr plugin runs HeOCR locally and adds a right-to-left PDF text layer. The integration guide includes Paperless-ngx setup.
+
+- **Read Hebrew scans in Docling.** The optional docling-heocr plugin runs HeOCR locally and orders parallel Hebrew prose columns from right to left.
+
+- **Recover contact fields on Hebrew scans.** When page OCR confirms the separator and the adjacent words, the line reader now orders a website and email address right to left across a vertical divider and restores a misread at sign inside an address. Disable these repairs with `--no-repairs`.
+
+- **Recognize Hebrew scans in OCR-D.** The optional ocrd-heocr-recognize processor writes PAGE-XML with logical Hebrew text, line and word coordinates, and support for OCR-D model resources.
+
+- **Keep questions, answers and notes together on pale ruled forms.** Scans and image-backed text layers can recover grids with stronger outer borders. With `--join-tables`, a split answer can follow its question across a page break in CSV and XLSX. The original page boxes remain in JSON.
+- **Reduce extra OCR on sparse forms.** Short three-column grids can skip numeric orientation probes. Long Hebrew answers with corroborated digits avoid a redundant number-only reading.
+
+- **hOCR and ALTO XML** exports preserve logical Hebrew reading order and include line and word boxes. Use `--format hocr` or `--format alto`, or call `doc.to_hocr()` or `doc.to_alto()` in Python.
+
+- **eScriptorium** users can run the separate `escriptorium-heocr` worker to create a Hebrew transcription layer from page images, using existing line masks where available.
+
+- **Keep split form rows together across pages.** With `--join-tables`, a question, answer or note
+  can continue in the same column of the next page. Small three-column scans batch number checks
+  when the time limit allows it.
+
+- **Speed up scans read with a time limit.** Small ruled tables and groups of numbers on text
+  pages share OCR processes when at least 30 seconds remain. A failed batch still falls back to
+  individual readings.
+
+- **Search Hebrew scans in Paperless-ngx.** The OCRmyPDF integration now includes a Docker Compose example that runs HeOCR locally and preserves the worker’s barcode dependencies.
+
+- **Recover split words in Hebrew scan headings.** When two other lines on the same page confirm the full phrase in both readers, OCR can restore a heading’s last word from two uncertain fragments. Each correction is logged and can be disabled with `--no-repairs`.
+
+- **Install Hebrew OCR plugins with pip.** The OCRmyPDF and Docling integrations have separate PyPI release workflows and installation instructions.
+
+- **Recover missing list numbers on Hebrew scans.** When a period confuses the number reader, OCR can now check the digit separately at two sizes. The digit must agree with the page reader and fit the surrounding list.
+
+- **Restore missing closing quotes on Hebrew scans.** When a quoted phrase sits inside parentheses, OCR now checks the ink at both ends before restoring a missing closing quote. The repair preserves the opening quote’s form and can be disabled with `--no-repairs`.
+
+- **Respect OCRmyPDF page timeouts.** The Hebrew plugin now isolates offline settings per page, honors local model paths, separates words in hOCR and improves bounding boxes for pointed and mixed-direction text.
+
+- **Distinguish ה from ח on Hebrew scans.** When the page and line readers disagree, OCR now checks the gap above the left stroke before restoring ה. The change is logged and can be disabled with `--no-repairs`.
+
+- **Recover punctuation around contact details on Hebrew scans.** OCR checks the printed separators before restoring a field divider or joining a split web address. It preserves the spelling of the address and logs the repair. Use `--no-repairs` to keep the original reading.
+
+- **Search Hebrew text in Immich photos.** An experimental local CPU proxy supplies OCR text and overlay boxes while Immich's stock service handles other machine learning tasks. The integration includes a Docker Compose demo.
+
+- **Keep a colon with its Hebrew label on scans.** When the line reader separates a colon, OCR checks the page reading and the positions of both printed dots before removing the space. The repair is logged and can be disabled with `--no-repairs`.
+
+- **Keep Latin phrases in parentheses readable on Hebrew scans.** OCR checks the printed marks before repairing a bracket across a line break or restoring a sentence stop. The words stay on their original lines. Use `--no-repairs` to keep the initial reading.
+
+- **Preserve reading order in two-column Hebrew scans.** HeOCR now finishes the preceding left column before a split section heading and keeps tightly spaced prose from being mistaken for a table.
+
+- **Recover printed full stops on Hebrew scans.** OCR checks the ink and rereads the crop before adding a period to a separately detected list number or correcting a comma at the end of a paragraph. Use `--no-repairs` to keep the initial reading.
+
+- **Finish both Hebrew columns before the next heading.** In two-column scans, HeOCR now keeps a short left-column continuation with its section when the reading order would otherwise move it past a centred heading.
+
+- **Recover printed capitals in email domains on Hebrew scans.** When the line reader gives mixed case, OCR can restore one or two capitals if the page and a fresh crop agree on the complete address. The part before `@` stays unchanged. Use `--no-repairs` to keep the original reading.
+
+- **Read the recipient first in Hebrew letterheads.** When the scan reading-order network groups two dates on the left with a salutation and recipient on the right, OCR now reads the right column first. Each line keeps its original text and box.
+
+- **Recover wide letters in small Hebrew scan headings.** OCR checks the shape of a disputed ו or נ against other letters in the heading and a larger copy of the phrase on the same page before restoring ר or כ. Use `--no-repairs` to retain the original reading.
+
+- **Keep an omitted line of pointed Hebrew verse.** When the alternate OCR reading places a line between two matching lines, it is kept. The page still warns about unread ink.
+
+- **Keep a printed space before a colon on Hebrew scans.** When a label and number occupy a line together, OCR checks the two printed dots and the gaps on both sides before restoring the space. The number stays unchanged. Use `--no-repairs` to keep the line reader’s spacing.
+
+- **Keep decorative marks out of Hebrew scan headings.** HeOCR now checks the ink when a large mark beside a two-line heading reads as two uncertain digits. The block records the original reading. Use `--no-repairs` to keep it in the text.
+
+- **Recover commas on underlined Hebrew scan lines.** HeOCR can correct an uncertain period when the printed mark matches another comma above the same underline. The block records the repair. Use `--no-repairs` to keep the original reading.
+
+- **Keep stamp borders out of the text on Hebrew scans.** HeOCR checks a stray 1 against the original scan when removing pale ink breaks a frame into fragments. The block records the correction. Use `--no-repairs` to keep the original reading.
+
+- **Recover fragmented Hebrew headings in small, wide print.** HeOCR retries a weak opening line when the scan shows fewer words than OCR found. Both adjusted crops must agree with each other and the printed spacing. Use `--no-repairs` to keep the original reading.
+
+- **Read handwriting between notebook rules.** Plain Hebrew OCR and the opt-in `--hw-nc` reader now check full ruled pages for handwriting before wide gaps can turn notes into table cells.
+
+- **Better crops for short handwritten lines.** With `--hw-page-path kraken-own`, HeOCR uses nearby baselines to keep adjacent notes apart and recover strokes clipped above a detected line. Reading order stays the same.
+
+- Scanned Hebrew tables now distinguish a clipped final nun from an adjacent vav when the last stroke extends below the word to the cell edge.
+
 ## 0.4.17
 
 - **Table cells use the table reader by default.** The cells of eligible modern ruled tables, row tables and dense

@@ -1,1 +1,0 @@
-- **Recover missing list numbers on Hebrew scans.** When a period confuses the number reader, OCR can now check the digit separately at two sizes. The digit must agree with the page reader and fit the surrounding list.

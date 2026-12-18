@@ -1,1 +1,0 @@
-- **Read Hebrew scans in Docling.** The optional docling-heocr plugin runs HeOCR locally and orders parallel Hebrew prose columns from right to left.
