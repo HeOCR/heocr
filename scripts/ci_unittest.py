@@ -1,4 +1,4 @@
-"""Run the offline unittest suite by module on one hosted Mac, from the repo root."""
+"""Run the offline unittest suite by module on hosted Macs, from the repo root."""
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -42,8 +42,12 @@ def run_suite(index, expected):
     return elapsed, result.testsRun, len(result.skipped), "" if ok else output.getvalue()
 
 
-def main(workers):
+def main(workers, shard=None):
     groups = [(i, tuple(case_ids(s))) for i, s in enumerate(discover()) if s.countTestCases()]
+    if shard is not None:
+        # The test_ocr* suites took 57% of worker time in run 50333378024.
+        # Partition by the first case, keeping every discovered suite whole.
+        groups = [(i, ids) for i, ids in groups if ids[0].startswith("tests.test_ocr") == (shard == 1)]
     if not groups:
         raise RuntimeError("No tests discovered")
     # Give large modules a head start. A free worker takes the next module,
@@ -69,4 +73,6 @@ def main(workers):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", type=int, required=True)
-    sys.exit(main(parser.parse_args().workers))
+    parser.add_argument("--shard", type=int, choices=(1, 2), help="1 for test_ocr*, 2 for the rest. Default: all")
+    args = parser.parse_args()
+    sys.exit(main(args.workers, args.shard))

@@ -27,7 +27,14 @@ jobs:
           - windows-latest
           - ${{ github.event_name == 'workflow_dispatch' && 'macos-26' || 'macos-26-intel' }}
         python-version: ["3.11", "3.13"]
+        # Only macOS needs two runners. The other systems use ordinary
+        # discovery in their single job.
+        shard: [1, 2]
         exclude:
+          - os: ubuntu-latest
+            shard: 2
+          - os: windows-latest
+            shard: 2
           # Matches nothing on push, so main keeps the full matrix.
           - os: macos-26-intel
             python-version: ${{ github.event_name == 'pull_request' && '3.11' || 'none' }}
@@ -41,14 +48,13 @@ jobs:
       # Offline fixture tests only: no downloads, no services, no external programs.
       - if: runner.os != 'macOS'
         run: python -m unittest discover -s tests -t .
-      # Keep a single runner per Python version. Limit nested numerical
-      # thread pools so each worker gets a core on the hosted Mac.
+      # Divide whole suites between two Macs and bound nested thread pools.
       - if: runner.os == 'macOS'
         env:
           OPENBLAS_NUM_THREADS: "1"
           OMP_NUM_THREADS: "1"
           VECLIB_MAXIMUM_THREADS: "1"
-        run: python -m scripts.ci_unittest --workers ${{ matrix.os == 'macos-26-intel' && 4 || 3 }}
+        run: python -m scripts.ci_unittest --shard ${{ matrix.shard }} --workers ${{ matrix.os == 'macos-26-intel' && 4 || 3 }}
   package:
     # D5a: the built package, not the source tree. Build the sdist and wheel, check their metadata,
     # install each into a fresh venv, and run the CLI on the synthetic fixtures (no OCR, no LibreOffice).
