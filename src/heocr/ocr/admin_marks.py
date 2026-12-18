@@ -29,6 +29,7 @@ class Edit:
     replacement: str | None  # a missing margin digit needs both crop readers
     witnesses: tuple[OcrWord, ...]
     margin: tuple[float, float] | None = None
+    marker_stop: bool = False
 
 
 @dataclass(frozen=True)
@@ -179,6 +180,74 @@ def nominate(source, text):
     return edits[0] if len(edits) == 1 else None
 
 
+def _low_dot(image, box):
+    """A compact, detached stop at the left edge of a printed RTL token."""
+    x, y, right, bottom = map(round, box)
+    h = bottom - y
+    if not (12 <= h <= 128 and 0 <= x < right <= image.width and y >= 0 and bottom + h // 4 <= image.height):
+        return False
+    # Look below the word box too. A cropped comma can look like a period.
+    tile = image.crop((x, y, min(right, x + h), bottom + h // 4)).convert("L")
+    dark, paper = tile.getextrema()
+    if paper - dark < 90:
+        return False
+    mask = tile.point(lambda v: 255 if v < (dark + paper) / 2 else 0)
+    bands = re.finditer(b"\x01+", bytes(mask.getprojection()[0]))
+    dot, body = next(bands, None), next(bands, None)
+    if not body or dot.start() > h / 10 or not .08 * h <= body.start() - dot.end() <= .4 * h:
+        return False
+    mark = mask.crop((dot.start(), 0, dot.end(), mask.height))
+    _, top, width, end = mark.getbbox()
+    height = end - top
+    return (2 <= width <= .32 * h and .7 * width <= height <= 1.45 * width
+            and top >= .55 * h and abs(end - h) <= .1 * h
+            and mark.histogram()[255] >= .5 * width * height)
+
+
+def _terminal_stop(image, block, line, source, sources, guides):
+    """Nominate only a final comma disputed by page OCR or an isolated clause number."""
+    words = source.words
+    if (not words or line.direction != "rtl" or line.number_boxes
+            or (line.words and line._word_source is None) or words[-1].confidence < 80):
+        return None
+    if guides and len(words) == 1 and block.lines[0] is line and len(block.lines) > 1:
+        number = words[0]
+        if number.text != line.text or not re.fullmatch(r"[1-9][0-9]?", line.text):
+            return None
+        # The detector boxed the marker separately. Its Hebrew clause
+        # must start beside it on the same printed row.
+        following = block.lines[1]
+        row = sources.get(id(following))
+        if not row or len(row.words) < 2 or following._inserted or following.direction != "rtl":
+            return None
+        anchors = row.words[:2]
+        if (following.text.split()[:2] != [w.text for w in anchors]
+                or any(not _HEBREW.fullmatch(w.text) or w.confidence < 75 or w.inserted or w.unconfirmed
+                       for w in anchors)):
+            return None
+        first = anchors[0].bbox
+        x, y, right, bottom = number.bbox
+        h = bottom - y
+        # A leading decimal can also appear as ".24" on a crop. Accept a
+        # list interpretation only in an established, aligned list margin.
+        if not any(.8 * h <= y - marker.bbox[1] <= 16 * h and abs(right - marker.bbox[2]) <= .6 * h
+                   and int(value[:-1]) < int(line.text) for marker, _, value in guides):
+            return None
+        if (not .15 * h <= x - first[2] <= 1.5 * h or min(bottom, first[3]) - max(y, first[1]) < .6 * h
+                or not _low_dot(image, number.bbox)):
+            return None
+        return Edit(len(line.text), len(line.text), ".", (number,), marker_stop=True)
+    if line is block.lines[-1] and len(words) >= 2 and line.text.endswith(","):
+        first, last = words[-2:]
+        if (first.confidence >= 75 and last.text.endswith(".")
+                and _HEBREW.fullmatch(last.text[:-1]) and _HEBREW.fullmatch(first.text)
+                and line.text[:-1].split()[-2:] == [first.text, last.text[:-1]]
+                and 0 < first.bbox[0] - last.bbox[2] <= last.bbox[3] - last.bbox[1]
+                and _low_dot(image, last.bbox)):
+            return Edit(len(line.text) - 1, len(line.text), ".", (first, last))
+    return None
+
+
 def _crop(image, edit):
     words = edit.witnesses
     if any(word.unconfirmed or word.inserted or word.confidence < 55
@@ -220,6 +289,13 @@ def _confirmed(edit, boxes, result):
         return None
     wanted = [word.text for word in edit.witnesses]
     words, replacement = line.words, edit.replacement
+    if edit.marker_stop:
+        # An isolated digit crop can be returned in physical order.
+        if (len(words) == 1 and _margin_number(words[0].text) == wanted[0] + "."
+                and words[0].confidence >= 80 and not (words[0].inserted or words[0].unconfirmed)
+                and _overlap(boxes[0], words[0].bbox)):
+            return "."
+        return None
     if replacement is None:
         if len(words) != len(wanted) + 1:
             return None
@@ -263,7 +339,7 @@ def _confirm_margin(doc, candidates):
 
 def review(doc, engine, blocks, sources, image, scale, page) -> tuple[int, int]:
     """Return the number of corroborated edits and the non-space character change."""
-    jobs = []
+    jobs, stops = [], []
     guides = _clause_guides(blocks, sources)
     for block in blocks:
         if (block.ocr or {}).get("engine") != "crnn":
@@ -277,7 +353,13 @@ def review(doc, engine, blocks, sources, image, scale, page) -> tuple[int, int]:
             if edit := nominate(source, line.text) or (guides and _missing_clause(source, line.text, guides)):
                 if located := _crop(image, edit):
                     jobs.append(Job(block, line, source, edit, *located))
+                    continue
+            if len(stops) < MAX_CROPS and (edit := _terminal_stop(image, block, line, source, sources, guides)):
+                if located := _crop(image, edit):
+                    stops.append(Job(block, line, source, edit, *located))
 
+    # Leave the original review requests first within the per-page budget.
+    jobs.extend(stops[:MAX_CROPS - len(jobs)])
     if not jobs or time_up(doc):
         return 0, 0
     doc._ocr_engines["admin_marks_review", page] = True
