@@ -9,6 +9,7 @@ from unittest import mock
 
 import heocr
 from heocr.ocr.tesseract import Asking, OcrLine, OcrResult, OcrUnavailable, OcrWord, ReadLater, Tesseract, forget_ahead, read_wanted
+from heocr.pdf import reader as pdf_reader
 from tests import test_ocr_numbers, test_ocr_tables
 from tests.synth.fake_tesseract import NOTHING
 from tests.test_ocr_tables import FAKE, LEVELS, TEXTS, scan, scanned_pdf
@@ -136,6 +137,27 @@ class NumberWordsAheadTest(_Counted, unittest.TestCase):
             with self.subTest(words=words, second=second):
                 self.both(lambda: self.read(words, second, **options))
 
+    def test_timed_number_probes_preserve_the_record_and_skip_short_deadlines(self) -> None:
+        words = ["1200", "שקלים", "300", "אגורות", "450", "יחידות", "600"]
+        self.both(lambda: self.read(words, "800", time_limit=75))
+        with mock.patch.object(Tesseract, "read_ahead", autospec=True) as ahead:
+            self.read(words, "800", time_limit=25)
+        ahead.assert_not_called()
+
+    def test_timed_trial_bounds_apply_to_both_numbers_and_surrounding_text(self) -> None:
+        doc = mock.Mock(_deadline=100)
+
+        def eligible(count, other):
+            result = line("1")
+            result.lines[0].words = [OcrWord(w, [0, 0, 9, 9], 90.0)
+                                     for w in ["1"] * count + ["סכום"] * other]
+            return pdf_reader._timed_number_batch(doc, [], result)
+
+        with mock.patch("heocr.contract._now", return_value=0):
+            self.assertTrue(eligible(64, 448))
+            self.assertFalse(eligible(65, 0))
+            self.assertFalse(eligible(4, 509))
+
     def test_a_time_limit_keeps_a_process_for_each_crop(self) -> None:
         with mock.patch.object(Tesseract, "read_ahead", autospec=True) as ahead:
             self.read(["סכום", "20000", "לעומת", "30000"], "256,000", time_limit=600)
@@ -149,6 +171,18 @@ class CellsAheadTest(_Counted, unittest.TestCase):
         data = scanned_pdf(scan(LEVELS))
         record, _, _ = self.both(lambda: heocr.extract(data, tesseract=FAKE, time_limit=140))
         self.assertTrue(any(block["kind"] == "table" for block in record["blocks"]))
+
+    def test_timed_four_column_grid_batches_cells_and_numeric_retries(self) -> None:
+        folder = Path(self.tmp.name)
+        (folder / "tessdata" / "eng.traineddata").write_bytes(b"fake eng model")
+        # Extend the synthetic grid by one amount column, keeping the cell width.
+        with mock.patch.object(test_ocr_tables, "XS", [50, 183, 316, 449, 582]):
+            data = scanned_pdf(scan([row + [level] for row, level in zip(LEVELS, (40, 100, 70))]))
+        with mock.patch.dict(os.environ, {"FAKE_CELLS_ENG": os.environ["FAKE_CELLS"]}):
+            record, _, fewer = self.both(lambda: heocr.extract(data, tesseract=FAKE, time_limit=75))
+        table, = [block for block in record["blocks"] if block["kind"] == "table"]
+        self.assertEqual([len(row) for row in table["cells"]], [4, 4, 4])
+        self.assertLess(fewer, 12)
 
     def test_cells_and_their_second_readings(self) -> None:
         folder = Path(self.tmp.name)

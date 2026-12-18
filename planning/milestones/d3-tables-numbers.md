@@ -112,6 +112,10 @@ Skip dense-sheet orientation probes on sparse three-column forms.
 split questions, answers and notes by column in logical exports. Batch the number checks for
 small three-column scans when the document time limit allows it.
 
+**D3g25.** Batch cell OCR on timed scans by cell count across grids of any width. Batch number
+checks on prose pages within the same time reserve. Verify equal serialized records and fewer
+OCR processes on synthetic scans.
+
 ## Measures
 
 Evaluation measures on D-bench, at pinned commits, following the proposal's §5.4. The relevant measures:

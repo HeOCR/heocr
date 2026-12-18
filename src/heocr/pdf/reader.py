@@ -25,7 +25,7 @@ from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, lati
 from heocr.ocr import layout as ocr_layout
 from heocr.ocr import beside, lone, orientation, rowsums, shallow_skew
 from heocr.ocr import signs as mark_shapes
-from heocr.ocr.tesseract import Asking, OcrLine, OcrResult, OcrWord, ReadLater, Tesseract, forget_ahead, read_wanted
+from heocr.ocr.tesseract import AHEAD_BATCH, Asking, OcrLine, OcrResult, OcrWord, ReadLater, Tesseract, forget_ahead, read_wanted
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
 from heocr.ocr.apart import columns_apart, rows_apart
 from heocr.ocr import digitboxes, overprint, tickboxes
@@ -2372,10 +2372,27 @@ def _batch_number_words(numbers, image, result, dpi: int) -> dict[tuple[int, int
     return readings
 
 
-def _small_form(grids) -> bool:
-    """A bounded set of regular three-column grids, suitable for reading ahead."""
-    return (bool(grids) and all(len(g.xs) == 4 and all(len(row) == 3 for row in g.rows) for g in grids)
-            and sum(len(g.rows) for g in grids) * 3 <= 64)
+# A timed page can share OCR processes for small groups of crops. Keep the
+# serial path near the deadline, where optional probes must be interruptible.
+BATCH_RESERVE_SECONDS = 30
+MIN_NUMBER_CANDIDATES = 4  # on prose, avoid a trial copy for a stray page number or date
+MAX_TRIAL_WORDS = 512  # the trial copies all words, even those without digits
+
+
+def _small_grid_batch(grids) -> bool:
+    """Count the actual cells, including spans and irregular rows, across all grids."""
+    return bool(grids) and sum(len(row) for g in grids for row in g.rows) <= AHEAD_BATCH
+
+
+def _timed_number_batch(doc, grids, result) -> bool:
+    """Keep the existing small-form path and bound the extra work for prose."""
+    words = sum(len(line.words) for line in result.lines)
+    if words <= AHEAD_BATCH and _small_grid_batch(grids):
+        return time_left(doc) >= BATCH_RESERVE_SECONDS
+    if not MIN_NUMBER_CANDIDATES <= words <= MAX_TRIAL_WORDS:
+        return False
+    candidates = sum(_is_number_word_candidate(w) for line in result.lines for w in line.words)
+    return MIN_NUMBER_CANDIDATES <= candidates <= AHEAD_BATCH and time_left(doc) >= BATCH_RESERVE_SECONDS
 
 
 def _number_words_ahead(numbers, image, result, dpi: int) -> None:
@@ -4686,8 +4703,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     number_words = None
     if numbers is not None and numbers is not engine:
         batch_numbers = settings.get("number_batch") or (page is None and settings.get("phone_geometry"))
-        if not batch_numbers and (doc._deadline is None or (
-                _small_form(grids) and sum(len(line.words) for line in result.lines) <= 64 and time_left(doc) >= 30)):
+        if not batch_numbers and (doc._deadline is None or _timed_number_batch(doc, grids, result)):
             _number_words_ahead(numbers, page_image, result, dpi)
         number_words = _reread_number_words(numbers, page_image, result, dpi,
                                            batch=bool(batch_numbers) and doc._deadline is None)
@@ -5526,16 +5542,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     dpi = round(scale * 72)
     blocks: list[Block] = []
     read = 0
-    if doc._deadline is None:
+    if doc._deadline is None or (_small_grid_batch(grids) and time_left(doc) >= BATCH_RESERVE_SECONDS):
         _cells_ahead(engine, numbers, image, scale, grids, text_scale, ticks)
-    elif _small_form(grids):
-        # Reuse the number engine for half-size and second readings too.
-        if time_left(doc) >= 30:
-            _cells_ahead(engine, numbers, image, scale, grids, text_scale, ticks)
-    elif (any("table_faint_frame" in grid.flags for grid in grids)
-          and sum(len(row) for grid in grids for row in grid.rows) <= 64 and time_left(doc) >= 30):
-        # Other faint grids still batch primary readings only.
-        _cells_ahead(engine, None, image, scale, grids, text_scale, ticks)
     pending_checks = []
     for grid in grids:
         rows: list[list[Cell]] = []
