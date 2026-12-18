@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ocrd-heocr"
+version = "0.1.0"
+description = "Local Hebrew text recognition for OCR-D PAGE-XML workspaces"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = [
+  "ocrd>=3.13.3,<4", "heocr>=0.4.17,<0.5", "click>=8",
+  "Pillow>=10", "numpy>=1.26", "shapely>=2,<3", "fpdf2>=2.9,<3"
+]
+
+[project.scripts]
+ocrd-heocr-recognize = "ocrd_heocr.processor:cli"
+
+[project.urls]
+Repository = "https://github.com/HeOCR/heocr"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ocrd_heocr = ["ocrd-tool.json"]

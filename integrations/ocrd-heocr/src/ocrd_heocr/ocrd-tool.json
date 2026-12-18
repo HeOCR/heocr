@@ -1,0 +1,69 @@
+{
+  "version": "0.1.0",
+  "git_url": "https://github.com/HeOCR/heocr",
+  "tools": {
+    "ocrd-heocr-recognize": {
+      "executable": "ocrd-heocr-recognize",
+      "description": "Recognize Hebrew scans locally with HeOCR and write PAGE lines and words in logical order.",
+      "steps": [
+        "recognition/text-recognition"
+      ],
+      "categories": [
+        "Text recognition and optimization"
+      ],
+      "input_file_grp_cardinality": 1,
+      "output_file_grp_cardinality": 1,
+      "parameters": {
+        "model": {
+          "type": "string",
+          "format": "uri",
+          "content-type": "application/octet-stream",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "heocr-tess-modern-v1.0.traineddata",
+            "heocr-tess-oldprint-v1.2.traineddata",
+            "heocr-tess-literature-v1.1.traineddata",
+            "heocr-tess-pointed-v1.0.traineddata"
+          ],
+          "description": "Use the HeOCR wheel's automatic routing or a pinned .traineddata filename installed with ocrd resmgr."
+        },
+        "overwrite": {
+          "type": "boolean",
+          "default": false,
+          "description": "Replace existing text and words in the output, keeping input region and line coordinates."
+        }
+      },
+      "resources": [
+        {
+          "name": "heocr-tess-modern-v1.0.traineddata",
+          "url": "https://huggingface.co/HeOCR/heocr-tess-modern/resolve/e1467be8efaba0b2878a31d878eb2085eb70548c/heocr-tess-modern-v1.0.traineddata",
+          "type": "file",
+          "size": 5678607,
+          "description": "HeOCR modern-documents Hebrew Tesseract model, Apache-2.0. SHA-256 17b957f3998d334efda3208bdd49e334e7c4d4da760291e73fec7b013d5ca680"
+        },
+        {
+          "name": "heocr-tess-oldprint-v1.2.traineddata",
+          "url": "https://huggingface.co/HeOCR/heocr-tess-oldprint/resolve/57d1addb7dd5bfc4c1ef94c0862f4a75990a75ba/heocr-tess-oldprint-v1.2.traineddata",
+          "type": "file",
+          "size": 5678607,
+          "description": "HeOCR old-print Hebrew Tesseract model, Apache-2.0. SHA-256 a60a51ca5764d02b632d43dde2dd04dd307d4e055f44eab098a5daca2c927ebf"
+        },
+        {
+          "name": "heocr-tess-literature-v1.1.traineddata",
+          "url": "https://huggingface.co/HeOCR/heocr-tess-literature/resolve/ccac07846d66dcf6d408df3633a561916ea0b6b8/heocr-tess-literature-v1.1.traineddata",
+          "type": "file",
+          "size": 5678607,
+          "description": "HeOCR modern-literature Hebrew Tesseract model, Apache-2.0. SHA-256 bd371300fb4b33c13a5c9cf17f40da9e36e1cc05e2430ced3ddb92ac7fc95083"
+        },
+        {
+          "name": "heocr-tess-pointed-v1.0.traineddata",
+          "url": "https://huggingface.co/HeOCR/heocr-tess-pointed/resolve/729d1dd7202b29dae8985bcaa229788aa13c0256/heocr-tess-pointed-v1.0.traineddata",
+          "type": "file",
+          "size": 5678607,
+          "description": "HeOCR pointed Hebrew Tesseract model, Apache-2.0. SHA-256 55440680250a183c875211ae18d5b502cccfe761ef3fbd9121a1fda236418bdb"
+        }
+      ]
+    }
+  }
+}

@@ -11,7 +11,7 @@ Every decision is recorded in the output. Text that could not be read is reporte
 
 The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face and Zenodo.
 
-For Hebrew scans in Docling, use the [Docling OCR plugin](integrations/docling-heocr/). For searchable scanned PDFs, use the optional [OCRmyPDF plugin and Paperless-ngx setup](integrations/ocrmypdf-heocr/).
+Optional integrations for Hebrew scans include the [Docling OCR plugin](integrations/docling-heocr/), the [OCRmyPDF plugin and Paperless-ngx setup](integrations/ocrmypdf-heocr/) for searchable PDFs, and the [OCR-D processor](integrations/ocrd-heocr/) for PAGE-XML workspaces.
 
 <div dir="rtl">
 
