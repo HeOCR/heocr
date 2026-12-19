@@ -502,7 +502,7 @@ class _Reader:
                             source="office_xml",
                             tool=TOOL,
                             page=self.page + index if paged else None,
-                            level=(outline + 1) if heading and primary else None,
+                            level=(outline + 1) if heading and primary else (label.ilvl if kind == "list_item" and primary and label is not None else None),
                             label=(label_text or None) if primary else None,
                             note_id=note_id,
                             direction=direction,

@@ -119,6 +119,11 @@ class DocxReaderTest(unittest.TestCase):
         self.assertEqual(self.find("סעיף משנה").kind, "list_item")
         self.assertEqual([self.find("פריט ראשון").label, self.find("פריט שני").label], ["א.", "ב."])
 
+    def test_list_item_level_is_the_numbering_level(self) -> None:
+        # A list item carries its nesting depth (0 = outermost), so a reader can rebuild "1." > "1.1." without parsing the label.
+        self.assertEqual(self.find("סעיף משנה").level, 2)
+        self.assertEqual([self.find("פריט ראשון").level, self.find("פריט שני").level], [0, 0])
+
     def test_toc_and_letterless_outline_are_not_headings(self) -> None:
         toc = self.find("תוכן עניינים7")
         self.assertEqual(toc.kind, "text")
