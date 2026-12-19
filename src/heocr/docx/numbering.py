@@ -96,6 +96,7 @@ class Label:
     suffix: str  # "tab", "space" or "nothing"
     fmt: str
     flags: tuple[str, ...] = ()
+    ilvl: int = 0  # the list level this label was numbered at (0 = outermost)
 
 
 def _level(element) -> Level:
@@ -247,4 +248,4 @@ class Numbering:
             text = level.text
         else:
             text = _PLACEHOLDER.sub(render, level.text)
-        return Label(text=text, suffix=level.suffix, fmt=level.fmt, flags=tuple(dict.fromkeys(flags)))
+        return Label(text=text, suffix=level.suffix, fmt=level.fmt, flags=tuple(dict.fromkeys(flags)), ilvl=ilvl)
