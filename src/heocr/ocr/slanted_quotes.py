@@ -1,4 +1,4 @@
-"""Recognise gershayim by comparison with nearby print on the same scan."""
+"""Check Hebrew geresh and gershayim against the strokes on a scan."""
 
 from collections import Counter
 import re
@@ -51,11 +51,41 @@ def _matches(a, b):
             and abs(a[2] - b[2]) <= .15 * a[2] and abs(a[3] - b[3]) <= .07)
 
 
+def _geresh(gray, word):
+    """A separate raised stroke after the last letter, sloping down to the left."""
+    import numpy as np
+
+    x, y, right, bottom = map(round, word.bbox)
+    h = bottom - y
+    if (word.inserted or word.unconfirmed or not 0 <= word.confidence < 80
+            or not 20 <= h <= 100 or not 0 < right - x <= 2 * h * len(word.text)
+            or not (0 <= x < right <= gray.width and 0 <= y < bottom <= gray.height)):
+        return False
+    crop = np.asarray(gray.crop((x, y, right, bottom)).convert("L"))
+    for threshold in (110, 160):
+        ink = crop < threshold
+        spans = np.flatnonzero(np.diff(np.r_[False, ink.any(axis=0), False])).reshape(-1, 2)
+        if len(spans) != len(word.text) + 1:
+            return False
+        (a, b), (c, d) = spans[:2]
+        rows, cols = np.nonzero(ink[:, a:b])
+        top, end = int(rows.min()), int(rows.max()) + 1
+        size = end - top
+        if (not (top <= .2 * h and end <= .62 * h and .35 * h <= size
+                 and .3 * size <= b - a <= .8 * size and c - b <= .3 * h)
+                or not ink[int(.75 * h):, c:d].any() or not ink[top:end, a:b].any(axis=1).all()):
+            return False
+        upper = rows < top + size // 2
+        if not .1 <= (cols[upper].mean() - cols[~upper].mean()) / size <= .35:
+            return False
+    return True
+
+
 def review(gray, blocks, sources):
-    """Require an existing, visually verified Hebrew mark. Never use a repair as a witness."""
-    if not any("״" in b.text for b in blocks):
+    """Require a nearby witness for double marks and a missed stroke for single marks."""
+    if not any("״" in b.text or "'" in b.text for b in blocks):
         return 0
-    peers, candidates = [], []
+    peers, candidates, singles = [], [], []
     for block in blocks:
         if ((block.ocr or {}).get("engine") != "crnn" or not block.lines
                 or block.text != "\n".join(line.text for line in block.lines)):
@@ -63,7 +93,7 @@ def review(gray, blocks, sources):
         for line in block.lines:
             source = sources.get(id(line))
             if (not source or line.direction != "rtl" or line._inserted or line._scan_verified or line.words
-                    or not re.search('["״]', line.text)):
+                    or not re.search("""["״']""", line.text)):
                 continue
             tokens = list(re.finditer(r"\S+", line.text))
             if (len(tokens) != len(source.words)
@@ -72,7 +102,10 @@ def review(gray, blocks, sources):
             marks = {}
             for match, word in zip(tokens, source.words, strict=True):
                 token = match[0]
-                if _INSIDE.fullmatch(token):
+                if (re.fullmatch("[א-ת]{2,4}'", token) and word.text == token[:-1]
+                        and line.text.count("'") == 1 and _geresh(gray, word)):
+                    singles.append((block, line, match.end() - 1))
+                elif _INSIDE.fullmatch(token):
                     profile = _profile(gray, word, token)
                     if "״" in token:
                         if profile:
@@ -98,4 +131,11 @@ def review(gray, blocks, sources):
         block.text = "\n".join(row.text for row in block.lines)
         block.repairs.extend(repairs.record(repairs.OCR_SLANTED_QUOTES, Counter({('"', '״'): len(positions)})))
         changed += len(positions)
+    for block, line, pos in singles:
+        if any(box["start"] <= pos < box["end"] for box in line.number_boxes or ()):
+            continue
+        line.text = line.text[:pos] + "׳" + line.text[pos + 1:]
+        block.text = "\n".join(row.text for row in block.lines)
+        block.repairs.extend(repairs.record(repairs.OCR_SLANTED_QUOTES, Counter({("'", "׳"): 1})))
+        changed += 1
     return changed

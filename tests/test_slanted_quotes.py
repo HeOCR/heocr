@@ -86,3 +86,70 @@ class SlantedQuotesTest(unittest.TestCase):
         wrong = self.row('"שביל ירוק"', 175)
         self.sources[id(wrong)].words.reverse()
         self.assertEqual(self.run_review(), 0)
+
+
+class GereshTest(unittest.TestCase):
+    def make_line(self):
+        self.image = Image.new("L", (160, 70), 255)
+        self.draw = ImageDraw.Draw(self.image)
+        for x in (29, 54):
+            self.draw.rectangle((x, 10, x + 20, 49), outline=0, width=4)
+        self.line = Line("אגורה יח'", [10, 10, 150, 50])
+        self.block = Block("text", self.line.text, lines=[self.line], ocr={"engine": "crnn"})
+        self.word = OcrWord("יח", [10, 10, 75, 50], 52)
+        self.source = OcrLine("אגורה יח", self.line.bbox,
+                              words=[OcrWord("אגורה", [90, 10, 150, 50], 96), self.word])
+
+    def check_mark(self, shift=6, level=0, top=12):
+        self.draw.line((14 + shift, top, 14, top + 17), fill=level, width=5)
+        return review(self.image, [self.block], {id(self.line): self.source})
+
+    def test_restore_slanted_mark_and_preserve_the_word_reading(self):
+        self.make_line()
+        self.assertEqual(self.check_mark(), 1)
+        self.assertEqual(self.block.text, "אגורה יח׳")
+        self.assertEqual(self.line.text, self.block.text)
+        self.assertEqual(self.word.text, "יח")
+        self.assertEqual(self.block.repairs, [
+            {"rule": "ocr_slanted_quotes", "from": "'", "to": "׳", "count": 1}])
+        self.assertEqual(self.check_mark(), 0)
+
+    def test_preserve_straight_reversed_low_or_faint_strokes(self):
+        for options in (dict(shift=0), dict(shift=-3), dict(top=28), dict(level=140)):
+            with self.subTest(options=options):
+                self.make_line()
+                self.assertEqual(self.check_mark(**options), 0)
+                self.assertEqual(self.block.text, "אגורה יח'")
+
+    def test_only_a_missing_mark_in_a_weak_aligned_word(self):
+        for case in ("typed", "protected", "different", "confident", "inserted", "double"):
+            with self.subTest(case=case):
+                self.make_line()
+                if case == "typed":
+                    self.word.text += "'"
+                elif case == "protected":
+                    self.line.number_boxes = [{"start": 6, "end": 9}]
+                elif case == "different":
+                    self.word.text = "יד"
+                elif case == "confident":
+                    self.word.confidence = 96
+                elif case == "inserted":
+                    self.word.inserted = True
+                else:
+                    self.line.text = self.block.text = "'אגורה יח'"
+                self.assertEqual(self.check_mark(), 0)
+                self.assertFalse(self.block.repairs)
+
+    def test_reject_a_second_stroke_or_a_faint_join_to_the_letter(self):
+        for case in ("extra", "faint join", "broken"):
+            with self.subTest(case=case):
+                self.make_line()
+                self.draw.line((20, 12, 14, 29), fill=0, width=5)
+                if case == "extra":
+                    self.draw.line((26, 12, 26, 29), fill=0)
+                elif case == "faint join":
+                    self.draw.line((17, 20, 31, 20), fill=140)
+                else:
+                    self.draw.line((10, 20, 24, 20), fill=255)
+                self.assertEqual(review(self.image, [self.block], {id(self.line): self.source}), 0)
+                self.assertFalse(self.block.repairs)
