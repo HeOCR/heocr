@@ -1,1 +1,0 @@
-- **Keep scanned table rows below a boxed header.** HeOCR now checks the rows around a short ruled grid before deciding whether the surrounding text belongs in table cells.

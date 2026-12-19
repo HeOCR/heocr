@@ -1,1 +1,0 @@
-- Hebrew scan OCR now checks for a slanted geresh when the line reader reports an apostrophe and the word reader misses the mark.

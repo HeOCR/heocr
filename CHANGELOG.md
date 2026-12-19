@@ -8,6 +8,22 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## 0.4.18
 
+- **More reliable handwriting order.** The local Kraken page reader puts displaced margin notes beside the corresponding body line. The ONNX page reader keeps overlapping successive rows in top-to-bottom order.
+
+- Hebrew scan OCR now preserves slanted gershayim when the strokes match a nearby Hebrew mark in an abbreviation or on both sides of a phrase.
+
+- Hebrew scan OCR checks a possible initial tav against two nearby copies of the word and the printed shape of a heh.
+
+- **Read handwritten margin notes last.** On manuscripts with a clear main column, the local Kraken and ONNX page readers now finish the body before reading notes in the margins. Both follow rows from top to bottom and read each row from right to left.
+
+- Hebrew scan OCR now checks for a slanted geresh when the line reader reports an apostrophe and the word reader misses the mark.
+
+- **Read ruled sheets with long Hebrew cells.** Sentences inside a grid no longer suppress the automatic numeric table check. Running text outside the grid still counts as prose.
+
+- Hebrew scan OCR can restore the space before an isolated colon when a bold heading and the following text repeat the same word in different weights.
+
+- **Keep scanned table rows below a boxed header.** HeOCR now checks the rows around a short ruled grid before deciding whether the surrounding text belongs in table cells.
+
 - **Light VLM mode can fetch its published v4 adapter.** Pass `--vlm-mode light` with `--vlm-base` pointing to the pinned local 8B base. Automatic table reading also recognizes the pinned adapter in the Hugging Face cache and stays offline. `HEOCR_VLM_ADAPTER` still overrides the cache for automatic reading.
 
 - **Keep small ruled tables separate from surrounding prose.** Automatic numeric OCR skips unnecessary

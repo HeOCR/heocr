@@ -1,1 +1,0 @@
-- **Read handwritten margin notes last.** On manuscripts with a clear main column, the local Kraken and ONNX page readers now finish the body before reading notes in the margins. Both follow rows from top to bottom and read each row from right to left.
