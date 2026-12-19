@@ -1249,7 +1249,7 @@ time a page needs it (`heocr --download-model heocr-seg-handwriting-v1` fetches 
 limit prevents the download, and the page then reads as print with `hw_page_segmenter_unavailable`). Every other page reads
 exactly as before.
 `--hw-nc` selects the non-commercial reader for these pages. The decision is in `signals.hw_page_auto` when the page is routed and in `signals.hw_page_manuscript` when not; the
-provenance in `options.handwriting_manuscript`. Without the extra, nothing changes. An explicit `--hw-page-path` or
+provenance in `options.handwriting_manuscript`. Without Kraken and PyTorch the same segmenter runs in ONNX Runtime: install `pip install "heocr[handwriting-lite]"` (NumPy, SciPy, scikit-image, Shapely; no PyTorch) and the 5 MB ONNX file (`heocr-seg-handwriting-onnx-v1`, SHA-256 `da590ab6…1bd`) is downloaded the first time a page needs it. The ONNX path reproduces the Kraken one (same boxes on the Pinkas development pages, spatial error within 0.1 point). Without either extra, nothing changes. An explicit `--hw-page-path` or
 `--handwriting` route replaces this check.
 
 - `ruled` reads **only the response bands** of an upright, single-sheet worksheet with repeated horizontal

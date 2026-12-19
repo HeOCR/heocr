@@ -350,7 +350,7 @@ class KrakenOwnTest(unittest.TestCase):
 
     def test_kraken_own_settings_and_loader(self):
         with self.assertRaisesRegex(ValueError, ".safetensors"):
-            HandwritingPageConfig("kraken-own", segmenter_model="seg.onnx", segmenter_sha256=PIN)
+            HandwritingPageConfig("kraken-own", segmenter_model="seg.bin", segmenter_sha256=PIN)
         with self.assertRaisesRegex(ValueError, ".safetensors"):
             HandwritingPageConfig("kraken-own")
         config = HandwritingPageConfig("kraken-own", segmenter_model="/local/seg.safetensors", segmenter_sha256=PIN)
