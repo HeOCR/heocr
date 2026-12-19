@@ -196,6 +196,40 @@ class DeclaredLine(TestCase):
 class Decoder(TestCase):
     """Invented 4-class model: blank, א, ב, space."""
 
+    def test_only_shared_isolated_hebrew_insertions(self):
+        best = "שלם לכולם"
+        self.assertEqual(nc._restore_letters(best, [best, "שלום לכולם", "שלום לכולם!"]), "שלום לכולם")
+        for other, last in [
+            ("שלום לכולם", best), ("שלום לכולם", "שלים לכולם"),
+            ("שלום לכולם", ""), ("שילוב לכולם", "שילוב לכולם"),
+            ("שלם 2לכולם", "שלם 2לכולם"), ("שם לכולם", "שם לכולם"),
+            ("שלם לכלם", "שלם לכלם"), ("שלום לכולם", "שלום לכולם" + "א" * 256),
+        ]:
+            with self.subTest(other=other, last=last):
+                self.assertEqual(nc._restore_letters(best, [best, other, last]), best)
+        self.assertEqual(nc._restore_letters("", ["", "א", "א"]), "")
+
+    def test_manuscript_uses_existing_views_and_preserves_confidence(self):
+        from heocr.handwriting_page import TextLine, read_lines
+
+        reader = object.__new__(nc.NCLineReader)
+        reader.reader = nc.Reader(None, [], None, None)
+        line = TextLine((), ((0, 0), (50, 0), (50, 15), (0, 15)))
+        sheet = Image.new("L", (51, 16), 255)
+        views = [(text, np.log([[1 - p, p]])) for text, p in
+                 [("שלם", .95), ("שלום", .8), ("שלום", .7)]]
+        with patch.object(reader.reader, "read_view", side_effect=views * 3) as decode:
+            baseline = reader.read(sheet)
+            self.assertEqual(baseline[0], "שלם")
+            for name, expected in [("kraken-own", "שלום"), ("ruled", "שלם")]:
+                segmenter = Mock(spec=["name", "segment"])
+                segmenter.name = name
+                segmenter.segment.return_value = [line]
+                result, = read_lines(sheet, segmenter, reader).read
+                self.assertEqual(result.text, expected)
+                self.assertEqual(result.confidence, baseline[1])
+            self.assertEqual(decode.call_count, 9)
+
     def test_greedy_and_beam_without_lm(self):
         lp = np.log(np.array([[.1, .8, .05, .05], [.1, .8, .05, .05], [.8, .1, .05, .05], [.1, .05, .8, .05]], "f4"))
         self.assertEqual(nc.greedy(lp), [1, 2])

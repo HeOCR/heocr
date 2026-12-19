@@ -1,0 +1,1 @@
+- **Recover missed Hebrew letters in manuscripts.** With `kraken-own` and the non-commercial handwriting reader, HeOCR restores a letter when both alternate scales agree on the gap in the strongest reading.

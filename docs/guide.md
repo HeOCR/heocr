@@ -1234,6 +1234,9 @@ An explicit page configuration overrides the automatic comparison on ruled works
   from right to left. Short notes outside the usual left and right edges follow the body in the same
   spatial order. This requires at least five wide lines. On sparse pages or separate columns, HeOCR
   keeps Kraken's region order. A line without a detected baseline may still be missed.
+  With the optional non-commercial reader, the two other scale readings can restore a missing
+  Hebrew letter when both place it between the same neighbors. This uses the existing three
+  readings and leaves the confidence score and standalone line mode unchanged.
 - `heocr`: a segmenter from a local ONNX file pinned by SHA-256. Its input and output contract is provisional; it is
   described in `heocr.handwriting_page.HeocrSegmenter`. The same body-first rule applies to margin
   notes. Without a dominant column the regions follow top-to-bottom, right-to-left row order.
