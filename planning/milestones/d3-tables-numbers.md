@@ -126,6 +126,9 @@ OCR processes on synthetic scans.
 **D3g26.** Preserve a closed header or footer while reading the surrounding scan table.
 Require repeated evidence of filled columns before assigning the remaining words to a table.
 
+**D3g27.** Recover pale dividers in three-column forms under an OCR layer. Require full-height
+evidence on every existing column track and preserve row boundaries.
+
 ## Measures
 
 Evaluation measures on D-bench, at pinned commits, following the proposal's §5.4. The relevant measures:

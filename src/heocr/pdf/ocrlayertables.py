@@ -10,7 +10,7 @@ from dataclasses import replace
 from heocr.ocr.regions import INK_LEVEL, paper_level
 from heocr.pdf.ocrtables import (CELL_INSET_PT, FAINT_DARK_SHARE, FAINT_INK_DELTA, FAINT_INNER_DELTA, _tables_at, cell_crop,
                                  cell_has_faint_ink, cell_has_ink, image_rulings, tables_in)
-from heocr.pdf.tables import INSIDE, MIN_GAP, SNAP, WORD_GAP, Rule, Table
+from heocr.pdf.tables import INSIDE, MIN_GAP, SNAP, WORD_GAP, Rule, Table, find_tables
 
 
 def _faint_siblings(gray, scale: float, known: list[Table]) -> list[Table]:
@@ -68,8 +68,55 @@ def image_tables(page, render) -> tuple[list[Table], list[str]]:
     return mark_ink(gray, scale, found)
 
 
+# Only for confirming known tracks in an otherwise ruled form. Too light for grid discovery.
+_DIVIDER_DELTA = 4
+
+
+def _refine_columns(gray, scale: float, table: Table) -> Table:
+    """Check apparent merged cells for very pale, continuous column dividers."""
+    if (len(table.xs) != 4 or len(table.rows) < 3
+            or not any(c["colspan"] > 1 for row in table.rows for c in row)
+            or any(c["rowspan"] != 1 or c["placeholder"] for row in table.rows for c in row)):
+        return table
+    left, top, right, bottom = table.bbox
+    pad = SNAP * 2
+    x, y, r, b = (round(v * scale) for v in (left - pad, top - pad, right + pad, bottom + pad))
+    if x < 0 or y < 0 or r > gray.width or b > gray.height:
+        return table
+    crop = gray.crop((x, y, r, b))
+    paper = paper_level(crop)
+    level = paper - FAINT_INNER_DELTA
+    if level <= INK_LEVEL or sum(crop.histogram()[:level]) > FAINT_DARK_SHARE * crop.width * crop.height:
+        return table
+    # Keep row evidence independent: only the known verticals get a lighter pass.
+    hs, _ = image_rulings(crop, scale, level)
+    _, vs = image_rulings(crop, scale, paper - _DIVIDER_DELTA)
+    for col in table.xs:
+        if not any(abs(v.pos + x / scale - col) <= SNAP and abs(v.start + y / scale - top) <= SNAP
+                   and abs(v.end + y / scale - bottom) <= SNAP for v in vs):
+            return table
+    # Inset row rules may stop just inside both sides. Keep every previous
+    # boundary and only recover additional rows within an apparent span.
+    rails = [h.pos + y / scale for h in hs if abs(h.start + x / scale - left) <= MIN_GAP
+             and abs(h.end + x / scale - right) <= MIN_GAP and top + MIN_GAP < h.pos + y / scale < bottom - MIN_GAP]
+    if any(not any(abs(row[0]["box"][1] - pos) <= SNAP for pos in rails) for row in table.rows[1:]):
+        return table
+    for row in table.rows:
+        if not any(c["colspan"] > 1 for c in row):
+            _, start, _, end = row[0]["box"]
+            if any(start + SNAP < pos < end - SNAP for pos in rails):
+                return table
+    grids = find_tables([Rule(pos, left, right) for pos in [top, *rails, bottom]],
+                        [Rule(col, top, bottom) for col in table.xs], require_closed=True)
+    if len(grids) != 1 or len(grids[0].rows) < len(table.rows):
+        return table
+    grids[0].flags = table.flags.copy()
+    return grids[0]
+
+
 def mark_ink(gray, scale, found):
     """Attach the same cell ink evidence to ordinary and recovered grids."""
+    found = [_refine_columns(gray, scale, t) for t in found]
     ink = PageInk(gray, scale)
     for table in found:
         table.ink = ink
