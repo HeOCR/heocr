@@ -84,11 +84,55 @@ def _wrapped(gray, first, second, upper, lower):
     return a, b
 
 
+_TAIL = re.compile(r"\([א-ת]+(?: [א-ת]+)+ (?P<dash>[–—])(?P<name>[A-Za-z]{2,})\)\.$")
+
+
+def _latin_tail(gray, source, line):
+    """Keep the RTL separator and sentence ending outside a final LTR name."""
+    text = line.text
+    if (line.words or line._scan_verified or text.count("(") != 1 or text.count(")") != 1
+            or not (match := _TAIL.search(text))):
+        return None
+    words = source.words
+    dash, name = match["dash"], match["name"]
+    if (len(words) < 4 or [w.text.rstrip("\u200f") for w in words[:-2]] != text.split()[:-1]
+            or words[-2].text not in ("–", "—") or words[-1].text != ".(" + name + "\u200f"):
+        return None
+    label, bar, term = words[-3:]
+    if (not _reliable(label) or not _reliable(bar) or term.confidence < 70
+            or term.inserted or term.unconfirmed):
+        return None
+    x, y, r, bottom = term.bbox
+    h = bottom - y
+    a, top, b, end = bar.bbox
+    if not (0 <= x < r < a < b <= gray.width and 0 <= y < bottom <= gray.height
+            and 16 <= h <= MAX_WORD_HEIGHT and .35 * h <= b - a <= h and 0 < end - top <= .15 * h
+            and y + .3 * h <= top < end <= y + .7 * h and .15 * h <= a - r <= .6 * h
+            and .15 * h <= label.bbox[0] - b <= .6 * h and label.bbox[1] < top < label.bbox[3]):
+        return None
+    # A detached box alone can also be a speck or an OCR artifact.
+    stroke = gray.crop(bar.bbox).convert("L").point(lambda v: 255 if v < INK_LEVEL else 0)
+    if not stroke.width or not stroke.height or sum(stroke.getprojection()[0]) < .85 * stroke.width:
+        return None
+    bands = _bands(gray, term)
+    if len(bands) < 4:
+        return None
+    dot, bracket, letter = bands[:3]
+    width, height = dot[2] - dot[0], dot[3] - dot[1]
+    if not (2 <= width <= .2 * h and .75 * width <= height <= 1.25 * width
+            and .6 * h <= dot[3] - y <= .85 * h and 0 < bracket[0] - dot[2] <= .25 * h
+            and 0 < letter[0] - bracket[2] <= .3 * h and _bracket(gray, bracket, "(", h)):
+        return None
+    # Group the dash with the Hebrew clause and isolate the Latin word.
+    # Preserve the line reader's dash even if the page reader differs.
+    return " " + dash + name + ").", dash + " " + name + " )."
+
+
 def review(blocks, sources, gray):
     """Keep the Latin letters on their original lines. Account for removed bidi marks."""
     changed = removed = 0
     for block in blocks:
-        if (block.ocr or {}).get("engine") != "crnn" or "\u200f" not in block.text:
+        if (block.ocr or {}).get("engine") != "crnn" or not ("\u200f" in block.text or ")." in block.text):
             continue
         edits = Counter()
         previous = None
@@ -99,6 +143,11 @@ def review(blocks, sources, gray):
                     or not re.search("[א-ת]{2,}", line.text)):
                 previous = None
                 continue
+            if line.text.endswith(").") and (tail := _latin_tail(gray, source, line)):
+                before, after = tail
+                line.text = line.text[:-len(before)] + after
+                edits[before, after] += 1
+                changed += 1
             if previous and (pair := _wrapped(gray, previous, line, sources[id(previous)], source)):
                 a, b = pair
                 opening, closing = "(" + a[1], b[1] + ")"

@@ -11,7 +11,7 @@ from heocr.models import LINE_READER
 from heocr.ocr.crnn import LineReading
 from heocr.ocr.latin_parentheses import review
 from heocr.ocr.tesseract import OcrResult
-from tests.synth.latin_parentheses import ending, wrapped
+from tests.synth.latin_parentheses import ending, mixed_tail, wrapped
 
 
 def apply(page, rows, *, engine="crnn", **options):
@@ -97,3 +97,54 @@ class LatinParenthesesTest(unittest.TestCase):
             self.assertEqual(doc.pages[0].signals.get("ocr_latin_parentheses", 0), int(enabled))
             self.assertEqual(heocr.validate(doc.to_dict()), [])
             engine.recognize_line_batch.assert_not_called()
+
+
+class MixedTailTest(unittest.TestCase):
+    def run_tail(self, text="(המסלול הקצר —Cedar).", *, line_options=None, **options):
+        page, source = mixed_tail(**options)
+        line = Line(text, source.bbox, **(line_options or {}))
+        block = Block("text", text, lines=[line], ocr={"engine": "crnn"})
+        sources = {id(line): source}
+        result = review([block], sources, page)
+        self.assertEqual(review([block], sources, page), (0, 0))
+        return result, block
+
+    def test_isolate_the_name_and_keep_each_dash_as_read(self):
+        for dash in ("–", "—"):
+            result, block = self.run_tail(f"(המסלול הקצר {dash}Cedar).")
+            self.assertEqual(result, (1, 0))
+            self.assertEqual(block.text, f"(המסלול הקצר{dash} Cedar ).")
+            self.assertEqual(block.lines[0].text, block.text)
+            self.assertEqual(block.repairs, [{"rule": "ocr_latin_parentheses", "count": 1,
+                                             "from": f" {dash}Cedar).", "to": f"{dash} Cedar )."}])
+
+    def test_require_printed_punctuation_and_matching_letters(self):
+        for options in (dict(dash=False), dict(bracket=")"), dict(dot=False),
+                        dict(text="(המסלול הקצר —Creek)."), dict(text="(המסלול הקצר -Cedar)."),
+                        dict(text="(המסלול הקצר — Cedar)."), dict(text="(המסלול הקצר —Cedar)"),
+                        dict(line_options={"number_boxes": [{"start": 0, "end": 1}]}),
+                        dict(line_options={"words": [{"start": 0, "end": 1}]})):
+            with self.subTest(options=options):
+                self.assertEqual(self.run_tail(**options)[0], (0, 0))
+
+    def test_skip_misaligned_or_uncertain_page_boxes(self):
+        for case in ("overlap", "baseline", "inserted", "uncertain", "rtl", "digits"):
+            with self.subTest(case=case):
+                page, source = mixed_tail()
+                dash, term = source.words[-2:]
+                line = Line("(המסלול הקצר —Cedar).", source.bbox)
+                if case == "overlap":
+                    dash.bbox[0] = term.bbox[2]
+                elif case == "baseline":
+                    dash.bbox = [185, 74, 205, 78]
+                elif case == "inserted":
+                    dash.inserted = True
+                elif case == "uncertain":
+                    term.confidence = 20
+                elif case == "rtl":
+                    term.text = term.text.rstrip("\u200f")
+                else:
+                    line._scan_verified = True
+                block = Block("text", line.text, lines=[line], ocr={"engine": "crnn"})
+                self.assertEqual(review([block], {id(line): source}, page), (0, 0))
+                self.assertFalse(block.repairs)

@@ -1,0 +1,1 @@
+- Separate a Latin name from surrounding Hebrew punctuation at the end of a scanned parenthetical, keeping the original dash and sentence ending.

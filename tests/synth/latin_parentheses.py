@@ -50,3 +50,19 @@ def wrapped(*, upper=")", lower="(", distance=16):
         _line([("המסלול", [155, 40, 233, 80]), ("(", [126, 40, 137, 80]), ("Blue", [60, 40, 112, 80])]),
         _line([("(Lake\u200f", [174, y, 244, y + 40]), ("נסגר", [106, y, 158, y + 40])]),
     ]
+
+
+def mixed_tail(*, dash=True, bracket="(", dot=True):
+    page = Image.new("L", (420, 140), 255)
+    draw = ImageDraw.Draw(page)
+    if dot:
+        draw.rectangle((80, 68, 84, 72), fill=0)
+    _curve(draw, 90, 42, bracket)
+    _letters(draw, 108, 42, 5)
+    if dash:
+        draw.rectangle((185, 59, 204, 62), fill=0)
+    _letters(draw, 216, 42, 4)
+    _letters(draw, 287, 42, 5)
+    _curve(draw, 357, 42, ")")
+    return page, _line([("(המסלול", [287, 42, 368, 82]), ("הקצר", [216, 42, 268, 82]),
+                        ("–", [185, 59, 205, 63]), (".(Cedar\u200f", [80, 42, 170, 82])])
