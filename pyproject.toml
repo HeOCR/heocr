@@ -45,6 +45,8 @@ nakdan = ["tokenizers>=0.21,<1"]
 # Keep the old guard extra installable. Only the explicit Kraken route needs the heavyweight runtime.
 handwriting-guard = ["scipy>=1.11", "zxing-cpp>=2.3,<3"]
 handwriting = ["kraken==7.2", "numpy>=1.26", "scipy>=1.11"]
+# The same page route without PyTorch and Kraken: the segmenter runs in ONNX Runtime (heocr.handwriting_seg_onnx).
+handwriting-lite = ["numpy>=1.26", "scipy>=1.11", "scikit-image>=0.22", "shapely>=2.0"]
 # Opt-in whole-page VLM (heocr.ocr.vlm): the runtime its DEV readings were made with. A GPU in practice.
 vlm = ["torch>=2.8", "torchvision>=0.23", "transformers==4.57.6", "peft==0.18.1", "huggingface_hub>=0.34"]
 # Opt-in heavy mode (heocr.ocr.vlm_vllm): the 32B reader merged into bf16 and served with vLLM (Apache-2.0), the

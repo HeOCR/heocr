@@ -59,6 +59,7 @@ SEGMENTERS = ("kraken-blla", "kraken-own", "heocr", "ruled")
 AUTO_SEGMENTERS = ("kraken-own", "heocr", "ruled")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 SEGMENTER_FILE = "heocr_seg_handwriting.safetensors"  # the default route's segmenter, fetched on first need
+SEGMENTER_ONNX_FILE = "heocr_seg_handwriting.onnx"  # the same without Kraken and PyTorch
 TOOL = "heocr-reader-handwriting v1.2"
 ENGINE = "heocr-reader-handwriting"
 LOCAL_TOOL = "local handwriting line reader"
@@ -455,9 +456,9 @@ class HandwritingPageConfig:
             if isinstance(value, str):
                 object.__setattr__(self, name, value.removeprefix("sha256:"))
         if self.segmenter == "kraken-own":
-            if (self.segmenter_model is None or Path(self.segmenter_model).suffix != ".safetensors"
+            if (self.segmenter_model is None or Path(self.segmenter_model).suffix not in (".safetensors", ".onnx")
                     or not SHA256.fullmatch(self.segmenter_sha256 or "")):
-                raise ValueError("the kraken-own segmenter needs a local .safetensors model and its lowercase SHA-256")
+                raise ValueError("the kraken-own segmenter needs a local .safetensors (or .onnx) model and its lowercase SHA-256")
         elif self.segmenter == "heocr":
             if self.segmenter_model is None or not SHA256.fullmatch(self.segmenter_sha256 or ""):
                 raise ValueError("the heocr segmenter needs a local model file and its lowercase SHA-256")
@@ -514,6 +515,10 @@ def load_segmenter(config: HandwritingPageConfig) -> Segmenter:
     if config.segmenter == "kraken-blla":
         return KrakenBllaSegmenter()
     if config.segmenter == "kraken-own":
+        if Path(config.segmenter_model).suffix == ".onnx":
+            from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
+
+            return OnnxBllaSegmenter(config.segmenter_model, config.segmenter_sha256)
         return KrakenBllaSegmenter(config.segmenter_model, config.segmenter_sha256)
     return HeocrSegmenter(config.segmenter_model, config.segmenter_sha256)
 
@@ -535,31 +540,36 @@ def load_line_reader(model=None, sha256: str | None = None):
 def manuscript_config(reader_nc: bool | str | Path | None = None) -> "HandwritingPageConfig | None":
     """The default page route for manuscript pages: HeOCR's own segmenter (``heocr.models.HANDWRITING_SEGMENTER``, fetched
     the first time a page needs it), ``guarded`` mode (geometry gate, code screening, weak print reading and confident
-    lines all required). ``reader_nc`` selects the opt-in NC line reader. None when Kraken (the ``handwriting`` extra)
-    is missing: pages then read as print."""
+    lines all required). ``reader_nc`` selects the opt-in NC line reader. With Kraken (the ``handwriting`` extra) the
+    segmenter runs in Kraken; without it, as the same network in ONNX Runtime when SciPy, scikit-image and Shapely are
+    installed (the ``handwriting-lite`` extra); with neither, None: pages then read as print."""
     from importlib.util import find_spec
 
-    from heocr.models import HANDWRITING_SEGMENTER
+    from heocr.models import HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX
 
-    if find_spec("kraken") is None:
-        return None
-    return HandwritingPageConfig("kraken-own", mode="guarded", segmenter_model=Path(SEGMENTER_FILE),
-                                 segmenter_sha256=HANDWRITING_SEGMENTER.sha256, reader_nc=reader_nc or None)
+    if find_spec("kraken") is not None:
+        return HandwritingPageConfig("kraken-own", mode="guarded", segmenter_model=Path(SEGMENTER_FILE),
+                                     segmenter_sha256=HANDWRITING_SEGMENTER.sha256, reader_nc=reader_nc or None)
+    if all(find_spec(name) is not None for name in ("numpy", "scipy", "skimage", "shapely", "onnxruntime")):
+        return HandwritingPageConfig("kraken-own", mode="guarded", segmenter_model=Path(SEGMENTER_ONNX_FILE),
+                                     segmenter_sha256=HANDWRITING_SEGMENTER_ONNX.sha256, reader_nc=reader_nc or None)
+    return None
 
 
-def _fetch_segmenter(doc) -> Path:
+def _fetch_segmenter(doc, onnx: bool = False) -> Path:
     """The released segmenter: from the cache, else downloaded once. Offline mode and a time limit disable the download."""
     import os
 
     from heocr import models
 
+    model = models.HANDWRITING_SEGMENTER_ONNX if onnx else models.HANDWRITING_SEGMENTER
     try:
-        return models.locate(models.HANDWRITING_SEGMENTER)
+        return models.locate(model)
     except models.ModelError:
         offline = os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "YES", "TRUE", "ON"}
         if offline or getattr(doc, "_deadline", None) is not None:
             raise
-        return models.download(models.HANDWRITING_SEGMENTER.public_id, timeout=20)
+        return models.download(model.public_id, timeout=20)
 
 
 @dataclass
@@ -701,8 +711,9 @@ class HandwritingPageReader:
     def _load(self, doc=None) -> None:
         if self.segmenter is None and not self.load_failed:
             try:
-                if self.config.segmenter_model == Path(SEGMENTER_FILE):  # the default route's file is fetched on need
-                    self.config = replace(self.config, segmenter_model=_fetch_segmenter(doc))
+                if self.config.segmenter_model in (Path(SEGMENTER_FILE), Path(SEGMENTER_ONNX_FILE)):  # fetched on need
+                    self.config = replace(self.config, segmenter_model=_fetch_segmenter(
+                        doc, onnx=self.config.segmenter_model == Path(SEGMENTER_ONNX_FILE)))
                 self.segmenter = load_segmenter(self.config)
                 if self.config.reader_nc:
                     from heocr.ocr.handwriting_nc import load
@@ -813,7 +824,7 @@ def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPa
     if responses_only:
         page.flags.append("handwriting_responses_only")
     if getattr(segmenter, "version", None):
-        doc.components["kraken"] = segmenter.version
+        doc.components["onnxruntime" if getattr(segmenter, "runtime", None) == "onnx" else "kraken"] = segmenter.version
     if config.reader_nc:
         doc.components[f"handwriting_reader:{reader.nc_tool}"] = reader.nc_pins["backbone.fp16.onnx"]
         doc.components["handwriting_reader_licence"] = "CC-BY-NC-SA-4.0"
