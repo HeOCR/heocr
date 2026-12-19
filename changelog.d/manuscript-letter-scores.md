@@ -1,1 +1,0 @@
-- **Improve Hebrew manuscript recognition.** With `kraken-own` and the optional non-commercial reader, confident readings now give uncommon Hebrew letters more weight when interpreting ambiguous strokes.

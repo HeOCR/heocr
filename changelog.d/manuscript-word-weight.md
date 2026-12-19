@@ -1,1 +1,0 @@
-- **Reduce handwriting errors on manuscript pages.** With `kraken-own` and the optional non-commercial reader, HeOCR uses the word frequency bonus only as a fallback for blank readings. Standalone lines keep their usual decoder settings.

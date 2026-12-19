@@ -1,1 +1,0 @@
-- Pointed v1.1 uses a verified local Dicta export automatically on modern and liturgical print. Liturgical lines now use a confidence vote for ambiguous vowel marks.

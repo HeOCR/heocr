@@ -1,1 +1,0 @@
-- **Say how deep a DOCX list item sits.** A list item now carries `level`, its numbering level (0 is the outermost), so a reader can rebuild "1." and "1.1." without parsing the label.
