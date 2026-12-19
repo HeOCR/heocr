@@ -8,7 +8,6 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## 0.4.18
 
-- **Restore table detection on faint scans.** Long text cells no longer block a numeric table check when the scan has repeated number columns but the grid lines fade or tilt.
 
 - Group a spaced Hebrew prefix, hyphen and number into one word on scans when the printed hyphen and a repeated duration support the join.
 
