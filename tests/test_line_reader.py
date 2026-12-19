@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -69,12 +70,45 @@ class WhereTest(unittest.TestCase):
 
 class LoadTest(unittest.TestCase):
     def setUp(self):
+        offline = mock.patch.dict(os.environ, HF_HUB_OFFLINE="1")
+        offline.start()
+        self.addCleanup(offline.stop)
         cache = tempfile.TemporaryDirectory()
         self.addCleanup(cache.cleanup)
         self.cache = Path(cache.name)
         patch = mock.patch.object(models, "cache_dir", return_value=self.cache)
         patch.start()
         self.addCleanup(patch.stop)
+
+    def test_first_pointed_page_upgrades_an_old_cache_once(self):
+        current = models.POINTED_LINE_READER
+        doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
+        old = self.cache / "heocr-reader-pointed-v1.0.onnx"
+        old.write_bytes(b"old")
+        path = self.cache / "heocr-reader-pointed-v1.1.onnx"
+        with mock.patch.dict(os.environ, HF_HUB_OFFLINE="0"), \
+                mock.patch.object(models, "download", return_value=path) as download, \
+                mock.patch("heocr.ocr.crnn.CrnnReader", return_value=SimpleNamespace(sha256=current.sha256)) as load:
+            reader = line_reader_for(doc, "heocr_pointed")
+            self.assertIs(line_reader_for(doc, "heocr_pointed"), reader)
+            download.assert_called_once_with(current.public_id, timeout=10)
+            load.assert_called_once_with(path, current.sha256)
+        self.assertEqual(old.read_bytes(), b"old")
+
+    def test_pointed_respects_offline_and_deadline_and_falls_back_on_failure(self):
+        previous = models.POINTED_LINE_READER_V10
+        path = self.cache / "heocr-reader-pointed-v1.0.onnx"
+        path.write_bytes(b"previous")
+        for offline, deadline, attempts in [("YES", None, 0), ("0", 1, 0), ("0", None, 1)]:
+            doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
+            doc._deadline = deadline
+            with mock.patch.dict(os.environ, HF_HUB_OFFLINE=offline), \
+                    mock.patch.object(models, "sha256_of", return_value=previous.sha256), \
+                    mock.patch.object(models, "download", side_effect=TimeoutError) as download, \
+                    mock.patch("heocr.ocr.crnn.CrnnReader", return_value=SimpleNamespace(sha256=previous.sha256)) as load:
+                self.assertIsNotNone(line_reader_for(doc, "heocr_pointed"))
+                self.assertEqual(download.call_count, attempts)
+                load.assert_called_once_with(path, previous.sha256)
 
     def test_pointed_prefers_pinned_local_reader_and_records_its_version(self):
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
@@ -127,7 +161,8 @@ class LoadTest(unittest.TestCase):
             with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b"wrong")) as get:
                 with self.assertRaisesRegex(models.ModelError, "pinned sha256"):
                     models.download(model.name)
-                self.assertEqual(get.call_args.args[0], expected)
+                request = get.call_args.args[0]
+                self.assertEqual(request.full_url if model is current else request, expected)
             self.assertEqual(list(self.cache.iterdir()), [])
 
     def test_without_the_file_the_document_says_so_once(self):

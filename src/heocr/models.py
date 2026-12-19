@@ -4,7 +4,7 @@ Each model is an openly released file pinned by SHA-256.
 The registry includes HeOCR's releases and optional upstream components.
 
 - **Release installs work offline.** A source install missing the small numeric table classifier can
-  fetch that file on its first supported grid. Modern tables can fetch a cell reader on first use.
+  fetch that file on its first supported grid. Modern tables and pointed print can fetch specialist readers on first use.
   Offline mode and time limits suppress these fetches. Other models are files
   supplied by path or downloaded explicitly with ``heocr --download-model NAME``
   (``download()``). The download is checked against the pinned sha256 and size before it is
@@ -443,10 +443,10 @@ def download(name: str, *, timeout: float = 120.0) -> Path:
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{name}-", suffix=".part", delete=False) as part:
         try:
             url = model.url
-            if model is TABLE_LINE_READER:
+            if model is TABLE_LINE_READER or model is POINTED_LINE_READER:
                 url = urllib.request.Request(url, headers={"User-Agent": "research-crawler/1.0"})
             with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310 (pinned https URL)
-                limit = model.size if model.name == "numeric_lattice" or model is TABLE_LINE_READER else _MAX_BYTES
+                limit = model.size if model.name == "numeric_lattice" or model in (TABLE_LINE_READER, POINTED_LINE_READER) else _MAX_BYTES
                 for chunk in iter(lambda: response.read(min(1 << 20, limit + 1)), b""):
                     size += len(chunk)
                     if size > limit:

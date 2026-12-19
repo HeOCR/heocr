@@ -86,6 +86,7 @@
 | **D2e33** | Use CC0 Hebrew TRAIN frequencies for the bundled handwriting word prior (i18). Keep the v1 interface, character model, recognition weights and beam settings. | D2e |
 | **D2e34** | Prefer an installed, SHA-256-verified heocr-reader-pointed v1.1 on the pointed route. Preserve the v1.0 download, print fallback and confidence limit. | D2e31 |
 | **D2e35** | Pin the published heocr-reader-pointed v1.1 download. Keep v1.0 usable by exact name and from existing offline caches. | D2e34 |
+| **D2e35a** | Fetch the pinned pointed v1.1 reader on first use, with the same offline and deadline policy as table cells. | D2e35 |
 | **D2e36** | Use a verified installed specialist for modern table cells while keeping the page reader for surrounding prose. | D2e35 |
 | **D2e36a** | Check a possible clipped final nun against its neighbouring vav at the bottom of a ruled cell. | D2e36 |
 | **D2e37** | Use positioned page words to recover contact field order and email separators on modern Hebrew scans. | D2e36 |

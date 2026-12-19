@@ -563,9 +563,23 @@ class CrnnReader:
 MODERN_STANDS_IN = frozenset({"heocr_phist_measured"})
 
 
+def _specialist_path(doc, model):
+    """Resolve a first-use specialist locally before allowing a bounded download."""
+    import os
+
+    from heocr import models
+
+    try:
+        return models.locate(model)
+    except models.ModelError:
+        offline = os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "YES", "TRUE", "ON"}
+        if offline or getattr(doc, "_deadline", None) is not None:
+            raise
+        return models.download(model.public_id, timeout=10)
+
+
 def table_document(doc, engine):
     """Scope the modern cell reader to this table without changing the page reader."""
-    import os
     from copy import copy
     from http.client import HTTPException
 
@@ -580,13 +594,7 @@ def table_document(doc, engine):
     key = ("line_reader", model.name)
     if key not in doc._ocr_engines:
         try:
-            try:
-                path = models.locate(model)
-            except models.ModelError:
-                offline = os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "YES", "TRUE", "ON"}
-                if offline or getattr(doc, "_deadline", None) is not None:
-                    raise
-                path = models.download(model.public_id, timeout=10)
+            path = _specialist_path(doc, model)
             reader = CrnnReader(path, model.sha256)
             reader.settles_words = True
             doc._ocr_engines[key] = reader
@@ -601,13 +609,16 @@ def table_document(doc, engine):
     return scoped
 
 
-def _load_line_reader(model) -> CrnnReader:
+def _load_line_reader(doc, model) -> CrnnReader:
     """Use the current pin first and keep older pointed installations working offline."""
+    from http.client import HTTPException
+
     from heocr.models import POINTED_LINE_READER, POINTED_LINE_READER_V10, ModelError, locate
 
     try:
-        return CrnnReader(locate(model), model.sha256)
-    except (ModelError, OSError, ValueError):
+        path = _specialist_path(doc, model) if model is POINTED_LINE_READER else locate(model)
+        return CrnnReader(path, model.sha256)
+    except (ModelError, HTTPException, OSError, ValueError):
         if model is not POINTED_LINE_READER:
             raise
         return CrnnReader(locate(POINTED_LINE_READER_V10), POINTED_LINE_READER_V10.sha256)
@@ -623,7 +634,7 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
     key = ("line_reader", tesseract_model)
     if key not in doc._ocr_engines:
         try:
-            reader = _load_line_reader(model)
+            reader = _load_line_reader(doc, model)
             reader.canonical_marks = getattr(reader, "canonical_marks", False) or model.name == PRINT_LINE_READER.name  # convention readers set it
             if limit is not None:
                 reader.min_confidence = limit
