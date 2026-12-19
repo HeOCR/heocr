@@ -208,3 +208,65 @@ class NearbyGereshTest(unittest.TestCase):
         separate = [Block("text", line.text, ocr={"engine": "crnn"}, lines=[line])
                     for line in (first, second)]
         self.assertEqual(review(image, separate, sources), 0)
+
+
+class SameLineGershayimTest(unittest.TestCase):
+    def sample(self, *, reference="ג׳ל", taper=True, second=True, gap=4, level=0, height=14):
+        image = Image.new("L", (300, 70), 255)
+        draw = ImageDraw.Draw(image)
+        for left in (14, 60, 164, 210):
+            draw.rectangle((left, 20, left + 17, 49), fill=0)
+        draw.line((195, 12, 194, 25), width=5, fill=0)
+        for x in ([36, 41 + gap] if second else [36]):
+            draw.rectangle((x, 12, x + 4, 11 + height), fill=level)
+            if taper:
+                draw.rectangle((x + 1, 12 + height, x + 3, 12 + height), fill=level)
+        words = [OcrWord(reference.replace("׳", "'"), [158, 10, 228, 50], 94),
+                 OcrWord("42", [95, 10, 130, 50], 96), OcrWord('ק"מ', [8, 10, 78, 50], 92)]
+        digits = (("42", 96, words[1].bbox),)
+        line = Line(reference + ' 42 ק"מ', [8, 10, 228, 50], _scan_verified=True, _scan_digits=digits,
+                    number_boxes=[{"start": 4, "end": 6}])
+        block = Block("text", line.text, ocr={"engine": "crnn"}, lines=[line])
+        return image, [block], {id(line): OcrLine(" ".join(w.text for w in words), line.bbox, words=words)}
+
+    def test_restore_pair_preserving_numeric_evidence_and_offsets(self):
+        image, blocks, sources = self.sample()
+        line = blocks[0].lines[0]
+        digits = line._scan_digits
+        self.assertEqual(review(image, blocks, sources), 1)
+        self.assertEqual(line.text, "ג׳ל 42 ק״מ")
+        self.assertEqual(blocks[0].text, line.text)
+        self.assertEqual(blocks[0].repairs, [
+            {"rule": "ocr_slanted_quotes", "from": '"', "to": "״", "count": 1}])
+        self.assertEqual(line.number_boxes, [{"start": 4, "end": 6}])
+        self.assertTrue(line._scan_verified)
+        self.assertEqual(line._scan_digits, digits)
+        self.assertEqual(sources[id(line)].words[-1].text, 'ק"מ')
+        self.assertEqual(review(image, blocks, sources), 0)
+
+    def test_require_two_matching_strokes_and_an_internal_geresh(self):
+        for options in (dict(reference="ג'ל"), dict(taper=False), dict(second=False),
+                        dict(gap=10), dict(level=120), dict(height=8)):
+            with self.subTest(options=options):
+                self.assertEqual(review(*self.sample(**options)), 0)
+
+    def test_require_agreement_and_preserve_existing_annotations(self):
+        for case in ("inserted", "low confidence", "other letters", "positioned", "number", "short flank"):
+            with self.subTest(case=case):
+                image, blocks, sources = self.sample()
+                line = blocks[0].lines[0]
+                word = sources[id(line)].words[-1]
+                if case == "inserted":
+                    word.inserted = True
+                elif case == "low confidence":
+                    word.confidence = 40
+                elif case == "other letters":
+                    word.text = 'ס"מ'
+                elif case == "positioned":
+                    line.words = [{"start": 7, "end": 10}]
+                elif case == "number":
+                    line.number_boxes = [{"start": 7, "end": 10}]
+                else:
+                    ImageDraw.Draw(image).rectangle((14, 32, 31, 50), fill=255)
+                self.assertEqual(review(image, blocks, sources), 0)
+                self.assertFalse(blocks[0].repairs)

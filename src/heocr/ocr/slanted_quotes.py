@@ -93,9 +93,53 @@ def _single_profile(gray, word, index=None):
     return profiles
 
 
+def _pair_like_geresh(gray, word, witnesses):
+    """Check a short Hebrew abbreviation against a geresh in the same type."""
+    import numpy as np
+
+    x, y, right, bottom = map(round, word.bbox)
+    h = bottom - y
+    if (word.inserted or word.unconfirmed or word.confidence < 80
+            or not 20 <= h <= 100 or not h <= right - x <= 6 * h
+            or not (0 <= x < right <= gray.width and 0 <= y < bottom <= gray.height)):
+        return False
+    crop = np.asarray(gray.crop((x, y, right, bottom)).convert("L"))
+    # A light fringe can bridge a raised stroke to the neighboring letter.
+    # Sample the pair slightly darker than the isolated geresh. Require
+    # the two cores to stay separate and taper at both ink levels.
+    for level, threshold in enumerate((100, 145)):
+        ink = crop < threshold
+        spans = np.flatnonzero(np.diff(np.r_[False, ink.any(axis=0), False])).reshape(-1, 2)
+        if len(spans) != len(word.text) + 1:
+            return False
+        if not all(ink[int(.75 * h):, a:b].any() for a, b in (spans[0], spans[3])):
+            return False
+        left, right_mark = spans[1:3]  # one final letter to the left in RTL
+        if not 0 < right_mark[0] - left[1] <= .2 * h:
+            return False
+        first = None
+        for a, b in (left, right_mark):
+            widths = ink[:, a:b].sum(axis=1)
+            rows = np.flatnonzero(widths)
+            top, end = rows[0], rows[-1] + 1
+            size = end - top
+            if (top > .15 * h or end > .55 * h or size < .25 * h or len(rows) != size
+                    or widths[end - 1] >= .8 * widths[top:end].max()):
+                return False
+            if first and any(abs(u - v) > 2 for u, v in zip(first, (top, end, b - a), strict=True)):
+                return False
+            first = (top, end, b - a)
+            witnesses = [pair for pair in witnesses
+                         if abs(y + top - pair[level][0]) <= .35 * h
+                         and abs(size - pair[level][1]) <= 2 and abs(b - a - pair[level][2]) <= 1]
+            if not witnesses:
+                return False
+    return True
+
+
 def review(gray, blocks, sources):
     """Require a nearby witness for double marks and check raised single strokes."""
-    if not any("״" in b.text or "'" in b.text for b in blocks):
+    if not any("״" in b.text or "'" in b.text or "׳" in b.text for b in blocks):
         return 0
     peers, candidates, singles = [], [], []
     for block in blocks:
@@ -114,7 +158,7 @@ def review(gray, blocks, sources):
                     if (re.fullmatch("[א-ת]+׳[א-ת]+[,.]?", text) and word.text == text.replace("׳", "'")
                             and (profile := _single_profile(gray, word, text.index("׳")))):
                         witnesses.append(profile)
-            if (not source or line.direction != "rtl" or line._inserted or line._scan_verified or line.words
+            if (not source or line.direction != "rtl" or line._inserted or line.words
                     or not re.search("""["״']""", line.text)):
                 continue
             tokens = list(re.finditer(r"\S+", line.text))
@@ -124,6 +168,14 @@ def review(gray, blocks, sources):
             marks = {}
             for match, word in zip(tokens, source.words, strict=True):
                 token = match[0]
+                # A same-length edit inside a Hebrew-only token preserves
+                # confirmed digits. Keep other paths off verified lines.
+                if (witnesses and word.text == token and re.fullmatch('[א-ת]{1,3}"[א-ת]', token)
+                        and _pair_like_geresh(gray, word, witnesses)):
+                    candidates.append((block, line, (match.start() + token.index('"'),), None))
+                    continue
+                if line._scan_verified:
+                    continue
                 if re.fullmatch("[א-ת]{2,4}'", token) and line.text.count("'") == 1:
                     if word.text == token[:-1] and _single_profile(gray, word):
                         singles.append((block, line, match.end() - 1))
@@ -150,8 +202,9 @@ def review(gray, blocks, sources):
 
     changed = 0
     for block, line, positions, profiles in candidates:
-        if (not any(all(_matches(profile, peer) for profile in profiles) for peer in peers)
-                or any(box["start"] <= p < box["end"] for p in positions for box in line.number_boxes or ())):
+        if profiles and not any(all(_matches(profile, peer) for profile in profiles) for peer in peers):
+            continue
+        if any(box["start"] <= p < box["end"] for p in positions for box in line.number_boxes or ()):
             continue
         for p in positions:
             line.text = line.text[:p] + "״" + line.text[p + 1:]
