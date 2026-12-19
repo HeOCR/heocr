@@ -1,1 +1,0 @@
-Fixes PowerPoint side-by-side text boxes and PDF brackets around Latin identifiers in Hebrew text by default: `--pptx-text-boxes` and `--pdf-inline-brackets` (and the matching `extract` arguments) are now on; `--no-pptx-text-boxes` and `--no-pdf-inline-brackets` turn them off.

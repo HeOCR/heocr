@@ -1,1 +1,0 @@
-- Recognize gershayim inside a short Hebrew abbreviation when two tapered strokes match a geresh on the same scanned line.

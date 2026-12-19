@@ -1,1 +1,0 @@
-- Recognize a Hebrew geresh at the end of an abbreviation when the same raised stroke appears inside a Hebrew word on the preceding scan line.

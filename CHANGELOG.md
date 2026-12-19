@@ -6,6 +6,42 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+## 0.4.19
+
+- Recognize a Hebrew geresh at the end of an abbreviation when the same raised stroke appears inside a Hebrew word on the preceding scan line.
+
+- **Keep more handwritten letters and punctuation.** The optional non-commercial reader now uses half the usual character language model weight on `kraken-own` manuscript pages. Standalone line decoding stays unchanged.
+
+- Recognize gershayim inside a short Hebrew abbreviation when two tapered strokes match a geresh on the same scanned line.
+
+- **Reduce extra characters on uncertain manuscript lines.** With `kraken-own` and the optional non-commercial reader, HeOCR stops favoring longer readings at scales where character confidence is low.
+
+- Separate a Latin name from surrounding Hebrew punctuation at the end of a scanned parenthetical, keeping the original dash and sentence ending.
+
+- **Reduce handwriting errors on manuscript pages.** With `kraken-own` and the optional non-commercial reader, HeOCR uses the word frequency bonus only as a fallback for blank readings. Standalone lines keep their usual decoder settings.
+
+- Recheck phone numbers in stamp text against the original scan. When two crop readings agree on a single subscriber digit correction, retain both numbers in the OCR checks.
+
+- **Improve Hebrew manuscript recognition.** With `kraken-own` and the optional non-commercial reader, confident readings now give uncommon Hebrew letters more weight when interpreting ambiguous strokes.
+
+- **Recover more handwritten abbreviation marks.** The optional non-commercial reader on `kraken-own` pages can restore a missing geresh or gershayim from another reading of the same line.
+
+- **Keep faintly separated form answers in their own cells.** On PDFs with an OCR layer, check apparent spans in three-column forms for pale dividers that run the full height of the grid.
+
+- Pointed print now fetches its verified v1.1 line reader on first use. Offline or time-limited runs still use local models, including v1.0.
+
+- **Read handwritten manuscript pages as handwriting by default.** With the `handwriting` extra installed (`pip install "heocr[handwriting]"`), an image-only page whose geometry looks handwritten, whose ordinary print reading is weak and whose lines the reader holds with confidence is now read line by line, using HeOCR's own segmenter (`heocr-seg-handwriting` v1, Apache-2.0, 5 MB, pinned by SHA-256, downloaded on first need). No `--hw-page-path` is needed, and `--hw-nc` reads these pages with the non-commercial reader. Every other page reads as before; without the extra, nothing changes. The decision is recorded in `signals.hw_page_auto` (routed) or `signals.hw_page_manuscript` (not routed).
+
+- Pointed v1.1 uses a verified local Dicta export automatically on modern and liturgical print. Liturgical lines now use a confidence vote for ambiguous vowel marks.
+
+- **Say how deep a DOCX list item sits.** A list item now carries `level`, its numbering level (0 is the outermost), so a reader can rebuild "1." and "1.1." without parsing the label.
+
+- **Link PDF endnotes.** With document roles, a one-line note whose lower-case Roman or Arabic marker is joined to its anchor by reciprocal links in the PDF is now an `endnote`, with the anchor carrying the reference.
+
+- **The manuscript segmenter runs without PyTorch and Kraken.** `pip install "heocr[handwriting-lite]"` (NumPy, SciPy, scikit-image, Shapely) is enough for the default manuscript page route: the segmenter's forward pass runs in ONNX Runtime (`heocr-seg-handwriting-onnx-v1`, Apache-2.0, 5 MB, SHA-256 pinned, downloaded on first need) and Kraken's baseline and polygon post-processing is vendored (Apache-2.0, `heocr.handwriting_blla`). With Kraken installed nothing changes: Kraken still runs the segmenter. The two give the same lines on the Pinkas development pages.
+
+- Fixes PowerPoint side-by-side text boxes and PDF brackets around Latin identifiers in Hebrew text by default: `--pptx-text-boxes` and `--pdf-inline-brackets` (and the matching `extract` arguments) are now on; `--no-pptx-text-boxes` and `--no-pdf-inline-brackets` turn them off.
+
 ## 0.4.18
 
 
