@@ -14,7 +14,8 @@ from heocr.ocr.crnn import LineReading
 from heocr.ocr.scan_segments import repair_lines, repair_words
 from heocr.ocr.tesseract import OcrResult
 from tests.synth.admin_scan_segments import (
-    draw_page, label_row, letter, letter_with_label, line, numbered_label, png, row, run_in_heading, thin_rule_rows,
+    draw_page, duration_row, label_row, letter, letter_with_label, line, numbered_label, png, row,
+    run_in_heading, thin_rule_rows,
 )
 
 
@@ -253,3 +254,54 @@ class HeadingSeparatorTest(unittest.TestCase):
                 block, changes = self.apply(image, source, draft)
                 self.assertFalse(changes)
                 self.assertEqual(block.text, draft)
+
+
+class DurationPrefixTest(unittest.TestCase):
+    def apply(self, image, source, *, sign="-", **kwargs):
+        text = source.text.replace("ל 12", f"ל {sign} 12")
+        kept = Line(text, source.bbox, **kwargs)
+        block = Block("text", text, ocr={"engine": "crnn"}, lines=[kept])
+        args = image, [block], {id(kept): source}, 1
+        changes = repair_words(*args)
+        self.assertFalse(repair_words(*args))
+        return block, changes
+
+    def test_group_the_prefix_preserving_sign_digits_and_verification(self):
+        image, source = duration_row()
+        original = deepcopy(source)
+        digits = (("8", 95, [365, 10, 386, 50]),)
+        block, changes = self.apply(image, source, _scan_digits=digits, _scan_verified=True)
+        self.assertEqual(changes, {"joined_words": 1})
+        self.assertEqual(block.text, "נתאמן 8 שעות ונאריך ל-12 שעות")
+        self.assertEqual(block.lines[0].text, block.text)
+        self.assertEqual(block.lines[0]._scan_digits, digits)
+        self.assertEqual(source, original)
+        self.assertEqual(block.repairs, [
+            {"rule": "ocr_scan_word_boundaries", "from": "ל - 12", "to": "ל-12", "count": 1}])
+
+    def test_keep_other_marks_and_non_duration_counts(self):
+        for sign in ("־", "–", "—", "−", "+", "/"):
+            with self.subTest(sign=sign):
+                block, changes = self.apply(*duration_row(), sign=sign)
+                self.assertFalse(changes)
+                self.assertIn(f"ל {sign} 12", block.text)
+        for unit in ("דקות", "מעלות", "פריטים"):
+            with self.subTest(unit=unit):
+                self.assertFalse(self.apply(*duration_row(unit=unit))[1])
+
+    def test_reject_missing_raised_long_and_tall_ink(self):
+        for mark in (None, (100, 11, 112, 14), (92, 31, 112, 34), (100, 29, 112, 44)):
+            with self.subTest(mark=mark):
+                self.assertFalse(self.apply(*duration_row(mark=mark))[1])
+
+    def test_preserve_positioned_uncertain_or_unaligned_counts(self):
+        image, source = duration_row()
+        self.assertFalse(self.apply(image, source, number_boxes=[{"start": 6, "end": 7}])[1])
+        for index in (1, 2, 4, 5, 6):
+            with self.subTest(index=index):
+                image, source = duration_row()
+                source.words[index].confidence = 12
+                self.assertFalse(self.apply(image, source)[1])
+        image, source = duration_row()
+        source.words[5].text = "13"
+        self.assertFalse(self.apply(image, source)[1])

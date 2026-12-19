@@ -253,12 +253,60 @@ def _split_colon(gray, source, tokens, seen, got):
     return tokens[0].start(), tokens[0].end(), seen[0] + " :"
 
 
+_DURATION = {"שניות", "דקות", "שעות", "ימים", "שבועות", "חודשים", "שנים"}
+
+
+def _duration_prefix(gray, source, tokens, seen, got):
+    """Group a Hebrew prefix with its hyphenated count in repeated durations."""
+    if len(got) != len(seen) + 1 or got.count("-") != 1:
+        return None
+    i = got.index("-") - 1
+    if (i < 3 or i + 3 >= len(got) or got[i] != "ל" or got[i + 3] not in _DURATION
+            or not re.fullmatch("[1-9][0-9]{0,2}", got[i + 2])
+            or not _HEBREW.fullmatch(got[i - 1]) or seen != got[:i + 1] + got[i + 2:]):
+        return None
+    # Require an independent unsigned count of the same unit on this line.
+    if not any(unit.text == got[i + 3] and re.fullmatch("[1-9][0-9]{0,2}", count.text)
+               and all(w.confidence >= 80 and not w.inserted and not w.unconfirmed for w in (count, unit))
+               for count, unit in zip(source.words[:i - 1], source.words[1:i])):
+        return None
+    prefix, number, unit = source.words[i:i + 3]
+    if any(w.confidence < 80 or w.inserted or w.unconfirmed for w in (prefix, number, unit)):
+        return None
+    h = _height(number.bbox)
+    gap = prefix.bbox[0] - number.bbox[2]
+    if (not _same_baseline(prefix.bbox, number.bbox) or not 16 <= h <= 100
+            or not 0 < gap <= .6 * h or unit.bbox[2] >= number.bbox[0]):
+        return None
+    # In RTL the short horizontal stroke must be inside the number box,
+    # to the right of the digits. Reject long dashes and raised maqaf.
+    ink = _ink(gray, number.bbox)
+    if ink is None:
+        return None
+    spans = np.flatnonzero(np.diff(np.r_[False, ink.any(axis=0), False])).reshape(-1, 2)
+    if len(spans) != len(number.text) + 1:
+        return None
+    start, end = spans[-1]
+    mark = ink[:, start:end]
+    rows = np.flatnonzero(mark.any(axis=1))
+    if not (.2 * h <= end - start <= .45 * h and .35 * h <= rows[0] < rows[-1] <= .75 * h
+            and rows[-1] - rows[0] + 1 <= .2 * h and mark[rows[0]:rows[-1] + 1].mean() >= .7
+            and 0 < start - spans[-2, 1] <= .6 * h):
+        return None
+    return tokens[i].start(), tokens[i + 2].end(), "ל-" + number.text
+
+
 def _word_change(gray, source, line):
     text = line.text
     original = source.words
     tokens = list(re.finditer(r"\S+", text))
     seen = [word.text for word in original]
     got = [token[0] for token in tokens]
+    # Only spaces change. Corroborated scan digits keep their values and page
+    # coordinates. Skip output with explicit token or number offsets.
+    if ("ל - " in text and line.direction == "rtl" and not line.words and not line.number_boxes
+            and (edit := _duration_prefix(gray, source, tokens, seen, got))):
+        return edit
     if (":" in text and line.direction == "rtl" and not line.number_boxes
             and (not line.words or line._word_source is not None)):
         if " : " in text and (edit := _join_colon(gray, source, tokens, seen, got)):

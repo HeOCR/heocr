@@ -134,3 +134,20 @@ def run_in_heading(*, gap=9, bold=True, dots=(6, 19), smudge=False):
     if smudge:
         draw.point((207 - gap, 30), fill=0)
     return image, line(words)
+
+
+def duration_row(*, mark=(100, 31, 112, 34), unit="שעות"):
+    """An isolated prefix and a short stroke within the following count box."""
+    image = Image.new("L", (490, 72), 255)
+    draw = ImageDraw.Draw(image)
+    words = [OcrWord(text, [x, 10, right, 50], 95) for text, x, right in (
+        ("נתאמן", 400, 475), ("8", 365, 386), ("שעות", 288, 348),
+        ("ונאריך", 194, 268), ("ל", 130, 153), ("12", 58, 113), (unit, 2, 49))]
+    for i, word in enumerate(words):
+        if i != 5:
+            draw.rectangle(word.bbox, outline=0, width=3)
+    draw.rectangle((58, 10, 65, 49), fill=0)
+    draw.rectangle((71, 10, 88, 49), outline=0, width=4)
+    if mark:
+        draw.rectangle(mark, fill=0)
+    return image, line(words)
