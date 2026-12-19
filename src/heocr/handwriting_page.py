@@ -574,6 +574,9 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> Pa
     started = time.perf_counter()
     # A guided segmenter can sample along a curved baseline instead of masking a box.
     custom_crop = getattr(segmenter, "crop", None)
+    read = reader.read
+    if getattr(segmenter, "name", None) == "kraken-own" and hasattr(type(reader), "read_manuscript"):
+        read = reader.read_manuscript
     for index, line in enumerate(lines):
         if stop():
             page.lines_unread_time.extend(lines[index:])
@@ -586,7 +589,7 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> Pa
             page.lines_skipped.append(line)
             continue
         try:
-            text, confidence = reader.read(crop)
+            text, confidence = read(crop)
         except Exception:
             page.lines_failed.append(line)
             continue

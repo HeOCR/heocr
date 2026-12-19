@@ -571,6 +571,47 @@ def last_word(prefix) -> tuple:
 # Reading lines
 # --------------------------------------------------------------------------
 
+def _restore_letters(best: str, views: list[str]) -> str:
+    """Recover isolated omissions supported by both other manuscript views."""
+    from difflib import SequenceMatcher
+
+    if not best.strip() or len(views) != 3 or any(not s.strip() or len(s) > 256 for s in views):
+        return best
+    others = [s for s in views if s != best]
+    if len(others) != 2:
+        return best
+
+    def additions(text):
+        found, conflicts = set(), set()
+        for tag, i, j, start, end in SequenceMatcher(None, best, text, autojunk=False).get_opcodes():
+            if tag == "equal":
+                continue
+            if tag != "insert" or end != start + 1 or not "א" <= text[start] <= "ת":
+                conflicts.update(range(i, j + 1))
+                continue
+            # Match the same gap, including word and line boundaries. Never
+            # introduce a standalone word, change a digit or replace text.
+            left, right = best[max(0, i - 1):i], best[i:i + 1]
+            if left != text[max(0, start - 1):start] or right != text[end:end + 1]:
+                continue
+            if any("א" <= ch <= "ת" for ch in left + right):
+                found.add((i, text[start]))
+        return found, conflicts
+
+    first, left_conflicts = additions(others[0])
+    second, right_conflicts = additions(others[1])
+    conflicts = left_conflicts & right_conflicts
+    result = best
+    for i, letter in sorted(first & second, reverse=True):
+        # If both alternatives also dispute the word itself, an isolated
+        # insertion can splice incompatible readings into a third spelling.
+        start = best.rfind(" ", 0, i) + 1
+        end = best.find(" ", i)
+        if not any(start <= k and (end < 0 or k <= end) for k in conflicts):
+            result = result[:i] + letter + result[i:]
+    return result
+
+
 class Reader:
     def __init__(self, model: Model, chars: list[str], lm: CharLM | None, words: WordLM | None, tta=3,
                  *, half_char_lm: bool = False):
@@ -589,13 +630,16 @@ class Reader:
         labels = beam_search(lp, self.lm, self.words, **self.decode) if self.lm else greedy(lp)
         return self.text(labels), lp
 
-    def read_line(self, gray: np.ndarray, head=None, *, observe_ctc=None) -> dict:
+    def read_line(self, gray: np.ndarray, head=None, *, observe_ctc=None, manuscript=False) -> dict:
         """Best of the TTA views by emitting-frame confidence (hebocr read_tta),
         after straightening a tilted or curved line."""
         gray = straighten_line(gray)
         best_text, best_score, base_lp = "", NEG_INF, None
+        views = []
         for scale in TTA_SCALES[: max(1, self.tta)]:
             text, lp = self.read_view(tta_view(gray, scale), head)
+            if manuscript:
+                views.append(text)
             if scale == 1.0:
                 base_lp = lp
                 if observe_ctc is not None:
@@ -605,6 +649,8 @@ class Reader:
             score = confidence(lp, True) if text.strip() else NEG_INF
             if score > best_score:
                 best_score, best_text = score, text
+        if manuscript:
+            best_text = _restore_letters(best_text, views)
         return {"text": best_text, "confidence": confidence(base_lp, False)}
 
 
@@ -644,7 +690,10 @@ class NCLineReader:
                              CharLM(paths["charlm.bin"]), WordLM(paths["words.bin"], chars), tta=tta,
                              half_char_lm=half_char_lm)
 
-    def read(self, image: Image.Image, *, observe_ctc=None) -> tuple[str, float]:
+    def read_manuscript(self, image: Image.Image) -> tuple[str, float]:
+        return self.read(image, manuscript=True)
+
+    def read(self, image: Image.Image, *, observe_ctc=None, manuscript=False) -> tuple[str, float]:
         if getattr(image, "n_frames", 1) != 1:
             raise ValueError("Expected one frame per image")
         image = ImageOps.exif_transpose(image)
@@ -653,7 +702,7 @@ class NCLineReader:
             white = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
             image = Image.alpha_composite(white, rgba)
         gray = to_gray(np.asarray(image.convert("RGB")))
-        result = self.reader.read_line(gray, observe_ctc=observe_ctc)
+        result = self.reader.read_line(gray, observe_ctc=observe_ctc, manuscript=manuscript)
         return result["text"], float(result["confidence"])
 
 
