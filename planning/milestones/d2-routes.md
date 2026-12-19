@@ -126,6 +126,7 @@
 | **D2r3** | Keep consecutive manuscript rows separate in RTL order and reattach displaced margin notes to spanning lines. | D2r2 |
 | **D2r4** | Read manuscript body rows from top to bottom, fragments right to left and margin notes last. | D2r3 |
 | **D2r5** | Recover isolated Hebrew letter omissions when both alternate line readings agree on a manuscript. | D2r4 |
+| **D2r6** | Reduce character language model weight for the opt-in NC manuscript reader. | D2r5 |
 | **D2s** | Optional sheet rectification before handwriting line detection, with line boxes mapped to the source. | D2r |
 | **D2t** | Guard opt-in handwriting routing against machine-readable codes and dominant print. Require page and line confidence before replacing ordinary OCR. | D2r, D2s |
 | **D2u** | Compare ordinary OCR with original and rectified handwriting readings behind an explicit mode. Preserve code checks and report response-only coverage. | D2t |

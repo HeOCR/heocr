@@ -119,6 +119,42 @@ class Options(TestCase):
             self.assertIsNone(handwriting_lines._reader(doc))
         self.assertIn("handwriting_reader_unavailable", doc.flags)
 
+    def test_manuscript_nc_prior_matches_provenance_and_stays_local_to_page_reader(self):
+        own = dict(segmenter_model="own.safetensors", segmenter_sha256="a" * 64)
+        for segmenter, bundle, explicit, expected in [
+            ("kraken-own", True, False, True),
+            ("kraken-own", Path("local"), False, True),
+            ("kraken-own", True, True, True),
+            ("kraken-blla", True, False, False),
+            ("ruled", True, False, False),
+            ("ruled", True, True, True),
+        ]:
+            with self.subTest(segmenter=segmenter, bundle=bundle, explicit=explicit):
+                config = HandwritingPageConfig(
+                    segmenter, reader_nc=bundle, reader_nc_half_char_lm=explicit,
+                    **(own if segmenter == "kraken-own" else {}),
+                )
+                self.assertEqual(config.provenance().get("reader_nc_half_char_lm", False), expected)
+                with (patch("heocr.handwriting_page.load_segmenter"),
+                      patch.object(nc, "load", return_value=(StandIn(), "local NC", {})) as load):
+                    HandwritingPageReader(config)._load()
+                load.assert_called_once_with(None if bundle is True else bundle, half_char_lm=expected)
+        self.assertNotIn("reader_nc_half_char_lm", HandwritingPageConfig("kraken-own", **own).provenance())
+
+    def test_character_prior_can_suppress_a_visible_manuscript_letter(self):
+        # Two independent frames. The second weak letter competes with a blank.
+        lp = np.log([[.01, .98, .01], [.29, .01, .70]])
+        lm = Mock()
+        lm.logprob.side_effect = lambda prefix, c: -5.0 if c == 2 else 0.0
+        model = Mock()
+        model.logprobs.return_value = lp
+        image = np.zeros((8, 16), dtype=np.uint8)
+        for half, expected in [(False, "א"), (True, "אב")]:
+            reader = nc.Reader(model, ["", "א", "ב"], lm, None, half_char_lm=half)
+            text, scores = reader.read_view(image)
+            self.assertEqual(text, expected)
+            self.assertIs(scores, lp)
+
     def test_half_char_lm_changes_only_its_decoder_weight(self):
         model = Mock()
         model.logprobs.return_value = np.zeros((2, 2), dtype=np.float32)

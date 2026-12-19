@@ -1,0 +1,1 @@
+- **Keep more handwritten letters and punctuation.** The optional non-commercial reader now uses half the usual character language model weight on `kraken-own` manuscript pages. Standalone line decoding stays unchanged.
