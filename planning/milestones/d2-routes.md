@@ -109,6 +109,7 @@
 | **D2e48a** | Keep a short upper-left continuation ahead of an intact heading across two RTL columns. | D2e48 |
 | **D2e48b** | Read an isolated recipient column before the paired dates in a Hebrew scan letterhead. | D2e48 |
 | **D2e49** | Distinguish a decorative mark from two weakly recognized digits beside a Hebrew heading. | D2e |
+| **D2e49b** | Recheck a labeled phone number read from stamp ink on the original pixels. Require agreement between the line reader and an independent Tesseract crop before a one-digit correction. | D2e49 |
 | **D2e49a** | Check whether a lone digit left by stamp removal is part of a continuous frame in the original scan. | D2e49 |
 | **D2f** | Coverage accounting, per page: characters read from the layer, characters from OCR, and regions left unread. Image regions are accounted on every class read through the text layer (T1, T2, T6), so a T2 page with large images also lists them (the lead's review of D2a). Region accounting: a region whose OCR text is too short for its ink (measured from the rendered image) is flagged `ocr_short_for_ink`, never passed. | D2e |
 | **D2f1** | Recover missing inset verse from a second OCR reading between matching Hebrew lines, retaining the coverage warning. | D2f |

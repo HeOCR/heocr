@@ -215,3 +215,45 @@ class ReaderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StampPhoneTest(unittest.TestCase):
+    def sample(self, *, original="+99-5-1234567", second="+99-5-1234568", confidence=.995,
+               confirm=None, label="Tel.", stop=lambda: False):
+        from heocr.ocr.crnn import LineReading
+        from heocr.ocr.overprint import check_stamp_phone
+
+        image = Image.new("RGB", (500, 120), "white")
+        ImageDraw.Draw(image).text((100, 40), second, fill="blue")
+        words = [OcrWord(label, [20, 40, 80, 72], 96), OcrWord(original, [100, 40, 380, 72], 91)]
+        line = OcrLine(label + " " + original, [20, 40, 380, 72], [96, 91], words=words)
+        reader = mock.Mock()
+        reader.read_many.return_value = [LineReading(second, ((second.split("-")[-1], confidence),), confidence=.999)]
+        engine = mock.Mock()
+        word = OcrWord(confirm or second, [8, 8, 288, 40], 92)
+        engine.recognize.return_value = OcrResult([OcrLine(word.text, word.bbox, words=[word])])
+        check_stamp_phone([line, line], image, engine, reader, 2, stop)
+        self.assertLessEqual(reader.read_many.call_count, 1)
+        self.assertLessEqual(engine.recognize.call_count, 1)
+        return line
+
+    def test_confirm_one_digit_and_record_both_readings_in_page_coordinates(self):
+        line = self.sample()
+        self.assertEqual(line.text, "Tel. +99-5-1234568")
+        self.assertEqual(line.words[-1].text, "+99-5-1234568")
+        self.assertEqual(line.numbers_replaced, 1)
+        self.assertEqual(line.number_readings, [{
+            "first": "+99-5-1234567", "second": "+99-5-1234568",
+            "first_confidence": 91, "second_confidence": 99.5,
+            "second_model": "crnn", "bbox": [50, 20, 190, 36], "used": True,
+        }])
+
+    def test_no_change_without_two_votes_or_for_different_prefix_and_format(self):
+        for options in (dict(confidence=.7), dict(confirm="+99-5-1234560"), dict(label="Ref."),
+                        dict(second="+99-5-1234500"), dict(second="+99-5-123456"),
+                        dict(second="+99-4-1234567"), dict(second="99-5-1234567"),
+                        dict(second="+99-5-123456?"), dict(stop=lambda: True)):
+            with self.subTest(options=options):
+                line = self.sample(**options)
+                self.assertEqual(line.words[-1].text, "+99-5-1234567")
+                self.assertFalse(line.number_readings)

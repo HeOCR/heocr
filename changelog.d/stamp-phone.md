@@ -1,0 +1,1 @@
+- Recheck phone numbers in stamp text against the original scan. When two crop readings agree on a single subscriber digit correction, retain both numbers in the OCR checks.
