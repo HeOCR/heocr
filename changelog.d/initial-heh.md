@@ -1,1 +1,0 @@
-- Hebrew scan OCR checks a possible initial tav against two nearby copies of the word and the printed shape of a heh.

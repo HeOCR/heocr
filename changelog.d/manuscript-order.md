@@ -1,1 +1,0 @@
-- **More reliable handwriting order.** The local Kraken page reader puts displaced margin notes beside the corresponding body line. The ONNX page reader keeps overlapping successive rows in top-to-bottom order.

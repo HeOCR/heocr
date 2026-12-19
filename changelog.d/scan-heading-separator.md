@@ -1,1 +1,0 @@
-- Hebrew scan OCR can restore the space before an isolated colon when a bold heading and the following text repeat the same word in different weights.

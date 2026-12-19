@@ -1,1 +1,0 @@
-- **Read ruled sheets with long Hebrew cells.** Sentences inside a grid no longer suppress the automatic numeric table check. Running text outside the grid still counts as prose.
