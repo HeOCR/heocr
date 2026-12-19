@@ -1078,7 +1078,7 @@ def extract(
         if kind.format == "pdf":
             from heocr.pdf.footnote_links import mark as mark_footnote_links
 
-            mark_footnote_links(doc, body)
+            mark_footnote_links(doc, body, endnotes=document_roles)
     failed = call_failures(doc)
     if form_fields:
         from heocr.pdf.form_fields import mark
