@@ -1,0 +1,1 @@
+- **Keep faintly separated form answers in their own cells.** On PDFs with an OCR layer, check apparent spans in three-column forms for pale dividers that run the full height of the grid.

@@ -19,6 +19,33 @@ def layered(image, *, rows=ROWS):
 
 
 class OcrLayerTablesTest(unittest.TestCase):
+    @staticmethod
+    def _header(dividers, *, inset=False):
+        from tests.synth.faded_dividers import fade_header
+
+        image = form()
+        fade_header(image, XS, TOP, ROW, px, dividers, inset=inset)
+        doc = heocr.extract(layered(image), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        return table.cells
+
+    def test_pale_header_dividers_keep_answers_in_their_own_cells(self):
+        cells = self._header((250, 250))
+        expected = [[TEXTS[g] if g is not None else "" for g in row] for row in ROWS]
+        self.assertEqual([[c.text for c in row] for row in cells], expected)
+
+    def test_inset_row_rule_inside_a_span_is_recovered(self):
+        cells = self._header((250, 250), inset=True)
+        self.assertEqual(len(cells), len(ROWS))
+        self.assertEqual([row[1].text for row in cells[:2]], [TEXTS[50], TEXTS[70]])
+
+    def test_missing_header_divider_keeps_the_span(self):
+        for dividers in ((255, 255), (250, 255)):
+            with self.subTest(dividers=dividers):
+                cells = self._header(dividers)
+                self.assertEqual([len(row) for row in cells], [1] + [3] * (len(ROWS) - 1))
+                self.assertEqual(cells[0][0].colspan, 3)
+
     def test_a_light_ruled_form_under_an_ocr_layer_is_a_table(self) -> None:
         doc = heocr.extract(layered(form()), ocr=False)
         page = doc.pages[0]
