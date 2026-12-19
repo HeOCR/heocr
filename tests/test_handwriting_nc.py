@@ -155,6 +155,34 @@ class Options(TestCase):
             self.assertEqual(text, expected)
             self.assertIs(scores, lp)
 
+    def test_uncertain_manuscript_view_does_not_reward_an_extra_letter(self):
+        # The first letter is clear. On the second frame of ink, the length
+        # bonus alone makes a weak second letter beat a blank.
+        model, lm = Mock(), Mock()
+        lm.logprob.side_effect = lambda prefix, c: -5.0 if c == 2 else 0.0
+        image = np.zeros((8, 16), dtype=np.uint8)
+        lp = np.log([[.24, .75, .01], [.34, .01, .65]] + [[.998, .001, .001]] * 10)
+        self.assertGreater(nc.confidence(lp, False), .9)
+        self.assertLess(nc.confidence(lp, True), .8)
+        model.logprobs.return_value = lp
+        reader = nc.Reader(model, ["", "א", "ב"], lm, None, half_char_lm=True)
+        for manuscript, expected in [(False, "אב"), (True, "א"), (False, "אב")]:
+            text, scores = reader.read_view(image, manuscript=manuscript)
+            self.assertEqual(text, expected)
+            self.assertIs(scores, lp)
+
+    def test_manuscript_length_bonus_is_per_view_and_preserves_character_weight(self):
+        model = Mock()
+        low, high = np.log([[.4, .6]]), np.log([[.1, .9]])
+        model.logprobs.side_effect = [low, high, low]
+        reader = nc.Reader(model, ["", "א"], Mock(), None, half_char_lm=True)
+        with patch.object(nc, "beam_search", return_value=[1]) as beam:
+            line = reader.read_line(np.zeros((8, 16), dtype=np.uint8), manuscript=True)
+        self.assertEqual([call.kwargs["length_bonus"] for call in beam.call_args_list], [0., .6, 0.])
+        self.assertEqual([call.kwargs["lm_weight"] for call in beam.call_args_list], [.2] * 3)
+        self.assertEqual(line["confidence"], nc.confidence(low, False))
+        self.assertEqual(model.logprobs.call_count, 3)
+
     def test_half_char_lm_changes_only_its_decoder_weight(self):
         model = Mock()
         model.logprobs.return_value = np.zeros((2, 2), dtype=np.float32)
