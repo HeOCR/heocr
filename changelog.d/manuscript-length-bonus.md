@@ -1,0 +1,1 @@
+- **Reduce extra characters on uncertain manuscript lines.** With `kraken-own` and the optional non-commercial reader, HeOCR stops favoring longer readings at scales where character confidence is low.

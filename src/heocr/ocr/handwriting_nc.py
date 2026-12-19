@@ -50,6 +50,7 @@ MAX_WIDTH = 2560
 BLANK = 0
 SPACE = 38
 TTA_SCALES = (1.0, 0.82, 1.22)
+MANUSCRIPT_LENGTH_BONUS_MIN_CONFIDENCE = 0.80
 
 DECODE = dict(beam_width=12, top_k=8, lm_weight=0.4, length_bonus=0.6, word_weight=0.2)
 
@@ -625,9 +626,14 @@ class Reader:
     def text(self, labels) -> str:
         return "".join(self.chars[i] for i in labels)
 
-    def read_view(self, gray: np.ndarray, head=None):
+    def read_view(self, gray: np.ndarray, head=None, *, manuscript=False):
         lp = self.model.logprobs(preprocess(gray), head)
-        labels = beam_search(lp, self.lm, self.words, **self.decode) if self.lm else greedy(lp)
+        # Avoid rewarding extra characters on uncertain manuscript views.
+        # Confident blank frames would mask uncertainty in the actual letters.
+        decode = self.decode
+        if manuscript and self.lm and confidence(lp, True) < MANUSCRIPT_LENGTH_BONUS_MIN_CONFIDENCE:
+            decode = decode | {"length_bonus": 0.0}
+        labels = beam_search(lp, self.lm, self.words, **decode) if self.lm else greedy(lp)
         return self.text(labels), lp
 
     def read_line(self, gray: np.ndarray, head=None, *, observe_ctc=None, manuscript=False) -> dict:
@@ -637,7 +643,7 @@ class Reader:
         best_text, best_score, base_lp = "", NEG_INF, None
         views = []
         for scale in TTA_SCALES[: max(1, self.tta)]:
-            text, lp = self.read_view(tta_view(gray, scale), head)
+            text, lp = self.read_view(tta_view(gray, scale), head, manuscript=manuscript)
             if manuscript:
                 views.append(text)
             if scale == 1.0:
