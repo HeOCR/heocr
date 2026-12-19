@@ -173,31 +173,6 @@ def reconstruct(result, width, *, default_rtl):
     return TableRows(grid, lines, cell_boxes=cell_boxes), rtl
 
 
-def _outside_grid(gray, bands, step):
-    """Whether enough prose bands remain outside the long crossing rules of a sheet."""
-    from heocr.pdf.ocrtables import image_rulings
-
-    horizontal, vertical = image_rulings(gray, 1, 188)
-    # At thumbnail scale, allow a strip either side of a skewed intersection.
-    across = [r for r in horizontal if r.end - r.start >= .32 * gray.width]
-    down = [r for r in vertical if r.end - r.start >= .32 * gray.height]
-    for positions, rules, cross in ((bands[0], across, down), (bands[1], down, across)):
-        if len(positions) < MIN_ROWS:
-            continue
-        # Require two cells in both directions. A frame or a set of underlines
-        # alone must not disable the mixed-prose guard.
-        bounds = [r.pos for r in rules if sum(
-            r.start - step <= c.pos <= r.end + step and c.start - step <= r.pos <= c.end + step
-            for c in cross
-        ) >= 3]
-        if len(bounds) < 3:
-            return True
-        low, high = min(bounds) - step, max(bounds) + step
-        if sum(y < low or y > high for y in positions) >= MIN_ROWS:
-            return True
-    return False
-
-
 def candidate(image):
     """Look for repeated, separated ink tracks before spending OCR calls on a scan.
 
@@ -219,15 +194,12 @@ def candidate(image):
         if np.count_nonzero(runs >= 12) < 12:
             return False
     step = max(4, round(max(ink.shape) / 180))
-    supported = False
-    bands = ([], [])
-    for view, prose in zip((ink, ink.T), bands):
+    for view in (ink, ink.T):
         h, w = view.shape
         strips = view[:h // step * step].reshape(-1, step, w).sum(axis=1)
         peaks = np.zeros(w, dtype=int)
         count = 0
-        previous = -2
-        for i, strip in enumerate(strips):
+        for strip in strips:
             x = np.flatnonzero(strip)
             if len(x) < max(16, .025 * w):
                 continue
@@ -235,16 +207,7 @@ def candidate(image):
             start, end = np.r_[x[0], x[1:][gaps]], np.r_[x[:-1][gaps], x[-1]]
             lengths = end - start
             short = (lengths >= 9) & (lengths <= max(.12 * w, 40))
-            # Across a paragraph, the spaces between text lines can look like
-            # column gutters when viewed sideways. Check both directions before
-            # spending four orientation reads. Solid rules are not prose.
-            if short.sum() < 4:
-                if lengths.max() > .32 * w and .18 * w < len(x) < .85 * lengths.sum():
-                    if i > previous + 1:
-                        prose.append((i + .5) * step)
-                    previous = i
-                continue
-            if lengths.sum() > .69 * w:
+            if short.sum() < 4 or lengths.sum() > .69 * w:
                 continue
             peaks[(start[short] + end[short]) // 2] += 1
             count += 1
@@ -258,7 +221,5 @@ def candidate(image):
             support[max(0, x - 20):x + 21] = 0
             tracks += 1
         if 4 <= tracks <= 24:
-            supported = True
-    if supported and any(len(prose) >= MIN_ROWS for prose in bands):
-        return not _outside_grid(gray, bands, step)
-    return supported
+            return True
+    return False

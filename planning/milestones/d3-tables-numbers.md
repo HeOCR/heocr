@@ -107,6 +107,10 @@ paragraphs, and verify repeated page furniture when joining adjacent table fragm
 **D3g22a.** Keep the automatic numeric probe available on ruled sheets with long text cells.
 Check both orientations for prose outside the grid and retain the numeric and coverage gates.
 
+**D3g22b.** Restore the original numeric-track acceptance for pale or skewed sheets.
+Let the orientation and numeric reconstruction checks decide whether to emit a grid.
+This supersedes the prose veto in D3g22 and the thumbnail exception in D3g22a.
+
 **D3g23.** Recover pale ruled forms from their stronger borders. Require aligned column tracks for an
 open first row across pages. Preserve page evidence when joining a split answer in the logical table.
 Skip dense-sheet orientation probes on sparse three-column forms.
