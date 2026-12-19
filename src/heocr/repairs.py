@@ -236,10 +236,10 @@ OCR_LATIN_PARENTHESES = Rule(
 
 OCR_SLANTED_QUOTES = Rule(
     rule_id="ocr_slanted_quotes",
-    reason="OCR can read slanted Hebrew gershayim as straight double quotes.",
+    reason="OCR can read slanted Hebrew geresh or gershayim as straight quotes.",
     example=('תנ"ך', 'תנ״ך'),
     formats=("ocr",),
-    evidence="Two raised strokes slope like a nearby Hebrew mark of the same size.",
+    evidence="A missed single stroke slopes down to the left at two thresholds, or paired strokes match nearby Hebrew print.",
 )
 
 OCR_PAIRED_QUOTES = Rule(
