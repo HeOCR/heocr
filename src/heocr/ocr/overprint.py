@@ -212,6 +212,63 @@ def stamp_lines(engine, image, cleaned, patches: list[Patch], dpi: float, stop=l
     return found
 
 
+def check_stamp_phone(lines, image, engine, reader, scale, stop):
+    """Recheck one international phone number on the original, unmasked image."""
+    import re
+
+    from PIL import ImageOps
+
+    for line in lines:
+        if (len(line.words) < 2 or line.number_readings or line.numbers_replaced
+                or line.text != " ".join(w.text for w in line.words)):
+            continue
+        label, word = line.words[-2:]
+        match = re.fullmatch(r"(\+?[0-9]{1,3}-[0-9]{1,3}-)([0-9]{6,8})", word.text)
+        if (not match or not re.fullmatch(r"(?:tel|fax|phone)\.?:?", label.text, re.I)
+                or any(w.inserted or w.unconfirmed for w in (label, word))
+                or label.confidence < 80 or not 0 <= word.confidence < 95):
+            continue
+        x, y, right, bottom = map(round, word.bbox)
+        h = bottom - y
+        pad = round(h / 4)
+        if (not 16 <= h <= 96 or not 4 * h <= right - x <= 16 * h
+                or not 0 < x - label.bbox[2] <= h or abs(bottom - label.bbox[3]) > h / 4
+                or x < pad or y < pad or right + pad > image.width or bottom + pad > image.height):
+            continue
+        if stop():
+            return
+        tile = ImageOps.autocontrast(image.crop((x - pad, y - pad, right + pad, bottom + pad)).convert("L"))
+        vote, = reader.read_many([tile])
+        if (not vote or (vote.confidence or 0) < .98 or not vote.text.startswith(match[1])
+                or not re.fullmatch(r"[0-9]+", vote.text[len(match[1]):])
+                or len(vote.text) != len(word.text) or sum(a != b for a, b in zip(word.text, vote.text)) != 1
+                or stop()):
+            return
+        # Require the least certain digit of the subscriber number to
+        # pass independently of the mean confidence of the phone crop.
+        subscriber = vote.text[len(match[1]):]
+        if not vote.figures or vote.figures[-1][0] != subscriber or vote.figures[-1][1] < .98:
+            return
+        try:
+            other = engine.recognize(tile, dpi=round(scale * 72), psm=7)
+        except OcrUnavailable:
+            return
+        if len(other.lines) != 1 or len(other.lines[0].words) != 1:
+            return
+        check = other.lines[0].words[0]
+        if check.text != vote.text or check.confidence < 85 or check.inserted or check.unconfirmed:
+            return
+        line.number_readings.append({
+            "first": word.text, "second": vote.text, "first_confidence": word.confidence,
+            "second_confidence": round(100 * vote.figures[-1][1], 1), "second_model": "crnn",
+            "bbox": [round(v / scale, 2) for v in word.bbox], "used": True,
+        })
+        line.numbers_replaced += 1
+        line.words[-1] = replace(word, text=vote.text, confidence=check.confidence)
+        line.text = " ".join(w.text for w in line.words)
+        return
+
+
 def _same_row(a, b):
     return all(
         min(a[axis + 2], b[axis + 2]) - max(a[axis], b[axis])
