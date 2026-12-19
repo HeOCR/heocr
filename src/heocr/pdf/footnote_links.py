@@ -11,7 +11,7 @@ from heocr.contract import Block, Document, Line, time_up
 from heocr.pdf.document_roles import _split_safe
 from heocr.pdf.frame import frame_of
 
-_MARKER = re.compile(r"[0-9]{1,3}")
+_MARKER = re.compile(r"[0-9]{1,3}|[ivxlc]{1,6}")  # Arabic numerals, or lower-case Roman ones as endnotes are usually marked
 _LINK_LIMIT = 512
 
 
@@ -77,8 +77,9 @@ def _anchor_text(line, label):
 def _matches(blocks, links):
     body = [(i, j, line) for i, b in blocks if b.source == "text_layer" and _split_safe(b)
             for j, line in enumerate(b.lines)]
-    notes = [(i, b.lines[0]) for i, b in blocks
-             if (b.role == "footnote" and b.source == "text_layer" and not b.note_id
+    # A margin footnote, or a one-line body note that only a reciprocal link proves to be an endnote.
+    notes = [(i, b.lines[0], "footnote" if b.role == "footnote" else "endnote") for i, b in blocks
+             if (b.role in ("footnote", "body") and b.source == "text_layer" and not b.note_id
                  and b.lines and len(b.lines) == 1 and b.text == b.lines[0].text)]
     candidates = []
     for link in links:
@@ -90,15 +91,14 @@ def _matches(blocks, links):
         if len(targets) != 1:
             continue
         marker = re.compile(rf"^{re.escape(link.label)}\s+(.+)$")
-        matched = [(i, marker.fullmatch(line.text)) for i, line in notes if _on_line(targets[0], line)]
+        matched = [(i, marker.fullmatch(line.text), kind) for i, line, kind in notes if _on_line(targets[0], line)]
         if len(matched) == 1 and matched[0][1]:
-            (i, j, text), (note, match) = anchors[0], matched[0]
-            candidates.append((i, j, text, note, match[1], link.label))
+            (i, j, text), (note, match, kind) = anchors[0], matched[0]
+            candidates.append((i, j, text, note, match[1], link.label, kind))
     anchor_counts = Counter((i, j) for i, j, *_ in candidates)
-    note_counts = Counter(note for _, _, _, note, _, _ in candidates)
-    label_counts = Counter(label for *_, label in candidates)
-    return [(i, j, text, note, note_text, label) for i, j, text, note, note_text, label in candidates
-            if anchor_counts[i, j] == note_counts[note] == label_counts[label] == 1]
+    note_counts = Counter(c[3] for c in candidates)
+    label_counts = Counter(c[5] for c in candidates)
+    return [c for c in candidates if anchor_counts[c[0], c[1]] == note_counts[c[3]] == label_counts[c[5]] == 1]
 
 
 def _piece(block: Block, lines: list[Line], index: int, refs=None):
@@ -108,14 +108,14 @@ def _piece(block: Block, lines: list[Line], index: int, refs=None):
                    note_refs=refs, repairs=block.repairs if index == 0 else [], checks=block.checks if index == 0 else None)
 
 
-def _split(block, anchors):
+def _split(block, anchors):  # anchors: line index -> (text, note id, kind)
     parts = []
     begin = 0
-    for at, (text, note_id) in sorted(anchors.items()):
+    for at, (text, note_id, kind) in sorted(anchors.items()):
         if begin < at:
             parts.append(_piece(block, block.lines[begin:at], len(parts)))
         part = _piece(block, [replace(block.lines[at], text=text)], len(parts),
-                      [{"kind": "footnote", "id": note_id, "offset": len(text)}])
+                      [{"kind": kind, "id": note_id, "offset": len(text)}])
         parts.append(part)
         begin = at + 1
     if begin < len(block.lines):
@@ -123,11 +123,12 @@ def _split(block, anchors):
     return parts
 
 
-def mark(doc: Document, pdf_bytes: bytes) -> None:
+def mark(doc: Document, pdf_bytes: bytes, endnotes: bool = False) -> None:
     """Use a reciprocal, same-page link and a margin footnote to attach a note."""
     import pypdfium2 as pdfium
 
-    pages = {b.page for b in doc.blocks if b.role == "footnote" and b.source == "text_layer" and b.page is not None}
+    roles = ("footnote", "body") if endnotes else ("footnote",)  # body-line endnotes only when document roles were asked for
+    pages = {b.page for b in doc.blocks if b.role in roles and b.source == "text_layer" and b.page is not None}
     if not pages or time_up(doc):
         return
     grouped = defaultdict(list)
@@ -146,11 +147,11 @@ def mark(doc: Document, pdf_bytes: bytes) -> None:
                         links = _links(pdf, page, page_index)
                 except pdfium.PdfiumError:
                     continue
-                for i, j, text, note, note_text, label in _matches(blocks, links):
+                for i, j, text, note, note_text, label, kind in _matches(blocks, links):
                     note_id = f"pdf-{page_index + 1}-{label}"
-                    anchors[i][j] = (text, note_id)
+                    anchors[i][j] = (text, note_id, kind)
                     block = doc.blocks[note]
-                    notes[note] = replace(block, note_id=note_id, text=note_text,
+                    notes[note] = replace(block, note_id=note_id, text=note_text, role=kind,
                                           lines=[replace(block.lines[0], text=note_text)],
                                           flags=[*block.flags, "pdf_footnote_link"])
     except pdfium.PdfiumError:

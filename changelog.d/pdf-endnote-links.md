@@ -1,0 +1,1 @@
+- **Link PDF endnotes.** With document roles, a one-line note whose lower-case Roman or Arabic marker is joined to its anchor by reciprocal links in the PDF is now an `endnote`, with the anchor carrying the reference.
