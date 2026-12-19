@@ -1240,9 +1240,12 @@ An explicit page configuration overrides the automatic comparison on ruled works
   spellings can follow the visible letters. If a reading is blank, HeOCR retries with the word bonus
   using the same model output. To limit extra characters on uncertain lines, the decoder turns off
   its bonus for longer readings at any scale where mean confidence on character emissions falls
-  below 0.8. Blank frames do not contribute to that decision. The two other scales can restore a missing
-  Hebrew letter when both place it between the same neighbors. This uses the existing three
-  readings and leaves the confidence score and standalone line mode unchanged.
+  below 0.8. Blank frames do not contribute to that decision. At or above 0.8, when a Hebrew letter
+  has the highest visual score, the decoder reduces the advantage of common letters using the
+  language model's letter frequencies. The total probability of Hebrew letters stays the same.
+  The two other scales can restore a missing Hebrew letter when both place it between the same
+  neighbors. This uses the existing three readings and leaves the confidence score and standalone
+  line mode unchanged.
 - `heocr`: a segmenter from a local ONNX file pinned by SHA-256. Its input and output contract is provisional; it is
   described in `heocr.handwriting_page.HeocrSegmenter`. The same body-first rule applies to margin
   notes. Without a dominant column the regions follow top-to-bottom, right-to-left row order.

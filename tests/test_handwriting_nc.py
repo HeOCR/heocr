@@ -155,6 +155,39 @@ class Options(TestCase):
             self.assertEqual(text, expected)
             self.assertIs(scores, lp)
 
+    def test_manuscript_balances_only_hebrew_letter_mass_on_letter_frames(self):
+        lm = Mock()
+        lm.logprob.side_effect = lambda ctx, c: {2: -2., 4: -5.}[c]
+        reader = nc.Reader(None, ["", "5", "ב", "'", "ך"], lm, None)
+        lp = np.log(np.array([[.05, .02, .54, .01, .38], [.8, .01, .12, .01, .06],
+                              [.1, .6, .1, .1, .1], [.1, .1, .1, .6, .1]], dtype=np.float32))
+        before = lp.copy()
+        scores = reader._balance_letters(lp)
+        self.assertEqual(scores[0].argmax(), 4)
+        np.testing.assert_array_equal(lp, before)
+        np.testing.assert_array_equal(scores[1:], lp[1:])
+        np.testing.assert_array_equal(scores[:, [0, 1, 3]], lp[:, [0, 1, 3]])
+        np.testing.assert_allclose(np.exp(scores).sum(axis=1), 1., atol=1e-6)
+        self.assertEqual([call.args for call in lm.logprob.call_args_list], [((), 2), ((), 4)])
+
+    def test_only_confident_manuscript_views_use_balanced_scores_and_retry_with_original(self):
+        model, lm, words = Mock(), Mock(), Mock()
+        lm.logprob.side_effect = lambda ctx, c: -2. if c == 1 else -5.
+        reader = nc.Reader(model, ["", "א", "ב"], lm, words, half_char_lm=True)
+        image = np.zeros((8, 16), dtype=np.uint8)
+        for manuscript, peak, balanced in [(True, .9, True), (True, .6, False), (False, .9, False)]:
+            with self.subTest(manuscript=manuscript, peak=peak):
+                lp = np.log([[.01, peak, .99 - peak]])
+                model.logprobs.return_value = lp
+                with patch.object(nc, "beam_search", side_effect=[[], [1]] if manuscript else [[1]]) as beam:
+                    text, original = reader.read_view(image, manuscript=manuscript)
+                self.assertEqual(text, "א")
+                self.assertIs(original, lp)
+                first = beam.call_args_list[0].args[0]
+                self.assertEqual(bool(first[0, 2] > lp[0, 2]), balanced)
+                self.assertIs(beam.call_args.args[0], lp)
+                self.assertIs(beam.call_args.args[2], words)
+
     def test_manuscript_word_bonus_cannot_override_ink_at_space_or_line_end(self):
         model, lm, words = Mock(), Mock(), Mock()
         lm.logprob.return_value = -1.0
