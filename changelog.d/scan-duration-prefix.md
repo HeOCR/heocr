@@ -1,1 +1,0 @@
-- Group a spaced Hebrew prefix, hyphen and number into one word on scans when the printed hyphen and a repeated duration support the join.
