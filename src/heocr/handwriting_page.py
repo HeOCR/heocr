@@ -430,6 +430,7 @@ class HandwritingPageConfig:
     ``rectify=True`` asks the local sheet flattener to straighten bent pages before detecting lines.
     Returned OCR boxes stay in the original page coordinates.
     ``reader_nc_half_char_lm=True`` halves the character language model's contribution for that reader.
+    The NC manuscript path (kraken-own) already uses this setting.
     """
 
     segmenter: Literal["kraken-blla", "kraken-own", "heocr", "ruled"]
@@ -471,6 +472,11 @@ class HandwritingPageConfig:
         if self.reader_nc_half_char_lm and not self.reader_nc:
             raise ValueError("reader_nc_half_char_lm requires an NC handwriting reader")
 
+    @property
+    def _use_half_char_lm(self) -> bool:
+        # The full character prior suppresses visible letters and marks in manuscripts.
+        return self.reader_nc_half_char_lm or (self.segmenter == "kraken-own" and bool(self.reader_nc))
+
     def provenance(self) -> dict:
         from heocr.models import HANDWRITING_READER
 
@@ -488,7 +494,7 @@ class HandwritingPageConfig:
             else:
                 pins["reader"] = "local-nc"
             pins["reader_licence"] = "CC-BY-NC-SA-4.0"
-            if self.reader_nc_half_char_lm:
+            if self._use_half_char_lm:
                 pins["reader_nc_half_char_lm"] = True
         elif self.reader_model is None:
             pins["reader"] = HANDWRITING_READER.public_id
@@ -670,7 +676,7 @@ class HandwritingPageReader:
 
                     self.reader, self.nc_tool, self.nc_pins = load(
                         None if self.config.reader_nc is True else self.config.reader_nc,
-                        half_char_lm=self.config.reader_nc_half_char_lm)
+                        half_char_lm=self.config._use_half_char_lm)
                 else:
                     self.reader = load_line_reader(self.config.reader_model, self.config.reader_sha256)
             except Exception as exc:

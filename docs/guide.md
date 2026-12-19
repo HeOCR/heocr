@@ -1175,7 +1175,8 @@ use the segmented handwriting page path below.
 
 With `--hw-nc` or `--hw-nc-bundle`, `--hw-nc-half-char-lm` reduces the beam decoder's character language model
 weight from 0.4 to 0.2 for line crops and segmented handwritten pages. It uses the character model already in
-the NC bundle. In Python, set `handwriting_nc_half_char_lm=True` or `HandwritingPageConfig(..., reader_nc_half_char_lm=True)`.
+the NC bundle. The `kraken-own` page path already uses 0.2 with this reader. Passing the flag there keeps the weight at 0.2.
+In Python, set `handwriting_nc_half_char_lm=True` or `HandwritingPageConfig(..., reader_nc_half_char_lm=True)`.
 
 For a folder of handwriting scans or line crops, opt into `--hw-auto-line`. Add `--hw-nc` or
 `--hw-nc-bundle DIR` to use the non-commercial reader, or use the bundled reader. On a wide single-frame image
@@ -1234,7 +1235,9 @@ An explicit page configuration overrides the automatic comparison on ruled works
   from right to left. Short notes outside the usual left and right edges follow the body in the same
   spatial order. This requires at least five wide lines. On sparse pages or separate columns, HeOCR
   keeps Kraken's region order. A line without a detected baseline may still be missed.
-  With the optional non-commercial reader, the two other scale readings can restore a missing
+  With the optional non-commercial reader, HeOCR gives the handwriting more weight relative to the
+  character language model. This can preserve faint letters and punctuation, but it can also introduce
+  extra characters on noisy lines. The two other scale readings can restore a missing
   Hebrew letter when both place it between the same neighbors. This uses the existing three
   readings and leaves the confidence score and standalone line mode unchanged.
 - `heocr`: a segmenter from a local ONNX file pinned by SHA-256. Its input and output contract is provisional; it is
