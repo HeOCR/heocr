@@ -1,0 +1,1 @@
+- **Recover more handwritten abbreviation marks.** The optional non-commercial reader on `kraken-own` pages can restore a missing geresh or gershayim from another reading of the same line.

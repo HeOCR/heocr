@@ -348,6 +348,41 @@ class Decoder(TestCase):
                 self.assertEqual(nc._restore_letters(best, [best, other, last]), best)
         self.assertEqual(nc._restore_letters("", ["", "א", "א"]), "")
 
+    def test_only_unambiguous_manuscript_marks_at_matching_gaps(self):
+        restore = nc._restore_manuscript_marks
+        best = "תשרי תשפד עמ"
+        for marked in ['תשרי תשפ"ד עמ', "תשרי תשפ״ד עמ׳", "תשרי תשפד עמ'"]:
+            with self.subTest(marked=marked):
+                self.assertEqual(restore(best, [best, marked, best]), marked)
+                self.assertEqual(restore(best, [best, marked, marked]), marked)
+        for alternate, third in [
+            ("תשרי תשפ״ד עמ", "תשרי תשפ׳ד עמ"),
+            ("תשרי תשפ״ד עמ", "תשרי תש״פד עמ"),
+            ("תשרי תשפ״ד עמ", ""),
+            ("תשרי תשפ״ד עמ", "א" * 257),
+            ("תשרי תשפ״ה עמ", best),
+            ("תשרי תשפד עמ״", best),
+            ("תשרי ״תשפד עמ", best),
+            ("תשרי תשפד ׳ עמ", best),
+        ]:
+            with self.subTest(alternate=alternate, third=third):
+                self.assertEqual(restore(best, [best, alternate, third]), best)
+        for plain, other in [("אב2", "א״ב2"), ("א", "א׳"), ("AB", "A'B"), ("תשפ״ד", "תש׳פ״ד")]:
+            self.assertEqual(restore(plain, [plain, other, plain]), plain)
+
+    def test_mark_recovery_uses_only_existing_manuscript_views(self):
+        reader = nc.Reader(None, [], None, None)
+        image = np.zeros((8, 16), dtype=np.uint8)
+        views = [(text, np.log([[1 - p, p]])) for text, p in
+                 [("צהר", .95), ("צה״ר", .85), ("צהר", .8)]]
+        with patch.object(reader, "read_view", side_effect=views * 2) as decode:
+            plain = reader.read_line(image)
+            manuscript = reader.read_line(image, manuscript=True)
+        self.assertEqual(plain["text"], "צהר")
+        self.assertEqual(manuscript["text"], "צה״ר")
+        self.assertEqual(plain["confidence"], manuscript["confidence"])
+        self.assertEqual(decode.call_count, 6)
+
     def test_manuscript_uses_existing_views_and_preserves_confidence(self):
         from heocr.handwriting_page import TextLine, read_lines
 
