@@ -79,6 +79,7 @@ MODEL_IDENTITIES = {
     "scan_tables.onnx": ("heocr-scan-table-detector", "v1.3", "scan_tables.onnx"),
     "heocr_lines_handwriting": ("heocr-reader-handwriting", "v1.2", "heocr_lines_handwriting"),
     "heocr_lines_pointed": ("heocr-reader-pointed", "v1.1", "heocr-lines-pointed"),
+    "heocr_seg_handwriting": ("heocr-seg-handwriting", "v1", "heocr_seg_handwriting"),
 }
 _MODEL_NAMES = {
     alias: name
@@ -189,6 +190,14 @@ HANDWRITING_READER = ReleasedModel(
     name="heocr_lines_handwriting", sha256="8edc4ffefb1d0a606717391d635300b27796fd5fdb9bd8c48f81bf3c4606b120", size=47_218_690,
     url="https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/72cf80e96d29636979009efa5e55132e67104677/heocr-reader-handwriting-v1.2.onnx",
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="72cf80e96d29636979009efa5e55132e67104677", suffix=".onnx")
+
+# The line segmenter of handwritten manuscript pages (heocr.handwriting_page, Kraken weights): HeOCR's own, trained from
+# scratch on commercially licensed data. 5 MB, kept out of the wheel (which is at its size limit) and fetched the first
+# time a page passes the handwriting gate; `heocr --download-model heocr-seg-handwriting-v1` fetches it ahead.
+HANDWRITING_SEGMENTER = ReleasedModel(
+    name="heocr_seg_handwriting", sha256="0399637eaba99fa1b611bcfae7e2f86b2af2181c81ab2cca32e6fa8895603efa", size=5_054_440,
+    url="https://huggingface.co/HeOCR/heocr-seg-handwriting/resolve/24e3d4eef021957f0204bfc8ebe37b02b6942721/heocr-seg-handwriting-v1.safetensors",
+    doi=None, licence="Apache-2.0", hf_revision="24e3d4eef021957f0204bfc8ebe37b02b6942721", suffix=".safetensors")
 
 # NC3 is a fine-tune of Mishkefet-v1 by Itay Inbar (CC BY-NC-SA 4.0). These five files stay out of the wheel
 # and "auto". Download with `heocr --download-model heocr-reader-handwriting-nc` and select with --hw-nc.
@@ -301,7 +310,8 @@ _MAX_BYTES = 200_000_000
 def other_files() -> dict[str, ReleasedModel]:
     """The files that are no Tesseract models but are downloaded and bundled like them, by name."""
     return {model.name: model for model in (PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER, POINTED_LINE_READER,
-                                                 HANDWRITING_READER, NUMERIC_LATTICE, TABLE_LINE_READER)}
+                                                 HANDWRITING_READER, NUMERIC_LATTICE, TABLE_LINE_READER,
+                                                 HANDWRITING_SEGMENTER)}
 
 
 def files_for(name: str) -> tuple[str, ...]:
@@ -443,10 +453,10 @@ def download(name: str, *, timeout: float = 120.0) -> Path:
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{name}-", suffix=".part", delete=False) as part:
         try:
             url = model.url
-            if model is TABLE_LINE_READER or model is POINTED_LINE_READER:
+            if model in (TABLE_LINE_READER, POINTED_LINE_READER, HANDWRITING_SEGMENTER):
                 url = urllib.request.Request(url, headers={"User-Agent": "research-crawler/1.0"})
             with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310 (pinned https URL)
-                limit = model.size if model.name == "numeric_lattice" or model in (TABLE_LINE_READER, POINTED_LINE_READER) else _MAX_BYTES
+                limit = model.size if model.name == "numeric_lattice" or model in (TABLE_LINE_READER, POINTED_LINE_READER, HANDWRITING_SEGMENTER) else _MAX_BYTES
                 for chunk in iter(lambda: response.read(min(1 << 20, limit + 1)), b""):
                     size += len(chunk)
                     if size > limit:

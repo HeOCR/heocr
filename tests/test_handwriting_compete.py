@@ -25,6 +25,7 @@ class CompetingTest(unittest.TestCase):
 
         sheet = SimpleNamespace(image=image, box_back=lambda b: b)
         with (patch("heocr.handwriting_page._gate_score", return_value=(geometry, 1.7)) as score,
+              patch("heocr.api.manuscript_config", return_value=None),  # these tests are about the ruled route alone
               patch("heocr.handwriting_page._contains_code", side_effect=[code]),
               patch("heocr.handwriting_page.load_segmenter", return_value=seg) as load,
               patch("heocr.handwriting_page.load_line_reader", return_value=SimpleNamespace(read=read)),

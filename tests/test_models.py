@@ -1404,4 +1404,4 @@ class AutoRouteTest(unittest.TestCase):
         with mock.patch("heocr.models.download", side_effect=lambda name: Path(f"{name}.traineddata")) as download:
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(main(["--download-model", "auto"]), 0)
-        self.assertEqual(download.call_args_list, [mock.call(name) for name in (*routes.candidates().values(), "ppocrv5_mobile_det", "uvdoc_flat_int8", "heocr_lines_modern", "heocr_lines_print", "heocr_lines_pointed", "heocr_lines_handwriting", "numeric_lattice", "heocr_lines_table")])
+        self.assertEqual(download.call_args_list, [mock.call(name) for name in (*routes.candidates().values(), "ppocrv5_mobile_det", "uvdoc_flat_int8", "heocr_lines_modern", "heocr_lines_print", "heocr_lines_pointed", "heocr_lines_handwriting", "numeric_lattice", "heocr_lines_table", "heocr_seg_handwriting")])

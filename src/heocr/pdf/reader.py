@@ -3312,9 +3312,10 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     scan_layer = (notebook is not None and page_class != "T5"
                   and (page_class == "T4" or signals.get("image_coverage", 0) >= PAGE_IMAGE))
     automatic = page_class == "T5" and doc._hw_page_auto is not None
+    manuscript = doc._hw_manuscript if page_class == "T5" else None
     trial = notebook is not None and (scan_layer or page_class == "T5")
     register = doc._form_catalog is not None and (page_class == "T5" or scan_layer)
-    if not (automatic or trial or register or diagnostics is not None):
+    if not (automatic or trial or register or manuscript is not None or diagnostics is not None):
         _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
         return
     from heocr import handwriting_page
@@ -3327,6 +3328,9 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
             signals["form_registration"] = match
     first = len(doc.blocks), len(doc.unread), len(doc.pages)
     judged = automatic and handwriting_page.gate(doc, image, signals)
+    gated = {}
+    judged_manuscript = (manuscript is not None and "form_registration" not in signals
+                         and handwriting_page.with_page_reader(doc, manuscript, handwriting_page.gate, image, gated))
     if diagnostics is not None:
         from heocr.handwriting_notebook import probe
 
@@ -3350,6 +3354,8 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
     if judged:
         handwriting_page.reconsider(doc, image, scale, first, before, text.chars_total)
+    if judged_manuscript:
+        handwriting_page.reconsider_manuscript(doc, image, scale, first, before, text.chars_total, gated["hw_page_auto"])
 
 
 def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,

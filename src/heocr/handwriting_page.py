@@ -58,6 +58,7 @@ SEGMENTERS = ("kraken-blla", "kraken-own", "heocr", "ruled")
 # include a non-commercial set, so nothing selects it but an explicit force-mode request.
 AUTO_SEGMENTERS = ("kraken-own", "heocr", "ruled")
 SHA256 = re.compile(r"[0-9a-f]{64}")
+SEGMENTER_FILE = "heocr_seg_handwriting.safetensors"  # the default route's segmenter, fetched on first need
 TOOL = "heocr-reader-handwriting v1.2"
 ENGINE = "heocr-reader-handwriting"
 LOCAL_TOOL = "local handwriting line reader"
@@ -531,6 +532,36 @@ def load_line_reader(model=None, sha256: str | None = None):
                                  alphabet_sha256=ALPHABET_SHA256, priors_sha256=PRIORS_SHA256)
 
 
+def manuscript_config(reader_nc: bool | str | Path | None = None) -> "HandwritingPageConfig | None":
+    """The default page route for manuscript pages: HeOCR's own segmenter (``heocr.models.HANDWRITING_SEGMENTER``, fetched
+    the first time a page needs it), ``guarded`` mode (geometry gate, code screening, weak print reading and confident
+    lines all required). ``reader_nc`` selects the opt-in NC line reader. None when Kraken (the ``handwriting`` extra)
+    is missing: pages then read as print."""
+    from importlib.util import find_spec
+
+    from heocr.models import HANDWRITING_SEGMENTER
+
+    if find_spec("kraken") is None:
+        return None
+    return HandwritingPageConfig("kraken-own", mode="guarded", segmenter_model=Path(SEGMENTER_FILE),
+                                 segmenter_sha256=HANDWRITING_SEGMENTER.sha256, reader_nc=reader_nc or None)
+
+
+def _fetch_segmenter(doc) -> Path:
+    """The released segmenter: from the cache, else downloaded once. Offline mode and a time limit disable the download."""
+    import os
+
+    from heocr import models
+
+    try:
+        return models.locate(models.HANDWRITING_SEGMENTER)
+    except models.ModelError:
+        offline = os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "YES", "TRUE", "ON"}
+        if offline or getattr(doc, "_deadline", None) is not None:
+            raise
+        return models.download(models.HANDWRITING_SEGMENTER.public_id, timeout=20)
+
+
 @dataclass
 class LineReading:
     line: TextLine
@@ -667,9 +698,11 @@ class HandwritingPageReader:
         self.rectification = "applied"
         return reading, boxes
 
-    def _load(self) -> None:
+    def _load(self, doc=None) -> None:
         if self.segmenter is None and not self.load_failed:
             try:
+                if self.config.segmenter_model == Path(SEGMENTER_FILE):  # the default route's file is fetched on need
+                    self.config = replace(self.config, segmenter_model=_fetch_segmenter(doc))
                 self.segmenter = load_segmenter(self.config)
                 if self.config.reader_nc:
                     from heocr.ocr.handwriting_nc import load
@@ -700,7 +733,7 @@ class HandwritingPageReader:
             return "hw_page_input_too_wide", []
         if time_up(doc):
             return "hw_page_time_limit", []
-        self._load()
+        self._load(doc)
         if self.segmenter is None:
             return "hw_page_segmenter_unavailable", []
         if time_up(doc):
@@ -1083,3 +1116,29 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
     if reader.last is not None:
         page.signals["handwriting_page"] = {"segmenter": reader.config.segmenter, **reader.last.counts()}
     _append(doc, page, gray, scale, reader, readings)
+
+
+def with_page_reader(doc: Document, reader: "HandwritingPageReader", function, *args):
+    """Run ``gate`` or ``reconsider`` with ``reader`` as the document's page-level reader."""
+    saved = doc._hw_page_auto
+    doc._hw_page_auto = reader
+    try:
+        return function(doc, *args)
+    finally:
+        doc._hw_page_auto = saved
+
+
+def reconsider_manuscript(doc: Document, image, scale: float, first, before, chars_total: int, decision: dict) -> None:
+    """The default manuscript route (``doc._hw_manuscript``): after the ordinary reading and any notebook reading, a page
+    the gate found handwritten is read again when the guarded rules accept it. Its decision is recorded in
+    ``signals.hw_page_manuscript``; ``signals.hw_page_auto`` keeps the notebook route's decision unless this one routed."""
+    if len(doc.pages) != first[2] + 1 or doc.pages[-1].route != "ocr" or doc.pages[-1].signals.get("hw_page_auto", {}).get("routed"):
+        return
+    kept = doc.pages[-1].signals.get("hw_page_auto")
+    doc.pages[-1].signals["hw_page_auto"] = decision
+    with_page_reader(doc, doc._hw_manuscript, reconsider, image, scale, first, before, chars_total)
+    page = doc.pages[-1]
+    if not page.signals.get("hw_page_auto", {}).get("routed"):
+        page.signals["hw_page_manuscript"] = page.signals.pop("hw_page_auto", decision)
+        if kept is not None:
+            page.signals["hw_page_auto"] = kept

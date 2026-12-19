@@ -1217,6 +1217,18 @@ finds the lines first and reads each with heocr's own handwriting line reader (h
 
 An explicit page configuration overrides the automatic comparison on ruled worksheets. Choose a segmenter.
 
+**Manuscript pages, by default.** With the `handwriting` extra installed, an image-only page is also checked for handwritten
+manuscript lines, with no option needed. The page must pass `guarded` mode: the geometry gate finds it handwritten (score at
+least 2.0), no machine-readable code is found, the ordinary print reading is weak, and the handwriting reader is confident
+on enough lines. Then the page is read line by line with HeOCR's own segmenter (`heocr-seg-handwriting` v1, Apache-2.0,
+5 MB, SHA-256 `0399637e…efa`), through Kraken like `kraken-own`. The segmenter is downloaded into the model cache the first
+time a page needs it (`heocr --download-model heocr-seg-handwriting-v1` fetches it ahead; `HF_HUB_OFFLINE=1` or a time
+limit prevents the download, and the page then reads as print with `hw_page_segmenter_unavailable`). Every other page reads
+exactly as before.
+`--hw-nc` selects the non-commercial reader for these pages. The decision is in `signals.hw_page_auto` when the page is routed and in `signals.hw_page_manuscript` when not; the
+provenance in `options.handwriting_manuscript`. Without the extra, nothing changes. An explicit `--hw-page-path` or
+`--handwriting` route replaces this check.
+
 - `ruled` reads **only the response bands** of an upright, single-sheet worksheet with repeated horizontal
   guides. It supports printed prompts above the responses or in a column to their right. It follows the guides
   across the image, straightens the bands and reports the boxes in the original coordinates. It requires no segmentation weights. The result has partial coverage, a
