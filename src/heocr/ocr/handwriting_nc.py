@@ -614,6 +614,41 @@ def _restore_letters(best: str, views: list[str]) -> str:
     return result
 
 
+def _restore_manuscript_marks(best: str, views: list[str]) -> str:
+    """Restore an observed single mark at an unambiguous gap in a Hebrew word."""
+    from difflib import SequenceMatcher
+
+    marks = {"'", '"', "׳", "״"}
+    if (not best.strip() or len(best) > 256 or len(views) != 3
+            or any(not s.strip() or len(s) > 256 for s in views)):
+        return best
+    proposals = {}
+    for text in views:
+        if text == best or marks.isdisjoint(text):
+            continue
+        for tag, i, _, k, end in SequenceMatcher(None, best, text, autojunk=False).get_opcodes():
+            if tag != "insert" or end != k + 1 or text[k] not in marks:
+                continue
+            # Require the same two neighbors, including the line boundary.
+            if not i or not k or best[i - 1] != text[k - 1] or best[i:i + 1] != text[end:end + 1]:
+                continue
+            start = best.rfind(" ", 0, i) + 1
+            word = best[start:].split(" ", 1)[0]
+            if len(word) < 2 or not all("א" <= c <= "ת" for c in word):
+                continue
+            proposals.setdefault(start, set()).add((i, text[k]))
+
+    result = best
+    for start in sorted(proposals, reverse=True):
+        if len(proposals[start]) != 1:
+            continue
+        (i, mark), = proposals[start]
+        # Only a single mark may trail a word. Never add an opening quote.
+        if i > start and (mark in {"'", "׳"} or "א" <= best[i:i + 1] <= "ת"):
+            result = result[:i] + mark + result[i:]
+    return result
+
+
 class Reader:
     def __init__(self, model: Model, chars: list[str], lm: CharLM | None, words: WordLM | None, tta=3,
                  *, half_char_lm: bool = False):
@@ -686,6 +721,7 @@ class Reader:
                 best_score, best_text = score, text
         if manuscript:
             best_text = _restore_letters(best_text, views)
+            best_text = _restore_manuscript_marks(best_text, views)
         return {"text": best_text, "confidence": confidence(base_lp, False)}
 
 

@@ -1244,8 +1244,9 @@ An explicit page configuration overrides the automatic comparison on ruled works
   has the highest visual score, the decoder reduces the advantage of common letters using the
   language model's letter frequencies. The total probability of Hebrew letters stays the same.
   The two other scales can restore a missing Hebrew letter when both place it between the same
-  neighbors. This uses the existing three readings and leaves the confidence score and standalone
-  line mode unchanged.
+  neighbors. A single alternate reading can also restore a geresh or gershayim in a Hebrew word
+  when the neighboring characters match. Conflicting marks or positions leave the word unchanged.
+  These checks use the existing three readings and leave confidence and standalone line mode unchanged.
 - `heocr`: a segmenter from a local ONNX file pinned by SHA-256. Its input and output contract is provisional; it is
   described in `heocr.handwriting_page.HeocrSegmenter`. The same body-first rule applies to margin
   notes. Without a dominant column the regions follow top-to-bottom, right-to-left row order.
