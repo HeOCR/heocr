@@ -1,0 +1,1 @@
+- Pointed print now fetches its verified v1.1 line reader on first use. Offline or time-limited runs still use local models, including v1.0.
