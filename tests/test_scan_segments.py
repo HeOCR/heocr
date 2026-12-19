@@ -14,7 +14,7 @@ from heocr.ocr.crnn import LineReading
 from heocr.ocr.scan_segments import repair_lines, repair_words
 from heocr.ocr.tesseract import OcrResult
 from tests.synth.admin_scan_segments import (
-    draw_page, label_row, letter, letter_with_label, line, numbered_label, png, row, thin_rule_rows,
+    draw_page, label_row, letter, letter_with_label, line, numbered_label, png, row, run_in_heading, thin_rule_rows,
 )
 
 
@@ -206,3 +206,50 @@ class ScanSegmentsTest(unittest.TestCase):
                 else:
                     self.assertNotIn("ocr_scan_line_segments", changes)
                     self.assertNotIn("ocr_scan_word_boundaries", changes)
+
+
+class HeadingSeparatorTest(unittest.TestCase):
+    def apply(self, image, source, draft=None):
+        kept = Line(draft or source.text, source.bbox)
+        block = Block("text", kept.text, ocr={"engine": "crnn"}, lines=[kept])
+        args = image, [block], {id(kept): source}, 1
+        changes = repair_words(*args)
+        self.assertFalse(repair_words(*args))
+        return block, changes
+
+    def test_isolated_separator_between_two_print_weights(self):
+        image, source = run_in_heading()
+        block, changes = self.apply(image, source)
+        self.assertEqual(changes, {"split_words": 1})
+        self.assertEqual(block.text, "סדר היום : היום נצא")
+        self.assertEqual(block.lines[0].text, block.text)
+        self.assertEqual(source.text, "סדר היום: היום נצא")
+        self.assertEqual(block.repairs, [
+            {"rule": "ocr_scan_word_boundaries", "from": "היום:", "to": "היום :", "count": 1}])
+
+    def test_keep_close_colon_uniform_type_and_unreliable_ink(self):
+        for options in (dict(gap=3), dict(bold=False), dict(dots=(8,)), dict(dots=(0, 9, 20)),
+                        dict(dots=(0, 5)), dict(smudge=True)):
+            with self.subTest(options=options):
+                image, source = run_in_heading(**options)
+                block, changes = self.apply(image, source)
+                self.assertFalse(changes)
+                self.assertEqual(block.text, source.text)
+
+    def test_require_agreement_and_reliable_words(self):
+        for case in ("weak", "inserted", "different", "disagreement"):
+            with self.subTest(case=case):
+                image, source = run_in_heading()
+                draft = source.text
+                if case == "weak":
+                    source.words[1].confidence = 40
+                elif case == "inserted":
+                    source.words[2].inserted = True
+                elif case == "different":
+                    source.words[2].text = "מחר"
+                    source.text = draft = "סדר היום: מחר נצא"
+                else:
+                    draft = "סדר היום: הים נצא"
+                block, changes = self.apply(image, source, draft)
+                self.assertFalse(changes)
+                self.assertEqual(block.text, draft)
