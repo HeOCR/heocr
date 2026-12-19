@@ -104,6 +104,9 @@ vertical span for inner columns as for column rules before widening an open fram
 **D3g22.** Keep prose around wide ruled grids out of scan-table proposals, avoid orientation probes on
 paragraphs, and verify repeated page furniture when joining adjacent table fragments.
 
+**D3g22a.** Keep the automatic numeric probe available on ruled sheets with long text cells.
+Check both orientations for prose outside the grid and retain the numeric and coverage gates.
+
 **D3g23.** Recover pale ruled forms from their stronger borders. Require aligned column tracks for an
 open first row across pages. Preserve page evidence when joining a split answer in the logical table.
 Skip dense-sheet orientation probes on sparse three-column forms.

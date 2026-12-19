@@ -53,3 +53,22 @@ def mixed_sheet():
         else:
             draw.text((35, y), "The long paragraph has individual words. " * 4, fill=0)
     return page
+
+
+def wide_cell_sheet(columns, *, ruled=True):
+    """Short number groups beside a sentence, with font-independent glyph footprints."""
+    page = Image.new("L", (1050, 1100), 255)
+    draw = ImageDraw.Draw(page)
+    if ruled:
+        for x in ([35, 230, 430, 1015] if columns == 3 else [35, 430, 1015]):
+            draw.line((x, 25, x, 1049), fill=0, width=2)
+        for i in range(17):
+            y = 25 + i * 64
+            draw.line((35, y, 1015, y), fill=0, width=2)
+    for row in range(16):
+        y = 45 + row * 64
+        for x in ([50, 248] if row % 2 else [50, 130, 248, 340]):
+            draw.text((x, y), str(1954 + 13 * row), fill=0)
+        for x in range(459, 997, 12):
+            draw.rectangle((x, y, x + 6, y + 13), fill=0)
+    return page
