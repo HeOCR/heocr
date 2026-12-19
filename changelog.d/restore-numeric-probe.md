@@ -1,1 +1,0 @@
-- **Restore table detection on faint scans.** Long text cells no longer block a numeric table check when the scan has repeated number columns but the grid lines fade or tilt.

@@ -8,6 +8,11 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## 0.4.18
 
+
+- Group a spaced Hebrew prefix, hyphen and number into one word on scans when the printed hyphen and a repeated duration support the join.
+
+- **Recover missed Hebrew letters in manuscripts.** With `kraken-own` and the non-commercial handwriting reader, HeOCR restores a letter when both alternate scales agree on the gap in the strongest reading.
+
 - **More reliable handwriting order.** The local Kraken page reader puts displaced margin notes beside the corresponding body line. The ONNX page reader keeps overlapping successive rows in top-to-bottom order.
 
 - Hebrew scan OCR now preserves slanted gershayim when the strokes match a nearby Hebrew mark in an abbreviation or on both sides of a phrase.
@@ -18,7 +23,6 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - Hebrew scan OCR now checks for a slanted geresh when the line reader reports an apostrophe and the word reader misses the mark.
 
-- **Read ruled sheets with long Hebrew cells.** Sentences inside a grid no longer suppress the automatic numeric table check. Running text outside the grid still counts as prose.
 
 - Hebrew scan OCR can restore the space before an isolated colon when a bold heading and the following text repeat the same word in different weights.
 
