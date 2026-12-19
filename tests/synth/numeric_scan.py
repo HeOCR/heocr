@@ -41,13 +41,13 @@ def header_sheet(*, titles=0, ruled=True, wrap=False, stub=False):
     return page, OcrResult(lines)
 
 
-def mixed_sheet():
+def mixed_sheet(*, labels=True):
     """Paragraphs with recurring short labels that look like columns when viewed sideways."""
     page = Image.new("L", (960, 1050), 255)
     draw = ImageDraw.Draw(page)
     for i in range(30):
         y = 25 + i * 32
-        if i % 2:
+        if labels and i % 2:
             for x in range(35, 860, 150):
                 draw.text((x, y), "AB 19", fill=0)
         else:
@@ -72,3 +72,16 @@ def wide_cell_sheet(columns, *, ruled=True):
         for x in range(459, 997, 12):
             draw.rectangle((x, y, x + 6, y + 13), fill=0)
     return page
+
+
+def pale_cell_sheet(length, skew):
+    """A faded grid with horizontal fragments shorter than a third of the scan."""
+    page = wide_cell_sheet(3, ruled=False)
+    pen = ImageDraw.Draw(page)
+    for i in range(17):
+        y = 25 + i * 64
+        for x in (35, 380, 710):
+            pen.line((x, y, x + round(page.width * length), y), fill=203, width=2)
+    for x in (35, 230, 430, 1015):
+        pen.line((x, 25, x, 1049), fill=203, width=2)
+    return page.rotate(skew, resample=Image.Resampling.BILINEAR, fillcolor=255)

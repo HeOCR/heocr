@@ -8,7 +8,7 @@ import heocr
 from heocr.cli import _parser
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf import numeric_grid
-from tests.synth.numeric_scan import mixed_sheet, numeric_sheet, wide_cell_sheet
+from tests.synth.numeric_scan import mixed_sheet, numeric_sheet, pale_cell_sheet, wide_cell_sheet
 
 
 def rows(count=20, cols=10, label=None):
@@ -49,27 +49,28 @@ class NumericGridTest(unittest.TestCase):
                                                       image, 2, 525, 550, "T5", {}, None, []))
                     probe.assert_called_once()
 
-    def test_prose_outside_a_grid_still_vetoes_the_probe(self):
-        from PIL import ImageDraw
+    def test_faint_broken_rules_do_not_veto_supported_tracks(self):
+        for length, skew in ((.2, 1), (.25, -1.5), (.3, 2)):
+            sheet = pale_cell_sheet(length, skew)
+            for turn in (0, 90, 180, 270):
+                with self.subTest(length=length, skew=skew, turn=turn):
+                    self.assertTrue(numeric_grid.candidate(sheet.rotate(turn, expand=True)))
 
-        self.assertFalse(numeric_grid.candidate(wide_cell_sheet(3, ruled=False)))
-        # The header is large enough to qualify as a grid. The lower paragraphs
-        # must still veto the probe, including when the sheet is sideways.
-        image = mixed_sheet()
-        pen = ImageDraw.Draw(image)
-        for y in (10, 130, 250, 370):
-            pen.line((20, y, 940, y), fill=0, width=2)
-        for x in (20, 320, 940):
-            pen.line((x, 10, x, 370), fill=0, width=2)
-        for angle in (0, 90, 180, 270):
-            with self.subTest(angle=angle):
-                self.assertFalse(numeric_grid.candidate(image.rotate(angle, expand=True)))
-
-    def test_mixed_prose_skips_the_four_orientation_reads(self):
+    def test_mixed_prose_can_request_a_probe_but_cannot_force_a_table(self):
         from heocr.pdf.reader import _automatic_sheet
 
         for angle in (0, 90, 180, 270):
             image = mixed_sheet().rotate(angle, expand=True)
+            with self.subTest(angle=angle), patch("heocr.ocr.table_turns.numeric_turn", return_value=None) as probe:
+                self.assertFalse(_automatic_sheet(Mock(_deadline=None, _ocr_settings={}), 0, Mock(),
+                                                 image, 2, 480, 525, "T5", {}, None, []))
+                probe.assert_called_once()
+
+    def test_prose_without_repeated_tracks_still_skips_orientation_reads(self):
+        from heocr.pdf.reader import _automatic_sheet
+
+        for angle in (0, 90, 180, 270):
+            image = mixed_sheet(labels=False).rotate(angle, expand=True)
             with self.subTest(angle=angle), patch("heocr.ocr.table_turns.numeric_turn") as probe:
                 self.assertFalse(_automatic_sheet(Mock(_deadline=None, _ocr_settings={}), 0, Mock(),
                                                  image, 2, 480, 525, "T5", {}, None, []))
