@@ -114,3 +114,23 @@ def numbered_label(*, before=8, after=8, dots=((0, 4), (0, 11)), value="73-802")
     for dx, dy in dots:
         draw.rectangle((x + dx, y + dy, x + dx + 2, y + dy + 2), fill=0)
     return image, source
+
+
+def run_in_heading(*, gap=9, bold=True, dots=(6, 19), smudge=False):
+    """The last label word repeats at the start of the sentence in lighter type."""
+    image = Image.new("L", (450, 80), 255)
+    draw = ImageDraw.Draw(image)
+    words = [OcrWord("סדר", [340, 15, 408, 45], 95),
+             OcrWord("היום:", [216 - gap, 15, 324, 45], 94),
+             OcrWord("היום", [100 - gap, 15, 200 - gap, 45], 98),
+             OcrWord("נצא", [10, 15, 72, 45], 95)]
+    for word in (words[0], words[-1]):
+        draw.rectangle(word.bbox, outline=0, width=4)
+    for x, weight in ((224, 6 if bold else 3), (100 - gap, 3)):
+        for offset in range(0, 100, 25):
+            draw.rectangle((x + offset, 15, x + offset + 21, 44), outline=0, width=weight)
+    for y in dots:
+        draw.rectangle((216 - gap, 15 + y, 223 - gap, 22 + y), fill=0)
+    if smudge:
+        draw.point((207 - gap, 30), fill=0)
+    return image, line(words)

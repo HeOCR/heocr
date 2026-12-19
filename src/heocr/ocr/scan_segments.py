@@ -170,6 +170,55 @@ def _colon_gap(gray, right, left, *, mark=None):
             and all(abs(actual - reported) <= .1 * h for actual, reported in zip(bounds, mark, strict=True)))
 
 
+def _label_separator(gray, source, tokens, seen, got):
+    """A bold run-in heading ends with the same word that starts the body."""
+    if len(got) != len(seen) or ":" in got or source.text.count(":") != 1:
+        return None
+    for i in range(1, min(4, len(got) - 1)):
+        label = got[i]
+        if (not label.endswith(":") or label[:-1] != got[i + 1] or len(label) < 5
+                or not _HEBREW.fullmatch(label[:-1]) or not _HEBREW.fullmatch(got[i - 1])
+                or got[i - 1:i + 2] != seen[i - 1:i + 2]):
+            continue
+        prev, head, body = source.words[i - 1:i + 2]
+        if any(w.confidence < 85 or w.inserted or w.unconfirmed for w in (prev, head, body)):
+            return None
+        h = min(_height(head.bbox), _height(body.bbox))
+        before, after = prev.bbox[0] - head.bbox[2], head.bbox[0] - body.bbox[2]
+        if not (h >= 18 and _same_baseline(head.bbox, body.bbox)
+                and .3 * h <= min(before, after) <= max(before, after) <= h):
+            return None
+        ink, plain = _ink(gray, head.bbox), _ink(gray, body.bbox)
+        space = _ink(gray, (body.bbox[2], max(body.bbox[1], head.bbox[1]),
+                            head.bbox[0], min(body.bbox[3], head.bbox[3])))
+        if ink is None or plain is None or space is None or space.any() or not plain.any():
+            return None
+        spans = np.flatnonzero(np.diff(np.r_[False, ink.any(axis=0), False])).reshape(-1, 2)
+        if len(spans) < 4:
+            return None
+        (a, b), (start, _) = spans[:2]
+        gap = start - b
+        # Compare spacing and weight on the same letters. Ordinary kerning
+        # must be much tighter than the blank strip before the colon.
+        if (gap < max(.25 * h, .5 * before, 2 * max(spans[2:, 0] - spans[1:-1, 1]))
+                or abs(ink.shape[1] - start - plain.shape[1]) > .12 * plain.shape[1]
+                or ink[:, start:].mean() < 1.2 * plain.mean()):
+            return None
+        dots = ink[:, a:b]
+        edges = np.flatnonzero(np.diff(np.r_[False, dots.any(axis=1), False]))
+        if len(edges) != 4:
+            return None
+        top, mid, low, end = edges
+        if not (.15 * h <= b - a <= .45 * h and .08 * h <= low - mid <= .4 * h
+                and top < h / 2 < end):
+            return None
+        for dot in (dots[top:mid], dots[low:end]):
+            if not (.65 * (b - a) <= len(dot) <= 1.35 * (b - a) and dot.mean() >= .5):
+                return None
+        return tokens[i].start(), tokens[i].end(), label[:-1] + " :"
+    return None
+
+
 def _join_colon(gray, source, tokens, seen, got):
     """Require the same colon in both readings and intact Hebrew words on both sides."""
     if len(got) != len(seen) + 1 or got.count(":") != 1:
@@ -185,6 +234,8 @@ def _join_colon(gray, source, tokens, seen, got):
     if any(w.confidence < 85 or w.inserted or w.unconfirmed for w in (prev, word, following)):
         return None
     if prev.bbox[0] <= word.bbox[2] or not _colon_gap(gray, word.bbox, following.bbox):
+        return None
+    if _label_separator(gray, source, tokens, seen, joined):
         return None
     return tokens[i].start(), tokens[i + 1].end(), seen[i]
 
@@ -211,6 +262,8 @@ def _word_change(gray, source, line):
     if (":" in text and line.direction == "rtl" and not line.number_boxes
             and (not line.words or line._word_source is not None)):
         if " : " in text and (edit := _join_colon(gray, source, tokens, seen, got)):
+            return edit
+        if edit := _label_separator(gray, source, tokens, seen, got):
             return edit
         if edit := _split_colon(gray, source, tokens, seen, got):
             return edit
