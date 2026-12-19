@@ -33,7 +33,7 @@ class PdfInlineBracketsTest(unittest.TestCase):
         for pair in ("()", "[]"):
             with self.subTest(pair=pair), patch("heocr.pdf.punctuation.observe", side_effect=glyphs(pair)):
                 source = fixture(pair=pair)
-                before = heocr.extract(source, ocr=False)
+                before = heocr.extract(source, ocr=False, pdf_inline_brackets=False)
                 after = heocr.extract(source, ocr=False, pdf_inline_brackets=True)
                 target = f"לפני כן QA{pair[0]}BOX-7, LAB{pair[1]} אחר כך"
                 self.assertEqual(after.text.strip(), target)
@@ -50,6 +50,6 @@ class PdfInlineBracketsTest(unittest.TestCase):
                 "heocr.pdf.punctuation.observe", side_effect=glyphs(both=both),
             ):
                 source = fixture(shared=shared)
-                before = heocr.extract(source, ocr=False, repairs=repairs)
+                before = heocr.extract(source, ocr=False, repairs=repairs, pdf_inline_brackets=False)
                 after = heocr.extract(source, ocr=False, repairs=repairs, pdf_inline_brackets=True)
                 self.assertEqual(before.to_json(), after.to_json())

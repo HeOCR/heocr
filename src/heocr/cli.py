@@ -60,7 +60,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--ocr-line-v6", metavar="MODEL", help="reread Rivok Full prose lines with the pinned local v6 model")
     parser.add_argument("--ocr-line-batch", action="store_true", help="batch Rivok and v6 prose crops within each page (needs --ocr-line-v6)")
     parser.add_argument("--ocr-number-batch", action="store_true", help="batch full-page OCR number-word rereads")
-    parser.add_argument("--pdf-inline-brackets", action="store_true",
+    parser.add_argument("--pdf-inline-brackets", action=argparse.BooleanOptionalAction, default=True,
                         help="recover brackets around witnessed native Latin identifiers inside Hebrew PDF text")
     parser.add_argument("--crnn-model", metavar="MODEL", help="read OCR page prose with a local CPU ONNX line model")
     parser.add_argument("--crnn-sha256", metavar="HEX", help="expected SHA-256 of the ONNX model")
@@ -229,7 +229,7 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: straighten image inputs turned by more than 3 degrees before OCR")
     parser.add_argument("--ocr-flag-numbers", action="store_true",
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
-    parser.add_argument("--pptx-text-boxes", action="store_true",
+    parser.add_argument("--pptx-text-boxes", action=argparse.BooleanOptionalAction, default=True,
                         help="mark distinct side-by-side native text boxes in PowerPoint")
     parser.add_argument("--pptx-hidden-slides", action="store_true",
                         help="read PowerPoint slides hidden in the presentation too (by default each is one unread entry)")

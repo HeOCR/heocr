@@ -16,7 +16,7 @@ class PowerPointTextBoxesTest(unittest.TestCase):
             text_box("משבצת ימנית", (375, 108, 280, 45)),
         ])
         data = Deck(slides=[slide], rtl=True).build()
-        before = heocr.extract(data, ocr=False)
+        before = heocr.extract(data, ocr=False, pptx_text_boxes=False)
         after = heocr.extract(data, ocr=False, pptx_text_boxes=True)
         self.assertEqual([(b.text, b.role) for b in after.blocks], [
             ("פתיחת השקף", "body"),
@@ -38,6 +38,21 @@ class PowerPointTextBoxesTest(unittest.TestCase):
         for other in others:
             with self.subTest(shape=other):
                 data = Deck(slides=[Slide(shapes=[anchor, other])], rtl=True).build()
-                before = heocr.extract(data, ocr=False)
+                before = heocr.extract(data, ocr=False, pptx_text_boxes=False)
                 after = heocr.extract(data, ocr=False, pptx_text_boxes=True)
                 self.assertEqual(before.to_json(), after.to_json())
+
+
+class DefaultOnTest(unittest.TestCase):
+    def test_cli_and_api_default_to_text_boxes_and_inline_brackets(self):
+        import inspect
+        from heocr import cli
+
+        parsed = cli._parser().parse_args(["x.pptx"]) 
+        defaults = inspect.signature(heocr.extract).parameters
+        self.assertIs(defaults["pptx_text_boxes"].default, True)
+        self.assertIs(defaults["pdf_inline_brackets"].default, True)
+        if parsed is not None:
+            self.assertTrue(parsed.pptx_text_boxes and parsed.pdf_inline_brackets)
+            off = cli._parser().parse_args(["x.pptx", "--no-pptx-text-boxes", "--no-pdf-inline-brackets"])
+            self.assertFalse(off.pptx_text_boxes or off.pdf_inline_brackets)
