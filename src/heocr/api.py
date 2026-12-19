@@ -18,7 +18,7 @@ from heocr import contract
 from heocr.contract import MAX_PAGES, Document, Unread
 from heocr.convert import CONVERSIONS, CONVERT_TIMEOUT
 from heocr.handwriting import HandwritingConfig, HandwritingReader
-from heocr.handwriting_page import AUTO_SEGMENTERS, HandwritingPageConfig, HandwritingPageReader
+from heocr.handwriting_page import AUTO_SEGMENTERS, HandwritingPageConfig, HandwritingPageReader, manuscript_config
 from heocr.identify import identify
 from heocr.ocr import routes
 from heocr.ocr.routes import FAST_MIX_DOC_V1, FAST_MIX_PROFILES, FAST_MIX_TABLE_PROFILES, FAST_MIX_V2
@@ -839,6 +839,10 @@ def extract(
         else:
             hw_page_auto = HandwritingPageConfig("ruled", mode="competing", rectify=True)
             doc._hw_notebook = HandwritingPageReader(hw_page_auto)
+        # Manuscript pages: the bundled segmenter, guarded (needs the handwriting extra). Pages it does not accept read as print.
+        if (manuscript := manuscript_config(handwriting_nc)) is not None:
+            doc._hw_manuscript = HandwritingPageReader(manuscript)
+            doc.options["handwriting_manuscript"] = manuscript.provenance()
     if hw_page_auto is not None:
         doc.options["handwriting"] = hw_page_auto.provenance()
         if hw_page_auto.segmenter in AUTO_SEGMENTERS:
