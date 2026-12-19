@@ -155,6 +155,48 @@ class Options(TestCase):
             self.assertEqual(text, expected)
             self.assertIs(scores, lp)
 
+    def test_manuscript_word_bonus_cannot_override_ink_at_space_or_line_end(self):
+        model, lm, words = Mock(), Mock(), Mock()
+        lm.logprob.return_value = -1.0
+        words.bonus.side_effect = lambda word: 5.0 if word == (2,) else 0.0
+        chars = ["", "א", "ב"] + ["?"] * (nc.SPACE - 3) + [" "]
+        reader = nc.Reader(model, chars, lm, words, half_char_lm=True)
+        image = np.zeros((8, 16), dtype=np.uint8)
+        # Ink favors alef, the word model favors bet. Test both places
+        # where the beam scores a completed word.
+        for trailing in ("", " "):
+            lp = np.full((1 + len(trailing), len(chars)), -30.)
+            lp[0, 1:3] = np.log([.6, .4])
+            if trailing:
+                lp[1, nc.SPACE] = 0.
+            model.logprobs.return_value = lp
+            for manuscript, letter in [(False, "ב"), (True, "א"), (False, "ב")]:
+                with self.subTest(trailing=trailing, manuscript=manuscript):
+                    words.reset_mock()
+                    text, scores = reader.read_view(image, manuscript=manuscript)
+                    self.assertEqual(text, letter + trailing)
+                    self.assertIs(scores, lp)
+                    self.assertEqual(words.bonus.called, not manuscript)
+
+    def test_blank_manuscript_view_reuses_logits_for_original_word_score(self):
+        model, lm, words = Mock(), Mock(), Mock()
+        lp = np.log([[.4, .6]])
+        model.logprobs.return_value = lp
+        reader = nc.Reader(model, ["", "א", " "], lm, words, half_char_lm=True)
+        for blank in ([], [2]):
+            with self.subTest(blank=blank), patch.object(nc, "beam_search", side_effect=[blank, [1]]) as beam:
+                model.reset_mock()
+                text, scores = reader.read_view(np.zeros((8, 16), dtype=np.uint8), manuscript=True)
+                self.assertEqual(text, "א")
+                self.assertIs(scores, lp)
+                model.logprobs.assert_called_once()
+                first, retry = beam.call_args_list
+                self.assertIsNone(first.args[2])
+                self.assertIs(retry.args[2], words)
+                self.assertIs(retry.args[0], first.args[0])
+                self.assertEqual(first.kwargs, retry.kwargs)
+                self.assertEqual(retry.kwargs["length_bonus"], 0.)
+
     def test_uncertain_manuscript_view_does_not_reward_an_extra_letter(self):
         # The first letter is clear. On the second frame of ink, the length
         # bonus alone makes a weak second letter beat a blank.

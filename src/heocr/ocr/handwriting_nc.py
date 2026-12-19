@@ -628,11 +628,18 @@ class Reader:
 
     def read_view(self, gray: np.ndarray, head=None, *, manuscript=False):
         lp = self.model.logprobs(preprocess(gray), head)
-        # Avoid rewarding extra characters on uncertain manuscript views.
-        # Confident blank frames would mask uncertainty in the actual letters.
         decode = self.decode
-        if manuscript and self.lm and confidence(lp, True) < MANUSCRIPT_LENGTH_BONUS_MIN_CONFIDENCE:
-            decode = decode | {"length_bonus": 0.0}
+        if manuscript and self.lm:
+            # Confident blanks can mask weak letters when deciding the length bonus.
+            if confidence(lp, True) < MANUSCRIPT_LENGTH_BONUS_MIN_CONFIDENCE:
+                decode = decode | {"length_bonus": 0.0}
+            if self.words is not None:
+                # Keep character context without favoring familiar words.
+                labels = beam_search(lp, self.lm, None, **decode)
+                text = self.text(labels)
+                if text.strip():
+                    return text, lp
+                # Preserve the old reading of faint fragments using the same logits.
         labels = beam_search(lp, self.lm, self.words, **decode) if self.lm else greedy(lp)
         return self.text(labels), lp
 
