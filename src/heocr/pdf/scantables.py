@@ -308,15 +308,19 @@ def compatible_boxes(boxes, ruled_boxes, scale: float):
     """Keep an independent field grid out of a larger table proposal.
 
     An open frame can leave just the inner columns closed. Their sides must still span enough
-    of the proposed table to count as column rules in build(). Reject a conflicting proposal
-    before masking any grid. A short grid nearly as wide as the proposal already keeps its
-    own mask, but the oversized proposal can still turn surrounding prose into a second table.
+    of the proposed table to count as column rules in build(). If any short field conflicts,
+    never remove an inner grid from the OCR mask. Wide grids keep their masks regardless:
+    find() can judge the remaining words after OCR without risking the grid's own cells.
     """
     grids = [[v * scale for v in g] for g in ruled_boxes]
-    return [(score, b) for score, b in boxes if not any(
-        _enclosed(g, b) and min(g[3], b[3]) - max(g[1], b[1]) < RULE_ACROSS * (b[3] - b[1])
-        for g in grids
-    )]
+
+    def compatible(b):
+        enclosed = [g for g in grids if _enclosed(g, b)]
+        if not any(g[2] - g[0] <= NARROWER * (b[2] - b[0]) for g in enclosed):
+            return True
+        return all(min(g[3], b[3]) - max(g[1], b[1]) >= RULE_ACROSS * (b[3] - b[1]) for g in enclosed)
+
+    return [(score, b) for score, b in boxes if compatible(b)]
 
 
 def part_of(grid_box, boxes, scale: float) -> bool:
@@ -325,14 +329,27 @@ def part_of(grid_box, boxes, scale: float) -> bool:
     return any(g[2] - g[0] <= NARROWER * (b[2] - b[0]) and _enclosed(g, b) for _, b in boxes)
 
 
+def _table_body(table: TableRows) -> bool:
+    """Require repeated populated columns outside a closed header or footer.
+
+    A paragraph with item numbers can look like two columns. For two columns
+    require multiple words on both sides, so the number alone cannot qualify.
+    """
+    def record(row):
+        cells = [cell for cell in row if cell]
+        return len(cells) >= 3 or (len(cells) == 2 and all(sum(len(p.words) for p in cell) >= 2 for cell in cells))
+
+    return sum(record(row) for row in table.rows) >= 2
+
+
 def find(image, lines, scale: float, rtl: bool, unruled: list[TableRows], ruled_boxes, boxes) -> tuple[list[TableRows], list[float]] | None:
     """The page's unruled tables with the detector's tables (``boxes``, from ``page_boxes``) put in: those it finds in
     place of the unruled ones they cover. ``ruled_boxes`` (points) are the ruled grids kept; a box on one is left to
     it. Returns the tables and the scores of those found, or None when it found none."""
     from heocr.pdf.ocrtables import image_rulings
 
-    found = [(s, b) for s, b in boxes
-             if not any(_iou(b, [v * scale for v in g]) > 0.3 or _covers([v * scale for v in g], b) for g in ruled_boxes)]
+    grids = [[v * scale for v in g] for g in ruled_boxes]
+    found = [(s, b) for s, b in boxes if not any(_iou(b, g) > 0.3 or _covers(g, b) for g in grids)]
     if not found:
         return None
     rulings = image_rulings(image, scale)
@@ -341,6 +358,8 @@ def find(image, lines, scale: float, rtl: bool, unruled: list[TableRows], ruled_
     for score, box in found:
         table = build([line for line in lines if id(line) not in used], box, scale, rtl, rulings)
         if table is None:
+            continue
+        if any(_enclosed(g, box) for g in grids) and not _table_body(table):
             continue
         table.detector_score = round(score, 3)
         table.detector_box = list(box)
