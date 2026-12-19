@@ -50,7 +50,8 @@ MAX_WIDTH = 2560
 BLANK = 0
 SPACE = 38
 TTA_SCALES = (1.0, 0.82, 1.22)
-MANUSCRIPT_LENGTH_BONUS_MIN_CONFIDENCE = 0.80
+MANUSCRIPT_MIN_CONFIDENCE = 0.80
+MANUSCRIPT_PRIOR_WEIGHT = 0.4
 
 DECODE = dict(beam_width=12, top_k=8, lm_weight=0.4, length_bonus=0.6, word_weight=0.2)
 
@@ -626,16 +627,37 @@ class Reader:
     def text(self, labels) -> str:
         return "".join(self.chars[i] for i in labels)
 
+    def _balance_letters(self, lp: np.ndarray) -> np.ndarray:
+        """Discount the character model's unigram prior within Hebrew letters."""
+        letters = [i for i, char in enumerate(self.chars) if len(char) == 1 and "א" <= char <= "ת"]
+        if len(letters) < 2:
+            return lp
+        rows = np.flatnonzero(np.isin(lp.argmax(axis=1), letters))
+        if not len(rows):
+            return lp
+        prior = np.array([self.lm.logprob((), i) for i in letters])
+        index = np.ix_(rows, letters)
+        scores = lp[index]
+        # Preserve the total probability assigned to letters at each frame.
+        adjusted = scores - MANUSCRIPT_PRIOR_WEIGHT * (prior - prior.mean())
+        adjusted += (np.logaddexp.reduce(scores, axis=1, keepdims=True)
+                     - np.logaddexp.reduce(adjusted, axis=1, keepdims=True))
+        balanced = lp.copy()
+        balanced[index] = adjusted
+        return balanced
+
     def read_view(self, gray: np.ndarray, head=None, *, manuscript=False):
         lp = self.model.logprobs(preprocess(gray), head)
         decode = self.decode
         if manuscript and self.lm:
             # Confident blanks can mask weak letters when deciding the length bonus.
-            if confidence(lp, True) < MANUSCRIPT_LENGTH_BONUS_MIN_CONFIDENCE:
+            confident = confidence(lp, True) >= MANUSCRIPT_MIN_CONFIDENCE
+            if not confident:
                 decode = decode | {"length_bonus": 0.0}
             if self.words is not None:
                 # Keep character context without favoring familiar words.
-                labels = beam_search(lp, self.lm, None, **decode)
+                scores = self._balance_letters(lp) if confident else lp
+                labels = beam_search(scores, self.lm, None, **decode)
                 text = self.text(labels)
                 if text.strip():
                     return text, lp
