@@ -153,3 +153,58 @@ class GereshTest(unittest.TestCase):
                     self.draw.line((10, 20, 24, 20), fill=255)
                 self.assertEqual(review(self.image, [self.block], {id(self.line): self.source}), 0)
                 self.assertFalse(self.block.repairs)
+
+
+class NearbyGereshTest(unittest.TestCase):
+    def sample(self, *, reference="ג׳ל", shift=3, distance=50, height=14, protected=False):
+        image = Image.new("L", (180, 320), 255)
+        draw = ImageDraw.Draw(image)
+        lines, sources = [], {}
+        for y, text, x, rise, length in ((10, reference, 45, 3, 14), (10 + distance, "עמ'", 21, shift, height)):
+            for left in (60, 14 if y == 10 else 36):
+                draw.rectangle((left, y, left + 17, y + 39), fill=0)
+            draw.line((x + rise, y + 2, x, y + length + 1), width=5, fill=0)
+            box = [8, y, 78, y + 40]
+            token = text.replace("׳", "'")
+            lines.append(Line(text, box))
+            sources[id(lines[-1])] = OcrLine(token, box, words=[OcrWord(token, box, 93)])
+        if protected:
+            lines[-1].number_boxes = [{"start": 0, "end": 3}]
+        block = Block("text", "\n".join(l.text for l in lines), ocr={"engine": "crnn"}, lines=lines)
+        return image, [block], sources
+
+    def test_match_internal_geresh_without_editing_reference_or_source(self):
+        image, blocks, sources = self.sample()
+        self.assertEqual(review(image, blocks, sources), 1)
+        self.assertEqual(blocks[0].text, "ג׳ל\nעמ׳")
+        self.assertEqual(sources[id(blocks[0].lines[1])].words[0].text, "עמ'")
+        self.assertEqual(blocks[0].repairs, [
+            {"rule": "ocr_slanted_quotes", "from": "'", "to": "׳", "count": 1}])
+        self.assertEqual(review(image, blocks, sources), 0)
+
+    def test_require_matching_nearby_ink_and_unprotected_text(self):
+        for options in (dict(reference="ג'ל"), dict(shift=0), dict(shift=-3), dict(distance=220),
+                        dict(height=9), dict(protected=True)):
+            with self.subTest(options=options):
+                self.assertEqual(review(*self.sample(**options)), 0)
+
+    def test_reject_uncertain_witness_and_mismatched_page_reading(self):
+        for index in (0, 1):
+            image, blocks, sources = self.sample()
+            word = sources[id(blocks[0].lines[index])].words[0]
+            word.confidence = 55
+            self.assertEqual(review(image, blocks, sources), 0)
+            word.confidence = 93
+            word.text = "אב'"
+            self.assertEqual(review(image, blocks, sources), 0)
+
+    def test_do_not_use_a_witness_across_an_intervening_line_or_block(self):
+        image, blocks, sources = self.sample()
+        first, second = blocks[0].lines
+        middle = Line("שורה", [8, 51, 78, 59])
+        blocks[0].lines.insert(1, middle)
+        blocks[0].text = "\n".join(line.text for line in blocks[0].lines)
+        self.assertEqual(review(image, blocks, sources), 0)
+        separate = [Block("text", line.text, ocr={"engine": "crnn"}, lines=[line])
+                    for line in (first, second)]
+        self.assertEqual(review(image, separate, sources), 0)

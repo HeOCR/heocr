@@ -51,38 +51,50 @@ def _matches(a, b):
             and abs(a[2] - b[2]) <= .15 * a[2] and abs(a[3] - b[3]) <= .07)
 
 
-def _geresh(gray, word):
-    """A separate raised stroke after the last letter, sloping down to the left."""
+def _single_profile(gray, word, index=None):
+    """Measure an observed mark, or a missing trailing one, at two ink levels."""
     import numpy as np
 
     x, y, right, bottom = map(round, word.bbox)
     h = bottom - y
-    if (word.inserted or word.unconfirmed or not 0 <= word.confidence < 80
+    missing = index is None
+    if missing:
+        index = len(word.text)
+    reliable = 0 <= word.confidence < 80 if missing else word.confidence >= 80
+    if (word.inserted or word.unconfirmed or not reliable
             or not 20 <= h <= 100 or not 0 < right - x <= 2 * h * len(word.text)
             or not (0 <= x < right <= gray.width and 0 <= y < bottom <= gray.height)):
-        return False
+        return None
     crop = np.asarray(gray.crop((x, y, right, bottom)).convert("L"))
+    profiles = []
     for threshold in (110, 160):
         ink = crop < threshold
         spans = np.flatnonzero(np.diff(np.r_[False, ink.any(axis=0), False])).reshape(-1, 2)
-        if len(spans) != len(word.text) + 1:
-            return False
-        (a, b), (c, d) = spans[:2]
+        if len(spans) != len(word.text) + missing:
+            return None
+        a, b = spans[-1 - index]
+        c, d = spans[-index]
         rows, cols = np.nonzero(ink[:, a:b])
         top, end = int(rows.min()), int(rows.max()) + 1
         size = end - top
-        if (not (top <= .2 * h and end <= .62 * h and .35 * h <= size
-                 and .3 * size <= b - a <= .8 * size and c - b <= .3 * h)
-                or not ink[int(.75 * h):, c:d].any() or not ink[top:end, a:b].any(axis=1).all()):
-            return False
+        # Without a nearby reference require a larger, more slanted stroke.
+        if missing:
+            if not (top <= .2 * h and end <= .62 * h and .35 * h <= size and .3 * size <= b - a <= .8 * size):
+                return None
+        elif not (top <= .15 * h and end <= .55 * h and .22 * h <= size and .25 * size <= b - a <= .6 * size):
+            return None
+        if (c - b > .3 * h or not ink[int(.75 * h):, c:d].any() or not ink[top:end, a:b].any(axis=1).all()):
+            return None
         upper = rows < top + size // 2
-        if not .1 <= (cols[upper].mean() - cols[~upper].mean()) / size <= .35:
-            return False
-    return True
+        slope = (cols[upper].mean() - cols[~upper].mean()) / size
+        if not (.1 if missing else .015) <= slope <= .35:
+            return None
+        profiles.append((y + top, size, b - a, slope))
+    return profiles
 
 
 def review(gray, blocks, sources):
-    """Require a nearby witness for double marks and a missed stroke for single marks."""
+    """Require a nearby witness for double marks and check raised single strokes."""
     if not any("״" in b.text or "'" in b.text for b in blocks):
         return 0
     peers, candidates, singles = [], [], []
@@ -90,8 +102,18 @@ def review(gray, blocks, sources):
         if ((block.ocr or {}).get("engine") != "crnn" or not block.lines
                 or block.text != "\n".join(line.text for line in block.lines)):
             continue
+        # An internal geresh on the preceding line can identify the same
+        # typeface’s trailing mark even if both readers returned ASCII.
+        witnesses = []
         for line in block.lines:
+            previous, witnesses = witnesses, []
             source = sources.get(id(line))
+            if (source and "׳" in line.text and line.direction == "rtl" and not line._inserted
+                    and len(line.text.split()) == len(source.words)):
+                for text, word in zip(line.text.split(), source.words, strict=True):
+                    if (re.fullmatch("[א-ת]+׳[א-ת]+[,.]?", text) and word.text == text.replace("׳", "'")
+                            and (profile := _single_profile(gray, word, text.index("׳")))):
+                        witnesses.append(profile)
             if (not source or line.direction != "rtl" or line._inserted or line._scan_verified or line.words
                     or not re.search("""["״']""", line.text)):
                 continue
@@ -102,9 +124,14 @@ def review(gray, blocks, sources):
             marks = {}
             for match, word in zip(tokens, source.words, strict=True):
                 token = match[0]
-                if (re.fullmatch("[א-ת]{2,4}'", token) and word.text == token[:-1]
-                        and line.text.count("'") == 1 and _geresh(gray, word)):
-                    singles.append((block, line, match.end() - 1))
+                if re.fullmatch("[א-ת]{2,4}'", token) and line.text.count("'") == 1:
+                    if word.text == token[:-1] and _single_profile(gray, word):
+                        singles.append((block, line, match.end() - 1))
+                    elif previous and word.text == token:
+                        stroke = _single_profile(gray, word, len(token) - 1)
+                        if stroke and any(all(_matches(a, b) for a, b in zip(stroke, peer, strict=True))
+                                          for peer in previous):
+                            singles.append((block, line, match.end() - 1))
                 elif _INSIDE.fullmatch(token):
                     profile = _profile(gray, word, token)
                     if "״" in token:
