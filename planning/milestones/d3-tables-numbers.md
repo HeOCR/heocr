@@ -116,6 +116,9 @@ small three-column scans when the document time limit allows it.
 checks on prose pages within the same time reserve. Verify equal serialized records and fewer
 OCR processes on synthetic scans.
 
+**D3g26.** Preserve a closed header or footer while reading the surrounding scan table.
+Require repeated evidence of filled columns before assigning the remaining words to a table.
+
 ## Measures
 
 Evaluation measures on D-bench, at pinned commits, following the proposal's §5.4. The relevant measures:

@@ -99,6 +99,32 @@ class GeometryTest(unittest.TestCase):
         self.assertEqual(kept, [other])
         self.assertFalse(any(scantables.part_of(grid, kept, 2.0) for grid in fields))
 
+    def test_closed_header_does_not_hide_the_wider_scan_table(self):
+        from heocr.pdf.ocrtables import tables_in
+        from tests.synth.scan_table_header import header_scan
+
+        for columns in (2, 3):
+            with self.subTest(columns=columns):
+                image, lines = header_scan(columns)
+                scale = 300 / 72
+                grids = [g.bbox for g in tables_in(image, scale)]
+                self.assertEqual(len(grids), 1)
+                proposal = (.33, [129, 278, 1104, 1457])
+                boxes = scantables.compatible_boxes([proposal], grids, scale)
+                self.assertFalse(scantables.part_of(grids[0], boxes, scale))
+                result = scantables.find(image, lines, scale, True, [], grids, boxes)
+                self.assertIsNotNone(result)
+                tables, scores = result
+                self.assertEqual(scores, [.33])
+                self.assertEqual(len(tables[0].rows), 16)
+                self.assertEqual([p.text for row in tables[0].rows for cell in row for p in cell],
+                                 [line.text for line in lines])
+
+    def test_short_wide_grid_cannot_unmask_another_inner_grid(self):
+        proposal = (.91, [0, 0, 1000, 1000])
+        grids = [[40, 10, 960, 100], [200, 200, 800, 980]]
+        self.assertEqual(scantables.compatible_boxes([proposal], grids, 1), [])
+
     def test_numbered_hebrew_prose_above_a_wide_grid_is_not_a_second_table(self):
         from unittest.mock import patch
 
@@ -110,7 +136,7 @@ class GeometryTest(unittest.TestCase):
         ruled = [[55, 350, 465, 425]]  # points at two pixels per point
         self.assertFalse(scantables.part_of(ruled[0], [proposal], 2))
         with patch("heocr.pdf.ocrtables.image_rulings", return_value=([], [])):
-            self.assertIsNotNone(scantables.find(None, prose, 2, True, [], ruled, [proposal]))
+            self.assertIsNotNone(scantables.find(None, prose, 2, True, [], [], [proposal]))
             boxes = scantables.compatible_boxes([proposal], ruled, 2)
             self.assertIsNone(scantables.find(None, prose, 2, True, [], ruled, boxes))
 
