@@ -20,6 +20,8 @@ _MARKS_ONLY = re.compile(rf"[{_MARKS}]*")
 _STRIP = re.compile(rf"[{_MARKS}]")
 _EXTRA = frozenset("\u05bd\u05bf")  # Dicta does not predict meteg or rafe
 _STRENGTH = {"biblical": .25, "modern": .25, "liturgical": .5}
+EXPORT_NAME = "dicta-menaked-4dfc20b9.onnx"
+EXPORT_SHA256 = "2de86bb4dbf9522e746122eb17e5781f9093c3c7ada93932508da27fc75035bc"
 _CLEAR_MARK = .94
 _INK_MARGIN = 1.5
 
@@ -100,6 +102,20 @@ class _WordInk:
                 choices.append((marks, ids, evidence, likelihood))
         return choices
 
+    def vote(self, priors):
+        """Resolve ambiguous liturgical marks using local evidence at each letter."""
+        result = []
+        for i, (base, original) in enumerate(self.glyphs):
+            choices = self._choices(i, priors[i])
+            # The first choice is always the printed reading. Compare its
+            # share of the viable CTC paths with Dicta's best supported vote.
+            visual = np.array([option[2] for option in choices])
+            support = np.exp(visual[0] - np.logaddexp.reduce(visual))
+            marks, _, _, likelihood = max(choices, key=lambda choice: choice[3])
+            probability = np.exp(likelihood)
+            result.append(base + (marks if probability >= .90 and probability > support else original))
+        return "".join(result)
+
     def read(self, priors, strength):
         paths = [(0., (), ())]
         for i, prior in enumerate(priors):
@@ -147,7 +163,8 @@ def _revise(reader, logits, reading, posterior, convention):
                 ink = _WordInk(word, indices, runs, winners, frames, vocabulary)
             except ValueError:
                 continue
-            updated[left + i] = ink.read(priors, _STRENGTH[convention])
+            updated[left + i] = (ink.vote(priors) if convention == "liturgical"
+                                 else ink.read(priors, _STRENGTH[convention]))
     text = _substitute(reading.text, words, updated)
     if text == reading.text:
         return reading
@@ -161,6 +178,8 @@ def _revise(reader, logits, reading, posterior, convention):
 
 class PointingPrior:
     """Run a SHA-pinned, self-contained local ONNX export of Dicta's model."""
+
+    automatic = False
 
     def __init__(self, model, expected_sha256):
         try:
@@ -222,10 +241,26 @@ class PointingPrior:
             yield result
 
     def reread(self, reader, frames, readings, tags):
-        ready = [i for i, reading in enumerate(readings) if _pointed(reading) and len(reading.text) <= 2046]
+        ready = [i for i, reading in enumerate(readings) if _pointed(reading) and len(reading.text) <= 2046
+                 and (not self.automatic or CONVENTIONS[tags[i]] != "biblical")]
         if not ready:
             return readings
         texts = [_bare(readings[i].text) for i in ready]
         for i, posterior in zip(ready, self._predict(texts), strict=True):
             readings[i] = _revise(reader, frames[i], readings[i], posterior, CONVENTIONS[tags[i]])
         return readings
+
+
+def installed_prior():
+    """Use the verified local FP32 export only. Never fetch a language model during OCR."""
+    from heocr.models import cache_dir
+
+    path = cache_dir() / EXPORT_NAME
+    if not path.is_file():
+        return None
+    try:
+        prior = PointingPrior(path, EXPORT_SHA256)
+    except (OSError, ValueError):
+        return None
+    prior.automatic = True
+    return prior

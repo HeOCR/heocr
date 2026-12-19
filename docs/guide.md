@@ -1061,7 +1061,30 @@ small ink components as evidence. Use the edition tag when those cues are faint
 or absent. HeOCR keeps the first-pass reading when it found a cantillation mark
 or meteg outside the local model's alphabet.
 
-Install `heocr[nakdan]` to add an opt-in Dicta pointing prior to a convention-aware
+**Automatic local pointing.** With `heocr[nakdan]` and the verified FP32 export installed,
+the standard pointed v1.1 reader uses Dicta on already pointed lines. Liturgical
+print uses a per-letter vote. An alternative must have at least 90% probability
+from Dicta and beat the original reading's share of the plausible image readings.
+Modern print keeps the word-level image check. Biblical print, jobs with a time
+limit and the older reader skip automatic use. No text is sent to a service.
+The model is about 1.2 GB and can add substantial CPU time. HeOCR never fetches
+it during OCR. Without it, the normal pointed reader runs alone.
+
+To install from a source checkout, put the three pinned files below in
+`SOURCE_DIR`. In a separate Python 3.12 environment with the checkout installed,
+use the following export versions. Automatic use requires a byte-identical
+export. The installer checks the hash before placing it in the model cache.
+
+```sh
+python -m pip install -e '.[nakdan]' torch==2.10.0 transformers==4.53.3 safetensors==0.7.0 onnx==1.18.0 onnxruntime==1.29.0
+python scripts/export_nakdan.py SOURCE_DIR --install
+heocr --ocr-model pointed scan.pdf
+```
+
+Remove `dicta-menaked-4dfc20b9.onnx` from the model cache to disable automatic
+use. The document records its digest under `pointing_prior:dicta-menaked`.
+
+**Explicit use.** Install `heocr[nakdan]` to add a Dicta pointing prior to a convention-aware
 line reader. Supply a local export and its SHA-256. HeOCR combines the prior
 with the same crop's CTC scores on lines where the reader already sees points.
 The base letters, clear printed marks and unsupported signs stay as the line

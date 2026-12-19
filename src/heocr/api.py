@@ -412,6 +412,8 @@ def extract(
     page geometry, weak print and multiple confident lines. Missing checks preserve ordinary OCR.
     With ``mode="competing"`` the same extra protects codes while alternative readings compete on line
     quality and ink coverage. A winning ruled hypothesis only returns responses.
+    On modern and liturgical lines the pointed v1.1 reader uses a locally installed,
+    verified Dicta export unless a document time limit applies. It never downloads Dicta.
     A local ``nakdan_model`` with its ``nakdan_sha256`` supplies a pointing prior. The
     line reader scores proposed points against the same crop and keeps the base letters.
 

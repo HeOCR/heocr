@@ -128,6 +128,31 @@ class LoadTest(unittest.TestCase):
             self.assertEqual(components["line_reader:" + name], "sha256:" + current.sha256)
         self.assertNotIn("line_reader:heocr-reader-pointed-v1.0", components)
 
+    def test_automatic_pointing_prior_is_scoped_to_current_reader_without_deadline(self):
+        current = models.POINTED_LINE_READER
+        for sha, deadline, enabled in [(current.sha256, None, True), (current.sha256, 1, False),
+                                       (models.POINTED_LINE_READER_V10.sha256, None, False)]:
+            doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
+            doc._deadline = deadline
+            reader = SimpleNamespace(sha256=sha, pointing_prior=None)
+            prior = SimpleNamespace(sha256="a" * 64)
+            with mock.patch("heocr.ocr.crnn._load_line_reader", return_value=reader), \
+                    mock.patch("heocr.ocr.nakdan.installed_prior", return_value=prior) as load:
+                self.assertIs(line_reader_for(doc, "heocr_pointed"), reader)
+                self.assertIs(line_reader_for(doc, "heocr_pointed"), reader)
+                self.assertEqual(load.call_count, int(enabled))
+                self.assertIs(reader.pointing_prior, prior if enabled else None)
+                self.assertEqual("pointing_prior:dicta-menaked" in doc.components, enabled)
+
+    def test_invalid_automatic_prior_leaves_the_pointed_reader_available(self):
+        (self.cache / "dicta-menaked-4dfc20b9.onnx").write_bytes(b"invalid")
+        doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
+        reader = SimpleNamespace(sha256=models.POINTED_LINE_READER.sha256, pointing_prior=None)
+        with mock.patch("heocr.ocr.crnn._load_line_reader", return_value=reader):
+            self.assertIs(line_reader_for(doc, "heocr_pointed"), reader)
+        self.assertIsNone(reader.pointing_prior)
+        self.assertEqual(doc.flags, [])
+
     def test_invalid_current_pin_keeps_both_previous_cache_names_usable(self):
         previous = models.POINTED_LINE_READER_V10
         (self.cache / "heocr-reader-pointed-v1.1.onnx").write_bytes(b"wrong")

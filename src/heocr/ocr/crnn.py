@@ -635,6 +635,14 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
     if key not in doc._ocr_engines:
         try:
             reader = _load_line_reader(doc, model)
+            if (model is POINTED_LINE_READER and reader.sha256 == model.sha256
+                    and getattr(doc, "_deadline", None) is None):
+                from heocr.ocr.nakdan import installed_prior
+
+                prior = installed_prior()
+                if prior is not None:
+                    reader.pointing_prior = prior
+                    doc.components["pointing_prior:dicta-menaked"] = f"sha256:{prior.sha256}"
             reader.canonical_marks = getattr(reader, "canonical_marks", False) or model.name == PRINT_LINE_READER.name  # convention readers set it
             if limit is not None:
                 reader.min_confidence = limit

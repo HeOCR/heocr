@@ -66,7 +66,7 @@ def export(source, output, *, int8=False):
             expected = [value.numpy() for value in model(example_ids, example_mask)]
             torch.onnx.export(model, (example_ids, example_mask),
                               fp32, input_names=names[:2], output_names=names[2:],
-                              opset_version=17, dynamic_axes=dynamic_axes)
+                              dynamo=False, opset_version=17, dynamic_axes=dynamic_axes)
         del model
         options = ort.SessionOptions()
         options.intra_op_num_threads = 4
@@ -99,9 +99,31 @@ def export(source, output, *, int8=False):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="folder with the three pinned Dicta files")
-    parser.add_argument("output", type=Path, help="new output .onnx file")
+    parser.add_argument("output", type=Path, nargs="?", help="new output .onnx file")
+    parser.add_argument("--install", action="store_true", help="install the verified FP32 export for automatic pointed OCR")
     parser.add_argument("--int8", action="store_true", help="export experimental dynamic int8 weights")
     args = parser.parse_args()
+    if args.install:
+        if args.output is not None or args.int8:
+            parser.error("--install requires the default FP32 export and no output path")
+        from heocr.models import cache_dir
+        from heocr.ocr.nakdan import EXPORT_NAME, EXPORT_SHA256
+
+        cache = cache_dir()
+        cache.mkdir(parents=True, exist_ok=True)
+        target = cache / EXPORT_NAME
+        if target.exists():
+            parser.error("a pointing prior is already installed at this path")
+        with TemporaryDirectory(dir=cache) as directory:
+            staged = Path(directory) / EXPORT_NAME
+            export(args.source, staged)
+            if digest(staged) != EXPORT_SHA256:
+                parser.error("export differs from the pinned build, check the export environment in the guide")
+            os.link(staged, target)
+        print(f"{EXPORT_SHA256}  {target.name}")
+        return
+    if args.output is None:
+        parser.error("provide an output path or --install")
     if args.output.exists():
         parser.error("choose a new output path")
     export(args.source, args.output, int8=args.int8)
