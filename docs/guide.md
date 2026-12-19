@@ -1236,7 +1236,9 @@ An explicit page configuration overrides the automatic comparison on ruled works
   spatial order. This requires at least five wide lines. On sparse pages or separate columns, HeOCR
   keeps Kraken's region order. A line without a detected baseline may still be missed.
   With the optional non-commercial reader, HeOCR gives the handwriting more weight relative to the
-  character language model. To limit extra characters on uncertain lines, the decoder turns off
+  character language model. It also skips the bonus for frequent words so that uncommon manuscript
+  spellings can follow the visible letters. If a reading is blank, HeOCR retries with the word bonus
+  using the same model output. To limit extra characters on uncertain lines, the decoder turns off
   its bonus for longer readings at any scale where mean confidence on character emissions falls
   below 0.8. Blank frames do not contribute to that decision. The two other scales can restore a missing
   Hebrew letter when both place it between the same neighbors. This uses the existing three
