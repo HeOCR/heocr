@@ -75,6 +75,7 @@ class PhoneRuntime:
     reader_model: Path
     reader_sha256: str
     reader: "Callable[[], object]"
+    segmenter_height: int = 1800  # the network's input height: lower costs less memory and time (see handwriting_seg_onnx)
 
 
 _phone: PhoneRuntime | None = None
@@ -543,7 +544,8 @@ def load_segmenter(config: HandwritingPageConfig) -> Segmenter:
             from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
 
             return OnnxBllaSegmenter(config.segmenter_model, config.segmenter_sha256,
-                                     session=_phone.session(Path(config.segmenter_model)))
+                                     session=_phone.session(Path(config.segmenter_model)),
+                                     height=_phone.segmenter_height)
         if Path(config.segmenter_model).suffix == ".onnx":
             from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
 

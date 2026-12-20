@@ -2,6 +2,7 @@
 import hashlib
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -50,6 +51,10 @@ class PhoneRuntimeTest(unittest.TestCase):
         segmenter = hp.load_segmenter(config)
         self.assertEqual(segmenter.segment(Image.new("RGB", (100, 140), "white")), [])
         self.assertEqual(self.session.calls, [(1, 3, 1800, 1285)])
+        hp.register_phone_runtime(replace(self.runtime, segmenter_height=1600))
+        self.session.calls.clear()
+        hp.load_segmenter(hp.manuscript_config()).segment(Image.new("RGB", (100, 140), "white"))
+        self.assertEqual(self.session.calls, [(1, 3, 1600, 1142)])
         self.assertIs(hp.load_line_reader(config.reader_model, config.reader_sha256), self.reader)
 
     def test_a_wrong_pin_is_refused(self):
