@@ -1,4 +1,4 @@
-# Baseline and polygon post-processing for the handwriting segmenter, written for NumPy and SciPy only.
+# Baseline and polygon post-processing for the handwriting segmenter, written for NumPy, with SciPy as an optional fast path.
 #
 # It follows the algorithm of Kraken 7.2 (kraken/lib/segmentation.py, Apache-2.0, Copyright 2019 Benjamin Kiessling,
 # https://github.com/mittagessen/kraken): the ridge filter, the baseline tracing and the seam-carving polygon are
@@ -30,36 +30,185 @@ import math
 
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy.ndimage import (
-    affine_transform,
-    binary_erosion,
-    correlate1d,
-    distance_transform_cdt,
-    find_objects,
-    gaussian_filter,
-    maximum_filter,
-)
-from scipy.ndimage import label as _label
-from scipy.signal import convolve2d
+
+try:  # SciPy is the fast path where it is installed (desktop); the NumPy functions below do the same without it (phones)
+    import scipy.ndimage as _ndi
+    import scipy.signal as _signal
+except ImportError:  # pragma: no cover - depends on the environment
+    _ndi = _signal = None
+USE_SCIPY = _ndi is not None  # one switch for the whole module; tests set it to False to run the NumPy functions
 
 logger = logging.getLogger("heocr.handwriting_blla")
 _MOORE_OPS = ((-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1))
-_EIGHT = np.ones((3, 3), dtype=int)
 
 
 # ---- small geometry helpers ---------------------------------------------------------------------------------------
 
 
+# ---- array filters (NumPy only, so the module can be ported without an image-processing library) ----------------------
+
+
+def _shifted(padded, shift, axis, length):
+    """`length` entries of `padded` along `axis`, starting at `shift` (a view)."""
+    index = [slice(None)] * padded.ndim
+    index[axis] = slice(shift, shift + length)
+    return padded[tuple(index)]
+
+
+def _correlate1d(image, weights, axis, mode="reflect"):
+    """Correlation along one axis with the odd-length `weights`, reflected ('reflect') or zero ('constant') borders."""
+    if USE_SCIPY:
+        out = _ndi.correlate1d(image, weights, axis=axis, mode=mode)
+        return out if image.dtype.kind == "f" else out.astype(np.float64)
+    radius = len(weights) // 2
+    length = image.shape[axis]
+    pad = [(0, 0)] * image.ndim
+    pad[axis] = (radius, radius)
+    padded = np.pad(image, pad, mode="symmetric" if mode == "reflect" else "constant")
+    if mode == "reflect" and radius > length:  # reflect repeatedly when the kernel is wider than the image
+        padded = np.pad(image, pad, mode="reflect")
+    out = np.zeros(image.shape, dtype=np.float64)
+    for shift, weight in enumerate(weights):
+        if weight != 0:
+            out += weight * _shifted(padded, shift, axis, length)
+    return out.astype(image.dtype if image.dtype.kind == "f" else np.float64)
+
+
+def _gaussian_kernel(sigma, order, truncate):
+    """Sampled Gaussian (order 0) or its first or second derivative, truncated at `truncate` sigmas."""
+    radius = int(truncate * sigma + 0.5)
+    x = np.arange(-radius, radius + 1, dtype=np.float64)
+    phi = np.exp(-0.5 / sigma ** 2 * x ** 2)
+    phi /= phi.sum()
+    if order == 1:
+        return -x / sigma ** 2 * phi
+    if order == 2:
+        return (x ** 2 / sigma ** 4 - 1 / sigma ** 2) * phi
+    return phi
+
+
+def gaussian(image, sigma, orders=(0, 0), mode="reflect", truncate=4.0):
+    """Gaussian smoothing or derivative along each axis in turn (`orders` per axis: 0, 1 or 2)."""
+    if USE_SCIPY:
+        return _ndi.gaussian_filter(image, sigma, order=orders, mode=mode, truncate=truncate)
+    out = image
+    for axis, order in enumerate(orders):
+        # correlating with the reversed kernel is a convolution, which gives derivatives their usual sign
+        out = _correlate1d(out, _gaussian_kernel(sigma, order, truncate)[::-1], axis, mode)
+    return out
+
+
+def _maximum_filter(image, size):
+    """Maximum over a `size` x `size` window (reflected borders), the window reaching one pixel further up and left."""
+    if USE_SCIPY:
+        return _ndi.maximum_filter(image, size=size)
+    out = image
+    before = size // 2
+    for axis in (0, 1):
+        pad = [(0, 0)] * 2
+        pad[axis] = (before, size - 1 - before)
+        padded = np.pad(out, pad, mode="symmetric")
+        length = out.shape[axis]
+        out = np.max([_shifted(padded, k, axis, length) for k in range(size)], axis=0)
+    return out
+
+
+def _neighbour_sum(mask, centre_weight=1):
+    """For every pixel the number of set pixels among its 8 neighbours, plus `centre_weight` times itself."""
+    if USE_SCIPY:
+        kernel = np.ones((3, 3), dtype=np.int32)
+        kernel[1, 1] = centre_weight
+        return _signal.convolve2d(mask, kernel, mode="same")
+    padded = np.pad(mask.astype(np.int32), 1)
+    rows, cols = mask.shape
+    total = centre_weight * padded[1:1 + rows, 1:1 + cols]
+    for dr in range(3):
+        for dc in range(3):
+            if (dr, dc) != (1, 1):
+                total = total + padded[dr:dr + rows, dc:dc + cols]
+    return total
+
+
 def _label8(mask):
-    """Connected components with 8-neighbourhood: (labels, [(label, coords (row, column) array)])."""
-    labels, count = _label(mask, structure=_EIGHT)
+    """Connected components with 8-neighbourhood: (labels, [(label, coords (row, column) array)]); labels count from 1."""
+    mask = np.asarray(mask, dtype=bool)
+    if USE_SCIPY:
+        labels, _ = _ndi.label(mask, structure=np.ones((3, 3), dtype=int))
+        return labels, [
+            (index, np.argwhere(labels[box] == index) + (box[0].start, box[1].start))
+            for index, box in enumerate(_ndi.find_objects(labels), start=1)
+            if box is not None
+        ]
+    labels = np.zeros(mask.shape, dtype=np.int32)
+    rows, cols = mask.shape
     blobs = []
-    for index, box in enumerate(find_objects(labels), start=1):
-        if box is None:
+    for start in np.argwhere(mask & ~(labels > 0)):
+        r, c = int(start[0]), int(start[1])
+        if labels[r, c]:
             continue
-        coords = np.argwhere(labels[box] == index) + (box[0].start, box[1].start)
-        blobs.append((index, coords))
+        index = len(blobs) + 1
+        labels[r, c] = index
+        stack, members = [(r, c)], []
+        while stack:
+            r, c = stack.pop()
+            members.append((r, c))
+            for dr in (-1, 0, 1):
+                for dc in (-1, 0, 1):
+                    rr, cc = r + dr, c + dc
+                    if 0 <= rr < rows and 0 <= cc < cols and mask[rr, cc] and not labels[rr, cc]:
+                        labels[rr, cc] = index
+                        stack.append((rr, cc))
+        blobs.append((index, np.array(sorted(members))))
     return labels, blobs
+
+
+def _chessboard_distance(mask):
+    """For every pixel the number of 8-neighbour steps to the nearest False pixel of `mask` (0 on those pixels)."""
+    if USE_SCIPY:
+        return _ndi.distance_transform_cdt(mask)
+    distance = np.zeros(mask.shape, dtype=np.int32)
+    reached = ~mask
+    step = 0
+    while not reached.all():
+        step += 1
+        padded = np.pad(reached, 1)
+        rows, cols = mask.shape
+        grown = np.zeros_like(reached)
+        for dr in range(3):
+            for dc in range(3):
+                grown |= padded[dr:dr + rows, dc:dc + cols]
+        distance[grown & ~reached] = step
+        if not (grown & ~reached).any():
+            break  # nothing to measure from
+        reached = grown
+    return distance
+
+
+def _erode(mask, iterations):
+    """Binary erosion by a plus-shaped element; pixels beyond the border count as set."""
+    if USE_SCIPY:
+        return _ndi.binary_erosion(mask, border_value=True, iterations=iterations)
+    for _ in range(iterations):
+        padded = np.pad(mask, 1, constant_values=True)
+        rows, cols = mask.shape
+        mask = (padded[1:1 + rows, 1:1 + cols] & padded[:rows, 1:1 + cols] & padded[2:, 1:1 + cols]
+                & padded[1:1 + rows, :cols] & padded[1:1 + rows, 2:])
+    return mask
+
+
+def _warp_nearest(image, matrix, offset, output_shape, cval):
+    """Output pixel o takes the input pixel nearest to matrix @ o + offset (rows, columns); `cval` outside the image."""
+    if USE_SCIPY:
+        return _ndi.affine_transform(image, matrix, offset=offset, output_shape=output_shape, cval=cval, order=0, mode="grid-constant")
+    rows, cols = np.indices(output_shape)
+    source = np.stack([rows.ravel(), cols.ravel()]).astype(np.float64)
+    mapped = matrix @ source + np.asarray(offset, dtype=np.float64)[:, None]
+    r, c = np.floor(mapped[0] + 0.5).astype(int), np.floor(mapped[1] + 0.5).astype(int)
+    inside = (r >= 0) & (r < image.shape[0]) & (c >= 0) & (c < image.shape[1])
+    out = np.full(output_shape[0] * output_shape[1], cval, dtype=image.dtype)
+    out[inside] = image[r[inside], c[inside]]
+    return out.reshape(output_shape)
+
 
 
 def _simplify(points, tolerance, closed=False):
@@ -305,7 +454,7 @@ def _sato(im):
         sd = sigma / math.sqrt(2)
 
         def gauss(t, orders):
-            return gaussian_filter(t, sd, order=orders, mode="constant", truncate=8)
+            return gaussian(t, sd, orders, mode="constant", truncate=8)
 
         gr, gc = gauss(x, (1, 0)), gauss(x, (0, 1))
         hrr, hrc, hcc = gauss(gr, (1, 0)), gauss(gr, (0, 1)), gauss(gc, (0, 1))
@@ -493,16 +642,15 @@ def vectorize_lines(im, threshold=0.17, min_length=5, text_direction="horizontal
     st_map, end_map, bl_map = im[0], im[1], _sato(im[2])
     bin_bl_map = bl_map > threshold
     skeleton = _skeletonize(bin_bl_map)
-    kernel = np.array([[1, 1, 1], [1, 10, 1], [1, 1, 1]])
-    endpoints = np.transpose(np.where((convolve2d(skeleton, kernel, mode="same") == 11) * skeleton))
+    endpoints = np.transpose(np.where((_neighbour_sum(skeleton, 10) == 11) & skeleton))
     if len(endpoints) > max_endpoints:
         endpoints = _limit_endpoints(skeleton, endpoints, max_endpoints)
     if len(endpoints) < 2:
         return []
     lines = [_simplify(path, 3).astype(int).tolist() for path in _skeleton_paths(skeleton, endpoints)]
     lines = _extend_boundaries(lines, bin_bl_map)
-    f_st_map = maximum_filter(st_map, size=20)
-    f_end_map = maximum_filter(end_map, size=20)
+    f_st_map = _maximum_filter(st_map, 20)
+    f_end_map = _maximum_filter(end_map, 20)
     oriented = []
     for bl in lines:
         left, right = tuple(bl[0]), tuple(bl[-1])
@@ -522,7 +670,7 @@ def vectorize_lines(im, threshold=0.17, min_length=5, text_direction="horizontal
 
 def _limit_endpoints(skeleton, endpoints, max_endpoints, per_component=10):
     """Drop noisy skeleton pieces (more than `per_component` end points), then the smallest ones above the budget."""
-    labels, _ = _label(skeleton, structure=_EIGHT)
+    labels, _ = _label8(skeleton)
     owner = labels[endpoints[:, 0], endpoints[:, 1]]
     ids, counts = np.unique(owner, return_counts=True)
     count_of = dict(zip(ids.tolist(), counts.tolist()))
@@ -588,8 +736,8 @@ def sobel(image):
     image = np.asarray(image)
     image = image.astype(np.float32) / 255 if image.dtype.kind in "ui" else image.astype(np.float32, copy=False)
     smooth, edge = np.array([1, 2, 1]) / 4, np.array([1, 0, -1])
-    horizontal = correlate1d(correlate1d(image, edge, axis=0, mode="reflect"), smooth, axis=1, mode="reflect")
-    vertical = correlate1d(correlate1d(image, edge, axis=1, mode="reflect"), smooth, axis=0, mode="reflect")
+    horizontal = _correlate1d(_correlate1d(image, edge, 0), smooth, 1)
+    vertical = _correlate1d(_correlate1d(image, edge, 1), smooth, 0)
     return np.sqrt((horizontal ** 2 + vertical ** 2) / 2)
 
 
@@ -619,8 +767,7 @@ def _rotate(image, angle, scale, cval):
     output_shape = tuple(int(o) for o in np.around((out_rows, out_cols)))
     tform = _Affine(angle, (1 / scale, 1), tform([[minc, minr]])[0])
     swapped = tform.params[[1, 0, 2], :][:, [1, 0, 2]]
-    return tform, affine_transform(image, swapped[:2, :2], offset=swapped[:2, 2], output_shape=output_shape,
-                                   cval=cval, order=0, mode="grid-constant")
+    return tform, _warp_nearest(image, swapped[:2, :2], swapped[:2, 2], output_shape, cval)
 
 
 def _ray_intersect_boundaries(rays, direction, aabb):
@@ -677,9 +824,9 @@ def _calc_seam(baseline, polygon, angle, im_feats, bias=150):
         rr, cc = _bresenham((a[1], a[0]), (b[1], b[0]))
         ok = (rr >= 0) & (rr < mask.shape[0]) & (cc >= 0) & (cc < mask.shape[1])
         mask[rr[ok], cc[ok]] = 0
-    dist_bias = distance_transform_cdt(mask)
+    dist_bias = _chessboard_distance(mask.astype(bool))
     mask = np.array(make_polygonal_mask(polygon - (c_min, r_min), patch.shape[::-1])) <= 128
-    mask = binary_erosion(mask, border_value=True, iterations=2)
+    mask = _erode(mask, 2)
     patch[mask] = MASK_VAL
     patch += dist_bias * (np.mean(patch[patch != MASK_VAL]) / bias)
     extrema = baseline[(0, -1), :] - (c_min, r_min)

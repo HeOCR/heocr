@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 from heocr import handwriting_page as hp
 
-LITE = all(find_spec(name) is not None for name in ("numpy", "scipy", "onnxruntime"))
+LITE = all(find_spec(name) is not None for name in ("numpy", "onnxruntime"))
 
 
 def only(names: set[str]):
@@ -36,15 +36,15 @@ class OnnxSegmenterPinTest(unittest.TestCase):
             config = hp.manuscript_config()
         self.assertEqual((Path(config.segmenter_model).name, config.segmenter_sha256),
                          (hp.SEGMENTER_FILE, HANDWRITING_SEGMENTER.sha256))
-        lite = {"numpy", "scipy", "onnxruntime"}
+        lite = {"numpy", "onnxruntime"}
         with patch("importlib.util.find_spec", side_effect=only(lite)):
             config = hp.manuscript_config()
         self.assertEqual((config.segmenter, config.mode, Path(config.segmenter_model).name, config.segmenter_sha256),
                          ("kraken-own", "guarded", hp.SEGMENTER_ONNX_FILE, HANDWRITING_SEGMENTER_ONNX.sha256))
 
     def test_no_route_without_kraken_and_without_the_lite_packages(self):
-        for missing in ("scipy", "numpy"):
-            have = {"numpy", "scipy", "onnxruntime"} - {missing}
+        for missing in ("onnxruntime", "numpy"):
+            have = {"numpy", "onnxruntime"} - {missing}
             with patch("importlib.util.find_spec", side_effect=only(have)):
                 self.assertIsNone(hp.manuscript_config(), missing)
 
@@ -76,7 +76,7 @@ class OnnxSegmenterPinTest(unittest.TestCase):
                 OnnxBllaSegmenter(path, hashlib.sha256(b"other").hexdigest())
 
 
-@unittest.skipUnless(LITE, "needs numpy, scipy and onnxruntime")
+@unittest.skipUnless(LITE, "needs numpy and onnxruntime")
 class OnnxPostProcessingTest(unittest.TestCase):
     def test_a_drawn_baseline_becomes_one_line_with_a_polygon(self):
         import numpy as np
@@ -114,7 +114,7 @@ class OnnxPostProcessingTest(unittest.TestCase):
         self.assertEqual(up[0, 4, 6], out[0, 1, 2])
 
 
-@unittest.skipUnless(LITE, "needs numpy, scipy and onnxruntime")
+@unittest.skipUnless(LITE, "needs numpy and onnxruntime")
 class BllaPrimitivesTest(unittest.TestCase):
     def test_skeleton_of_a_bar_is_one_line_in_the_middle(self):
         import numpy as np
@@ -224,6 +224,76 @@ class BllaPrimitivesTest(unittest.TestCase):
         self.assertEqual(polygon.ndim, 2)
         self.assertTrue(polygon[:, 1].min() > 100 and polygon[:, 1].max() < 200, polygon[:, 1].tolist())
         self.assertTrue(polygon[:, 0].min() <= 52 and polygon[:, 0].max() >= 348)
+
+
+@unittest.skipUnless(LITE and find_spec("scipy") is not None, "needs SciPy for the fast path")
+class BllaScipyAndNumpyPathsAgreeTest(unittest.TestCase):
+    """The module uses SciPy when it imports and NumPy functions otherwise; both must give the same results."""
+
+    def both(self, function, *args, **kwargs):
+        import heocr.handwriting_blla as blla
+
+        results = []
+        for use_scipy in (True, False):
+            old, blla.USE_SCIPY = blla.USE_SCIPY, use_scipy
+            try:
+                results.append(function(*args, **kwargs))
+            finally:
+                blla.USE_SCIPY = old
+        return results
+
+    def setUp(self):
+        import numpy as np
+
+        self.rng = np.random.default_rng(5)
+        self.image = self.rng.random((60, 70)).astype(np.float32)
+
+    def test_gaussian_filters(self):
+        import numpy as np
+
+        from heocr.handwriting_blla import gaussian
+
+        for sigma, orders, mode, truncate in ((0.5, (0, 0), "reflect", 4.0), (2.1, (1, 0), "constant", 8), (4.6, (0, 2), "constant", 8)):
+            fast, plain = self.both(gaussian, self.image, sigma, orders, mode, truncate)
+            np.testing.assert_allclose(plain, fast, atol=2e-6)
+
+    def test_other_filters(self):
+        import numpy as np
+
+        from heocr.handwriting_blla import _chessboard_distance, _erode, _label8, _maximum_filter, _neighbour_sum, _warp_nearest
+
+        mask = self.image > 0.8
+        fast, plain = self.both(_maximum_filter, self.image, 20)
+        np.testing.assert_array_equal(fast, plain)
+        (fast_labels, fast_blobs), (labels, blobs) = self.both(_label8, mask)
+        np.testing.assert_array_equal(fast_labels, labels)
+        self.assertEqual([i for i, _ in fast_blobs], [i for i, _ in blobs])
+        self.assertTrue(all((a == b).all() for (_, a), (_, b) in zip(fast_blobs, blobs)))
+        for function, argument in ((_chessboard_distance, ~(self.image > 0.97)), (_neighbour_sum, mask)):
+            fast, plain = self.both(function, argument)
+            np.testing.assert_array_equal(fast, plain)
+        fast, plain = self.both(_erode, mask, 2)
+        np.testing.assert_array_equal(fast, plain)
+        matrix, offset = np.array([[0.9137, -0.3071], [0.3071, 0.9137]]), np.array([4.3137, -7.7291])
+        fast, plain = self.both(_warp_nearest, self.image, matrix, offset, (80, 90), -1.0)
+        np.testing.assert_array_equal(fast, plain)
+
+    def test_a_drawn_page_gives_the_same_baselines_and_regions(self):
+        import numpy as np
+
+        from heocr.handwriting_blla import vectorize_lines, vectorize_regions
+
+        maps = np.zeros((4, 300, 400), dtype=np.float32)
+        for row in (60, 140, 220):
+            maps[2, row - 2:row + 3, 30:370] = 1.0
+            maps[0, row - 10:row + 10, 20:50] = 1.0
+        maps[2, 100:200, 200:203] = 0.6
+        maps[3, 20:280, 10:390] = 1.0
+        fast, plain = self.both(vectorize_lines, maps[:3], text_direction="horizontal", threshold=0.17)
+        self.assertEqual(fast, plain)
+        self.assertTrue(len(fast) >= 3)
+        fast, plain = self.both(vectorize_regions, maps[3])
+        self.assertEqual(fast, plain)
 
 
 if __name__ == "__main__":

@@ -62,10 +62,10 @@ class OnnxBllaSegmenter:
         """Lines of one page as ``TextLine``s, as ``KrakenBllaSegmenter.segment`` returns them for ``kraken-own``."""
         import numpy as np
         from PIL import ImageOps
-        from scipy.ndimage import gaussian_filter
 
         from heocr.handwriting_blla import (
             is_in_region,
+            gaussian,
             line_polygon,
             scale_polygonal_lines,
             scale_regions,
@@ -83,7 +83,7 @@ class OnnxBllaSegmenter:
         regions = scale_regions(vectorize_regions(heat[REGION]), scale)
         regions = scale_regions(regions, 1 / scale)  # Kraken hands the polygons back at network scale
         baselines = vectorize_lines(heat[(START, END, BASELINE), :, :], text_direction="horizontal", threshold=THRESHOLD_LINE)
-        features = gaussian_filter(sobel(grey), 0.5)
+        features = gaussian(sobel(grey), 0.5)
         kept = []
         for index, baseline in enumerate(baselines):
             others = baselines[:index] + baselines[index + 1:] + [r for r in regions if is_in_region(baseline, r)]
