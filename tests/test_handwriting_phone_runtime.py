@@ -61,3 +61,44 @@ class PhoneRuntimeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LineListenerTest(unittest.TestCase):
+    def tearDown(self):
+        hp.register_line_listener(None)
+
+    def run_page(self, reader):
+        from PIL import Image
+
+        class Segmenter:
+            name = "test"
+
+            def segment(self, image):
+                box = lambda y: ((10, y), (90, y), (90, y + 10), (10, y + 10))
+                return [hp.TextLine(((10, y + 8), (90, y + 8)), box(y)) for y in (5, 25, 45)]
+
+        return hp.read_lines(Image.new("L", (100, 70), 255), Segmenter(), reader)
+
+    def test_each_line_is_announced_as_it_is_read(self):
+        class Reader:
+            def read(self, crop):
+                Reader.n = getattr(Reader, "n", 0) + 1
+                if Reader.n == 2:
+                    raise RuntimeError("one line fails")
+                return f"line {Reader.n}", 0.9
+
+        seen = []
+        hp.register_line_listener(lambda done, total, text: seen.append((done, total, text)))
+        self.run_page(Reader())
+        self.assertEqual(seen, [(0, 3, ""), (1, 3, "line 1"), (2, 3, ""), (3, 3, "line 3")])
+
+    def test_a_broken_listener_costs_no_reading(self):
+        class Reader:
+            def read(self, crop):
+                return "ok", 1.0
+
+        def broken(*args):
+            raise ValueError("display")
+
+        hp.register_line_listener(broken)
+        self.assertEqual(len(self.run_page(Reader()).read), 3)

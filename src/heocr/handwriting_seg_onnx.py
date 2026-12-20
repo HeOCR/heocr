@@ -25,11 +25,12 @@ class OnnxBllaSegmenter:
     name = "kraken-own"
     runtime = "onnx"
 
-    def __init__(self, model, sha256: str, session=None):
+    def __init__(self, model, sha256: str, session=None, height: int = HEIGHT):
         """``session``: an object with ``run(None, {"image": array})`` that serves the network (the phone apps' native
         runtime); without it the model runs in ONNX Runtime for Python."""
         if _sha256(model) != sha256:
             raise ValueError(f"{Path(model).name}: sha256 does not match its pin")
+        self.height = height  # the network's input height (the width follows the aspect ratio)
         if session is not None:
             self.session, self.sha256, self.version = session, sha256, "onnxruntime native"
             return
@@ -51,7 +52,8 @@ class OnnxBllaSegmenter:
         from PIL import Image
 
         width, height = image.size
-        scaled = image.convert("RGB").resize((int(width * HEIGHT / height), HEIGHT), Image.LANCZOS)
+        target = getattr(self, "height", HEIGHT)
+        scaled = image.convert("RGB").resize((int(width * target / height), target), Image.LANCZOS)
         grey = np.asarray(scaled.convert("L"))
         x = np.asarray(scaled, dtype=np.float32).transpose(2, 0, 1)[None] / 255.0
         x = x.max() - x  # Kraken inverts: ink is high
