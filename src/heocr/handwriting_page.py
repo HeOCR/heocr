@@ -647,11 +647,33 @@ class PageReading:
                 "chars": sum(len(reading.text) for reading in self.read)}
 
 
+_line_listener: "Callable[[int, int, str], None] | None" = None
+
+
+def register_line_listener(listener: "Callable[[int, int, str], None] | None") -> None:
+    """Call ``listener(done, total, text)`` while a page is read line by line: once with ``(0, total, "")`` when the
+    segmenter has found ``total`` lines, then after each line is read with the lines handled so far and that line's
+    text (logical order, possibly empty). The apps use it to show lines as they appear and to count progress. What is
+    shown is a preview: the route may still reject the page after reading it (``None`` removes the listener). An
+    exception in the listener is ignored."""
+    global _line_listener
+    _line_listener = listener
+
+
+def _notify(done: int, total: int, text: str) -> None:
+    if _line_listener is not None:
+        try:
+            _line_listener(done, total, text)
+        except Exception:  # a display problem must never cost a reading
+            pass
+
+
 def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> PageReading:
     """Segment one page image and read each line with ``reader`` (``read(image) -> (text, confidence)``)."""
     started = time.perf_counter()
     lines = segmenter.segment(image)
     page = PageReading(lines_detected=len(lines), seconds_segment=time.perf_counter() - started)
+    _notify(0, len(lines), "")
     gray = image.convert("L")
     started = time.perf_counter()
     # A guided segmenter can sample along a curved baseline instead of masking a box.
@@ -665,17 +687,21 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> Pa
             break
         if len(line.boundary) < 3:
             page.lines_skipped.append(line)
+            _notify(index + 1, len(lines), "")
             continue
         crop = custom_crop(gray, line) if custom_crop else crop_line(gray, line.boundary)
         if crop is None:
             page.lines_skipped.append(line)
+            _notify(index + 1, len(lines), "")
             continue
         try:
             text, confidence = read(crop)
         except Exception:
             page.lines_failed.append(line)
+            _notify(index + 1, len(lines), "")
             continue
         page.lines.append(LineReading(line, " ".join(text.split()), confidence))
+        _notify(index + 1, len(lines), page.lines[-1].text)
     page.seconds_read = time.perf_counter() - started
     return page
 
