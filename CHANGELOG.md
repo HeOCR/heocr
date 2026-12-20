@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Read partly pointed prose better.** On a page that points only some words, lines in which the modern line reader sees niqqud are read again by the pointed line reader when it is installed (`--download-model pointed`). Only the marks can change, never the letters. Document flag `pointed_lines_reread`.
+
 ## 0.4.20
 
 - **The manuscript segmenter needs only NumPy and SciPy.** The baseline and line-polygon post-processing of the ONNX segmenter (`heocr.handwriting_blla`) no longer uses scikit-image or Shapely; the `handwriting-lite` extra is `numpy` and `scipy`. Baselines are identical to Kraken's on the Pinkas development pages; line polygons agree closely.
