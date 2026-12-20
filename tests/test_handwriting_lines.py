@@ -226,6 +226,15 @@ class ReconsiderTest(TestCase):
         self.assertEqual(square.blocks[0].text, "ספר טוב")
         self.assertNotIn("handwriting_lines", square.pages[0].signals)
 
+    def test_a_crop_the_router_calls_handwriting_is_weighed_when_no_other_rule_names_it(self):
+        for called, reason in ((True, "line_image_router"), (False, None)):
+            doc = document()
+            printed(doc, "ספר טוב", line_crop=False)
+            with patch.object(handwriting_lines.line_router, "handwritten_line", return_value=called):
+                self.run_with(doc, StandIn("שלום רב לכם", 0.95), image=line(100, 60))  # not line-shaped: no other rule
+            seen = doc.pages[0].signals.get("handwriting_lines", {}).get("reason")
+            self.assertEqual(seen, reason)
+
     def test_a_one_line_page_reading_short_for_its_ink_is_kept_unless_the_handwriting_reading_is_richer_or_sure(self):
         doc = document()
         printed(doc, "ספר טוב", line_crop=False)
