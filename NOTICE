@@ -45,5 +45,5 @@ file.
 heocr/ocr/handwriting_nc.py is the line-reading part of the Mishkefet reference reader by Itay Inbar
 (https://github.com/itayinbarr/mishkefet-app, tools/model/reference.py), MIT License, Copyright (c) 2026 Itay Inbar; the
 licence text is in that file. The model it reads on request (--hw-nc), heocr-reader-handwriting-nc, is not part of heocr:
-it is a copy of Mishkefet-v1 by Itay Inbar (https://huggingface.co/itayinbar/Mishkefet-v1), licensed CC BY-NC-SA 4.0,
+it is adapted from Mishkefet-v1 by Itay Inbar (https://huggingface.co/itayinbar/Mishkefet-v1), licensed CC BY-NC-SA 4.0,
 for non-commercial use only.
