@@ -1,0 +1,1 @@
+- **Read numbered PDF lists as list items.** With document roles, a numbered run in a PDF text layer (`1.`, `1.1.`, `(1)`, `א.`) whose markers count on is now a series of `list_item` blocks, each with its `label` and `level` (dotted depth), as in DOCX. Other blocks, and the plain-text view, are unchanged.
