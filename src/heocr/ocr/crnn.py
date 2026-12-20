@@ -693,6 +693,72 @@ def _print_reader_for_pointed(doc, limit: float | None) -> CrnnReader | None:
     return reader
 
 
+_POINT = re.compile("[\u05b0-\u05bc\u05c1\u05c2\u05c7]")
+POINTED_LINE_MARKS = 1  # a line whose first reading holds this many niqqud marks is read again by the pointed reader
+POINTED_PAGE_LINES = 3  # with this many such lines the page is partly pointed: all its lines are read again (lone marks the first reading lost)
+
+
+def _letters(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.category(c).startswith("M"))
+
+
+def _local_pointed_reader(doc):
+    """The pointed line reader when its model is already here (no download), loaded once for the document; else None."""
+    from heocr.models import POINTED_LINE_READER, ModelError, locate
+
+    key = ("pointed_lines", POINTED_LINE_READER.name)
+    if key not in doc._ocr_engines:
+        try:
+            reader = CrnnReader(locate(POINTED_LINE_READER), POINTED_LINE_READER.sha256)
+        except (ModelError, OSError, ValueError):
+            reader = None
+        if reader is not None and getattr(doc, "_deadline", None) is None:
+            from heocr.ocr.nakdan import installed_prior
+
+            prior = installed_prior()
+            if prior is not None:
+                reader.pointing_prior = prior
+                doc.components["pointing_prior:dicta-menaked"] = f"sha256:{prior.sha256}"
+        if reader is not None:
+            reader.canonical_marks = True
+            reader.settles_words = False
+            doc.components[f"line_reader:{POINTED_LINE_READER.name}"] = f"sha256:{reader.sha256}"
+        doc._ocr_engines[key] = reader
+    return doc._ocr_engines[key]
+
+
+def pointed_lines(doc, reader, image, boxes, readings):
+    """Partly pointed prose: lines of a page read by the modern reader that hold niqqud are read again by the pointed reader.
+    A page that points only some words never reaches the pointed model by the page sample (``routes.detect_pointed``), and
+    the modern reader misses lone marks. Where ``POINTED_PAGE_LINES`` lines show marks every line of the page is read again,
+    else only those lines. The pointed reading is taken only where its letters are the first reading's, so letters never
+    change. Only when the pointed model is here."""
+    from heocr.models import LINE_READER
+
+    if (getattr(reader, "sha256", None) != LINE_READER.sha256 or getattr(reader, "convention_aware", False) is True
+            or (doc.options.get("crnn") or {}).get("pointed_lines") is False):
+        return readings
+    marked = [i for i, reading in enumerate(readings)
+              if reading is not None and len(_POINT.findall(reading.text)) >= POINTED_LINE_MARKS]
+    if not marked:
+        return readings
+    if len(marked) >= POINTED_PAGE_LINES:
+        marked = [i for i, reading in enumerate(readings) if reading is not None]
+    pointed = _local_pointed_reader(doc)
+    if pointed is None:
+        return readings
+    again = pointed.read_many([image.crop(boxes[i]) for i in marked], alternatives=False)
+    out = list(readings)
+    taken = 0
+    for i, second in zip(marked, again, strict=True):
+        if second is not None and second.text != out[i].text and _letters(second.text) == _letters(out[i].text):
+            out[i] = out[i]._replace(text=second.text, left=None, words=None, scored=None)
+            taken += 1
+    if taken and "pointed_lines_reread" not in doc.flags:
+        doc.flags.append("pointed_lines_reread")
+    return out
+
+
 def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None) -> int:
     """Read the existing prose boxes in order. Return the change in character count."""
     from heocr.contract import time_up
@@ -713,6 +779,7 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
     if getattr(reader, "convention_aware", False) is True:
         options["convention_evidence"] = [line.text for block, _ in work for line in block.lines]
     everything = reader.read_many([image.crop(box) for _, boxes in work for box in boxes], **options)  # one pass over the page's lines
+    everything = pointed_lines(doc, reader, image, [box for _, boxes in work for box in boxes], everything)
     position = 0
     for block, boxes in work:
         readings = everything[position:position + len(boxes)]
