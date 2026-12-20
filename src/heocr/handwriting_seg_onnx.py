@@ -25,14 +25,21 @@ class OnnxBllaSegmenter:
     name = "kraken-own"
     runtime = "onnx"
 
-    def __init__(self, model, sha256: str):
-        import onnxruntime as ort
-
+    def __init__(self, model, sha256: str, session=None, height: int = HEIGHT):
+        """``session``: an object with ``run(None, {"image": array})`` that serves the network (the phone apps' native
+        runtime); without it the model runs in ONNX Runtime for Python."""
         if _sha256(model) != sha256:
             raise ValueError(f"{Path(model).name}: sha256 does not match its pin")
+        self.height = height  # the network's input height (the width follows the aspect ratio)
+        if session is not None:
+            self.session, self.sha256, self.version = session, sha256, "onnxruntime native"
+            return
+        import onnxruntime as ort
+
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
+        self._ort = ort
         self.session = ort.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
         self.sha256 = sha256
         self.version = "onnxruntime " + ort.__version__
@@ -45,11 +52,20 @@ class OnnxBllaSegmenter:
         from PIL import Image
 
         width, height = image.size
-        scaled = image.convert("RGB").resize((int(width * HEIGHT / height), HEIGHT), Image.LANCZOS)
+        target = getattr(self, "height", HEIGHT)
+        scaled = image.convert("RGB").resize((int(width * target / height), target), Image.LANCZOS)
         grey = np.asarray(scaled.convert("L"))
         x = np.asarray(scaled, dtype=np.float32).transpose(2, 0, 1)[None] / 255.0
         x = x.max() - x  # Kraken inverts: ink is high
-        out = self.session.run(None, {"image": np.ascontiguousarray(x)})[0][0]
+        # Hand the network's working memory (about a gigabyte at this size) back before the post-processing starts.
+        ort = getattr(self, "_ort", None)
+        extra = ()
+        if ort is not None:
+            run_options = ort.RunOptions()
+            run_options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
+            extra = (run_options,)
+        out = self.session.run(None, {"image": np.ascontiguousarray(x)}, *extra)[0][0]
+        del x
         # torch.nn.functional.interpolate(size=..., mode="nearest"): source index = floor(target index * in / out)
         rows = (np.arange(grey.shape[0]) * out.shape[1] // grey.shape[0]).astype(np.intp)
         cols = (np.arange(grey.shape[1]) * out.shape[2] // grey.shape[1]).astype(np.intp)

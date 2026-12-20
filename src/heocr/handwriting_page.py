@@ -49,7 +49,7 @@ import re
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Literal, Protocol, Sequence
+from typing import Callable, Literal, Protocol, Sequence
 
 from heocr.contract import Block, Document, Line, Page, Unread, time_up
 
@@ -60,6 +60,31 @@ AUTO_SEGMENTERS = ("kraken-own", "heocr", "ruled")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 SEGMENTER_FILE = "heocr_seg_handwriting.safetensors"  # the default route's segmenter, fetched on first need
 SEGMENTER_ONNX_FILE = "heocr_seg_handwriting.onnx"  # the same without Kraken and PyTorch
+
+
+@dataclass(frozen=True)
+class PhoneRuntime:
+    """What the phone apps register: they have NumPy and Pillow but no Python ONNX Runtime, so they serve the segmenter
+    network (``session``: ``run(None, {"image": array})`` like an ``onnxruntime.InferenceSession``, from the reduced
+    native runtime) and the line reader (``reader``: ``read(crop) -> (text, confidence)``) themselves.
+    ``segmenter_model`` and ``reader_model`` are the bundled graphs with their SHA-256 pins."""
+
+    segmenter_model: Path
+    segmenter_sha256: str
+    session: "Callable[[Path], object]"
+    reader_model: Path
+    reader_sha256: str
+    reader: "Callable[[], object]"
+    segmenter_height: int = 1800  # the network's input height: lower costs less memory and time (see handwriting_seg_onnx)
+
+
+_phone: PhoneRuntime | None = None
+
+
+def register_phone_runtime(runtime: "PhoneRuntime | None") -> None:
+    """Make the default manuscript route available without ONNX Runtime for Python (``None`` takes it away)."""
+    global _phone
+    _phone = runtime
 TOOL = "heocr-reader-handwriting v1.2"
 ENGINE = "heocr-reader-handwriting"
 LOCAL_TOOL = "local handwriting line reader"
@@ -456,7 +481,7 @@ class HandwritingPageConfig:
             if isinstance(value, str):
                 object.__setattr__(self, name, value.removeprefix("sha256:"))
         if self.segmenter == "kraken-own":
-            if (self.segmenter_model is None or Path(self.segmenter_model).suffix not in (".safetensors", ".onnx")
+            if (self.segmenter_model is None or Path(self.segmenter_model).suffix not in (".safetensors", ".onnx", ".ort")
                     or not SHA256.fullmatch(self.segmenter_sha256 or "")):
                 raise ValueError("the kraken-own segmenter needs a local .safetensors (or .onnx) model and its lowercase SHA-256")
         elif self.segmenter == "heocr":
@@ -515,6 +540,12 @@ def load_segmenter(config: HandwritingPageConfig) -> Segmenter:
     if config.segmenter == "kraken-blla":
         return KrakenBllaSegmenter()
     if config.segmenter == "kraken-own":
+        if Path(config.segmenter_model).suffix == ".ort" and _phone is not None:  # the phone apps' native runtime
+            from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
+
+            return OnnxBllaSegmenter(config.segmenter_model, config.segmenter_sha256,
+                                     session=_phone.session(Path(config.segmenter_model)),
+                                     height=_phone.segmenter_height)
         if Path(config.segmenter_model).suffix == ".onnx":
             from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
 
@@ -529,6 +560,8 @@ def load_line_reader(model=None, sha256: str | None = None):
     from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256
     from heocr.ocr.handwriting_reader import HandwritingLineReader
 
+    if _phone is not None and model is not None and Path(model) == _phone.reader_model:
+        return _phone.reader()
     if model is None:
         model, sha256 = locate(HANDWRITING_READER), HANDWRITING_READER.sha256
     data = bundled_dir()
@@ -547,6 +580,10 @@ def manuscript_config(reader_nc: bool | str | Path | None = None) -> "Handwritin
 
     from heocr.models import HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX
 
+    if _phone is not None and find_spec("numpy") is not None and reader_nc in (None, False):
+        return HandwritingPageConfig("kraken-own", mode="guarded", segmenter_model=_phone.segmenter_model,
+                                     segmenter_sha256=_phone.segmenter_sha256, reader_model=_phone.reader_model,
+                                     reader_sha256=_phone.reader_sha256)
     if find_spec("kraken") is not None:
         return HandwritingPageConfig("kraken-own", mode="guarded", segmenter_model=Path(SEGMENTER_FILE),
                                      segmenter_sha256=HANDWRITING_SEGMENTER.sha256, reader_nc=reader_nc or None)
@@ -612,11 +649,33 @@ class PageReading:
                 "chars": sum(len(reading.text) for reading in self.read)}
 
 
+_line_listener: "Callable[[int, int, str], None] | None" = None
+
+
+def register_line_listener(listener: "Callable[[int, int, str], None] | None") -> None:
+    """Call ``listener(done, total, text)`` while a page is read line by line: once with ``(0, total, "")`` when the
+    segmenter has found ``total`` lines, then after each line is read with the lines handled so far and that line's
+    text (logical order, possibly empty). The apps use it to show lines as they appear and to count progress. What is
+    shown is a preview: the route may still reject the page after reading it (``None`` removes the listener). An
+    exception in the listener is ignored."""
+    global _line_listener
+    _line_listener = listener
+
+
+def _notify(done: int, total: int, text: str) -> None:
+    if _line_listener is not None:
+        try:
+            _line_listener(done, total, text)
+        except Exception:  # a display problem must never cost a reading
+            pass
+
+
 def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> PageReading:
     """Segment one page image and read each line with ``reader`` (``read(image) -> (text, confidence)``)."""
     started = time.perf_counter()
     lines = segmenter.segment(image)
     page = PageReading(lines_detected=len(lines), seconds_segment=time.perf_counter() - started)
+    _notify(0, len(lines), "")
     gray = image.convert("L")
     started = time.perf_counter()
     # A guided segmenter can sample along a curved baseline instead of masking a box.
@@ -630,17 +689,21 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> Pa
             break
         if len(line.boundary) < 3:
             page.lines_skipped.append(line)
+            _notify(index + 1, len(lines), "")
             continue
         crop = custom_crop(gray, line) if custom_crop else crop_line(gray, line.boundary)
         if crop is None:
             page.lines_skipped.append(line)
+            _notify(index + 1, len(lines), "")
             continue
         try:
             text, confidence = read(crop)
         except Exception:
             page.lines_failed.append(line)
+            _notify(index + 1, len(lines), "")
             continue
         page.lines.append(LineReading(line, " ".join(text.split()), confidence))
+        _notify(index + 1, len(lines), page.lines[-1].text)
     page.seconds_read = time.perf_counter() - started
     return page
 

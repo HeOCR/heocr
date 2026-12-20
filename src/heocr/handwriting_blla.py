@@ -67,11 +67,26 @@ def _correlate1d(image, weights, axis, mode="reflect"):
     padded = np.pad(image, pad, mode="symmetric" if mode == "reflect" else "constant")
     if mode == "reflect" and radius > length:  # reflect repeatedly when the kernel is wider than the image
         padded = np.pad(image, pad, mode="reflect")
-    out = np.zeros(image.shape, dtype=np.float64)
-    for shift, weight in enumerate(weights):
-        if weight != 0:
-            out += weight * _shifted(padded, shift, axis, length)
-    return out.astype(image.dtype if image.dtype.kind == "f" else np.float64)
+    weights = np.asarray(weights, dtype=np.float64)
+    dtype = np.dtype(np.float32 if image.dtype == np.float32 else np.float64)
+    padded = padded.astype(dtype, copy=False)
+    centre = len(weights) // 2
+    out = np.multiply(_shifted(padded, centre, axis, length), dtype.type(weights[centre]))
+    temp = np.empty_like(out)
+    # Gaussians and their second derivatives are symmetric, first derivatives antisymmetric: fold the two sides.
+    sign = 1 if np.allclose(weights, weights[::-1]) else -1 if np.allclose(weights, -weights[::-1]) else 0
+    for k in range(1, centre + 1):
+        right, left = _shifted(padded, centre + k, axis, length), _shifted(padded, centre - k, axis, length)
+        if sign:
+            np.add(right, left, out=temp) if sign > 0 else np.subtract(right, left, out=temp)
+            temp *= dtype.type(weights[centre + k])
+            out += temp
+        else:
+            for shift in (centre + k, centre - k):
+                if weights[shift]:
+                    np.multiply(_shifted(padded, shift, axis, length), dtype.type(weights[shift]), out=temp)
+                    out += temp
+    return out.astype(image.dtype if image.dtype.kind == "f" else np.float64, copy=False)
 
 
 def _gaussian_kernel(sigma, order, truncate):
@@ -139,48 +154,45 @@ def _label8(mask):
             for index, box in enumerate(_ndi.find_objects(labels), start=1)
             if box is not None
         ]
-    labels = np.zeros(mask.shape, dtype=np.int32)
-    rows, cols = mask.shape
-    blobs = []
-    for start in np.argwhere(mask & ~(labels > 0)):
-        r, c = int(start[0]), int(start[1])
-        if labels[r, c]:
-            continue
-        index = len(blobs) + 1
-        labels[r, c] = index
-        stack, members = [(r, c)], []
-        while stack:
-            r, c = stack.pop()
-            members.append((r, c))
-            for dr in (-1, 0, 1):
-                for dc in (-1, 0, 1):
-                    rr, cc = r + dr, c + dc
-                    if 0 <= rr < rows and 0 <= cc < cols and mask[rr, cc] and not labels[rr, cc]:
-                        labels[rr, cc] = index
-                        stack.append((rr, cc))
-        blobs.append((index, np.array(sorted(members))))
-    return labels, blobs
+    from heocr.handwriting_geometry import _label8_runs
+
+    labels, count = _label8_runs(mask)
+    if not count:
+        return labels, []
+    ys, xs = np.nonzero(labels)  # row-major, so each blob's coordinates come out sorted
+    order = np.argsort(labels[ys, xs], kind="stable")
+    coords = np.stack([ys[order], xs[order]], axis=1)
+    cuts = np.cumsum(np.bincount(labels[ys, xs], minlength=count + 1)[1:])[:-1]
+    return labels, list(enumerate(np.split(coords, cuts), start=1))
 
 
 def _chessboard_distance(mask):
     """For every pixel the number of 8-neighbour steps to the nearest False pixel of `mask` (0 on those pixels)."""
     if USE_SCIPY:
         return _ndi.distance_transform_cdt(mask)
-    distance = np.zeros(mask.shape, dtype=np.int32)
-    reached = ~mask
-    step = 0
-    while not reached.all():
-        step += 1
-        padded = np.pad(reached, 1)
-        rows, cols = mask.shape
-        grown = np.zeros_like(reached)
-        for dr in range(3):
-            for dc in range(3):
-                grown |= padded[dr:dr + rows, dc:dc + cols]
-        distance[grown & ~reached] = step
-        if not (grown & ~reached).any():
-            break  # nothing to measure from
-        reached = grown
+    if mask.all():
+        return np.zeros(mask.shape, dtype=np.int32)
+    rows, cols = mask.shape
+    # Two-pass chamfer transform with the 8-neighbourhood (exact for the chessboard metric); a row at a time, with the
+    # propagation along the row done by a running minimum.
+    huge = np.int32(rows + cols + 4)
+    distance = np.where(mask, huge, 0).astype(np.int32)
+    ramp = np.arange(cols, dtype=np.int32)
+    for order in (range(rows), range(rows - 1, -1, -1)):
+        forward = order.step > 0
+        previous = None
+        for y in order:
+            row = distance[y]
+            if previous is not None:
+                np.minimum(row, previous + 1, out=row)
+                np.minimum(row[1:], previous[:-1] + 1, out=row[1:])
+                np.minimum(row[:-1], previous[1:] + 1, out=row[:-1])
+            if forward:
+                row[:] = np.minimum.accumulate(row - ramp) + ramp
+            else:
+                row[:] = (np.minimum.accumulate((row + ramp)[::-1])[::-1]) - ramp
+            previous = row
+    distance[distance >= huge] = 0  # no False pixel to measure from
     return distance
 
 
