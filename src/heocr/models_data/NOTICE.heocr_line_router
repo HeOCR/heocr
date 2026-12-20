@@ -1,0 +1,16 @@
+HeOCR line router v1 (heocr_line_router.onnx)
+Copyright (c) 2026 HeOCR maintainers
+
+This model (heocr_line_router.onnx, sha256
+42b37399a75233a8d4bfe89f1dbad5fd1a864047c7cdbd21e99d10bab4545095, 186,401 bytes) is licensed under the Apache License,
+Version 2.0. See LICENSE.
+
+The network was trained from scratch; it has no base model (45,842 parameters). It sees one
+text-line crop scaled to 64 x 384 pixels and says whether the crop is one line of handwriting and whether it holds more
+than one line of text. It holds no text.
+
+Training data, by group (commercial-use data only):
+- handwriting line crops from 24 contributing modern writers and from pages of a historical minute book, used for
+  training only; no page or text of them is distributed or can be recovered from the model;
+- printed line crops from HeOCR's private training set and printed lines rendered by HeOCR from invented text in
+  open-licence fonts, with and without simulated scanning.

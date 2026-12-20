@@ -11,5 +11,6 @@ src/heocr/models_data/*.onnx
 !src/heocr/models_data/orient-v1.onnx
 !src/heocr/models_data/order.onnx
 !src/heocr/models_data/scan_tables.onnx
+!src/heocr/models_data/heocr_line_router.onnx
 src/heocr/models_data/*.part
 src/heocr/models_data/numeric_lattice.json

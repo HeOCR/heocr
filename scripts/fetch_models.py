@@ -35,6 +35,7 @@ from heocr.models import NUMERIC_LATTICE, HANDWRITING_READER, LINE_READER, MODEL
 from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256  # noqa: E402
 from heocr.ocr.ordernet import SHA256 as ORDER_SHA256  # noqa: E402
 from heocr.ocr.wayup import SHA256 as ORIENT_SHA256  # noqa: E402
+from heocr.ocr.line_router import ROUTER_SHA256  # noqa: E402
 from heocr.pdf.scantables import SHA256 as SCAN_TABLES_SHA256  # noqa: E402
 
 # HeOCR's own small files live in the repository and are in every install: they are not fetched, but they are checked.
@@ -43,6 +44,7 @@ from heocr.pdf.scantables import SHA256 as SCAN_TABLES_SHA256  # noqa: E402
 ORIENT = "orient-v1.onnx"
 OWN = {ORIENT: (ORIENT_SHA256, "NOTICE.orient-v1"), "order.onnx": (ORDER_SHA256, "NOTICE.order"),
        "scan_tables.onnx": (SCAN_TABLES_SHA256, "NOTICE.scan_tables"),
+       "heocr_line_router.onnx": (ROUTER_SHA256, "NOTICE.heocr_line_router"),
        "heocr_lines_handwriting.alphabet.json": (ALPHABET_SHA256, "NOTICE.heocr_lines_handwriting"),
        "heocr_lines_handwriting.priors.json.gz": (PRIORS_SHA256, "NOTICE.heocr_lines_handwriting")}
 
