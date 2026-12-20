@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 from heocr import handwriting_page as hp
 
-LITE = all(find_spec(name) is not None for name in ("numpy", "scipy", "skimage", "shapely", "onnxruntime"))
+LITE = all(find_spec(name) is not None for name in ("numpy", "scipy", "onnxruntime"))
 
 
 def only(names: set[str]):
@@ -36,15 +36,15 @@ class OnnxSegmenterPinTest(unittest.TestCase):
             config = hp.manuscript_config()
         self.assertEqual((Path(config.segmenter_model).name, config.segmenter_sha256),
                          (hp.SEGMENTER_FILE, HANDWRITING_SEGMENTER.sha256))
-        lite = {"numpy", "scipy", "skimage", "shapely", "onnxruntime"}
+        lite = {"numpy", "scipy", "onnxruntime"}
         with patch("importlib.util.find_spec", side_effect=only(lite)):
             config = hp.manuscript_config()
         self.assertEqual((config.segmenter, config.mode, Path(config.segmenter_model).name, config.segmenter_sha256),
                          ("kraken-own", "guarded", hp.SEGMENTER_ONNX_FILE, HANDWRITING_SEGMENTER_ONNX.sha256))
 
     def test_no_route_without_kraken_and_without_the_lite_packages(self):
-        for missing in ("scipy", "skimage", "shapely"):
-            have = {"numpy", "scipy", "skimage", "shapely", "onnxruntime"} - {missing}
+        for missing in ("scipy", "numpy"):
+            have = {"numpy", "scipy", "onnxruntime"} - {missing}
             with patch("importlib.util.find_spec", side_effect=only(have)):
                 self.assertIsNone(hp.manuscript_config(), missing)
 
@@ -76,7 +76,7 @@ class OnnxSegmenterPinTest(unittest.TestCase):
                 OnnxBllaSegmenter(path, hashlib.sha256(b"other").hexdigest())
 
 
-@unittest.skipUnless(LITE, "needs numpy, scipy, scikit-image, shapely and onnxruntime")
+@unittest.skipUnless(LITE, "needs numpy, scipy and onnxruntime")
 class OnnxPostProcessingTest(unittest.TestCase):
     def test_a_drawn_baseline_becomes_one_line_with_a_polygon(self):
         import numpy as np
@@ -112,6 +112,118 @@ class OnnxPostProcessingTest(unittest.TestCase):
         up = out[:, rows][:, :, cols]
         self.assertEqual(up.shape, (1, 5, 7))
         self.assertEqual(up[0, 4, 6], out[0, 1, 2])
+
+
+@unittest.skipUnless(LITE, "needs numpy, scipy and onnxruntime")
+class BllaPrimitivesTest(unittest.TestCase):
+    def test_skeleton_of_a_bar_is_one_line_in_the_middle(self):
+        import numpy as np
+
+        from heocr.handwriting_blla import _skeletonize
+
+        bar = np.zeros((30, 80), dtype=bool)
+        bar[10:21, 5:75] = True
+        skeleton = _skeletonize(bar)
+        rows = np.nonzero(skeleton)[0]
+        self.assertTrue(8 <= rows.min() and rows.max() <= 22)
+        self.assertEqual(int(skeleton[:, 40].sum()), 1)
+
+    @unittest.skipUnless(find_spec("skimage") is not None, "scikit-image gives the reference")
+    def test_skeleton_and_douglas_peucker_agree_with_scikit_image(self):
+        import numpy as np
+        from skimage.measure import approximate_polygon
+        from skimage.morphology import skeletonize
+
+        from heocr.handwriting_blla import _simplify, _skeletonize
+
+        rng = np.random.default_rng(3)
+        blobs = np.zeros((120, 160), dtype=bool)
+        for _ in range(12):
+            r, c = rng.integers(10, 110), rng.integers(10, 150)
+            blobs[max(r - 4, 0):r + 5, max(c - 30, 0):c + 31] |= True
+        np.testing.assert_array_equal(_skeletonize(blobs), skeletonize(blobs))
+        path = np.cumsum(rng.normal(size=(300, 2)) * 2, axis=0)
+        np.testing.assert_allclose(_simplify(path, 3), approximate_polygon(path, 3))
+
+    def test_flood_fill_joins_the_two_ends_of_an_l_shaped_skeleton(self):
+        import numpy as np
+
+        from heocr.handwriting_blla import _skeleton_paths
+
+        skeleton = np.zeros((20, 20), dtype=bool)
+        skeleton[5, 3:15] = True
+        skeleton[5:12, 14] = True
+        paths = _skeleton_paths(skeleton, np.array([[5, 3], [11, 14]]))
+        self.assertEqual(len(paths), 1)
+        self.assertEqual({tuple(paths[0][0]), tuple(paths[0][-1])}, {(5, 3), (11, 14)})
+        self.assertTrue(skeleton[tuple(paths[0].T)].all())
+
+    def test_vectorize_lines_finds_a_drawn_baseline_and_orients_it(self):
+        import numpy as np
+
+        from heocr.handwriting_blla import vectorize_lines
+
+        maps = np.zeros((3, 200, 400), dtype=np.float32)
+        maps[2, 98:103, 30:370] = 1.0
+        maps[0, 90:110, 20:60] = 1.0  # a start separator on the left
+        maps[1, 90:110, 340:380] = 1.0
+        lines = vectorize_lines(maps)
+        self.assertEqual(len(lines), 1)
+        (x0, y0), (x1, y1) = lines[0][0], lines[0][-1]
+        self.assertTrue(x0 < 45 and x1 > 355 and abs(y0 - 100) < 4 and abs(y1 - 100) < 4, lines[0])
+
+    def test_rays_stop_one_pixel_before_a_line_and_run_on_without_one(self):
+        import numpy as np
+
+        from heocr.handwriting_blla import _first_hits
+
+        origins = np.array([[0.0, 0.0], [20.0, 0.0]])
+        ends = np.array([[0.0, 10.0], [20.0, 10.0]])
+        hits = _first_hits(origins, ends, [np.array([[-5.0, 5.0], [5.0, 5.0]])])
+        np.testing.assert_allclose(hits[0], [0.0, 4.0])
+        np.testing.assert_allclose(hits[1], [20.0, 10.0])
+
+    def test_offset_polyline_moves_sideways_and_refuses_to_fold(self):
+        import numpy as np
+
+        from heocr.handwriting_blla import _offset_polyline
+
+        line = np.array([[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]])
+        np.testing.assert_allclose(_offset_polyline(line, 4, "right")[:, 1], [-4, -4, -4])
+        np.testing.assert_allclose(_offset_polyline(line, 4, "left")[:, 1], [4, 4, 4])
+        hairpin = np.array([[0.0, 0.0], [10.0, 0.0], [9.0, 2.0]])
+        self.assertIsNone(_offset_polyline(hairpin, 4, "left"))
+
+    def test_clip_keeps_only_the_part_inside_the_regions(self):
+        import numpy as np
+
+        from heocr.handwriting_blla import _clip_to_region
+
+        wide = np.array([[10, 10], [90, 10], [90, 50], [10, 50]])
+        region = np.array([[0, 0], [50, 0], [50, 60], [0, 60]])
+        clipped = _clip_to_region(wide, (region, region))
+        self.assertTrue(clipped[:, 0].max() <= 51 and clipped[:, 0].min() >= 9 and clipped[:, 1].min() >= 9)
+        self.assertTrue((clipped[0] == clipped[-1]).all())
+
+    def test_region_membership_uses_the_middle_of_the_baseline(self):
+        from heocr.handwriting_blla import is_in_region
+
+        ring = [[0, 0], [100, 0], [100, 100], [0, 100], [0, 0]]
+        self.assertTrue(is_in_region([[10, 50], [90, 50]], ring))
+        self.assertFalse(is_in_region([[60, 150], [190, 150]], ring))
+
+    def test_a_line_between_two_others_gets_a_polygon_between_them(self):
+        import numpy as np
+
+        from heocr.handwriting_blla import line_polygon
+
+        features = np.full((300, 400), 0.1, dtype=np.float32)
+        middle = [[50, 150], [350, 150]]
+        others = [[[50, 100], [350, 100]], [[50, 200], [350, 200]]]
+        polygon = np.array(line_polygon(middle, others, features))
+        self.assertEqual(polygon.ndim, 2)
+        self.assertTrue(polygon[:, 1].min() > 100 and polygon[:, 1].max() < 200, polygon[:, 1].tolist())
+        self.assertTrue(polygon[:, 0].min() <= 52 and polygon[:, 0].max() >= 348)
 
 
 if __name__ == "__main__":

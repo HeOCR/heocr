@@ -1,0 +1,1 @@
+- **The manuscript segmenter needs only NumPy and SciPy.** The baseline and line-polygon post-processing of the ONNX segmenter (`heocr.handwriting_blla`) no longer uses scikit-image or Shapely; the `handwriting-lite` extra is `numpy` and `scipy`. Baselines are identical to Kraken's on the Pinkas development pages; line polygons agree closely.

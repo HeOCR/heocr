@@ -61,13 +61,12 @@ class OnnxBllaSegmenter:
     def segment(self, image):
         """Lines of one page as ``TextLine``s, as ``KrakenBllaSegmenter.segment`` returns them for ``kraken-own``."""
         import numpy as np
-        import shapely.geometry as geom
         from PIL import ImageOps
+        from scipy.ndimage import gaussian_filter
 
         from heocr.handwriting_blla import (
-            calculate_polygonal_environment,
-            gaussian_filter,
             is_in_region,
+            line_polygon,
             scale_polygonal_lines,
             scale_regions,
             sobel,
@@ -81,21 +80,16 @@ class OnnxBllaSegmenter:
             view = ImageOps.expand(image, (0, 0, 0, image.width - image.height), fill="white")
         heat, grey = self._maps(view.convert("RGB"))
         scale = np.divide(view.size, grey.shape[::-1])
-        regions = [r for r in scale_regions(vectorize_regions(heat[REGION]), scale)]
+        regions = scale_regions(vectorize_regions(heat[REGION]), scale)
         regions = scale_regions(regions, 1 / scale)  # Kraken hands the polygons back at network scale
-        baselines = [(x) for x in vectorize_lines(heat[(START, END, BASELINE), :, :], text_direction="horizontal",
-                                                  threshold=THRESHOLD_LINE)]
+        baselines = vectorize_lines(heat[(START, END, BASELINE), :, :], text_direction="horizontal", threshold=THRESHOLD_LINE)
         features = gaussian_filter(sobel(grey), 0.5)
-        reg_polygons = [geom.Polygon(r) for r in regions]
         kept = []
         for index, baseline in enumerate(baselines):
-            line = geom.LineString(baseline)
-            others = baselines[:index] + baselines[index + 1:]
-            others = others + [regions[i] for i, polygon in enumerate(reg_polygons) if is_in_region(line, polygon)]
-            polygon = calculate_polygonal_environment(baselines=[baseline], im_feats=features, suppl_obj=others,
-                                                      topline=False, raise_on_error=False)
-            if polygon[0] is not None:
-                kept.append((baseline, polygon[0]))
+            others = baselines[:index] + baselines[index + 1:] + [r for r in regions if is_in_region(baseline, r)]
+            polygon = line_polygon(baseline, others, features)
+            if polygon is not None:
+                kept.append((baseline, polygon))
         scaled = scale_polygonal_lines(kept, scale)
         detected = [TextLine(tuple(map(tuple, b)), tuple(map(tuple, p))) for b, p in scaled]
         return _manuscript_order(_separate_manuscript_lines(detected, image.size), preserve_columns=True)

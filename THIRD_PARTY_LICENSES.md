@@ -155,9 +155,12 @@ to construct the export from safetensors and its own inference code to consume i
 The `handwriting-guard` extra uses [ZXing-C++](https://github.com/zxing-cpp/zxing-cpp)
 through its `zxing-cpp` Python bindings (Apache-2.0). Detection runs locally.
 
-## Vendored Kraken post-processing for the ONNX segmenter
+## Baseline post-processing for the ONNX segmenter
 
-`src/heocr/handwriting_blla.py` is copied from [Kraken](https://github.com/mittagessen/kraken) 7.2
-(`kraken/lib/segmentation.py`, Copyright 2019 Benjamin Kiessling, Apache-2.0): the baseline vectorisation and polygon
-environment code, with the PyTorch branch removed. It runs with NumPy, SciPy, scikit-image and Shapely (the
-`handwriting-lite` extra); the file header names the origin and licence.
+`src/heocr/handwriting_blla.py` follows the baseline vectorisation and polygon code of
+[Kraken](https://github.com/mittagessen/kraken) 7.2 (`kraken/lib/segmentation.py`, Copyright 2019 Benjamin Kiessling,
+Apache-2.0): ridge filter, outline tracing, seam carving. The skeleton thinning table, the line drawing, the
+Douglas-Peucker arithmetic and the flood-fill order are taken from [scikit-image](https://scikit-image.org) 0.26
+(BSD-3-Clause, Copyright the scikit-image contributors), and the Sobel filter and affine matrix reproduce its
+definitions, so that the results agree with Kraken's. It needs only NumPy and SciPy (the `handwriting-lite` extra); the
+file header names the origins.
