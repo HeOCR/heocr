@@ -1,4 +1,8 @@
-"""Optional handwriting geometry and the default QR finder check."""
+"""Handwriting geometry and the default QR finder check.
+
+NumPy and Pillow only: the phone apps carry no SciPy, and desktop, PyPI and phones run this same code. Each helper below
+reproduces the SciPy call it replaced (``gaussian_filter``, ``label``, ``distance_transform_edt``, ``maximum_filter``,
+``cKDTree``, ``cdist``) to float tolerance; ``tests/test_handwriting_geometry_numpy.py`` compares them with SciPy."""
 
 from dataclasses import dataclass
 import math
@@ -14,6 +18,122 @@ MARGIN = 0.035
 MIN_COMPONENTS = 65
 MAX_DESCRIPTORS = 480
 MIN_HANDWRITING_SCORE = 1.7058496167473047
+
+
+def _scipy():
+    """SciPy's ``ndimage`` when it imports (faster), else ``None``: the NumPy code below gives the same results.
+    ``USE_SCIPY = False`` forces the NumPy path."""
+    if not USE_SCIPY:
+        return None
+    try:
+        from scipy import ndimage
+    except ImportError:
+        return None
+    return ndimage
+
+
+USE_SCIPY = True
+
+
+def _gaussian_blur(a, sigma):
+    """``scipy.ndimage.gaussian_filter(a, sigma)``: separable, truncated at 4 sigma, mirrored edges."""
+    ndimage = _scipy()
+    if ndimage is not None:
+        return ndimage.gaussian_filter(np.asarray(a, dtype=np.float32), sigma)
+    radius = int(4.0 * sigma + 0.5)
+    x = np.arange(-radius, radius + 1, dtype=np.float64)
+    kernel = np.exp(-0.5 * x * x / (sigma * sigma))
+    kernel /= kernel.sum()
+    out = np.asarray(a, dtype=np.float64)
+    for axis in (0, 1):
+        padded = np.pad(out, [(radius, radius) if i == axis else (0, 0) for i in range(2)], mode="symmetric")
+        n = out.shape[axis]
+        total = np.zeros_like(out)
+        for k, weight in enumerate(kernel):
+            total += weight * (padded[k:k + n] if axis == 0 else padded[:, k:k + n])
+        out = total
+    return out.astype(np.float32)
+
+
+def _label8(ink):
+    """``scipy.ndimage.label(ink, np.ones((3, 3)))``: 8-connected components numbered in raster order of their first
+    pixel. Returns ``(labels, count)``."""
+    ndimage = _scipy()
+    if ndimage is not None:
+        return ndimage.label(ink, structure=np.ones((3, 3)))
+    height, width = ink.shape
+    y, edge = np.nonzero(np.diff(np.pad(ink, ((0, 0), (1, 1))).astype(np.int8), axis=1))
+    y, left, right = y[::2], edge[::2], edge[1::2]  # runs [left, right) of row y, in raster order
+    count_runs = len(y)
+    parent = list(range(count_runs))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    starts = np.searchsorted(y, np.arange(height + 1)).tolist()
+    left_l, right_l = left.tolist(), right.tolist()
+    for row in range(1, height):
+        prev, curr, end = starts[row - 1:row + 2]
+        for i in range(curr, end):
+            # runs touching diagonally join too: overlap of [left - 1, right + 1) with the run above
+            while prev < curr and right_l[prev] <= left_l[i] - 1:
+                prev += 1
+            j = prev
+            while j < curr and left_l[j] < right_l[i] + 1:
+                ri, rj = root(i), root(j)
+                if ri != rj:
+                    parent[max(ri, rj)] = min(ri, rj)
+                j += 1
+    roots = np.array([root(i) for i in range(count_runs)], dtype=np.int64)
+    # Roots are the smallest run index of a component, so they are in raster order.
+    unique, numbered = np.unique(roots, return_inverse=True)
+    labels = np.zeros((height, width), dtype=np.int32)
+    lengths = right - left
+    rows = np.repeat(y, lengths)
+    cols = np.arange(lengths.sum()) - np.repeat(np.cumsum(lengths) - lengths, lengths) + np.repeat(left, lengths)
+    labels[rows, cols] = np.repeat(numbered + 1, lengths).astype(np.int32)
+    return labels, len(unique)
+
+
+def _edt(ink):
+    """``scipy.ndimage.distance_transform_edt(ink)``: distance of each foreground pixel to the nearest background pixel
+    (the image border is not background), exact."""
+    ndimage = _scipy()
+    if ndimage is not None:
+        return ndimage.distance_transform_edt(ink)
+    height, width = ink.shape
+    big = float(height * height + width * width + 1)
+    # Squared distance along each column to the nearest background pixel above and below.
+    index = np.arange(height, dtype=np.float64)[:, None]
+    last = np.maximum.accumulate(np.where(~ink, index, -np.inf), axis=0)
+    first = np.minimum.accumulate(np.where(~ink, index, np.inf)[::-1], axis=0)[::-1]
+    column = np.minimum(index - last, first - index)
+    column = np.where(np.isfinite(column), column ** 2, big)
+    result = column.copy()
+    shift = 1
+    while shift < width and shift * shift < result.max():
+        step = float(shift * shift)
+        result[:, shift:] = np.minimum(result[:, shift:], column[:, :-shift] + step)
+        result[:, :-shift] = np.minimum(result[:, :-shift], column[:, shift:] + step)
+        shift += 1
+    return np.where(ink, np.sqrt(result), 0.0)
+
+
+def _find_boxes(labels, count):
+    """``scipy.ndimage.find_objects``: ``(y0, y1, x0, x1)`` of each label 1..count."""
+    ndimage = _scipy()
+    if ndimage is not None:
+        return np.array([(f[0].start, f[0].stop, f[1].start, f[1].stop) for f in ndimage.find_objects(labels)])
+    ys, xs = np.nonzero(labels)
+    values = labels[ys, xs]
+    order = np.argsort(values, kind="stable")
+    ys, xs, values = ys[order], xs[order], values[order]
+    cut = np.r_[0, np.flatnonzero(np.diff(values)) + 1]
+    return np.stack([np.minimum.reduceat(ys, cut), np.maximum.reduceat(ys, cut) + 1,
+                     np.minimum.reduceat(xs, cut), np.maximum.reduceat(xs, cut) + 1], axis=1)
 
 
 @dataclass(frozen=True)
@@ -32,8 +152,6 @@ class Component:
 
 
 def foreground(page):
-    from scipy import ndimage
-
     image = page.convert("L")
     image.thumbnail((LONG_EDGE, LONG_EDGE), Image.Resampling.LANCZOS)
     width, height = image.size
@@ -43,7 +161,7 @@ def foreground(page):
     margin_x, margin_y = int(MARGIN * width), int(MARGIN * height)
     gray = gray[margin_y : height - margin_y, margin_x : width - margin_x]
     # Local paper estimate limits shadows and illumination gradient.
-    background = ndimage.gaussian_filter(gray, sigma=9)
+    background = _gaussian_blur(gray, 9)
     noise_floor = max(13, 0.20 * np.percentile(np.maximum(background - gray, 0), 99))
     ink = (background - gray >= noise_floor) & (gray < 225)
     if not 0.008 <= float(ink.mean()) <= 0.24:
@@ -52,18 +170,18 @@ def foreground(page):
 
 
 def components(ink):
-    from scipy import ndimage
-
-    label_image, count = ndimage.label(ink, structure=np.ones((3, 3)))
+    label_image, count = _label8(ink)
     sizes = np.bincount(label_image.ravel())
-    radius = ndimage.distance_transform_edt(ink)
-    maxima = ink & (radius == ndimage.maximum_filter(radius, size=3))
-    parts = ndimage.find_objects(label_image)
+    radius = _edt(ink)
+    ndimage = _scipy()
+    maxima = ink & (radius == (ndimage.maximum_filter(radius, size=3) if ndimage is not None
+                               else extreme(extreme(radius, 3), 3, axis=1)))
+    parts = _find_boxes(label_image, count) if count else []
     glyphs = []
     height, width = ink.shape
     for i in range(count):
-        ys, xs = parts[i]
-        left, right, top, bottom = xs.start, xs.stop, ys.start, ys.stop
+        top, bottom, left, right = (int(v) for v in parts[i])
+        ys, xs = slice(top, bottom), slice(left, right)
         w, h, area = right - left, bottom - top, int(sizes[i + 1])
         if not (5 <= h <= 0.07 * height and 3 <= w <= 0.08 * width):
             continue
@@ -82,13 +200,24 @@ def spread(values):
 
 
 def baseline_residual(glyphs, height):
-    from scipy.spatial import cKDTree
-
     coords = np.array([((c.box[0] + c.box[2]) / 2, c.box[3]) for _, c in glyphs])
     # Bound the neighbor work even on noisy pages with many components.
     sample = np.linspace(0, len(glyphs) - 1, min(900, len(glyphs)), dtype=int)
     weighted = coords * (1, 2.5)
-    _, neighbors = cKDTree(weighted).query(weighted[sample], k=min(48, len(glyphs)))
+    count = min(48, len(glyphs))
+    try:
+        if not USE_SCIPY:
+            raise ImportError
+        from scipy.spatial import cKDTree
+
+        _, neighbors = cKDTree(weighted).query(weighted[sample], k=count)
+    except ImportError:
+        # The nearest points of each sampled point (itself included), ties by lowest index, as ``cKDTree`` returns them.
+        neighbors = np.empty((len(sample), count), dtype=np.intp)
+        for start in range(0, len(sample), 128):
+            part = sample[start:start + 128]
+            squared = ((weighted[part, None, :] - weighted[None, :, :]) ** 2).sum(axis=2)
+            neighbors[start:start + 128] = np.argsort(squared, axis=1, kind="stable")[:, :count]
     offsets = coords[neighbors] - coords[sample, None, :]
     dx, dy = offsets[:, :, 0], offsets[:, :, 1]
     nearby = (
@@ -110,8 +239,6 @@ def baseline_residual(glyphs, height):
 
 
 def shape_novelty(label_image, glyphs):
-    from scipy.spatial.distance import cdist
-
     limit = np.linspace(
         0, len(glyphs) - 1, min(MAX_DESCRIPTORS, len(glyphs)), dtype=int
     )
@@ -123,7 +250,15 @@ def shape_novelty(label_image, glyphs):
         resized = Image.fromarray(mask).resize((12, 12), Image.Resampling.BILINEAR)
         shapes.append(np.asarray(resized).ravel() / 255)
         sizes.append((glyph.height, glyph.width / glyph.height))
-    distances = cdist(shapes, shapes, metric="cityblock") / 144
+    shapes = np.array(shapes)
+    try:
+        if not USE_SCIPY:
+            raise ImportError
+        from scipy.spatial.distance import cdist
+
+        distances = cdist(shapes, shapes, metric="cityblock") / 144
+    except ImportError:
+        distances = np.abs(shapes[:, None, :] - shapes[None, :, :]).sum(axis=2) / 144
     relation = np.abs(np.log(np.array(sizes)[:, None, :] / np.array(sizes)[None, :, :]))
     # Exclude orthographically implausible matches of very different glyph sizes.
     distances[np.any(relation > 0.30, axis=-1)] = np.inf

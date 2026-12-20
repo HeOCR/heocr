@@ -874,9 +874,12 @@ PRINT_WEAK_CONFIDENCE = 50.0  # a print reading whose Tesseract words average un
 
 def _contains_code(gray) -> bool:
     """Veto the whole page, including the margins. Never use or retain a decoded payload."""
-    import zxingcpp
-
     from heocr.handwriting_geometry import has_finder_pattern
+
+    try:
+        import zxingcpp
+    except ImportError:  # the phone apps carry no zxing-cpp: the finder-pattern check alone keeps print on a code
+        return has_finder_pattern(gray)
 
     # Include failed checksums on linear symbols. Spurious undecodable
     # matrix candidates in pen strokes need independent finder evidence.
