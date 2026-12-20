@@ -186,8 +186,8 @@ def straightened(gray, piece, near: bool = False, paper: int = 255, rounds: int 
     from heocr.ocr import pieces
 
     width, height, back = pieces.frame(piece, near)
-    if piece.width < 4 * piece.height:
-        rounds = 0
+    if piece.width < 4 * piece.height or round(piece.height * (1 + 2 * MARGIN)) < 1 or width < 1:
+        rounds = 0  # too small to follow (a line image only a few pixels high would give an empty cut)
     places, offsets = np.array([0.0, width]), np.zeros(2)
 
     def along(tall: int):

@@ -54,6 +54,12 @@ class StraightTest(unittest.TestCase):
         for piece in (self.PIECE, Piece((700, 150), 120, 44, 0.0)):
             self.assertEqual(hardphoto.straightened(page, piece)[0].tobytes(), pieces.cut(page, piece)[0].tobytes())
 
+    def test_a_piece_under_a_pixel_high_does_not_crash(self):
+        page = Image.new("L", (31, 20), 200)
+        for lean in (0.0, 0.3):
+            level, _ = hardphoto.straightened(page, Piece((7.0, 13.4), 1.19, 0.2155, 0.0), lean=lean)
+            self.assertGreaterEqual(min(level.size), 1)
+
     def test_an_empty_piece_is_no_trouble(self):
         blank = Image.new("L", (1400, 300), 240)
         self.assertEqual(hardphoto.straightened(blank, self.PIECE)[0].getextrema(), (240, 240))
