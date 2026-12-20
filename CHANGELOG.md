@@ -6,6 +6,20 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+## 0.4.20
+
+- **The manuscript segmenter needs only NumPy and SciPy.** The baseline and line-polygon post-processing of the ONNX segmenter (`heocr.handwriting_blla`) no longer uses scikit-image or Shapely; the `handwriting-lite` extra is `numpy` and `scipy`. Baselines are identical to Kraken's on the Pinkas development pages; line polygons agree closely.
+
+- **The handwriting geometry gate needs only NumPy and Pillow.** The handwriting geometry gate (`heocr.handwriting_geometry`) now needs only NumPy and Pillow: its SciPy calls (Gaussian blur, component labelling, distance transform, nearest neighbours, city-block distances) are replaced by NumPy code that gives the same scores, so the phone apps can run the same gate as the desktop. Without `zxing-cpp` the page-code veto uses the finder-pattern check alone.
+
+- **Optional non-commercial handwriting reader v1.2 (`--hw-nc`).** `heocr-reader-handwriting-nc` moves from v1.1 to v1.2 ([HF revision `ca2cfccd`](https://huggingface.co/HeOCR/heocr-reader-handwriting-nc/tree/ca2cfccdf67b68843cf34153d336eacd4ec89592)): a further fine-tune of Mishkefet-v1 on HeOCR's commercial-OK lines plus the DiffusionPen replay. On the ivrit.ai handwriting benchmark the reader alone goes from 20.10 to 19.10 % CER (paired −1.00, 95 % CI [−1.87, −0.08]) and the `--hw-nc` system from 33.31 to 32.36 %. Only the backbone and head change; the decoder files, charset and licence (CC BY-NC-SA 4.0) are the same, and the reader is still only used on explicit opt-in.
+
+- **The lite manuscript segmenter needs only NumPy.** The baseline and line-polygon post-processing (`heocr.handwriting_blla`) no longer uses SciPy either (filters, labelling, distance transform and warp are small NumPy functions), so the `handwriting-lite` extra is `numpy` alone and the code can be ported to the phones. Results are identical to the previous version on the Pinkas development pages and the no-regression pages.
+
+- **Read numbered PDF lists as list items.** A numbered run in a PDF text layer (`1.`, `1.1.`, `(1)`, `א.`) whose markers count on is now a series of `list_item` blocks, each with its `label` and `level` (dotted depth), as in DOCX. Other blocks, and the plain-text view, are unchanged. On by default.
+
+- **A very small line image no longer crashes the reader.** A crop only a few pixels high (for example 31x20 px) gave the photo straightening step an empty cut and a division by zero; such pieces are now left as cut.
+
 ## 0.4.19
 
 - Recognize a Hebrew geresh at the end of an abbreviation when the same raised stroke appears inside a Hebrew word on the preceding scan line.
