@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from heocr import repairs
 from heocr.contract import Block, Cell
 from heocr.pdf.celldates import drawn_date
-from heocr.pdf.lines import Atom, build_lines, carry_latin_context, logical_text
+from heocr.pdf.lines import Atom, build_lines, carry_latin_context, logical_text, rows as _text_rows
 
 TOOL = "heocr.pdf"
 AMOUNT_UNITS = frozenset("₪$€£%‰")
@@ -48,6 +48,7 @@ JOIN = 3.0  # pt: collinear pieces closer than this are one line
 COVER = 0.6  # a boundary exists when a ruling covers this share of the cell edge
 MIN_GAP = 6.0  # pt: grid lines closer than this are one line (cells drawn as separate boxes double each border)
 FULL_ROW = 0.8  # row by row: a band boundary is a ruling across this share of the table's width
+UNRULED_BODY_LINES = 5  # a ruled row holding this many text rows in a column has no row rulings: its rows are unruled
 INSIDE = 1.0  # pt: a character belongs to a cell when its centre is this far inside or more
 THIN_FILL = 4.0  # pt: a filled, unstroked subpath at most this thick is a border; a thicker one is shading
 
@@ -470,6 +471,31 @@ def _rows_independent(hs: list[Rule], vs: list[Rule], xs: list[float], ys: list[
     return Table([left, ys[0], right, ys[-1]], rows, ["table_rows_independent"], list(xs))
 
 
+def _release_unruled_body(table: Table, inside: list[Atom]) -> Table:
+    """A table drawn with ruled columns and a ruled header but **no rules between its body rows** comes out of the
+    grid as one tall row. Such a row is not a cell: the table stops above it, and its text lines are left to the
+    side-by-side row pass (D3c), which continues a ruled table's columns over unruled rows. A row counts as tall when
+    one of its cells holds at least ``UNRULED_BODY_LINES`` text rows of the layer."""
+    if len(table.rows) < 2 or "tableformer_proposed" in table.flags or table.ink is not None:
+        return table
+    last = table.rows[-1]
+    boxes = [cell["box"] for cell in last if cell["box"] and not cell["placeholder"]]
+    if not boxes or any(cell["rowspan"] != 1 for cell in last):
+        return table
+    top = min(b[1] for b in boxes)
+    heights = sorted(a.y1 - a.y0 for a in inside if not a.is_space)
+    if not heights:
+        return table
+    median = heights[len(heights) // 2]
+    deep = 0
+    for box in boxes:
+        mine = [a for a in inside if not a.is_space and _within(a, box, 0.0)]
+        deep = max(deep, len(_text_rows(mine, median)) if mine else 0)
+    if deep < UNRULED_BODY_LINES:
+        return table
+    return Table([table.bbox[0], table.bbox[1], table.bbox[2], top], table.rows[:-1], [*table.flags, "table_body_unruled"], table.xs, table.ink)
+
+
 def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: bool, repairs_on: bool = True) -> tuple[list[Block], list[Atom], int, int, list[list[float]]]:
     """(table blocks, the atoms left for lines, characters placed in cells, grids rejected, each block's column positions)."""
     remaining = list(atoms)
@@ -483,6 +509,8 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
         inside = [a for a in remaining if _within(a, table.bbox, 0.0)]
         if not any(not a.is_space for a in inside):
             continue  # a frame or a drawing, not a table of this layer's text
+        table = _release_unruled_body(table, inside)
+        inside = [a for a in inside if _within(a, table.bbox, 0.0)]
         proposed = "tableformer_proposed" in table.flags
         if not proposed and _crosses_text(table, inside):
             # Real table rulings never cut through characters: these are underlines, form lines
