@@ -61,6 +61,11 @@ def _label8(ink):
     ndimage = _scipy()
     if ndimage is not None:
         return ndimage.label(ink, structure=np.ones((3, 3)))
+    return _label8_runs(ink)
+
+
+def _label8_runs(ink):
+    """``_label8`` without SciPy: the runs of set pixels in each row, joined where they touch (diagonally too)."""
     height, width = ink.shape
     y, edge = np.nonzero(np.diff(np.pad(ink, ((0, 0), (1, 1))).astype(np.int8), axis=1))
     y, left, right = y[::2], edge[::2], edge[1::2]  # runs [left, right) of row y, in raster order
