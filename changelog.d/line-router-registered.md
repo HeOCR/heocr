@@ -1,1 +1,0 @@
-- **The line router file ships in the wheel.** `heocr_line_router.onnx` (186 KB, Apache-2.0, notice `NOTICE.heocr_line_router`) is in the repository and in every install, so the line router of 0.4.21 works out of the box; the release checks its sha256 like the other own files.
