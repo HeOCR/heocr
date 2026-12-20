@@ -43,6 +43,7 @@ import re
 from statistics import mean
 
 from heocr.contract import Block, Line, Page, Unread, time_up
+from heocr.ocr import line_router
 
 WEAK_SCORE = 0.5  # the router's line score under which a line-crop reading counts as weak (the print line reading may replace it)
 MIN_LINE_ASPECT = 1.0  # width over height: an image read as at most one line outside the line-crop route is looked at again only when this wide (DEV, 12-10)
@@ -56,6 +57,7 @@ SCORED_CROP_HANDWRITING_SURE = 0.86  # minimum handwriting confidence to overrid
 POINTED_SHARE = 0.5  # a print reading with points on at least this share of its letters is pointed print, which the handwriting reader cannot write
 LOOSE_LINE = True  # a line-shaped image is looked at again whatever the print read looks like (see ``_one_line``, ``_line_count``)
 WEAK_COMPARE = True  # a weak print reading gives way to the handwriting reading unless the print line reader is surer
+ROUTER = True  # the line router (ocr/line_router.py) names more handwritten lines; without its file it says nothing
 LINE_SHAPED = 3.0  # width over height from which an image counts as line-shaped for the checks of ``LOOSE_LINE``
 SAME_LINE_OVERLAP = 0.3  # print "lines" of a line-shaped image whose vertical ranges overlap by this share of the shorter one are one line
 TOOL = "heocr-reader-handwriting v1.2"
@@ -166,6 +168,8 @@ def _one_line(doc, page: Page, text: str, lines: int, image) -> dict | None:
             # print readers read text that is not short for the ink: on a line-shaped image the handwriting reader is
             # still weighed against them (the surer reading wins; a pointed print reading is never replaced)
             return {"reason": "line_image_text", "weak": False}
+    if ROUTER and image.width >= MIN_LINE_ASPECT * image.height and line_router.handwritten_line(image):
+        return {"reason": "line_image_router", "weak": False}  # the router calls it one line of handwriting
     return None
 
 
