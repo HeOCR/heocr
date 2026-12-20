@@ -39,6 +39,18 @@ class WithoutRulingTest(unittest.TestCase):
         ImageDraw.Draw(image).rectangle([0, 10, 599, 50], fill=40)
         self.assertIsNone(without_ruling(image))
 
+    def test_a_thin_rule_in_a_tall_crop_is_left_alone(self):
+        image = Image.new("L", (1800, 240), 245)  # the rule is under a twentieth of the height: the crop reads fine as it is
+        ImageDraw.Draw(image).line([(0, 120), (1799, 120)], fill=150, width=2)
+        self.assertIsNone(without_ruling(image))
+
+    def test_many_painted_rows_are_no_ruling(self):
+        image = Image.new("L", (1800, 120), 245)
+        draw = ImageDraw.Draw(image)
+        for y in (30, 60, 90):
+            draw.line([(0, y), (1799, y)], fill=150, width=6)
+        self.assertIsNone(without_ruling(image))
+
     def test_a_page_shaped_image_is_not_touched(self):
         image = Image.new("L", (300, 400), 245)
         ImageDraw.Draw(image).line([(0, 100), (299, 100)], fill=150, width=2)
