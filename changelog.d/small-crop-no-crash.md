@@ -1,1 +1,0 @@
-- **A very small line image no longer crashes the reader.** A crop only a few pixels high (for example 31x20 px) gave the photo straightening step an empty cut and a division by zero; such pieces are now left as cut.
