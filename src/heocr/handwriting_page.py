@@ -541,7 +541,7 @@ def manuscript_config(reader_nc: bool | str | Path | None = None) -> "Handwritin
     """The default page route for manuscript pages: HeOCR's own segmenter (``heocr.models.HANDWRITING_SEGMENTER``, fetched
     the first time a page needs it), ``guarded`` mode (geometry gate, code screening, weak print reading and confident
     lines all required). ``reader_nc`` selects the opt-in NC line reader. With Kraken (the ``handwriting`` extra) the
-    segmenter runs in Kraken; without it, as the same network in ONNX Runtime when SciPy, scikit-image and Shapely are
+    segmenter runs in Kraken; without it, as the same network in ONNX Runtime when SciPy and NumPy are
     installed (the ``handwriting-lite`` extra); with neither, None: pages then read as print."""
     from importlib.util import find_spec
 
@@ -550,7 +550,7 @@ def manuscript_config(reader_nc: bool | str | Path | None = None) -> "Handwritin
     if find_spec("kraken") is not None:
         return HandwritingPageConfig("kraken-own", mode="guarded", segmenter_model=Path(SEGMENTER_FILE),
                                      segmenter_sha256=HANDWRITING_SEGMENTER.sha256, reader_nc=reader_nc or None)
-    if all(find_spec(name) is not None for name in ("numpy", "scipy", "skimage", "shapely", "onnxruntime")):
+    if all(find_spec(name) is not None for name in ("numpy", "scipy", "onnxruntime")):
         return HandwritingPageConfig("kraken-own", mode="guarded", segmenter_model=Path(SEGMENTER_ONNX_FILE),
                                      segmenter_sha256=HANDWRITING_SEGMENTER_ONNX.sha256, reader_nc=reader_nc or None)
     return None

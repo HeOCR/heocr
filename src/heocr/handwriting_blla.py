@@ -1,733 +1,882 @@
-# Vendored from Kraken 7.2 (kraken/lib/segmentation.py), Apache-2.0, Copyright 2019 Benjamin Kiessling.
-# https://github.com/mittagessen/kraken  Only the baseline vectorisation and polygon environment code is kept; the
-# PyTorch ridge-filter branch and the reading-order code are removed, so this module needs no PyTorch and no Kraken
-# (numpy, scipy, scikit-image, shapely, Pillow). Behaviour is otherwise unchanged; the parity check against Kraken
-# is tests/test_handwriting_segmenter_onnx.py and tasks/hw-onnx-seg-parity.
-"""Post-processing of the baseline segmenter's heat maps: baselines, polygons, regions (Kraken 7.2, vendored)."""
+# Baseline and polygon post-processing for the handwriting segmenter, written for NumPy and SciPy only.
+#
+# It follows the algorithm of Kraken 7.2 (kraken/lib/segmentation.py, Apache-2.0, Copyright 2019 Benjamin Kiessling,
+# https://github.com/mittagessen/kraken): the ridge filter, the baseline tracing and the seam-carving polygon are
+# Kraken's. The pieces Kraken takes from scikit-image and Shapely (skeleton, flood fill between end points,
+# Douglas-Peucker, polygon tests, intersections, offsets) are rewritten here in small plain functions on arrays, so the
+# whole module can be ported line by line to Kotlin and Swift. The thinning table, the line drawing, the Douglas-Peucker
+# arithmetic, the flood-fill order and the Sobel and affine definitions follow scikit-image 0.26 (BSD-3-Clause,
+# Copyright the scikit-image contributors) so that the baselines come out the same as Kraken's. The line polygons are
+# computed with simpler operations than Shapely's and agree with Kraken's closely, not exactly. Tests:
+# tests/test_handwriting_segmenter_onnx.py.
+"""Post-processing of the baseline segmenter's heat maps into baselines, line polygons and regions.
+
+The input is the network's output at page scale: three probability maps (start separator, end separator, baseline)
+and a region map. The steps, in order:
+
+1. ``vectorize_lines``: ridge filter of the baseline map (``_sato``), threshold, skeleton (``_skeletonize``), end
+   points of the skeleton, flood fill from the end points over the skeleton (``_skeleton_paths``), Douglas-Peucker
+   (``_simplify``), extension of the ends to the blob outline (``_extend_boundaries``), orientation by the separator maps.
+2. ``vectorize_regions``: connected blobs of the region map, their outline (``boundary_tracing``), Douglas-Peucker.
+3. ``calculate_polygonal_environment``: for each baseline, rays up and down to the nearest other line (``_calc_roi``),
+   a seam through the image gradient on each side (``_calc_seam``), and the polygon between the two seams
+   (``_extract_patch``).
+
+Coordinates are (x, y) unless a function says (row, column).
+"""
+import heapq
 import logging
 import math
-from collections import defaultdict
-from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Optional, TypeVar, Union
 
 import numpy as np
-import shapely
-import shapely.geometry as geom
 from PIL import Image, ImageDraw
-from PIL.Image import Resampling, Transform
-from scipy.ndimage import binary_erosion, distance_transform_cdt, gaussian_filter, maximum_filter, affine_transform
+from scipy.ndimage import (
+    affine_transform,
+    binary_erosion,
+    correlate1d,
+    distance_transform_cdt,
+    find_objects,
+    gaussian_filter,
+    maximum_filter,
+)
+from scipy.ndimage import label as _label
 from scipy.signal import convolve2d
-from shapely.ops import nearest_points, unary_union
-from shapely.validation import explain_validity
-from skimage import draw
-from skimage.filters import sobel
-from skimage.graph import MCP_Connect
-from skimage.measure import approximate_polygon, label, regionprops
-from skimage.morphology import skeletonize
-from skimage.transform import AffineTransform
 
-_T_pil_or_np = TypeVar("_T_pil_or_np", Image.Image, np.ndarray)
 logger = logging.getLogger("heocr.handwriting_blla")
 _MOORE_OPS = ((-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1))
+_EIGHT = np.ones((3, 3), dtype=int)
 
-def boundary_tracing(region):
+
+# ---- small geometry helpers ---------------------------------------------------------------------------------------
+
+
+def _label8(mask):
+    """Connected components with 8-neighbourhood: (labels, [(label, coords (row, column) array)])."""
+    labels, count = _label(mask, structure=_EIGHT)
+    blobs = []
+    for index, box in enumerate(find_objects(labels), start=1):
+        if box is None:
+            continue
+        coords = np.argwhere(labels[box] == index) + (box[0].start, box[1].start)
+        blobs.append((index, coords))
+    return labels, blobs
+
+
+def _simplify(points, tolerance, closed=False):
+    """Douglas-Peucker: keep the end points; keep the point farthest from the chord while it is more than `tolerance` away.
+
+    The distance is to the chord as a segment (to the nearer end beyond its ends); the points are (row, column) or (x, y), the
+    arithmetic follows scikit-image's approximate_polygon so that borderline points are kept or cut alike. With ``closed`` the ring is first cut at
+    the vertex farthest from the first one.
     """
-    Find coordinates of the region's boundary. The region must not have isolated
-    points.
+    pts = np.asarray(points, dtype=float)
+    n = len(pts)
+    if n < 3 or tolerance <= 0:
+        return pts
+    keep = np.zeros(n, dtype=bool)
+    keep[[0, n - 1]] = True
+    stack = [(0, n - 1)]
+    if closed:
+        split = int(np.argmax(np.linalg.norm(pts - pts[0], axis=1)))
+        keep[split] = True
+        stack = [(0, split), (split, n - 1)]
+    while stack:
+        i, j = stack.pop()
+        if j <= i + 1:
+            continue
+        a, b = pts[i], pts[j]
+        d = _point_segment_distance(pts[i + 1:j], a, b)
+        if d.max() > tolerance:
+            k = i + 1 + int(np.argmax(d))
+            keep[k] = True
+            stack += [(i, k), (k, j)]
+    return pts[keep]
 
-    Code copied from
-    https://github.com/machine-shop/deepwings/blob/master/deepwings/method_features_extraction/image_processing.py#L185
 
-    Args:
-        region: object obtained with skimage.measure.regionprops().
+def _point_segment_distance(points, a, b):
+    """Distance of points to the segment a-b: perpendicular to the line through a and b for points whose projection falls
+    within the segment, else the distance to the nearer end (same arithmetic as scikit-image's approximate_polygon)."""
+    dr, dc = b - a
+    angle = -np.arctan2(dr, dc)
+    offset = a[1] * np.sin(angle) + a[0] * np.cos(angle)
+    d0, d1 = points - a, points - b
+    inside = ((d0 @ (dr, dc)) > 0) & ((-(d1 @ (dr, dc))) > 0)
+    perpendicular = np.abs(points[:, 0] * np.cos(angle) + points[:, 1] * np.sin(angle) - offset)
+    ends = np.minimum(np.hypot(*d0.T), np.hypot(*d1.T))
+    return np.where(inside, perpendicular, ends)
 
-    Returns:
-        list of coordinates of pixels in the boundary.
+
+def _length(line):
+    line = np.asarray(line, dtype=float)
+    return float(np.linalg.norm(np.diff(line, axis=0), axis=1).sum())
+
+
+def _interpolate(line, distances):
+    """Points at the given distances along a polyline."""
+    line = np.asarray(line, dtype=float)
+    steps = np.linalg.norm(np.diff(line, axis=0), axis=1)
+    along = np.concatenate(([0.0], np.cumsum(steps)))
+    distances = np.clip(np.asarray(distances, dtype=float), 0, along[-1])
+    i = np.clip(np.searchsorted(along, distances, side="right") - 1, 0, len(steps) - 1)
+    t = (distances - along[i]) / np.where(steps[i] == 0, 1, steps[i])
+    return line[i] + t[:, None] * (line[i + 1] - line[i])
+
+
+def _despike(ring):
+    """Remove one-pixel-wide spurs from a traced outline: where the walk goes out along a pixel line and back the same
+    way (a, b, a), both steps are cut, until none is left."""
+    points = [tuple(p) for p in ring.tolist()]
+    while True:
+        kept = []
+        for p in points:
+            if len(kept) >= 2 and kept[-2] == p:
+                kept.pop()
+            else:
+                kept.append(p)
+        while len(kept) >= 3 and kept[-2] == kept[0]:
+            kept.pop()
+        if len(kept) == len(points):
+            return np.array(kept)
+        points = kept
+
+
+def _area(polygon):
+    """Signed area of a closed ring (shoelace)."""
+    x, y = np.asarray(polygon, dtype=float).T
+    return float((x * np.roll(y, -1) - np.roll(x, -1) * y).sum() / 2)
+
+
+def _cross(a, b):
+    return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+
+
+def _on_boundary(points, polygon, eps=1e-9):
+    """Points that lie on the outline of the polygon (within eps)."""
+    points = np.atleast_2d(np.asarray(points, dtype=float))
+    polygon = np.asarray(polygon, dtype=float)
+    a, b = polygon, np.roll(polygon, -1, axis=0)
+    seg = b - a
+    length2 = (seg * seg).sum(-1)
+    safe = np.where(length2 == 0, 1.0, length2)
+    t = np.clip(((points[:, None, :] - a[None]) * seg[None]).sum(-1) / safe, 0, 1)
+    t = np.where(length2 == 0, 0.0, t)
+    nearest = a[None] + t[..., None] * seg[None]
+    return (np.linalg.norm(points[:, None, :] - nearest, axis=-1) <= eps).any(axis=1)
+
+
+def _inside(points, polygon):
+    """Even-odd point-in-polygon test, boundary excluded or included as it falls; see `_covers`."""
+    points = np.atleast_2d(np.asarray(points, dtype=float))
+    polygon = np.asarray(polygon, dtype=float)
+    x, y = points[:, 0:1], points[:, 1:2]
+    x1, y1 = polygon[:, 0], polygon[:, 1]
+    x2, y2 = np.roll(x1, -1), np.roll(y1, -1)
+    straddle = ((y1 <= y) & (y2 > y)) | ((y2 <= y) & (y1 > y))
+    dy = np.where(y2 == y1, 1.0, y2 - y1)
+    crossing = x1 + (y - y1) * (x2 - x1) / dy
+    return ((straddle & (x < crossing)).sum(axis=1) % 2) == 1
+
+
+def _contains(polygon, points):
+    """Points strictly inside the polygon (shapely ``contains`` for points)."""
+    points = np.atleast_2d(np.asarray(points, dtype=float))
+    return _inside(points, polygon) & ~_on_boundary(points, polygon)
+
+
+def _covers(polygon, points):
+    """Points inside the polygon or on its outline."""
+    points = np.atleast_2d(np.asarray(points, dtype=float))
+    return _inside(points, polygon) | _on_boundary(points, polygon)
+
+
+def _segments_cross(a0, a1, b0, b1):
+    """Boolean matrix: segment i of A (a0[i]-a1[i]) meets segment j of B (touching counts)."""
+    a0, a1, b0, b1 = (np.asarray(v, dtype=float) for v in (a0, a1, b0, b1))
+    r = (a1 - a0)[:, None, :]
+    s = (b1 - b0)[None, :, :]
+    d = b0[None, :, :] - a0[:, None, :]
+    denom = _cross(r, s)
+    parallel = denom == 0
+    safe = np.where(parallel, 1.0, denom)
+    t = _cross(d, s) / safe
+    u = _cross(d, r) / safe
+    hit = ~parallel & (t >= 0) & (t <= 1) & (u >= 0) & (u <= 1)
+    # collinear overlap
+    collinear = parallel & (_cross(d, r) == 0)
+    rr = (r * r).sum(-1)
+    safe_rr = np.where(rr == 0, 1.0, rr)
+    t0 = (d * r).sum(-1) / safe_rr
+    t1 = t0 + (s * r).sum(-1) / safe_rr
+    overlap = collinear & (np.maximum(t0, t1) >= 0) & (np.minimum(t0, t1) <= 1)
+    return hit | overlap
+
+
+def _polyline_meets_polygon(polygon, line):
+    """True when a polyline shares a point with the polygon (shapely ``polygon.intersects(line)``)."""
+    polygon = np.asarray(polygon, dtype=float)
+    line = np.asarray(line, dtype=float)
+    if _covers(polygon, line).any():
+        return True
+    return bool(_segments_cross(line[:-1], line[1:], polygon, np.roll(polygon, -1, axis=0)).any())
+
+
+def _is_simple_polygon(points):
+    """A closed ring without self-intersection (touching only at neighbouring edges' shared vertices)."""
+    pts = np.asarray(points, dtype=float)
+    if len(pts) > 1 and (pts[0] == pts[-1]).all():
+        pts = pts[:-1]
+    n = len(pts)
+    if n < 3:
+        return False
+    a0, a1 = pts, np.roll(pts, -1, axis=0)
+    crossing = _segments_cross(a0, a1, a0, a1)
+    neighbours = np.zeros((n, n), dtype=bool)
+    for i in range(n):
+        neighbours[i, i] = neighbours[i, (i + 1) % n] = neighbours[i, (i - 1) % n] = True
+    if (crossing & ~neighbours).any():
+        return False
+    # edges that share a vertex must not overlap each other
+    for i in range(n):
+        j = (i + 1) % n
+        u, v = a1[i] - a0[i], a1[j] - a0[j]
+        if _cross(u, v) == 0 and u @ v < 0:
+            return False
+    twice = (pts[:, 0] * np.roll(pts[:, 1], -1) - np.roll(pts[:, 0], -1) * pts[:, 1]).sum()
+    return twice != 0
+
+
+# ---- step 1: baselines ---------------------------------------------------------------------------------------------
+
+
+def boundary_tracing(coords):
+    """Moore-neighbour trace of the outline of one blob, as (row, column) pixels. ``coords`` are the blob's pixels.
+
+    The blob must not have isolated points. The walk starts at the upper-left pixel and stops when it returns to the
+    start pixel arriving from the start's backtrack pixel. Code from
+    https://github.com/machine-shop/deepwings (as in Kraken).
     """
-
-    # creating the binary image with 1px zero padding on every side so that
-    # neighborhood lookups never run off the array (negative indices would
-    # otherwise wrap around to the opposite edge).
-    coords = region.coords
     mins = np.amin(coords, axis=0)
     maxs = np.amax(coords, axis=0)
     binary = np.zeros((maxs[0] - mins[0] + 3, maxs[1] - mins[1] + 3), dtype=np.uint8)
     y = coords[:, 0] - mins[0] + 1
     x = coords[:, 1] - mins[1] + 1
-    binary[tuple([y, x])] = 1
-
-    # initialization
-    # starting point is the most upper left point
+    binary[y, x] = 1
     idx_start = 0
-    while True:  # asserting that the starting point is not isolated
+    while True:
         start = (int(y[idx_start]), int(x[idx_start]))
-        focus_start = binary[start[0] - 1:start[0] + 2, start[1] - 1:start[1] + 2]
-        if np.sum(focus_start) > 1:
+        if binary[start[0] - 1:start[0] + 2, start[1] - 1:start[1] + 2].sum() > 1:
             break
         idx_start += 1
-
-    # Determining backtrack pixel for the first element
-    if (binary[start[0] + 1, start[1]] == 0 and binary[start[0] + 1, start[1] - 1] == 0):
+    if binary[start[0] + 1, start[1]] == 0 and binary[start[0] + 1, start[1] - 1] == 0:
         backtrack_start = (start[0] + 1, start[1])
     else:
         backtrack_start = (start[0], start[1] - 1)
-
-    # the walk runs on plain python ints as a numpy call per pixel is slow
     rows = binary.tolist()
-    current = start
-    backtrack = backtrack_start
-    boundary = []
-
+    current, backtrack, boundary = start, backtrack_start, []
     while True:
         cy, cx = current
         neighbors = [(cy + dy, cx + dx) for dy, dx in _MOORE_OPS]
-        # sort neighborhood clockwise starting at the backtrack pixel
         i = neighbors.index(backtrack)
         neighbors = neighbors[i:] + neighbors[:i]
-        # first foreground pixel in the neighborhood
         idx = next((k for k, (ny, nx) in enumerate(neighbors) if rows[ny][nx]), 0)
         boundary.append(current)
         backtrack = neighbors[idx - 1]
         current = neighbors[idx]
-
         if current == start and backtrack == backtrack_start:
             break
-
     return np.array(boundary) + [mins[0] - 1, mins[1] - 1]
 
-def _extend_boundaries(baselines, bin_bl_map):
-    # find baseline blob boundaries
-    labelled = label(bin_bl_map)
-    boundaries = []
-    for x in regionprops(labelled):
-        try:
-            # skip lines with very small bounding polygons
-            if x.area < 6:
-                logger.info(f'Skipping baseline extension for very small blob of area {x.area}')
-                continue
-            b = boundary_tracing(x)
-            if len(b) > 3:
-                boundaries.append(geom.Polygon(b).simplify(0.01).buffer(0))
-        except Exception as e:
-            logger.warning(f'Boundary tracing failed in baseline elongation: {e}')
-            continue
 
-    # extend lines to polygon boundary
-    for bl in baselines:
-        ls = geom.LineString(bl)
-        try:
-            boundary_pol = next(filter(lambda x: x.contains(ls), boundaries))
-        except Exception:
-            continue
-        # 'left' side
-        if boundary_pol.contains(geom.Point(bl[0])):
-            l_point = boundary_pol.boundary.intersection(geom.LineString([(bl[0][0] - 10 * (bl[1][0] - bl[0][0]),
-                                                                           bl[0][1] - 10 * (bl[1][1] - bl[0][1])), bl[0]]))
-            if l_point.geom_type != 'Point':
-                bl[0] = np.array(nearest_points(geom.Point(bl[0]), boundary_pol)[1].coords[0], 'int').tolist()
-            else:
-                bl[0] = np.array(l_point.coords[0], 'int').tolist()
-        # 'right' side
-        if boundary_pol.contains(geom.Point(bl[-1])):
-            r_point = boundary_pol.boundary.intersection(geom.LineString([(bl[-1][0] - 10 * (bl[-2][0] - bl[-1][0]),
-                                                                           bl[-1][1] - 10 * (bl[-2][1] - bl[-1][1])), bl[-1]]))
-            if r_point.geom_type != 'Point':
-                bl[-1] = np.array(nearest_points(geom.Point(bl[-1]), boundary_pol)[1].coords[0], 'int').tolist()
-            else:
-                bl[-1] = np.array(r_point.coords[0], 'int').tolist()
-    return baselines
-
-class LineMCP(MCP_Connect):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.connections = dict()
-        self.scores = defaultdict(lambda: np.inf)
-
-    def create_connection(self, id1, id2, pos1, pos2, cost1, cost2):
-        k = (min(id1, id2), max(id1, id2))
-        s = cost1 + cost2
-        if self.scores[k] > s:
-            self.connections[k] = (pos1, pos2, s)
-            self.scores[k] = s
-
-    def get_connections(self):
-        results = []
-        for k, (pos1, pos2, s) in self.connections.items():
-            results.append(np.concatenate([self.traceback(pos1), self.traceback(pos2)[::-1]]))
-        return results
-
-    def goal_reached(self, int_index, float_cumcost):
-        return 2 if float_cumcost else 0
-
-def _sato_scale(x, sigma, gauss):
-    """
-    Sato tubeness of a single scale as computed by skimage.
-    """
-    sd = sigma / math.sqrt(2)
-    gr, gc = gauss(x, sd, (1, 0)), gauss(x, sd, (0, 1))
-    hrr, hrc, hcc = gauss(gr, sd, (1, 0)), gauss(gr, sd, (0, 1)), gauss(gc, sd, (0, 1))
-    largest = (hrr + hcc) / 2 + (hrc ** 2 + ((hrr - hcc) / 2) ** 2) ** 0.5
-    return sigma ** 2 * largest.clip(min=0)
-
-def _gaussian_kernel1d(sigma: float, order: int, radius: int) -> np.ndarray:
-    """
-    Gaussian (order 0) or its first derivative (order 1) flipped for
-    correlation.
-    """
+def _gaussian_kernel1d(sigma, order, radius):
     x = np.arange(-radius, radius + 1)
     phi = np.exp(-0.5 / sigma ** 2 * x ** 2)
     phi /= phi.sum()
     return (phi if order == 0 else -x / sigma ** 2 * phi)[::-1].copy()
 
-def _sato(im: np.ndarray, num_threads: Optional[int] = 1) -> np.ndarray:
-    """
-    Sato filter. A fairly verbatim reimplementation of `skimage.filters.sato`
-    but with truncation at 8 std (Kraken 7.2, CPU path).
-    """
-    sigmas = range(1, 10, 2)
-    def gauss(t, sd, orders):
-        return gaussian_filter(t, sd, order=orders, mode='constant', truncate=8)
 
+def _sato(im):
+    """Ridge filter (Sato tubeness, bright ridges negated as Kraken does) at scales 1, 3, 5, 7, 9; maximum over scales.
+
+    One scale: Hessian of the Gaussian-smoothed image at sigma / sqrt(2), its larger eigenvalue (clipped at 0) times sigma squared.
+    """
     x = -im.astype(np.float32, copy=False)
-    num_threads = len(sigmas) if num_threads is None else min(len(sigmas), num_threads)
-    with ThreadPoolExecutor(num_threads) as executor:
-        return np.maximum.reduce(list(executor.map(lambda sigma: _sato_scale(x, sigma, gauss), sigmas)))
+    best = None
+    for sigma in range(1, 10, 2):
+        sd = sigma / math.sqrt(2)
 
-def vectorize_lines(im: np.ndarray, threshold: float = 0.17, min_length=5,
-                    text_direction: str = 'horizontal', max_endpoints: int = 400,
-                    num_threads: Optional[int] = 1):
+        def gauss(t, orders):
+            return gaussian_filter(t, sd, order=orders, mode="constant", truncate=8)
+
+        gr, gc = gauss(x, (1, 0)), gauss(x, (0, 1))
+        hrr, hrc, hcc = gauss(gr, (1, 0)), gauss(gr, (0, 1)), gauss(gc, (0, 1))
+        largest = (hrr + hcc) / 2 + (hrc ** 2 + ((hrr - hcc) / 2) ** 2) ** 0.5
+        scale = sigma ** 2 * largest.clip(min=0)
+        best = scale if best is None else np.maximum(best, scale)
+    return best
+
+
+_ZHANG_LUT = np.array([
+    0, 0, 0, 1, 0, 0, 1, 3, 0, 0, 3, 1, 1, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 3, 0, 3, 3,
+    0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 3, 0, 2, 2,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 3, 0, 2, 0,
+    0, 0, 3, 1, 0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+    3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 3, 1, 3, 0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 3, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 3, 3, 0, 1, 0, 0, 0, 0, 2, 2, 0, 0, 2, 0, 0, 0,
+], dtype=np.uint8)
+
+
+def _skeletonize(mask):
+    """Zhang-Suen thinning of a boolean image, as scikit-image does it (so the skeletons agree pixel for pixel).
+
+    Every foreground pixel gets a code from its 8 neighbours (NW 1, N 2, NE 4, E 8, SE 16, S 32, SW 64, W 128); the table
+    gives that neighbourhood a class 0 (keep), 1, 2 or 3 (removable). Pass one removes classes 1 and 3, pass two classes
+    2 and 3, both judged on the image as it was before the pass; repeat until a round removes nothing.
     """
-    Vectorizes lines from a binarized array.
+    img = np.pad(np.asarray(mask, dtype=np.uint8), 1)
+    steps = ((-1, -1, 1), (-1, 0, 2), (-1, 1, 4), (0, 1, 8), (1, 1, 16), (1, 0, 32), (1, -1, 64), (0, -1, 128))
+    removed = True
+    while removed:
+        removed = False
+        for removable in ((1, 3), (2, 3)):
+            r, c = np.nonzero(img)
+            code = sum(img[r + dr, c + dc].astype(np.int32) * weight for dr, dc, weight in steps)
+            drop = np.isin(_ZHANG_LUT[code], removable)
+            if drop.any():
+                img[r[drop], c[drop]] = 0
+                removed = True
+    return img[1:-1, 1:-1].astype(bool)
 
-    Args:
-        im (np.ndarray): Array of shape (3, H, W) with the first dimension
-                         being probabilities for (start_separators,
-                         end_separators, baseline).
-        threshold (float): Threshold for baseline blob detection.
-        min_length (int): Minimal length of output baselines.
-        text_direction (str): Base orientation of the text line (horizontal or
-                              vertical).
-        max_endpoints (int): Maximum number of skeleton endpoints before
-                             noisy skeleton components are filtered. The MCP
-                             path algorithm creates O(n²) connections between
-                             endpoints within connected components, so large
-                             endpoint counts cause excessive memory use.
-        num_threads: Maximum number of threads for the ridge filter on the
-                     CPU.
 
-    Returns:
-        [[x0, y0, ... xn, yn], [xm, ym, ..., xk, yk], ... ]
-        A list of lists containing the points of all baseline polylines.
+def _skeleton_paths(skeleton, endpoints):
+    """Flood fill from every end point over the skeleton, all fronts growing together; where two fronts meet, the
+    two half paths back to their end points form one path. Returns a list of (row, column) paths.
+
+    Every skeleton pixel is taken from a waiting list once. The pixel taken is the first one waiting; the last waiting
+    pixel is moved into the place it leaves; its unvisited skeleton neighbours (offsets in raster order) join the end of
+    the list and belong to its front. A visited pixel next to a pixel of another front gives a path between the two
+    end points; the first such meeting of a pair is kept. Background pixels are put on the list too (they only matter for
+    where the list ends). For a single line the order does not matter; where a skeleton branches or loops it picks
+    one of several equally short routes, and this order is the one scikit-image's flood fill uses, so the picks agree with Kraken.
     """
-    if text_direction not in ['horizontal', 'vertical']:
+    height, width = skeleton.shape
+    offsets = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
+    waiting, place, front, parent = [], {}, {}, {}
+    ready = []  # (place, pixel) of waiting skeleton pixels; the smallest place is the next to take
+    for index, (r, c) in enumerate(endpoints.tolist()):
+        place[(r, c)] = len(waiting)
+        waiting.append((r, c))
+        heapq.heappush(ready, (place[(r, c)], (r, c)))
+        front[(r, c)], parent[(r, c)] = index, None
+    visited, best = set(), {}
+    while ready:
+        slot, u = heapq.heappop(ready)
+        if place.get(u) != slot:
+            continue
+        last = waiting.pop()
+        del place[u]
+        if last != u:
+            waiting[slot] = last
+            place[last] = slot
+            if skeleton[last]:
+                heapq.heappush(ready, (slot, last))
+        visited.add(u)
+        for dr, dc in offsets:
+            n = (u[0] + dr, u[1] + dc)
+            if not (0 <= n[0] < height and 0 <= n[1] < width):
+                continue
+            if n in visited:
+                if front[n] != front[u]:
+                    best.setdefault((min(front[u], front[n]), max(front[u], front[n])), (u, n))
+            elif n not in place:
+                place[n] = len(waiting)
+                waiting.append(n)
+                if skeleton[n]:
+                    front[n], parent[n] = front[u], u
+                    heapq.heappush(ready, (place[n], n))
+
+    def trace(pos):
+        path = []
+        while pos is not None:
+            path.append(pos)
+            pos = parent[pos]
+        return path[::-1]
+
+    return [np.array(trace(u) + trace(n)[::-1]) for u, n in best.values()]
+
+
+def _extend_boundaries(baselines, bin_bl_map):
+    """Move the end points of each baseline (row, column) out to the outline of the blob that contains it.
+
+    The outline of every blob with 6 or more pixels is traced. For a baseline inside one outline, each end that lies in
+    its interior is pushed backwards along the first (last) segment, up to 10 segment lengths, to the single
+    place where that line crosses the outline (truncated to whole pixels). With none or several crossings the end stays.
+    """
+    _, blobs = _label8(bin_bl_map)
+    outlines = []
+    for _, coords in blobs:
+        if len(coords) < 6:
+            continue
+        try:
+            trace = boundary_tracing(coords)
+        except Exception as error:
+            logger.warning("Boundary tracing failed in baseline elongation: %s", error)
+            continue
+        trace = _despike(trace)
+        if len(trace) > 3 and _area(trace) != 0:
+            outlines.append(trace.astype(float))
+    for baseline in baselines:
+        pts = np.array(baseline, dtype=float)
+        outline = next((o for o in outlines if _within_box(o, pts) and _line_within(o, pts)), None)
+        if outline is None:
+            continue
+        for end, neighbour, index in ((0, 1, 0), (-1, -2, -1)):
+            tip = pts[end]
+            if not _contains(outline, tip)[0]:
+                continue
+            hits = _outline_crossings(outline, tip + 10 * (tip - pts[neighbour]), tip)
+            if hits is not None and len(hits) == 1:
+                baseline[index] = np.array(hits[0], dtype=int).tolist()
+    return baselines
+
+
+def _line_within(polygon, points):
+    """True when a polyline stays inside the polygon: its vertices are inside or on the outline and no segment
+    crosses the outline from one side to the other."""
+    if not _covers(polygon, points).all():
+        return False
+    a0, a1 = points[:-1], points[1:]
+    b0, b1 = polygon, np.roll(polygon, -1, axis=0)
+
+    def side(p, q, r):
+        return np.sign(_cross(q - p, r - p))
+
+    s1 = side(a0[:, None], a1[:, None], b0[None])
+    s2 = side(a0[:, None], a1[:, None], b1[None])
+    s3 = side(b0[None], b1[None], a0[:, None])
+    s4 = side(b0[None], b1[None], a1[:, None])
+    return not ((s1 * s2 < 0) & (s3 * s4 < 0)).any()
+
+
+def _within_box(polygon, points):
+    return bool((points.min(axis=0) >= polygon.min(axis=0)).all() and (points.max(axis=0) <= polygon.max(axis=0)).all())
+
+
+def _outline_crossings(outline, p, q):
+    """Distinct points where segment p-q meets a closed outline; None when the segment runs along an edge."""
+    a0, a1 = outline, np.roll(outline, -1, axis=0)
+    r, s = q - p, a1 - a0
+    denom = _cross(r, s)
+    d = a0 - p
+    parallel = denom == 0
+    if (parallel & (_cross(d, r) == 0) & _segments_cross(p[None], q[None], a0, a1)[0]).any():
+        return None
+    safe = np.where(parallel, 1.0, denom)
+    t = _cross(d, s) / safe
+    u = _cross(d, r) / safe
+    ok = ~parallel & (t >= 0) & (t <= 1) & (u >= 0) & (u <= 1)
+    points = p + t[ok, None] * r
+    if len(points) == 0:
+        return points
+    _, first = np.unique(np.round(points, 9), axis=0, return_index=True)
+    return points[np.sort(first)]
+
+
+def vectorize_lines(im, threshold=0.17, min_length=5, text_direction="horizontal", max_endpoints=400):
+    """Baselines from the maps (start separator, end separator, baseline), each array (H, W).
+
+    Returns a list of polylines of (x, y) points, each oriented by the separator maps (else left to right or top to bottom).
+    """
+    if text_direction not in ("horizontal", "vertical"):
         raise ValueError(f'Invalid text direction "{text_direction}"')
-
-    # split into baseline and separator map
-    st_map = im[0]
-    end_map = im[1]
-    bl_map = im[2]
-    bl_map = _sato(bl_map, num_threads=num_threads)
+    st_map, end_map, bl_map = im[0], im[1], _sato(im[2])
     bin_bl_map = bl_map > threshold
-    line_skel = skeletonize(bin_bl_map)
-    # find end points
+    skeleton = _skeletonize(bin_bl_map)
     kernel = np.array([[1, 1, 1], [1, 10, 1], [1, 1, 1]])
-    line_extrema = np.transpose(np.where((convolve2d(line_skel, kernel, mode='same') == 11) * line_skel))
-
-    if len(line_extrema) > max_endpoints:
-        _MAX_ENDPOINTS_PER_CC = 10
-        skel_labels = label(line_skel)
-        extrema_cc = skel_labels[line_extrema[:, 0], line_extrema[:, 1]]
-        cc_ids, cc_counts = np.unique(extrema_cc, return_counts=True)
-        ep_count_map = dict(zip(cc_ids.tolist(), cc_counts.tolist()))
-
-        valid_ccs = {cid for cid, cnt in ep_count_map.items() if cnt <= _MAX_ENDPOINTS_PER_CC}
-
-        remaining_eps = sum(ep_count_map[c] for c in valid_ccs)
-        if remaining_eps > max_endpoints:
-            cc_sizes = np.bincount(skel_labels.ravel())
-            sorted_ccs = sorted(valid_ccs, key=lambda c: cc_sizes[c], reverse=True)
-            budget_ccs = set()
-            budget = 0
-            for cc_id in sorted_ccs:
-                ep = ep_count_map[cc_id]
-                if budget + ep > max_endpoints:
-                    break
-                budget_ccs.add(cc_id)
-                budget += ep
-            valid_ccs = budget_ccs
-
-        mask = np.isin(extrema_cc, list(valid_ccs))
-        n_before = len(line_extrema)
-        line_extrema = line_extrema[mask]
-        logger.info(f'Filtered {n_before - len(line_extrema)} endpoints from '
-                    f'{len(cc_ids) - len(valid_ccs)} skeleton components '
-                    f'({n_before} -> {len(line_extrema)} endpoints)')
-
-    if len(line_extrema) < 2:
+    endpoints = np.transpose(np.where((convolve2d(skeleton, kernel, mode="same") == 11) * skeleton))
+    if len(endpoints) > max_endpoints:
+        endpoints = _limit_endpoints(skeleton, endpoints, max_endpoints)
+    if len(endpoints) < 2:
         return []
-
-    mcp = LineMCP(~line_skel)
-    try:
-        mcp.find_costs(line_extrema)
-    except ValueError:
-        return []
-
-    lines = [approximate_polygon(line, 3).tolist() for line in mcp.get_connections()]
-    # extend baselines to blob boundary
+    lines = [_simplify(path, 3).astype(int).tolist() for path in _skeleton_paths(skeleton, endpoints)]
     lines = _extend_boundaries(lines, bin_bl_map)
-
-    # orient lines
     f_st_map = maximum_filter(st_map, size=20)
     f_end_map = maximum_filter(end_map, size=20)
-
-    oriented_lines = []
+    oriented = []
     for bl in lines:
-        l_end = tuple(bl[0])
-        r_end = tuple(bl[-1])
-        if f_st_map[l_end] - f_end_map[l_end] > 0.2 and f_st_map[r_end] - f_end_map[r_end] < -0.2:
+        left, right = tuple(bl[0]), tuple(bl[-1])
+        if f_st_map[left] - f_end_map[left] > 0.2 and f_st_map[right] - f_end_map[right] < -0.2:
             pass
-        elif f_st_map[l_end] - f_end_map[l_end] < -0.2 and f_st_map[r_end] - f_end_map[r_end] > 0.2:
+        elif f_st_map[left] - f_end_map[left] < -0.2 and f_st_map[right] - f_end_map[right] > 0.2:
             bl = bl[::-1]
-        else:
-            if text_direction == 'horizontal':
-                logger.debug('Insufficient marker confidences in output. Defaulting to horizontal upright line.')
-                if bl[0][1] > bl[-1][1]:
-                    bl = bl[::-1]
-            else:
-                logger.debug('Insufficient marker confidences in output. Defaulting to top-to-bottom line.')
-                if bl[0][0] > bl[-1][0]:
-                    bl = bl[::-1]
-        if geom.LineString(bl).length >= min_length:
-            oriented_lines.append([x[::-1] for x in bl])
-    return oriented_lines
+        elif text_direction == "horizontal":
+            if bl[0][1] > bl[-1][1]:
+                bl = bl[::-1]
+        elif bl[0][0] > bl[-1][0]:
+            bl = bl[::-1]
+        if _length(bl) >= min_length:
+            oriented.append([p[::-1] for p in bl])
+    return oriented
 
-def vectorize_regions(im: np.ndarray, threshold: float = 0.5):
+
+def _limit_endpoints(skeleton, endpoints, max_endpoints, per_component=10):
+    """Drop noisy skeleton pieces (more than `per_component` end points), then the smallest ones above the budget."""
+    labels, _ = _label(skeleton, structure=_EIGHT)
+    owner = labels[endpoints[:, 0], endpoints[:, 1]]
+    ids, counts = np.unique(owner, return_counts=True)
+    count_of = dict(zip(ids.tolist(), counts.tolist()))
+    valid = {i for i, n in count_of.items() if n <= per_component}
+    if sum(count_of[i] for i in valid) > max_endpoints:
+        sizes = np.bincount(labels.ravel())
+        budget, chosen = 0, set()
+        for i in sorted(valid, key=lambda i: sizes[i], reverse=True):
+            if budget + count_of[i] > max_endpoints:
+                break
+            chosen.add(i)
+            budget += count_of[i]
+        valid = chosen
+    return endpoints[np.isin(owner, list(valid))]
+
+
+# ---- step 2: regions -----------------------------------------------------------------------------------------------
+
+
+def vectorize_regions(im, threshold=0.5):
+    """Region outlines from one probability map: a list of closed rings of (x, y) points, each simplified at 10 pixels.
+
+    A blob that lies inside the outline of another is merged into it (dropped).
     """
-    Vectorizes lines from a binarized array.
+    _, blobs = _label8(im > threshold)
+    rings = []
+    for _, coords in blobs:
+        trace = boundary_tracing(coords)
+        if len(trace) > 2:
+            rings.append(trace.astype(float))
+    kept = [r for i, r in enumerate(rings) if not any(i != j and _contains(o, r[0])[0] for j, o in enumerate(rings))]
+    out = []
+    for ring in kept:
+        closed = np.vstack([ring, ring[:1]])
+        out.append(_simplify(closed, 10, closed=True).astype(np.uint)[:, [1, 0]].tolist())
+    return out
 
-    Args:
-        im (np.ndarray): Array of shape (H, W) with the first dimension
-                         being a probability distribution over the region.
-        threshold (float): Threshold for binarization
 
-    Returns:
-        [[x0, y0, ... xn, yn], [xm, ym, ..., xk, yk], ... ]
-        A list of lists containing the region polygons.
-    """
-    bin = im > threshold
-    labelled = label(bin)
-    boundaries = []
-    for x in regionprops(labelled):
-        boundary = boundary_tracing(x)
-        if len(boundary) > 2:
-            boundaries.append(geom.Polygon(boundary))
-    # merge regions that overlap
-    boundaries = unary_union(boundaries)
-    # simplify them afterwards
-    if boundaries.geom_type == 'Polygon':
-        boundaries = [boundaries.boundary.simplify(10)]
-    else:
-        boundaries = [x.boundary.simplify(10) for x in boundaries.geoms]
-    return [np.array(x.coords, dtype=np.uint)[:, [1, 0]].tolist() for x in boundaries]
+def is_in_region(line, region):
+    """True when the midpoint of a baseline (x, y points) is inside the region polygon."""
+    mid = _interpolate(line, [_length(line) / 2])
+    return bool(_contains(np.asarray(region, dtype=float), mid)[0])
 
-def _rotate(image: _T_pil_or_np,
-            angle: float,
-            center: Any,
-            scale: float,
-            cval: int = 0,
-            order: int = 0) -> tuple[AffineTransform, _T_pil_or_np]:
-    """
-    Rotate an image at an angle with optional scaling
 
-    Args:
-        image (PIL.Image.Image or (H, W) np.ndarray): Input image
-        angle (float): Angle in radians
-        center (tuple): unused
-        scale (float): x-Axis scaling factor
-        cval (int): Padding value
-        order (int): Interpolation order
-    Returns:
-        A tuple containing the transformation matrix and the rotated image.
-    Note: this function is much faster applied on PIL images than on numpy ndarrays.
-    """
-    if isinstance(image, Image.Image):
-        rows, cols = image.height, image.width
-    else:
-        rows, cols = image.shape
-        assert image.ndim == 2, 'Image must be 2D'
+def scale_regions(regions, scale):
+    if isinstance(scale, float):
+        scale = (scale, scale)
+    return [(np.array(region) * scale).astype("uint").tolist() for region in regions]
 
-    tform = AffineTransform(rotation=angle, scale=(1 / scale, 1))
-    corners = np.array([
-        [0, 0],
-        [0, rows - 1],
-        [cols - 1, rows - 1],
-        [cols - 1, 0]
-    ])
-    corners = tform.inverse(corners)
-    minc = corners[:, 0].min()
-    minr = corners[:, 1].min()
-    maxc = corners[:, 0].max()
-    maxr = corners[:, 1].max()
-    out_rows = maxr - minr + 1
-    out_cols = maxc - minc + 1
+
+def scale_polygonal_lines(lines, scale):
+    if isinstance(scale, float):
+        scale = (scale, scale)
+    return [((np.array(bl) * scale).astype("int").tolist(), (np.array(pl) * scale).astype("int").tolist())
+            for bl, pl in lines]
+
+
+# ---- step 3: polygons ----------------------------------------------------------------------------------------------
+
+
+def sobel(image):
+    """Gradient magnitude of Sobel edges (images in [0, 1] as floats; integers are divided by 255), as scikit-image."""
+    image = np.asarray(image)
+    image = image.astype(np.float32) / 255 if image.dtype.kind in "ui" else image.astype(np.float32, copy=False)
+    smooth, edge = np.array([1, 2, 1]) / 4, np.array([1, 0, -1])
+    horizontal = correlate1d(correlate1d(image, edge, axis=0, mode="reflect"), smooth, axis=1, mode="reflect")
+    vertical = correlate1d(correlate1d(image, edge, axis=1, mode="reflect"), smooth, axis=0, mode="reflect")
+    return np.sqrt((horizontal ** 2 + vertical ** 2) / 2)
+
+
+class _Affine:
+    """The scale-then-rotate-then-translate matrix used to level a line patch (scikit-image ``AffineTransform``)."""
+
+    def __init__(self, rotation, scale, translation=(0.0, 0.0)):
+        sx, sy = scale
+        c, s = math.cos(rotation), math.sin(rotation)
+        self.params = np.array([[sx * c, -sy * s, translation[0]], [sx * s, sy * c, translation[1]], [0, 0, 1]])
+
+    def __call__(self, points):
+        points = np.asarray(points, dtype=float)
+        return points @ self.params[:2, :2].T + self.params[:2, 2]
+
+    def inverse(self, points):
+        return (np.asarray(points, dtype=float) - self.params[:2, 2]) @ np.linalg.inv(self.params[:2, :2]).T
+
+
+def _rotate(image, angle, scale, cval):
+    """Rotate a 2-D array by `angle` radians with x scaled by 1 / scale, padded with `cval`; returns (transform, image)."""
+    rows, cols = image.shape
+    tform = _Affine(angle, (1 / scale, 1))
+    corners = tform.inverse(np.array([[0, 0], [0, rows - 1], [cols - 1, rows - 1], [cols - 1, 0]]))
+    minc, minr = corners[:, 0].min(), corners[:, 1].min()
+    out_rows, out_cols = corners[:, 1].max() - minr + 1, corners[:, 0].max() - minc + 1
     output_shape = tuple(int(o) for o in np.around((out_rows, out_cols)))
-    # fit output image in new shape
-    translation = tform([[minc, minr]])
-    tform = AffineTransform(rotation=angle, scale=(1 / scale, 1), translation=[f for f in translation.flatten()])
+    tform = _Affine(angle, (1 / scale, 1), tform([[minc, minr]])[0])
+    swapped = tform.params[[1, 0, 2], :][:, [1, 0, 2]]
+    return tform, affine_transform(image, swapped[:2, :2], offset=swapped[:2, 2], output_shape=output_shape,
+                                   cval=cval, order=0, mode="grid-constant")
 
-    if isinstance(image, Image.Image):
-        # PIL is much faster than scipy
-        pdata = tform.params.flatten().tolist()[:6]
-        resample = {0: Resampling.NEAREST, 1: Resampling.BILINEAR, 2: Resampling.BICUBIC, 3: Resampling.BICUBIC}.get(order, Resampling.NEAREST)
-        return tform, image.transform(output_shape[::-1], Transform.AFFINE, data=pdata, resample=resample, fillcolor=cval)
-
-    # params for scipy
-    # swap X and Y axis for scipy
-    pdata = tform.params[[1, 0, 2], :][:, [1, 0, 2]]
-    # grid-constant gives the same output as skimage's warp() with
-    # mode='constant' for order=0
-    return tform, affine_transform(image, pdata[:2, :2], offset=pdata[:2, 2], output_shape=output_shape, cval=cval, order=order, mode='grid-constant')
 
 def _ray_intersect_boundaries(rays, direction, aabb):
-    """
-    Computes the points where rays starting inside an AABB anchored at (0,0)
-    exit it.
-    """
+    """Where rays that start inside the box [0, aabb] leave it."""
     t = np.min([((aabb[i] if d > 0 else 0) - rays[:, i]) / d for i, d in enumerate(direction) if d != 0], axis=0)
     return rays + direction * np.maximum(t, 0)[:, None]
 
-def _calc_seam(baseline, polygon, angle, im_feats, bias=150):
-    """
-    Calculates seam between baseline and ROI boundary on one side.
 
-    Adds a baseline-distance-weighted bias to the feature map, masks
-    out the bounding polygon and rotates the line so it is roughly
-    level.
+def _bresenham(p0, p1):
+    """Pixels (row array, column array) of the integer line from p0 to p1 (both (row, column)); Bresenham's algorithm
+    stepping along the longer axis, as scikit-image's ``draw.line``."""
+    (r0, c0), (r1, c1) = (int(v) for v in p0), (int(v) for v in p1)
+    dr, dc = abs(r1 - r0), abs(c1 - c0)
+    sr, sc = (1 if r1 > r0 else -1), (1 if c1 > c0 else -1)
+    steep = dr > dc
+    r, c = r0, c0
+    if steep:
+        r, c, dr, dc, sr, sc = c, r, dc, dr, sc, sr
+    d = 2 * dr - dc
+    rows, cols = [], []
+    for _ in range(dc):
+        rows.append(c if steep else r)
+        cols.append(r if steep else c)
+        while d >= 0:
+            r += sr
+            d -= 2 * dc
+        c += sc
+        d += 2 * dr
+    rows.append(r1)
+    cols.append(c1)
+    return np.array(rows), np.array(cols)
+
+
+def make_polygonal_mask(polygon, shape):
+    mask = Image.new("L", shape, 0)
+    ImageDraw.Draw(mask).polygon([tuple(p) for p in polygon.astype(int).tolist()], fill=255, width=2)
+    return mask
+
+
+def _calc_seam(baseline, polygon, angle, im_feats, bias=150):
+    """Cheapest path through the gradient map, left to right along a baseline, inside a polygon.
+
+    The patch around the polygon gets a penalty growing with the distance from the baseline, everything outside the
+    polygon is blocked, and the patch is rotated level (and shrunk to at most 600 pixels along the line). A dynamic
+    programme then finds, column by column, the path that moves at most one row per column and costs least; its row is
+    clipped to one standard deviation around its mean and rotated back.
     """
     MASK_VAL = 99999
     c_min, c_max = int(polygon[:, 0].min()), int(polygon[:, 0].max())
     r_min, r_max = int(polygon[:, 1].min()), int(polygon[:, 1].max())
     patch = im_feats[r_min:r_max + 2, c_min:c_max + 2].copy()
-    # bias feature matrix by distance from baseline
     mask = np.ones_like(patch)
-    for line_seg in zip(baseline[:-1] - (c_min, r_min), baseline[1:] - (c_min, r_min)):
-        line_locs = draw.line(line_seg[0][1],
-                              line_seg[0][0],
-                              line_seg[1][1],
-                              line_seg[1][0])
-        mask[line_locs] = 0
+    for a, b in zip(baseline[:-1] - (c_min, r_min), baseline[1:] - (c_min, r_min)):
+        rr, cc = _bresenham((a[1], a[0]), (b[1], b[0]))
+        ok = (rr >= 0) & (rr < mask.shape[0]) & (cc >= 0) & (cc < mask.shape[1])
+        mask[rr[ok], cc[ok]] = 0
     dist_bias = distance_transform_cdt(mask)
-    # absolute mask
     mask = np.array(make_polygonal_mask(polygon - (c_min, r_min), patch.shape[::-1])) <= 128
-    # dilate mask to compensate for aliasing during rotation
     mask = binary_erosion(mask, border_value=True, iterations=2)
-    # combine weights with features
     patch[mask] = MASK_VAL
-    patch += (dist_bias * (np.mean(patch[patch != MASK_VAL]) / bias))
+    patch += dist_bias * (np.mean(patch[patch != MASK_VAL]) / bias)
     extrema = baseline[(0, -1), :] - (c_min, r_min)
-    # scale line image to max 600 pixel width along the line
     extent = (c_max - c_min) if abs(np.cos(angle)) >= abs(np.sin(angle)) else (r_max - r_min)
-    scale = min(1.0, 600 / extent)
-    tform, rotated_patch = _rotate(patch,
-                                   angle,
-                                   center=extrema[0],
-                                   scale=scale,
-                                   cval=MASK_VAL)
-    # ensure to cut off padding after rotation
-    x_offsets = np.sort(np.around(tform.inverse(extrema)[:, 0]).astype('int'))
-    rotated_patch = rotated_patch[:, x_offsets[0]:x_offsets[1] + 1]
-    # infinity pad for seamcarve
-    rotated_patch = np.pad(rotated_patch, ((1, 1), (0, 0)), mode='constant', constant_values=np.inf)
-    r, c = rotated_patch.shape
-    # fold into shape (c, r-2 3)
-    A = np.lib.stride_tricks.as_strided(rotated_patch,
-                                        (c, r - 2, 3),
-                                        (rotated_patch.strides[1],
-                                         rotated_patch.strides[0],
-                                         rotated_patch.strides[0]))
-    B = rotated_patch[1:-1, 1:].swapaxes(0, 1)
-    backtrack = np.zeros_like(B, dtype='int')
-    T = np.empty((B.shape[1]), 'f')
-    R = np.arange(-1, len(T) - 1)
-    for i in np.arange(c - 1):
-        A[i].min(1, T)
-        backtrack[i] = A[i].argmin(1) + R
-        B[i] += T
-    # backtrack
+    tform, rotated = _rotate(patch, angle, min(1.0, 600 / extent), MASK_VAL)
+    x_offsets = np.sort(np.around(tform.inverse(extrema)[:, 0]).astype("int"))
+    rotated = rotated[:, x_offsets[0]:x_offsets[1] + 1]
+    rotated = np.pad(rotated, ((1, 1), (0, 0)), mode="constant", constant_values=np.inf)
+    rows, cols = rotated.shape
+    back = np.zeros((cols, rows - 2), dtype=int)
+    column = rotated[1:-1, 0].copy()
+    for i in range(1, cols):
+        window = np.stack([np.concatenate([[np.inf], column[:-1]]), column, np.concatenate([column[1:], [np.inf]])])
+        best = window.argmin(0)
+        back[i] = best + np.arange(-1, rows - 3)
+        column = window.min(0) + rotated[1:-1, i]
     seam = []
-    j = np.argmin(rotated_patch[1:-1, -1])
-    for i in range(c - 2, -2, -1):
-        seam.append((i + x_offsets[0] + 1, j))
-        j = backtrack[i, j]
+    j = int(np.argmin(column))
+    for i in range(cols - 1, -1, -1):
+        seam.append((i + x_offsets[0], j))
+        j = back[i, j]
     seam = np.array(seam)[::-1]
-    seam_mean = seam[:, 1].mean()
-    seam_std = seam[:, 1].std()
-    seam[:, 1] = np.clip(seam[:, 1], seam_mean - seam_std, seam_mean + seam_std)
-    # rotate back
-    seam = tform(seam).astype('int')
-    # filter out seam points in masked area of original patch/in padding
+    mean, std = seam[:, 1].mean(), seam[:, 1].std()
+    seam[:, 1] = np.clip(seam[:, 1], mean - std, mean + std)
+    seam = tform(seam).astype("int")
     seam = seam[seam.min(axis=1) >= 0, :]
     m = (seam < mask.shape[::-1]).T
     seam = seam[np.logical_and(m[0], m[1]), :]
     seam = seam[np.invert(mask[seam.T[1], seam.T[0]])]
-    seam += (c_min, r_min)
-    return seam
+    return seam + (c_min, r_min)
 
-def _extract_patch(env_up, env_bottom, baseline, offset_baseline, end_points, dir_vec, topline, offset, im_feats, bounds):
-    """
-    Calculate a line image patch from a ROI and the original baseline.
+
+def _first_hits(origins, ends, polylines, grow=1.0):
+    """For each ray origin -> end, the first point where it meets the outline of the polylines thickened by `grow`
+    pixels (the outline on the side of the origin, rounded at the vertices), or the end of the ray when it meets none."""
+    walls = [np.asarray(p, dtype=float) for p in polylines]
+    a = np.concatenate([p[:-1] for p in walls])
+    b = np.concatenate([p[1:] for p in walls])
+    vertices = np.concatenate(walls)
+    seg = b - a
+    length = np.linalg.norm(seg, axis=1)
+    live = length > 0
+    a, seg, length = a[live], seg[live], length[live]
+    normal = np.stack([-seg[:, 1], seg[:, 0]], axis=1) / length[:, None]
+    origins = np.asarray(origins, dtype=float)
+    ends = np.asarray(ends, dtype=float)
+    r = (ends - origins)[:, None, :]
+    # straight parts: the segment moved `grow` pixels to either side (a ray that starts within `grow` of the segment
+    # leaves its band through the far side)
+    rr = np.where((r * r).sum(-1) == 0, 1.0, (r * r).sum(-1))
+    eps = 1e-9
+    t_line = np.full((len(origins), len(a)), np.inf)
+    for sign in (1.0, -1.0):
+        d = a[None] + sign * grow * normal[None] - origins[:, None, :]
+        denom = _cross(r, seg[None])
+        safe = np.where(denom == 0, 1.0, denom)
+        t = _cross(d, seg[None]) / safe
+        u = _cross(d, r) / safe
+        t_line = np.minimum(t_line, np.where((denom != 0) & (t >= -eps) & (t <= 1 + eps) & (u >= -eps) & (u <= 1 + eps), t, np.inf))
+        # a ray that runs along the thickened outline meets it where the shared stretch begins
+        along = (np.abs(denom) <= eps) & (np.abs(_cross(d, seg[None])) <= eps * length[None])
+        t0 = (d * r).sum(-1) / rr
+        t1 = ((d + seg[None]) * r).sum(-1) / rr
+        overlap = along & (np.maximum(t0, t1) >= -eps) & (np.minimum(t0, t1) <= 1 + eps)
+        t_line = np.minimum(t_line, np.where(overlap, np.maximum(np.minimum(t0, t1), 0), np.inf))
+    t_line = t_line.min(axis=1)
+    # rounded parts: circles of radius `grow` around every vertex; the first crossing into one
+    vertices = np.unique(vertices, axis=0)
+    w = origins[:, None, :] - vertices[None]
+    qa = (r * r).sum(-1)
+    qb = 2 * (w * r).sum(-1)
+    qc = (w * w).sum(-1) - grow ** 2
+    disc = qb ** 2 - 4 * qa * qc
+    root = (-qb - np.sqrt(np.maximum(disc, 0))) / np.where(qa == 0, 1.0, 2 * qa)
+    t_round = np.where((disc >= 0) & (root >= -eps) & (root <= 1 + eps), root, np.inf).min(axis=1)
+    t = np.minimum(t_line, t_round)
+    hit = np.isfinite(t)
+    out = ends.copy()
+    out[hit] = origins[hit] + np.maximum(t[hit], 0)[:, None] * (ends - origins)[hit]
+    return out
+
+
+def _calc_roi(line, bounds, others, p_dir):
+    """The region around a baseline: from points every 10 pixels along it, rays up and down (perpendicular to its mean
+    direction) end at the page border or at the first other line (baselines, region outlines) met on that side."""
+    length = _length(line)
+    ip_line = np.vstack([line[0], _interpolate(line, np.arange(10, length - 1, 10)), line[-1]])
+    up = _ray_intersect_boundaries(ip_line, (p_dir * (-1, 1))[::-1], bounds + 1).astype("int")
+    down = _ray_intersect_boundaries(ip_line, (p_dir * (1, -1))[::-1], bounds + 1).astype("int")
+    upper_polygon = np.vstack([ip_line, up[::-1]])
+    bottom_polygon = np.vstack([ip_line, down[::-1]])
+    in_upper = [_polyline_meets_polygon(upper_polygon, o) for o in others]
+    in_bottom = [_polyline_meets_polygon(bottom_polygon, o) and not u for o, u in zip(others, in_upper)]
+    walls_up = [up] + [o for o, hit in zip(others, in_upper) if hit]
+    walls_down = [down] + [o for o, hit in zip(others, in_bottom) if hit]
+    env_up = _first_hits(ip_line, up, walls_up)
+    env_down = _first_hits(ip_line, down, walls_down)
+    return np.array(env_up, dtype="uint"), np.array(env_down, dtype="uint"), ip_line
+
+
+def _offset_polyline(points, distance, side):
+    """The polyline moved sideways by `distance` (side 'right' of its direction in x-right/y-up axes, or 'left'), with
+    neighbouring offset segments joined at their intersection. None when the result would fold back on itself."""
+    pts = np.asarray(points, dtype=float)
+    keep = np.concatenate([[True], (np.diff(pts, axis=0) != 0).any(axis=1)])
+    pts = pts[keep]
+    if len(pts) < 2:
+        return pts
+    seg = np.diff(pts, axis=0)
+    unit = seg / np.linalg.norm(seg, axis=1)[:, None]
+    normal = np.stack([unit[:, 1], -unit[:, 0]], axis=1) if side == "right" else np.stack([-unit[:, 1], unit[:, 0]], axis=1)
+    out = [pts[0] + distance * normal[0]]
+    for k in range(1, len(pts) - 1):
+        a0, a1 = pts[k - 1] + distance * normal[k - 1], pts[k] + distance * normal[k - 1]
+        b0, b1 = pts[k] + distance * normal[k], pts[k + 1] + distance * normal[k]
+        denom = _cross(a1 - a0, b1 - b0)
+        vertex = pts[k] + distance * (normal[k - 1] + normal[k]) / 2
+        if denom != 0:
+            vertex = a0 + (a1 - a0) * (_cross(b0 - a0, b1 - b0) / denom)
+        if np.linalg.norm(vertex - pts[k]) > 4 * distance:
+            vertex = pts[k] + distance * (normal[k - 1] + normal[k]) / 2
+        out.append(vertex)
+    out.append(pts[-1] + distance * normal[-1])
+    out = np.array(out)
+    moved = np.diff(out, axis=0)
+    if ((moved * seg).sum(axis=1) <= 0).any():
+        return None
+    return out
+
+
+def _extract_patch(env_up, env_bottom, baseline, offset_baseline, end_points, dir_vec, offset, im_feats):
+    """The polygon of one line: a seam above it, a seam below it, joined at the baseline's ends.
+
+    The upper seam is cut between the offset baseline and the upper boundary, the lower one between the baseline and the
+    lower boundary. Both are simplified at 5 pixels and moved 4 pixels outwards; the polygon between them is then cut
+    to the region around the baseline (the two polygons from the baseline to the upper and lower boundary).
     """
     upper_polygon = np.concatenate((baseline, env_up[::-1]))
     bottom_polygon = np.concatenate((baseline, env_bottom[::-1]))
     upper_offset_polygon = np.concatenate((offset_baseline, env_up[::-1]))
-    bottom_offset_polygon = np.concatenate((offset_baseline, env_bottom[::-1]))
-
     angle = np.arctan2(dir_vec[1], dir_vec[0])
-    roi_polygon = unary_union([geom.Polygon(upper_polygon), geom.Polygon(bottom_polygon)])
-
-    if topline:
-        upper_seam = _calc_seam(baseline, upper_polygon, angle, im_feats)
-        bottom_seam = _calc_seam(offset_baseline, bottom_offset_polygon, angle, im_feats)
-    else:
-        upper_seam = _calc_seam(offset_baseline, upper_offset_polygon, angle, im_feats)
-        bottom_seam = _calc_seam(baseline, bottom_polygon, angle, im_feats)
-
-    upper_seam = geom.LineString(upper_seam).simplify(5)
-    bottom_seam = geom.LineString(bottom_seam).simplify(5)
-
-    # ugly workaround against GEOM parallel_offset bug creating a
-    # MultiLineString out of offset LineString
-    if upper_seam.parallel_offset(offset // 2, side='right').geom_type == 'MultiLineString' or offset == 0:
-        upper_seam = np.array(upper_seam.coords, dtype=int)
-    else:
-        upper_seam = np.array(upper_seam.parallel_offset(offset // 2, side='right').coords, dtype=int)[::-1]
-    if bottom_seam.parallel_offset(offset // 2, side='left').geom_type == 'MultiLineString' or offset == 0:
-        bottom_seam = np.array(bottom_seam.coords, dtype=int)
-    else:
-        bottom_seam = np.array(bottom_seam.parallel_offset(offset // 2, side='left').coords, dtype=int)
-
-    # offsetting might produce bounds outside the image. Clip it to the image bounds.
+    upper_seam = _simplify(_calc_seam(offset_baseline, upper_offset_polygon, angle, im_feats), 5)
+    bottom_seam = _simplify(_calc_seam(baseline, bottom_polygon, angle, im_feats), 5)
+    if offset:
+        shifted = _offset_polyline(upper_seam, offset // 2, "right")
+        upper_seam = upper_seam if shifted is None else shifted
+        shifted = _offset_polyline(bottom_seam, offset // 2, "left")
+        bottom_seam = bottom_seam if shifted is None else shifted
+    upper_seam, bottom_seam = upper_seam.astype(int), bottom_seam.astype(int)
     polygon = np.concatenate(([end_points[0]], upper_seam, [end_points[-1]], bottom_seam[::-1]))
-    polygon = geom.Polygon(polygon)
-    if not polygon.is_valid:
+    if not _is_simple_polygon(polygon):
         polygon = np.concatenate(([end_points[-1]], upper_seam, [end_points[0]], bottom_seam))
-        polygon = geom.Polygon(polygon)
-    if not polygon.is_valid:
-        raise Exception(f'Invalid bounding polygon computed: {explain_validity(polygon)}')
-    polygon = np.array(roi_polygon.intersection(polygon).boundary.coords, dtype=int)
-    return polygon
+    if not _is_simple_polygon(polygon):
+        raise ValueError("Invalid bounding polygon computed")
+    return _clip_to_region(polygon, (upper_polygon, bottom_polygon))
 
-def _closest_intersects(pts, bounds_intersects, side, near=100):
+
+def _clip_to_region(polygon, regions, tolerance=1.0):
+    """The part of `polygon` inside the union of `regions`, as a closed outline of (x, y) integer points.
+
+    Both are filled as pixel masks in a window around them, the masks are combined, and the outline of the largest blob
+    left is traced and simplified at `tolerance` pixels.
     """
-    Returns for each ray pts[i] -> bounds_intersects[i] its intersection with
-    `side` that is closest to pts[i].
-    """
-    rays = shapely.linestrings(np.stack([pts, bounds_intersects], axis=1))
-    short_rays = shapely.linestrings(np.stack([pts, shapely.get_coordinates(shapely.line_interpolate_point(rays, near))], axis=1))
-    parts = shapely.get_parts(side)
-    ray_idx, part_idx = shapely.STRtree(parts).query(short_rays)
-    near_side = np.full(len(pts), None, dtype=object)
-    shapely.multilinestrings(parts[part_idx], indices=ray_idx, out=near_side)
-    inter = shapely.intersection(rays, near_side)
-    # distance is NaN for rays without crossings or parts close to them
-    redo =~(shapely.distance(shapely.points(pts), inter) <= near) | ~np.isin(shapely.get_type_id(inter), (0, 4, 7))
-    if redo.any():
-        inter[redo] = shapely.intersection(rays[redo], side)
-    # ray shorter than the boundary buffer, i.e. point on the page edge
-    empty = shapely.is_empty(inter)
-    invalid = ~empty & ~np.isin(shapely.get_type_id(inter), (0, 4, 7))
-    if invalid.any():
-        raise Exception(f'No intersection with boundaries. Shapely intersection object: {inter[invalid][0].wkt}')
-    out = bounds_intersects.astype(float)
-    out[~empty] = shapely.get_coordinates(shapely.shortest_line(shapely.points(pts[~empty]), inter[~empty]))[1::2]
-    return out
+    everything = np.vstack([polygon, *regions])
+    x0, y0 = np.maximum(np.floor(everything.min(axis=0)).astype(int) - 1, 0)
+    x1, y1 = np.ceil(everything.max(axis=0)).astype(int) + 2
 
-def _calc_roi(line, bounds, baselines, suppl_obj, p_dir):
-    # interpolate baseline
-    ls = geom.LineString(line)
-    ip_line = np.vstack([line[0],
-                         shapely.get_coordinates(shapely.line_interpolate_point(ls, np.arange(10, ls.length - 1, 10))),
-                         line[-1]])
-    upper_bounds_intersects = _ray_intersect_boundaries(ip_line, (p_dir * (-1, 1))[::-1], bounds + 1).astype('int')
-    bottom_bounds_intersects = _ray_intersect_boundaries(ip_line, (p_dir * (1, -1))[::-1], bounds + 1).astype('int')
-    # build polygon between baseline and bbox intersects
-    upper_polygon = geom.Polygon(np.vstack([ip_line, upper_bounds_intersects[::-1]]))
-    bottom_polygon = geom.Polygon(np.vstack([ip_line, bottom_bounds_intersects[::-1]]))
+    def fill(points):
+        image = Image.new("L", (x1 - x0, y1 - y0), 0)
+        ImageDraw.Draw(image).polygon([(float(x - x0), float(y - y0)) for x, y in points], fill=1)
+        return np.array(image, dtype=bool)
 
-    # select baselines at least partially in each polygon
-    adj_lines = [geom.LineString(adj_line) for adj_line in baselines + suppl_obj]
-    in_upper = shapely.intersects(upper_polygon, adj_lines)
-    in_bottom = shapely.intersects(bottom_polygon, adj_lines) & ~in_upper
-    side_a = unary_union([geom.LineString(upper_bounds_intersects)] + [x for x, s in zip(adj_lines, in_upper) if s]).buffer(1).boundary
-    side_b = unary_union([geom.LineString(bottom_bounds_intersects)] + [x for x, s in zip(adj_lines, in_bottom) if s]).buffer(1).boundary
+    inside = fill(polygon) & (fill(regions[0]) | fill(regions[1]))
+    _, blobs = _label8(inside)
+    if not blobs:
+        raise ValueError("Empty line polygon")
+    coords = max((b for _, b in blobs), key=len)
+    outline = boundary_tracing(coords)[:, ::-1] + (x0, y0)
+    return _simplify(np.vstack([outline, outline[:1]]), tolerance, closed=True).astype(int)
 
-    # find orthogonal (to linear regression) intersects with adjacent objects to complete roi
-    env_up = _closest_intersects(ip_line, upper_bounds_intersects, side_a)
-    env_bottom = _closest_intersects(ip_line, bottom_bounds_intersects, side_b)
-    return np.array(env_up, dtype='uint'), np.array(env_bottom, dtype='uint'), ip_line
 
-def calculate_polygonal_environment(im: Image.Image = None,
-                                    baselines: Sequence[Sequence[tuple[int, int]]] = None,
-                                    suppl_obj: Sequence[Sequence[tuple[int, int]]] = None,
-                                    im_feats: np.ndarray = None,
-                                    scale: tuple[int, int] = None,
-                                    topline: bool = False,
-                                    raise_on_error: bool = False):
-    """
-    Given a list of baselines and an input image, calculates a polygonal
-    environment around each baseline.
-
-    Args:
-        im: grayscale input image (mode 'L')
-        baselines: list of lists containing a single baseline per entry.
-        suppl_obj: list of lists containing additional polylines that should be
-                   considered hard boundaries for polygonizaton purposes. Can
-                   be used to prevent polygonization into non-text areas such
-                   as illustrations or to compute the polygonization of a
-                   subset of the lines in an image.
-        im_feats: An optional precomputed seamcarve energy map. Overrides data
-                  in `im`. The default map is `gaussian_filter(sobel(im), 2)`.
-        scale: A 2-tuple (h, w) containing optional scale factors of the input.
-               Values of 0 are used for aspect-preserving scaling. `None` skips
-               input scaling.
-        topline: Switch to change default baseline location for offset
-                 calculation purposes. If set to False, baselines are assumed
-                 to be on the bottom of the text line and will be offset
-                 upwards, if set to True, baselines are on the top and will be
-                 offset downwards. If set to None, no offset will be applied.
-        raise_on_error: Raises error instead of logging them when they are
-                        not-blocking
-    Returns:
-        list of lists of coordinates. If no polygonization could be compute for
-        a baseline `None` is returned instead.
-    """
-    if scale is not None and (scale[0] > 0 or scale[1] > 0):
-        w, h = im.size
-        oh, ow = scale
-        if oh == 0:
-            oh = int(h * ow / w)
-        elif ow == 0:
-            ow = int(w * oh / h)
-        im = im.resize((ow, oh))
-        scale = np.array((ow / w, oh / h))
-        # rescale baselines
-        baselines = [(np.array(bl) * scale).astype('int').tolist() for bl in baselines]
-        # rescale suppl_obj
-        if suppl_obj is not None:
-            suppl_obj = [(np.array(bl) * scale).astype('int').tolist() for bl in suppl_obj]
-
-    if im_feats is None:
-        bounds = np.array(im.size, dtype=float) - 1
-        im = np.array(im.convert('L'))
-        # compute image gradient
-        im_feats = gaussian_filter(sobel(im), 0.5)
-    else:
+def line_polygon(baseline, others, im_feats, offset=8):
+    """The polygon around one baseline (x, y points) given the other lines (`others`, polylines of x, y points that
+    must not be crossed) and the gradient map of the page. None when it cannot be computed."""
+    try:
         bounds = np.array(im_feats.shape[::-1], dtype=float) - 1
-
-    polygons = []
-    if suppl_obj is None:
-        suppl_obj = []
-
-    for idx, line in enumerate(baselines):
-        try:
-            end_points = (line[0], line[-1])
-            line = np.array(line, dtype=float)
-            offset = 8 if topline is not None else 0
-
-            # calculate magnitude-weighted average direction vector
-            lengths = np.linalg.norm(np.diff(line.T), axis=0)
-            p_dir = np.mean(np.diff(line.T) * lengths / lengths.sum(), axis=1)
-            p_dir = (p_dir.T / np.sqrt(np.sum(p_dir**2, axis=-1)))
-            env_up, env_bottom, ip_line = _calc_roi(line, bounds, baselines[:idx] + baselines[idx + 1:], suppl_obj, p_dir)
-            # offset line toward the text side, clamped to the ROI depth (e.g.
-            # for lines close to the page edge)
-            env, normal = (env_bottom, np.array((-p_dir[1], p_dir[0]))) if topline else (env_up, np.array((p_dir[1], -p_dir[0])))
-            depth = np.linalg.norm(env - ip_line, axis=1)
-            offset_line = ip_line + np.clip(np.minimum(offset, depth - 2), 0, None)[:, None] * normal
-
-            polygons.append(_extract_patch(env_up,
-                                           env_bottom,
-                                           line.astype('int'),
-                                           offset_line.astype('int'),
-                                           end_points,
-                                           p_dir,
-                                           topline,
-                                           offset,
-                                           im_feats,
-                                           bounds))
-        except Exception as e:
-            if raise_on_error:
-                raise
-            logger.warning(f'Polygonizer failed on line {idx}: {e}')
-            polygons.append(None)
-
-    if scale is not None:
-        polygons = [(np.array(pol) / scale).astype('uint').tolist() if pol is not None else None for pol in polygons]
-    return polygons
-
-def is_in_region(line: Union[geom.LineString, geom.Polygon], region: geom.Polygon) -> bool:
-    """
-    Tests if a line is inside a region, i.e. if the mid point of the baseline
-    is inside the region.
-
-    Args:
-        line: line geometry (LineString for baselines, Polygon for bboxes) to
-              test. Polygons are reduced to their centroid.
-        region: region to test against
-
-    Returns:
-        False if line is not inside region, True otherwise.
-    """
-    if isinstance(line, geom.Polygon):
-        return region.contains(line.centroid)
-    l_obj = line.interpolate(0.5, normalized=True)
-    return region.contains(l_obj)
-
-def scale_regions(regions: Sequence[tuple[list[int], list[int]]],
-                  scale: Union[float, tuple[float, float]]) -> Sequence[tuple[list, list]]:
-    """
-    Scales baselines/polygon coordinates by a certain factor.
-
-    Args:
-        lines: list of tuples containing the baseline and its polygonization.
-        scale: Scaling factor
-    """
-    if isinstance(scale, float):
-        scale = (scale, scale)
-    scaled_regions = []
-    for region in regions:
-        scaled_regions.append((np.array(region) * scale).astype('uint').tolist())
-    return scaled_regions
-
-def scale_polygonal_lines(lines: Sequence[tuple[list, list]], scale: Union[float, tuple[float, float]]) -> Sequence[tuple[list, list]]:
-    """
-    Scales baselines/polygon coordinates by a certain factor.
-
-    Args:
-        lines: list of tuples containing the baseline and its polygonization.
-        scale: Scaling factor
-    """
-    if isinstance(scale, float):
-        scale = (scale, scale)
-    scaled_lines = []
-    for line in lines:
-        bl, pl = line
-        scaled_lines.append(((np.array(bl) * scale).astype('int').tolist(),
-                             (np.array(pl) * scale).astype('int').tolist()))
-    return scaled_lines
-
-def make_polygonal_mask(polygon: np.ndarray, shape: tuple[int, int]) -> Image.Image:
-    """
-    Creates a mask from a polygon.
-
-    Args:
-        polygon: A polygon as a list of points.
-        shape: The shape of the mask to create.
-
-    Returns:
-        A PIL.Image.Image instance containing the mask.
-    """
-    mask = Image.new('L', shape, 0)
-    ImageDraw.Draw(mask).polygon([tuple(p) for p in polygon.astype(int).tolist()], fill=255, width=2)
-    return mask
+        end_points = (baseline[0], baseline[-1])
+        line = np.array(baseline, dtype=float)
+        lengths = np.linalg.norm(np.diff(line.T), axis=0)
+        p_dir = np.mean(np.diff(line.T) * lengths / lengths.sum(), axis=1)
+        p_dir = p_dir.T / np.sqrt(np.sum(p_dir ** 2, axis=-1))
+        env_up, env_bottom, ip_line = _calc_roi(line, bounds, others, p_dir)
+        normal = np.array((p_dir[1], -p_dir[0]))
+        depth = np.linalg.norm(env_up - ip_line, axis=1)
+        offset_line = ip_line + np.clip(np.minimum(offset, depth - 2), 0, None)[:, None] * normal
+        return _extract_patch(env_up, env_bottom, line.astype("int"), offset_line.astype("int"), end_points, p_dir,
+                              offset, im_feats)
+    except Exception as error:
+        logger.warning("Polygonizer failed: %s", error)
+        return None
