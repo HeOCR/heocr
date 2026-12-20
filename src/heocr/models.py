@@ -210,9 +210,9 @@ HANDWRITING_SEGMENTER_ONNX = ReleasedModel(
 # NC3 is a fine-tune of Mishkefet-v1 by Itay Inbar (CC BY-NC-SA 4.0). These five files stay out of the wheel
 # and "auto". Download with `heocr --download-model heocr-reader-handwriting-nc` and select with --hw-nc.
 HANDWRITING_NC = "heocr-reader-handwriting-nc"
-HANDWRITING_NC_VERSION = "v1.1"
+HANDWRITING_NC_VERSION = "v1.2"
 HANDWRITING_NC_LICENCE = "CC-BY-NC-SA-4.0"
-_NC_REVISION = "2b7e05d8982add1031f17e3fae540b100b55965d"
+_NC_REVISION = "ca2cfccdf67b68843cf34153d336eacd4ec89592"
 
 
 def _nc_file(role: str, sha256: str, size: int) -> ReleasedModel:
@@ -225,8 +225,8 @@ def _nc_file(role: str, sha256: str, size: int) -> ReleasedModel:
 
 # role (the file's name in the bundle) -> its released file
 HANDWRITING_NC_FILES: dict[str, ReleasedModel] = {
-    "backbone.fp16.onnx": _nc_file("backbone.fp16.onnx", "3fb4e87782bafb1b1eaf9f151ad04221e68b84961c32b273aed2aecb860feabb", 63_028_702),
-    "head.bin": _nc_file("head.bin", "ef331a30e77f52a28713873f2d59a2479a423c8a67ef533a95291957936b15f0", 406_308),
+    "backbone.fp16.onnx": _nc_file("backbone.fp16.onnx", "3da820c473c55b18f4a8d24ccf2cd7f3fcece4881c37d3b09234585429505bde", 63_009_183),
+    "head.bin": _nc_file("head.bin", "820f17fed6727e1244fc4f832fb5403b10bc89588410adb24db76e22de07fc5e", 406_308),
     "charlm.bin": _nc_file("charlm.bin", "085190280be0bd967cb0013ef29a6e2d3451d425a8a0f3d30344d8092e0763f4", 8_367_336),
     "words.bin": _nc_file("words.bin", "25de5455bc73a79d7cc63c205e0bc137ceab0f9c2dfe1496e93aef8abc7ebe61", 2_654_282),
     "charset.json": _nc_file("charset.json", "e366e47b758c0174cf281a502d4e7e8ec2953795e7b29506bff0292a44bfa9a1", 1_096),
