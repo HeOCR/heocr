@@ -139,7 +139,7 @@ class ReconsiderTest(TestCase):
         self.assertFalse(doc.pages[0].signals["print_line"]["chosen"])          # a line read well is not read again by it
 
     def test_without_a_print_line_reading_a_richer_or_sure_handwriting_reading_wins(self):
-        for written, confidence, chosen in (("שלום רב לכם", 0.6, True), ("שלום", 0.9, True), ("שלום", 0.8, False)):
+        for written, confidence, chosen in (("שלום רב לכם", 0.6, True), ("שלום", 0.9, True), ("שלום", 0.8, True)):  # no print line reading: a weak print reading gives way
             with self.subTest(written=written, confidence=confidence):
                 doc = document()
                 printed(doc, "ספר טוב", line_crop=True, score=0.4)                  # a weak line-crop reading
@@ -198,7 +198,7 @@ class ReconsiderTest(TestCase):
         self.assertFalse(doc.pages[0].signals["handwriting_lines"]["chosen"])
 
     def test_weak_print_line_keeps_the_richer_reading(self):
-        for written, chosen in (("שלום רב לכם", True), ("שלום רב", True), ("שלו רב", False), ("שלום", False), ("...", False)):
+        for written, chosen in (("שלום רב לכם", True), ("שלום רב", True), ("שלו רב", True), ("שלום", True), ("...", False)):
             with self.subTest(written=written):
                 doc = document()
                 printed(doc, "שלו רב", line_crop=True, score=0.3)
@@ -209,17 +209,22 @@ class ReconsiderTest(TestCase):
     def test_page_read_as_several_lines_is_not_read_again(self):
         doc = document()
         printed(doc, "ספר", line_crop=False)
-        doc.blocks[0].lines.append(Line("טוב", [0, 20, 300, 40]))
+        doc.blocks[0].lines[0].bbox = [0, 0, 300, 18]
+        doc.blocks[0].lines.append(Line("טוב", [0, 22, 300, 40]))  # two lines that do not overlap
         reader = StandIn("שלום רב לכם")
         self.run_with(doc, reader)
         self.assertEqual(reader.calls, 0)
 
-    def test_a_one_line_page_reading_that_holds_its_ink_is_not_read_again(self):
+    def test_a_one_line_page_reading_that_holds_its_ink_is_weighed_only_when_line_shaped(self):
         doc = document()
         printed(doc, "ספר טוב", line_crop=False)
-        self.run_with(doc, StandIn("שלום רב לכם", 0.95))
-        self.assertEqual(doc.blocks[0].text, "ספר טוב")
-        self.assertNotIn("handwriting_lines", doc.pages[0].signals)
+        self.run_with(doc, StandIn("שלום רב לכם", 0.95), image=line(600, 60))
+        self.assertEqual(doc.pages[0].signals["handwriting_lines"]["reason"], "line_image_text")  # a line-shaped image
+        square = document()
+        printed(square, "ספר טוב", line_crop=False)
+        self.run_with(square, StandIn("שלום רב לכם", 0.95), image=line(100, 60))
+        self.assertEqual(square.blocks[0].text, "ספר טוב")
+        self.assertNotIn("handwriting_lines", square.pages[0].signals)
 
     def test_a_one_line_page_reading_short_for_its_ink_is_kept_unless_the_handwriting_reading_is_richer_or_sure(self):
         doc = document()

@@ -158,11 +158,18 @@ def read_image(body: bytes, doc: Document) -> None:
             if handwriting_lines.read_auto_line(doc, page, line_frame, scale):
                 continue
         first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
-        if (frames == 1 and line_crop.accepts_settings(doc) and (band := line_crop.line_band(doc, frame, scale)) is not None
-                and line_crop.read_line_crop(doc, index, frame, scale, round(width, 2), round(height, 2), signals, flags, band)):
+        unruled = None
+        if frames == 1 and line_crop.accepts_settings(doc) and line_crop.line_band(doc, frame, scale) is None:
+            unruled = line_crop.without_ruling(frame)  # an image that already shows one clean band is left as it is
+        one_line = unruled if unruled is not None else frame
+        if unruled is not None:
+            signals["ocr_ruling_removed"] = True
+        if (frames == 1 and line_crop.accepts_settings(doc) and (band := line_crop.line_band(doc, one_line, scale)) is not None
+                and line_crop.read_line_crop(doc, index, one_line, scale, round(width, 2), round(height, 2), signals, flags, band)):
             if line_frame is not None:
-                handwriting_lines.reconsider(doc, index, line_frame, scale, first_block, first_unread, first_page)
+                handwriting_lines.reconsider(doc, index, one_line, scale, first_block, first_unread, first_page)
             continue
+        signals.pop("ocr_ruling_removed", None)  # the page reader reads the image as it came
         few, faded = None, None
         if not has_ink(frame):
             few = len(text_marks(frame))  # a page number or one short line is far less ink than has_ink asks for

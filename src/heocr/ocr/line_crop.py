@@ -13,6 +13,7 @@ from heocr.ocr.regions import MAX_RENDER_PIXELS, paper_level
 from heocr.ocr.tesseract import DEFAULT_PSM, OcrResult
 
 _SINGLE_LINE = 7
+_MIN_ASPECT = 3.0  # an image is read as one line when it is at least this many times as wide as it is high
 _RAW_LINE = 13
 _MIN_RAW_CONFIDENCE = 50
 _HEBREW_RUN = re.compile(r"([א-ת֑-ׇ]+)")
@@ -176,11 +177,17 @@ def _without_cut_neighbours(groups, rows, height):
 
 
 def text_band(image, *, veto: bool = True, allow_cut_neighbours: bool = True) -> tuple[int, int, int, int] | None:
-    """Bound the ink of one horizontal text band, in the original image pixels.
+    """Bound the ink of one horizontal text band, in the original image pixels (see ``band_and_reason``)."""
+    return band_and_reason(image, veto=veto, allow_cut_neighbours=allow_cut_neighbours)[0]
+
+
+def band_and_reason(image, *, veto: bool = True, allow_cut_neighbours: bool = True):
+    """Bound the ink of one horizontal text band, in the original image pixels, and say which test refused the image
+    ("" when a band is found; None for the band otherwise).
     ``veto=False`` skips the stacked-lines test (the band of 0.4.8).
     ``allow_cut_neighbours=False`` requires a band without detected text at its edges."""
-    if image.width < 3 * image.height or image.height < 5:
-        return None
+    if image.width < _MIN_ASPECT * image.height or image.height < 5:
+        return None, "aspect"
 
     import numpy as np
     from PIL import Image
@@ -191,14 +198,14 @@ def text_band(image, *, veto: bool = True, allow_cut_neighbours: bool = True) ->
     rows = ink.sum(axis=1)
     peak = int(rows.max())
     if peak < 2:
-        return None  # dust
+        return None, "dust"  # dust
     ink_columns = np.flatnonzero(ink.any(axis=0))
     ink_width = int(ink_columns[-1] - ink_columns[0]) + 1
     if peak >= .8 * ink_width and _ruling(rows, ink_width):
-        return None  # a ruling across the content, even on a page with wide blank margins
+        return None, "ruling"  # a ruling across the content, even on a page with wide blank margins
     occupied = np.flatnonzero(rows >= max(2, .08 * peak))
     if len(occupied) < 3:
-        return None
+        return None, "few_rows"
     # Ignore an isolated row of specks, but don't merge two bodies of text
     # separated by the whitespace between lines.
     groups = np.split(occupied, np.flatnonzero(np.diff(occupied) > max(2, .06 * sample.height)) + 1)
@@ -207,11 +214,11 @@ def text_band(image, *, veto: bool = True, allow_cut_neighbours: bool = True) ->
     if allow_cut_neighbours:
         groups, cut = _without_cut_neighbours(groups, rows, sample.height)
     if len(groups) != 1 or (veto and _stacked_lines(sample)):
-        return None
+        return None, "groups_or_stacked"
     if _lines_under_speckle(image):
-        return None  # lines on speckled paper, joined by the speckle
+        return None, "speckle"  # lines on speckled paper, joined by the speckle
     if _lines_on_aged_paper(sample):
-        return None  # lines on aged paper, joined by its texture, stains or uneven light
+        return None, "aged_paper"  # lines on aged paper, joined by its texture, stains or uneven light
     top, bottom = int(groups[0][0]), int(groups[0][-1]) + 1
     # Include punctuation and vowel points above or below the main text band, but not a neighbour line's cut edge.
     pad = max(1, (bottom - top) // 4)
@@ -224,9 +231,9 @@ def text_band(image, *, veto: bool = True, allow_cut_neighbours: bool = True) ->
     _, columns = np.nonzero(ink[top:bottom])
     left, right = int(columns.min()), int(columns.max()) + 1
     if right - left < bottom - top:
-        return None
+        return None, "narrow"
     return (math.floor(left * image.width / sample.width), math.floor(top * image.height / sample.height),
-            math.ceil(right * image.width / sample.width), math.ceil(bottom * image.height / sample.height))
+            math.ceil(right * image.width / sample.width), math.ceil(bottom * image.height / sample.height)), ""
 
 
 def _read(engine, image, dpi, stop):
@@ -307,6 +314,57 @@ def _keep_inline_codes(first, second: str) -> str:
                 and letters_and_figures(original) == letters_and_figures(revised)):
             after[index] = original
     return "".join(after)
+
+
+_RULE_SHARE = .6  # a row is a rule when this share of the width is darker than the paper
+_RULE_TOTAL = .2  # the rules together are at most this share of the height
+_RULE_AROUND = .45  # the rows next to a rule are at most this dark on average
+_RULE_THICK = .12  # and a rule is at most this share of the height thick
+
+
+def without_ruling(image):
+    """The image of a single line with the horizontal ruling of its paper taken out, or None when it shows none.
+
+    A rule is a thin run of rows in which most of the width is darker than the paper (any colour: blue, grey or black).
+    Where the rows just above and below the rule are paper, the rule is painted over with the paper; where ink touches
+    it (a letter crossing the rule) the pixels stay. Only line-shaped images are looked at, so a page is never changed.
+    """
+    import numpy as np
+    from PIL import Image
+
+    if image.width < 3 * image.height or image.height < 12:
+        return None
+    gray = image.convert("L")
+    paper = paper_level(gray)
+    pixels = np.asarray(gray).astype(int)
+    dark = pixels < paper - 15
+    share = dark.mean(axis=1)
+    rows = np.flatnonzero(share >= _RULE_SHARE)
+    if rows.size == 0:
+        return None
+    if rows.size > _RULE_TOTAL * image.height:
+        return None  # mostly dark rows: a block of ink or a dark ground, not a ruled sheet
+    runs = np.split(rows, np.flatnonzero(np.diff(rows) > 3) + 1)  # rules a row or two apart count as one
+    height = image.height
+    painted = np.asarray(image.convert("RGB")).copy()
+    changed = False
+    for run in runs:
+        if run[-1] - run[0] + 1 > max(3, _RULE_THICK * height):
+            continue  # a block of ink, not a rule
+        top, bottom = max(0, run[0] - 1), min(height, run[-1] + 2)  # the soft edge of the rule belongs to it
+        if top < 1 or bottom >= height:
+            continue  # at the edge of the image: no way to tell a rule from the text
+        reach = max(3, bottom - top)
+        if share[max(0, top - reach):top].mean() > _RULE_AROUND or share[bottom:bottom + reach].mean() > _RULE_AROUND:
+            continue  # a rule stands out of the rows around it; the thick edge of a dense body of text does not
+        crossing = dark[top - 1] | dark[bottom]  # a stroke touches the rule from above or from below
+        free = ~crossing
+        band = painted[top:bottom]
+        band[:, free] = (paper, paper, paper)
+        changed = True
+    if not changed:
+        return None
+    return Image.fromarray(painted, "RGB").convert(image.mode if image.mode in ("L", "RGB") else "RGB")
 
 
 def line_band(doc, image, scale) -> tuple[int, int, int, int] | None:
