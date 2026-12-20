@@ -54,6 +54,9 @@ HANDWRITING_SURE = 0.86  # when the print line reader gives no reading, a handwr
 PRINT_SURE = 0.7  # the upper router limit for a handwriting override of a scored crop (DEV, 12-11)
 SCORED_CROP_HANDWRITING_SURE = 0.86  # minimum handwriting confidence to override a non-weak, scored crop
 POINTED_SHARE = 0.5  # a print reading with points on at least this share of its letters is pointed print, which the handwriting reader cannot write
+LOOSE_LINE = True  # a line-shaped image is looked at again whatever the print read looks like (see ``_one_line``, ``_line_count``)
+LINE_SHAPED = 3.0  # width over height from which an image counts as line-shaped for the checks of ``LOOSE_LINE``
+SAME_LINE_OVERLAP = 0.3  # print "lines" of a line-shaped image whose vertical ranges overlap by this share of the shorter one are one line
 TOOL = "heocr-reader-handwriting v1.2"
 AUTO_LINE_ASPECT = 6.0  # require a horizontally cropped image before checking its full ink band
 _LETTER = re.compile("[א-ת]")
@@ -158,7 +161,31 @@ def _one_line(doc, page: Page, text: str, lines: int, image) -> dict | None:
     if lines <= 1 and image.width >= MIN_LINE_ASPECT * image.height:
         if "ocr_short_for_ink" in page.flags:
             return {"reason": "line_image", "weak": True}
+        if LOOSE_LINE and image.width >= LINE_SHAPED * image.height:
+            # print readers read text that is not short for the ink: on a line-shaped image the handwriting reader is
+            # still weighed against them (the surer reading wins; a pointed print reading is never replaced)
+            return {"reason": "line_image_text", "weak": False}
     return None
+
+
+def _line_count(blocks, scale: float, image) -> int:
+    """The lines the print readers found, with those of a line-shaped image that sit on one another counted as one
+    (a slanted or tall hand read as two stacked lines)."""
+    boxes = [line.bbox for block in blocks for line in (block.lines or ()) if line.bbox]
+    count = sum(len(block.lines or ()) or 1 for block in blocks)
+    if not LOOSE_LINE or count < 2 or len(boxes) != count or image.width < LINE_SHAPED * image.height:
+        return count
+    spans = sorted((box[1], box[3]) for box in boxes)
+    merged = 1
+    top, bottom = spans[0]
+    for upper, lower in spans[1:]:
+        overlap = min(bottom, lower) - max(top, upper)
+        if overlap < SAME_LINE_OVERLAP * min(bottom - top, lower - upper):
+            merged += 1
+            top, bottom = upper, lower
+        else:
+            top, bottom = min(top, upper), max(bottom, lower)
+    return merged
 
 
 def _print_line(doc, image):
@@ -277,7 +304,7 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     page = doc.pages[first_page]
     blocks = [block for block in doc.blocks[first_block:] if block.text and block.text.strip()]
     text = " ".join(block.text for block in blocks)
-    lines = sum(len(block.lines or ()) or 1 for block in blocks)
+    lines = _line_count(blocks, scale, image)
     why = _one_line(doc, page, text, lines, image)
     if why is None:
         return
@@ -309,6 +336,10 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     if why["reason"] == "line_crop":
         chosen = (chosen and why.get("print_score", PRINT_SURE) < PRINT_SURE
                   and confidence >= SCORED_CROP_HANDWRITING_SURE)
+    elif why["reason"] == "line_crop_weak" and LOOSE_LINE:
+        # the router scores the print reading as weak: the handwriting reading is kept unless the print line reader reads
+        # the line more surely; when that reader gives no reading, the handwriting reader reads a line it can read
+        chosen = letters > 0 and not _pointed(text) and (printed is None or confidence > printed.confidence + PRINT_LINE_MARGIN)
     weak = why.pop("weak")
     page.signals["handwriting_lines"] = {**why, "words": words, "print_words": print_words, "letters": letters,
                                          "print_letters": print_letters, "confidence": round(confidence, 4),
