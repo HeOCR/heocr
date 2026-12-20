@@ -53,6 +53,15 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(samekh_in_words("מ0פר 10 ב-0 פנ0יה"), "מספר 10 ב-0 פנסיה")
         self.assertEqual(samekh_in_words("10שקל 0א ב0 2026/0841"), "10שקל 0א ב0 2026/0841")
 
+    def test_a_doubled_quote_mark_is_one(self):
+        for read, right in (('קב""ט', 'קב"ט'), ("קב\"'ט", 'קב"ט'), ("קב'\"ט", 'קב"ט'), ("קב״״ט", "קב״ט"), ("קב׳״ט", "קב״ט"),
+                            ('אמר ""כן" ויצא', 'אמר "כן" ויצא'), ('אמר "כן"" ויצא', 'אמר "כן" ויצא'), ("אמר ״״כן״", "אמר ״כן״")):
+            with self.subTest(read):
+                self.assertEqual(samekh_in_words(read), right)
+        for kept in ('ראה "עמ\'" שם', 'קב"ט', "קב'", 'אמר "" ויצא', 'say ""yes""', "ב-0"):  # a geresh before a closing quote, Latin, an empty pair
+            with self.subTest(kept):
+                self.assertEqual(samekh_in_words(kept), kept)
+
     def test_print_the_model_cannot_write(self):
         alphabet = tuple("אבגדהוזחטיכלםמנסעפצקרשת 0123456789.,")
         self.assertTrue(unwritable("שָׁלוֹם", alphabet))

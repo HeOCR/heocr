@@ -60,6 +60,9 @@ def input_width(width: int, height: int, target: int = HEIGHT) -> int:
 
 
 _ZERO_IN_WORD = re.compile(r"(?<=[א-ת])0(?=[א-ת])")
+# Two quote marks where print has one: inside a Hebrew word (a gershayim read as "", "' or '"), or doubled at a Hebrew word's edge.
+_DOUBLED_IN_WORD = re.compile(r"(?<=[א-ת])(?:\"\"|\"'|'\"|״״|״׳|׳״)(?=[א-ת])")
+_DOUBLED_AT_EDGE = re.compile(r"(?:(?<!\S)(\"\"|״״)(?=[א-ת])|(?<=[א-ת])(\"\"|״״)(?!\S))")
 _FIGURE = re.compile(r"\d(?:[\d.,:/]*\d)?")
 _CONTROLS = "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 NUMBER_FLAG = "number_readers_differ"
@@ -75,7 +78,11 @@ NIQQUD_LINE = 3  # marks in Tesseract's line: fewer are specks, and the line cou
 
 
 def samekh_in_words(text: str) -> str:
-    """A zero between two Hebrew letters is a samekh: no Hebrew word holds one, and in small print the two look alike."""
+    """A zero between two Hebrew letters is a samekh: no Hebrew word holds one, and in small print the two look alike.
+    Two quote marks inside a Hebrew word, or doubled at its edge, are one: no Hebrew word holds two (a gershayim was read as
+    two marks), and an opening or closing quote is printed once. A geresh before a closing quote ("עמ'") is left alone."""
+    text = _DOUBLED_IN_WORD.sub(lambda m: "״" if "״" in m[0] or "׳" in m[0] else '"', text)
+    text = _DOUBLED_AT_EDGE.sub(lambda m: (m[1] or m[2])[0], text)
     return _ZERO_IN_WORD.sub("ס", text)
 
 
