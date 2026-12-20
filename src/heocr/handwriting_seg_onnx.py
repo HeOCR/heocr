@@ -25,11 +25,16 @@ class OnnxBllaSegmenter:
     name = "kraken-own"
     runtime = "onnx"
 
-    def __init__(self, model, sha256: str):
-        import onnxruntime as ort
-
+    def __init__(self, model, sha256: str, session=None):
+        """``session``: an object with ``run(None, {"image": array})`` that serves the network (the phone apps' native
+        runtime); without it the model runs in ONNX Runtime for Python."""
         if _sha256(model) != sha256:
             raise ValueError(f"{Path(model).name}: sha256 does not match its pin")
+        if session is not None:
+            self.session, self.sha256, self.version = session, sha256, "onnxruntime native"
+            return
+        import onnxruntime as ort
+
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1

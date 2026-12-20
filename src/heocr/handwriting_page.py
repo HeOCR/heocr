@@ -49,7 +49,7 @@ import re
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Literal, Protocol, Sequence
+from typing import Callable, Literal, Protocol, Sequence
 
 from heocr.contract import Block, Document, Line, Page, Unread, time_up
 
@@ -60,6 +60,30 @@ AUTO_SEGMENTERS = ("kraken-own", "heocr", "ruled")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 SEGMENTER_FILE = "heocr_seg_handwriting.safetensors"  # the default route's segmenter, fetched on first need
 SEGMENTER_ONNX_FILE = "heocr_seg_handwriting.onnx"  # the same without Kraken and PyTorch
+
+
+@dataclass(frozen=True)
+class PhoneRuntime:
+    """What the phone apps register: they have NumPy and Pillow but no Python ONNX Runtime, so they serve the segmenter
+    network (``session``: ``run(None, {"image": array})`` like an ``onnxruntime.InferenceSession``, from the reduced
+    native runtime) and the line reader (``reader``: ``read(crop) -> (text, confidence)``) themselves.
+    ``segmenter_model`` and ``reader_model`` are the bundled graphs with their SHA-256 pins."""
+
+    segmenter_model: Path
+    segmenter_sha256: str
+    session: "Callable[[Path], object]"
+    reader_model: Path
+    reader_sha256: str
+    reader: "Callable[[], object]"
+
+
+_phone: PhoneRuntime | None = None
+
+
+def register_phone_runtime(runtime: "PhoneRuntime | None") -> None:
+    """Make the default manuscript route available without ONNX Runtime for Python (``None`` takes it away)."""
+    global _phone
+    _phone = runtime
 TOOL = "heocr-reader-handwriting v1.2"
 ENGINE = "heocr-reader-handwriting"
 LOCAL_TOOL = "local handwriting line reader"
@@ -456,7 +480,7 @@ class HandwritingPageConfig:
             if isinstance(value, str):
                 object.__setattr__(self, name, value.removeprefix("sha256:"))
         if self.segmenter == "kraken-own":
-            if (self.segmenter_model is None or Path(self.segmenter_model).suffix not in (".safetensors", ".onnx")
+            if (self.segmenter_model is None or Path(self.segmenter_model).suffix not in (".safetensors", ".onnx", ".ort")
                     or not SHA256.fullmatch(self.segmenter_sha256 or "")):
                 raise ValueError("the kraken-own segmenter needs a local .safetensors (or .onnx) model and its lowercase SHA-256")
         elif self.segmenter == "heocr":
@@ -515,6 +539,11 @@ def load_segmenter(config: HandwritingPageConfig) -> Segmenter:
     if config.segmenter == "kraken-blla":
         return KrakenBllaSegmenter()
     if config.segmenter == "kraken-own":
+        if Path(config.segmenter_model).suffix == ".ort" and _phone is not None:  # the phone apps' native runtime
+            from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
+
+            return OnnxBllaSegmenter(config.segmenter_model, config.segmenter_sha256,
+                                     session=_phone.session(Path(config.segmenter_model)))
         if Path(config.segmenter_model).suffix == ".onnx":
             from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
 
@@ -529,6 +558,8 @@ def load_line_reader(model=None, sha256: str | None = None):
     from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256
     from heocr.ocr.handwriting_reader import HandwritingLineReader
 
+    if _phone is not None and model is not None and Path(model) == _phone.reader_model:
+        return _phone.reader()
     if model is None:
         model, sha256 = locate(HANDWRITING_READER), HANDWRITING_READER.sha256
     data = bundled_dir()
@@ -547,6 +578,10 @@ def manuscript_config(reader_nc: bool | str | Path | None = None) -> "Handwritin
 
     from heocr.models import HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX
 
+    if _phone is not None and find_spec("numpy") is not None and reader_nc in (None, False):
+        return HandwritingPageConfig("kraken-own", mode="guarded", segmenter_model=_phone.segmenter_model,
+                                     segmenter_sha256=_phone.segmenter_sha256, reader_model=_phone.reader_model,
+                                     reader_sha256=_phone.reader_sha256)
     if find_spec("kraken") is not None:
         return HandwritingPageConfig("kraken-own", mode="guarded", segmenter_model=Path(SEGMENTER_FILE),
                                      segmenter_sha256=HANDWRITING_SEGMENTER.sha256, reader_nc=reader_nc or None)
