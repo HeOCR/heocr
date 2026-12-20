@@ -1,6 +1,4 @@
 """The NumPy-only geometry helpers reproduce the SciPy calls they replaced."""
-import ast
-import inspect
 import unittest
 
 import numpy as np
@@ -23,6 +21,10 @@ def _ink():
 
 @unittest.skipUnless(ndimage, "SciPy is the reference")
 class MatchesScipy(unittest.TestCase):
+    def setUp(self):  # the helpers use SciPy when it imports: test the NumPy code itself
+        g.USE_SCIPY = False
+        self.addCleanup(setattr, g, "USE_SCIPY", True)
+
     def test_gaussian_blur(self):
         a = np.random.default_rng(2).random((200, 230)).astype(np.float32) * 255
         self.assertLess(np.abs(g._gaussian_blur(a, 9) - ndimage.gaussian_filter(a, 9)).max(), 1e-3)
@@ -44,15 +46,69 @@ class MatchesScipy(unittest.TestCase):
             self.assertEqual(tuple(box), (found[0].start, found[0].stop, found[1].start, found[1].stop))
 
 
+def _glyph_ink():
+    """A synthetic page of 300 random small blobs in rows: enough body-sized glyphs for the score's measurements."""
+    rng = np.random.default_rng(3)
+    ink = np.zeros((520, 640), dtype=bool)
+    for row in range(10):
+        for col in range(30):
+            y, x = 20 + row * 48 + int(rng.integers(-3, 4)), 10 + col * 20 + int(rng.integers(-2, 3))
+            h, w = int(rng.integers(12, 20)), int(rng.integers(6, 14))
+            yy, xx = np.ogrid[:h, :w]
+            ink[y:y + h, x:x + w] |= ((yy - h / 2) / (h / 2)) ** 2 + ((xx - w / 2) / (w / 2)) ** 2 <= rng.uniform(.5, 1)
+    return ink
+
+
+@unittest.skipUnless(ndimage, "SciPy is the reference")
+class BothPathsAgree(unittest.TestCase):
+    def measurements(self, use_scipy):
+        g.USE_SCIPY = use_scipy
+        try:
+            labels, glyphs = g.components(_glyph_ink())
+            height = float(np.median([c.height for _, c in glyphs]))
+            body = [(i, c) for i, c in glyphs if 0.62 * height <= c.height <= 1.6 * height]
+            return labels, glyphs, g.baseline_residual(body, height), g.shape_novelty(labels, body)
+        finally:
+            g.USE_SCIPY = True
+
+    def test_components_and_measurements_are_equal(self):
+        a, b = self.measurements(True), self.measurements(False)
+        self.assertGreaterEqual(len(a[1]), g.MIN_COMPONENTS)
+        self.assertTrue((a[0] == b[0]).all())
+        self.assertEqual([c for _, c in a[1]], [c for _, c in b[1]])
+        self.assertIsNotNone(a[2])
+        self.assertIsNotNone(a[3])
+        self.assertAlmostEqual(a[2], b[2], places=12)
+        self.assertAlmostEqual(a[3], b[3], places=12)
+
+    def test_blur_paths_agree(self):
+        a = np.random.default_rng(4).random((120, 150)).astype(np.float32) * 255
+        g.USE_SCIPY = True
+        with_scipy = g._gaussian_blur(a, 9)
+        g.USE_SCIPY = False
+        try:
+            self.assertLess(np.abs(g._gaussian_blur(a, 9) - with_scipy).max(), 1e-3)
+        finally:
+            g.USE_SCIPY = True
+
+
 class NoScipy(unittest.TestCase):
     def test_empty_page_has_no_score(self):
         self.assertIsNone(g.handwriting_score(Image.new("L", (800, 1000), 255)))
 
-    def test_module_imports_no_scipy(self):
-        tree = ast.parse(inspect.getsource(g))
-        modules = {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
-        modules |= {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-        self.assertNotIn("scipy", modules)
+    def test_runs_without_scipy_installed(self):
+        import sys
+        from unittest import mock
+
+        blocked = {name: None for name in list(sys.modules) + ["scipy", "scipy.ndimage", "scipy.spatial",
+                                                              "scipy.spatial.distance"] if name.split(".")[0] == "scipy"}
+        with mock.patch.dict(sys.modules, blocked):
+            labels, count = g._label8(np.eye(5, dtype=bool))
+            self.assertEqual(count, 1)
+            self.assertEqual(g._edt(np.ones((3, 3), dtype=bool)).shape, (3, 3))
+            labels, glyphs = g.components(_glyph_ink())
+            self.assertGreaterEqual(len(glyphs), g.MIN_COMPONENTS)
+            self.assertIsNotNone(g.shape_novelty(labels, glyphs))
 
 
 if __name__ == "__main__":
