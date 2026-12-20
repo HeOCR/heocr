@@ -442,10 +442,12 @@ class HandwritingLineReader:
             raise ValueError('ONNX CTC frame count differs from the CNN stride')
         return result[0, :frames]
 
+    scales = SCALES  # the width scales read per line; a phone's page reader may set (1.0,) to cost a third of the time
+
     def read_scales(self, image: Image.Image, *, observe_ctc=None) -> list[tuple[str, float]]:
-        """(visual-order text, confidence) at each width scale, in SCALES order."""
+        """(visual-order text, confidence) at each width scale, in ``scales`` order."""
         out = []
-        for scale in SCALES:
+        for scale in self.scales:
             logprobs = self.logprobs(line_pixels(image, scale))
             if observe_ctc is not None and scale == 1.:
                 observe_ctc(logprobs)
