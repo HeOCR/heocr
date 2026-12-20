@@ -806,6 +806,8 @@ class BundledAndRoutesTest(unittest.TestCase):
         wheel.writestr("heocr/models_data/NOTICE.order", b"a notice")
         wheel.writestr("heocr/models_data/scan_tables.onnx", (PACKAGED_DIR / "scan_tables.onnx").read_bytes())
         wheel.writestr("heocr/models_data/NOTICE.scan_tables", b"a notice")
+        wheel.writestr("heocr/models_data/heocr_line_router.onnx", (PACKAGED_DIR / "heocr_line_router.onnx").read_bytes())
+        wheel.writestr("heocr/models_data/NOTICE.heocr_line_router", b"a notice")
         for name in ("heocr_lines_handwriting.alphabet.json", "heocr_lines_handwriting.priors.json.gz"):
             wheel.writestr(f"heocr/models_data/{name}", (PACKAGED_DIR / name).read_bytes())
         wheel.writestr("heocr/models_data/NOTICE.heocr_lines_handwriting", b"a notice")
@@ -814,6 +816,7 @@ class BundledAndRoutesTest(unittest.TestCase):
         from tests import PACKAGED_DIR
 
         for name in ("orient-v1.onnx", "NOTICE.orient-v1", "order.onnx", "NOTICE.order", "scan_tables.onnx", "NOTICE.scan_tables",
+                     "heocr_line_router.onnx", "NOTICE.heocr_line_router",
                      "heocr_lines_handwriting.alphabet.json",
                      "heocr_lines_handwriting.priors.json.gz", "NOTICE.heocr_lines_handwriting"):
             sdist.add(PACKAGED_DIR / name, arcname=f"heocr-0.0/src/heocr/models_data/{name}")
