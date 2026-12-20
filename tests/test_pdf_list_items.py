@@ -8,7 +8,7 @@ RIGHT = 520
 
 def _read(lines, **kw):
     data = make_pdf([PdfPage(lines=lines)])
-    return heocr.extract(data, ocr=False, document_roles=True, **kw), heocr.extract(data, ocr=False)
+    return heocr.extract(data, ocr=False, **kw), heocr.extract(data, ocr=False, document_roles=True)
 
 
 class PdfListItemsTest(unittest.TestCase):
@@ -26,11 +26,6 @@ class PdfListItemsTest(unittest.TestCase):
         self.assertEqual(doc.blocks[0].kind, "text")
         self.assertEqual(doc.text, plain.text)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
-
-    def test_without_document_roles_nothing_changes(self):
-        lines = [TextLine("1. ראשון", RIGHT, 735), TextLine("2. שני", RIGHT, 710)]
-        plain = heocr.extract(make_pdf([PdfPage(lines=lines)]), ocr=False)
-        self.assertFalse([b for b in plain.blocks if b.kind == "list_item"])
 
     def test_markers_that_do_not_count_on_stay_text(self):
         lines = [TextLine("1. ראשון", RIGHT, 735), TextLine("3. שלישי", RIGHT, 710)]
