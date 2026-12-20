@@ -55,6 +55,7 @@ PRINT_SURE = 0.7  # the upper router limit for a handwriting override of a score
 SCORED_CROP_HANDWRITING_SURE = 0.86  # minimum handwriting confidence to override a non-weak, scored crop
 POINTED_SHARE = 0.5  # a print reading with points on at least this share of its letters is pointed print, which the handwriting reader cannot write
 LOOSE_LINE = True  # a line-shaped image is looked at again whatever the print read looks like (see ``_one_line``, ``_line_count``)
+WEAK_COMPARE = True  # a weak print reading gives way to the handwriting reading unless the print line reader is surer
 LINE_SHAPED = 3.0  # width over height from which an image counts as line-shaped for the checks of ``LOOSE_LINE``
 SAME_LINE_OVERLAP = 0.3  # print "lines" of a line-shaped image whose vertical ranges overlap by this share of the shorter one are one line
 TOOL = "heocr-reader-handwriting v1.2"
@@ -336,7 +337,7 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     if why["reason"] == "line_crop":
         chosen = (chosen and why.get("print_score", PRINT_SURE) < PRINT_SURE
                   and confidence >= SCORED_CROP_HANDWRITING_SURE)
-    elif why["reason"] == "line_crop_weak" and LOOSE_LINE:
+    elif why["reason"] == "line_crop_weak" and WEAK_COMPARE:
         # the router scores the print reading as weak: the handwriting reading is kept unless the print line reader reads
         # the line more surely; when that reader gives no reading, the handwriting reader reads a line it can read
         chosen = letters > 0 and not _pointed(text) and (printed is None or confidence > printed.confidence + PRINT_LINE_MARGIN)

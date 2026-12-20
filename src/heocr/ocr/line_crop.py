@@ -320,6 +320,8 @@ _RULE_SHARE = .6  # a row is a rule when this share of the width is darker than 
 _RULE_TOTAL = .2  # the rules together are at most this share of the height
 _RULE_AROUND = .45  # the rows next to a rule are at most this dark on average
 _RULE_THICK = .12  # and a rule is at most this share of the height thick
+_RULE_MAX_ROWS = 12  # all the painted rows of one crop together
+_RULE_MIN_SHARE = .06  # of the crop's height
 
 
 def without_ruling(image):
@@ -348,6 +350,7 @@ def without_ruling(image):
     height = image.height
     painted = np.asarray(image.convert("RGB")).copy()
     changed = False
+    ruled_rows = 0
     for run in runs:
         if run[-1] - run[0] + 1 > max(3, _RULE_THICK * height):
             continue  # a block of ink, not a rule
@@ -362,7 +365,10 @@ def without_ruling(image):
         band = painted[top:bottom]
         band[:, free] = (paper, paper, paper)
         changed = True
-    if not changed:
+        ruled_rows += bottom - top
+    if not changed or ruled_rows > _RULE_MAX_ROWS or ruled_rows < _RULE_MIN_SHARE * height:
+        # A rule is a few rows, and a real part of a tight crop: a tall crop with thin rules reads fine as it is
+        # (light-ruled Pinkas crops read worse after the paint-out), a wide band of painted rows is no ruling.
         return None
     return Image.fromarray(painted, "RGB").convert(image.mode if image.mode in ("L", "RGB") else "RGB")
 
