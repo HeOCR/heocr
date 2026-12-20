@@ -130,3 +130,73 @@ class PointedHintTest(TestCase):
 
     def test_many_pages_sample_the_beginning_middle_and_end(self):
         self.assertEqual(pointed_hint.page_indexes(10), (0, 5, 9))
+
+
+class PointedProbeTest(TestCase):
+    """The line probe, where the raster sample finds no marks: the pointed reader reads a page's longest lines."""
+
+    def routed(self, probe, **kwargs):
+        from heocr.ocr import routes
+
+        with (patch('heocr.pdf.reader._ocr_page'), patch('heocr.ocr._released_model_missing', return_value=False),
+              patch.object(pointed_hint, 'sample', return_value=(9, 0)),
+              patch.object(routes, '_probe_engines', return_value=('detector', 'reader')) as engines,
+              patch.object(routes, '_probe_page', side_effect=probe) as page):
+            doc = extract(raster(invented_page([])), **kwargs)
+        return doc, engines, page
+
+    def test_lines_read_with_vowel_marks_route_to_the_pointed_model(self):
+        doc, _, _ = self.routed([(240, .58)])
+        self.assertEqual(doc._ocr_settings['model'], 'heocr_pointed')
+        self.assertEqual(doc._pointed_evidence, {'sampled_pages': [0], 'probe': 'lines', 'niqqud_letters': 240,
+                                                 'niqqud_density': .58})
+
+    def test_unpointed_lines_keep_the_default_model(self):
+        for probe in ((240, 0.0), (240, .19), (29, .9)):
+            with self.subTest(probe=probe):
+                doc, _, _ = self.routed([probe])
+                self.assertEqual(doc._ocr_settings['model'], 'heocr_modern_measured')
+                self.assertIsNone(doc._pointed_evidence)
+
+    def test_a_document_with_a_time_limit_is_not_probed(self):
+        doc, engines, page = self.routed([(240, .58)], time_limit=60)
+        engines.assert_not_called()
+        page.assert_not_called()
+        self.assertEqual(doc._ocr_settings['model'], 'heocr_modern_measured')
+
+    def test_without_the_models_the_page_is_read_as_before(self):
+        from heocr.ocr import routes
+
+        with (patch('heocr.pdf.reader._ocr_page'), patch.object(pointed_hint, 'sample', return_value=(9, 0)),
+              patch.object(routes, '_probe_engines', return_value=None), patch.object(routes, '_probe_page') as page):
+            doc = extract(raster(invented_page([])))
+        page.assert_not_called()
+        self.assertIsNone(doc._pointed_evidence)
+
+    def test_the_probe_reads_upside_down_lines_the_other_way_up(self):
+        from heocr.ocr import routes
+
+        class Piece:
+            width, height = 400, 30
+
+        class Detector:
+            def find(self, image):
+                return [Piece()]
+
+        class Reading:
+            def __init__(self, text):
+                self.text = text
+
+        class Reader:
+            calls = 0
+
+            def read_many(self, crops, alternatives=True):
+                Reader.calls += 1
+                return [None] if Reader.calls == 1 else [Reading('בְּרֵאשִׁית בָּרָא אֱלֹהִים אֵת הַשָּׁמַיִם וְאֵת הָאָרֶץ')]
+
+        with (patch('heocr.ocr.pieces.upright', return_value=True),
+              patch('heocr.ocr.pieces.cut', side_effect=lambda gray, piece: (gray.crop((0, 0, 40, 10)), None))):
+            letters, density = routes._probe_page((Detector(), Reader()), invented_page([]))
+        self.assertEqual(Reader.calls, 2)
+        self.assertEqual(letters, 28)
+        self.assertGreater(density, routes.POINTED_MIN_DENSITY)

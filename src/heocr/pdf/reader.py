@@ -1165,7 +1165,18 @@ def read_pdf(body: bytes, doc: Document) -> None:
                 except (pdfium.PdfiumError, MemoryError) as exc:
                     raise OSError("PDF page could not be sampled") from exc
 
-            routes.detect_pointed(doc, pages, preview)
+            def lines(index):
+                try:
+                    with closing(pdf[index]) as page:
+                        if not doc.options.get("force_ocr"):
+                            with closing(page.get_textpage()) as text:
+                                if text.count_chars():
+                                    return None
+                        return page.render(scale=routes.POINTED_PROBE_DPI / 72, grayscale=True).to_pil()
+                except (pdfium.PdfiumError, MemoryError) as exc:
+                    raise OSError("PDF page could not be sampled") from exc
+
+            routes.detect_pointed(doc, pages, preview, lines)
         for index in range(pages):
             if time_up(doc):
                 pages_left_unread(doc, index, pages)

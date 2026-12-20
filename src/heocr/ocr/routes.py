@@ -210,15 +210,94 @@ def pointed_evidence(doc, page_count, read_page) -> dict | None:
     return {"sampled_pages": [index for index, _, _ in totals], "marked_lines": marked, "checked_lines": checked}
 
 
-def detect_pointed(doc, page_count, read_page) -> None:
+POINTED_PROBE_LINES = 6  # the longest lines found on a page, read by the pointed reader when the raster sample finds no marks
+POINTED_PROBE_DPI = 200  # a scanned PDF page is rendered so for the line probe
+POINTED_PROBE_PAGES = 2  # at most this many pages are probed so; a page with too few letters gives way to the next
+
+
+def _probe_engines():
+    """The text detector and the pointed line reader for the line probe, or None when either is not here. Neither is
+    downloaded, and nothing is written to the document: a page that is not pointed is read exactly as without it."""
+    from heocr.models import PHOTO_DETECTOR, POINTED_LINE_READER, ModelError, locate
+    from heocr.ocr import pieces as found
+    from heocr.ocr.crnn import CrnnReader
+
+    try:
+        detector = found.Detector(locate(PHOTO_DETECTOR), PHOTO_DETECTOR.sha256)
+        reader = CrnnReader(locate(POINTED_LINE_READER), POINTED_LINE_READER.sha256)
+    except (ModelError, found.Unavailable, ImportError, OSError, ValueError):
+        return None
+    reader.canonical_marks = True
+    return detector, reader
+
+
+def _probe_page(engines, image) -> tuple[int, float]:
+    """(letters, niqqud density) of the pointed reader's reading of a page's longest lines. A page whose lines run up
+    and down is turned; lines read upside down come out empty, so they are read the other way up too."""
+    from PIL import Image
+
+    from heocr.ocr import pieces as found
+
+    detector, reader = engines
+    gray = image.convert("L")
+    pieces = detector.find(gray)
+    if pieces and not found.upright(pieces):
+        gray = gray.transpose(Image.Transpose.ROTATE_90)
+        pieces = detector.find(gray)
+    longest = sorted(pieces, key=lambda p: p.width / max(p.height, 1) ** 0.5, reverse=True)[:POINTED_PROBE_LINES]
+    cuts = [found.cut(gray, piece)[0] for piece in longest]
+    best = (0, 0.0)
+    for turned in (cuts, [cut.transpose(Image.Transpose.ROTATE_180) for cut in cuts]) if cuts else ():
+        texts = [reading.text for reading in reader.read_many(turned, alternatives=False) if reading is not None]
+        best = max(best, point_density(" ".join(texts)))
+        if best[0] >= POINTED_MIN_LETTERS:
+            break
+    return best
+
+
+def probe_evidence(doc, page_count, read_page) -> dict | None:
+    """Where the raster sample finds no marks (photos above all: pages on their side, on a desk, in perspective), the
+    pointed reader reads the longest lines of the first pages that have text. The evidence when at least
+    ``POINTED_MIN_LETTERS`` letters were read and ``POINTED_MIN_DENSITY`` of them carry vowel marks, else None.
+    A document with a time limit is not probed: the sample reads no clock."""
+    from PIL import Image
+
+    from heocr.ocr import pointed_hint as hint
+
+    if page_count < 1 or getattr(doc, "_deadline", None) is not None:
+        return None
+    engines = None
+    for index in hint.page_indexes(page_count)[:POINTED_PROBE_PAGES]:
+        try:
+            image = read_page(index)
+        except (OSError, ValueError, EOFError, Image.DecompressionBombError):
+            continue
+        if image is None:
+            continue
+        with image:
+            if engines is None and (engines := _probe_engines()) is None:
+                return None
+            letters, density = _probe_page(engines, image)
+        if letters >= POINTED_MIN_LETTERS:
+            if density < POINTED_MIN_DENSITY:
+                return None
+            return {"sampled_pages": [index], "probe": "lines", "niqqud_letters": letters, "niqqud_density": round(density, 4)}
+    return None
+
+
+def detect_pointed(doc, page_count, read_page, read_lines=None) -> None:
     """Before the pages are read: read sustained pointed print with the pointed model.
 
-    Runs only when the caller left the default model. Without the pointed model installed, the document keeps
-    the default model and the route record suggests the pointed one instead."""
+    Runs only when the caller left the default model. ``read_lines(index)``: the page at a size its lines can be read at,
+    for the line probe (``probe_evidence``) when the raster sample finds no marks; ``read_page`` when not given. Without
+    the pointed model installed, the document keeps the default model and the route record suggests the pointed one
+    instead."""
     settings = doc._ocr_settings
     if not settings:
         return
     evidence = pointed_evidence(doc, page_count, read_page)
+    if evidence is None:
+        evidence = probe_evidence(doc, page_count, read_lines or read_page)
     if evidence is None:
         return
     from heocr.ocr import _released_model_missing
