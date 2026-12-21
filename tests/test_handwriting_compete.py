@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 import heocr
-from heocr.handwriting_compete import Evidence, choose, layout, quality, _guided
+from heocr.handwriting_compete import Evidence, choose, handwriting_share, layout, quality, _guided
 from heocr.handwriting_page import HandwritingPageConfig
 from tests.test_handwriting_page import FakeSegmenter, PIN, box_line, invented_page, png, print_engine
 
@@ -125,6 +125,24 @@ class CompetingTest(unittest.TestCase):
         self.assertEqual(choose(base, {"forced": dict(good, complete=False)}, 2.), "default")
         self.assertEqual(choose(base, {"forced": good, "rectified": dict(good, score=.75)}, 2.), "rectified")
         self.assertEqual(choose(base, {"forced": dict(good, support=float("nan"))}, 2.), "default")
+
+    def test_router_names_ruled_handwriting_the_reader_is_unsure_of(self):
+        base = {"score": .55}
+        weak = dict(complete=True, coverage=.5, height=1., count=3, ruled=True, support=.1, score=.66,
+                    confidence=.7, guides=1., router_share=.7, router_crops=30)
+        self.assertEqual(choose(base, {"forced": weak}, None), "forced")
+        for change in (dict(router_share=.4), dict(router_crops=9), dict(guides=.6), dict(score=.56),
+                       dict(complete=False), dict(coverage=.05), dict(ruled=False)):
+            self.assertEqual(choose(base, {"forced": dict(weak, **change)}, 2.), "default", change)
+
+    def test_handwriting_share_counts_router_crops(self):
+        lines = [SimpleNamespace(bbox=[0, y, 200, y + 30]) for y in (0, 40, 80, 120)]
+        lines += [SimpleNamespace(bbox=None), SimpleNamespace(bbox=[0, 0, 4, 30])]
+        answers = iter([(.95, 0.), (.99, .9), (.2, 0.), (.91, 0.)])
+        with patch("heocr.ocr.line_router.scores", side_effect=lambda crop: next(answers)):
+            self.assertEqual(handwriting_share(invented_page(), lines), (.75, 4))
+        with patch("heocr.ocr.line_router.scores", return_value=None):
+            self.assertEqual(handwriting_share(invented_page(), lines), (0., 0))
 
     def test_skewed_guides_need_both_spacing_and_reader_support(self):
         base = {"score": .45}
