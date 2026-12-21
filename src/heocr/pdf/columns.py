@@ -47,10 +47,11 @@ from __future__ import annotations
 
 import re
 import statistics
+from types import SimpleNamespace
 from dataclasses import dataclass, field
 
 from heocr.contract import Block, Cell
-from heocr.pdf.lines import COLUMN_GAP_HEIGHTS, COLUMN_GAP_MIN, Atom, BuiltLine, build_lines, short_paired_rows
+from heocr.pdf.lines import COLUMN_GAP_HEIGHTS, COLUMN_GAP_MIN, Atom, BuiltLine, build_lines, short_paired_rows, visual_words
 from heocr.pdf.tables import CellRepairs
 
 TOOL = "heocr.pdf"
@@ -327,6 +328,28 @@ def _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height=
     return [b for u, b in enumerate(blocks) if u not in merged_into], moved
 
 
+_NUMBER_WORD = re.compile(r"^[(+−-]?\d[\d,.:/]*%?\)?$|^[-–−.]{1,3}$")
+
+
+def _split_numbers(line: BuiltLine, xs: list[float]) -> list[tuple[int, int, list[Atom]]] | None:
+    """A line of numbers across several table columns, one number per column, as the cells it is. Its numbers
+    run together as one line when the columns are narrow; every word then sits inside one column. Only a line
+    that is all numbers (or dashes for empty values) is split: a heading over several columns is one cell."""
+    words = visual_words(line.atoms)
+    if len(words) < 2 or not all(_NUMBER_WORD.match("".join(a.text for a in w)) for w in words):
+        return None
+    pieces: dict[int, list[Atom]] = {}
+    for word in words:
+        x0, x1 = min(a.x0 for a in word), max(a.x1 for a in word)
+        c = next((c for c in range(len(xs) - 1) if xs[c] - EDGE <= x0 and x1 <= xs[c + 1] + EDGE), None)
+        if c is None or c in pieces:
+            return None
+        pieces[c] = word
+    if len(pieces) < 2:
+        return None
+    return [(c, c, pieces[c]) for c in sorted(pieces)]
+
+
 def _ruled_rows(rows: list[_Row], xs: list[float], rtl: bool, median_height: float, ledger: CellRepairs) -> list[list[Cell]]:
     """Table rows from visual rows that continue a ruled table, padded to its columns. A line
     over several columns gives a spanned cell; a lone line close to the row above continues it."""
@@ -335,7 +358,14 @@ def _ruled_rows(rows: list[_Row], xs: list[float], rtl: bool, median_height: flo
     grouped = _table_rows(rows, [[a for a, _ in s] for s in spans])
     out = []
     for group in grouped:
-        pieces = [(span, line) for row, _ in group for span, line in zip(_fits(row, xs) or [], row.lines)]
+        pieces = []
+        for row, _ in group:
+            for (first, last), line in zip(_fits(row, xs) or [], row.lines):
+                split = _split_numbers(line, xs) if first != last else None
+                if split:
+                    pieces.extend(((c0, c1), SimpleNamespace(atoms=atoms)) for c0, c1, atoms in split)
+                else:
+                    pieces.append(((first, last), line))
         merged: list[list] = []  # [first, last, atoms]
         for (first, last), line in sorted(pieces, key=lambda p: p[0]):
             if merged and first <= merged[-1][1]:

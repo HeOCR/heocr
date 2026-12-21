@@ -1,0 +1,1 @@
+- PDF tables whose body rows have no rulings are read row by row (ruled columns and header). A tall row that is mostly words stays one ruled row, and so does a single wrapped cell.
