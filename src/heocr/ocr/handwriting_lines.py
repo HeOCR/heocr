@@ -103,12 +103,12 @@ def _reader(doc):
         reader = None
         if doc._handwriting_nc:
             try:
-                from heocr.ocr.handwriting_nc import load
+                from heocr.ocr.handwriting_nc import load, primary_pin
 
                 reader, tool, pins = load(None if doc._handwriting_nc is True else doc._handwriting_nc,
                                           half_char_lm=doc._handwriting_nc_half_char_lm)
                 doc.__dict__["_handwriting_lines_tool"] = tool
-                doc.components[f"handwriting_reader:{tool}"] = pins["backbone.fp16.onnx"]
+                doc.components[f"handwriting_reader:{tool}"] = primary_pin(pins)
                 doc.components["handwriting_reader_licence"] = reader.licence
             except Exception:  # a missing download or a wrong file keeps the print reading
                 reader = None

@@ -895,7 +895,9 @@ def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPa
     if getattr(segmenter, "version", None):
         doc.components["onnxruntime" if getattr(segmenter, "runtime", None) == "onnx" else "kraken"] = segmenter.version
     if config.reader_nc:
-        doc.components[f"handwriting_reader:{reader.nc_tool}"] = reader.nc_pins["backbone.fp16.onnx"]
+        from heocr.ocr.handwriting_nc import primary_pin
+
+        doc.components[f"handwriting_reader:{reader.nc_tool}"] = primary_pin(reader.nc_pins)
         doc.components["handwriting_reader_licence"] = "CC-BY-NC-SA-4.0"
         tool = reader.nc_tool
     elif config.reader_model is None:

@@ -4,6 +4,9 @@ Loaded only when the user asks for it (``--hw-nc``). The model files are a downl
 CC BY-NC-SA 4.0 (non-commercial use only), unlike the rest of heocr. The default handwriting path stays HeOCR's own
 Apache-2.0 reader (``heocr.ocr.handwriting_reader``).
 
+A local NC bundle (``--hw-nc-bundle``) may instead be in that Apache reader's format (``HTR_FORMAT``): an HTR-VT CTC
+model with its alphabet and priors, read by ``HandwritingLineReader`` under the NC licence, with none of the code below.
+
 Model: Mishkefet-v1 by Itay Inbar, https://huggingface.co/itayinbar/Mishkefet-v1 (CC BY-NC-SA 4.0).
 
 The code below is the line-reading part of the Mishkefet reference implementation
@@ -777,12 +780,59 @@ class NCLineReader:
         return result["text"], float(result["confidence"])
 
 
-def load(local: str | Path | None = None, *, half_char_lm: bool = False) -> tuple[NCLineReader, str, dict[str, str]]:
+# An NC bundle in the Apache reader's format (HTR-VT CTC ONNX, its alphabet and its character priors), read by
+# heocr.ocr.handwriting_reader.HandwritingLineReader under the NC licence. PINS.json says {"format": HTR_FORMAT}.
+HTR_FORMAT = "htr-vt-ctc"
+HTR_FILES = ("model.onnx", "alphabet.json", "priors.json.gz")
+
+
+class NCHtrLineReader:
+    """Read one handwritten Hebrew line image with an NC model in the Apache reader's format.
+
+    ``paths`` maps each name of ``HTR_FILES`` to its file and ``sha256`` to its expected SHA-256; a mismatch raises
+    before anything is read. ``read`` returns (logical text, confidence), like ``HandwritingLineReader.read``.
+    """
+
+    licence = "CC-BY-NC-SA-4.0"
+
+    def __init__(self, paths: dict[str, Path], sha256: dict[str, str]):
+        from heocr.ocr.handwriting_reader import HandwritingLineReader
+
+        self.reader = HandwritingLineReader(
+            Path(paths["model.onnx"]), Path(paths["alphabet.json"]), Path(paths["priors.json.gz"]),
+            model_sha256=sha256["model.onnx"], alphabet_sha256=sha256["alphabet.json"],
+            priors_sha256=sha256["priors.json.gz"])
+
+    def read(self, image: Image.Image, *, observe_ctc=None) -> tuple[str, float]:
+        return self.reader.read(image) if observe_ctc is None else self.reader.read(image, observe_ctc=observe_ctc)
+
+
+def primary_pin(pins: dict[str, str]) -> str:
+    """The pin that names an NC reader in a document's components: its network file."""
+    return pins["model.onnx"] if "model.onnx" in pins else pins["backbone.fp16.onnx"]
+
+
+def load(local: str | Path | None = None, *,
+         half_char_lm: bool = False) -> tuple[NCLineReader | NCHtrLineReader, str, dict[str, str]]:
     """(reader, tool label, pins) for --hw-nc: the downloaded heocr-reader-handwriting-nc, or a local NC bundle.
 
-    A local bundle is a folder holding the five files of ``NC_FILES`` and a ``PINS.json`` with ``{"name": ...,
-    "files": {file name: sha256}}``; every file is checked against its pin.
+    A local bundle is a folder holding a ``PINS.json`` with ``{"name": ..., "files": {file name: sha256}}`` and the
+    files it pins: the five of ``NC_FILES`` (Mishkefet format), or, when PINS.json says ``"format": "htr-vt-ctc"``,
+    the three of ``HTR_FILES``. Every file is checked against its pin. ``half_char_lm`` applies only to the
+    Mishkefet format, which has a character language model.
     """
+    if local is not None:
+        folder = Path(local)
+        pins = json.loads((folder / "PINS.json").read_text(encoding="utf-8"))
+        if pins.get("format") == HTR_FORMAT:
+            if half_char_lm:
+                raise ValueError("half_char_lm needs an NC bundle with a character language model")
+            sha = {name: str(pins["files"][name]).removeprefix("sha256:").lower() for name in HTR_FILES}
+            tool = f"local NC handwriting line reader {pins.get('name', '')}".strip()
+            return (NCHtrLineReader({name: folder / name for name in HTR_FILES}, sha), tool,
+                    {role: f"sha256:{digest}" for role, digest in sha.items()})
+        if pins.get("format", "mishkefet") != "mishkefet":
+            raise ValueError("Unknown NC bundle format")
     from heocr.models import HANDWRITING_NC, HANDWRITING_NC_FILES, HANDWRITING_NC_VERSION, locate
 
     if local is None:

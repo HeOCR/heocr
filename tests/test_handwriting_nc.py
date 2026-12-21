@@ -418,6 +418,65 @@ class Decoder(TestCase):
             with self.assertRaises(ValueError):
                 nc.NCLineReader({n: Path(d, n) for n in nc.NC_FILES}, {n: "0" * 64 for n in nc.NC_FILES})
 
+    def _htr_bundle(self, d, **extra):
+        files = {}
+        for name in nc.HTR_FILES:
+            Path(d, name).write_bytes(name.encode())
+            files[name] = "sha256:" + nc._sha256(Path(d, name))
+        Path(d, "PINS.json").write_text(json.dumps({"name": "nc-test", "format": nc.HTR_FORMAT, "files": files} | extra))
+        return files
+
+    def test_htr_format_bundle_loads_the_apache_reader_class_under_the_nc_licence(self):
+        with tempfile.TemporaryDirectory() as d, patch("heocr.ocr.handwriting_reader.HandwritingLineReader") as cls:
+            files = self._htr_bundle(d)
+            reader, tool, pins = nc.load(d)
+        self.assertIsInstance(reader, nc.NCHtrLineReader)
+        self.assertEqual(reader.licence, "CC-BY-NC-SA-4.0")
+        self.assertEqual(tool, "local NC handwriting line reader nc-test")
+        self.assertEqual(pins, files)
+        self.assertEqual(nc.primary_pin(pins), files["model.onnx"])
+        args, kwargs = cls.call_args
+        self.assertEqual([a.name for a in args], list(nc.HTR_FILES))
+        self.assertEqual(kwargs["model_sha256"], files["model.onnx"].removeprefix("sha256:"))
+        self.assertEqual(kwargs["priors_sha256"], files["priors.json.gz"].removeprefix("sha256:"))
+
+    def test_htr_format_reads_through_the_wrapped_reader(self):
+        with tempfile.TemporaryDirectory() as d, patch("heocr.ocr.handwriting_reader.HandwritingLineReader") as cls:
+            self._htr_bundle(d)
+            cls.return_value.read.return_value = ("כתב", 0.9)
+            reader, _, _ = nc.load(d)
+        image = Image.new("RGB", (40, 16), "white")
+        self.assertEqual(reader.read(image), ("כתב", 0.9))
+        cls.return_value.read.assert_called_once_with(image)
+
+    def test_htr_format_refuses_half_char_lm_and_unknown_formats(self):
+        with tempfile.TemporaryDirectory() as d, patch("heocr.ocr.handwriting_reader.HandwritingLineReader"):
+            self._htr_bundle(d)
+            with self.assertRaises(ValueError):
+                nc.load(d, half_char_lm=True)
+            self._htr_bundle(d, format="other")
+            with self.assertRaises(ValueError):
+                nc.load(d)
+
+    def test_mishkefet_bundles_keep_their_pin_and_reader(self):
+        self.assertEqual(nc.primary_pin({"backbone.fp16.onnx": "sha256:" + "1" * 64}), "sha256:" + "1" * 64)
+        with tempfile.TemporaryDirectory() as d:
+            for name in nc.NC_FILES:
+                Path(d, name).write_bytes(b"x")
+            Path(d, "PINS.json").write_text(json.dumps({"files": {n: "0" * 64 for n in nc.NC_FILES}}))
+            with self.assertRaises(ValueError):  # still the Mishkefet loader, which checks each pin
+                nc.load(d)
+
+    def test_one_line_route_names_an_htr_format_nc_reader_by_its_model_pin(self):
+        doc = Document(sha256="0" * 64, size=1, format="png", format_evidence="test")
+        doc._ocr_settings, doc._handwriting_lines, doc._handwriting_nc = {"model": "m"}, True, "bundle"
+        pins = {"model.onnx": "sha256:" + "2" * 64, "alphabet.json": "sha256:" + "3" * 64,
+                "priors.json.gz": "sha256:" + "4" * 64}
+        with patch("heocr.ocr.handwriting_nc.load", return_value=(StandIn(), "local NC handwriting line reader x", pins)):
+            self.assertIsInstance(handwriting_lines._reader(doc), StandIn)
+        self.assertEqual(doc.components["handwriting_reader:local NC handwriting line reader x"], pins["model.onnx"])
+        self.assertEqual(doc.components["handwriting_reader_licence"], "CC-BY-NC-SA-4.0")
+
     def test_head_and_lm_formats(self):
         with tempfile.TemporaryDirectory() as d:
             w = np.arange(6, dtype="<f4").reshape(3, 2)
