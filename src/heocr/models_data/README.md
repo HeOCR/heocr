@@ -7,7 +7,7 @@ Notice: `NOTICE.orient-v1`. It is not fetched at build time.
 pins its sha256), Apache-2.0 like heocr. Notice: `NOTICE.scan_tables`. Without it the option does nothing and the
 page is flagged `scan_tables_unavailable`.
 
-`heocr_line_router.onnx` is in the repository and in every install as well: HeOCR's own line router v1 (186 kB), which names crops
+`heocr_line_router.onnx` is in the repository and in every install as well: HeOCR's own line router v2 (186 kB), which names crops
 that are one line of handwriting (`heocr/ocr/line_router.py`, which pins its sha256), Apache-2.0 like heocr. Notice:
 `NOTICE.heocr_line_router`. Without it nothing changes: the router has no opinion.
 
