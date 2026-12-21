@@ -180,7 +180,7 @@ def _parser() -> argparse.ArgumentParser:
                         help="read handwriting with the NON-COMMERCIAL reader heocr-reader-handwriting-nc (CC BY-NC-SA "
                              "4.0, based on Mishkefet-v1 by Itay Inbar); download it first")
     parser.add_argument("--hw-nc-bundle", metavar="DIR", type=Path,
-                        help="like --hw-nc, with a local NC bundle: DIR holds its five files and PINS.json")
+                        help="like --hw-nc, with a local NC bundle: DIR holds PINS.json and the files it pins")
     parser.add_argument("--hw-nc-line", action="store_true",
                         help="read a single-frame image as one handwritten line, using --hw-nc or --hw-nc-bundle")
     parser.add_argument("--hw-nc-half-char-lm", action="store_true",
@@ -455,8 +455,14 @@ def _main(argv: list[str] | None = None) -> int:
                 args.hw_page_reader, args.hw_page_reader_sha256)):
             raise ValueError("the --hw-page-* options require --hw-page-path SEGMENTER")
         if args.hw_nc or args.hw_nc_bundle:
-            print("heocr: --hw-nc reads handwriting with a model licensed CC BY-NC-SA 4.0 (based on Mishkefet-v1 by "
-                  "Itay Inbar): non-commercial use only.", file=sys.stderr)
+            from heocr.ocr.handwriting_nc import HTR_FORMAT, bundle_format
+
+            htr = bundle_format(args.hw_nc_bundle) == HTR_FORMAT
+            if htr and args.hw_nc_half_char_lm:
+                raise ValueError("--hw-nc-half-char-lm needs an NC bundle with a character language model")
+            print("heocr: --hw-nc reads handwriting with a model licensed CC BY-NC-SA 4.0"
+                  + ("" if htr else " (based on Mishkefet-v1 by Itay Inbar)")
+                  + ": non-commercial use only.", file=sys.stderr)
         if args.ocr_hybrid and not args.no_ocr:
             if args.ocr_hybrid_confidence is not None:
                 content = "Selected line images and their local OCR drafts"

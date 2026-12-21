@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **`--hw-nc-bundle` also loads NC readers in HeOCR's own reader format.** A local NC bundle whose `PINS.json` says `"format": "htr-vt-ctc"` holds an HTR-VT model, its alphabet and its priors. It is read by the same line reader as the Apache model, under the NC licence. The released `--hw-nc` model and the Mishkefet-format bundles behave as before.
+
 ## 0.4.22
 
 - **The phone apps' second handwriting attempt on a page now runs.** The arm that competes with the print reading named no reader model, so it asked for the bundled reader, which needs ONNX Runtime for Python and failed silently on phones. Where a phone runtime is registered, it now uses the phone's own reader. Desktop and server behaviour is unchanged.
