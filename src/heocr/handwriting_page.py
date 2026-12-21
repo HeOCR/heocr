@@ -523,6 +523,9 @@ class HandwritingPageConfig:
             pins["reader_licence"] = "CC-BY-NC-SA-4.0"
             if self._use_half_char_lm:
                 pins["reader_nc_half_char_lm"] = True
+        elif self.reader_model is None and _phone is not None:  # load_line_reader(None) is the phone's reader
+            pins["reader"] = "local"
+            pins["reader_sha256"] = f"sha256:{_phone.reader_sha256}"
         elif self.reader_model is None:
             pins["reader"] = HANDWRITING_READER.public_id
             pins["reader_sha256"] = f"sha256:{HANDWRITING_READER.sha256}"
@@ -555,12 +558,15 @@ def load_segmenter(config: HandwritingPageConfig) -> Segmenter:
 
 
 def load_line_reader(model=None, sha256: str | None = None):
-    """The bundled handwriting line reader (v1.2), or a local ONNX line reader with the same contract."""
+    """The bundled handwriting line reader (v1.2), or a local ONNX line reader with the same contract.
+
+    Where a phone runtime is registered, no model means the phone's own reader: phones ship no ONNX Runtime for
+    Python, so the bundled reader cannot load there."""
     from heocr.models import HANDWRITING_READER, bundled_dir, locate
     from heocr.ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256
     from heocr.ocr.handwriting_reader import HandwritingLineReader
 
-    if _phone is not None and model is not None and Path(model) == _phone.reader_model:
+    if _phone is not None and (model is None or Path(model) == _phone.reader_model):
         return _phone.reader()
     if model is None:
         model, sha256 = locate(HANDWRITING_READER), HANDWRITING_READER.sha256

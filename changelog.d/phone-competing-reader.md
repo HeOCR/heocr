@@ -1,0 +1,1 @@
+- **The phone apps' second handwriting attempt on a page now runs.** The arm that competes with the print reading named no reader model, so it asked for the bundled reader, which needs ONNX Runtime for Python and failed silently on phones. Where a phone runtime is registered, it now uses the phone's own reader. Desktop and server behaviour is unchanged.
