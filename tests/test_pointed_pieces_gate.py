@@ -10,6 +10,7 @@ class PointedPiecesGateTest(unittest.TestCase):
         doc = SimpleNamespace(_ocr_settings={"model": "heocr_pointed"})
         self.assertEqual(reader._pieces_gate(doc), (reader.POINTED_PIECES_MIN_CONFIDENCE, reader.POINTED_PIECES_AGAINST))
         self.assertLess(reader.POINTED_PIECES_MIN_CONFIDENCE, reader.PIECES_MIN_CONFIDENCE)
+        self.assertGreater(reader.POINTED_PIECES_AGAINST, reader.PIECES_AGAINST)
 
     def test_other_models_keep_the_shipped_gate(self):
         for settings in (None, {}, {"model": "heocr_modern_measured"}, {"model": "auto"}):
