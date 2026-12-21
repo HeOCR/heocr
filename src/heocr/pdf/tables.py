@@ -487,11 +487,15 @@ def _release_unruled_body(table: Table, inside: list[Atom]) -> Table:
     if not heights:
         return table
     median = heights[len(heights) // 2]
-    deep = 0
+    deep: list[set[int]] = []  # per tall cell: its text rows, as baselines in units of half a text height
     for box in boxes:
         mine = [a for a in inside if not a.is_space and _within(a, box, 0.0)]
-        deep = max(deep, len(_text_rows(mine, median)) if mine else 0)
-    if deep < UNRULED_BODY_LINES:
+        found = _text_rows(mine, median) if mine else []
+        if len(found) >= UNRULED_BODY_LINES:
+            deep.append({round((sum(a.y0 + a.y1 for a in r) / (2 * len(r))) / (median / 2)) for r in found})
+    # Unruled rows run across the columns: two cells hold the same text rows. One tall cell alone (a wrapped
+    # paragraph in a ruled row) is a cell, and stays one.
+    if not any(len(a & b) >= UNRULED_BODY_LINES - 1 for i, a in enumerate(deep) for b in deep[i + 1:]):
         return table
     return Table([table.bbox[0], table.bbox[1], table.bbox[2], top], table.rows[:-1], [*table.flags, "table_body_unruled"], table.xs, table.ink)
 
