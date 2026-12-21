@@ -676,20 +676,30 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
 
 
 def _print_reader_for_pointed(doc, limit: float | None) -> CrnnReader | None:
-    """The print reader with the pointed limit, for pointed print when heocr-reader-pointed is not installed."""
-    from heocr.models import PRINT_LINE_READER, ModelError, locate
+    """The print reader with the pointed limit, for pointed print when heocr-reader-pointed is not installed. It is v1.1
+    (fetched on first use): v1.2 read pointed letters worse. Without v1.1, the bundled print reader, with a flag."""
+    from http.client import HTTPException
 
+    from heocr.models import PRINT_LINE_READER, PRINT_LINE_READER_V11, ModelError, locate
+
+    model = PRINT_LINE_READER_V11
     try:
-        reader = CrnnReader(locate(PRINT_LINE_READER), PRINT_LINE_READER.sha256)
-    except (ModelError, ValueError):
-        if "print_line_reader_unavailable" not in doc.flags:
-            doc.flags.append("print_line_reader_unavailable")
-        return None
+        reader = CrnnReader(_specialist_path(doc, model), model.sha256)
+    except (ModelError, HTTPException, OSError, ValueError):
+        if "pointed_print_reader_v11_unavailable" not in doc.flags:
+            doc.flags.append("pointed_print_reader_v11_unavailable")
+        model = PRINT_LINE_READER
+        try:
+            reader = CrnnReader(locate(model), model.sha256)
+        except (ModelError, ValueError):
+            if "print_line_reader_unavailable" not in doc.flags:
+                doc.flags.append("print_line_reader_unavailable")
+            return None
     reader.canonical_marks = True
     if limit is not None:
         reader.min_confidence = limit
     reader.settles_words = False
-    doc.components[f"line_reader:{PRINT_LINE_READER.name}"] = f"sha256:{PRINT_LINE_READER.sha256}"
+    doc.components[f"line_reader:{model.name}"] = f"sha256:{model.sha256}"
     return reader
 
 

@@ -48,8 +48,8 @@ the repository does not hold them. A GitHub install has none of them.
   `heocr_lines_handwriting.priors.json.gz`). The decoder uses a CC0 word prior. The character model, alphabet
   and network use `LICENSE.heocr_lines_handwriting`. See
   `NOTICE.heocr_lines_handwriting`.
-- `heocr_lines_print.onnx`: the line reader of old, pointed and literary print, HeOCR's own (heocr-reader-print v1.1,
-  an int8 copy of v1.0). Licence: `LICENSE.heocr_lines_print`. Notice: `NOTICE.heocr_lines_print`. Credits for the
+- `heocr_lines_print.onnx`: the line reader of old, pointed and literary print, HeOCR's own (heocr-reader-print v1.2,
+  int8; pointed print read by this reader uses v1.1, a download on first use). Licence: `LICENSE.heocr_lines_print`. Notice: `NOTICE.heocr_lines_print`. Credits for the
   texts of its training sheets: `CREDITS.heocr_lines_print.txt`.
 
 The cache (`$HEOCR_MODELS`, or the user's cache folder) is looked at first, then these files; the sha256

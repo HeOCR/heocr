@@ -1,0 +1,1 @@
+- The print reader of old and literary print is heocr-reader-print v1.2 (bundled): v1.1's design trained anew and then on punctuation (maqaf, dashes, quotation marks, abbreviations, initials). Pointed print read by the print reader keeps v1.1, fetched on first use (flag `pointed_print_reader_v11_unavailable` when it cannot be).

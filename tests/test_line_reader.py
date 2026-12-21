@@ -198,13 +198,14 @@ class LoadTest(unittest.TestCase):
             self.assertEqual(doc.flags, ["line_reader_unavailable"])
             self.assertIsNone(line_reader_for(doc, "heocr_pointed"))
             self.assertIsNone(line_reader_for(doc, "heocr_literature"))
-        self.assertEqual(doc.flags, ["line_reader_unavailable", "pointed_line_reader_unavailable", "print_line_reader_unavailable"])
+        self.assertEqual(doc.flags, ["line_reader_unavailable", "pointed_line_reader_unavailable", "pointed_print_reader_v11_unavailable",
+                                     "print_line_reader_unavailable"])
 
     def test_without_the_print_reader_old_print_gets_the_modern_one(self):
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
 
         def locate(model):
-            if model in (models.PRINT_LINE_READER, models.POINTED_LINE_READER, models.POINTED_LINE_READER_V10):
+            if model in (models.PRINT_LINE_READER, models.PRINT_LINE_READER_V11, models.POINTED_LINE_READER, models.POINTED_LINE_READER_V10):
                 raise models.ModelError("not downloaded")
             return "file"
 
@@ -215,7 +216,8 @@ class LoadTest(unittest.TestCase):
             self.assertIsNone(line_reader_for(doc, "heocr_literature"))  # it read a modern sans worse than Tesseract there
             self.assertIsNone(line_reader_for(doc, "heocr_pointed"))  # it writes no vowel marks
         self.assertEqual(modern.sha256, models.LINE_READER.sha256)
-        self.assertEqual(doc.flags, ["print_line_reader_unavailable", "modern_line_reader_for_print", "pointed_line_reader_unavailable"])
+        self.assertEqual(doc.flags, ["print_line_reader_unavailable", "modern_line_reader_for_print", "pointed_line_reader_unavailable",
+                                     "pointed_print_reader_v11_unavailable"])
         self.assertEqual(list(doc.components), ["line_reader:" + models.LINE_READER.name])
 
     def test_without_the_pointed_reader_pointed_print_gets_the_print_one(self):
@@ -231,9 +233,43 @@ class LoadTest(unittest.TestCase):
             pointed = line_reader_for(doc, "heocr_pointed")
             self.assertIs(line_reader_for(doc, "heocr_pointed"), pointed)
         self.assertEqual((pointed.sha256, pointed.min_confidence, pointed.canonical_marks, pointed.settles_words),
-                         (models.PRINT_LINE_READER.sha256, 0.80, True, False))
+                         (models.PRINT_LINE_READER_V11.sha256, 0.80, True, False))  # v1.1: v1.2 read pointed letters worse
         self.assertEqual(doc.flags, ["pointed_line_reader_unavailable"])
+        self.assertEqual(list(doc.components), ["line_reader:heocr-reader-print-v1.1"])
+
+    def test_without_print_v11_pointed_print_gets_the_bundled_print_reader_and_a_flag(self):
+        doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
+
+        def locate(model):
+            if model in (models.POINTED_LINE_READER, models.POINTED_LINE_READER_V10, models.PRINT_LINE_READER_V11):
+                raise models.ModelError("not downloaded")
+            return "file"
+
+        with mock.patch.object(models, "locate", side_effect=locate), \
+                mock.patch.object(models, "download") as download, \
+                mock.patch("heocr.ocr.crnn.CrnnReader", side_effect=lambda path, sha256: SimpleNamespace(min_confidence=0.926, sha256=sha256)):
+            pointed = line_reader_for(doc, "heocr_pointed")
+        download.assert_not_called()  # offline (setUp)
+        self.assertEqual((pointed.sha256, pointed.min_confidence), (models.PRINT_LINE_READER.sha256, 0.80))
+        self.assertEqual(doc.flags, ["pointed_line_reader_unavailable", "pointed_print_reader_v11_unavailable"])
         self.assertEqual(list(doc.components), ["line_reader:" + models.PRINT_LINE_READER.name])
+
+    def test_print_v11_is_fetched_once_on_first_use_when_online(self):
+        doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
+        v11 = models.PRINT_LINE_READER_V11
+        path = self.cache / f"{v11.public_id}.onnx"
+
+        def locate(model):
+            raise models.ModelError("not downloaded")
+
+        with mock.patch.dict(os.environ, HF_HUB_OFFLINE="0"), mock.patch.object(models, "locate", side_effect=locate), \
+                mock.patch.object(models, "download", side_effect=lambda name, timeout: path if name == v11.public_id else (_ for _ in ()).throw(OSError("no"))) as download, \
+                mock.patch("heocr.ocr.crnn.CrnnReader", side_effect=lambda p, sha256: SimpleNamespace(min_confidence=0.927, sha256=sha256)):
+            pointed = line_reader_for(doc, "heocr_pointed")
+            self.assertIs(line_reader_for(doc, "heocr_pointed"), pointed)
+        self.assertEqual(pointed.sha256, v11.sha256)
+        self.assertIn(mock.call(v11.public_id, timeout=10), download.call_args_list)
+        self.assertEqual(sum(c.args[0] == v11.public_id for c in download.call_args_list), 1)
 
     def test_pointed_print_has_its_own_limit(self):
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
@@ -257,8 +293,15 @@ class LoadTest(unittest.TestCase):
         self.assertTrue(models.LINE_READER.bundled)
         self.assertEqual(models.LINE_READER.suffix, ".onnx")
         self.assertIs(models.other_files()[models.LINE_READER.name], models.LINE_READER)
-        self.assertTrue(models.PRINT_LINE_READER.bundled)  # since 0.4.10, the int8 v1.1
+        self.assertTrue(models.PRINT_LINE_READER.bundled)  # since 0.4.10 (v1.1); v1.2 next
         self.assertIs(models.other_files()[models.PRINT_LINE_READER.name], models.PRINT_LINE_READER)
+        self.assertEqual(models.public_model_id(models.PRINT_LINE_READER.name), "heocr-reader-print-v1.2")
+        v11 = models.PRINT_LINE_READER_V11  # pointed print read by the print reader: a pinned download, outside the wheel
+        self.assertFalse(v11.bundled)
+        self.assertEqual((v11.sha256, v11.size, v11.hf_revision),
+                         ("5575f751902fc9095c83d5ea8aaff2692ae770585e180a789f901690e8b9796d", 16_630_109, "b273382ed4cdfe4c8939ed9f3192dbf9f1c366af"))
+        self.assertEqual(v11.url, f"https://huggingface.co/HeOCR/heocr-reader-print/resolve/{v11.hf_revision}/heocr-reader-print-v1.1.onnx")
+        self.assertNotIn(v11.name, models.other_files())
         self.assertFalse(models.POINTED_LINE_READER.bundled)  # a download; pointed print falls back to the print reader
         self.assertIs(models.other_files()[models.POINTED_LINE_READER.name], models.POINTED_LINE_READER)
         self.assertEqual(models.public_model_id(models.POINTED_LINE_READER.name), "heocr-reader-pointed-v1.1")

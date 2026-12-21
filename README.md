@@ -111,7 +111,7 @@ of those checked. `options.ocr.model_route` then says `sustained_vowel_marks`
 and names the requested default model. On first use, pointed print fetches its
 own v1.1 line reader (18.7 MB) from Hugging Face and checks its SHA-256.
 Use `heocr --download-model pointed` to prefetch it. Offline or under a time limit,
-HeOCR uses local files only, preferring v1.1, then v1.0, then the bundled print reader. Use `--no-ocr-pointed` or `ocr_pointed=False`
+HeOCR uses local files only, preferring v1.1, then v1.0, then the print reader (v1.1 if cached, else the bundled v1.2). Use `--no-ocr-pointed` or `ocr_pointed=False`
 to keep the default model.
 
 Automatic routing is experimental. Opt in with `--ocr-model auto`, or name a

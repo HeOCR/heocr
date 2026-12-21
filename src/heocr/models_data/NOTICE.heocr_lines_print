@@ -1,11 +1,14 @@
-heocr-reader-print v1.1 (heocr_lines_print.onnx), HeOCR's line reader for old, pointed and literary print, part of
-the heocr package from 0.4.10 on.
-sha256 5575f751902fc9095c83d5ea8aaff2692ae770585e180a789f901690e8b9796d, 16,630,109 bytes.
+heocr-reader-print v1.2 (heocr_lines_print.onnx), HeOCR's line reader for old and literary print, part of the heocr
+package from the release after 0.4.22 on.
+sha256 605365943f9c38947184ba4bcef8acc368a6ce1306642bec922d24e6a3abe5c2, 16,630,109 bytes.
 
 A neural network of 15.3 million parameters that reads one printed line of Hebrew, with and without niqqud, in square
-and in Rashi script. HeOCR trained it from scratch in December 2026, and it continues no other model. v1.1 is an int8
-copy of v1.0 (sha256 6cfe4d23cc823aab4c2dee4de704555bbb4adbc3982cfe1793a8356ae4036ff8, 30,638,224 bytes, weights in
-16 bits): the weights of its matrix products are stored in 8 bits, one scale per output channel.
+and in Rashi script. HeOCR trained it from scratch in December 2026, and it continues no other model. v1.2 has v1.1's
+design, but it is a new training: a network trained from scratch on the lines below (16 million samples), then trained
+on (2.56 million samples) with lines that teach punctuation: maqaf, dashes, quotation marks, abbreviations and initials.
+Like v1.1 (sha256 5575f751902fc9095c83d5ea8aaff2692ae770585e180a789f901690e8b9796d, an int8 copy of v1.0), the weights
+of its matrix products are stored in 8 bits, one scale per output channel. Pointed print that this reader reads is read by
+v1.1, which heocr downloads on first use; v1.1 read pointed letters better.
 The weights are licensed under the Apache License, Version 2.0.
 
 It was trained on:
@@ -33,7 +36,19 @@ It was trained on:
   Hebrew Wikisource contributors (https://he.wikisource.org/wiki/תלמוד_בבלי) and Sefaria; and 102,025 lines of Rashi, Rashbam
   and Tosafot with Sefaria's public-domain Vilna Edition texts. The scans are public domain in Israel, digitized by Duke
   University Libraries and served by the Internet Archive.
+- lines rendered from 95 public documents (528 pages; 5,670 lines) of Israeli public bodies and non-profit
+  organisations. Many of these documents carry no open licence; they were used for training only, under Israeli
+  fair-use (section 19 of the Copyright Act, 2007), and neither the documents nor their lines are redistributed. Each
+  was screened to leave out commercial-publisher articles, personal data of private individuals, sites that block
+  crawling or reserve text-and-data mining, terms forbidding AI training, and terms forbidding both commercial use and copying. A publisher may ask to be left out of
+  future training at https://github.com/HeOCR/heocr/issues. Memorisation check: 300 of these lines, drawn at random
+  (seed 20261221), were cut to the first third of their ink and read; the reader wrote no word beyond the crop;
+- 1,137 lines rendered from 10 further public documents of higher-education and non-profit organisations, without an
+  open licence, screened in the same way, used for training only and not redistributed. The same memorisation check on
+  300 of them found no word written beyond the crop;
+- lines from invented document pages rendered by HeOCR's synthetic page generators; they contain no real document.
 The lines were changed for training (cut again, resized, worn, blurred and tilted).
+Material under a rights hold or reserved for evaluation was left out of training.
 
 Some lines come from reprints of 1932 to 1936 whose status in the United States is not verified.
 

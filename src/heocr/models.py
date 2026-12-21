@@ -71,7 +71,7 @@ MODEL_IDENTITIES = {
     "heocr_pointed": ("heocr-tess-pointed", "v1.0", "heocr-pointed-measured"),
     "heocr_lines_table": ("heocr-reader-table", "v1.0", "heocr-lines-table"),
     "heocr_lines_modern": ("heocr-reader-modern", "v1.0", "heocr-lines-modern"),
-    "heocr_lines_print": ("heocr-reader-print", "v1.1", "heocr-lines-print"),
+    "heocr_lines_print": ("heocr-reader-print", "v1.2", "heocr-lines-print"),
     "heocr_lines_n2": ("heocr-reader-literature", "v1.0", "heocr-lines-n2"),
     "uvdoc_flat_int8": ("heocr-flatten-uvdoc", "v1.0", "heocr-uvdoc-int8"),
     "order.onnx": ("heocr-order", "v1.0", "order.onnx"),
@@ -165,12 +165,21 @@ TABLE_LINE_READER = ReleasedModel(
     url="https://huggingface.co/HeOCR/heocr-reader-table/resolve/05c21f4acf64d4280a173982b57d9fd8080697e1/heocr-reader-table-v1.0.onnx",
     doi=None, licence="Apache-2.0", hf_revision="05c21f4acf64d4280a173982b57d9fd8080697e1", suffix=".onnx")
 
-# The line reader of old, pointed and literary print, used when one of their Tesseract models is asked for. Bundled in the
-# release wheel since 0.4.10 as v1.1, an int8 copy of v1.0 (30.6 MB, weights in 16 bits) that reads the same.
+# The line reader of old and literary print, used when one of their Tesseract models is asked for. Bundled in the release
+# wheel: v1.2 (next release), v1.1's design trained anew on its lines and then on punctuation (maqaf, dashes, quotes,
+# abbreviations, initials); int8, one scale per output channel, like v1.1.
 PRINT_LINE_READER = ReleasedModel(
-    name="heocr_lines_print", sha256="5575f751902fc9095c83d5ea8aaff2692ae770585e180a789f901690e8b9796d", size=16_630_109,
+    name="heocr_lines_print", sha256="605365943f9c38947184ba4bcef8acc368a6ce1306642bec922d24e6a3abe5c2", size=16_630_109,
+    url="https://huggingface.co/HeOCR/heocr-reader-print/resolve/REV_PLACEHOLDER/heocr-reader-print-v1.2.onnx",
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="REV_PLACEHOLDER", suffix=".onnx")
+
+# Pointed print read by the print reader (when heocr-reader-pointed is not here) keeps v1.1: on pointed DEV lines v1.2
+# read letters worse (+0.05 points [+0.01, +0.10], restricted-eval #3644/#3645). A download on first use, like the
+# pointed reader; v1.1 was the bundled print reader of 0.4.10 to 0.4.22.
+PRINT_LINE_READER_V11 = ReleasedModel(
+    name="heocr-reader-print-v1.1", sha256="5575f751902fc9095c83d5ea8aaff2692ae770585e180a789f901690e8b9796d", size=16_630_109,
     url="https://huggingface.co/HeOCR/heocr-reader-print/resolve/b273382ed4cdfe4c8939ed9f3192dbf9f1c366af/heocr-reader-print-v1.1.onnx",
-    doi=None, licence="Apache-2.0", bundled=True, hf_revision="b273382ed4cdfe4c8939ed9f3192dbf9f1c366af", suffix=".onnx")
+    doi=None, licence="Apache-2.0", bundled=False, hf_revision="b273382ed4cdfe4c8939ed9f3192dbf9f1c366af", suffix=".onnx")
 
 # The line reader of pointed print (heocr.ocr.crnn): heocr-reader-print v1.1 continued on pointed lines, with the print
 # convention (modern, biblical, liturgical) as a second input. A download; without it pointed print is read by the print reader.
@@ -403,6 +412,8 @@ def locate(model: ReleasedModel) -> Path:
     places = [cache / filename for filename in dict.fromkeys((canonical, name))]
     if model is POINTED_LINE_READER_V10:
         places.append(cache / "heocr_lines_pointed.onnx")
+    if model is PRINT_LINE_READER_V11:  # a cached download of v1.1 under the print reader's file name
+        places.append(cache / "heocr_lines_print.onnx")
     if model.bundled:
         places.extend(bundled_dir() / filename for filename in dict.fromkeys((canonical, name)))
     present = [place for place in places if place.is_file()]
@@ -447,6 +458,8 @@ def download(name: str, *, timeout: float = 120.0) -> Path:
     model = other_files().get(key) or MODELS.get(key) or {m.name: m for m in HANDWRITING_NC_FILES.values()}.get(key)
     if key == POINTED_LINE_READER_V10.public_id:
         model = POINTED_LINE_READER_V10
+    if key == PRINT_LINE_READER_V11.public_id:
+        model = PRINT_LINE_READER_V11
     if model is None:
         raise ModelError(f"unknown model {name!r}; known: {', '.join(sorted(map(public_model_id, [*MODELS, *other_files()])))}")
     cache = cache_dir()
@@ -461,10 +474,10 @@ def download(name: str, *, timeout: float = 120.0) -> Path:
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{name}-", suffix=".part", delete=False) as part:
         try:
             url = model.url
-            if model in (TABLE_LINE_READER, POINTED_LINE_READER, HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX):
+            if model in (TABLE_LINE_READER, POINTED_LINE_READER, PRINT_LINE_READER_V11, HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX):
                 url = urllib.request.Request(url, headers={"User-Agent": "research-crawler/1.0"})
             with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310 (pinned https URL)
-                limit = model.size if model.name == "numeric_lattice" or model in (TABLE_LINE_READER, POINTED_LINE_READER, HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX) else _MAX_BYTES
+                limit = model.size if model.name == "numeric_lattice" or model in (TABLE_LINE_READER, POINTED_LINE_READER, PRINT_LINE_READER_V11, HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX) else _MAX_BYTES
                 for chunk in iter(lambda: response.read(min(1 << 20, limit + 1)), b""):
                     size += len(chunk)
                     if size > limit:
