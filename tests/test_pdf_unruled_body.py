@@ -34,3 +34,16 @@ class UnruledBodyTest(unittest.TestCase):
         tables = [b for b in doc.blocks if b.kind == "table"]
         self.assertTrue(tables)
         self.assertNotIn("table_body_unruled", tables[0].flags)
+
+
+class TallCellTest(unittest.TestCase):
+    def test_a_wrapped_cell_in_a_ruled_row_stays_one_cell(self):
+        rules = [(x, BOTTOM, x, TOP) for x in XS[:4]] + [(XS[0], y, XS[3], y) for y in (TOP, HEAD, BOTTOM)]
+        lines = [TextLine(h, XS[i] + 6, 740, size=10, rtl=False) for i, h in enumerate(["aa", "bb", "cc"])]
+        lines.append(TextLine("note", XS[0] + 6, 705, size=10, rtl=False))
+        lines += [TextLine(f"pa{k} pb{k}", XS[1] + 6, 705 - 12 * k, size=10, rtl=False) for k in range(6)]
+        doc = heocr.extract(make_pdf([PdfPage(lines=lines, rules=rules)]), ocr=False)
+        tables = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual(len(tables), 1)
+        self.assertNotIn("table_body_unruled", tables[0].flags)
+        self.assertEqual(sum(1 for b in doc.blocks if b.kind == "table" for row in b.cells for c in row if "pa5" in c.text), 1)

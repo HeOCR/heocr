@@ -1,0 +1,1 @@
+- A ruled table whose last row holds one wrapped paragraph cell stays a table; only rows that run across two or more columns are released as unruled body rows.
