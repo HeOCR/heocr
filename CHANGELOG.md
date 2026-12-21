@@ -6,6 +6,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+## 0.4.22
+
+- **The phone apps' second handwriting attempt on a page now runs.** The arm that competes with the print reading named no reader model, so it asked for the bundled reader, which needs ONNX Runtime for Python and failed silently on phones. Where a phone runtime is registered, it now uses the phone's own reader. Desktop and server behaviour is unchanged.
+
 ## 0.4.21
 
 - **Modern handwritten single lines reach the handwriting reader far more often.** A line on ruled paper (blue, grey or black rules, a red margin line, a grid) has its ruling painted out before the line is read, where the rules used to split it into bands and wreck the reading; a line-shaped image whose print reading looks long enough for its ink is now weighed against the handwriting reader too; print "lines" that sit on one another in a line-shaped image count as one; and when the router scores the print reading as weak, the handwriting reading wins unless the print line reader is surer. On 459 real modern lines (kids, returns, staff) the lines read by the handwriting reader go from 348 to 447 and the character error from 41.1% to 33.9%; printed lines and the 139 no-regression pages are unchanged. `python -m heocr.ocr.band_reason IMAGE` names the test that refuses an image's text band, with its numbers.
