@@ -455,8 +455,13 @@ def _main(argv: list[str] | None = None) -> int:
                 args.hw_page_reader, args.hw_page_reader_sha256)):
             raise ValueError("the --hw-page-* options require --hw-page-path SEGMENTER")
         if args.hw_nc or args.hw_nc_bundle:
+            from heocr.ocr.handwriting_nc import HTR_FORMAT, bundle_format
+
+            htr = bundle_format(args.hw_nc_bundle) == HTR_FORMAT
+            if htr and args.hw_nc_half_char_lm:
+                raise ValueError("--hw-nc-half-char-lm needs an NC bundle with a character language model")
             print("heocr: --hw-nc reads handwriting with a model licensed CC BY-NC-SA 4.0"
-                  + ("" if args.hw_nc_bundle else " (based on Mishkefet-v1 by Itay Inbar)")
+                  + ("" if htr else " (based on Mishkefet-v1 by Itay Inbar)")
                   + ": non-commercial use only.", file=sys.stderr)
         if args.ocr_hybrid and not args.no_ocr:
             if args.ocr_hybrid_confidence is not None:

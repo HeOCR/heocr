@@ -311,7 +311,7 @@ class DeclaredLine(TestCase):
                 "sys.stderr", new_callable=io.StringIO):
             root = Path(directory)
             source, output = root / "line.png", root / "out.txt"
-            source.write_bytes(self.png())
+            source.write_bytes(DeclaredLine.png())
             self.assertEqual(main([str(source), "--hw-nc-bundle", str(root), "--hw-nc-line", "--hw-nc-half-char-lm",
                                    "-o", str(output)]), 0)
             self.assertEqual(output.read_text(encoding="utf-8").strip(), "כתב יד")
@@ -449,14 +449,45 @@ class Decoder(TestCase):
         self.assertEqual(reader.read(image), ("כתב", 0.9))
         cls.return_value.read.assert_called_once_with(image)
 
-    def test_htr_format_refuses_half_char_lm_and_unknown_formats(self):
+    def test_htr_format_ignores_half_char_lm_and_refuses_unknown_formats(self):
         with tempfile.TemporaryDirectory() as d, patch("heocr.ocr.handwriting_reader.HandwritingLineReader"):
             self._htr_bundle(d)
-            with self.assertRaises(ValueError):
-                nc.load(d, half_char_lm=True)
+            self.assertIsInstance(nc.load(d, half_char_lm=True)[0], nc.NCHtrLineReader)
+            self.assertEqual(nc.bundle_format(d), nc.HTR_FORMAT)
             self._htr_bundle(d, format="other")
             with self.assertRaises(ValueError):
                 nc.load(d)
+        self.assertEqual(nc.bundle_format(None), "mishkefet")
+
+    def test_manuscript_page_loads_an_htr_format_bundle(self):
+        # kraken-own pages ask for the half character LM by default; this format has none and must still load.
+        with tempfile.TemporaryDirectory() as d, patch("heocr.ocr.handwriting_reader.HandwritingLineReader"):
+            self._htr_bundle(d)
+            config = HandwritingPageConfig("kraken-own", segmenter_model=Path(d, "seg.safetensors"),
+                                            segmenter_sha256="0" * 64, reader_nc=Path(d))
+            self.assertTrue(config._use_half_char_lm)
+            page_reader = HandwritingPageReader(config)
+            with patch("heocr.handwriting_page.load_segmenter"):
+                page_reader._load()
+            self.assertIsInstance(page_reader.reader, nc.NCHtrLineReader)
+            self.assertEqual(page_reader.load_error, 0)
+            self.assertEqual(nc.primary_pin(page_reader.nc_pins), json.loads(Path(d, "PINS.json").read_text())["files"]["model.onnx"])
+
+    def test_cli_refuses_half_char_lm_with_an_htr_bundle_and_keeps_mishkefet_credit(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._htr_bundle(d)
+            source = Path(d, "line.png"); source.write_bytes(DeclaredLine.png())
+            with patch("sys.stderr", new_callable=io.StringIO) as err:
+                self.assertNotEqual(main([str(source), "--hw-nc-bundle", d, "--hw-nc-line", "--hw-nc-half-char-lm"]), 0)
+            self.assertIn("character language model", err.getvalue())
+        reader = StandIn()
+        with tempfile.TemporaryDirectory() as d, patch.object(reader, "read", return_value=("כתב", 0.5)), patch(
+                "heocr.ocr.handwriting_nc.load", return_value=(reader, "local NC", {"backbone.fp16.onnx": "sha256:" + "1" * 64})), patch(
+                "sys.stderr", new_callable=io.StringIO) as err:
+            Path(d, "PINS.json").write_text(json.dumps({"files": {}}))
+            source = Path(d, "line.png"); source.write_bytes(DeclaredLine.png())
+            self.assertEqual(main([str(source), "--hw-nc-bundle", d, "--hw-nc-line", "-o", str(Path(d, "o.txt"))]), 0)
+            self.assertIn("Mishkefet-v1", err.getvalue())
 
     def test_mishkefet_bundles_keep_their_pin_and_reader(self):
         self.assertEqual(nc.primary_pin({"backbone.fp16.onnx": "sha256:" + "1" * 64}), "sha256:" + "1" * 64)

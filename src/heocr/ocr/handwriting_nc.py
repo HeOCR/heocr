@@ -807,6 +807,15 @@ class NCHtrLineReader:
         return self.reader.read(image) if observe_ctc is None else self.reader.read(image, observe_ctc=observe_ctc)
 
 
+def bundle_format(local: str | Path | None) -> str:
+    """The format of an NC bundle: "mishkefet" for the released reader and for PINS.json without a format."""
+    path = None if local is None else Path(local) / "PINS.json"
+    if path is None or not path.is_file():  # load() reports a missing PINS.json
+        return "mishkefet"
+    pins = json.loads(path.read_text(encoding="utf-8"))
+    return str(pins.get("format", "mishkefet"))
+
+
 def primary_pin(pins: dict[str, str]) -> str:
     """The pin that names an NC reader in a document's components: its network file."""
     return pins["model.onnx"] if "model.onnx" in pins else pins["backbone.fp16.onnx"]
@@ -819,14 +828,13 @@ def load(local: str | Path | None = None, *,
     A local bundle is a folder holding a ``PINS.json`` with ``{"name": ..., "files": {file name: sha256}}`` and the
     files it pins: the five of ``NC_FILES`` (Mishkefet format), or, when PINS.json says ``"format": "htr-vt-ctc"``,
     the three of ``HTR_FILES``. Every file is checked against its pin. ``half_char_lm`` applies only to the
-    Mishkefet format, which has a character language model.
+    Mishkefet format, which has a character language model; the other format has none and ignores it (manuscript
+    pages ask for it by default). The CLI refuses an explicit --hw-nc-half-char-lm with such a bundle.
     """
     if local is not None:
         folder = Path(local)
         pins = json.loads((folder / "PINS.json").read_text(encoding="utf-8"))
         if pins.get("format") == HTR_FORMAT:
-            if half_char_lm:
-                raise ValueError("half_char_lm needs an NC bundle with a character language model")
             sha = {name: str(pins["files"][name]).removeprefix("sha256:").lower() for name in HTR_FILES}
             tool = f"local NC handwriting line reader {pins.get('name', '')}".strip()
             return (NCHtrLineReader({name: folder / name for name in HTR_FILES}, sha), tool,
