@@ -49,7 +49,7 @@ COVER = 0.6  # a boundary exists when a ruling covers this share of the cell edg
 MIN_GAP = 6.0  # pt: grid lines closer than this are one line (cells drawn as separate boxes double each border)
 FULL_ROW = 0.8  # row by row: a band boundary is a ruling across this share of the table's width
 UNRULED_BODY_LINES = 5  # a ruled row holding this many text rows in a column has no row rulings: its rows are unruled
-UNRULED_BODY_NUMBERS = 0.3  # and at least this share of its words hold a digit
+_BARE_NUMBER = re.compile(r"^[(+−-]?\d[\d,.:/]*%?\)?$|^[-–−.]{1,3}$")
 INSIDE = 1.0  # pt: a character belongs to a cell when its centre is this far inside or more
 THIN_FILL = 4.0  # pt: a filled, unstroked subpath at most this thick is a border; a thicker one is shading
 
@@ -494,13 +494,18 @@ def _release_unruled_body(table: Table, inside: list[Atom]) -> Table:
         found = _text_rows(mine, median) if mine else []
         if len(found) >= UNRULED_BODY_LINES:
             deep.append({round((sum(a.y0 + a.y1 for a in r) / (2 * len(r))) / (median / 2)) for r in found})
-    # Unruled rows run across the columns: two cells hold the same text rows. One tall cell alone (a wrapped
-    # paragraph in a ruled row) is a cell, and stays one.
-    if not any(len(a & b) >= UNRULED_BODY_LINES - 1 for i, a in enumerate(deep) for b in deep[i + 1:]):
+    if not deep:
         return table
-    # A body of rows carries values. A tall row that is mostly words (side-by-side wrapped text) is ruled cells.
-    words = [w for box in boxes for r in _text_rows([a for a in inside if not a.is_space and _within(a, box, 0.0)], median) for w in logical_text(r)[0].split()]
-    if sum(any(ch.isdigit() for ch in w) for w in words) < UNRULED_BODY_NUMBERS * len(words):
+    lines = _text_rows([a for a in inside if not a.is_space and any(_within(a, box, 0.0) for box in boxes)], median)
+    texts = [logical_text(r)[0] for r in lines]
+    words = [w for t in texts for w in t.split()]
+    # Unruled rows run across the columns: two cells hold the same text rows. One tall cell alone (a wrapped
+    # paragraph in a ruled row) is a cell, unless it is mostly bare numbers: a block of values with no rules.
+    if (not any(len(a & b) >= UNRULED_BODY_LINES - 1 for i, a in enumerate(deep) for b in deep[i + 1:])
+            and 2 * sum(bool(_BARE_NUMBER.match(w)) for w in words) < len(words)):
+        return table
+    # A body of rows carries values: at least half its text lines hold a digit. Side-by-side wrapped text does not.
+    if 2 * sum(any(ch.isdigit() for ch in t) for t in texts) < len(texts):
         return table
     return Table([table.bbox[0], table.bbox[1], table.bbox[2], top], table.rows[:-1], [*table.flags, "table_body_unruled"], table.xs, table.ink)
 
