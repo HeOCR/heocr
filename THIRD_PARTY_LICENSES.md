@@ -134,6 +134,16 @@ of Mishkefet's reference reader
 `tools/model/reference.py`, commit `95884b6`). That code is under the MIT License,
 Copyright (c) 2026 Itay Inbar, and its licence text is in that file.
 
+**NC v1.3 (draft, not yet published).** The next version of this optional
+reader is in HeOCR's own reader format and is read by
+`heocr/ocr/handwriting_reader.py`. It continues HeOCR's Apache handwriting
+reader and contains no Mishkefet-v1 weights or language models. It is
+CC BY-NC-SA 4.0, non-commercial use only, because its training lines include
+BiblIA (CC BY-NC-SA 4.0) and the HHD dataset (non-commercial research only).
+Its [model card](src/heocr/models_data/MODEL_CARD.heocr_reader_handwriting_nc_v1.3.md)
+and [NOTICE](src/heocr/models_data/NOTICE.heocr_reader_handwriting_nc_v1.3)
+list every source. Until it is published, `--hw-nc` downloads v1.2.
+
 ## When to redo this audit
 
 Redo it whenever a dependency is added, or a minimum version raised, and before each release (D5f). A new runtime dependency must also pass the allow-list in `scripts/package_smoke.py`.

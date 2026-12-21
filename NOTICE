@@ -47,3 +47,8 @@ heocr/ocr/handwriting_nc.py is the line-reading part of the Mishkefet reference 
 licence text is in that file. The model it reads on request (--hw-nc), heocr-reader-handwriting-nc, is not part of heocr:
 it is adapted from Mishkefet-v1 by Itay Inbar (https://huggingface.co/itayinbar/Mishkefet-v1), licensed CC BY-NC-SA 4.0,
 for non-commercial use only.
+
+heocr-reader-handwriting-nc v1.3 (draft, not yet published) is not adapted from Mishkefet-v1: it continues HeOCR's own
+handwriting reader and contains no Mishkefet weights or language models. It is licensed CC BY-NC-SA 4.0, for
+non-commercial use only, because it was trained on BiblIA and HHD lines; see
+src/heocr/models_data/NOTICE.heocr_reader_handwriting_nc_v1.3.

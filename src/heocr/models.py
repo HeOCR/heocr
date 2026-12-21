@@ -232,6 +232,27 @@ HANDWRITING_NC_FILES: dict[str, ReleasedModel] = {
     "charset.json": _nc_file("charset.json", "e366e47b758c0174cf281a502d4e7e8ec2953795e7b29506bff0292a44bfa9a1", 1_096),
 }
 
+# NC v1.3 (draft): HeOCR's own reader format (heocr.ocr.handwriting_nc.HTR_FORMAT), no Mishkefet weights. Not wired to
+# --hw-nc and not in MODELS until it is published: the revision below is a placeholder, and the sizes and hashes are those
+# of the files held on private storage for publication.
+HANDWRITING_NC_V13_VERSION = "v1.3"
+_NC_V13_REVISION = "0000000000000000000000000000000000000000"  # placeholder until the HF upload
+
+
+def _nc_v13_file(role: str, sha256: str, size: int) -> ReleasedModel:
+    stem, suffix = role.split(".", 1)
+    return ReleasedModel(
+        name=f"{HANDWRITING_NC}-{HANDWRITING_NC_V13_VERSION}-{stem}", sha256=sha256, size=size,
+        url=f"https://huggingface.co/HeOCR/{HANDWRITING_NC}/resolve/{_NC_V13_REVISION}/{role}",
+        doi=None, licence=HANDWRITING_NC_LICENCE, hf_revision=_NC_V13_REVISION, suffix=f".{suffix}")
+
+
+HANDWRITING_NC_V13_FILES: dict[str, ReleasedModel] = {
+    "model.onnx": _nc_v13_file("model.onnx", "9c67fdbcc2fde93ab2b18eea32cb5ed4ea65b039d3d81c122622b221fbcf305c", 47_235_718),
+    "alphabet.json": _nc_v13_file("alphabet.json", "4e1fb1e5416dbd6026e3e6e981718f5b6fe6ca07ab8cc4edd3cd175698f614f4", 492),
+    "priors.json.gz": _nc_v13_file("priors.json.gz", "56d466b04a7765ca1ed8503d80506bd7005897c5ff3b864524c42f971772812a", 227_549),
+}
+
 MODELS: dict[str, ReleasedModel] = {
     model.name: model
     for model in (

@@ -1,0 +1,40 @@
+# heocr-reader-handwriting-nc-v1.3 attribution
+
+This non-commercial reader continues HeOCR's own Apache handwriting reader (v1.2, CHURRO-clean retrain), which HeOCR
+trained from random initialization. It contains no Mishkefet-v1 weights and no Mishkefet language models. The network
+architecture, training recipe and decoder adapt Itay Inbar's heb-ocr under the MIT License, copyright 2026 Itay Inbar.
+[heb-ocr](https://github.com/itayinbarr/heb-ocr)
+
+## Non-commercial sources (why this model is CC BY-NC-SA 4.0)
+- BiblIA, *BiblIA – an Open Annotated Dataset* (2021), Bibliothèque nationale de France manuscripts, 79 pages released for training (5,243 lines after held-out tags
+  were removed). By Daniel Stökl Ben Ezra, Bronson Brown-DeVost, Pawel Jablonski, Benjamin Kiessling, Elena Lolli and
+  Hayim Lapin, CC BY-NC-SA 4.0. [Zenodo](https://doi.org/10.5281/zenodo.5167263)
+- matan: line crops from the HHD Hebrew handwriting dataset as published by cyttic (trocr-hebrew-matan, train split,
+  4,740 lines, 437 writers). HHD is by Irina Rabaev, Berat Kurar Barakat, Alexander Churkin and
+  Jihad El-Sana, CC BY-NC-SA 4.0; HHD non-commercial research only. Please cite I. Rabaev, B. Kurar Barakat,
+  A. Churkin and J. El-Sana, *The HHD Dataset*, ICFHR 2020. [Dataset](https://huggingface.co/datasets/cyttic/trocr-hebrew-matan) ·
+  [Paper](https://doi.org/10.1109/ICFHR2020.2020.00050)
+
+## Commercial-use sources (also in HeOCR's Apache readers)
+- The v1.1 lineage used NorHand v3 by Yngvil Beyer and Per Erik Solberg, National Library of Norway, and Belfort by
+  Solène Tarride, Tristan Faine, Mélodie Boillet, Harold Mouchère and Christopher Kermorvant, CC BY 4.0.
+  [NorHand v3](https://zenodo.org/records/10255840) · [Belfort](https://zenodo.org/records/8041668)
+- The Pinkas Dataset by Irina Rabaev, Berat Kurar Barakat and Jihad El-Sana, CC BY 4.0, TRAIN pages only. Please cite
+  B. Kurar, I. Rabaev and J. El-Sana, *The Pinkas Dataset*, ICDAR 2019, pp. 732–737.
+  [Dataset](https://doi.org/10.5281/zenodo.3569694) · [Paper](https://doi.org/10.1109/ICDAR.2019.00122)
+- British Library Or. 10037 (Gaster 173), public domain images via the National Library of Israel (Ktiv); PAGE
+  transcriptions by the Hebrew Group of the 2025 HTR Winter School in Vienna, led by Bianca Plattner, CC BY 4.0.
+  [Zenodo](https://doi.org/10.5281/zenodo.17920355)
+- Arie Shaus and colleagues' Modern Hebrew dataset (CC BY 4.0) for generated handwriting styles. Please cite A. Shaus
+  et al., PLOS ONE 15(9), e0237962 (2020). [Dataset](https://doi.org/10.6084/m9.figshare.11423352.v1)
+- Open-font lines and generated labels from public-domain and CC0 Hebrew text.
+  [HText attribution](https://huggingface.co/datasets/HeOCR/htext-cc0/blob/main/NOTICE.md)
+- Rendered fonts: Ot.Hayim handwriting fonts, Gveret Levin, Playpen Sans Hebrew, Miri, Solitreo (SIL OFL 1.1) and
+  Culmus faces (GPL 2). The package distributes weights and decoder data only.
+- Replay lines from [cyttic's DiffusionPen Hebrew handwriting](https://huggingface.co/datasets/cyttic/diffusionpen-hebrew-handwriting),
+  TRAIN subset, MIT dataset card (23,998 screened lines).
+- HeOCR contributors provided handwriting, including children's worksheets with guardian consent. The model includes no
+  page images or line transcripts.
+
+The adaptation is distributed under CC BY-NC-SA 4.0. Attribution, non-commercial use and ShareAlike apply. The source
+licences remain in force.
