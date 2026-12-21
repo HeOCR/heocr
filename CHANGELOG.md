@@ -6,6 +6,9 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **A ruled response sheet that the line router names as handwriting can now go to the handwriting reader.** The page-level choice between the print reading and the handwriting reading dropped a ruled sheet when too few of its lines had ruling support or the arm found too few lines. A sheet whose line crops the router names as handwriting (at least 10 crops, half of them) now passes those two tests; guides, coverage, completeness and the score floor still apply, and print pages are not moved by it.
+- **Line router v2.** Same inputs and outputs as v1, trained with more lines from filled response sheets; it names more handwriting lines and fewer printed lines wrongly. The notice for the line router also corrects the writer count of v1: it said 24 writers, but it was 24 pages from 6 writers (the same notice shipped in 0.4.20 to 0.4.22).
+
 ## 0.4.22
 
 - **The phone apps' second handwriting attempt on a page now runs.** The arm that competes with the print reading named no reader model, so it asked for the bundled reader, which needs ONNX Runtime for Python and failed silently on phones. Where a phone runtime is registered, it now uses the phone's own reader. Desktop and server behaviour is unchanged.
