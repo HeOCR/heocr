@@ -57,6 +57,32 @@ class PhoneRuntimeTest(unittest.TestCase):
         self.assertEqual(self.session.calls, [(1, 3, 1600, 1142)])
         self.assertIs(hp.load_line_reader(config.reader_model, config.reader_sha256), self.reader)
 
+    def test_no_model_means_the_phone_reader(self):
+        # The competing page arm ("ruled") names no reader model.
+        arm = hp.HandwritingPageConfig("ruled", mode="competing", rectify=True)
+        hp.register_phone_runtime(self.runtime)
+        self.assertIs(hp.load_line_reader(arm.reader_model, arm.reader_sha256), self.reader)
+        self.assertEqual(arm.provenance()["reader_sha256"], "sha256:" + self.runtime.reader_sha256)
+
+    def test_without_a_phone_runtime_the_bundled_reader_loads_as_before(self):
+        from unittest import mock
+
+        from heocr import models
+
+        arm = hp.HandwritingPageConfig("ruled", mode="competing", rectify=True)
+        hp.register_phone_runtime(self.runtime)
+        hp.register_phone_runtime(None)
+        with mock.patch.object(models, "locate", return_value=Path("bundled.onnx")) as locate, \
+                mock.patch("heocr.ocr.handwriting_reader.HandwritingLineReader") as reader:
+            self.assertIs(hp.load_line_reader(), reader.return_value)
+        locate.assert_called_once_with(models.HANDWRITING_READER)
+        data = models.bundled_dir()
+        self.assertEqual(reader.call_args.args, (Path("bundled.onnx"), data / "heocr_lines_handwriting.alphabet.json",
+                                                 data / "heocr_lines_handwriting.priors.json.gz"))
+        self.assertEqual(reader.call_args.kwargs["model_sha256"], models.HANDWRITING_READER.sha256)
+        self.assertEqual(arm.provenance()["reader_sha256"], "sha256:" + models.HANDWRITING_READER.sha256)
+        self.assertEqual(arm.provenance()["reader"], models.HANDWRITING_READER.public_id)
+
     def test_a_wrong_pin_is_refused(self):
         from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
 
