@@ -3438,11 +3438,12 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
             del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
     late_rows = _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn,
                                    select_line_reader=select_line_reader, **options)
-    if pieces is not None and (sure >= PIECES_MIN_CONFIDENCE
-                               and _letters_by_sureness(pieces[0]) * PIECES_AGAINST >= _letters_by_sureness(doc.blocks[first_block:])
+    least, against = _pieces_gate(doc)
+    if pieces is not None and (sure >= least
+                               and _letters_by_sureness(pieces[0]) * against >= _letters_by_sureness(doc.blocks[first_block:])
                                or _on_end(doc.blocks[first_block:]) >= ON_END > _on_end(pieces[0])):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
-    elif (pieces is not None and sure >= PIECES_MIN_CONFIDENCE and turn is None and not late_rows
+    elif (pieces is not None and sure >= least and turn is None and not late_rows
           and len(doc.pages) == first_page + 1):
         from heocr.ocr.verse import recover
 
@@ -3460,6 +3461,14 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
         doc.blocks[first_block:] = blocks
         if header:
             doc.pages[-1].flags.append("reading_order_ocr_header_reference")
+
+
+def _pieces_gate(doc: Document) -> tuple[float, float]:
+    """The confidence a photo's reading by pieces needs to replace the ordinary one, and how many times the ordinary reading's
+    sure letters it must reach. Pointed print reads with lower word confidences (the marks), so its gate is its own."""
+    if (doc._ocr_settings or {}).get("model") == "heocr_pointed":
+        return POINTED_PIECES_MIN_CONFIDENCE, POINTED_PIECES_AGAINST
+    return PIECES_MIN_CONFIDENCE, PIECES_AGAINST
 
 
 def _photo_unsure(doc: Document, index: int, first_block: int, first_page: int) -> None:
@@ -3590,6 +3599,8 @@ PIECES_SURE = 85.0  # a photo read piece by piece whose words average less is re
 PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters, ...
 PIECES_HALF_SURE = 70.0  # ... a block's letters counting by how surely its words were read, ...
 ON_END = 0.5  # ... or when this share of its letters stand in lines on end and fewer of the pieces' do
+POINTED_PIECES_MIN_CONFIDENCE = 30.0  # the same for the pointed model: on 180 TRAIN photos (tilt x defocus) its pieces averaged 35.3-84.3; every gate 0-35 kept the same readings, none worse
+POINTED_PIECES_AGAINST = PIECES_AGAINST  # the same for the pointed model
 PIECES_ON_SCANS_AGAINST = 1.25  # a page the ordinary reading misread tables of, read piece by piece: that reading stays unless the ordinary has this many times its sure letters
 MISREAD_CELLS = ("table_cell_garbled", "table_cell_not_a_number")  # the ordinary reading's own entries for table cells it knows it misread
 MISREAD_CELLS_MIN, MISREAD_CELLS_SHARE = 4, 0.08  # a page with this many of them, or this share of its filled cells, is read piece by piece

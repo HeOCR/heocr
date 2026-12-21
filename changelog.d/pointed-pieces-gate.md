@@ -1,0 +1,1 @@
+Photos read with the pointed model keep their piece-by-piece reading more often: the pointed model's word confidences run lower (the marks), so the fixed gate of 60 threw away pieces readings that were far better than the ordinary one. The pointed model now has its own gate (30); every other model is unchanged.
