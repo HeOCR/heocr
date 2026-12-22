@@ -1,0 +1,1 @@
+- **Scans: a table of contents is read as a list.** An unruled table of three-column rows (section number, title, page number; at least three rows, page numbers never decreasing) is now one `list_item` block per row (the number as `label`, the title and page as `text`, flag `toc_list`), and the page gets `ocr_contents_as_list`. Any other table is read as before.

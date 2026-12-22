@@ -61,6 +61,7 @@ from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats,
 from heocr.pdf.fontdigits import DigitFont, DigitFonts, char_shape
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
+from heocr.pdf.toc_rows import toc_tables_to_lists
 from heocr.pdf.lines import TALL_BOX_EM, TIGHT_BOX_EM, WRONG_SIZE_EM, Atom, PageLines, build_lines, has_hebrew, line_is_rtl, logical_text, paragraphs
 from heocr.pdf.pagesize import correct_sizes, render_scale as _render_scale
 from heocr.pdf.columns import UNRESOLVED, Segment, arrange, compact_table_hint
@@ -3886,6 +3887,8 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         _unquarter_records(doc, first_block, first_unread, index, turn[0], size)
         _move_crnn_numbers(doc.blocks[first_block:], lambda box: orientation.box_before_turn(box, turn[0], size))
     flags = flags + ["ocr_photo_pieces"] + (["unruled_tables"] if has_tables else []) + (["ocr_short_for_ink"] if short else [])
+    if has_tables and toc_tables_to_lists(doc.blocks, first_block):
+        flags = flags + ["ocr_contents_as_list"]
     unconfirmed = _unconfirmed_figures(doc.blocks[first_block:])
     if unconfirmed:
         signals["ocr_table_figures_unconfirmed"] = unconfirmed
@@ -5172,6 +5175,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 flags = flags + ["ocr_verified_table_gutter"]
                 signals["ocr_verified_table_gutter"] = {"located": located, "split": split_cells}
         _place_ocr_row_tables(doc, first, row_blocks, unruled, scale, points, level_tables, line_records)
+        if toc_tables_to_lists(doc.blocks, first):
+            flags = flags + ["ocr_contents_as_list"]
         read += in_rows
         if any(not table.horizontal_rules for table in unruled):
             flags = flags + ["unruled_tables"]
