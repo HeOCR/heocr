@@ -5,10 +5,12 @@ import re
 from statistics import median
 
 from heocr.contract import Block, Document, Page
+from heocr.repairs import _HEBREW_END
 
 _NOTE = re.compile(r"^\s*(?:\[(\d{1,3})\]|(\d{1,3})[.)]?)\s+[א-ת]")
-# A note call is attached to prose or bracketed. Exclude decimals, dates and free-standing quantities.
-_CALL = re.compile(r"\[(\d{1,3})\]|(?<=[א-ת])[,.:;!?]?(\d{1,3})(?=\s|$|[.,;:!?](?:\s|$))")
+# A note call is attached to prose or bracketed. Exclude decimals, dates and free-standing quantities. Notes are ordered
+# after the pointed pass adds marks, so a word may end in its last point rather than its letter.
+_CALL = re.compile(rf"\[(\d{{1,3}})\]|(?<=[{_HEBREW_END}])[,.:;!?]?(\d{{1,3}})(?=\s|$|[.,;:!?](?:\s|$))")
 
 
 def _height(blocks: list[Block]) -> float:
