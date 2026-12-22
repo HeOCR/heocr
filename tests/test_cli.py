@@ -273,6 +273,40 @@ class CliTest(unittest.TestCase):
         self.assertEqual((out / "good.txt").read_text(encoding="utf-8"), "מסמך טוב\n")
         self.assertIn("missing.pdf", err.getvalue())
 
+    def test_an_output_that_is_an_input_is_an_error(self) -> None:
+        first = self._pdf("in/one.txt", "מסמך ראשון")  # a PDF, named as the text it would be read into
+        second = self._pdf("in/two.txt", "מסמך שני")
+        before = first.read_bytes()
+        for args in ([str(first), str(second), "--no-ocr", "-o", str(first.parent)], [str(first), "--no-ocr", "-o", str(first)]):
+            with self.subTest(args=len(args)), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                main(args)
+        self.assertEqual(first.read_bytes(), before)
+
+    def test_a_conversion_time_limit_must_be_positive(self) -> None:
+        for value in ("0", "-1", "nan", "inf"):
+            err = io.StringIO()
+            with self.subTest(value=value), contextlib.redirect_stderr(err):
+                self.assertEqual(main([str(self.input), f"--convert-timeout={value}"]), 1)
+                self.assertIn("convert_timeout must be a positive number", err.getvalue())
+
+    def test_outputs_that_differ_only_in_case_are_an_error(self) -> None:
+        first = self._pdf("a/Same.pdf", "מסמך ראשון")
+        second = self._pdf("b/same.pdf", "מסמך שני")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            main([str(first), str(second), "--no-ocr", "-o", str(Path(self.tmp.name) / "out")])
+
+    def test_an_output_that_cannot_be_written_is_an_error_for_its_file_only(self) -> None:
+        first = self._pdf("one.pdf", "מסמך ראשון")
+        second = self._pdf("two.pdf", "מסמך שני")
+        out = Path(self.tmp.name) / "out"
+        (out / "one.txt").mkdir(parents=True)  # a folder where the first output goes
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(main([str(first), str(second), "--no-ocr", "-o", str(out)]), 1)
+            self.assertEqual(main([str(first), "--no-ocr", "-o", str(out / "missing" / "one.txt")]), 1)
+        self.assertEqual((out / "two.txt").read_text(encoding="utf-8"), "מסמך שני\n")
+        self.assertIn("heocr: one.pdf: ", err.getvalue().replace(str(first.parent) + "/", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

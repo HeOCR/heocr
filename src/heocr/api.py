@@ -496,6 +496,11 @@ def extract(
         isinstance(time_limit, bool) or not isinstance(time_limit, (int, float)) or not math.isfinite(time_limit) or time_limit <= 0
     ):
         raise ValueError("time_limit must be a positive number of seconds, or None")
+    if convert_timeout is not None and (
+        isinstance(convert_timeout, bool) or not isinstance(convert_timeout, (int, float)) or not math.isfinite(convert_timeout)
+        or convert_timeout <= 0
+    ):
+        raise ValueError("convert_timeout must be a positive number of seconds, or None")
     ocr_numbers = check_numbers is not None  # by default all numbers of scans are read a second time, and the doubtful ones of photos
     if check_numbers is None:
         check_numbers = "suspect"

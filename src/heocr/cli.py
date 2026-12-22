@@ -488,7 +488,7 @@ def _main(argv: list[str] | None = None) -> int:
     if len(args.file) > 1:
         suffix = {"text": ".txt", "markdown": ".md", "json": ".json", "forms": ".json", "alto": ".alto.xml"}.get(fmt, f".{fmt}")
         outputs = [(name, args.output / f"{Path(name).stem}{suffix}") for name in args.file]
-        if len({str(output) for _, output in outputs}) != len(outputs):
+        if len({str(output).casefold() for _, output in outputs}) != len(outputs):  # one file on a case-blind disk
             parser.error("several input files would write to the same output file; rename one of them")
         try:
             args.output.mkdir(parents=True, exist_ok=True)
@@ -497,6 +497,10 @@ def _main(argv: list[str] | None = None) -> int:
             return 1
     else:
         outputs = [(args.file[0], args.output)]
+    inputs = [Path(name) for name, _ in outputs if name != "-"]
+    for _, output in outputs:
+        if output is not None and any(_same_file(output, path) for path in inputs):
+            parser.error(f"the output {output} is one of the input files; write it elsewhere")
     status = 0
     for name, output in outputs:
         try:
@@ -620,36 +624,42 @@ def _main(argv: list[str] | None = None) -> int:
             print(f"heocr: {where}{exc}", file=sys.stderr)
             status = 1
             continue
-        if fmt in ("hocr", "alto"):
-            out = layout
-        elif fmt == "csv":
-            text = _csv(doc, output)
-            out = None if text is None else text.encode("utf-8")  # bytes: CRLF stays CRLF on every platform
-        elif fmt == "docx":
-            out = doc.to_docx()
-        elif fmt == "xlsx":
-            out = doc.to_xlsx()
-        elif fmt == "json":
-            out = doc.to_json() + "\n"
-        elif fmt == "forms":
-            out = json.dumps(doc.to_forms(join_pages=args.join_form_pages), ensure_ascii=False, indent=2) + "\n"
-        elif fmt == "markdown":
-            out = doc.markdown
-        else:
-            out = doc.text
-        if out is None:
-            pass  # written already, one file per table
-        elif isinstance(out, bytes):
-            if output:
-                output.write_bytes(out)
+        try:
+            if fmt in ("hocr", "alto"):
+                out = layout
+            elif fmt == "csv":
+                text = _csv(doc, output)
+                out = None if text is None else text.encode("utf-8")  # bytes: CRLF stays CRLF on every platform
+            elif fmt == "docx":
+                out = doc.to_docx()
+            elif fmt == "xlsx":
+                out = doc.to_xlsx()
+            elif fmt == "json":
+                out = doc.to_json() + "\n"
+            elif fmt == "forms":
+                out = json.dumps(doc.to_forms(join_pages=args.join_form_pages), ensure_ascii=False, indent=2) + "\n"
+            elif fmt == "markdown":
+                out = doc.markdown
             else:
-                sys.stdout.buffer.write(out)
-        elif output:
-            output.write_text(out, encoding="utf-8")
-        else:
-            if hasattr(sys.stdout, "reconfigure"):
-                sys.stdout.reconfigure(encoding="utf-8")
-            sys.stdout.write(out)
+                out = doc.text
+            if out is None:
+                pass  # written already, one file per table
+            elif isinstance(out, bytes):
+                if output:
+                    output.write_bytes(out)
+                else:
+                    sys.stdout.buffer.write(out)
+            elif output:
+                output.write_text(out, encoding="utf-8")
+            else:
+                if hasattr(sys.stdout, "reconfigure"):
+                    sys.stdout.reconfigure(encoding="utf-8")
+                sys.stdout.write(out)
+        except OSError as exc:
+            where = f"{name}: " if len(outputs) > 1 else ""
+            print(f"heocr: {where}{exc}", file=sys.stderr)
+            status = 1
+            continue
         # A missing OCR model changes the results, so it is reported even with --quiet.
         for line in _model_warnings(doc):
             print(line, file=sys.stderr)
@@ -689,6 +699,14 @@ def _main(argv: list[str] | None = None) -> int:
                 detail = f" ({item.detail})" if item.detail else ""
                 print(f"heocr: unread: {where}{item.reason}{detail}", file=sys.stderr)
     return status
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    """Whether two paths name one existing file."""
+    try:
+        return a.exists() and b.exists() and a.samefile(b)
+    except OSError:
+        return False
 
 
 def _csv(doc, output: "Path | None") -> "str | None":
