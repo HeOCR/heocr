@@ -45,7 +45,7 @@ class ConstrainedMarksTest(unittest.TestCase):
         pointing = point_letters(SHALOM, ALPHABET, "שלזם")   # the first reader saw zayin where the model sees vav
         self.assertEqual(pointing.base, "שלזם")
         self.assertEqual(pointing.text, "ש" + QAMATS + SHIN_DOT + "לזם")
-        self.assertLess(pointing.letters[2], 0.5)
+        self.assertLess(pointing.letters[2], 0.3)
         self.assertEqual(point_letters(SHALOM, ALPHABET, "שלזם", letter_min=0.0).text,
                          "ש" + QAMATS + SHIN_DOT + "לז" + HOLAM + "ם")
 
@@ -56,8 +56,8 @@ class ConstrainedMarksTest(unittest.TestCase):
     def test_unsure_marks_follow_the_threshold(self):
         unsure = {QAMATS: 10.0, None: 9.8, PATAH: 9.8}   # the frame's best, at about 0.43
         steps = frames("ם", None, unsure, "ל")
-        self.assertEqual(point_letters(steps, ALPHABET, "לם").text, "לם")
-        self.assertEqual(point_letters(steps, ALPHABET, "לם", mark_min=0.3).text, "ל" + QAMATS + "ם")
+        self.assertEqual(point_letters(steps, ALPHABET, "לם", mark_min=0.5).text, "לם")
+        self.assertEqual(point_letters(steps, ALPHABET, "לם").text, "ל" + QAMATS + "ם")
 
     def test_spaces_and_punctuation_are_optional(self):
         # the first reader has a space and a comma the frames lack; the frames have a space it lacks

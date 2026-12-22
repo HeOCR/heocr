@@ -29,8 +29,11 @@ MARKS = VOWELS | {HOLAM_VAV, DAGESH, METEG, RAFE, SHIN_DOT, SIN_DOT}
 NO_DAGESH = frozenset("חע")
 FINALS_NO_VOWEL = frozenset("םןףץ")
 FINAL_KAF_VOWELS = frozenset(("\u05b0", "\u05b8"))
-LETTER_MIN = 0.5    # a letter's surest frame below this gets no marks
-MARK_MIN = 0.5      # a mark's surest frame below this is not written
+# Pointed DEV (v1.1; Bible photo and liturgical panels, reference letters given), against the pointed reader alone:
+# at 0.3/0.3 mark recall -0.002 and -0.003, invented marks -0.12 per 100 bare letters (liturgical); at 0.5/0.5 recall
+# -0.017 and -0.005. The letter gate hardly binds there; a precision threshold for marks belongs to unpointed lines.
+LETTER_MIN = 0.3    # a letter's surest frame below this gets no marks
+MARK_MIN = 0.3      # a mark's surest frame below this is not written
 SKIP_DEPTH = 4      # most optional characters in a row that a path may skip without frames
 
 
