@@ -158,7 +158,7 @@ def split_section_rows(block: Block) -> int:
         if _same_question_pitch(label, rest):
             out.append(row)
             continue
-        label_cell = Cell("\n".join(line[0] for line in label), _lines=label)
+        label_cell = Cell("\n".join(line[0] for line in label), colspan=first.colspan, _lines=label)
         out.append([label_cell] + [Cell("", colspan=c.colspan) for c in others])
         first.text = "\n".join(line[0] for line in rest)
         first._lines = rest
