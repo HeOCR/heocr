@@ -14,7 +14,7 @@ class PdfFrameRolesTest(unittest.TestCase):
                               TextLine("סיום המסמך", 530, 650)],
                        tagged_frames=[(370, 690, 500, 720)])
         data = make_pdf([page])
-        before = heocr.extract(data, ocr=False)
+        before = heocr.extract(data, ocr=False, document_roles=False)
         after = heocr.extract(data, ocr=False, document_roles=True)
         self.assertEqual([b.role for b in before.blocks], ["body", "body", "body"])
         self.assertEqual([b.role for b in after.blocks], ["body", "textbox", "body"])

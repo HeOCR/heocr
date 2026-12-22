@@ -24,7 +24,7 @@ class CachedFieldsTest(unittest.TestCase):
         docx = Docx()
         docx.body = [para("עמוד ", simple(" PAGE ", run("2")), " מתוך ", complex_field(), " בגיליון")]
         source = docx.build()
-        before = heocr.extract(source, ocr=False)
+        before = heocr.extract(source, ocr=False, docx_fields=False)
         after = heocr.extract(source, ocr=False, docx_fields=True)
         self.assertEqual(after.blocks[0].fields, [
             {"kind": "PAGE", "value": "2"}, {"kind": "NUMPAGES", "value": "IV"},

@@ -8,6 +8,16 @@ from tests.synth.pdf import PdfPage, TextLine, make_pdf
 
 
 class DocumentRolesTest(unittest.TestCase):
+    def test_roles_and_docx_fields_are_on_by_default_and_can_be_turned_off(self):
+        lines = [TextLine("כותרת עליונה", 520, 820), TextLine("שורת תוכן ראשונה", 520, 720), TextLine("שורת תוכן נוספת", 520, 695),
+                 TextLine("1 הערה לדוגמה", 520, 65)]
+        data = make_pdf([PdfPage(lines=lines)])
+        default = heocr.extract(data, ocr=False)
+        self.assertEqual([b.role for b in default.blocks], [b.role for b in heocr.extract(data, ocr=False, document_roles=True).blocks])
+        self.assertIn("header", [b.role for b in default.blocks])
+        self.assertEqual({b.role for b in heocr.extract(data, ocr=False, document_roles=False).blocks}, {"body"})
+        self.assertEqual(default.text, heocr.extract(data, ocr=False, document_roles=False).text)
+
     def test_pdf_api_tags_furniture_and_keeps_page_text_in_order(self):
         lines = [
             TextLine("כותרת המדגם", 520, 806),
@@ -17,7 +27,7 @@ class DocumentRolesTest(unittest.TestCase):
             TextLine("מהדורה ניסיונית", 520, 24),
         ]
         data = make_pdf([PdfPage(lines=lines)])
-        baseline = heocr.extract(data, ocr=False)
+        baseline = heocr.extract(data, ocr=False, document_roles=False)
         candidate = heocr.extract(data, ocr=False, document_roles=True)
         self.assertFalse(any(b.role != "body" for b in baseline.blocks))
         self.assertEqual([b.role for b in candidate.blocks], ["header", "body", "body", "footnote", "footer"])

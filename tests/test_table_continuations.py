@@ -228,7 +228,7 @@ class ConservativeHeadingContinuationTest(unittest.TestCase):
     """Only a line set off as a heading at a page bottom is linked, and only to prose that opens no section of its own."""
 
     def links(self, pages):
-        doc = heocr.extract(make_pdf(pages), ocr=False, join_tables=True)
+        doc = heocr.extract(make_pdf(pages), ocr=False, join_tables=True, document_roles=False)
         return [(b.page, b.text.split("\n")[0]) for b in doc.blocks if b.checks and "heading_continuation" in b.checks]
 
     def test_a_heading_after_a_table_is_linked_to_the_short_answer_opening_the_next_page(self):
