@@ -98,6 +98,16 @@ class SlideTest(unittest.TestCase):
         ])
         self.assertIn("bullet_symbol_mapped", doc.blocks[7].flags)
 
+    def test_a_shallower_unnumbered_paragraph_restarts_deeper_numbering(self) -> None:
+        paras = [
+            para("סעיף א", autonum="arabicPeriod", lvl=1), para("סעיף ב", autonum="arabicPeriod", lvl=1),
+            para("חלק שני"), para("סעיף ג", autonum="arabicPeriod", lvl=1),
+        ]
+        doc = extract(Deck(slides=[Slide([shape(paras, (50, 50, 600, 400))])]))
+        self.assertEqual([(b.label, b.text) for b in doc.blocks], [
+            ("1.", "סעיף א"), ("2.", "סעיף ב"), (None, "חלק שני"), ("1.", "סעיף ג"),
+        ])
+
     def test_footer_placeholders_are_footers(self) -> None:
         shapes = [shape([para("תוכן")], (50, 50, 600, 40)), shape([para("משרד האוצר")], (50, 500, 300, 20), ph="ftr"), shape([para("4", rtl=None)], (600, 500, 50, 20), ph="sldNum")]
         doc = extract(Deck(slides=[Slide(shapes)]))
