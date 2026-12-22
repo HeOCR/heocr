@@ -14,7 +14,7 @@ def tender_page(n: int, header: bool = True) -> PdfPage:
 
 
 def extract(pages):
-    return heocr.extract(make_pdf(pages), ocr=False, document_roles=False)  # the furniture pass alone; page roles are tested in test_document_roles
+    return heocr.extract(make_pdf(pages), ocr=False)
 
 
 class FurnitureTest(unittest.TestCase):
