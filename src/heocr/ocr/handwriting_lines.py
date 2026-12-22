@@ -221,7 +221,7 @@ def _read_bands(doc, page, index, image, scale, first_block, first_unread, reade
     bands = line_bands(image)
     if len(bands) < 2:
         return False
-    readings = []
+    readings, missed = [], []
     for top, bottom in bands:
         band = image.crop((0, top, image.width, bottom))
         printed = _print_line(doc, band)
@@ -235,6 +235,8 @@ def _read_bands(doc, page, index, image, scale, first_block, first_unread, reade
             readings.append((printed[0].text, printed[0].confidence, printed[1], "heocr-line-reader", "print_line_reader", top, bottom))
         elif _measure(written)[1] > 0:
             readings.append((written, confidence, _tool(doc), "heocr-reader-handwriting", "handwriting_reader", top, bottom))
+        else:
+            missed.append((top, bottom))
     page.signals["handwriting_lines"] = {"reason": "line_image_no_text", "bands": len(bands), "read": len(readings),
                                          "readers": [reading[4] for reading in readings],
                                          "chosen": any(reading[4] == "handwriting_reader" for reading in readings)}
@@ -249,6 +251,9 @@ def _read_bands(doc, page, index, image, scale, first_block, first_unread, reade
             ocr={"status": "unverified", "engine": engine, "lang": "heb", "dpi": round(scale * 72, 1),
                  "words": len(text.split()), "mean_confidence": round(100 * confidence, 2)},
             flags=["ocr_unverified", "ocr_line_bands", flag]))
+    for top, bottom in missed:  # never silent: a band neither reader read
+        doc.unread.append(Unread(scope="line", reason="ocr_found_no_text", page=index, bbox=[0.0, top / scale, page.width, bottom / scale],
+                                 detail="a line of the image contains ink but neither line reader returned text"))
     page.route = "ocr"
     page.flags[:] = [f for f in page.flags if f != "ocr_found_no_text"] + ["ocr_line_bands"] + sorted({reading[4] for reading in readings})
     page.coverage.update(chars_ocr=sum(len(reading[0]) for reading in readings), status="ocr")
