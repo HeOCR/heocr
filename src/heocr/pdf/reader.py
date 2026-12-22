@@ -69,7 +69,8 @@ from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
 from heocr.pdf.ocrmargins import attach_margin_numbers
 from heocr.pdf.ocrorder import order_across_disjoint_gaps
 from heocr.pdf.ocrpanels import TextPanels, headed_panels
-from heocr.pdf.ocrrows import TableRows, page_columns, place_column_lists, split_table_sidebar, table_rows, with_header_lines
+from heocr.pdf.ocrrows import (TableRows, page_columns, place_column_lists, split_table_sidebar, table_rows, verse_columns,
+                               with_header_lines)
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
 from heocr.pdf.ocrpixel import recover_pixel_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
@@ -3798,7 +3799,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         read = crnn.read_pieces(doc, image, pieces, read, scale)
         result = OcrResult([line for line, _ in read])
     first_block, first_unread = len(doc.blocks), len(doc.unread)
-    characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width, ruled)
+    characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width, ruled, image=image)
     if _line_model_reads(doc):
         crnn.mark_blocks(doc, doc.blocks[first_block:])
     if confirm:
@@ -3982,8 +3983,10 @@ def _banded_tables(lines, lean: float, rtl: bool) -> list[TableRows]:
             for table in bandedcells.find([[*line.bbox, line] for line in lines if line.words], lean)]
 
 
-def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, width: int, ruled=None) -> tuple[int, bool]:
-    """The pieces' lines as blocks in reading order, tables in rows. Returns the characters and whether there are unruled tables."""
+def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, width: int, ruled=None, *,
+                      image=None) -> tuple[int, bool]:
+    """The pieces' lines as blocks in reading order, tables in rows. Returns the characters and whether there are unruled tables.
+    ``image``, the page the pieces were found on, gives the rules between columns of verse, which are no table."""
     from heocr.ocr import pieces as found
     from heocr.ocr.signatories import order_signatories
 
@@ -4013,8 +4016,19 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
         lines = [line for line in lines if id(line) not in in_cells]
     running = {id(line) for line in found.running_columns([[*line.bbox, line] for line in lines], doc._rtl, level.lean)} if OCR_TABLE_ROWS else set()
     place(level.rows())
+    rules = None
+    if image is not None:
+        found_rules = []
+
+        def rules():
+            if not found_rules:
+                found_rules.append(image_rulings(image, scale))
+            return found_rules[0]
     columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
-    found_tables = [with_header_lines(table_rows([line for line in column if id(line) not in running], scale, doc._rtl, cell_lines=True),
+    if OCR_TABLE_ROWS and len(columns) == 1:
+        columns = verse_columns(lines, scale, doc._rtl, rules)
+    found_tables = [with_header_lines(table_rows([line for line in column if id(line) not in running], scale, doc._rtl, cell_lines=True,
+                                                 rulings=rules),
                                       column, doc._rtl) if OCR_TABLE_ROWS else []
                     for column in columns]
     panels = {id(table): panel for column, tables in zip(columns, found_tables)
