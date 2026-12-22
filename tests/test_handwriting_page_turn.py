@@ -1,0 +1,181 @@
+"""A page stored on its side is read by the handwriting route in the turn print read it in, or, when print chose none,
+the turn the handwriting segmenter finds long lines in. Offline: invented ink, invented segmentations and readings."""
+
+import unittest
+from unittest.mock import patch
+
+from PIL import Image, ImageDraw
+
+import heocr
+from heocr import handwriting_page as hp
+from heocr.contract import Page
+from heocr.handwriting_page import HandwritingPageConfig, HandwritingPageReader, TextLine
+from tests.test_handwriting_page import AUTO, FakeSegmenter, box_line, invented_page, png
+
+WIDTH, HEIGHT = 220, 420  # stored portrait: the writing runs down the left half
+
+
+def sideways_page():
+    image = Image.new("L", (WIDTH, HEIGHT), 255)
+    draw = ImageDraw.Draw(image)
+    for x in range(20, 100, 14):
+        for y in range(40, 380, 13):
+            draw.line([(x + 8, y), (x, y + 5), (x + 12, y + 9)], fill=0, width=3)
+    return image
+
+
+class TurnSegmenter:
+    """Finds six long lines in the top half of a landscape image, and short fragments otherwise."""
+    name = "kraken-blla"
+    sha256 = "a" * 64
+    version = None
+
+    def __init__(self):
+        self.calls = 0
+
+    def segment(self, image):
+        self.calls += 1
+        w, h = image.size
+        if w > h:
+            return [box_line(10, y, w - 10, y + 12) for y in range(8, h // 2 - 12, 16)][:6]
+        return [box_line(10 + 20 * i, 10, 25 + 20 * i, 30) for i in range(8)]
+
+
+class InkReader:
+    """Reads a crop with ink confidently, a blank crop with little confidence."""
+
+    def __init__(self):
+        self.crops = []
+
+    def read(self, image):
+        self.crops.append(image)
+        return ("שורה", 0.9) if image.getextrema()[0] < 128 else ("ש", 0.2)
+
+
+def page_reader(segmenter, reader):
+    return HandwritingPageReader(HandwritingPageConfig("kraken-blla"), segmenter=segmenter, reader=reader)
+
+
+class SegmenterTurnTest(unittest.TestCase):
+    def doc(self):
+        return heocr.Document("", 0, "png", "invented")
+
+    def test_an_upright_page_stays_and_is_segmented_once(self):
+        lines = [box_line(20, y, 380, y + 20) for y in range(10, 200, 30)]
+        segmenter, page = FakeSegmenter(lines), invented_page(400, 220)
+        counting = patch.object(FakeSegmenter, "segment", autospec=True, side_effect=lambda self, image: list(self.lines))
+        reader = page_reader(segmenter, InkReader())
+        with counting as segment:
+            self.assertEqual(hp.segmenter_turn(self.doc(), reader, page), 0)
+            reader.read(self.doc(), page)
+        self.assertEqual(segment.call_count, 1)  # the reading reuses the segmentation the turn check made
+        self.assertIsNone(reader.memo)
+
+    def test_a_page_on_its_side_takes_the_turn_its_lines_read_in(self):
+        reader = page_reader(TurnSegmenter(), InkReader())
+        self.assertEqual(hp.segmenter_turn(self.doc(), reader, sideways_page()), 270)  # the left edge comes to the top
+        mirrored = sideways_page().transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        self.assertEqual(hp.segmenter_turn(self.doc(), page_reader(TurnSegmenter(), InkReader()), mirrored), 90)
+
+    def test_no_turn_without_far_more_long_lines(self):
+        class Few(TurnSegmenter):
+            def segment(self, image):
+                return super().segment(image)[:3]
+        self.assertEqual(hp.segmenter_turn(self.doc(), page_reader(Few(), InkReader()), sideways_page()), 0)
+
+
+class ForcedPageTurnTest(unittest.TestCase):
+    def test_force_reads_a_sideways_page_turned_and_boxes_come_back_to_the_page(self):
+        segmenter, reader = TurnSegmenter(), InkReader()
+        with (patch("heocr.handwriting_page.load_segmenter", return_value=segmenter),
+              patch("heocr.handwriting_page.load_line_reader", return_value=reader),
+              patch("heocr.pdf.reader.engine_for", side_effect=AssertionError("no page OCR"))):
+            doc = heocr.extract(png(sideways_page()), handwriting=HandwritingPageConfig("kraken-blla"))
+        (page,) = doc.pages
+        self.assertIn("hw_page_turned", page.flags)
+        self.assertEqual(page.signals["hw_page_turn_degrees"], 270)
+        self.assertEqual(page.signals["handwriting_page"]["lines_detected"], 6)
+        self.assertTrue(doc.blocks)
+        for block in doc.blocks:
+            for line in block.lines:
+                x0, y0, x1, y1 = line.bbox
+                self.assertTrue(0 <= x0 < x1 <= page.width + 1e-6 and 0 <= y0 < y1 <= page.height + 1e-6, line.bbox)
+                self.assertGreater(y1 - y0, x1 - x0)  # a written line runs down the stored page
+                self.assertLess(x1, page.width / 2 + 1e-6)  # in its left half, where the ink is
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_force_on_an_upright_page_is_unchanged(self):
+        from tests.test_handwriting_page import FakeReader
+
+        with (patch("heocr.handwriting_page.load_segmenter", return_value=FakeSegmenter()),
+              patch("heocr.handwriting_page.load_line_reader", return_value=FakeReader()),
+              patch("heocr.pdf.reader.engine_for", side_effect=AssertionError("no page OCR"))):
+            doc = heocr.extract(png(invented_page()), handwriting=HandwritingPageConfig("kraken-blla"))
+        (page,) = doc.pages
+        self.assertNotIn("hw_page_turned", page.flags)
+        self.assertNotIn("hw_page_turn_degrees", page.signals)
+        self.assertEqual(doc.blocks[0].bbox, [25.0, 17.0, 185.5, 29.5])
+
+
+class AutoPageTurnTest(unittest.TestCase):
+    def run_auto(self, flags, signals, returned, segmenter_turn=0):
+        seen = {"gate": [], "reconsider": []}
+
+        def gate(doc, image, sig):
+            seen["gate"].append(image.size)
+            sig["hw_page_auto"] = {"gate": 3.0, "threshold": 2.0, "handwritten": True, "routed": False}
+            return True
+
+        def printed(doc, index, page, w, h, kind, sig, text, fl, *args, **kwargs):
+            doc.pages.append(Page(index, w, h, kind, "ocr", {**sig, **signals}, {"status": "ocr"}, fl + flags))
+            return returned
+
+        def reconsider(doc, image, scale, first, before, chars, **kwargs):
+            seen["reconsider"].append((image.size, kwargs))
+
+        with (patch("heocr.handwriting_page.gate", side_effect=gate),
+              patch("heocr.handwriting_page.reconsider", side_effect=reconsider),
+              patch("heocr.handwriting_page.segmenter_turn", return_value=segmenter_turn) as chooser,
+              patch("heocr.pdf.reader._ocr_page_print", side_effect=printed)):
+            doc = heocr.extract(png(sideways_page()), handwriting=AUTO, check_numbers=False)
+        return doc, seen, chooser
+
+    def test_print_turned_the_page_so_the_handwriting_route_judges_and_reads_it_turned(self):
+        doc, seen, chooser = self.run_auto(["ocr_page_turned"], {"ocr_page_turn_degrees": 270}, 270)
+        chooser.assert_not_called()
+        self.assertEqual(seen["gate"], [(WIDTH, HEIGHT), (HEIGHT, WIDTH)])  # as stored, then in print's turn
+        self.assertEqual(seen["reconsider"], [((HEIGHT, WIDTH), {"turned": 270})])
+        self.assertEqual(doc.pages[0].signals["hw_page_turn_degrees"], 270)
+
+    def test_when_print_abstains_the_segmenter_turn_is_used(self):
+        doc, seen, chooser = self.run_auto([], {}, 0, segmenter_turn=90)
+        chooser.assert_called_once()
+        self.assertEqual(seen["reconsider"], [((HEIGHT, WIDTH), {"turned": 90})])
+
+    def test_an_upright_page_is_reconsidered_exactly_as_before(self):
+        for returned in (None, 0):  # turns not tried, or tried and none better while the segmenter keeps the page
+            doc, seen, chooser = self.run_auto([], {}, returned)
+            self.assertEqual(seen["gate"], [(WIDTH, HEIGHT)])
+            self.assertEqual(seen["reconsider"], [((WIDTH, HEIGHT), {})])
+            self.assertNotIn("hw_page_turn_degrees", doc.pages[0].signals)
+            self.assertEqual(chooser.call_count, int(returned == 0))
+
+
+class GuardedVetoTest(unittest.TestCase):
+    def test_a_turned_print_reading_vetoes_only_a_reading_of_the_page_as_stored(self):
+        for turned, veto in ((0, "print"), (270, None)):
+            doc = heocr.Document("", 0, "png", "invented")
+            doc.pages.append(Page(0, 100, 100, "T5", "ocr", {"hw_page_auto": {"gate": 3.0}}, {"status": "ocr"},
+                                  ["ocr_page_turned"]))
+            reader = HandwritingPageReader(HandwritingPageConfig("kraken-own", mode="guarded", segmenter_model="/local/own.safetensors", segmenter_sha256="c" * 64))
+            reader.read = lambda doc, gray: ("hw_page_no_lines", [])
+            doc._hw_page_auto = reader
+            with (patch("heocr.handwriting_page.print_weak", return_value=(True, 40.0)),
+                  patch("heocr.handwriting_page._guarded_print", return_value=False)):
+                hp.reconsider(doc, Image.new("L", (100, 100), 255), 1.0, (0, 0, 0), ({}, []), 0,
+                              **({"turned": turned} if turned else {}))
+            self.assertEqual(doc.pages[0].signals["hw_page_auto"].get("veto"), veto)
+
+
+if __name__ == "__main__":
+    unittest.main()
