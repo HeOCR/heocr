@@ -945,9 +945,18 @@ class _Book:
                 elif tag in (XDR + "pic", XDR + "contentPart"):
                     unread += 1
 
-        for order, anchor in enumerate(root):
-            if anchor.tag not in (XDR + "twoCellAnchor", XDR + "oneCellAnchor", XDR + "absoluteAnchor"):
-                continue
+        def anchors(parent):
+            for element in parent:
+                if element.tag == MC + "AlternateContent":  # Excel wraps whole anchors for newer features (a14, cx1)
+                    branch = element.find(MC + "Choice")
+                    if branch is None:
+                        branch = element.find(MC + "Fallback")
+                    if branch is not None:
+                        yield from anchors(branch)
+                elif element.tag in (XDR + "twoCellAnchor", XDR + "oneCellAnchor", XDR + "absoluteAnchor"):
+                    yield element
+
+        for order, anchor in enumerate(anchors(root)):
             start = anchor.find(XDR + "from")
             row = _int(start.findtext(XDR + "row"), 0) if start is not None else 0
             col = _int(start.findtext(XDR + "col"), 0) if start is not None else 0
