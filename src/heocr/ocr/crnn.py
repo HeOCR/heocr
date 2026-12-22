@@ -19,7 +19,8 @@ from heocr.ocr.settle import SURE, digits_gone, latin_line, mostly_latin, pointe
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
-HEIGHTS = (32, 48)   # input heights a model may declare (its ONNX input shape)
+HEIGHTS = (32, 48, 64)   # input heights a model may declare (its ONNX input shape)
+RESAMPLES = ("bilinear", "lanczos")   # filters a model may declare for scaling a crop to its height (metadata ``heocr.crnn.resample``)
 STRIDE = 4
 MAX_WIDTH = 2048
 CROP_MARGIN_X = 0.15  # of the line's height, added at both ends of Tesseract's tight box (it can clip end glyphs)
@@ -338,6 +339,7 @@ class CrnnReader:
     canonical_marks = False
     convention_aware = False
     pointing_prior = None
+    resample = RESAMPLES[0]
 
     def __init__(
         self, model, sha256: str, *, canonical_marks: bool = False, convention: str | None = None,
@@ -405,6 +407,10 @@ class CrnnReader:
         if declared is not None and declared != str(image.shape[2]):
             raise ValueError("CRNN ONNX model metadata height differs from its input height")
         self.height = image.shape[2]
+        # The filter the model's training lines were scaled with. Without the metadata it is the first models' BILINEAR.
+        self.resample = metadata.get("heocr.crnn.resample", RESAMPLES[0])
+        if self.resample not in RESAMPLES:
+            raise ValueError("CRNN ONNX model has an unknown resample filter in its metadata")
         self.batchable = dynamic
         # A model may declare the lowest mean confidence at which it trusts a line: the optional metadata
         # ``heocr.crnn.min_confidence``, a number in (0, 1]. Without it nothing is gated.
@@ -432,7 +438,7 @@ class CrnnReader:
         from PIL import Image
 
         width = input_width(*crop.size, self.height)
-        image = crop.convert("L").resize((width, self.height), Image.Resampling.BILINEAR)
+        image = crop.convert("L").resize((width, self.height), Image.Resampling[self.resample.upper()])
         return width, (1.0 - self._np.asarray(image, dtype=self._np.float32) / 255.0)
 
     def _read(self, frames, *, word_confidence=False, alternatives=True) -> LineReading | None:
