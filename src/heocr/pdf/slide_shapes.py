@@ -15,6 +15,7 @@ from heocr.contract import Document, time_up
 PRODUCERS = ("impress", "powerpoint")
 ROW_OVERLAP = 0.5  # as the PPTX reader: boxes share a row when their heights overlap by this share
 MAX_BLOCKS = 64
+STACK_GAP = 1.0  # lines of one shape: the gap between them is at most one line high
 
 
 def _presentation(body: bytes) -> bool:
@@ -32,8 +33,36 @@ def _overlap(a, b, axis: int) -> float:
     return min(a[axis + 2], b[axis + 2]) - max(a[axis], b[axis])
 
 
+def _stacked(a, b) -> bool:
+    """Whether two boxes are lines of one shape: the same column, one right under the other."""
+    narrow = min(a[2] - a[0], b[2] - b[0])
+    gap = max(a[1], b[1]) - min(a[3], b[3])
+    line = min(a[3] - a[1], b[3] - b[1])
+    return _overlap(a, b, 0) >= 0.5 * narrow and gap <= STACK_GAP * line
+
+
+def _shapes(isolated):
+    """Group the lines a producer writes one by one back into shapes (stacked boxes in one column)."""
+    parent = list(range(len(isolated)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i in range(len(isolated)):
+        for j in range(i + 1, len(isolated)):
+            if _stacked(isolated[i][1].bbox, isolated[j][1].bbox):
+                parent[find(i)] = find(j)
+    groups: dict[int, list] = {}
+    for i, item in enumerate(isolated):
+        groups.setdefault(find(i), []).append(item)
+    return list(groups.values())
+
+
 def mark(doc: Document, body: bytes) -> bool:
-    """Give role ``textbox`` to isolated body blocks that share a row in distinct horizontal slots."""
+    """Give role ``textbox`` to shapes that share a row in distinct horizontal slots with another shape."""
     pages: dict[int, list] = {}
     for index, block in enumerate(doc.blocks):
         if block.page is not None and block.bbox:
@@ -50,13 +79,19 @@ def mark(doc: Document, body: bytes) -> bool:
             and not any(o is not b and _overlap(b.bbox, o.bbox, 0) > 0 and _overlap(b.bbox, o.bbox, 1) > 0
                         for _, o in blocks)
         ]
-        for i, b in isolated:
+        shapes = []
+        for group in _shapes(isolated):
+            boxes = [b.bbox for _, b in group]
+            shapes.append((group, (min(x[0] for x in boxes), min(x[1] for x in boxes),
+                                   max(x[2] for x in boxes), max(x[3] for x in boxes))))
+        for group, box in shapes:
             beside = any(
-                o is not b and _overlap(b.bbox, o.bbox, 0) < 0
-                and _overlap(b.bbox, o.bbox, 1) >= ROW_OVERLAP * min(b.bbox[3] - b.bbox[1], o.bbox[3] - o.bbox[1])
-                for _, o in isolated
+                other is not group and _overlap(box, obox, 0) < 0
+                and _overlap(box, obox, 1) >= ROW_OVERLAP * min(box[3] - box[1], obox[3] - obox[1])
+                for other, obox in shapes
             )
             if beside:
-                doc.blocks[i] = replace(b, role="textbox", flags=[*b.flags, "slide_text_box"])
+                for i, b in group:
+                    doc.blocks[i] = replace(b, role="textbox", flags=[*b.flags, "slide_text_box"])
                 changed = True
     return changed

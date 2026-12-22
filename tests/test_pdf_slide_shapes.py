@@ -32,6 +32,18 @@ class PdfSlideShapesTest(unittest.TestCase):
                 _, roles = self.roles(_slide(producer=producer))
                 self.assertEqual(set(roles.values()), {"body"})
 
+    def test_lines_of_one_shape_are_tagged_together(self):
+        # A producer that writes one block per line must not split a shape: the right shape's three lines
+        # share a row with the left shape's one line, but all three get the role, not just that one.
+        right = [TextLine("שורה ראשונה", 560, 300), TextLine("שורה שנייה", 560, 280), TextLine("שורה שלישית", 560, 260)]
+        data = make_pdf([PdfPage(lines=[TextLine("כותרת השקף", 600, 500, size=24), *right,
+                                        TextLine("תיבה שמאלית", 200, 300)], width=720, height=540)],
+                        producer="Microsoft PowerPoint")
+        _, roles = self.roles(data)
+        self.assertEqual({roles[t.text] for t in right}, {"textbox"})
+        self.assertEqual(roles["תיבה שמאלית"], "textbox")
+        self.assertEqual(roles["כותרת השקף"], "body")
+
     def test_option_off_leaves_roles_alone(self):
         doc = heocr.extract(_slide(producer="Impress"), ocr=False, document_roles=False)
         self.assertEqual({b.role for b in doc.blocks}, {"body"})
