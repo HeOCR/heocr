@@ -107,9 +107,9 @@ A PDF page with a good text layer, and an office or web file, is read by heocr's
 When no model is named and the pointed line reader is installed
 (`heocr --download-model pointed`), every page is read on one path: heocr reads five
 of the page's lines with the pointed reader, and where vowel marks appear it reads
-every line with it. It keeps the marks where the letters are the same as first read,
-and takes other letters only where the pointed reading is clearly surer. Scans and
-phone photos alike; the page signal `ocr_pointed_lines` gives the counts.
+every line's marks from it. The pointed reader never changes a letter: its frames are
+aligned to the first reading's letters, and each letter gets the marks it sees before
+it. Scans and phone photos alike; the page signal `ocr_pointed_lines` gives the counts.
 
 Without that reader, raster Hebrew with sustained vowel marks is read with
 the pointed model, which is in the release wheel. heocr samples up to three pages before
