@@ -12,7 +12,8 @@ It holds what ``Document.text`` holds, in the same order, laid out the way a Wor
 - **List items** with their labels, as read ("1.1.", "(א)"), written as text: a label Word numbered
   itself could come out different from the one that was read.
 - **Tables** as Word tables, right to left (``w:bidiVisual``) when the table is; spans as
-  ``w:gridSpan`` and ``w:vMerge``.
+  ``w:gridSpan`` and ``w:vMerge``. An empty paragraph parts two tables that follow each other: Word
+  would show them as one.
 - **Pages:** a page break between a PDF's pages (or a deck's slides), on the first paragraph of the
   next page (``w:pageBreakBefore``).
 - **Notes, comments, headers and footers** in their own sections after the body, each under its title,
@@ -428,6 +429,10 @@ def _with_sections(doc: "Document", rtl: bool, parts: list[str]) -> str:
     )
     if not parts:
         parts.append(_paragraph("", rtl))
+    # Word shows two tables with nothing between them as one: an empty paragraph keeps them apart.
+    for i in range(len(parts) - 1, 0, -1):
+        if parts[i].startswith("<w:tbl>") and parts[i - 1].startswith("<w:tbl>"):
+            parts.insert(i, _paragraph("", rtl))
     return (
         f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
         f'<w:document xmlns:w="{_W}" xmlns:r="{_R}"><w:body>{"".join(parts)}{sect}</w:body></w:document>'
