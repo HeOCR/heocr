@@ -272,6 +272,44 @@ class StripTest(unittest.TestCase):
         self.assertEqual(pieces.cut_apart(image, found[:pieces.STRIP_LINES - 1]), found[:pieces.STRIP_LINES - 1])
 
 
+class RuleTest(unittest.TestCase):
+    """Two columns with a printed rule between them, where the detector joined every line across both: no bare strip there."""
+
+    def page(self, rule=(80, 1220)):
+        image, found = StripTest().page(gap=40)
+        if rule:
+            ImageDraw.Draw(image).line([(700, rule[0]), (700, rule[1])], fill=20, width=3)
+        return image, found
+
+    def test_every_line_is_cut_at_the_rule(self):
+        image, found = self.page()
+        cut = pieces._cut_at_rule(image, found)
+        self.assertEqual(len(cut), 2 * len(found))
+        for piece in cut:
+            self.assertLess(abs(piece.centre[0] - 700), 700)
+            self.assertFalse(piece.bbox()[0] < 700 < piece.bbox()[2])
+
+    def test_a_double_rule_leaves_no_piece_between_its_strokes(self):
+        """Two thin strokes, closer than twice the space kept from a rule: the stretch between them is no piece, not even one of no
+        width or less, which the reader would read as a line."""
+        for strokes in ((693, 707), (692, 708)):
+            with self.subTest(strokes=strokes):
+                image, found = self.page(rule=None)
+                for x in strokes:
+                    ImageDraw.Draw(image).line([(x, 80), (x, 1220)], fill=20, width=1)
+                cut = pieces._cut_at_rule(image, found)
+                self.assertEqual(len(cut), 2 * len(found))
+                for piece in cut:
+                    self.assertGreater(piece.width, pieces.COLUMN_WIDTH * piece.height)
+                    self.assertFalse(piece.bbox()[0] < 700 < piece.bbox()[2])
+
+    def test_no_rule_or_a_short_one_cuts_nothing(self):
+        for rule in (None, (80, 500)):
+            with self.subTest(rule=rule):
+                image, found = self.page(rule)
+                self.assertEqual(pieces._cut_at_rule(image, found), found)
+
+
 class OrderTest(unittest.TestCase):
     def names(self, found, rtl=True):
         return ["".join(str(item) + " " for row in block for item in row).strip() for block in pieces.in_order(found, rtl)]

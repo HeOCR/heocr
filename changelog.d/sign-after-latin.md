@@ -1,0 +1,1 @@
+- **The OCR sign-order repair leaves a trailing sign after a Latin word.** In "Python 3.10+" or "C++ 1.5+" inside a Hebrew line the number runs left to right with the Latin word before it, so the `+` really follows it; the `ocr_sign_order` repair no longer rewrites it to "+3.10". After Hebrew text, or at the start of a line, it moves the sign as before.

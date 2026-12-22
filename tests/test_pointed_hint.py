@@ -77,6 +77,16 @@ class PointedHintTest(TestCase):
                 doc = extract(raster(page, page))
             self.assertEqual("suggestion" in doc.options["ocr"]["model_route"], shown)
 
+    def test_a_plain_page_read_by_default_is_not_a_manual_choice(self):
+        from heocr.ocr import routes
+
+        with patch('heocr.pdf.reader._ocr_page'), patch('heocr.ocr._released_model_missing', return_value=False):
+            doc = extract(raster(invented_page([])))
+        self.assertTrue(doc._default_model)
+        self.assertEqual(routes.fixed_record(doc, 'heocr_modern_measured')['reason'], 'default_model')
+        doc._default_model = False
+        self.assertEqual(routes.fixed_record(doc, 'heocr_modern_measured')['reason'], 'manual_override')
+
     def test_one_pointed_line_in_a_document_stays_quiet(self):
         page = invented_page([5])
         with patch('heocr.pdf.reader._ocr_page'):

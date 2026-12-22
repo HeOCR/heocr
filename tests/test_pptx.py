@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 
 import heocr
 from heocr import pptx
-from tests.synth.pptx import Deck, Slide, chart, group, para, picture, shape, smartart, table
+from tests.synth.pptx import Deck, Slide, chart, chart_space, group, para, picture, shape, smartart, table
 
 FAKE_TESSERACT = [sys.executable, str(Path(__file__).parent / "synth" / "fake_tesseract.py")]
 
@@ -262,3 +262,20 @@ class LibreOfficePptxTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChartTextTest(unittest.TestCase):
+    def test_chart_titles_categories_and_values_are_read(self) -> None:
+        xml = chart_space("מכירות לפי רבעון", ["רבעון א", "רבעון ב"], {"2024": ["10", "12.5"], "2025": ["11", "14"]}, axis="רבעונים")
+        doc = heocr.extract(Deck(slides=[Slide([chart()], chart_xml=xml)]).build(), ocr=False)
+        self.assertEqual(sorted(u.reason for u in doc.unread), [])
+        self.assertEqual([b.text for b in doc.blocks if b.kind == "text"], ["מכירות לפי רבעון", "רבעונים"])
+        table = next(b for b in doc.blocks if b.kind == "table")
+        self.assertEqual([[c.text for c in row] for row in table.cells],
+                         [["", "2024", "2025"], ["רבעון א", "10", "11"], ["רבעון ב", "12.5", "14"]])
+        self.assertIn("רבעון ב", doc.text)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_chart_without_a_readable_part_stays_unread(self) -> None:
+        doc = heocr.extract(Deck(slides=[Slide([chart()])]).build(), ocr=False)
+        self.assertEqual([u.reason for u in doc.unread], ["chart_not_read"])

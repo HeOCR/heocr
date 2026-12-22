@@ -184,6 +184,8 @@ def extract(
     pptx_text_boxes: bool = True,
     pptx_hidden_slides: bool = False,
     xlsx_merge_spans: bool = False,
+    xlsx_split_tables: bool = False,
+    text_form: str = "as_read",
     _ocr_fallback_to_stock: bool = False,
 ) -> Document:
     """Read a document and return its ``heocr_document.v1`` record.
@@ -356,6 +358,13 @@ def extract(
     ``join_paragraphs`` (on by default) makes the text, Markdown and Word views join the printed lines of an OCR or PDF
     text-layer paragraph into one paragraph (``heocr.paragraphs``); ``False`` keeps every line as it was read. The record
     is the same either way.
+    ``text_form`` chooses how the output text is spelled (``heocr.text_form``). ``"as_read"`` (the default) keeps the
+    text exactly as read; nothing changes. ``"nfc"`` applies Unicode NFC and writes Hebrew presentation forms
+    (U+FB1D–U+FB4F) and the Yiddish ligatures (U+05F0–U+05F2) as plain letters and marks. ``"unicode"`` also writes
+    geresh, gershayim and maqaf for an ASCII apostrophe, double quote or hyphen between Hebrew letters. A colon stays a
+    colon (it cannot be told from a verse end), and no reader produces teamim. Block, line and cell texts change, with
+    the word spans, number boxes, bidi runs, note references and list label spans that point into them; the record's
+    ``options.text_form`` names the form when it is not ``"as_read"``.
     By default, OCR orders a detached display sidebar before its
     article or a numbered footnote after the section citing it on Hebrew OCR pages.
     It moves whole blocks only. Set ``ocr_note_order=False`` to retain the earlier order.
@@ -470,6 +479,9 @@ def extract(
         if not ocr:
             raise ValueError("handwriting needs OCR and a HandwritingConfig or HandwritingPageConfig")
         hw_page_auto, handwriting = handwriting, None
+    from heocr import text_form as _text_form
+
+    _text_form.check(text_form)
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
         raise ValueError("max_pages must be a positive integer")
     if tables is not None and (tables != "tableformer" or tables_models is None):
@@ -853,6 +865,7 @@ def extract(
             doc.options["handwriting"]["routing"] = "off"
             doc.flags.append("hw_page_auto_needs_own_segmenter")
     doc._max_pages = max_pages
+    doc._default_model = default_model
     doc.options["max_pages"] = max_pages
     if time_limit is not None:
         doc.options["time_limit"] = time_limit
@@ -1032,6 +1045,8 @@ def extract(
             Unread(scope="document", reason="format_not_supported", detail=f"no route for format {kind.format!r} yet")
         )
         doc.flags.append("not_read")
+        if text_form != _text_form.AS_READ:
+            _text_form.apply_to_document(doc, text_form)
         return doc
     if os.environ.get("HEOCR_NOTEBOOK_DIAGNOSTICS") == "1":
         doc._hw_diagnostics = {}
@@ -1041,9 +1056,11 @@ def extract(
         doc._form_catalog = _catalog(form_templates)
     if kind.format in ("docx", "xlsx", "pptx", "html", *CONVERSIONS):
         routes.born_digital(doc)
-    doc._pptx_text_boxes = pptx_text_boxes and kind.format == "pptx"
-    doc._pptx_hidden_slides = pptx_hidden_slides and kind.format == "pptx"
-    doc._xlsx_merge_spans = xlsx_merge_spans and kind.format == "xlsx"
+    read_as = CONVERSIONS[kind.format][1] if kind.format in CONVERSIONS else kind.format  # PPT and ODP are read as PPTX, ...
+    doc._pptx_text_boxes = pptx_text_boxes and read_as == "pptx"
+    doc._pptx_hidden_slides = pptx_hidden_slides and read_as == "pptx"
+    doc._xlsx_merge_spans = xlsx_merge_spans and read_as == "xlsx"
+    doc._xlsx_split_tables = xlsx_split_tables and read_as == "xlsx"
     try:
         with _temporary_models():  # only a temporary model copy (the cache unusable) needs it
             reader(body, doc)
@@ -1119,6 +1136,8 @@ def extract(
         from heocr.handwriting_notebook import report
 
         report(doc)
+    if text_form != _text_form.AS_READ:
+        _text_form.apply_to_document(doc, text_form)
     return doc
 
 

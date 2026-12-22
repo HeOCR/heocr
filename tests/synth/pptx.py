@@ -121,6 +121,7 @@ class Slide:
     hidden: bool = False
     images: dict[str, bytes] = field(default_factory=dict)  # rId -> image bytes
     smartart: list[str] | None = None  # node texts of a SmartArt data part (rIdDm)
+    chart_xml: str | None = None  # the slide's chart part (rIdC), a whole c:chartSpace
 
 
 @dataclass
@@ -178,5 +179,27 @@ class Deck:
                         f'<dgm:pt modelId="{k}"><dgm:t><a:bodyPr/>{para(text)}</dgm:t></dgm:pt>' for k, text in enumerate(slide.smartart, 1)
                     )
                     z.writestr(f"ppt/diagrams/data{i}.xml", f'<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" {NS}><dgm:ptLst><dgm:pt modelId="0" type="doc"/>{points}</dgm:ptLst></dgm:dataModel>')
+                if slide.chart_xml is not None:
+                    srels.append(f'<Relationship Id="rIdC" Type="{REL}chart" Target="../charts/chart{i}.xml"/>')
+                    z.writestr(f"ppt/charts/chart{i}.xml", slide.chart_xml)
                 z.writestr(f"ppt/slides/_rels/slide{i}.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(srels) + "</Relationships>")
         return out.getvalue()
+
+
+def chart_space(title: str, categories: list[str], series: dict[str, list[str]], axis: str | None = None) -> str:
+    """A bar chart part with cached labels and values (invented)."""
+    def pts(values):
+        return f'<c:ptCount val="{len(values)}"/>' + "".join(f'<c:pt idx="{i}"><c:v>{escape(v)}</c:v></c:pt>' for i, v in enumerate(values))
+    sers = "".join(
+        f'<c:ser><c:idx val="{k}"/><c:tx><c:strRef><c:strCache>{pts([name])}</c:strCache></c:strRef></c:tx>'
+        f'<c:cat><c:strRef><c:strCache>{pts(categories)}</c:strCache></c:strRef></c:cat>'
+        f'<c:val><c:numRef><c:numCache>{pts(values)}</c:numCache></c:numRef></c:val></c:ser>'
+        for k, (name, values) in enumerate(series.items())
+    )
+    axis_title = f'<c:title><c:tx><c:rich><a:bodyPr/>{para(axis)}</c:rich></c:tx></c:title>' if axis else ""
+    return (
+        '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart>'
+        f'<c:title><c:tx><c:rich><a:bodyPr/>{para(title)}</c:rich></c:tx></c:title>'
+        f'<c:plotArea><c:barChart>{sers}</c:barChart><c:catAx>{axis_title}</c:catAx></c:plotArea></c:chart></c:chartSpace>'
+    )
