@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import heocr
 from heocr.contract import Block, Document, Line
-from heocr.pdf.reader import _repair_latin_wraps, _repair_rtl_brackets, _repair_witnessed_punctuation
+from heocr.pdf.reader import _repair_latin_wraps, _repair_rtl_brackets, _repair_witnessed_punctuation, read_t1
 from heocr.pdf.tables import CellRepairs
 from heocr.pdf.lines import build_lines
 from tests.synth.pdf import PdfPage, TextLine, lines_block, make_pdf
@@ -23,6 +23,18 @@ class PdfBracketRepairTest(unittest.TestCase):
         self.assertEqual(CellRepairs(on=False).text(atoms, True), ")הערות - FM)")
         atoms[0].pdf_punctuation = "("
         self.assertEqual(CellRepairs().text(atoms, True), ")הערות - FM)")
+
+    def test_witnessed_brackets_in_a_list_of_latin_references(self):
+        # The line is built again to match its glyphs to its text: in the order of the list, not as it is shown.
+        atoms = visual("Elm", WORD_SPACE, "Oak", WORD_SPACE, ";", 0.3, ")2010(")
+        for atom in atoms:
+            if atom.text in "()":
+                atom.pdf_punctuation = atom.text
+        self.assertEqual(CellRepairs().text(atoms, True), "(2010); Elm Oak")
+        doc = Document("0" * 64, 0, "pdf", "signature")
+        read_t1(doc, 0, build_lines(atoms, rtl=True))
+        _repair_witnessed_punctuation(doc)
+        self.assertEqual(doc.text, "(2010); Elm Oak")
 
     def test_slash_reference_can_cross_aligned_single_line_blocks(self):
         first = "לפי הכתוב )/ABC"

@@ -150,6 +150,38 @@ class NumbersApartInRtlTest(unittest.TestCase):
         # The Latin word first: one left-to-right run, the comma touching the word.
         self.assertEqual(text(visual("USB-C", HUG, ",", WORD_SPACE, "14:30", WORD_SPACE, ":גוס")), "סוג: USB-C, 14:30")
 
+    def test_a_list_of_latin_references(self) -> None:
+        # "Oak; Elm" in an RTL paragraph is shown as "Elm ;Oak": the mark touches the reference on its right.
+        elm, ash = ("Elm", WORD_SPACE, "v.", WORD_SPACE, "Oak"), ("Ash", WORD_SPACE, "Fir,", WORD_SPACE, "[2016]", WORD_SPACE, "QB", WORD_SPACE, "64")
+        for shown, read in (
+                (("Oak", WORD_SPACE, "Law", WORD_SPACE, ",", HUG, "Elm", WORD_SPACE, "ואר"), "ראו Elm, Oak Law"),
+                ((*elm, WORD_SPACE, ";", HUG, *ash, WORD_SPACE, "ואר"), "ראו Ash Fir, [2016] QB 64; Elm v. Oak"),
+                (("12", WORD_SPACE, ",", HUG, "Elm", WORD_SPACE, "רתאב"), "באתר Elm, 12"),
+                (("Fir", WORD_SPACE, ",", HUG, "Elm", WORD_SPACE, ",", HUG, "Ash", WORD_SPACE, "ואר"), "ראו Ash, Elm, Fir"),
+                (('"Elm"', WORD_SPACE, ",", HUG, '"Oak"', WORD_SPACE, "ואר"), 'ראו "Oak", "Elm"'),
+                (("Elm", WORD_SPACE, ";", HUG, "(Ash", WORD_SPACE, ":ןלהל("), "(להלן: Ash); Elm"),
+                # With no Hebrew in the line: each reference as it is shown, only their order changes.
+                ((*elm, WORD_SPACE, ";", HUG, *ash), "Ash Fir, [2016] QB 64; Elm v. Oak"),
+                (("(1999)", WORD_SPACE, ";", HUG, *elm), "Elm v. Oak; (1999)"),
+                ((*elm, WORD_SPACE, ";", HUG, "229,", WORD_SPACE, "234", WORD_SPACE, "(2011)"), "229, 234 (2011); Elm v. Oak"),
+                (("R", WORD_SPACE, ";", HUG, *elm, WORD_SPACE, ";", HUG, "Ash"), "Ash; Elm v. Oak; R"),
+                ((".Elm", WORD_SPACE, ";", HUG, "Ash"), "Ash; Elm."),
+                ((*elm, WORD_SPACE, ";", HUG, ")Ash"), "Ash); Elm v. Oak")):
+            with self.subTest(read=read):
+                self.assertEqual(text(visual(*shown)), read)
+
+    def test_what_is_not_a_list_of_latin_references(self) -> None:
+        for shown, rtl, read in (
+                # A left-to-right page, a mark with its space on the right, and a space slipped into a bracket pair.
+                (("Elm", WORD_SPACE, ",", HUG, "Oak"), False, "Elm ,Oak"),
+                (("Elm", HUG, ";", WORD_SPACE, "Oak"), True, "Elm; Oak"),
+                (("Elm", WORD_SPACE, "(Paper", WORD_SPACE, "109", WORD_SPACE, ",", HUG, "2019),", WORD_SPACE, "Oak"), True, "Elm (Paper 109 ,2019), Oak"),
+                # A formula, and a left-to-right run that ends the Hebrew text's bracket.
+                (("𝑥", WORD_SPACE, ",", HUG, "𝑦", WORD_SPACE, "ןיב"), True, "בין 𝑥 ,𝑦"),
+                (("Elm)", WORD_SPACE, ";", HUG, "Ash", WORD_SPACE, ":ןלהל("), True, "(להלן: Elm) ;Ash")):
+            with self.subTest(read=read):
+                self.assertEqual(text(visual(*shown), rtl), read)
+
     def test_a_number_in_brackets_after_a_number(self) -> None:
         # set A synth-039: "סעיף 11(5)" in an RTL line is shown as "(5)11 ףיעס", the brackets drawn
         # mirrored; it was read back "5(11)". The brackets take the paragraph's direction, not a
