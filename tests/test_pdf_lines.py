@@ -112,8 +112,8 @@ class NumbersApartInRtlTest(unittest.TestCase):
             with self.subTest(read=read):
                 self.assertEqual(text(visual(*shown)), read)
         # The end of a Latin reference from the line before is read as shown, its year last.
-        reference = visual("Oak", WORD_SPACE, ";", HUG, "38", WORD_SPACE, "Int", WORD_SPACE, "257", WORD_SPACE, "(2013)")
-        self.assertEqual(text(reference), "38 Int 257 (2013); Oak")
+        reference = visual("ליעל", WORD_SPACE, "Oak", WORD_SPACE, ";", HUG, "38", WORD_SPACE, "Int", WORD_SPACE, "257", WORD_SPACE, "(2013)")
+        self.assertEqual(text(reference), "38 Int 257 (2013); Oak לעיל")
         numbers = visual("ליעל", WORD_SPACE, "Oak", WORD_SPACE, ";", HUG, "975", WORD_SPACE, "(1933)")
         self.assertEqual(logical_text(numbers, True, latin_lead=True)[0], "975 (1933); Oak לעיל")
         # One reference whose comma has its space on the wrong side is not parted.
