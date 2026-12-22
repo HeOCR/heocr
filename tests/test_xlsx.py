@@ -10,6 +10,7 @@ from unittest import mock
 
 import heocr
 from heocr import xlsx
+from tests.synth.pptx import chart_space
 from tests.synth.xlsx import Sheet, Workbook, c, row
 
 
@@ -350,3 +351,49 @@ class LibreOfficeXlsxTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _box(row_, col, *paragraphs: str) -> str:
+    body = "".join(f"<a:p><a:r><a:t>{p}</a:t></a:r></a:p>" for p in paragraphs)
+    return (f"<xdr:twoCellAnchor><xdr:from><xdr:col>{col}</xdr:col><xdr:row>{row_}</xdr:row></xdr:from>"
+            f"<xdr:to><xdr:col>{col + 2}</xdr:col><xdr:row>{row_ + 2}</xdr:row></xdr:to>"
+            f"<xdr:sp><xdr:txBody><a:bodyPr/>{body}</xdr:txBody></xdr:sp></xdr:twoCellAnchor>")
+
+
+class DrawingTextTest(unittest.TestCase):
+    def test_text_boxes_are_read_in_sheet_order_and_pictures_stay_unread(self) -> None:
+        picture = "<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:row>0</xdr:row></xdr:from><xdr:pic/></xdr:twoCellAnchor>"
+        group = ('<xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:row>5</xdr:row></xdr:from><xdr:grpSp>'
+                 '<xdr:sp><xdr:txBody><a:p><a:r><a:t>בתוך קבוצה</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:grpSp></xdr:twoCellAnchor>')
+        doc = extract(Workbook(sheets=[Sheet(
+            "א", rows=[row(1, [c("A1", 1)])], drawing=True,
+            drawing_xml=_box(20, 1, "הערה תחתונה") + picture + _box(2, 3, "כותרת עליונה", "שורה שנייה") + group,
+        )]))
+        boxes = [b for b in doc.blocks if "from_drawing" in b.flags]
+        self.assertEqual([b.text for b in boxes], ["כותרת עליונה\nשורה שנייה", "בתוך קבוצה", "הערה תחתונה"])
+        self.assertTrue(all(b.role == "textbox" and b.direction == "rtl" for b in boxes))
+        self.assertEqual([u.reason for u in doc.unread], ["xlsx_drawing_not_read"])
+        self.assertIn("1 drawings", doc.unread[0].detail)
+
+    def test_only_text_boxes_leave_nothing_unread(self) -> None:
+        doc = extract(Workbook(sheets=[Sheet("א", rows=[row(1, [c("A1", 1)])], drawing=True, drawing_xml=_box(2, 1, "תיבה"))]))
+        self.assertEqual(doc.unread, [])
+
+    def test_chart_titles_are_read_and_the_chart_data_stays_with_the_cells(self) -> None:
+        chart = ('<xdr:twoCellAnchor><xdr:from><xdr:col>4</xdr:col><xdr:row>1</xdr:row></xdr:from><xdr:graphicFrame macro="">'
+                 '<a:graphic><a:graphicData><c:chart r:id="rIdG"/></a:graphicData></a:graphic></xdr:graphicFrame></xdr:twoCellAnchor>')
+        doc = extract(Workbook(sheets=[Sheet(
+            "א", rows=[row(1, [c("A1", 1)])], drawing=True, drawing_xml=chart,
+            chart_xml=chart_space("הכנסות לפי רבעון", ["א", "ב"], {"סכום": ["1", "2"]}, axis="רבעון"),
+        )]))
+        charts = [b for b in doc.blocks if "from_chart" in b.flags]
+        self.assertEqual([b.text for b in charts], ["הכנסות לפי רבעון", "רבעון"])
+        self.assertEqual(doc.unread, [])
+
+    def test_a_chart_sheet_gives_its_titles_and_its_own_table(self) -> None:
+        doc = extract(Workbook(chart_sheets=["גרף"], chart_sheet_charts={"גרף": chart_space("מגמה שנתית", ["2024", "2025"], {"סכום": ["7", "9"]})}))
+        self.assertEqual([b.text for b in doc.blocks if b.kind == "heading"], ["גרף"])
+        self.assertEqual([b.text for b in doc.blocks if "from_chart" in b.flags and b.kind == "text"], ["מגמה שנתית"])
+        table = next(b for b in doc.blocks if "from_chart" in b.flags and b.kind == "table")
+        self.assertEqual(grid(table), [["", "סכום"], ["2024", "7"], ["2025", "9"]])
+        self.assertEqual(doc.unread, [])

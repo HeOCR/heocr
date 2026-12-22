@@ -24,7 +24,10 @@
   ``hidden_row`` / ``hidden_column`` on cells), never dropped silently.
 - **Also read:** cell comments (role ``comment``, with the cell reference as ``note_id``) and the
   sheet's print header and footer (roles ``header`` and ``footer``, field codes removed).
-- **Not read, and recorded:** drawings (pictures, charts, text boxes) on a sheet.
+- **Drawings:** the text of a sheet's shapes and text boxes (role ``textbox``, flag ``from_drawing``, in anchor
+  order) and the titles of its charts (flag ``from_chart``; the chart's data stays with the cells it
+  charts). A chart sheet gives its titles and its own table.
+- **Not read, and recorded:** pictures and shapes without text (``xlsx_drawing_not_read``).
 - **Limits,** each with an ``unread`` entry when reached:
   - at most ``MAX_SHEET_CELLS`` cells with a value are held per sheet; the rest are counted
     while the part streams by, never kept (``sheet_truncated``), and the grid is cut to the
@@ -49,8 +52,14 @@ from defusedxml import ElementTree
 
 from heocr.contract import MAX_SPAN, Block, Cell, Document, Unread
 from heocr.docx.reader import DocxError, _Package
+from heocr.office_chart import read_chart
 
 TOOL = "heocr.xlsx"
+XDR = "{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}"
+DML = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+CHART = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
+MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+MAX_DRAWING_SHAPES = 2000
 MAX_SHEET_CELLS = 2_000_000  # cells with a value kept per sheet, and grid positions per table
 MAX_MERGE_POSITIONS = 2_000_000  # grid positions merges may cover per sheet, applied or not
 MAX_MERGES = 100_000  # mergeCell entries read per sheet
@@ -689,6 +698,7 @@ class _Book:
         dropped_merges = 0
         rtl = False
         drawings = 0
+        drawing_ids = []
         legacy_drawings = []
         header_footer: list[tuple[str, str]] = []
         row_index = -1
@@ -732,7 +742,7 @@ class _Book:
             elif tag == S + "sheetView":
                 rtl = element.get("rightToLeft", "0").lower() in ("1", "true")
             elif tag == S + "drawing":
-                drawings += 1
+                drawing_ids.append(element.get(R + "id"))
             elif tag in (S + "legacyDrawing", S + "legacyDrawingHF"):
                 legacy_drawings.append(element.get(R + "id"))
             elif tag in (S + "oddHeader", S + "oddFooter", S + "evenHeader", S + "evenFooter", S + "firstHeader", S + "firstFooter"):
@@ -743,8 +753,14 @@ class _Book:
         if legacy_drawings:
             vml_parts = {rid: target for rid, typ, target in self.pkg.rels(part) if typ.endswith("/vmlDrawing")}
             drawings += sum(not comments or not self._comment_art(vml_parts.get(rid)) for rid in legacy_drawings)
+        drawing_parts = {rid: target for rid, typ, target in self.pkg.rels(part) if typ.endswith("/drawing")}
+        drawing_blocks: list[Block] = []
+        for rid in drawing_ids:
+            found, left = self._drawing(drawing_parts.get(rid or ""), rtl)
+            drawing_blocks += found
+            drawings += left
         if drawings:
-            self.doc.unread.append(Unread(scope="block", reason="xlsx_drawing_not_read", detail=f"sheet {name!r}: {drawings} drawings (pictures, charts or text boxes)"))
+            self.doc.unread.append(Unread(scope="block", reason="xlsx_drawing_not_read", detail=f"sheet {name!r}: {drawings} drawings (pictures or shapes without text)"))
         if dropped_cells:
             self.doc.unread.append(Unread(scope="block", reason="sheet_truncated", detail=f"sheet {name!r}: {dropped_cells} cells from row {first_dropped_row + 1} not read (the limit is {MAX_SHEET_CELLS} cells)"))
         if dropped_merges:
@@ -759,6 +775,7 @@ class _Book:
                 if len(parts) > 1:
                     table.flags.append("split_at_empty_rows")
                 blocks.append(table)
+        blocks += drawing_blocks
         blocks += comments
         seen = set()
         for role, text in header_footer:
@@ -848,6 +865,96 @@ class _Book:
             for shape in shapes
         )
 
+    def chartsheet(self, name: str, part: str) -> list[Block]:
+        """A sheet that is one chart: its titles, and the chart's own table (there are no cells to hold the data)."""
+        blocks = [Block(kind="heading", text=name, level=2, source="office_xml", tool=TOOL, direction="rtl" if _HEBREW.search(name) else "ltr", flags=["sheet_name", "chart_sheet"])]
+        found = 0
+        for _, typ, target in self.pkg.rels(part):
+            if typ.endswith("/drawing"):
+                got, _ = self._drawing(target, False, chart_tables=True)
+                blocks += got
+                found += len(got)
+        if not found:
+            self.doc.unread.append(Unread(scope="block", reason="chart_not_read", detail=f"chart sheet {name!r}"))
+        return blocks
+
+    def _drawing(self, part: str | None, rtl: bool, *, chart_tables: bool = False) -> tuple[list[Block], int]:
+        """The text of a sheet's drawing: shapes and text boxes (by anchor, top to bottom), chart titles.
+
+        Returns the blocks and the number of drawings left unread (pictures and shapes that carry no text)."""
+        root = self.xml(part) if part else None
+        if root is None:
+            return [], 1
+        rels = {rid: target for rid, typ, target in self.pkg.rels(part)}
+        found: list[tuple[tuple[int, int], int, list[Block]]] = []
+        unread = 0
+        count = 0
+
+        def text_of(body) -> list[str]:
+            paragraphs = []
+            for p in body.iter(DML + "p"):
+                pieces = []
+                for child in p:
+                    if child.tag in (DML + "r", DML + "fld"):
+                        t = child.find(DML + "t")
+                        pieces.append(t.text or "" if t is not None else "")
+                    elif child.tag == DML + "br":
+                        pieces.append("\n")
+                text = "".join(pieces).strip()
+                if text:
+                    paragraphs.append(text)
+            return paragraphs
+
+        def walk(element, position, order):
+            nonlocal unread, count
+            for child in element:
+                count += 1
+                if count > MAX_DRAWING_SHAPES:
+                    unread += 1
+                    return
+                tag = child.tag
+                if tag == MC + "AlternateContent":
+                    choice = child.find(MC + "Choice")
+                    walk(choice if choice is not None else child, position, order)
+                elif tag == XDR + "grpSp":
+                    walk(child, position, order)
+                elif tag in (XDR + "sp", XDR + "cxnSp"):
+                    body = child.find(XDR + "txBody")
+                    paragraphs = text_of(body) if body is not None else []
+                    if paragraphs:
+                        text = "\n".join(paragraphs)
+                        found.append((position, order, [Block(kind="text", text=text, role="textbox", source="office_xml", tool=TOOL, direction="rtl" if _HEBREW.search(text) else "ltr", flags=["from_drawing"])]))
+                    else:
+                        unread += 1  # a shape without text: a line, a frame, a picture fill
+                elif tag == XDR + "graphicFrame":
+                    ref = child.find(DML + "graphic/" + DML + "graphicData/" + CHART + "chart")
+                    chart_part = rels.get(ref.get(R + "id", "")) if ref is not None else None
+                    chart_root = self.xml(chart_part) if chart_part else None
+                    data = read_chart(chart_root) if chart_root is not None else None
+                    out = [Block(kind="text", text=title, role="body", source="office_xml", tool=TOOL, direction="rtl" if _HEBREW.search(title) else "ltr", flags=["from_chart"]) for title in (data.titles if data else [])]
+                    if data and chart_tables and data.series and any(v for _, values in data.series for v in values):
+                        rows = [[Cell("")] + [Cell(n) for n, _ in data.series]] if any(n for n, _ in data.series) else []
+                        for i in range(max(len(data.categories), *(len(v) for _, v in data.series))):
+                            label = data.categories[i] if i < len(data.categories) else ""
+                            rows.append([Cell(label)] + [Cell(v[i] if i < len(v) else "") for _, v in data.series])
+                        out.append(Block(kind="table", cells=rows, source="office_xml", tool=TOOL, direction="ltr", flags=["from_chart"]))
+                    if out:
+                        found.append((position, order, out))
+                    elif data is None:
+                        unread += 1  # a chart part that is missing or not a chart; a chart without titles holds only the sheet's own cells
+                elif tag in (XDR + "pic", XDR + "contentPart"):
+                    unread += 1
+
+        for order, anchor in enumerate(root):
+            if anchor.tag not in (XDR + "twoCellAnchor", XDR + "oneCellAnchor", XDR + "absoluteAnchor"):
+                continue
+            start = anchor.find(XDR + "from")
+            row = _int(start.findtext(XDR + "row"), 0) if start is not None else 0
+            col = _int(start.findtext(XDR + "col"), 0) if start is not None else 0
+            walk(anchor, (row, -col if rtl else col), order)
+        found.sort(key=lambda item: (item[0], item[1]))
+        return [b for _, _, blocks in found for b in blocks], unread
+
     def _comments(self, sheet_part: str, name: str) -> list[Block]:
         out = []
         for _, typ, target in self.pkg.rels(sheet_part):
@@ -912,7 +1019,7 @@ def read_xlsx(body: bytes, doc: Document) -> None:
         for name, rid, state in book.sheets:
             typ, target = book.rels.get(rid, ("", ""))
             if typ.endswith("/chartsheet"):
-                doc.unread.append(Unread(scope="block", reason="chart_not_read", detail=f"chart sheet {name!r}"))
+                blocks += book.chartsheet(name, target)
                 continue
             if not typ.endswith("/worksheet"):
                 doc.unread.append(Unread(scope="block", reason="sheet_not_read", detail=f"sheet {name!r} of type {posixpath.basename(typ) or 'unknown'}"))

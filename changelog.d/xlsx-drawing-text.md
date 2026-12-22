@@ -1,0 +1,1 @@
+- **Read the text of drawings on XLSX sheets.** Text boxes and shapes on a sheet, chart titles and axis titles, and chart sheets were left unread (`xlsx_drawing_not_read`, `chart_not_read`); they now come out as text in anchor order (`from_drawing`, `from_chart`). Pictures and shapes without text are still recorded as unread. On by default.
