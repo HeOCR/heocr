@@ -224,6 +224,19 @@ class _Reader:
             else:
                 yield child
 
+    def _wrapped(self, element, tag: str):
+        """Children named ``tag`` in document order, also those wrapped in content
+        controls (``sdt``/``sdtContent``) or ``customXml``: rows of a table, cells of a row."""
+        for child in self._children(element):
+            if child.tag == tag:
+                yield child
+            elif child.tag == W + "sdt":
+                content = child.find(W + "sdtContent")
+                if content is not None:
+                    yield from self._wrapped(content, tag)
+            elif child.tag == W + "customXml":
+                yield from self._wrapped(child, tag)
+
     def blocks(self, container, role: str, note_id: str | None = None, shaded: bool = False, paged: bool = False) -> list[Block]:
         out: list[Block] = []
         for child in self._children(container):
@@ -576,9 +589,7 @@ class _Reader:
         open_merges: dict[int, Cell] = {}
         flags: list[str] = []
         table_repairs: Counter = Counter()
-        for tr in self._children(tbl):
-            if tr.tag != W + "tr":
-                continue
+        for tr in self._wrapped(tbl, W + "tr"):
             row: list[Cell] = []
             column = 0
             trpr = tr.find(W + "trPr")
@@ -588,32 +599,24 @@ class _Reader:
             before = trpr.find(W + "gridBefore") if trpr is not None else None
             if before is not None and (before.get(W + "val") or "").isdigit():
                 column += int(before.get(W + "val"))
-            for tc in self._children(tr):
-                if tc.tag == W + "sdt":
-                    content = tc.find(W + "sdtContent")
-                    cells = [c for c in content if c.tag == W + "tc"] if content is not None else []
-                elif tc.tag == W + "tc":
-                    cells = [tc]
+            for cell_el in self._wrapped(tr, W + "tc"):
+                tcpr = cell_el.find(W + "tcPr")
+                span_el = tcpr.find(W + "gridSpan") if tcpr is not None else None
+                span = int(span_el.get(W + "val")) if span_el is not None and (span_el.get(W + "val") or "").isdigit() else 1
+                vmerge = tcpr.find(W + "vMerge") if tcpr is not None else None
+                cell = self._cell(cell_el, table_repairs)
+                span = cell.colspan = cap_span(span, cell.flags)
+                if vmerge is not None and vmerge.get(W + "val", "continue") == "continue" and column in open_merges:
+                    open_merges[column].rowspan += 1
+                    cell.flags.append("merged_above")
+                    if cell.text.strip():
+                        cell.flags.append("merged_cell_has_text")
+                elif vmerge is not None and vmerge.get(W + "val") == "restart":
+                    open_merges[column] = cell
                 else:
-                    continue
-                for cell_el in cells:
-                    tcpr = cell_el.find(W + "tcPr")
-                    span_el = tcpr.find(W + "gridSpan") if tcpr is not None else None
-                    span = int(span_el.get(W + "val")) if span_el is not None and (span_el.get(W + "val") or "").isdigit() else 1
-                    vmerge = tcpr.find(W + "vMerge") if tcpr is not None else None
-                    cell = self._cell(cell_el, table_repairs)
-                    span = cell.colspan = cap_span(span, cell.flags)
-                    if vmerge is not None and vmerge.get(W + "val", "continue") == "continue" and column in open_merges:
-                        open_merges[column].rowspan += 1
-                        cell.flags.append("merged_above")
-                        if cell.text.strip():
-                            cell.flags.append("merged_cell_has_text")
-                    elif vmerge is not None and vmerge.get(W + "val") == "restart":
-                        open_merges[column] = cell
-                    else:
-                        open_merges.pop(column, None)
-                    row.append(cell)
-                    column += max(span, 1)
+                    open_merges.pop(column, None)
+                row.append(cell)
+                column += max(span, 1)
             rows.append(row)
         if not rtl and any(re.search(r"[֐-׿]", c.text) for row in rows for c in row):
             flags.append("table_ltr_layout")

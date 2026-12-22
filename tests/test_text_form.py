@@ -79,6 +79,16 @@ class MappingTest(unittest.TestCase):
         self.assertEqual(T.apply(f"{GIMEL}'{DALET}", "unicode"), f"{GIMEL}{GERESH}{DALET}")
         self.assertEqual(T.apply(f"{GIMEL}\u2019", "unicode"), GIMEL + GERESH)
         self.assertEqual(T.apply(f"{GIMEL}{QAMATS}'", "unicode"), GIMEL + QAMATS + GERESH)
+
+    def test_a_single_quote_that_closes_a_quotation_is_no_geresh(self) -> None:
+        for text, expected in (
+            ("הוא אמר 'שלום' לכולם", "הוא אמר 'שלום' לכולם"),
+            ("השיר \u2018שלום עולם\u2019 נכתב", "השיר \u2018שלום עולם\u2019 נכתב"),
+            ("'צ'יפס' וגם ג' בלי מירכאות", f"'צ{GERESH}יפס' וגם ג{GERESH} בלי מירכאות"),
+            ("צה''ל", "צה''ל"),  # two apostrophes for gershayim stay two
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(T.apply(text, "unicode"), expected)
         self.assertEqual(T.apply(f"{HE}{MEM}\"{LAMED}", "unicode"), f"{HE}{MEM}{GERSHAYIM}{LAMED}")
         self.assertEqual(T.apply(f"{HE}{PATAH}\u201D{LAMED}", "unicode"), f"{HE}{PATAH}{GERSHAYIM}{LAMED}")
         self.assertEqual(T.apply(f"{ALEF}-{BET}-{GIMEL}", "unicode"), f"{ALEF}{MAQAF}{BET}{MAQAF}{GIMEL}")

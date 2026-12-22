@@ -1,0 +1,1 @@
+- **A double rule between two columns of verse leaves no piece between its strokes.** Where a photo's detector line runs across two close strokes, it is cut at both, and the stretch between them (no wider than the space kept from each stroke, or less than nothing) is no longer made into a piece of its own for the reader to read (#733).
