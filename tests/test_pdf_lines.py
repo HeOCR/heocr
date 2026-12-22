@@ -119,6 +119,9 @@ class NumbersApartInRtlTest(unittest.TestCase):
         # One reference whose comma has its space on the wrong side is not parted.
         self.assertIn("1(2) ,259 pp", text(visual("םג", WORD_SPACE, "Oak", WORD_SPACE, "1(2)", WORD_SPACE, ",", HUG, "259", WORD_SPACE, "pp")))
         self.assertIn("1(2) ,259", text(visual("םג", WORD_SPACE, "Oak", WORD_SPACE, "1(2)", WORD_SPACE, ",", HUG, "259")))
+        # Also where the layer names its brackets by the other one of the pair.
+        swapped = text(visual("םג", WORD_SPACE, ";", HUG, "Oak,", WORD_SPACE, "1)2(", WORD_SPACE, ",", HUG, "259", WORD_SPACE, "(1987)"))
+        self.assertLess(swapped.index("Oak"), swapped.index("259"))
         # Marks round the words, or between two numbers, are the line's.
         self.assertIn("Report (2019)", text(visual(":ןלהל(", WORD_SPACE, "Report", WORD_SPACE, "(2019)", WORD_SPACE, ";", HUG, "49", WORD_SPACE, "ליעל")))
         self.assertEqual(text(visual('"Oak"', WORD_SPACE, ",", HUG, "2006", WORD_SPACE, "תנש")), 'שנת 2006, "Oak"')

@@ -889,7 +889,7 @@ def _split_at_commas(texts: list[str], types: list[str], lead: bool) -> set[int]
             end += 1
         latin = "L" in types[b:end] or (lead and end == n)
         between = texts[a + 1:k]
-        if types[a] == "EN" and (latin or (between[:1] == [")"] and texts[a - 1:a] == ["("] and types[a - 2:a - 1] == ["EN"])):
+        if types[a] == "EN" and (latin or ("".join(texts[a - 1:a] + between[:1]) in ("()", ")(") and types[a - 2:a - 1] == ["EN"])):
             continue  # "Family, 1(2) ,259": one reference with a space out of its place
         if texts[b] == "§":
             types[b] = "L"  # "§ 951" is read as it is shown
