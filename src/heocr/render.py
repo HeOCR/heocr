@@ -126,6 +126,11 @@ def _md_block(block: "Block") -> str:
     return text.replace("\n", "  \n")
 
 
+def _md_indent(md: str) -> str:
+    """The lines after the first set in by four spaces, as what goes on inside a Markdown footnote is."""
+    return md.replace("\n", "\n    ")
+
+
 def to_markdown(doc: "Document") -> str:
     parts: list[str] = []
     previous_page: int | None = None
@@ -146,11 +151,18 @@ def to_markdown(doc: "Document") -> str:
         if not items:
             continue
         parts.append(f"---\n\n**{title}**")
+        previous_note = None
         for b in items:
             md = _md_block(b)
             if role in ("footnote", "endnote") and b.note_id:
-                key = b.note_id if role == "footnote" else f"e{b.note_id}"
-                md = f"[^{key}]: {md}"
+                if b.note_id == previous_note:
+                    # A note's next paragraph goes on, indented, under the note's one definition: Markdown shows only one
+                    # definition of a key, so a second one would be lost.
+                    md = _md_indent("    " + md)
+                else:
+                    key = b.note_id if role == "footnote" else f"e{b.note_id}"
+                    md = f"[^{key}]: {_md_indent(md) if b.kind == 'table' else md}"
+            previous_note = b.note_id
             parts.append(md)
     for item in doc.unread:
         if item.reason == "number_possibly_missed":  # an opt-in flag on a reading, in the record only: the views do not change
