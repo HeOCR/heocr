@@ -199,6 +199,18 @@ class LetterFreeRowTest(unittest.TestCase):
         hebrew = _cells(("סכום", 300.0), ("12", 255.0))
         self.assertEqual(build_lines(hebrew, default_rtl=False).lines[0].direction, "rtl")  # Hebrew letters: right to left
 
+    def test_a_number_only_page_of_an_rtl_document_takes_its_direction(self) -> None:
+        import heocr
+        from tests.synth.pdf import PdfPage, TextLine, lines_block, make_pdf
+
+        words = PdfPage(lines=lines_block(["שורה מומצאת של מסמך בעברית", "ועוד שורה מומצאת אחריה"]))
+        # Two amount cells per row, the first on the right, one cell gap apart: no table, no column cut.
+        amounts = PdfPage(lines=[TextLine("310", 545, 780), TextLine("475", 512, 780),
+                                 TextLine("820", 545, 760), TextLine("965", 512, 760)])
+        doc = heocr.extract(make_pdf([words, amounts]), ocr=False)
+        lines = [line.text for block in doc.blocks if block.page == 1 for line in block.lines]
+        self.assertEqual(lines, ["310 475", "820 965"])  # rightmost first, as on the document's other pages
+
 
 class CellGapTest(unittest.TestCase):
     """Cells set side by side in a row, closer than a column gap: no direction run crosses the gap between
