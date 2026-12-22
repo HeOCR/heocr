@@ -1029,6 +1029,7 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
                     line.flags.append("bullet_symbol_mapped")
             punctuation: dict[int, str] = {}
             brackets: dict[int, str] = {}
+            settled_seen = any(a.settled_seen for a in line.atoms)  # before the line is built again below
             if text == line.text and any(a.pdf_punctuation or a.settled for a in line.atoms):
                 rtl = line.direction == "rtl"
                 lead = rtl and bool(lines) and repairs.continues_latin(lines[-1].text)
@@ -1049,7 +1050,7 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
                         inline_brackets[(old_marks, new_marks)] += 1
                         text, punctuation, brackets = revised, revised_punctuation, revised_brackets
             lines.append(Line(text, line.bbox, line.direction, punctuation, brackets,
-                              _brackets_settled=any(a.settled and a.pdf_punctuation for a in line.atoms)))
+                              _brackets_settled=settled_seen))
         flags = sorted({flag for line in group for flag in line.flags})
         digits = Counter(
             (atom.repaired, atom.layer_text, atom.text) for line in group for atom in line.atoms

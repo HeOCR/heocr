@@ -7,7 +7,7 @@ import heocr
 from heocr.contract import Block, Document, Line
 from heocr.pdf.reader import _repair_latin_wraps, _repair_rtl_brackets, _repair_witnessed_punctuation
 from heocr.pdf.tables import CellRepairs
-from tests.synth.pdf import PdfPage, lines_block, make_pdf
+from tests.synth.pdf import PdfPage, TextLine, lines_block, make_pdf
 from tests.test_pdf_lines import WORD_SPACE, visual
 
 
@@ -113,10 +113,13 @@ class PdfBracketRepairTest(unittest.TestCase):
                 for atom, mark in zip(sorted((a for a in brackets if a.y0 == row), key=lambda a: -a.x0), "()"):
                     atom.pdf_punctuation = mark
 
-        data = make_pdf([PdfPage(lines=lines_block(expected)), PdfPage(lines=lines_block([alone]))])
+        # With a table on the page, its lines are built again after their glyphs have been seen.
+        table = [(200, y, 400, y) for y in (300, 330, 360)] + [(x, 300, x, 360) for x in (200, 300, 400)]
+        cells = [TextLine(word, right, y) for word, right, y in (("שם", 390, 340), ("גיל", 290, 340), ("דנה", 390, 310), ("7", 290, 310))]
+        data = make_pdf([PdfPage(lines=[*lines_block(expected), *cells], rules=table), PdfPage(lines=lines_block([alone]))])
         with patch("heocr.pdf.punctuation.observe", side_effect=witness):
             doc = heocr.extract(data, ocr=False)
-        self.assertEqual(doc.text.splitlines(), [*expected, alone])
+        self.assertEqual([line for block in doc.blocks if block.kind == "text" for line in block.text.splitlines()], [*expected, alone])
 
     def test_directly_witnessed_brackets_are_repaired_by_their_own_pass(self):
         expected = ["הכניסה (מצד הגן) פתוחה.",

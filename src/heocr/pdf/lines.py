@@ -87,6 +87,7 @@ class Atom:
     reflected_number: tuple[int, int] | None = None  # first stream index and length of this numeric object
     pdf_punctuation: str | None = None  # logical mark witnessed by the PDF's visible glyph
     settled: bool = False  # a bracket that its line put right from its place (``_same_name_pair``)
+    settled_seen: bool = False  # and its glyph had been seen when the line was last built
     after_space: bool = False  # the PDF library put a word break between the character before it in the stream and this one
     before_space: bool = False  # and between this one and the next
     type_size: float = 0.0  # in points on the page, where it tells the letters' size better than a tall box; else 0
@@ -1037,7 +1038,7 @@ def _same_name_pair(out: list[int], texts: list[str], units: list[tuple[str, Ato
         return ()
     texts[out[a]], texts[out[b]] = opener, closer
     for atom in pair:
-        atom.settled = True
+        atom.settled, atom.settled_seen = True, atom.pdf_punctuation is not None
     return out[a], out[b]
 
 
