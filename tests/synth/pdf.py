@@ -115,6 +115,7 @@ class TextLine:
     angle: float = 0.0  # degrees the baseline turns counter-clockwise about (x, y)
     reflected: bool = False  # one logical-order run drawn right to left with a negative x scale
     single_object: bool = False  # the LTR glyphs share one native text object
+    tag: tuple[str, int] | None = None  # structure element that holds the line: (type, number); lines with one number share it
 
 
 @dataclass
@@ -187,7 +188,18 @@ def make_pdf(pages: list[PdfPage], *,
         if len(codes) > 254:
             raise ValueError("one Type3 font holds at most 254 glyphs")
         content: list[str] = []
+        elements: dict[int, tuple[str, list[int]]] = {}  # number -> type, marked-content ids
+        marked = 0
+        opened = False
         for line in page.lines:
+            if opened:
+                content.append("EMC")
+            opened = line.tag is not None
+            if line.tag is not None:
+                kind, number = line.tag
+                elements.setdefault(number, (kind, []))[1].append(marked)
+                content.append(f"/{kind} << /MCID {marked} >> BDC")
+                marked += 1
             if line.single_object and not line.rtl:
                 glyphs = "".join(f"{codes[ch]:02X}" for ch in line.text)
                 mode = 3 if page.invisible else 0
@@ -236,6 +248,8 @@ def make_pdf(pages: list[PdfPage], *,
                     along = px - line.x
                     content.append(f"BT {mode} Tr /F1 {line.size:g} Tf {cos:g} {sin:g} {line.slant * cos - sin:g} {line.slant * sin + cos:g} "
                                    f"{line.x + along * cos:.3f} {line.y + along * sin:.3f} Tm <{codes[ch]:02X}> Tj ET")
+        if opened:
+            content.append("EMC")
         unturned = [f"BT /F1 12 Tf 1 0 0 1 {gx:.3f} {gy:.3f} Tm <{codes[ch]:02X}> Tj ET" for ch, gx, gy in page.glyphs]
         for x, y, w, h in page.fills:
             content.append(f"0.9 g {x:.2f} {y:.2f} {w:.2f} {h:.2f} re f 0 g")
@@ -332,7 +346,7 @@ def make_pdf(pages: list[PdfPage], *,
             if inherited.setdefault(name, entries[name]) != entries[name]:
                 raise ValueError(f"pages that inherit {name} must agree on it")
             entries[name] = ""
-        tag = f" /StructParents {len(tagged)}" if page.tagged_frames else ""
+        tag = f" /StructParents {len(tagged)}" if page.tagged_frames or elements else ""
         page_ids.append(
             new(
                 (
@@ -341,15 +355,23 @@ def make_pdf(pages: list[PdfPage], *,
                 ).encode()
             )
         )
-        if page.tagged_frames:
-            tagged.append((page_ids[-1], page.tagged_frames))
+        if page.tagged_frames and elements:
+            raise ValueError("a synthetic page has tagged frames or tagged lines, not both")
+        if page.tagged_frames or elements:
+            tagged.append((page_ids[-1], page.tagged_frames, elements))
     catalog_tags = ""
     if tagged:
         tree = new(b"")
         frames = []
         parents = []
-        for index, (page_id, boxes) in enumerate(tagged):
+        for index, (page_id, boxes, elements) in enumerate(tagged):
             children = []
+            owners: dict[int, int] = {}
+            for kind, ids in elements.values():
+                element = new(f"<< /Type /StructElem /S /{kind} /P {tree} 0 R /Pg {page_id} 0 R /K [{' '.join(map(str, ids))}] >>".encode())
+                frames.append(f"{element} 0 R")
+                owners.update(dict.fromkeys(ids, element))
+            children += [f"{owners[i]} 0 R" for i in sorted(owners)]
             for box in boxes:
                 frame = new(b"")
                 # Frame contents is the producer's explicit custom role.

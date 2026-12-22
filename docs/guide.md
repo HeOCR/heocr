@@ -481,6 +481,24 @@ them and tables of contents with dot leaders. The words, their order and the pla
 text stay as they are. `--no-pdf-wide-lists` (Python `pdf_wide_lists=False`) goes
 back to the older rule: numbered lists only, on a page where all the numbers count on.
 
+### Headings in a PDF
+
+Word, LibreOffice and other programs can write tags into a PDF that name its headings.
+On pages with a text layer, heocr turns a tagged heading into a `heading` block with the
+tag's `level`. Large or bold text without such a tag stays text. Tags can be wrong, so
+one counts only where the page agrees:
+
+- the heading fills whole lines, three at most, that follow each other in one text block;
+- its letters stand out from the page's other text: larger, or bold or of another colour
+  where that text is not;
+- it is not a long sentence: at most 120 letters and digits, or 60 if it ends with a
+  full stop, colon or semicolon.
+
+A level is the tag's own, also where the levels skip one. Empty tags give nothing, and
+a list item stays a list item. A heading in bold on a page that is mostly bold is missed.
+The words, their order and the plain text stay as they are. `--no-pdf-tagged-headings`
+(Python `pdf_tagged_headings=False`) turns this off.
+
 ### Geometric OCR layout
 
 ```sh
