@@ -86,6 +86,8 @@ class Atom:
     font: str = ""  # the font's name, recorded for private-use codes (font_private_use_by_ocr)
     reflected_number: tuple[int, int] | None = None  # first stream index and length of this numeric object
     pdf_punctuation: str | None = None  # logical mark witnessed by the PDF's visible glyph
+    settled: bool = False  # a bracket that its line put right from its place (``_same_name_pair``)
+    settled_seen: bool = False  # and its glyph had been seen then (``BuiltLine.settled_seen`` keeps it for the line's text)
     after_space: bool = False  # the PDF library put a word break between the character before it in the stream and this one
     before_space: bool = False  # and between this one and the next
     type_size: float = 0.0  # in points on the page, where it tells the letters' size better than a tall box; else 0
@@ -138,6 +140,7 @@ class BuiltLine:
     flags: list[str] = field(default_factory=list)
     row: int = 0
     slot: int = 0  # component index within the row, in reading order
+    settled_seen: bool = False  # its text has a bracket pair put right from its place after the glyphs had been seen
 
 
 @dataclass
@@ -982,8 +985,9 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
                 a = max(b, a + 1)
         out.extend(run)
         k = m
-    if rtl:
-        _same_name_pair(out, texts, units)
+    for atom in component:
+        atom.settled_seen = False  # of an earlier reading, perhaps in another line
+    settled = _same_name_pair(out, texts, units) if rtl else ()
     joined = "".join(texts[x] for x in out).replace("\t", " ")
     text = joined.strip()
     if punctuation is not None:
@@ -991,7 +995,9 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
         pure_rtl = rtl and not latin_lead and not set(types) & {"L", "EN", "S"}
         for x in out:
             atom = units[x][1]
-            if atom is not None and atom.pdf_punctuation is not None and len(texts[x]) == 1 and 0 <= position < len(text):
+            if x in settled and 0 <= position < len(text):
+                punctuation[position] = texts[x]  # right as it is: a repair of the document's brackets does not turn it again
+            elif atom is not None and atom.pdf_punctuation is not None and len(texts[x]) == 1 and 0 <= position < len(text):
                 # The witness is the mark of a right-to-left run; in a left-to-right one it is as shown.
                 mark = atom.pdf_punctuation if resolved[x] != "L" and (rtl or "R" in types) else other_of_pair(atom.pdf_punctuation)
                 if not rtl and (atom.text in PDF_SIGN_PAIRS or "R" in types):
@@ -1010,17 +1016,18 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
     return text, ("rtl" if rtl else "ltr"), flags
 
 
-def _same_name_pair(out: list[int], texts: list[str], units: list[tuple[str, Atom | None]]) -> bool:
+def _same_name_pair(out: list[int], texts: list[str], units: list[tuple[str, Atom | None]]) -> tuple[int, ...]:
     """The two brackets of a right-to-left line that a producer names by one character ("]לוח Bridge A-2]" for
     "[לוח Bridge A-2]"): the first in reading order opens and the last closes. The only two in the line, no glyph
-    evidence for either, the first with a space or the line's start before it and text straight after it, the last
+    evidence for either (seen after the line was first built, it must agree), the first with a space or the line's start before it and text straight after it, the last
     with text straight before it and a space, a mark or the line's end after it, and words between them: a pair of
-    list labels ("א) ... ב)") hugs its text on its left side only. Changes ``texts`` and says whether it did."""
+    list labels ("א) ... ב)") hugs its text on its left side only. Changes ``texts`` and returns the units it settled."""
     slots = [k for k, x in enumerate(out) if len(texts[x]) == 1 and texts[x] in "()[]"]
     if len(slots) != 2 or texts[out[slots[0]]] != texts[out[slots[1]]]:
-        return False
-    if any(units[out[k]][1] is None or units[out[k]][1].pdf_punctuation for k in slots):
-        return False
+        return ()
+    pair = [units[out[k]][1] for k in slots]
+    if any(atom is None or atom.pdf_punctuation and not atom.settled for atom in pair):
+        return ()
     a, b = slots
     around = [texts[x] for x in out]
     before = around[a - 1] if a else " "
@@ -1028,10 +1035,14 @@ def _same_name_pair(out: list[int], texts: list[str], units: list[tuple[str, Ato
     inside = "".join(around[a + 1:b])
     if not (b - a > 2 and before in (" ", "\t") and around[a + 1] not in (" ", "\t") and around[b - 1] not in (" ", "\t")
             and (after in " .,;:!?\t") and any(ch.isalnum() for ch in inside)):
-        return False
+        return ()
     opener, closer = _SUB_LEVEL_PAIRS[texts[out[a]]]
+    if any(atom.pdf_punctuation not in (None, mark) for atom, mark in zip(pair, (opener, closer))):
+        return ()
     texts[out[a]], texts[out[b]] = opener, closer
-    return True
+    for atom in pair:
+        atom.settled, atom.settled_seen = True, atom.pdf_punctuation is not None
+    return out[a], out[b]
 
 
 def short_paired_rows(rows: list[list[BuiltLine]]) -> bool:
@@ -1288,7 +1299,7 @@ def build_lines(atoms: list[Atom], rtl: bool | None = None, default_rtl: bool | 
                 max(a.x1 for a in ink_atoms),
                 max(a.y1 for a in ink_atoms),
             ]
-            rendered.append(BuiltLine(text, bbox, direction, comp, flags, row_index, slot))
+            rendered.append(BuiltLine(text, bbox, direction, comp, flags, row_index, slot, any(a.settled_seen for a in comp)))
         if rendered:
             built_rows.append(rendered)
     for line in _english_lines([line for row in built_rows for line in row], ltr_document or rtl is False or default_rtl is False):
@@ -1333,6 +1344,7 @@ def carry_latin_context(lines: list[BuiltLine]) -> None:
     for previous, line in zip(lines, lines[1:]):
         if line.direction == "rtl" and continues_latin(previous.text):
             text, _, flags = logical_text(line.atoms, True, latin_lead=True)
+            line.settled_seen = any(a.settled_seen for a in line.atoms)
             if text != line.text:
                 line.text, line.flags = text, flags
 
