@@ -199,12 +199,13 @@ def extract(
     ``ocr`` runs the OCR route on pages and regions that need it, through stock Tesseract
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
-    With the default model and the pointed line reader installed (``--download-model pointed``), every page read
-    by OCR is probed: five of its lines are read by the pointed line reader, and where marks appear every line gets
-    its marks from the pointed model's frames, aligned to the letters as first read, which never change (document
-    flag ``pointed_lines_reread``, page signal ``ocr_pointed_lines``). Without that reader, raster pages with sustained
-    vowel marks (a sample of up to three pages) are read with the pointed model when it is installed
-    (``model_route.reason`` is ``sustained_vowel_marks``); without it, the route record suggests installing it.
+    With the default model, a raster document with sustained vowel marks (a sample of up to three pages) is read
+    with the pointed model when it is installed (``model_route.reason`` is ``sustained_vowel_marks``). In any other
+    document, with the pointed line reader installed (``--download-model pointed``), every page read by OCR is probed:
+    five of its lines are read by the pointed line reader, and where marks appear every line gets its marks from the
+    pointed model's frames, aligned to the letters as first read, or the pointed reader's whole reading where that is
+    clearly surer (document flag ``pointed_lines_reread``, page signal ``ocr_pointed_lines``). With neither installed,
+    the route record suggests installing the pointed model.
     Set ``ocr_pointed=False`` to keep the default model and skip both.
     ``handwriting_auto_page`` checks for full-width notebook ruling before table recovery and
     compares ordinary Hebrew OCR with handwritten responses on worksheets. Notebook pages
