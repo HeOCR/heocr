@@ -79,7 +79,7 @@ from heocr.pdf.ocrpixel import recover_pixel_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
 from heocr.pdf.ocrlatin import reread_latin_edges, reread_latin_runs
 from heocr.pdf.ocrtables import (
-    CELL_TEXT_PAGE_EDGE, cell_crop, cell_has_faint_ink, cell_has_ink, cell_psm, cell_window, faint_cell_image,
+    CELL_PSM, CELL_TEXT_PAGE_EDGE, LINE_PSM, cell_crop, cell_has_faint_ink, cell_has_ink, cell_psm, cell_window, faint_cell_image,
     image_rulings, isolated_cell_text, isolated_cell_text_geometry, tables_in,
 )
 from heocr.pdf.perspective import rectify_grid
@@ -5879,6 +5879,18 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     cell_flags = []
                 except OcrUnavailable:
                     text, cell_flags = "", ["ocr_failed"]
+                if result is not None and not text and psm == LINE_PSM and native_crop is None and not time_up(doc):
+                    # Solid boxes over names can join a cell's lines into one band of ink: Tesseract finds nothing in "one line".
+                    try:
+                        block = engine.recognize(crop, dpi=dpi, psm=CELL_PSM)
+                    except OcrUnavailable:
+                        pass
+                    else:
+                        block_text = "\n".join(line.text for line in block.lines if line.text.strip())
+                        if ((block.mean_confidence or 0) >= REGION_MIN_CONFIDENCE
+                                and sum(ch.isalnum() for ch in block_text) >= 2):
+                            psm, result, text = CELL_PSM, block, block_text
+                            cell_flags.append("ocr_cell_block_retry")
                 if result is not None and not text and native_crop is not None and not time_up(doc):
                     # Reducing a rectified crop can erase weak strokes in an otherwise readable cell.
                     if locate_numbers:
