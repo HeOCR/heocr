@@ -1,0 +1,14 @@
+heocr-reader-table v1.2
+Copyright HeOCR contributors. Weights licensed under the Apache License, Version 2.0.
+The training materials have their own licences. No training images, source documents, fonts or reference text are included.
+
+DRAFT (placeholder): same credits as v1.0's NOTICE, unchanged except as follows. This release leaves out lines from sources whose terms bar commercial use or copying. A small share of lines (0.018%) comes from a site that asks for non-commercial use; they are used within the project's fair-use share. Add the source names and licences that the credits file for the final upload lists.
+
+Credits for the modern print and captured line sources follow in CREDITS.heocr_lines_modern.txt. HeOCR generated, printed, scanned and photographed additional table and form pages. The training mix includes screened public documents (government, legislative, issuer and other public records), office documents, private photographs of print, synthetic lines, and public-domain historical and literary texts.
+
+Project Ben-Yehuda and its volunteers (https://benyehuda.org) provided public-domain text, including works of Hayim Nahman Bialik. Additional material includes public-domain scans, Hebrew Wikisource contributors (https://he.wikisource.org, CC BY-SA 4.0, individual contributors credited in page histories), Sefaria texts (https://www.sefaria.org), and the Westminster Leningrad Codex via Open Scriptures. Credit Rivok Labs for the Hebrew line data and pairing method, CC BY-SA 4.0. Credit Dicta – The Israel Center for Text Analysis for vowel marks on generated training text (dicta-il/dictabert-large-char-menaked, CC BY 4.0). Lines were segmented, aligned, scaled and augmented.
+
+https://creativecommons.org/licenses/by-sa/4.0/
+https://creativecommons.org/licenses/by/4.0/
+
+Use the HeOCR project contact at https://github.com/HeOCR/heocr/issues for attribution corrections or requests to exclude a source. Please do not post private documents.

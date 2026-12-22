@@ -522,7 +522,7 @@ class TableReaderScope(unittest.TestCase):
         ) as fetch, mock.patch.object(crnn, "CrnnReader") as load:
             for _ in range(2):
                 self.assertIs(crnn.table_document(self.doc, self.engine)._crnn, load.return_value)
-            fetch.assert_called_once_with("heocr-reader-table-v1.0", timeout=10)
+            fetch.assert_called_once_with("heocr-reader-table-v1.2", timeout=10)
             load.assert_called_once_with(Path("cell.onnx"), model.sha256)
 
     def test_offline_and_deadline_never_fetch_and_failure_falls_back_once(self):
@@ -545,7 +545,7 @@ class TableReaderScope(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, mock.patch("heocr.models.cache_dir", return_value=Path(root)):
             self.assertIs(crnn.table_document(self.doc, self.engine), self.doc)
             self.doc._ocr_engines.clear()
-            (Path(root) / "heocr-reader-table-v1.0.onnx").write_bytes(b"wrong")
+            (Path(root) / "heocr-reader-table-v1.2.onnx").write_bytes(b"wrong")
             self.assertIs(crnn.table_document(self.doc, self.engine), self.doc)
             self.assertFalse(self.doc.components)
 
