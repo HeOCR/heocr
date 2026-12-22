@@ -274,8 +274,14 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 digit = _glyph_digit(raw, textpage, index, ch, *digit, repair)
                 out.misdrawn_digits += 1
             if not unmapped and unicodedata.category(ch) == "Cc" and ch != "\t":
-                out.controls += 1
-                continue
+                if code == 0x02 and raw.FPDFText_IsHyphen(textpage, index) == 1:
+                    # pdfium reports a drawn hyphen that ends a line before a continuing line as U+0002.
+                    ch = "-"
+                else:
+                    # A drawn glyph read as a control has no known text (pdfium can return a glyph's own code
+                    # for one with no Unicode, without a map error): reported as an unmapped glyph.
+                    out.controls += 1
+                    unmapped = True
             mode = raw.FPDFTextObj_GetTextRenderMode(obj)
             if mode == 3:
                 out.invisible += 1
