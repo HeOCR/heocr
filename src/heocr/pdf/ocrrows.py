@@ -71,6 +71,10 @@ DIVIDER_MATCHING = 0.75  # ... when at most this share of their rows are level: 
 VERSE_ROWS = 8  # ... or, rows level or not, when each side has this many rows at least ...
 VERSE_WORDS = 3  # ... whose pieces are mostly phrases (two words of letters or more, no figure), this many words in the middle one ...
 VERSE_SHARE = 0.8  # ... this share of them: columns of verse are set on one leading, and a table is not phrases on both sides
+VERSE_GUTTER = 0.5  # line heights: with no rule, a strip of bare paper this wide, that hardly a piece crosses, divides them ...
+VERSE_EDGE, VERSE_STRAIGHT = 0.7, 0.6  # ... when this share of each side's lines begins within this many line heights of one straight edge
+VERSE_GUTTER_SHARE = 0.7  # ... and this share of their pieces are phrases: the straight edges say more, and verse has lines of a word
+VERSE_LEVEL = 0.55  # ... and this share of the shorter side's rows stands level with the other's: one leading; notes beside running text don't
 SIDE_LABELLED = 1 / 3  # scans: ... and at least this share of each part's rows is a label with its amounts
 SIDE_GAP_TEXT = 1.0  # scans: a strip this wide is enough between two page columns with running text in each
 SIDE_TEXT_WORDS = 6  # a line of running text has this many words ...
@@ -735,7 +739,7 @@ def _text_lines(part: list[Piece]) -> int:
     return sum(_is_text(p) and p.bbox[2] - p.bbox[0] >= SIDE_TEXT_WIDE * width for p in part)
 
 
-def _phrases(part: list[Piece]) -> bool:
+def _phrases(part: list[Piece], share: float = VERSE_SHARE) -> bool:
     """Whether a side of the page is set in phrases, as verse is: most pieces two words of letters or more and no figure, and
     ``VERSE_WORDS`` words in the middle one. The cells of a table's column are labels, figures or single words."""
     pieces = [p for p in part if p.words]
@@ -743,7 +747,7 @@ def _phrases(part: list[Piece]) -> bool:
         return False
     phrases = sum(sum(sum(ch.isalpha() for ch in word.text) >= 2 for word in p.words) >= 2 and not any(ch.isdigit() for ch in p.text)
                   for p in pieces)
-    return phrases >= VERSE_SHARE * len(pieces) and statistics.median(len(p.words) for p in pieces) >= VERSE_WORDS
+    return phrases >= share * len(pieces) and statistics.median(len(p.words) for p in pieces) >= VERSE_WORDS
 
 
 def _divided(pieces: list[Piece], height: float, vertical, verse_only: bool = False) -> list[list[Piece]] | None:
@@ -763,6 +767,50 @@ def _divided(pieces: list[Piece], height: float, vertical, verse_only: bool = Fa
                 and _matching(*sorted((one, two), key=len), height, True) <= DIVIDER_MATCHING):
             return [left, right]
     return None
+
+
+def _gutter_sides(pieces: list[Piece], height: float, rtl: bool) -> list[list[Piece]] | None:
+    """The pieces on the two sides of the widest strip of bare paper that runs down the page, or None, when both sides are columns
+    of verse: phrases (``_phrases``), ``VERSE_ROWS`` rows each at least, lines that begin at one straight edge, as a column's do,
+    also when a photo leans it, and rows level from side to side. A table's two columns are labels and figures; a page in one
+    column has no such strip; notes beside running text are set on a leading of their own."""
+    spans = sorted(((p.bbox[0], p.bbox[2], p) for p in pieces), key=lambda s: s[:2])
+    few = int(SIDE_CROSSED * len(spans))  # a heading over both may cross the strip
+    edges = sorted([(s[0], 1) for s in spans] + [(s[1], -1) for s in spans])
+    cuts, over, start = [], 0, None
+    for x, step in edges:
+        if start is not None and over + step > few:
+            if x - start >= VERSE_GUTTER * height and start > spans[0][0]:
+                cuts.append((x - start, (x + start) / 2))
+            start = None
+        over += step
+        if over <= few and start is None:
+            start = x
+    for _, cut in sorted(cuts, reverse=True):
+        if sum(s[0] < cut < s[1] for s in spans) > SIDE_CROSSED * len(spans):
+            continue
+        left = [s[2] for s in spans if s[1] <= cut]  # what crosses the strip is over both: a heading, a page number
+        right = [s[2] for s in spans if s[0] >= cut]
+        if (min(len(_heights(left)), len(_heights(right))) >= VERSE_ROWS and _phrases(left, VERSE_GUTTER_SHARE) and _phrases(right, VERSE_GUTTER_SHARE)
+                and _straight_start(left, height, rtl) and _straight_start(right, height, rtl)
+                and _matching(*sorted((_heights(left), _heights(right)), key=len), height) >= VERSE_LEVEL):
+            return [left, right]
+    return None
+
+
+def _straight_start(side: list[Piece], height: float, rtl: bool) -> bool:
+    """Whether most rows of a side begin at one straight edge, upright or leaning: where its lines are set."""
+    rows = _rows(side)
+    starts = [(_centre(row), max(p.bbox[2] for p in row) if rtl else min(p.bbox[0] for p in row)) for row in rows]
+    if len(starts) < 3:
+        return False
+    ys = [y for y, _ in starts]
+    my = statistics.fmean(ys)
+    best = 0
+    for slope in (k * 0.01 for k in range(-8, 9)):  # a photo leans the edge a little
+        at = statistics.median(x - slope * (y - my) for y, x in starts)
+        best = max(best, sum(abs(x - slope * (y - my) - at) <= VERSE_EDGE * height for y, x in starts))
+    return best >= VERSE_STRAIGHT * len(starts)
 
 
 def _sides(pieces: list[Piece], height: float, depth: int = 2, flat: bool = False, rtl: bool = True,
@@ -835,21 +883,30 @@ def page_columns(lines: list[OcrLine], scale: float, rtl: bool) -> list[list[Ocr
 
 def verse_columns(lines: list[OcrLine], scale: float, rtl: bool, rulings) -> list[list[OcrLine]]:
     """The lines in the two columns an upright rule divides, the first one first, when both are set in phrases (``_divided``): verse
-    in two columns on one leading. One list otherwise. ``rulings`` gives the image's rules, in points."""
+    in two columns on one leading. Without a rule, a strip of bare paper between them will do (``_gutter_sides``). One list
+    otherwise. ``rulings`` gives the image's rules, in points, or is None."""
     heights = [line.bbox[3] - line.bbox[1] for line in lines if line.bbox[3] > line.bbox[1]]
-    if rulings is None or len(heights) < 2 * VERSE_ROWS:
+    if len(heights) < 2 * VERSE_ROWS:
         return [lines]
     height = statistics.median(heights)
     pieces = [piece for line in lines if line.words for piece in _pieces(line, max(COLUMN_GAP_MIN_PT * scale, COLUMN_GAP_HEIGHTS * height))]
     if not pieces:
         return [lines]
-    vertical = [(rule.pos * scale, rule.start * scale, rule.end * scale) for rule in rulings()[1]]
-    sides = _divided(pieces, height, vertical, verse_only=True) if vertical else None
+    vertical = [(rule.pos * scale, rule.start * scale, rule.end * scale) for rule in rulings()[1]] if rulings is not None else []
+    sides = (_divided(pieces, height, vertical, verse_only=True) if vertical else None) or _gutter_sides(pieces, height, rtl)
     if not sides:
         return [lines]
     sides.sort(key=lambda side: statistics.median((p.bbox[0] + p.bbox[2]) / 2 for p in side), reverse=rtl)
-    of_line = {id(piece.line): k for k, side in enumerate(sides) for piece in side}
-    return [[line for line in lines if of_line.get(id(line), 0) == k] for k in range(len(sides))]
+    side_of = {id(piece): k for k, side in enumerate(sides) for piece in side}
+    of_line = {}
+    for piece in pieces:  # a line with pieces on both sides, or one over the strip, is over both columns
+        k = side_of.get(id(piece))
+        of_line[id(piece.line)] = k if of_line.get(id(piece.line), k) == k else None
+    of_line = {key: k for key, k in of_line.items() if k is not None}
+    middle = statistics.median((p.bbox[1] + p.bbox[3]) / 2 for side in sides for p in side)
+    for line in lines:  # over both columns: read before them when above their middle, else after them
+        of_line.setdefault(id(line), 0 if line.bbox[1] + line.bbox[3] < 2 * middle else len(sides) - 1)
+    return [[line for line in lines if of_line[id(line)] == k] for k in range(len(sides))]
 
 
 def _label_and_amounts(row: list[Piece], rtl: bool) -> bool:

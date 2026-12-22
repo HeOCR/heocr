@@ -4079,9 +4079,19 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     closed = _closed_tables(ruled, read, pieces, doc._rtl) if ruled is not None else []
     in_cells = {number for table in closed for number in table.taken}
     lines = [line for line, _ in read if id(line) not in in_cells]
+    rules = None
+    if image is not None:
+        found_rules = []
+
+        def rules():
+            if not found_rules:
+                found_rules.append(image_rulings(image, scale))
+            return found_rules[0]
     if doc._photo and OCR_TABLE_ROWS:
         columns = {id(line) for line in found.running_columns([[*line.bbox, line] for line in lines], doc._rtl, level.lean)}
         place(level.rows())
+        if len(verse := verse_columns(lines, scale, doc._rtl, rules)) > 1:  # columns of verse on one leading: no banded table
+            columns |= {id(line) for column in verse for line in column}
         banded = _banded_tables(lines, level.lean, doc._rtl)
         place(level.boxes)
         closed += [table for table in banded if len(table.taken & columns) <= BANDED_RUNNING * len(table.taken)
@@ -4091,14 +4101,6 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
         lines = [line for line in lines if id(line) not in in_cells]
     running = {id(line) for line in found.running_columns([[*line.bbox, line] for line in lines], doc._rtl, level.lean)} if OCR_TABLE_ROWS else set()
     place(level.rows())
-    rules = None
-    if image is not None:
-        found_rules = []
-
-        def rules():
-            if not found_rules:
-                found_rules.append(image_rulings(image, scale))
-            return found_rules[0]
     columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
     if OCR_TABLE_ROWS and len(columns) == 1:
         columns = verse_columns(lines, scale, doc._rtl, rules)
