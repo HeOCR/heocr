@@ -70,6 +70,7 @@ class Workbook:
     date1904: bool = False
     chart_sheets: list[str] = field(default_factory=list)
     chart_sheet_charts: dict[str, str] = field(default_factory=dict)  # chart sheet name -> its chart part
+    chart_sheet_states: dict[str, str] = field(default_factory=dict)  # chart sheet name -> hidden / veryHidden
     strict: bool = False
 
     def build(self) -> bytes:
@@ -118,7 +119,8 @@ class Workbook:
             for j, name in enumerate(self.chart_sheets, 1):
                 n += 1
                 rels.append(f'<Relationship Id="rId{n}" Type="{REL}chartsheet" Target="chartsheets/sheet{j}.xml"/>')
-                sheets.append(f'<sheet name="{escape(name)}" sheetId="{n}" r:id="rId{n}"/>')
+                state = f' state="{self.chart_sheet_states[name]}"' if name in self.chart_sheet_states else ""
+                sheets.append(f'<sheet name="{escape(name)}" sheetId="{n}"{state} r:id="rId{n}"/>')
                 if name in self.chart_sheet_charts:
                     z.writestr(f"xl/chartsheets/sheet{j}.xml", f'<chartsheet {NS}><drawing r:id="rIdD"/></chartsheet>')
                     z.writestr(f"xl/chartsheets/_rels/sheet{j}.xml.rels", f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdD" Type="{REL}drawing" Target="../drawings/drawingC{j}.xml"/></Relationships>')

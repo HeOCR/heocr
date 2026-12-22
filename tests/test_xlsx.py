@@ -397,3 +397,15 @@ class DrawingTextTest(unittest.TestCase):
         table = next(b for b in doc.blocks if "from_chart" in b.flags and b.kind == "table")
         self.assertEqual(grid(table), [["", "סכום"], ["2024", "7"], ["2025", "9"]])
         self.assertEqual(doc.unread, [])
+
+    def test_the_drawing_text_of_hidden_sheets_is_flagged_hidden(self) -> None:
+        chart = chart_space("גרף מוסתר בדוי", ["2024"], {"סכום": ["7"]})
+        doc = extract(Workbook(
+            sheets=[Sheet("נסתר", state="hidden", rows=[row(1, [c("A1", 1)])], drawing=True, drawing_xml=_box(2, 1, "תיבה בדויה"))],
+            chart_sheets=["גרף"], chart_sheet_charts={"גרף": chart}, chart_sheet_states={"גרף": "hidden"},
+        ))
+        drawn = [b for b in doc.blocks if {"from_drawing", "from_chart"} & set(b.flags)]
+        self.assertEqual(len(drawn), 3)  # the text box, the chart title and the chart's table
+        self.assertEqual([b.text for b in doc.blocks if b.kind == "heading"], ["נסתר", "גרף"])
+        self.assertTrue(all("hidden_sheet" in b.flags for b in drawn + [b for b in doc.blocks if b.kind == "heading"]))
+        self.assertIn("hidden_sheets_read", doc.flags)
