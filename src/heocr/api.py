@@ -184,6 +184,7 @@ def extract(
     pptx_text_boxes: bool = True,
     pptx_hidden_slides: bool = False,
     xlsx_merge_spans: bool = False,
+    xlsx_split_tables: bool = False,
     text_form: str = "as_read",
     _ocr_fallback_to_stock: bool = False,
 ) -> Document:
@@ -1058,6 +1059,7 @@ def extract(
     doc._pptx_text_boxes = pptx_text_boxes and kind.format == "pptx"
     doc._pptx_hidden_slides = pptx_hidden_slides and kind.format == "pptx"
     doc._xlsx_merge_spans = xlsx_merge_spans and kind.format == "xlsx"
+    doc._xlsx_split_tables = xlsx_split_tables and kind.format == "xlsx"
     try:
         with _temporary_models():  # only a temporary model copy (the cache unusable) needs it
             reader(body, doc)

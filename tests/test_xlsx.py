@@ -158,6 +158,37 @@ class FormatTest(unittest.TestCase):
                     xlsx.format_number(value, code)
 
 
+class SplitTablesTest(unittest.TestCase):
+    def book(self, merges=()):
+        return Workbook(sheets=[Sheet("א", merges=list(merges), rows=[
+            row(1, [c("A1", inline="שם"), c("B1", inline="סכום")]), row(2, [c("A2", inline="א"), c("B2", 1)]),
+            row(5, [c("A5", inline="תאריך"), c("B5", inline="ערך"), c("C5", inline="הערה")]), row(6, [c("A6", inline="ב"), c("B6", 2), c("C6", 3)]),
+            row(9, [c("D9", inline="סוף")]),
+        ])])
+
+    def test_default_is_one_table(self) -> None:
+        found = tables(extract(self.book()))
+        self.assertEqual(len(found), 1)
+        self.assertEqual(len(found[0].cells), 5)
+
+    def test_split_at_empty_rows(self) -> None:
+        found = tables(extract(self.book(), xlsx_split_tables=True))
+        self.assertEqual([grid(t) for t in found], [[["שם", "סכום"], ["א", "1"]], [["תאריך", "ערך", "הערה"], ["ב", "2", "3"]], [["סוף"]]])
+        self.assertTrue(all("split_at_empty_rows" in t.flags for t in found))
+
+    def test_a_merge_across_a_gap_keeps_its_rows_together(self) -> None:
+        found = tables(extract(self.book(["A2:A5"]), xlsx_split_tables=True))
+        self.assertEqual(len(found), 2)
+        self.assertEqual(len(found[0].cells), 4)
+
+    def test_off_by_default_is_byte_identical(self) -> None:
+        self.assertEqual(extract(self.book()).to_json(), extract(self.book(), xlsx_split_tables=False).to_json())
+
+    def test_a_sheet_without_a_gap_is_unchanged(self) -> None:
+        book = Workbook(sheets=[Sheet("א", rows=[row(1, [c("A1", 1)]), row(2, [c("A2", 2)])])])
+        self.assertEqual(extract(book).to_json(), extract(book, xlsx_split_tables=True).to_json())
+
+
 class MergeAndHiddenTest(unittest.TestCase):
     def test_merged_cells_are_spans(self) -> None:
         book = Workbook(sheets=[Sheet("א", merges=["A1:C1", "A2:A3", "B2:C3"], rows=[
