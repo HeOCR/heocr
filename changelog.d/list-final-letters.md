@@ -1,0 +1,1 @@
+- **A PDF line that starts with a final letter and a point (`ם. ...`) no longer stops the read.** The list-item pass took any Hebrew letter as a list marker, but numbered only the 22 letters without final forms, so such a line raised an error out of `heocr.extract`. A final letter is never a list marker; the line now stays ordinary text.
