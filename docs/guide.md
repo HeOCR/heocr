@@ -471,6 +471,16 @@ small raised number. Each note is its own block with role `footnote` and the fla
 `footnote_zone`. This step is on by default with the page roles;
 `--no-footnote-zones` (Python `footnote_zones=False`) turns only it off.
 
+### Lists in a PDF
+
+A PDF does not say what is a list. On pages with a text layer, lines that start with
+a bullet sign, and lines whose numbers or letters count on (`1.` `2.`, `א.` `ב.`,
+`(1)` `(2)`), become `list_item` blocks with a `label` and a `level`. Lines that
+start with a dash stay text, and so do numbered headings with their sections between
+them and tables of contents with dot leaders. The words, their order and the plain
+text stay as they are. `--no-pdf-wide-lists` (Python `pdf_wide_lists=False`) goes
+back to the older rule: numbered lists only, on a page where all the numbers count on.
+
 ### Geometric OCR layout
 
 ```sh
