@@ -1,0 +1,1 @@
+- **A percentage or a decimal below a line is no longer taken for a footnote.** In a PDF, a table row such as "14.9%" counted as note 14 when the text of the page cited a note 14, and the rows below it became footnotes. They stay in the body now.

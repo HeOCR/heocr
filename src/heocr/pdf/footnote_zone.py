@@ -42,7 +42,7 @@ def _text_layer(block: Block) -> bool:
 
 
 _SEPARATOR_TEXT = re.compile(r"[_\-–—\s]{8,}")
-_NOTE_NUMBER = re.compile(r"\s*(\d{1,3})(?!\d)")
+_NOTE_NUMBER = re.compile(r"\s*(\d{1,3})(?!\d|[.,]\d|\s?%)")  # not "14.9%", a number in a table
 MARGIN = 3.0  # points: how near to an edge counts as at it
 UNDERLINE = 5.0  # points: how far under a line of text its underline is drawn
 _NUMBER_ONLY = re.compile(r"\s*\d{1,3}\s*")
