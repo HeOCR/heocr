@@ -775,6 +775,9 @@ class _Book:
                 if len(parts) > 1:
                     table.flags.append("split_at_empty_rows")
                 blocks.append(table)
+        if state != "visible":
+            for block in drawing_blocks:
+                block.flags.append("hidden_sheet")
         blocks += drawing_blocks
         blocks += comments
         seen = set()
@@ -865,13 +868,16 @@ class _Book:
             for shape in shapes
         )
 
-    def chartsheet(self, name: str, part: str) -> list[Block]:
+    def chartsheet(self, name: str, part: str, state: str = "visible") -> list[Block]:
         """A sheet that is one chart: its titles, and the chart's own table (there are no cells to hold the data)."""
-        blocks = [Block(kind="heading", text=name, level=2, source="office_xml", tool=TOOL, direction="rtl" if _HEBREW.search(name) else "ltr", flags=["sheet_name", "chart_sheet"])]
+        hidden = ["hidden_sheet"] if state != "visible" else []
+        blocks = [Block(kind="heading", text=name, level=2, source="office_xml", tool=TOOL, direction="rtl" if _HEBREW.search(name) else "ltr", flags=["sheet_name", "chart_sheet"] + hidden)]
         found = 0
         for _, typ, target in self.pkg.rels(part):
             if typ.endswith("/drawing"):
                 got, _ = self._drawing(target, False, chart_tables=True)
+                for block in got:
+                    block.flags += hidden
                 blocks += got
                 found += len(got)
         if not found:
@@ -1028,7 +1034,7 @@ def read_xlsx(body: bytes, doc: Document) -> None:
         for name, rid, state in book.sheets:
             typ, target = book.rels.get(rid, ("", ""))
             if typ.endswith("/chartsheet"):
-                blocks += book.chartsheet(name, target)
+                blocks += book.chartsheet(name, target, state)
                 continue
             if not typ.endswith("/worksheet"):
                 doc.unread.append(Unread(scope="block", reason="sheet_not_read", detail=f"sheet {name!r} of type {posixpath.basename(typ) or 'unknown'}"))
