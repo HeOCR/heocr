@@ -3375,19 +3375,21 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
 
 
 def _hw_page_turn(doc: Document, first, image, abstained: bool, automatic: bool, manuscript) -> int:
-    """The quarter or half turn a page's handwriting hypotheses are judged in: print's, when print turned the page;
-    when print tried the turns and none read far better (it abstained), the handwriting segmenter's
-    (``handwriting_page.segmenter_turn``); else 0, the page as it stands."""
+    """The quarter or half turn a page's handwriting hypotheses are judged in: print's, when print turned the page,
+    with a quarter turn checked against the opposite one (``handwriting_page.quarter_check``); when print tried the
+    turns and none read far better (it abstained), the handwriting segmenter's (``handwriting_page.segmenter_turn``);
+    else 0, the page as it stands."""
     if not (automatic or manuscript is not None) or len(doc.pages) != first[2] + 1 or doc.pages[-1].route != "ocr" or time_up(doc):
         return 0
     printed = doc.pages[-1]
-    if "ocr_page_turned" in printed.flags:
-        return int(printed.signals.get("ocr_page_turn_degrees") or 0)
     reader = manuscript if manuscript is not None else doc._hw_page_auto if automatic else None
-    if not abstained or reader is None:
-        return 0
     from heocr import handwriting_page
 
+    if "ocr_page_turned" in printed.flags:
+        degrees = int(printed.signals.get("ocr_page_turn_degrees") or 0)
+        return degrees if reader is None else handwriting_page.quarter_check(doc, reader, image.convert("L"), degrees)
+    if not abstained or reader is None:
+        return 0
     return handwriting_page.segmenter_turn(doc, reader, image.convert("L"))
 
 
@@ -4440,7 +4442,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                       {"chars_total": text.chars_total}, list(flags))
         degrees = 0
         if whole_page:  # print's turn when it chose one, else the handwriting segmenter's (``segmenter_turn``)
-            degrees = (turn[0] if turn is not None
+            degrees = (handwriting_page.quarter_check(doc, doc._handwriting, image.convert("L"), turn[0]) if turn is not None
                        else handwriting_page.segmenter_turn(doc, doc._handwriting, image.convert("L")))
         first_block, first_unread = len(doc.blocks), len(doc.unread)
         if read_handwriting(doc, orientation.turned(image, degrees) if degrees else image, record, scale):

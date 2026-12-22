@@ -84,6 +84,25 @@ class SegmenterTurnTest(unittest.TestCase):
         self.assertEqual(hp.segmenter_turn(self.doc(), page_reader(Few(), InkReader()), sideways_page()), 0)
 
 
+class QuarterCheckTest(unittest.TestCase):
+    def doc(self):
+        return heocr.Document("", 0, "png", "invented")
+
+    def test_the_opposite_quarter_wins_when_its_lines_read_more_confidently(self):
+        reader = page_reader(TurnSegmenter(), InkReader())
+        self.assertEqual(hp.quarter_check(self.doc(), reader, sideways_page(), 90), 270)
+        self.assertIsNotNone(reader.memo)  # the reading reuses the chosen turn's segmentation
+
+    def test_print_quarter_kept_when_it_reads_as_well(self):
+        self.assertEqual(hp.quarter_check(self.doc(), page_reader(TurnSegmenter(), InkReader()), sideways_page(), 270), 270)
+
+    def test_half_turns_and_upright_pages_are_not_checked(self):
+        segmenter = TurnSegmenter()
+        for degrees in (0, 180):
+            self.assertEqual(hp.quarter_check(self.doc(), page_reader(segmenter, InkReader()), sideways_page(), degrees), degrees)
+        self.assertEqual(segmenter.calls, 0)
+
+
 class ForcedPageTurnTest(unittest.TestCase):
     def test_force_reads_a_sideways_page_turned_and_boxes_come_back_to_the_page(self):
         segmenter, reader = TurnSegmenter(), InkReader()
@@ -118,8 +137,9 @@ class ForcedPageTurnTest(unittest.TestCase):
 
 
 class AutoPageTurnTest(unittest.TestCase):
-    def run_auto(self, flags, signals, returned, segmenter_turn=0):
+    def run_auto(self, flags, signals, returned, segmenter_turn=0, checked=None):
         seen = {"gate": [], "reconsider": []}
+        checked = checked or {}
 
         def gate(doc, image, sig):
             seen["gate"].append(image.size)
@@ -136,6 +156,7 @@ class AutoPageTurnTest(unittest.TestCase):
         with (patch("heocr.handwriting_page.gate", side_effect=gate),
               patch("heocr.handwriting_page.reconsider", side_effect=reconsider),
               patch("heocr.handwriting_page.segmenter_turn", return_value=segmenter_turn) as chooser,
+              patch("heocr.handwriting_page.quarter_check", side_effect=lambda doc, reader, gray, d: checked.get(d, d)),
               patch("heocr.pdf.reader._ocr_page_print", side_effect=printed)):
             doc = heocr.extract(png(sideways_page()), handwriting=AUTO, check_numbers=False)
         return doc, seen, chooser
@@ -144,6 +165,12 @@ class AutoPageTurnTest(unittest.TestCase):
         doc, seen, chooser = self.run_auto(["ocr_page_turned"], {"ocr_page_turn_degrees": 270}, 270)
         chooser.assert_not_called()
         self.assertEqual(seen["gate"], [(WIDTH, HEIGHT), (HEIGHT, WIDTH)])  # as stored, then in print's turn
+        self.assertEqual(seen["reconsider"], [((HEIGHT, WIDTH), {"turned": 270})])
+        self.assertEqual(doc.pages[0].signals["hw_page_turn_degrees"], 270)
+
+    def test_print_quarter_turn_that_leaves_the_writing_upside_down_is_corrected(self):
+        doc, seen, chooser = self.run_auto(["ocr_page_turned"], {"ocr_page_turn_degrees": 90}, 90, checked={90: 270})
+        chooser.assert_not_called()
         self.assertEqual(seen["reconsider"], [((HEIGHT, WIDTH), {"turned": 270})])
         self.assertEqual(doc.pages[0].signals["hw_page_turn_degrees"], 270)
 

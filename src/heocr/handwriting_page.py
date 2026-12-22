@@ -941,6 +941,34 @@ def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
     return chosen
 
 
+def quarter_check(doc: Document, reader: "HandwritingPageReader", gray, degrees: int) -> int:
+    """Print's quarter turn of a handwritten page, checked against the opposite quarter turn. Print chooses between
+    them by how well each reads as print, which on handwriting can leave the page upside down; the two segment
+    alike, so the line reader's mean confidence on their longest lines decides, and print's turn is kept unless the
+    other reads strictly more confidently. Half turns and pages print left as they stand are not checked."""
+    if degrees not in (90, 270):
+        return degrees
+    reader._load(doc)
+    if reader.segmenter is None or time_up(doc):
+        return degrees
+    from heocr.ocr.orientation import turned
+
+    found = {}
+    for turn in (degrees, 360 - degrees):
+        if time_up(doc):
+            return degrees
+        image = turned(gray, turn)
+        try:
+            found[turn] = image, reader.segmenter.segment(image)
+        except Exception:
+            return degrees
+    other = 360 - degrees
+    chosen = other if _probe_confidence(reader, *found[other]) > _probe_confidence(reader, *found[degrees]) else degrees
+    image, lines = found[chosen]
+    reader.memo = (_image_key(image), lines)
+    return chosen
+
+
 def read_page(doc: Document, image, page: Page, scale: float) -> bool:
     """Force mode: read an image-only page line by line and append it. When nothing is read the page is reported
     unread (``heocr.handwriting._forced_unread``), never read by print OCR."""
