@@ -57,6 +57,9 @@ def _parser() -> argparse.ArgumentParser:
                         help="export cached PAGE and NUMPAGES fields from Word paragraphs (on by default; --no-docx-fields turns it off)")
     parser.add_argument("--document-roles", action=argparse.BooleanOptionalAction, default=True,
                         help="tag page headers, footnotes and footers, with pagewise JSON order (on by default; --no-document-roles turns it off)")
+    parser.add_argument("--footnote-zones", action=argparse.BooleanOptionalAction, default=True,
+                        help="find PDF footnotes below their separator, a block per note (on by default, with the document roles; "
+                             "--no-footnote-zones turns it off)")
     parser.add_argument("--ocr-line-v6", metavar="MODEL", help="reread Rivok Full prose lines with the pinned local v6 model")
     parser.add_argument("--ocr-line-batch", action="store_true", help="batch Rivok and v6 prose crops within each page (needs --ocr-line-v6)")
     parser.add_argument("--ocr-number-batch", action="store_true", help="batch full-page OCR number-word rereads")
@@ -577,6 +580,7 @@ def _main(argv: list[str] | None = None) -> int:
                 ocr_photo_pieces=args.ocr_photo_pieces,
                 ocr_line_reader=args.ocr_line_reader,
                 document_roles=args.document_roles,
+                footnote_zones=args.footnote_zones,
                 docx_fields=args.docx_fields,
                 phone_model=args.phone_model,
                 phone_model_sha256=args.phone_model_sha256,
