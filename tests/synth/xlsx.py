@@ -17,7 +17,7 @@ def c(ref: str, value=None, *, t: str | None = None, s: int | None = None, f: st
     """One cell. ``value`` goes in <v>; ``inline`` makes an inline string."""
     attrs = f' r="{ref}"' + (f' t="{t}"' if t else "") + (f' s="{s}"' if s is not None else "")
     if inline is not None:
-        return f'<c r="{ref}" t="inlineStr"><is><t>{escape(inline)}</t></is></c>'
+        return f'<c r="{ref}" t="inlineStr"' + (f' s="{s}"' if s is not None else "") + f'><is><t>{escape(inline)}</t></is></c>'
     inner = (f"<f>{escape(f)}</f>" if f else "") + (f"<v>{escape(str(value))}</v>" if value is not None else "")
     return f"<c{attrs}>{inner}</c>"
 
