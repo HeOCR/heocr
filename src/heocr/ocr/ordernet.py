@@ -7,6 +7,7 @@ first and which follows directly, and the order that agrees best with all of tha
 from __future__ import annotations
 
 import os
+from collections import Counter
 from pathlib import Path
 from dataclasses import replace
 from functools import lru_cache
@@ -282,7 +283,7 @@ def in_order(lines, path: str):
                 part = [item]
         parts.append([piece for _, piece in part])
     runs = parts
-    out, paragraph, last = [], 0, None
+    out, paragraph, last, counted = [], 0, None, set()
     first = {id(line): line.paragraph for line in lines}  # Tesseract's paragraphs, before they are renumbered here
     for run in runs:
         line, whole = run[0].line, len(run) == sum(p.number == run[0].number for p in pieces)
@@ -295,9 +296,15 @@ def in_order(lines, path: str):
             line.paragraph = ("order", str(paragraph))
             out.append(line)
             continue
+        # What was counted on the line goes with its first part read, once: the others would count it again.
+        once = id(line) not in counted
+        counted.add(id(line))
         out.append(
                    replace(line, text=" ".join(w.text for w in words), words=words, confidences=[w.confidence for w in words], bbox=box,
-                           paragraph=("order", str(paragraph)), numbers_replaced=line.numbers_replaced if run[0] is pieces[order[0]] else 0))
+                           paragraph=("order", str(paragraph)), numbers_replaced=line.numbers_replaced if once else 0,
+                           number_readings=list(line.number_readings) if once else [],
+                           latin_runs_reread=line.latin_runs_reread if once else 0,
+                           marks_turned=line.marks_turned if once else Counter(), marks_unsure=line.marks_unsure if once else 0))
     return out
 
 

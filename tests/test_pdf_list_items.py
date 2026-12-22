@@ -46,6 +46,13 @@ class PdfListItemsTest(unittest.TestCase):
         self.assertEqual([(b.label, b.text) for b in doc.blocks if b.kind == "list_item"],
                          [("א.", "ראשון"), ("ב.", "שני"), ("ג.", "שלישי")])
 
+    def test_line_starting_with_final_letter_is_not_a_marker(self):
+        lines = [TextLine("פסקה מומצאת של טקסט", RIGHT, 735), TextLine("ם. ועוד שורה בהמשך", RIGHT, 710)]
+        doc, plain = _read(lines)
+        self.assertFalse([b for b in doc.blocks if b.kind == "list_item"])
+        self.assertIn("ם. ועוד שורה בהמשך", doc.text)
+        self.assertEqual(doc.text, plain.text)
+
 
 if __name__ == "__main__":
     unittest.main()

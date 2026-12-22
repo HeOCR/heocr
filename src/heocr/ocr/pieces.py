@@ -459,8 +459,8 @@ def _cut_at_rule(image, pieces) -> list[Piece]:
             continue
         gap = RULE_GAP * height
         places = [-piece.width / 2, *sorted(cuts), piece.width / 2]
-        out += [_part(piece, a + (gap if k else 0), b - (gap if k < len(places) - 2 else 0))
-                for k, (a, b) in enumerate(zip(places, places[1:]))]
+        stretches = [(a + (gap if k else 0), b - (gap if k < len(places) - 2 else 0)) for k, (a, b) in enumerate(zip(places, places[1:]))]
+        out += [_part(piece, a, b) for a, b in stretches if b - a > 0.5 * height]  # between the strokes of a double rule: no line
     return out
 
 

@@ -340,6 +340,31 @@ GARDEN_PARAGRAPHS = [
     "התקציב לשנה הקרובה הוא 4,250 שקלים. רוב הסכום ילך לזרעים, לאדמה ולכלי עבודה, והשאר יישמר לתיקונים."]
 
 
+class NarrowColumnTest(unittest.TestCase):
+    """A narrow column, as a newspaper's: its full lines are shorter than ``LONG`` letters, so they are running text only
+    where most lines of the column around them are full, measured ``NEAR`` lines to each side."""
+
+    PARAS = [
+        ["הגנן עלה, עם סולם קצר, אל הגג", "ובדק את הרעפים אחד, אחד עד הערב", "בלי לדבר עם איש."],
+        ["בערב ירד אל החצר, וישב ליד העץ", "והסתכל על הענן, שעבר מעל הגבעה", "עד שהחשיך לגמרי."],
+        ["האופה פתח, מוקדם בבוקר, את התנור", "והניח על השולחן, שלוש כיכרות חמות", "ושקית של עוגיות."],
+        ["הנהר ירד מן ההר, בין סלעים לבנים", "ואחר כך התרחב, בעמק ונעלם בשדות", "לפני שהגיע לים."],
+        ["הילדים רצו אל הגן, אחרי הצהריים", "ושיחקו שם בכדור, עד שקראו להם", "לבוא הביתה."],
+    ]
+
+    def test_paragraphs_at_the_top_and_bottom_of_the_column_are_joined_too(self) -> None:
+        """The first and last paragraphs have fewer lines on one side: the column is measured over as many lines as the
+        middle ones are (a list's markers are looked for nearer)."""
+        lines, y = [], 100.0
+        for para in self.PARAS:
+            lines += paragraph(para, y, indent=3 * CHAR)
+            y = below(lines)
+        for line in lines:
+            if line[1][0] == RIGHT - WIDTH:
+                line[1][0] = RIGHT - 32 * CHAR  # a column 32 letters wide
+        self.assertEqual(make(each(lines)).text, "\n\n".join(text_of(para) for para in self.PARAS) + "\n")
+
+
 class GardenPageTest(unittest.TestCase):
     """A page on which headings and the cells of a table must not be joined to anything."""
 

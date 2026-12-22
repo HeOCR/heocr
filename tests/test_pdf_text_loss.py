@@ -32,6 +32,34 @@ class PdfTextLossTest(unittest.TestCase):
         self.assertEqual(record["unread"][0]["reason"], "text_layer_unmapped_glyphs")
         self.assertIn("page 1: text_layer_unmapped_glyphs", stderr)
 
+    def test_line_end_hyphen_is_kept(self) -> None:
+        # pdfium reports a drawn hyphen that ends a line before a continuing line as U+0002.
+        page = PdfPage(lines=[TextLine("A made up word split by a hyph-", 50, 700, rtl=False),
+                              TextLine("en at the end", 50, 685, rtl=False)])
+        doc = heocr.extract(make_pdf([page]), ocr=False)
+        lines = [line.text for block in doc.blocks for line in block.lines]
+        self.assertEqual(lines, ["A made up word split by a hyph-", "en at the end"])
+        self.assertEqual(doc.pages[0].coverage["chars_total"], doc.pages[0].coverage["chars_read"])
+        self.assertEqual(doc.pages[0].signals["control_chars"], 0)
+        self.assertEqual(doc.unread, [])
+
+    def test_glyph_mapped_to_a_control_is_reported_not_dropped(self) -> None:
+        page = PdfPage(lines=[TextLine("A§B blank", 50, 700, rtl=False)], remap={"§": "\x03"})
+        doc = heocr.extract(make_pdf([page]), ocr=False)
+        self.assertEqual(doc.blocks[0].text, "A\ufffdB blank")
+        self.assertEqual(doc.pages[0].signals["text_layer_unmapped_glyphs"], 1)
+        self.assertEqual(doc.pages[0].coverage["status"], "partial")
+        self.assertFalse(doc.pages[0].coverage["selection_safe"])
+        self.assertEqual(doc.unread[0].reason, "text_layer_unmapped_glyphs")
+
+    def test_glyph_with_no_unicode_read_as_a_line_feed_is_reported(self) -> None:
+        # The synthetic font draws ט with code 0x0A; with no ToUnicode entry pdfium returns that code, unflagged.
+        page = PdfPage(lines=[TextLine("אבגדהוזחט כאן", 545, 700)], unmapped={"ט"})
+        doc = heocr.extract(make_pdf([page]), ocr=False)
+        self.assertEqual(doc.blocks[0].text, "אבגדהוזח\ufffd כאן")
+        self.assertEqual(doc.pages[0].signals["text_layer_unmapped_glyphs"], 1)
+        self.assertEqual(doc.pages[0].coverage["status"], "partial")
+
     def test_position_only_gaps_use_the_same_geometry_in_both_directions(self) -> None:
         glyphs = []
         for words, y in [(("quiet", "lake", "walk"), 700), (("רפס", "חותפ", "ןאכ"), 680)]:

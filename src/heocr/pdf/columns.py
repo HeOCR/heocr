@@ -247,7 +247,7 @@ def _fits(row: _Row, xs: list[float]) -> list[tuple[int, int]] | None:
     between column boundaries. A line over several columns is a spanned cell."""
     out = []
     for line in row.lines:
-        first = next((c for c in range(len(xs) - 1) if xs[c] - EDGE <= line.bbox[0] < xs[c + 1]), None)
+        first = next((c for c in range(len(xs) - 1) if xs[c] - EDGE <= line.bbox[0] < xs[c + 1] - EDGE), None)
         last = next((c for c in range(len(xs) - 1) if xs[c] < line.bbox[2] <= xs[c + 1] + EDGE), None)
         if first is None or last is None or last < first:
             return None

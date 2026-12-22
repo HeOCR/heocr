@@ -181,6 +181,19 @@ class ReconsiderTest(TestCase):
         self.assertIn("ocr_line_bands", page.flags)
         self.assertEqual(page.signals["handwriting_lines"]["bands"], 2)
 
+    def test_a_band_neither_reader_reads_is_reported_unread(self):
+        doc = document()
+        page = printed(doc, "", line_crop=False)
+        bands = iter([(LineReading("שורה ראשונה כאן", 0.9), "onnxruntime stand-in"), None])
+        reader = StandIn("", 0.0)  # the handwriting reader reads nothing in either band
+        with patch.object(handwriting_lines, "_reader", return_value=reader), \
+                patch.object(handwriting_lines, "_print_line", side_effect=lambda doc, image: next(bands)):
+            handwriting_lines.reconsider(doc, 0, two_lines(), 1.0, 0, 0, 0)
+        self.assertEqual([block.text for block in doc.blocks], ["שורה ראשונה כאן"])
+        self.assertEqual([(entry.scope, entry.reason, entry.page) for entry in doc.unread], [("line", "ocr_found_no_text", 0)])
+        self.assertGreaterEqual(doc.unread[0].bbox[1], doc.blocks[0].bbox[3] - 1)  # the lower band, below the one read
+        self.assertEqual(page.signals["handwriting_lines"]["read"], 1)
+
     def test_one_band_is_read_as_one_line_as_before(self):
         doc = document()
         printed(doc, "", line_crop=False)
