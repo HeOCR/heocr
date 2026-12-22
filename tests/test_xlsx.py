@@ -125,8 +125,8 @@ class ValueTest(unittest.TestCase):
                             c("E1", "גימל", t="str", f='"גימל"', s=3), c("F1", 5, s=2), c("G1", 1, t="s"), c("H1", 1, t="s", s=1),
                         ])])])
         doc = extract(book)
-        self.assertEqual(grid(tables(doc)[0]), [["פריט: אבג", "שם: אבג", "פריט: דלת", "שם: גימל", "5", "אבג"]])
-        self.assertNotIn("סוד", doc.text)
+        # ";;;" hides a cell in Excel, but has no "@": the text is kept, never dropped.
+        self.assertEqual(grid(tables(doc)[0]), [["סוד", "פריט: אבג", "שם: אבג", "פריט: דלת", "שם: גימל", "5", "אבג", "אבג"]])
 
     def test_builtin_accounting_formats_without_a_currency_symbol(self) -> None:
         book = Workbook(xfs=[0, 41, 43], sheets=[Sheet("א", rows=[row(1, [

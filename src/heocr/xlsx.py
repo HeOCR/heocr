@@ -653,7 +653,7 @@ class _Book:
         return text, []
 
     def _text(self, c, text: str) -> tuple[str, list[str]]:
-        """Text as its format shows it: by the fourth section (``;;;`` hides it), or a lone section with ``@``."""
+        """Text as its format shows it: by the fourth section, or a lone section, when that section holds ``@``."""
         style = c.get("s", "0")
         fmt_id = self.xf_formats[int(style)] if style.isdigit() and int(style) < len(self.xf_formats) else 0
         code = self.formats.get(fmt_id, "General")
@@ -668,8 +668,8 @@ class _Book:
             tokens, _ = _tokens(section)
         except _Unknown:
             return text, ["number_format_unknown"]
-        if len(sections) < 4 and ("code", "@") not in tokens:
-            return text, []  # "@" only inside a literal
+        if ("code", "@") not in tokens:
+            return text, []  # a section without the text itself (";;;" hides it in Excel): the text is kept, never dropped
         return "".join(text if (kind, t) == ("code", "@") else t for kind, t in tokens), []
 
     def _custom_ids(self) -> set[int]:
