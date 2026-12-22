@@ -337,7 +337,32 @@ class OcrRowsTest(unittest.TestCase):
         columns = ocrrows.verse_columns(page, SCALE, True, rule)
         self.assertEqual([len(column) for column in columns], [len(tops), len(tops)])
         self.assertTrue(all(line.bbox[0] >= 1300 for line in columns[0]))  # the right column first
-        self.assertEqual(len(ocrrows.verse_columns(page, SCALE, True, self.ruled((1100, 290, 700)))), 1)  # a short rule is none
+        for rulings in (self.ruled((1100, 290, 700)), None):  # a short rule is none, but the bare strip between them still divides them
+            self.assertEqual([len(column) for column in ocrrows.verse_columns(page, SCALE, True, rulings)], [len(tops), len(tops)])
+
+    def test_columns_of_verse_with_no_rule_are_divided_at_the_bare_strip_between_them(self) -> None:
+        """A title over both columns is read before them, a line over both under them after them."""
+        tops = range(300, 2700, 60)  # a page's worth: a line or two may run over the strip
+        title = line([("שירים", 1000, 1200), ("ופזמונים", 700, 980)], 200, "0")
+        end = line([("סוף", 1000, 1200), ("הספר", 700, 980)], 2800, "3")
+        page = [title, *self.verse(1300, tops, "1"), *self.verse(300, tops, "2"), end]
+        columns = ocrrows.verse_columns(page, SCALE, True, None)
+        self.assertEqual([len(column) for column in columns], [len(tops) + 1, len(tops) + 1])
+        self.assertIs(columns[0][0], title)
+        self.assertIs(columns[1][-1], end)
+        self.assertTrue(all(line.bbox[0] >= 1300 for line in columns[0][1:]))  # the right column first
+        narrow = self.verse(1300, tops, "1") + self.verse(705, tops, "2")  # a strip narrower than half a line's height is no gutter
+        self.assertEqual(len(ocrrows.verse_columns(narrow, SCALE, True, None)), 1)
+
+    def test_a_bare_strip_between_labels_and_figures_leaves_the_table(self) -> None:
+        tops = range(300, 1500, 60)
+        labels = self.verse(1300, tops, "1")
+        figures = [line([(f"{k}4,5", 600, 800)], top, "2") for k, top in enumerate(tops)]
+        self.assertEqual(len(ocrrows.verse_columns([*labels, *figures], SCALE, True, None)), 1)
+
+    def test_notes_beside_running_text_on_a_leading_of_their_own_are_no_columns(self) -> None:
+        """Side notes are set between the lines of the text beside them, not level with them."""
+        page = self.verse(1300, range(300, 1500, 60), "1") + self.verse(300, range(330, 1500, 90), "2")
         self.assertEqual(len(ocrrows.verse_columns(page, SCALE, True, None)), 1)
 
     def test_a_rule_between_a_column_of_labels_and_one_of_figures_leaves_the_table(self) -> None:

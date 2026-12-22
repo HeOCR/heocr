@@ -103,8 +103,10 @@ def estimate_cost(source, *, max_pages: int, cap: Decimal) -> dict:
     if fmt == "pdf":
         from pypdfium2 import PdfDocument, PdfiumError
 
+        from heocr.pdf.pdfium_lock import PDFIUM
+
         try:
-            with PdfDocument(body) as pdf:
+            with PDFIUM, PdfDocument(body) as pdf:
                 pages = len(pdf)
         except PdfiumError as exc:
             raise ValueError("cannot count pages in this PDF") from exc

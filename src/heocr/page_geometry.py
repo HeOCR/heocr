@@ -193,10 +193,11 @@ def _rasters(doc, source):
 
         from heocr.pdf.frame import frame_of
         from heocr.pdf.pagesize import correct_sizes
+        from heocr.pdf.pdfium_lock import PDFIUM
         from heocr.pdf.reader import _render
 
         try:
-            with closing(pdfium.PdfDocument(body)) as pdf:
+            with PDFIUM, closing(pdfium.PdfDocument(body)) as pdf:
                 correct_sizes(pdf, len(doc.pages))
 
                 def render(index):

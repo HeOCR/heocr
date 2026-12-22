@@ -33,6 +33,19 @@ class RenderTest(unittest.TestCase):
         self.assertIn("[^1]: הערה", md)
         self.assertLess(md.index("סכום"), md.index("הערה"))
 
+    def test_a_note_called_from_a_table_cell_is_tied_to_it(self) -> None:
+        # A footnote that nothing calls is not shown by Markdown viewers.
+        doc = Document(sha256="0" * 64, size=1, format="docx", format_evidence="test")
+        doc.blocks = [
+            Block(kind="table", source="office_xml", cells=[
+                [Cell("שם", rowspan=2), Cell("סכום|נטו", note_refs=[{"kind": "footnote", "id": "4", "offset": 4}])],
+                [Cell("17\nבערך", note_refs=[{"kind": "footnote", "id": "5", "offset": 2}, {"kind": "endnote", "id": "1", "offset": 7}])],
+            ]),
+            Block(kind="text", text="לפני מס", role="footnote", note_id="4"),
+        ]
+        self.assertIn("| שם | סכום[^4]\\|נטו |\n|---|---|\n|  | 17[^5]<br>בערך[^e1] |", doc.markdown)
+        self.assertEqual(doc.blocks[0].cells[0][1].text, "סכום|נטו")  # the record is not changed
+
     def test_a_note_of_several_blocks_is_one_markdown_footnote(self) -> None:
         doc = Document(sha256="0" * 64, size=1, format="docx", format_evidence="test")
         doc.blocks = [

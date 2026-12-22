@@ -7,6 +7,7 @@ under their own separators: they are never mixed into the body text.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from heocr.paragraphs import view_blocks
@@ -84,6 +85,14 @@ def to_text(doc: "Document") -> str:
     return out + "\n" if out else ""
 
 
+def _md_with_refs(text: str, refs) -> str:
+    """``text`` with its note references as Markdown footnotes, tied to their place; endnotes keyed "e<id>"."""
+    for ref in sorted(refs or [], key=lambda r: -r["offset"]):
+        key = ref["id"] if ref["kind"] == "footnote" else f"e{ref['id']}"
+        text = text[: ref["offset"]] + f"[^{key}]" + text[ref["offset"] :]
+    return text
+
+
 def _md_escape_cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", "<br>")
 
@@ -93,6 +102,8 @@ def _md_table(block: "Block") -> str:
     # span covers are empty cells. Markdown has no spans; HTML exports keep them.
     from heocr.table_export import table_grid  # heocr.docx.writer imports this module
 
+    if any(cell.note_refs for row in block.cells or [] for cell in row):
+        block = replace(block, cells=[[replace(cell, text=_md_with_refs(cell.text, cell.note_refs)) for cell in row] for row in block.cells])
     grid, _ = table_grid(block)
     if not grid or not grid[0]:
         return ""
@@ -109,11 +120,7 @@ def _md_block(block: "Block") -> str:
     if block.kind == "figure":
         return "<!-- heocr: figure not read -->"
     label = block.label
-    text = block.text
-    for ref in sorted(block.note_refs or [], key=lambda r: -r["offset"]):
-        # Footnote references as Markdown footnotes, tied to their place; endnotes keyed "e<id>".
-        key = ref["id"] if ref["kind"] == "footnote" else f"e{ref['id']}"
-        text = text[: ref["offset"]] + f"[^{key}]" + text[ref["offset"] :]
+    text = _md_with_refs(block.text, block.note_refs)
     if label and _MD_LIST_MARKER.match(label):
         # "2." at the start of a line would become a Markdown list and be renumbered.
         label = _MD_LIST_MARKER.sub(r"\1\\\2", label)

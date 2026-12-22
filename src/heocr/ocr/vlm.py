@@ -445,16 +445,22 @@ def _page_images(body: bytes, fmt: str, indexes):
     if fmt == "pdf":
         import pypdfium2
 
-        pdf = pypdfium2.PdfDocument(body)
+        from heocr.pdf.pdfium_lock import PDFIUM
+
+        with PDFIUM:
+            pdf = pypdfium2.PdfDocument(body)
         try:
             for index in indexes:
-                page = pdf[index]
-                try:
-                    yield index, page.render(scale=RENDER_DPI / 72).to_pil().convert("RGB")
-                finally:
-                    page.close()
+                with PDFIUM:
+                    page = pdf[index]
+                    try:
+                        image = page.render(scale=RENDER_DPI / 72).to_pil().convert("RGB")
+                    finally:
+                        page.close()
+                yield index, image  # the model reads it without the lock
         finally:
-            pdf.close()
+            with PDFIUM:
+                pdf.close()
         return
     from io import BytesIO
 
