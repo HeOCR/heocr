@@ -136,6 +136,8 @@
 | **D2r8** | Keep character context while skipping word frequency bonuses on NC manuscript pages. | D2r7 |
 | **D2r9** | Reduce the advantage of common Hebrew letters on confident NC manuscript readings. | D2r8 |
 | **D2r10** | Recover omitted Hebrew abbreviation marks from alternate manuscript readings. | D2r9 |
+| **D2r11** | Read manuscript pages as handwriting by default (#701). | D2r10, D2t |
+| **D2r12** | Read a page lying on its side in the handwriting page route: print's turn, else the turn the handwriting segmenter finds long lines in; boxes back in the page's own coordinates. | D2r11 |
 | **D2s** | Optional sheet rectification before handwriting line detection, with line boxes mapped to the source. | D2r |
 | **D2t** | Guard opt-in handwriting routing against machine-readable codes and dominant print. Require page and line confidence before replacing ordinary OCR. | D2r, D2s |
 | **D2u** | Compare ordinary OCR with original and rectified handwriting readings behind an explicit mode. Preserve code checks and report response-only coverage. | D2t |

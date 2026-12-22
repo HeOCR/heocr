@@ -1061,10 +1061,11 @@ def extract(
         doc._form_catalog = _catalog(form_templates)
     if kind.format in ("docx", "xlsx", "pptx", "html", *CONVERSIONS):
         routes.born_digital(doc)
-    doc._pptx_text_boxes = pptx_text_boxes and kind.format == "pptx"
-    doc._pptx_hidden_slides = pptx_hidden_slides and kind.format == "pptx"
-    doc._xlsx_merge_spans = xlsx_merge_spans and kind.format == "xlsx"
-    doc._xlsx_split_tables = xlsx_split_tables and kind.format == "xlsx"
+    read_as = CONVERSIONS[kind.format][1] if kind.format in CONVERSIONS else kind.format  # PPT and ODP are read as PPTX, ...
+    doc._pptx_text_boxes = pptx_text_boxes and read_as == "pptx"
+    doc._pptx_hidden_slides = pptx_hidden_slides and read_as == "pptx"
+    doc._xlsx_merge_spans = xlsx_merge_spans and read_as == "xlsx"
+    doc._xlsx_split_tables = xlsx_split_tables and read_as == "xlsx"
     try:
         with _temporary_models():  # only a temporary model copy (the cache unusable) needs it
             reader(body, doc)

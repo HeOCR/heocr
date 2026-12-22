@@ -26,6 +26,11 @@ class IdentifyTest(unittest.TestCase):
         self.assertKind(b"\x00" * 300 + b"%PDF-1.4", "pdf")
         self.assertKind(b"\x00" * 1100 + b"%PDF-1.4", "unknown")
 
+    def test_a_pdf_header_inside_another_format_is_not_a_pdf(self) -> None:
+        self.assertKind(b"<html><body><p>see %PDF-1.7 spec</p></body></html>", "html")
+        self.assertKind(b"\x89PNG\r\n\x1a\n" + b"\x00" * 20 + b"tEXtComment\x00%PDF-1.4", "png")
+        self.assertKind(_zip({"word/document.xml": b"<w:document/>", "notes/%PDF-1.4.txt": b""}), identify(_zip({"word/document.xml": b"<w:document/>"})).format)
+
     def test_ooxml_by_part_not_extension(self) -> None:
         self.assertKind(_zip({"[Content_Types].xml": b"", "word/document.xml": b"<w/>"}), "docx")
         self.assertKind(_zip({"xl/workbook.xml": b""}), "xlsx")
