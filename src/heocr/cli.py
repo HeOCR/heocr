@@ -170,6 +170,11 @@ def _parser() -> argparse.ArgumentParser:
                         help="keep detached gazette folios where OCR placed them")
     parser.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
                         help="read pointed print with the default model too: no pointed sample, no switch, no suggestion")
+    parser.add_argument("--text-form", choices=("as_read", "nfc", "unicode"), default="as_read",
+                        help="how the output text is spelled: as_read (default) keeps it exactly as read; nfc applies "
+                             "Unicode NFC and writes Hebrew presentation forms and Yiddish ligatures as plain letters and "
+                             "marks; unicode also writes geresh, gershayim and maqaf for an ASCII apostrophe, double quote "
+                             "or hyphen between Hebrew letters (a colon stays a colon; no reader produces teamim)")
     parser.add_argument("--no-handwriting-lines", dest="handwriting_lines", action="store_false",
                         help="never read a one-line image again with the handwriting reader; keep the print reading")
     parser.add_argument("--hw-auto-page", action=argparse.BooleanOptionalAction, default=True,
@@ -591,6 +596,7 @@ def _main(argv: list[str] | None = None) -> int:
                 pptx_text_boxes=args.pptx_text_boxes,
                 pptx_hidden_slides=args.pptx_hidden_slides,
                 xlsx_merge_spans=args.xlsx_merge_spans,
+                text_form=args.text_form,
                 tables=args.tables,
                 tables_models=args.tables_models,
                 join_tables=args.join_tables,

@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Choose how the output text is spelled (`text_form`, `--text-form`).** The default, `as_read`, keeps the text exactly as read: records are unchanged. `nfc` applies Unicode NFC and writes Hebrew presentation forms (U+FB1D–U+FB4F, the wide letters and the alef-lamed ligature included) and the Yiddish ligatures װ ױ ײ as plain letters and marks (וו, וי, יי). `unicode` does that and also writes geresh, gershayim and maqaf for an ASCII apostrophe (or ’) after a Hebrew letter, and a double quote (or ”) or hyphen between Hebrew letters. A colon stays a colon, since it cannot be told from a verse end, and no reader produces teamim. Word spans, number boxes, bidi runs, note references and list label spans move with the text, and `options.text_form` names the form.
+
 - **`--hw-nc-bundle` also loads NC readers in HeOCR's own reader format.** A local NC bundle whose `PINS.json` says `"format": "htr-vt-ctc"` holds an HTR-VT model, its alphabet and its priors. It is read by the same line reader as the Apache model, under the NC licence. The released `--hw-nc` model and the Mishkefet-format bundles behave as before.
 
 ## 0.4.22

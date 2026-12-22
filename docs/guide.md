@@ -902,6 +902,8 @@ print(doc.text)
 
 `join_paragraphs=False` (`--no-join-paragraphs`) keeps every line as it was read (by Tesseract or from the text layer), one to a line, in all three views.
 
+`text_form` (`--text-form`) chooses how the output text is spelled. `as_read`, the default, keeps it exactly as read: the record is unchanged. `nfc` applies Unicode NFC and writes Hebrew presentation forms (U+FB1D–U+FB4F) and the Yiddish ligatures װ ױ ײ as plain letters and marks (וו, וי, יי). `unicode` does that and also writes geresh (׳), gershayim (״) and maqaf (־) for an ASCII apostrophe (or ’) after a Hebrew letter, and a double quote (or ”) or hyphen between Hebrew letters. A colon stays a colon: it cannot be told from a verse end, so it never becomes sof pasuq. No reader produces teamim. Word spans and the other offsets into the text move with it, and `options.text_form` names the form.
+
 `heocr.validate(record)` checks a record (a dict) against the contract and returns a list of errors, which is empty when it is valid.
 
 Use up to eight workers for batches of independent image files. The iterator yields a
