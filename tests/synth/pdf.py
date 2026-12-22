@@ -162,7 +162,8 @@ def lines_block(texts: list[str], *, right: float = 545.0, top: float = 780.0, l
 
 
 def make_pdf(pages: list[PdfPage], *,
-             add_form: Callable[[dict[int, bytes], list[int], Callable[[bytes], int]], None] | None = None) -> bytes:
+             add_form: Callable[[dict[int, bytes], list[int], Callable[[bytes], int]], None] | None = None,
+             producer: str | None = None) -> bytes:
     objects: dict[int, bytes] = {}
     next_id = [3]
 
@@ -374,6 +375,10 @@ def make_pdf(pages: list[PdfPage], *,
             objects[page_id] = objects[page_id][:-2] + f" /Annots [{' '.join(links)}] >>".encode()
     if add_form is not None:
         add_form(objects, page_ids, new)
+    info = ""
+    if producer is not None:
+        info_id = new(f"<< /Producer ({producer}) /Creator ({producer}) >>".encode())
+        info = f" /Info {info_id} 0 R"
     out = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
     offsets = {}
     for oid in sorted(objects):
@@ -384,7 +389,7 @@ def make_pdf(pages: list[PdfPage], *,
     out += f"xref\n0 {size}\n0000000000 65535 f \n".encode()
     for oid in range(1, size):
         out += f"{offsets[oid]:010d} 00000 n \n".encode()
-    out += f"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    out += f"trailer\n<< /Size {size} /Root 1 0 R{info} >>\nstartxref\n{xref}\n%%EOF\n".encode()
     return bytes(out)
 
 
