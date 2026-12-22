@@ -1,6 +1,6 @@
 """Conservative margin roles and physical page order for paginated OCR and PDFs."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import replace
 from itertools import groupby
 import re
@@ -122,12 +122,20 @@ def apply(doc: Document) -> None:
     for block in doc.blocks:
         if block.page in pages:
             groups[block.page].append(block)
-    seen: dict[tuple[str, str], int] = defaultdict(int)
+    seen: dict[tuple[str, str], set[int]] = defaultdict(set)
     for i, blocks in groups.items():
         for key in _margin_keys(blocks, pages[i]):
-            seen[key] += 1
-    needed = max(2, -(-len(groups) // 2))  # on at least two pages, and on half the pages of a long document
-    repeated = {key for key, count in seen.items() if count >= needed}
+            seen[key].add(i)
+    sides = Counter(i % 2 for i in groups)
+
+    def repeats(found: set[int]) -> bool:
+        # On at least two pages, and on half the pages of a long document; a running head that alternates
+        # (the book's on one side, the chapter's on the other) is measured against the pages of its side.
+        sides_found = {i % 2 for i in found}
+        out_of = sides[sides_found.pop()] if len(sides_found) == 1 else len(groups)
+        return len(found) >= max(2, -(-out_of // 2))
+
+    repeated = {key for key, found in seen.items() if repeats(found)}
     ordered = {i: _arrange(blocks, pages[i], doc._rtl, repeated) for i, blocks in groups.items()}
     emitted = set()
     result = []
