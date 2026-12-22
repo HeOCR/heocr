@@ -305,7 +305,7 @@ class CliTest(unittest.TestCase):
             self.assertEqual(main([str(first), str(second), "--no-ocr", "-o", str(out)]), 1)
             self.assertEqual(main([str(first), "--no-ocr", "-o", str(out / "missing" / "one.txt")]), 1)
         self.assertEqual((out / "two.txt").read_text(encoding="utf-8"), "מסמך שני\n")
-        self.assertIn("heocr: one.pdf: ", err.getvalue().replace(str(first.parent) + "/", ""))
+        self.assertIn(f"heocr: {first}: ", err.getvalue())  # the name as given, on every platform
 
 
 if __name__ == "__main__":
