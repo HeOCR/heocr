@@ -3358,17 +3358,53 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         if handwriting_page.read_notebook(doc, image, record, scale, notebook):
             return
     before = copy.deepcopy(signals), list(flags)
-    _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+    abstained = _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options) == 0
+    degrees = _hw_page_turn(doc, first, image, abstained, automatic, manuscript)
+    hw_image = orientation.turned(image, degrees) if degrees else image
+    turned = {"turned": degrees} if degrees else {}  # an upright page is reconsidered exactly as before
+    if degrees:
+        # The page lies the way print read it (or the handwriting segmenter found its lines): judge and read it so.
+        printed = doc.pages[-1].signals
+        printed["hw_page_turn_degrees"] = degrees
+        judged = automatic and handwriting_page.gate(doc, hw_image, printed)
+        gated = {}
+        judged_manuscript = (manuscript is not None and "form_registration" not in signals
+                             and handwriting_page.with_page_reader(doc, manuscript, handwriting_page.gate, hw_image, gated))
     if judged:
-        handwriting_page.reconsider(doc, image, scale, first, before, text.chars_total)
+        handwriting_page.reconsider(doc, hw_image, scale, first, before, text.chars_total, **turned)
     if judged_manuscript:
-        handwriting_page.reconsider_manuscript(doc, image, scale, first, before, text.chars_total, gated["hw_page_auto"])
+        handwriting_page.reconsider_manuscript(doc, hw_image, scale, first, before, text.chars_total, gated["hw_page_auto"],
+                                               **turned)
+    if degrees and len(doc.pages) == first[2] + 1 and doc.pages[-1].signals.get("hw_page_auto", {}).get("routed"):
+        _unquarter_records(doc, first[0], first[1], index, degrees, (image.width / scale, image.height / scale))
+        doc.pages[-1].signals["hw_page_turn_degrees"] = degrees
+        doc.pages[-1].flags.append("hw_page_turned")
+
+
+def _hw_page_turn(doc: Document, first, image, abstained: bool, automatic: bool, manuscript) -> int:
+    """The quarter or half turn a page's handwriting hypotheses are judged in: print's, when print turned the page,
+    with a quarter turn checked against the opposite one (``handwriting_page.quarter_check``); when print tried the
+    turns and none read far better (it abstained), the handwriting segmenter's (``handwriting_page.segmenter_turn``);
+    else 0, the page as it stands."""
+    if not (automatic or manuscript is not None) or len(doc.pages) != first[2] + 1 or doc.pages[-1].route != "ocr" or time_up(doc):
+        return 0
+    printed = doc.pages[-1]
+    reader = manuscript if manuscript is not None else doc._hw_page_auto if automatic else None
+    from heocr import handwriting_page
+
+    if "ocr_page_turned" in printed.flags:
+        degrees = int(printed.signals.get("ocr_page_turn_degrees") or 0)
+        return degrees if reader is None else handwriting_page.quarter_check(doc, reader, image.convert("L"), degrees)
+    if not abstained or reader is None:
+        return 0
+    return handwriting_page.segmenter_turn(doc, reader, image.convert("L"))
 
 
 def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-                    rendered=None, **options) -> None:
+                    rendered=None, **options) -> int | None:
     """Read a page by OCR; when it does not read well as it stands, try it on its side and on its head, and read it
-    again the way one of those turns reads far better (``heocr.ocr.orientation``)."""
+    again the way one of those turns reads far better (``heocr.ocr.orientation``). Returns the turn taken, 0 when the
+    turns were tried and none read far better, None when they were not tried."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     asked = (doc._ocr_settings or {}).get("try_turns")
     route = copy.deepcopy(doc._route)
@@ -3379,22 +3415,25 @@ def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, 
             or "few_text_marks" in signals  # a page number and nothing more: there is too little to tell its other turns by
             or orientation.page_stands(doc.blocks[first_block:], _mostly_unread(doc.pages[-1], doc.unread[first_unread:]))
             or time_up(doc)):
-        return
+        return None
     engine = engine_for(doc)
     if engine is None or engine.psm != 3:
-        return
+        return None
     if rendered is None:
         rendered = _render(page)
         if rendered[1] * 72 < RENDER_DPI:
             flags = flags + ["render_dpi_reduced"]
     turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc))
-    if turn is None or not turn[0]:
-        return
+    if turn is None:
+        return None
+    if not turn[0]:
+        return 0
     del doc.blocks[first_block:]
     del doc.unread[first_unread:]
     del doc.pages[first_page:]
     doc._route = route  # an automatic model choice is made from the turned page, not from the noise before it
     _ocr_page_kept(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn, **options)
+    return turn[0]
 
 
 def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
@@ -4421,7 +4460,16 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             flags = flags + ["render_dpi_reduced"]
         record = Page(index, width, height, page_class, "ocr", dict(signals),
                       {"chars_total": text.chars_total}, list(flags))
-        if read_handwriting(doc, image, record, scale):
+        degrees = 0
+        if whole_page:  # print's turn when it chose one, else the handwriting segmenter's (``segmenter_turn``)
+            degrees = (handwriting_page.quarter_check(doc, doc._handwriting, image.convert("L"), turn[0]) if turn is not None
+                       else handwriting_page.segmenter_turn(doc, doc._handwriting, image.convert("L")))
+        first_block, first_unread = len(doc.blocks), len(doc.unread)
+        if read_handwriting(doc, orientation.turned(image, degrees) if degrees else image, record, scale):
+            if degrees:
+                _unquarter_records(doc, first_block, first_unread, index, degrees, (image.width / scale, image.height / scale))
+                record.signals["hw_page_turn_degrees"] = degrees
+                record.flags.append("hw_page_turned")
             return
         flags = record.flags
         rendered = image, scale
