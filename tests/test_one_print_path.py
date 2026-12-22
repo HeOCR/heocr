@@ -1,7 +1,9 @@
-"""One page path for all print: the per-page pointed probe and the letter-gated pass (invented images and strings)."""
+"""One page path for all print: the per-page pointed probe and the marks put onto the first reading (invented images and strings)."""
+import os
+import unicodedata
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -10,6 +12,7 @@ from heocr.models import LINE_READER
 from heocr.ocr import crnn, pieces as found
 from heocr.ocr.crnn import LineReading
 from heocr.ocr.tesseract import OcrLine, OcrWord
+from tests.test_pointed_marks import ALPHABET, frames_of, model_view
 
 PLAIN = "הילד הלך לגן עם אמא"
 POINTED = "הַיֶּלֶד הָלַךְ לַגַּן עִם אִמָּא"
@@ -18,15 +21,25 @@ OTHER_LETTERS = "הַיֶּלֶד הָלַךְ לַגַּן עִם אַבָּא"
 
 
 class _Reader:
-    """A line reader that reads every crop as the next text it was given, with the confidence given."""
+    """A pointed line reader: ``read_many`` (the probe) reads every crop as the next of ``texts``; ``frames_many`` gives,
+    for every crop, the frames of a model that sees the next of ``seen`` (logical pointed text)."""
 
-    def __init__(self, texts, confidence=0.9, sha=LINE_READER.sha256):
-        self.texts, self.confidence, self.sha256, self.crops = list(texts), confidence, sha, []
-        self.alphabet = frozenset(POINTED + OTHER_LETTERS + " 0123456789")
+    def __init__(self, texts, seen=(), confidence=0.9, sha=LINE_READER.sha256):
+        self.texts, self.seen, self.confidence, self.sha256, self.crops = list(texts), list(seen), confidence, sha, []
+        self.alphabet = ALPHABET
 
     def read_many(self, crops, **options):
         self.crops.append([crop.size for crop in crops])
-        return [LineReading(self.texts.pop(0), confidence=self.confidence) for _ in crops]
+        out = [self.texts.pop(0) for _ in crops]
+        return [text if isinstance(text, LineReading) else LineReading(text, confidence=self.confidence) for text in out]
+
+    def frames_many(self, crops, **options):
+        self.crops.append([crop.size for crop in crops])
+        return [frames_of(model_view(self.seen.pop(0))) for _ in crops]
+
+
+def nfd(texts):
+    return [unicodedata.normalize("NFD", text) for text in texts]
 
 
 def _doc(on=True):
@@ -65,65 +78,191 @@ class ProbeTest(unittest.TestCase):
 
 
 class PassTest(unittest.TestCase):
-    def _page(self, firsts, seconds, confidence=0.9, doc=None):
+    def _page(self, firsts, probe, seen=(), doc=None):
         doc = doc or _doc()
-        reader = _Reader(seconds, confidence)
+        reader = _Reader(probe, seen)
         with patch.object(crnn, "_local_pointed_reader", lambda d: reader):
-            chosen, signal = crnn.pointed_page(doc, _crop, firsts)
-        return doc, reader, chosen, signal
+            texts, signal = crnn.pointed_page(doc, _crop, firsts)
+        return doc, reader, texts, signal
 
     def test_no_marks_change_nothing_and_read_only_the_probe(self):
-        firsts = [(PLAIN, 0.8)] * 8
-        doc, reader, chosen, signal = self._page(firsts, [PLAIN] * 5)
-        self.assertEqual((chosen, signal, doc.flags), ([None] * 8, None, []))
+        firsts = [PLAIN] * 8
+        doc, reader, texts, signal = self._page(firsts, [PLAIN] * 5)
+        self.assertEqual((texts, signal, doc.flags), (firsts, None, []))
         self.assertEqual([len(sizes) for sizes in reader.crops], [5])
 
-    def test_letter_gate_takes_marks(self):
-        firsts = [(PLAIN, 0.8)] * 6 + [("שלום", 0.8)]
-        doc, reader, chosen, signal = self._page(firsts, [POINTED] * 5 + [POINTED] * 6 + ["שָׁלוֹם"])
-        self.assertEqual([c.text if c else None for c in chosen], [POINTED] * 6 + ["שָׁלוֹם"])
-        self.assertEqual([len(sizes) for sizes in reader.crops], [5, 7])  # the probe, then every line
+    def test_marks_go_onto_every_line(self):
+        firsts = [PLAIN] * 6 + ["שלום"]
+        doc, reader, texts, signal = self._page(firsts, [POINTED] * 5, [POINTED] * 6 + ["שָׁלוֹם"])
+        self.assertEqual(nfd(texts), nfd([POINTED] * 6 + ["שָׁלוֹם"]))
+        self.assertEqual([len(sizes) for sizes in reader.crops], [5, 7])  # the probe, then every line's frames
         self.assertEqual(doc.flags, ["pointed_lines_reread"])
-        self.assertEqual((signal["lines"], signal["taken_same_letters"], signal["taken_by_confidence"]), (7, 7, 0))
+        self.assertEqual((signal["lines"], signal["lines_constrained"], signal["lines_left"]), (7, 7, 0))
+        self.assertEqual(signal["marks_added"], 6 * 14 + 3)
+        self.assertGreater(signal["mean_align"], crnn.LINE_ALIGN_MIN)
         self.assertEqual(signal["probe_lines"], 5)
 
-    def test_other_letters_need_a_clearly_surer_reading(self):
-        for first, taken in ((0.80, True), (0.86, False), (None, False)):
-            with self.subTest(first=first):
-                firsts = [(PLAIN, 0.5)] * 5 + [(PLAIN, first)]
-                _, _, chosen, _ = self._page(firsts, [POINTED] * 5 + [POINTED] * 5 + [OTHER_LETTERS], confidence=0.9)
-                self.assertEqual(chosen[5] is not None, taken)
-                self.assertEqual(chosen[0].text, POINTED)
-
-    def test_numbers_and_empty_readings_never_come_from_the_arbitration(self):
-        firsts = [(PLAIN, 0.5)] * 5 + [("סעיף 12 לחוק", 0.1), ("סעיף לחוק", 0.1), ("אבג", 0.1)]
-        _, _, chosen, _ = self._page(firsts, [POINTED] * 5 + [POINTED] * 5 + ["סָעִיף 13 לַחוֹק", " ", "אבג"])
-        self.assertEqual(chosen[5:], [None, None, None])
+    def test_the_pointed_reader_never_changes_letters(self):
+        firsts = [PLAIN] * 5 + [PLAIN, "סעיף 12, לחוק", "אבג"]
+        seen = [POINTED] * 5 + [OTHER_LETTERS, "סָעִיף 13 לַחוֹק", "קַקַק"]
+        _, _, texts, signal = self._page(firsts, [POINTED] * 5, seen)
+        self.assertEqual([crnn._strip_marks(text) for text in texts], firsts)
+        self.assertEqual(nfd(texts[5:7]), nfd(["הַיֶּלֶד הָלַךְ לַגַּן עִם אַמא", "סָעִיף 12, לַחוֹק"]))  # מ unseen: no marks
+        self.assertEqual(texts[7], "אבג")  # the pointed model sees other letters: the line stays
+        self.assertEqual((signal["lines_constrained"], signal["lines_left"]), (7, 1))
 
     def test_off_without_the_reader_option_or_default_mode(self):
-        firsts = [(PLAIN, 0.8)] * 5
-        for doc, reader in ((_doc(), None), (_doc(on=False), _Reader([POINTED] * 10))):
+        firsts = [PLAIN] * 5
+        for doc, reader in ((_doc(), None), (_doc(on=False), _Reader([POINTED] * 5, [POINTED] * 5))):
             with self.subTest(on=doc._pointed_pass), patch.object(crnn, "_local_pointed_reader", lambda d: reader):
-                self.assertEqual(crnn.pointed_page(doc, _crop, firsts), ([None] * 5, None))
+                self.assertEqual(crnn.pointed_page(doc, _crop, firsts), (firsts, None))
         doc = _doc()
         doc.options["crnn"] = {"pointed_lines": False}
-        self.assertEqual(self._page(firsts, [POINTED] * 10, doc=doc)[2:], ([None] * 5, None))
+        self.assertEqual(self._page(firsts, [POINTED] * 5, [POINTED] * 5, doc=doc)[2:], (firsts, None))
 
-    def test_scan_lines_keep_the_modern_reading_when_marks_do_not_appear(self):
+
+class ArbitrateTest(unittest.TestCase):
+    """The experimental "arbitrate" arm: the pointed reader's own line replaces the marked first reading only where (a) it
+    is surer by the margin, (b) sure in itself and (c) its Hebrew letters are as many, give or take one."""
+
+    def _line(self, first_sure, second, second_sure, mode="arbitrate", env=None):
         doc = _doc()
-        lines = [SimpleNamespace(text=PLAIN, _words=((PLAIN, 80.0),))] * 5
-        readings = [LineReading(PLAIN, confidence=0.8)] * 4 + [None]
-        with patch.object(crnn, "_local_pointed_reader", lambda d: _Reader([PLAIN] * 5)):
-            self.assertIsNone(crnn._pointed_page_lines(doc, _Reader([]), Image.new("L", (50, 50)), [(0, 0, 9, 9)] * 5,
-                                                       lines, readings))
+        if mode:
+            doc.options["crnn"] = {"pointed_letters": mode}
+        firsts = [PLAIN] * 6
+        reader = _Reader([POINTED] * 5 + [LineReading(POINTED, confidence=0.5)] * 5 + [LineReading(second, confidence=second_sure)],
+                         [POINTED] * 6)
+        with patch.object(crnn, "_local_pointed_reader", lambda d: reader), patch.dict(os.environ, env or {}):
+            texts, signal = crnn.pointed_page(doc, _crop, firsts, [0.5] * 5 + [first_sure])
+        return texts[5], signal
+
+    def test_all_three_take_the_pointed_reading(self):
+        text, signal = self._line(0.80, OTHER_LETTERS, 0.95)
+        self.assertEqual(text, OTHER_LETTERS)
+        self.assertEqual(signal["lines_arbitrated"], 1)
+        self.assertEqual(self._line(0.80, OTHER_LETTERS, 0.95, mode=None, env={"HEOCR_POINTED_LETTERS": "arbitrate"})[0],
+                         OTHER_LETTERS)
+
+    def test_each_condition_blocks(self):
+        longer = OTHER_LETTERS + " שלו"
+        for name, first_sure, second, second_sure in (("a: not surer by the margin", 0.92, OTHER_LETTERS, 0.95),
+                                                      ("a: no first confidence", None, OTHER_LETTERS, 0.95),
+                                                      ("b: not sure in itself", 0.50, OTHER_LETTERS, 0.85),
+                                                      ("c: three letters more", 0.50, longer, 0.99)):
+            with self.subTest(name):
+                text, signal = self._line(first_sure, second, second_sure)
+                self.assertEqual(nfd([text]), nfd([POINTED]))  # the constrained line, letters as first read
+                self.assertEqual(signal["lines_arbitrated"], 0)
+        self.assertEqual(self._line(0.5, PLAIN[:-1] + "ה", 0.99)[0], PLAIN[:-1] + "ה")  # one letter other: (c) holds
+
+    def test_keep_is_the_default(self):
+        for mode in (None, "keep", "anything"):
+            with self.subTest(mode=mode):
+                text, signal = self._line(0.80, OTHER_LETTERS, 0.95, mode=mode)
+                self.assertEqual(nfd([text]), nfd([POINTED]))
+                self.assertNotIn("lines_arbitrated", signal)
+
+
+class UnionTest(unittest.TestCase):
+    """The experimental "union" arm: arm C plus the modern line reader's own dagesh where both readings have the letter."""
+
+    def test_dagesh_only_on_agreeing_letters(self):
+        # The modern reader reads "בּית" for the first "בית ספר": its dagesh goes onto the bet.
+        self.assertEqual(crnn.union_dagesh("בית ספר", "בּית"), ("בּית ספר", 1))
+        text, added = crnn.union_dagesh("בַית", "כּית")  # a kaf where the first reading has bet: no letter match there
+        self.assertEqual((text, added), ("בַית", 0))
+        self.assertEqual(crnn.union_dagesh("שָׁבת", "שבּת"), ("שָׁבּת", 1))  # the same letters, its dagesh on the bet
+        self.assertEqual(nfd([crnn.union_dagesh("בַית", "בַּית")[0]]), nfd(["בַּית"]))  # in canonical order
+
+    def test_never_on_het_ayin_rafe_or_a_letter_with_dagesh(self):
+        self.assertEqual(crnn.union_dagesh("חעב", "חּעּב"), ("חעב", 0))
+        self.assertEqual(crnn.union_dagesh("ב\u05bfת", "בּת"), ("ב\u05bfת", 0))
+        self.assertEqual(crnn.union_dagesh("בּת", "בּת"), ("בּת", 0))
+        self.assertEqual(crnn.union_dagesh("בת", None), ("בת", 0))
+
+    def test_letters_never_change(self):
+        for text, modern in (("סעיף 12, (בית) AB", "סעיּף 13 בּית"), ("é בית", "בּית"), ("", "בּ")):
+            self.assertEqual(crnn._strip_marks(crnn.union_dagesh(text, modern)[0]), crnn._strip_marks(text))
+
+    def _page(self, probe, mode="union"):
+        doc = _doc()
+        doc.options["crnn"] = {"pointed_letters": mode}
+        reader = _Reader(probe, [POINTED.replace("\u05bc", "")] * 6)  # the pointed model sees no dagesh
+        modern = _Reader([PLAIN.replace("גן", "גּן")] * 6)
+        with (patch.object(crnn, "_local_pointed_reader", lambda d: reader),
+              patch.object(crnn, "line_reader_for", lambda d, model: modern)):
+            texts, signal = crnn.pointed_page(doc, _crop, [PLAIN] * 6)
+        return texts, signal
+
+    def test_a_photo_page_reads_the_modern_reader_where_the_probe_fired(self):
+        texts, signal = self._page([POINTED] * 5)
+        self.assertEqual(nfd(texts), nfd([POINTED.replace("\u05bc", "").replace("גַ", "גַּ")] * 6))
+        self.assertEqual(signal["dagesh_added"], 6)
+        self.assertEqual(self._page([PLAIN] * 5), ([PLAIN] * 6, None))  # no probe, no dagesh
+        self.assertNotIn("dagesh_added", self._page([POINTED] * 5, mode="keep")[1])
+
+
+class ScanPageTest(unittest.TestCase):
+    """Through ``read_page_lines``: the marks go onto the lines as the page settled them, last."""
+
+    def _read(self, modern, probe, seen, tesseract=None, mode=None):
+        from heocr.contract import Block, Line
+
+        tesseract = tesseract or modern
+        lines = [Line(text, [10, 20 * i, 90, 20 * i + 12], _words=tuple((word, 80.0) for word in text.split()))
+                 for i, text in enumerate(tesseract)]
+        block = Block("text", "\n".join(tesseract), page=0, bbox=[10, 0, 90, 200], lines=lines, source="ocr",
+                      ocr={"engine": "tesseract", "words": 7, "mean_confidence": 91.0})
+        reader = Mock(sha256=LINE_READER.sha256, version="test", alphabet=ALPHABET, convention_aware=False)
+        reader.read_many.return_value = [LineReading(text, confidence=0.9) for text in modern]
+        doc = _doc()
+        if mode:
+            doc.options["crnn"] = {"pointed_letters": mode}
+        doc._crnn, doc.unread = reader, []
+        pointed = _Reader(probe, seen)
+        with patch.object(crnn, "_local_pointed_reader", lambda d: pointed):
+            crnn.read_page_lines(doc, [block], Image.new("L", (100, 220), 255), 1.0)
+        return doc, block, pointed
+
+    def test_a_pointed_page_gets_marks_and_keeps_its_letters(self):
+        doc, block, pointed = self._read([PLAIN] * 4 + ["סעיף 12 לחוק"], [POINTED] * 5, [POINTED] * 4 + ["סָעִיף 12 לַחוֹק"])
+        self.assertEqual(nfd(line.text for line in block.lines), nfd([POINTED] * 4 + ["סָעִיף 12 לַחוֹק"]))
+        self.assertEqual(block.text, "\n".join(line.text for line in block.lines))
+        self.assertEqual(doc._pointed_probe["lines_constrained"], 5)
+        self.assertIn("pointed_lines_reread", doc.flags)
+
+    def test_union_takes_the_modern_readings_dagesh_on_scan_pages(self):
+        modern = [PLAIN.replace("גן", "גּן")] * 5
+        doc, block, _ = self._read(modern, [POINTED] * 5, [POINTED.replace("\u05bc", "")] * 5, tesseract=[PLAIN] * 5, mode="union")
+        self.assertEqual(nfd(line.text for line in block.lines), nfd([POINTED.replace("\u05bc", "").replace("גַ", "גַּ")] * 5))
+        self.assertEqual(doc._pointed_probe["dagesh_added"], 5)
+        # No probe: the older rule for lines the modern reader marked, always arm C; the pointed model sees no marks there.
+        doc, block, _ = self._read(modern, [PLAIN] * 5, [PLAIN] * 5, tesseract=[PLAIN] * 5, mode="union")
+        self.assertEqual([line.text for line in block.lines], [PLAIN] * 5)
         self.assertIsNone(doc._pointed_probe)
-        with patch.object(crnn, "_local_pointed_reader", lambda d: _Reader([POINTED] * 10)):
-            out = crnn._pointed_page_lines(doc, _Reader([]), Image.new("L", (50, 50)), [(0, 0, 9, 9)] * 5, lines, readings)
-        self.assertEqual([r.text for r in out], [POINTED] * 5)  # a line the modern reader left to Tesseract too
-        self.assertEqual(out[0].confidence, 0.8)  # a reading that only gained marks keeps its own scores
-        self.assertEqual(doc._pointed_probe["taken_same_letters"], 5)
-        other = _Reader([], sha="0" * 64)
-        self.assertIsNone(crnn._pointed_page_lines(doc, other, Image.new("L", (9, 9)), [(0, 0, 5, 5)], lines[:1], readings[:1]))
+
+    def test_a_page_without_marks_reads_as_before(self):
+        doc, block, pointed = self._read([PLAIN] * 5, [PLAIN] * 5, [])
+        self.assertEqual([line.text for line in block.lines], [PLAIN] * 5)
+        self.assertIsNone(doc._pointed_probe)
+        self.assertEqual([len(sizes) for sizes in pointed.crops], [5])  # the probe alone
+
+    def test_the_older_rule_adds_marks_to_lines_the_modern_reader_saw_marks_in(self):
+        doc = _doc(on=False)
+        modern = ["בַית ספר", "שלום לכם"]
+        from heocr.contract import Block, Line
+
+        lines = [Line(text, [10, 20 * i, 90, 20 * i + 12], _words=()) for i, text in enumerate(modern)]
+        block = Block("text", "\n".join(modern), page=0, bbox=[10, 0, 90, 200], lines=lines, source="ocr", ocr={})
+        reader = Mock(sha256=LINE_READER.sha256, version="test", alphabet=ALPHABET, convention_aware=False)
+        reader.read_many.return_value = [LineReading(text, confidence=0.9) for text in modern]
+        doc._crnn, doc.unread = reader, []
+        pointed = _Reader([], ["בַּיִת סֵפֶר"])
+        with patch.object(crnn, "_local_pointed_reader", lambda d: pointed):
+            crnn.read_page_lines(doc, [block], Image.new("L", (100, 220), 255), 1.0)
+        self.assertEqual(nfd(line.text for line in block.lines), nfd(["בַּיִת סֵפֶר", "שלום לכם"]))  # only the marked line
+        self.assertEqual(doc.flags, ["pointed_lines_reread"])
+        self.assertIsNone(doc._pointed_probe)
 
 
 class PhotoTest(unittest.TestCase):
@@ -135,19 +274,20 @@ class PhotoTest(unittest.TestCase):
                 for i, piece in enumerate(tilted)]
         gray = image.convert("L")
         expected = [found.cut(gray, piece, found._near(tilted, i), 255)[0].size for i, piece in enumerate(tilted)]
-        reader = _Reader([POINTED] * 5 + [POINTED] * 6)
+        reader = _Reader([POINTED] * 5, [POINTED] * 6)
         doc = _doc()
         with patch.object(crnn, "_local_pointed_reader", lambda d: reader):
             out, signal = crnn.pointed_pieces(doc, image, tilted, read)
         self.assertEqual(reader.crops[1], expected)  # the straightened piece, not a crop of its box
         self.assertNotEqual(expected[0], tuple(int(v) for v in (tilted[0].bbox()[2] - tilted[0].bbox()[0],
                                                                 tilted[0].bbox()[3] - tilted[0].bbox()[1])))
-        self.assertEqual([line.text for line, _ in out], [POINTED] * 6)
+        self.assertEqual(nfd(line.text for line, _ in out), nfd([POINTED] * 6))
         self.assertEqual([i for _, i in out], list(range(6)))
         line = out[0][0]
+        self.assertEqual(nfd(w.text for w in line.words), nfd(POINTED.split()))
         self.assertEqual([w.bbox for w in line.words], [w.bbox for w in read[0][0].words])  # each word keeps its box
         self.assertEqual(line.confidences, [70.0] * 5)
-        self.assertEqual(signal["taken_same_letters"], 6)
+        self.assertEqual(signal["lines_constrained"], 6)
 
     def test_unpointed_photo_and_missing_reader_leave_the_reading(self):
         piece = found.Piece((100.0, 40.0), 150.0, 20.0, 0.0)

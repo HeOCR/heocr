@@ -200,9 +200,9 @@ def extract(
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
     With the default model and the pointed line reader installed (``--download-model pointed``), every page read
-    by OCR is probed: five of its lines are read by the pointed line reader, and where marks appear every line is,
-    taking the pointed reading where its letters are the first reading's, or where it is clearly surer (document flag
-    ``pointed_lines_reread``, page signal ``ocr_pointed_lines``). Without that reader, raster pages with sustained
+    by OCR is probed: five of its lines are read by the pointed line reader, and where marks appear every line gets
+    its marks from the pointed model's frames, aligned to the letters as first read, which never change (document
+    flag ``pointed_lines_reread``, page signal ``ocr_pointed_lines``). Without that reader, raster pages with sustained
     vowel marks (a sample of up to three pages) are read with the pointed model when it is installed
     (``model_route.reason`` is ``sustained_vowel_marks``); without it, the route record suggests installing it.
     Set ``ocr_pointed=False`` to keep the default model and skip both.
