@@ -323,5 +323,17 @@ class BracketRepairOnceTest(unittest.TestCase):
         self.assertEqual([(b.text, list(b.repairs), sorted(b.flags)) for b in doc.blocks], once)
 
 
+class LatinEndMarkTest(unittest.TestCase):
+    def test_a_mark_that_ends_latin_words_in_brackets(self) -> None:
+        # In an RTL paragraph the mark is shown at the left end of the words, inside the brackets.
+        for drawn, expected in (("(++C)", "(C++)"), ("(.Oak Ltd)", "(Oak Ltd.)"), ("(.Oak et al)", "(Oak et al.)"),
+                                ("(.NET)", "(.NET)"), ("(.NET Core)", "(.NET Core)"), ("(Oak Ltd)", "(Oak Ltd)")):
+            with self.subTest(expected=expected):
+                atoms = visual("קדבנ", WORD_SPACE, *(part for word in drawn.split() for part in (word, WORD_SPACE)), "יוסינ")
+                for atom in atoms:
+                    atom.run = (1, 1)
+                self.assertEqual(text(atoms), f"ניסוי {expected} נבדק")
+
+
 if __name__ == "__main__":
     unittest.main()
