@@ -73,8 +73,16 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install ".[test]"
       # Offline fixture tests only: no downloads, no services, no external programs.
-      - if: runner.os != 'macOS'
+      # Main, tags, on demand and full-ci keep the serial run.
+      - if: runner.os != 'macOS' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
         run: python -m unittest discover -s tests -t .
+      # Light set (a pull request): the same suites, whole, spread over the runner's 4 cores (public repo: 4 vCPU on
+      # ubuntu and windows) with the same module runner the Macs use.
+      - if: runner.os != 'macOS' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+        env:
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
+        run: python -m scripts.ci_unittest --workers 4
       # Divide whole suites between two Macs and bound nested thread pools.
       - if: runner.os == 'macOS'
         env:
