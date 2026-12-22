@@ -279,3 +279,27 @@ class ChartTextTest(unittest.TestCase):
     def test_chart_without_a_readable_part_stays_unread(self) -> None:
         doc = heocr.extract(Deck(slides=[Slide([chart()])]).build(), ocr=False)
         self.assertEqual([u.reason for u in doc.unread], ["chart_not_read"])
+
+    def test_literal_series_names_and_multi_level_categories_are_read(self) -> None:
+        def pts(values):
+            return f'<c:ptCount val="{len(values)}"/>' + "".join(f'<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>' for i, v in enumerate(values))
+
+        categories = (
+            '<c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:ptCount val="3"/>'
+            "<c:lvl>" + "".join(f'<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>' for i, v in enumerate(["צפון", "דרום", "מרכז"])) + "</c:lvl>"
+            '<c:lvl><c:pt idx="0"><c:v>2024</c:v></c:pt><c:pt idx="2"><c:v>2025</c:v></c:pt></c:lvl>'
+            "</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>"
+        )
+        series = (
+            f'<c:ser><c:idx val="0"/><c:tx><c:v>הכנסות</c:v></c:tx>{categories}'
+            f'<c:val><c:numRef><c:numCache>{pts(["5", "7", "9"])}</c:numCache></c:numRef></c:val></c:ser>'
+        )
+        xml = (
+            '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart>'
+            f"<c:plotArea><c:barChart>{series}</c:barChart></c:plotArea></c:chart></c:chartSpace>"
+        )
+        doc = heocr.extract(Deck(slides=[Slide([chart()], chart_xml=xml)]).build(), ocr=False)
+        table = next(b for b in doc.blocks if b.kind == "table")
+        self.assertEqual([[c.text for c in row] for row in table.cells],
+                         [["", "הכנסות"], ["2024 צפון", "5"], ["2024 דרום", "7"], ["2025 מרכז", "9"]])

@@ -43,7 +43,8 @@ def _cache(ref) -> list[str]:
         literal = next((e for e in ref.iter() if e.tag in (C + "strLit", C + "numLit")), None)
         cache = literal
     if cache is None:
-        return []
+        multi = next((e for e in ref.iter() if e.tag == C + "multiLvlStrCache"), None)
+        return _multi_level(multi) if multi is not None else []
     count = cache.find(C + "ptCount")
     size = int(count.get("val", "0")) if count is not None and (count.get("val") or "").isdigit() else 0
     points: dict[int, str] = {}
@@ -54,6 +55,32 @@ def _cache(ref) -> list[str]:
             points[int(index)] = (value.text or "").strip()
     size = max(size, max(points, default=-1) + 1)
     return [points.get(i, "") for i in range(size)]
+
+
+def _multi_level(cache) -> list[str]:
+    """Multi-level categories (``c:multiLvlStrCache``): each leaf label after the labels of the groups
+    it is in, outermost first. The first ``c:lvl`` is the leaves; a group label holds from its index
+    until the next label of its level."""
+    levels = []
+    for lvl in cache.findall(C + "lvl"):
+        points = {}
+        for pt in lvl.findall(C + "pt"):
+            index, value = pt.get("idx", ""), pt.find(C + "v")
+            if index.isdigit() and value is not None:
+                points[int(index)] = (value.text or "").strip()
+        levels.append(points)
+    if not levels:
+        return []
+    count = cache.find(C + "ptCount")
+    size = int(count.get("val", "0")) if count is not None and (count.get("val") or "").isdigit() else 0
+    size = max(size, max(levels[0], default=-1) + 1)
+    labels = [[levels[0].get(i, "")] for i in range(size)]
+    for points in levels[1:]:
+        current = ""
+        for i in range(size):
+            current = points.get(i, current)
+            labels[i].insert(0, current)
+    return [" ".join(part for part in parts if part) for parts in labels]
 
 
 def read_chart(root) -> Chart:
@@ -75,7 +102,8 @@ def read_chart(root) -> Chart:
     for ser in plot.iter(C + "ser"):
         if not chart.categories:
             chart.categories = _cache(ser.find(C + "cat")) or _cache(ser.find(C + "xVal"))
-        name = " ".join(_cache(ser.find(C + "tx")))
+        tx = ser.find(C + "tx")
+        name = (" ".join(_cache(tx)) or (tx.findtext(C + "v") or "").strip()) if tx is not None else ""  # a reference, or a literal c:v
         values = _cache(ser.find(C + "val")) or _cache(ser.find(C + "yVal"))
         chart.series.append((name, values))
     return chart
