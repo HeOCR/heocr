@@ -10,6 +10,7 @@ from dataclasses import replace
 from heocr.ocr.regions import INK_LEVEL, paper_level
 from heocr.pdf.ocrtables import (CELL_INSET_PT, FAINT_DARK_SHARE, FAINT_INK_DELTA, FAINT_INNER_DELTA, _tables_at, cell_crop,
                                  cell_has_faint_ink, cell_has_ink, image_rulings, tables_in)
+from heocr.pdf.regiontext import REDACTION_PAD_PT, blank_boxes, redacted_cells
 from heocr.pdf.tables import INSIDE, MIN_GAP, SNAP, WORD_GAP, Rule, Table, find_tables
 
 
@@ -118,13 +119,16 @@ def mark_ink(gray, scale, found):
     """Attach the same cell ink evidence to ordinary and recovered grids."""
     found = [_refine_columns(gray, scale, t) for t in found]
     ink = PageInk(gray, scale)
+    # A blacked-out box is not ink that someone could still read: the cell says so itself.
+    redactions = redacted_cells(gray, scale, found)
+    clear = blank_boxes(gray, redactions, max(2, round(REDACTION_PAD_PT * scale))) if redactions else gray
     for table in found:
         table.ink = ink
         for row in table.rows:
             for cell in row:
                 if not cell["placeholder"]:
                     # Whether the image has ink in the cell: an empty layer cell is then told from a blank one.
-                    crop = cell_crop(gray, cell["box"], scale)
+                    crop = cell_crop(clear, cell["box"], scale)
                     cell["ink"] = crop is not None and (cell_has_ink(crop) or cell_has_faint_ink(crop))
     return found, (["ocr_layer_image_tables"] if found else [])
 

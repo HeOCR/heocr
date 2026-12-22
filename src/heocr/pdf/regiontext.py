@@ -146,6 +146,9 @@ REDACTION_MIN_FILL = .7  # of its bounding box: a rectangle or a few joined ones
 REDACTION_MAX_STD = 20  # grey levels over the fill: flat, as a photo's dark parts are not
 REDACTION_RIM_PT = 2  # the rim around the box, in points
 REDACTION_RIM_PAPER = .7  # of the rim is paper: a box drawn on the page, not the dark part of a picture
+REDACTION_CELL_SIDE = .75  # of the least side: how much of a box lies in a table cell for the cell to be redacted
+REDACTION_WHOLE_CELL = .9  # of a cell's area dark: the cell's own fill, not a box drawn over its text
+REDACTION_PAD_PT = .75  # a blacked-out box is blanked this far beyond its fill, past its soft edge
 REDACTION_MAX_SHARE = .25  # of the image: a larger dark area is a picture, not a blacked-out field
 
 
@@ -244,6 +247,26 @@ def blank_boxes(gray, boxes, pad):
     for x0, y0, x1, y1 in boxes:
         draw.rectangle([x0 - pad, y0 - pad, x1 + pad - 1, y1 + pad - 1], fill=level if out.mode == "L" else (level,) * len(out.mode))
     return out
+
+
+def redacted_cells(gray, scale, grids):
+    """Marks each cell of ``grids`` that holds a blacked-out box (``cell["redacted"]``), and returns the parts of the boxes
+    inside those cells, in pixels: nothing in them can be read. A cell that is dark from edge to edge is not marked: that is
+    as well the design of the table."""
+    found = solid_dark_boxes(gray, scale) if grids else []
+    inside = []
+    for cell in (cell for grid in grids for row in grid.rows for cell in row if found and cell["box"]):
+        x0, y0, x1, y1 = (v * scale for v in cell["box"])
+        for a, b, c, d in found:
+            part = [max(a, x0), max(b, y0), min(c, x1), min(d, y1)]
+            width, height = part[2] - part[0], part[3] - part[1]
+            if min(width, height) < REDACTION_CELL_SIDE * REDACTION_MIN_SIDE_PT * scale:
+                continue
+            if width * height >= REDACTION_WHOLE_CELL * (x1 - x0) * (y1 - y0):
+                continue
+            cell["redacted"] = True
+            inside.append([round(v) for v in part])
+    return inside
 
 
 def _clear_of(band, covered):
