@@ -122,7 +122,7 @@ class Slide:
     notes: list[str] | None = None  # paragraphs of the speaker notes
     hidden: bool = False
     images: dict[str, bytes] = field(default_factory=dict)  # rId -> image bytes
-    smartart: list[str] | None = None  # node texts of a SmartArt data part (rIdDm)
+    smartart: list[str | tuple[str, str]] | None = None  # node texts of a SmartArt data part (rIdDm); (type, text) for a point of another type
     chart_xml: str | None = None  # the slide's chart part (rIdC), a whole c:chartSpace
 
 
@@ -178,7 +178,8 @@ class Deck:
                 if slide.smartart is not None:
                     srels.append(f'<Relationship Id="rIdDm" Type="{REL}diagramData" Target="../diagrams/data{i}.xml"/>')
                     points = "".join(
-                        f'<dgm:pt modelId="{k}"><dgm:t><a:bodyPr/>{para(text)}</dgm:t></dgm:pt>' for k, text in enumerate(slide.smartart, 1)
+                        f'<dgm:pt modelId="{k}"' + (f' type="{item[0]}"' if isinstance(item, tuple) else "") + f'><dgm:t><a:bodyPr/>{para(item[1] if isinstance(item, tuple) else item)}</dgm:t></dgm:pt>'
+                        for k, item in enumerate(slide.smartart, 1)
                     )
                     z.writestr(f"ppt/diagrams/data{i}.xml", f'<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" {NS}><dgm:ptLst><dgm:pt modelId="0" type="doc"/>{points}</dgm:ptLst></dgm:dataModel>')
                 if slide.chart_xml is not None:
