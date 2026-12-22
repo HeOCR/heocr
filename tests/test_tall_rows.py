@@ -56,20 +56,52 @@ def test_short_or_mixed_rows_stay():
     assert split_tall_rows(rows) == [] and len(rows) == 1
 
 
-def test_figure_columns_widen_with_spans():
-    ys = [100 + 20 * i for i in range(10)]
-    rows = [[[piece("head", 0, 10)], [piece("total", 100, 10)]],
-            [column([f"a{i}" for i in range(10)], 0, ys), column(["1,0 2,0 3,0"] * 10, 100, ys)]]
+def figures(lines, places=(100, 200, 300)):
+    """One tall cell: a line per entry, its words at ``places`` (None: no word there)."""
+    return [P(None, [W(t, [x, 100 + 20 * i, x + 30, 110 + 20 * i]) for t, x in zip(line, places) if t is not None])
+            for i, line in enumerate(lines)]
+
+
+def widened(lines, rtl=False, head=True):
+    rows = [[[piece("total", 100, 10)]]] if head else []
+    rows.append([figures(lines)])
+    spans, ragged = widen_figure_columns(rows, split_tall_rows(rows), rtl)
+    return [["".join(p.text for p in cell) if all(hasattr(p, "text") for p in cell) else "kept" for cell in row] for row in rows], spans, ragged
+
+
+def test_figures_go_to_the_column_they_stand_in():
+    lines = [["1", "2", "3"] for _ in range(10)]
+    lines[4] = ["1", None, "3"]
+    lines[6] = [None, None, "3"]
+    cells, spans, ragged = widened(lines)
+    assert not ragged and spans == {(0, 0): 3} and cells[0] == ["kept"]
+    assert cells[1] == ["1", "2", "3"] and cells[5] == ["1", "", "3"] and cells[7] == ["", "", "3"]
+
+
+def test_columns_are_in_reading_order():
+    cells, _, _ = widened([["1", "2", "3"] for _ in range(10)], rtl=True)
+    assert cells[1] == ["3", "2", "1"]
+
+
+def test_a_line_of_words_spans_the_columns_and_a_stray_mark_keeps_its_place():
+    lines = [["1", "2", "3"] for _ in range(12)]
+    lines[0] = ["כלל", "הקבוצות", None]
+    lines[5] = ["1", "ם", "3"]
+    cells, spans, ragged = widened(lines, head=False)
+    assert not ragged and spans == {(0, 0): 3} and cells[0] == ["kept"] and cells[5] == ["1", "ם", "3"]
+
+
+def test_figures_without_clear_columns_change_nothing():
+    rows = [[figures([["1", "2"]] * 10)]]
+    for i, piece_ in enumerate(rows[0][0]):  # each line stands further to the right: no space runs down between them
+        for word in piece_.words:
+            word.bbox[0] += 25 * i
+            word.bbox[2] += 25 * i
     made = split_tall_rows(rows)
-    spans, ragged = widen_figure_columns(rows, made, rtl=False)
-    assert not ragged and spans == {(0, 1): 3} and len(rows[0]) == 2 and len(rows[1]) == 4
-    assert [p[0].words[0].text for p in rows[1][1:]] == ["1,0", "2,0", "3,0"]
+    assert widen_figure_columns(rows, made, rtl=False) == ({}, True) and all(len(row) == 1 for row in rows)
 
 
-def test_figure_columns_need_agreement_and_figures():
-    ys = [100 + 20 * i for i in range(10)]
-    texts = ["1 2 3"] * 8 + ["1 2", "1 2"]  # 80% agree: not enough
-    rows = [[column(texts, 100, ys)]]
-    assert widen_figure_columns(rows, split_tall_rows(rows), rtl=False) == ({}, True) and len(rows[0]) == 1
-    rows = [[column(["אבג דהו"] * 10, 100, ys)]]  # words, not figures
-    assert widen_figure_columns(rows, split_tall_rows(rows), rtl=False) == ({}, False)
+def test_words_and_single_figures_stay_one_column():
+    for lines in ([["אבג", "דהו", "זחט"]] * 10, [["1", None, None]] * 10):
+        rows = [[figures(lines)]]
+        assert widen_figure_columns(rows, split_tall_rows(rows), rtl=False) == ({}, False) and all(len(row) == 1 for row in rows)
