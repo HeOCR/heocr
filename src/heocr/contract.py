@@ -723,6 +723,8 @@ def validate(payload: Any) -> list[str]:
         errors.append("options.convert must be false or an object")
     elif options.get("check_numbers", False) not in (False, "suspect", "tables", "all"):
         errors.append("options.check_numbers must be 'suspect', 'tables', 'all' or false")
+    elif options.get("text_form", "nfc") not in ("nfc", "unicode"):
+        errors.append("options.text_form must be 'nfc' or 'unicode' when present")
 
     pages = payload.get("pages")
     if not isinstance(pages, list):
