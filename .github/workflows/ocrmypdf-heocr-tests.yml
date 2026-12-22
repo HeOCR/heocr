@@ -1,0 +1,25 @@
+# The ocrmypdf-heocr tests on a pull request that changes the integration. Other pull requests do not run them
+# (ci.yml runs them on main, on release tags and for the label full-ci).
+name: ocrmypdf-heocr tests
+on:
+  pull_request:
+    paths:
+      - "integrations/ocrmypdf-heocr/**"
+      - ".github/workflows/ocrmypdf-heocr-tests.yml"
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  HEOCR_NO_UPDATE_CHECK: "1"
+jobs:
+  ocrmypdf-heocr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install . ./integrations/ocrmypdf-heocr
+      - run: python -m unittest discover -s integrations/ocrmypdf-heocr/tests -v
