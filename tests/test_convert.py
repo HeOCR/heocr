@@ -97,6 +97,23 @@ class ConverterTest(unittest.TestCase):
         conversions = [call[call.index("--convert-to") + 1] for call in self.calls() if "--convert-to" in call]
         self.assertEqual(conversions, ["xlsx:Calc MS Excel 2007 XML"] * 2 + ["pptx:Impress MS PowerPoint 2007 XML"] * 2)
 
+    def test_the_readers_options_hold_for_converted_files(self) -> None:
+        """PPT and ODP are read by the PPTX reader, XLS and ODS by the XLSX reader: their options hold as they do there."""
+        self.pptx.write_bytes(Deck(slides=[Slide([shape([slide_para("גלוי")], (50, 50, 300, 40))]),
+                                           Slide([shape([slide_para("שקף מוסתר")], (50, 50, 300, 40))], hidden=True)]).build())
+        for name, body in (("ppt", PPT), ("odp", odf("presentation"))):
+            with self.subTest(name):
+                doc = heocr.extract(body, soffice=FAKE, pptx_hidden_slides=True)
+                self.assertEqual(doc.unread, [])
+                self.assertIn("שקף מוסתר", doc.text)
+                self.assertNotIn("hidden_slides_not_read", doc.flags)
+        self.xlsx.write_bytes(Workbook(sheets=[Sheet("גיליון", rows=[row(1, [c("A1", inline="שם"), c("B1", inline="סכום")]),
+                                                                    row(3, [c("A3", inline="תאריך"), c("B3", inline="ערך")])])]).build())
+        for name, body in (("xls", XLS), ("ods", odf("spreadsheet"))):
+            with self.subTest(name):
+                doc = heocr.extract(body, soffice=FAKE, xlsx_split_tables=True)
+                self.assertEqual(len([b for b in doc.blocks if b.kind == "table"]), 2)
+
     def test_a_converter_output_of_the_wrong_kind_is_unread(self) -> None:
         with mock.patch.dict(os.environ, {"FAKE_SOFFICE_XLSX": str(self.docx)}):  # LibreOffice "wrote" a DOCX
             doc = heocr.extract(XLS, soffice=FAKE)
