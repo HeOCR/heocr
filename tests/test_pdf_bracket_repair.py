@@ -34,7 +34,7 @@ class PdfBracketRepairTest(unittest.TestCase):
         doc = Document("0" * 64, 0, "pdf", "signature")
         read_t1(doc, 0, build_lines(atoms, rtl=True))
         _repair_witnessed_punctuation(doc)
-        self.assertEqual(doc.text, "(2010); Elm Oak")
+        self.assertEqual(doc.blocks[0].text, "(2010); Elm Oak")
 
     def test_slash_reference_can_cross_aligned_single_line_blocks(self):
         first = "לפי הכתוב )/ABC"
