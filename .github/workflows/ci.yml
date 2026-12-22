@@ -8,16 +8,32 @@ on:
     branches: [main]
     tags: ["v*"]
     paths-ignore:
-      - "docs/**"
-      - "**/*.md"
+      # Not docs/guide.md and not src/**/README.md: tests read them.
+      - "*.md"
       - "changelog.d/**"
+      - "planning/**"
+      - "docs/agent-guide.md"
+      - "docs/contract-v1.md"
+      - "docs/dev215-triads.md"
+      - "docs/record.md"
+      - "docs/model-cards/**"
+      - "docs/release*"
+      - "docs/releases/**"
   pull_request:
     # "labeled" so that adding full-ci starts the full run; any other label starts an empty run (see concurrency).
     types: [opened, synchronize, reopened, labeled]
     paths-ignore:
-      - "docs/**"
-      - "**/*.md"
+      # Not docs/guide.md and not src/**/README.md: tests read them.
+      - "*.md"
       - "changelog.d/**"
+      - "planning/**"
+      - "docs/agent-guide.md"
+      - "docs/contract-v1.md"
+      - "docs/dev215-triads.md"
+      - "docs/record.md"
+      - "docs/model-cards/**"
+      - "docs/release*"
+      - "docs/releases/**"
   # Run the same matrix on Apple Silicon on demand. Automatic checks use
   # the Intel pool because arm64 jobs have been expiring before checkout.
   workflow_dispatch:
