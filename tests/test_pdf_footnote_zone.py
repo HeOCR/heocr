@@ -48,6 +48,15 @@ class FootnoteZoneTest(unittest.TestCase):
         self.assertNotIn("footnote", [b.role for b in doc.blocks if b.text.strip() == "5"])  # the page number
         self.assertEqual(doc.blocks[-1].text.strip(), "5")
 
+    def test_a_percentage_or_a_decimal_is_not_a_note_number(self):
+        for first, second in (("1.9%", "2.2%"), ("1,9", "2,2"), ("1%", "2%")):
+            with self.subTest(first):
+                rows = _text((first, 300), (second, 286), ("לפי נתוני סוף השנה", 266), size=9)
+                self.assertEqual(self.notes(self.read(_page(*rows, rules=[RULE]))), [])
+        for first in ("1. ראו את החוק הראשון", "1.ראו את החוק הראשון", "1, ראו את החוק הראשון"):
+            with self.subTest(first):
+                self.assertEqual(len(self.notes(self.read(_page(TextLine(first, 545, 300, 9), rules=[RULE])))), 1)
+
     def test_a_line_of_underscores_is_kept_as_its_own_block(self):
         doc = self.read(_page(TextLine("_" * 20, 545, 320), *NOTES))
         self.assertEqual([b.text for b in doc.blocks if "footnote_separator" in b.flags], ["_" * 20])

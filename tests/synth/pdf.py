@@ -114,6 +114,7 @@ class TextLine:
     slant: float = 0.0  # shear of the letters over their baseline (0.25: a browser's italics in a font without them)
     angle: float = 0.0  # degrees the baseline turns counter-clockwise about (x, y)
     reflected: bool = False  # one logical-order run drawn right to left with a negative x scale
+    clip: tuple | str | None = None  # the clipping it is drawn in: a rectangle x, y, w, h, or content-stream operators
     single_object: bool = False  # the LTR glyphs share one native text object
     colour: tuple[float, float, float] | None = None  # fill colour, each part 0 to 1; None is black
     tag: tuple[str, int] | None = None  # structure element that holds the line: (type, number); lines with one number share it
@@ -135,6 +136,7 @@ class PdfPage:
     font_name: str = ""  # the Type3 font's /Name (and BaseFont), for per-font evidence
     rules: list[tuple[float, float, float, float]] = field(default_factory=list)  # ruling segments x0, y0, x1, y1
     mark_slots: bool = False  # each combining mark gets its own slot beside its letter, as Internet Archive's OCR layers place it
+    rules_clip: tuple[float, float, float, float] | None = None  # the clipping rectangle the rules are drawn in: x, y, w, h
     rules_as: str = "stroke"  # "stroke": lines; "rects": thin filled rectangles, as Word draws borders; "double": two parallel lines
     rule_width: float = 0.5  # stroke width of "stroke" rulings
     rule_gap: float = 3.0  # distance between the two lines of a "double" ruling
@@ -192,7 +194,10 @@ def make_pdf(pages: list[PdfPage], *,
         elements: dict[int, tuple[str, list[int]]] = {}  # number -> type, marked-content ids
         marked = 0
         opened = coloured = False
+        clipped = False
         for line in page.lines:
+            if clipped:
+                content.append("Q")
             if opened:
                 content.append("EMC")
             opened = line.tag is not None
@@ -206,6 +211,9 @@ def make_pdf(pages: list[PdfPage], *,
             coloured = line.colour is not None
             if coloured:
                 content.append("{:g} {:g} {:g} rg".format(*line.colour))
+            clipped = line.clip is not None
+            if clipped:
+                content.append("q " + (line.clip if isinstance(line.clip, str) else "{:g} {:g} {:g} {:g} re W n".format(*line.clip)))
             if line.single_object and not line.rtl:
                 glyphs = "".join(f"{codes[ch]:02X}" for ch in line.text)
                 mode = 3 if page.invisible else 0
@@ -254,6 +262,8 @@ def make_pdf(pages: list[PdfPage], *,
                     along = px - line.x
                     content.append(f"BT {mode} Tr /F1 {line.size:g} Tf {cos:g} {sin:g} {line.slant * cos - sin:g} {line.slant * sin + cos:g} "
                                    f"{line.x + along * cos:.3f} {line.y + along * sin:.3f} Tm <{codes[ch]:02X}> Tj ET")
+        if clipped:
+            content.append("Q")
         if opened:
             content.append("EMC")
         if coloured:
@@ -261,6 +271,8 @@ def make_pdf(pages: list[PdfPage], *,
         unturned = [f"BT /F1 12 Tf 1 0 0 1 {gx:.3f} {gy:.3f} Tm <{codes[ch]:02X}> Tj ET" for ch, gx, gy in page.glyphs]
         for x, y, w, h in page.fills:
             content.append(f"0.9 g {x:.2f} {y:.2f} {w:.2f} {h:.2f} re f 0 g")
+        if page.rules_clip is not None:
+            content.append("q {:g} {:g} {:g} {:g} re W n".format(*page.rules_clip))
         for x0, y0, x1, y1 in page.rules:
             if page.rules_as == "double":
                 dx, dy = (page.rule_gap / 2, 0) if x0 == x1 else (0, page.rule_gap / 2)
@@ -271,6 +283,8 @@ def make_pdf(pages: list[PdfPage], *,
                 content.append(f"{min(x0, x1):.2f} {min(y0, y1) - (0.25 if h == 0.5 else 0):.2f} {w:.2f} {h:.2f} re f")
             else:
                 content.append(f"{page.rule_width:g} w {x0:.2f} {y0:.2f} m {x1:.2f} {y1:.2f} l S")
+        if page.rules_clip is not None:
+            content.append("Q")
         for i in range(page.paths):
             content.append(f"{20 + (i % 50) * 5} {20 + (i // 50) * 5} 3 3 re f")
         resources = ""

@@ -207,6 +207,7 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
     """Horizontal and vertical ruling lines of a page, in points, top-left origin."""
     import pypdfium2.raw as raw
 
+    from heocr.pdf.clip import clip_box
     from heocr.pdf.frame import frame_of
 
     frame = frame_of(page)
@@ -214,12 +215,18 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
     horizontal: list[Rule] = []
     vertical: list[Rule] = []
     shades: list[tuple[float, float, float, float]] = []
+    cut: list[tuple[float, float]] = []  # (y, x) where a clipping path cuts a vertical line off
     for obj in page.get_objects(max_depth=8):
         if obj.type != raw.FPDF_PAGEOBJ_PATH:
             continue
         matrix = raw.FS_MATRIX()
         if not raw.FPDFPageObj_GetMatrix(obj.raw, ctypes.byref(matrix)):
             continue
+        if (box := clip_box(raw, obj.raw)) is not None:
+            if box[0] > box[2] or box[1] > box[3]:
+                continue
+            box = frame.box(*box)
+        before = len(horizontal), len(vertical), len(shades)
         fill, stroke = ctypes.c_int(), ctypes.c_int()
         if not raw.FPDFPath_GetDrawMode(obj.raw, ctypes.byref(fill), ctypes.byref(stroke)):
             fill.value, stroke.value = 0, 1
@@ -253,8 +260,38 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
                 _piece((px, py), start, height, horizontal, vertical, True)
         if fill_only:
             _filled(subpath, height, horizontal, vertical, shades)
+        if box is not None:
+            x0, y0, x1, y1 = box
+            horizontal[before[0]:] = _shown(horizontal[before[0]:], y0, y1, x0, x1)
+            for rule in vertical[before[1]:]:
+                if x0 - STRAIGHT <= rule.pos <= x1 + STRAIGHT:
+                    cut.extend((edge, rule.pos) for edge in (y0, y1) if rule.start < edge - SNAP and rule.end > edge + SNAP)
+            vertical[before[1]:] = _shown(vertical[before[1]:], x0, x1, y0, y1)
+            shades[before[2]:] = [part for s in shades[before[2]:]
+                                  if (part := (max(s[0], x0), max(s[1], y0), min(s[2], x1), min(s[3], y1))) and part[0] < part[2] and part[1] < part[3]]
     vertical = _merge(vertical)
+    horizontal.extend(_cut_edges(cut, _merge(horizontal), vertical))
     return _merge(horizontal + _shaded_rows(shades, vertical)), vertical
+
+
+def _shown(rules: list[Rule], low: float, high: float, start: float, end: float) -> list[Rule]:
+    """The parts of rulings that a clipping box shows: it runs from ``low`` to ``high`` across them, ``start`` to ``end`` along them."""
+    return [Rule(r.pos, max(r.start, start), min(r.end, end)) for r in rules
+            if low - STRAIGHT <= r.pos <= high + STRAIGHT and min(r.end, end) - max(r.start, start) > 0]
+
+
+def _cut_edges(cut: list[tuple[float, float]], horizontal: list[Rule], vertical: list[Rule]) -> list[Rule]:
+    """The closing lines of grids that a clipping path cuts across, as at the end of a page's part of a long page: where it
+    cuts two or more column lines of one grid at one height, that height, as wide as the grid's nearest row line."""
+    out = []
+    for edge in sorted({y for y, _ in cut}):
+        columns = [v for v in vertical if any(abs(y - edge) <= SNAP and abs(x - v.pos) <= SNAP for y, x in cut)]
+        rows = [h for h in horizontal if sum(h.start - SNAP <= v.pos <= h.end + SNAP and v.start - SNAP <= h.pos <= v.end + SNAP
+                                             for v in columns) >= 2]
+        if rows and not any(abs(h.pos - edge) <= SNAP for h in rows + out):
+            nearest = min(rows, key=lambda h: abs(h.pos - edge))
+            out.append(Rule(edge, nearest.start, nearest.end))
+    return out
 
 
 def _shaded_rows(shades, vertical: list[Rule]) -> list[Rule]:
