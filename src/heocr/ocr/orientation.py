@@ -4,7 +4,8 @@ Tesseract, as ``heocr`` runs it, does not detect a page's orientation. A half tu
 page reads either as noise or, in one of the two directions, with its lines standing upright (tall, narrow line
 boxes), which ``heocr`` cannot lay out. So a reading counts only when its lines lie flat. A page that reads well and flat
 as it stands is left as it is, at no cost. One that does not is read at the other three quarter turns, and one of them is
-taken only if it reads far better.
+taken only if it reads far better. Pointed print, and print in letters the model knows less well, reads far better on its feet and
+still not surely: such a turn is taken when the shapes of its lines also say that they stand (``heocr.ocr.wayup``).
 """
 from __future__ import annotations
 
@@ -14,9 +15,11 @@ TURNS = (90, 180, 270)  # degrees counter-clockwise
 SURE_WORD = 70.0  # a word at least this confident counts as read
 STANDS = 70.0  # a page whose words average this much, with MIN_STANDING sure words, is left as it is
 MIN_STANDING = 5
-TAKEN = 70.0  # a turned reading is taken only when its words average this much ...
+TAKEN = 70.0  # a turned reading is taken only when its words average this much, or its lines are seen to stand (``_seen_to_stand``) ...
 MIN_TAKEN = 10  # ... it has at least this many sure words ...
 TIMES = 3  # ... and at least this many times as many as the page had as it stood
+SEEN_LINES = 15  # the longest lines of a reading are looked at, this many at most ...
+SEEN_HEIGHT = 8  # ... and none lower than this, in pixels
 UPRIGHT_LINE = 1.5  # a line of two words or more this many times taller than wide is standing on end
 
 
@@ -67,10 +70,20 @@ def turned(image, degrees: int):
                             270: Image.Transpose.ROTATE_270}[degrees])
 
 
-def best_turn(engine, image, dpi: int, stop=lambda: False, first=None):
+def _seen_to_stand(image, result, components: dict[str, str] | None) -> bool:
+    """Whether the longest flat lines of a reading stand on their feet by their shapes, whatever their words read as."""
+    from heocr.ocr import wayup
+
+    boxes = [line.bbox for line in result.lines if len(line.confidences) > 1 and not _on_end(line)
+             and line.bbox[3] - line.bbox[1] >= SEEN_HEIGHT]
+    longest = sorted(boxes, key=lambda box: box[0] - box[2])[:SEEN_LINES]
+    return wayup.vote([image.crop(tuple(round(v) for v in box)) for box in longest], components=components) == 1
+
+
+def best_turn(engine, image, dpi: int, stop=lambda: False, first=None, *, components: dict[str, str] | None = None):
     """``(degrees, image, result)``: the reading the page should be taken in. ``degrees`` is 0, with the page's own
     image and reading, unless a turn reads far better. ``first`` is the page's reading as it stands, when there is one
-    already. None when the page cannot be read as it stands."""
+    already. None when the page cannot be read as it stands. ``components`` takes the name of the classifier, when it is asked."""
     if first is None:
         engine.hebrew_page = None
         try:
@@ -91,8 +104,9 @@ def best_turn(engine, image, dpi: int, stop=lambda: False, first=None):
             continue
         if best is None or sure_words(result) > sure_words(best[2]):
             best = degrees, candidate, result
-    if (best is not None and lies_flat(best[2]) and (best[2].mean_confidence or 0) >= TAKEN and sure_words(best[2]) >= MIN_TAKEN
-            and sure_words(best[2]) >= TIMES * max(sure_words(first), 1)):
+    if (best is not None and lies_flat(best[2]) and sure_words(best[2]) >= MIN_TAKEN
+            and sure_words(best[2]) >= TIMES * max(sure_words(first), 1)
+            and ((best[2].mean_confidence or 0) >= TAKEN or _seen_to_stand(best[1], best[2], components))):
         return best
     return 0, image, first
 
