@@ -1,0 +1,1 @@
+- **A row that continues a ruled table keeps a cell that starts a little over its left rule.** The 3 pt tolerance on a ruled table's columns now holds on a line's left edge as on its right: right-aligned text that fills its cell and starts up to 3 pt left of the rule is that cell's, not a cell spanning the column beside it.
