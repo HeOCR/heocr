@@ -1,6 +1,8 @@
 import unittest
 
 import heocr
+from heocr.contract import Block, Document, Line, Page
+from heocr.pdf.slide_shapes import mark
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
 
 
@@ -51,6 +53,23 @@ class PdfSlideShapesTest(unittest.TestCase):
         _, roles = self.roles(data)
         self.assertEqual(roles["כותרת השקף"], "body")
         self.assertEqual(roles["תיבה ימנית"], "textbox")
+
+    def test_the_title_stays_body_beside_a_label_when_a_shape_is_one_taller_block(self):
+        # Impress writes each shape as one block: a three-line body shape is a taller block than the one-line
+        # title, but its lines are not taller. Blocks as the reader makes them, called directly.
+        def block(text, box):
+            lines = [Line(t, [box[0], box[1] + 14 * k, box[2], box[1] + 14 * k + 12], "rtl")
+                     for k, t in enumerate(text.split("\n"))]
+            if len(lines) == 1:
+                lines[0].bbox = list(box)
+            return Block(kind="text", text=text, page=0, source="text_layer", bbox=list(box), lines=lines)
+
+        doc = Document("a" * 64, 0, "pdf", "pdf", pages=[Page(0, 720, 540, "T0", "text_layer")], blocks=[
+            block("כותרת השקף", (300, 16, 400, 40)), block("תווית", (600, 20, 650, 32)),
+            block("שורה ראשונה\nשורה שנייה\nשורה שלישית", (450, 228, 560, 268)),
+            block("תיבה שמאלית", (137, 228, 200, 240))])
+        mark(doc, _slide(producer="LibreOffice 26.2 Impress"))
+        self.assertEqual([b.role for b in doc.blocks], ["body", "textbox", "textbox", "textbox"])
 
     def test_option_off_leaves_roles_alone(self):
         doc = heocr.extract(_slide(producer="Impress"), ocr=False, document_roles=False)

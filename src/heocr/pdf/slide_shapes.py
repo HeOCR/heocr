@@ -33,6 +33,11 @@ def _overlap(a, b, axis: int) -> float:
     return min(a[axis + 2], b[axis + 2]) - max(a[axis], b[axis])
 
 
+def _line_height(block) -> float:
+    """The height of a block's tallest line (the block's own height when it records no lines)."""
+    return max((line.bbox[3] - line.bbox[1] for line in block.lines or ()), default=block.bbox[3] - block.bbox[1])
+
+
 def _stacked(a, b) -> bool:
     """Whether two boxes are lines of one shape: the same column, one right under the other."""
     narrow = min(a[2] - a[0], b[2] - b[0])
@@ -86,10 +91,11 @@ def mark(doc: Document, body: bytes) -> bool:
                                    max(x[2] for x in boxes), max(x[3] for x in boxes))))
         texts = [b for _, b in blocks if b.kind == "text" and b.text.strip()]
         top = min((b.bbox[1] for b in texts), default=0)
-        tall = max((b.bbox[3] - b.bbox[1] for b in texts), default=0)
+        tall = max((_line_height(b) for b in texts), default=0)
         for group, box in shapes:
             # The slide's title is the topmost, tallest line: a label that shares its row does not make it a box.
-            if any(b.bbox[1] == top and b.bbox[3] - b.bbox[1] >= tall for _, b in group):
+            # Lines, not blocks: a producer that writes a shape as one block (Impress) makes a body shape taller.
+            if any(b.bbox[1] == top and _line_height(b) >= tall for _, b in group):
                 continue
             beside = any(
                 other is not group and _overlap(box, obox, 0) < 0
