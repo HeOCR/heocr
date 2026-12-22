@@ -61,6 +61,7 @@ from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats,
 from heocr.pdf.fontdigits import DigitFont, DigitFonts, char_shape
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
+from heocr.pdf.tall_rows import split_tall_rows, widen_figure_columns
 from heocr.pdf.toc_rows import toc_tables_to_lists
 from heocr.pdf.lines import TALL_BOX_EM, TIGHT_BOX_EM, WRONG_SIZE_EM, Atom, PageLines, build_lines, has_hebrew, line_is_rtl, logical_text, paragraphs
 from heocr.pdf.pagesize import correct_sizes, render_scale as _render_scale
@@ -4032,7 +4033,13 @@ def _closed_tables(ruled, read, pieces, rtl: bool) -> list[TableRows]:
                 line = joined[0] if len(joined) == 1 else _one_line(joined, 0)
                 lines.append(line)
                 rows[row][grid.columns - 1 - column if rtl else column].append(Piece(line, line.words))
-        tables.append(TableRows(rows, lines, closed=True, taken={id(box[4]) for boxes in held.values() for box in boxes}))
+        before = [[list(cell) for cell in row] for row in rows]
+        made = split_tall_rows(rows)
+        spans, ragged = widen_figure_columns(rows, made, rtl) if made else ({}, False)
+        if ragged:  # figures several to a cell that do not split into columns: the rows alone would not help
+            rows[:] = before
+            spans = {}
+        tables.append(TableRows(rows, lines, closed=True, spans=spans, taken={id(box[4]) for boxes in held.values() for box in boxes}))
         taken |= tables[-1].taken
     return tables
 
