@@ -50,9 +50,10 @@ class Pointing:
 
 
 def strip_marks(text: str) -> str:
-    """The line without Hebrew points or teamim (maqaf, paseq and sof pasuq are characters and stay)."""
-    return "".join(ch for ch in unicodedata.normalize("NFD", text)
-                   if not (unicodedata.combining(ch) and "\u0591" <= ch <= "\u05c7"))
+    """The line without Hebrew points or teamim (maqaf, paseq and sof pasuq are characters and stay). Every other
+    character is as it came: an "é" stays one character, not "e" and a combining accent."""
+    return unicodedata.normalize("NFC", "".join(ch for ch in unicodedata.normalize("NFD", text)
+                                                if not (unicodedata.combining(ch) and "\u0591" <= ch <= "\u05c7")))
 
 
 def _kind(letter: str, mark: str) -> str | None:

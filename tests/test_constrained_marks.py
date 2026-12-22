@@ -82,6 +82,10 @@ class ConstrainedMarksTest(unittest.TestCase):
     def test_characters_outside_the_alphabet_pass_through(self):
         self.assertEqual(point_letters(SHALOM, ALPHABET, "שלום!").text, "ש" + QAMATS + SHIN_DOT + "לו" + HOLAM + "ם!")
 
+    def test_other_characters_keep_their_composed_form(self):
+        self.assertEqual(strip_marks("שָׁלוֹם café"), "שלום café")
+        self.assertEqual(point_letters(SHALOM, ALPHABET, "שלום café").text, "ש" + QAMATS + SHIN_DOT + "לו" + HOLAM + "ם café")
+
     def test_legal_marks_and_strip(self):
         self.assertEqual(legal_marks("ש", [(SHIN_DOT, 0.9), (QAMATS, 0.8), (PATAH, 0.6)]),
                          [(QAMATS, 0.8), (SHIN_DOT, 0.9)])
