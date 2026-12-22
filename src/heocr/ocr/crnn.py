@@ -15,6 +15,7 @@ from typing import NamedTuple
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
+from heocr.ocr.mark_head import FLAT_MARKS, legal_tokens
 from heocr.ocr.settle import SURE, digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
 
 SCHEMA = "heocr.crnn.line.v1"
@@ -282,19 +283,30 @@ def number_reading(words, text: str, reading: LineReading, bbox) -> dict:
             "second_model": "crnn", "bbox": [round(v, 2) for v in bbox], "used": True}
 
 
-def ctc_characters(tokens, alphabet: tuple[str, ...], sure=None, wide: float = math.inf) -> tuple[str, list[float]]:
+def ctc_characters(tokens, alphabet: tuple[str, ...], sure=None, wide: float = math.inf, pointing=None,
+                   marks=frozenset()) -> tuple[str, list[float]]:
     """Collapse adjacent repeats before removing CTC's blank (class zero). Returns the characters and, from the frames'
     probabilities ``sure``, each one's most certain frame. Characters ``wide`` frames apart or more get a space between
-    them where the model wrote none: one trained on running text joins two fields of a form."""
+    them where the model wrote none: one trained on running text joins two fields of a form.
+
+    With ``pointing`` (a mark head's marks for each non-mark symbol), the tokens in ``marks`` count as blank and each
+    symbol is written after its marks, which carry their own sureness."""
     letters, certain = [], []
-    previous, last = 0, None
+    previous, last, run = 0, None, 0
     for frame, token in enumerate(tokens):
+        if pointing is not None and token in marks:
+            token = 0
         probability = 1.0 if sure is None else float(sure[frame])
         if token and token != previous:
             letter = alphabet[token - 1].replace("\u05ba", "\u05b9")  # the holam of a vav has a code of its own that nobody writes
             if last is not None and frame - last >= wide and letter != " " and letters[-1] != " ":
                 letters.append(" ")
                 certain.append(1.0)
+            if pointing is not None:
+                written, value = pointing[run]
+                run += 1
+                letters.extend(written)
+                certain.extend([value] * len(written))
             letters.append(letter)
             certain.append(probability)
         elif token:
@@ -338,10 +350,15 @@ class CrnnReader:
     canonical_marks = False
     convention_aware = False
     pointing_prior = None
+    mark_head = None       # a per-letter mark head (heocr.ocr.mark_head) replaces the flat path's marks
+    legal_marks = False    # keep the flat path's marks, at most one of each kind and only where Hebrew allows them
+    resample = "bilinear"
+    _marks = frozenset()
+    _trunk = None
 
     def __init__(
         self, model, sha256: str, *, canonical_marks: bool = False, convention: str | None = None,
-        pointing_prior=None,
+        pointing_prior=None, mark_head=None, legal_marks: bool = False,
     ):
         expected = pin_sha256(sha256)
         if expected is None:
@@ -373,8 +390,12 @@ class CrnnReader:
         inputs, outputs = self._session.get_inputs(), self._session.get_outputs()
         conventions = metadata.get("heocr.crnn.conventions")
         self.convention_aware = conventions is not None
-        if len(inputs) != 1 + self.convention_aware or len(outputs) != 1:
+        # A reader may also expose its trunk (the frames' features before the classifier) for a per-letter mark head.
+        trunk = metadata.get("heocr.crnn.trunk_output")
+        if (len(inputs) != 1 + self.convention_aware or len(outputs) != 1 + (trunk is not None)
+                or trunk is not None and outputs[1].name != trunk):
             raise ValueError("CRNN ONNX model has unexpected inputs or outputs")
+        self._trunk = trunk
         image, logits = inputs[0], outputs[0]
         if self.convention_aware:
             tag = inputs[1]
@@ -418,6 +439,15 @@ class CrnnReader:
             if self.min_confidence is None or not 0 < self.min_confidence <= 1:
                 raise ValueError("CRNN ONNX model has an invalid minimum-confidence metadata value")
         self.alphabet = tuple(alphabet)
+        self.resample = metadata.get("heocr.crnn.resample", "bilinear")
+        if self.resample not in ("bilinear", "lanczos"):
+            raise ValueError("CRNN ONNX model has an unknown resample filter")
+        if mark_head is not None and (trunk is None or tuple(mark_head.alphabet) != self.alphabet
+                                      or mark_head.reader_sha256 not in (None, self.sha256)):
+            raise ValueError("the mark head was trained for another reader")
+        self.mark_head = mark_head
+        self.legal_marks = legal_marks
+        self._marks = frozenset(i + 1 for i, char in enumerate(self.alphabet) if char in FLAT_MARKS)
         self.canonical_marks = canonical_marks or self.convention_aware
         self._input, self._output = image.name, logits.name
         self._np = np
@@ -432,10 +462,11 @@ class CrnnReader:
         from PIL import Image
 
         width = input_width(*crop.size, self.height)
-        image = crop.convert("L").resize((width, self.height), Image.Resampling.BILINEAR)
+        resample = Image.Resampling.LANCZOS if self.resample == "lanczos" else Image.Resampling.BILINEAR
+        image = crop.convert("L").resize((width, self.height), resample)
         return width, (1.0 - self._np.asarray(image, dtype=self._np.float32) / 255.0)
 
-    def _read(self, frames, *, word_confidence=False, alternatives=True) -> LineReading | None:
+    def _read(self, frames, *, word_confidence=False, alternatives=True, trunk=None) -> LineReading | None:
         """One line's reading from its frames; None below the model's minimum confidence."""
         np = self._np
         tokens = frames.argmax(axis=-1)
@@ -446,29 +477,40 @@ class CrnnReader:
         confidence = float(best[tokens != 0].mean()) if (tokens != 0).any() else None
         if self.min_confidence is not None and confidence is not None and confidence < self.min_confidence:
             return None
-        characters, sure = ctc_characters(tokens, self.alphabet, best, WIDE_GAP * self.height / STRIDE)
+        pointing, spans = None, None
+        if self.mark_head is not None and trunk is not None:
+            runs, pointing = self.mark_head.pointing(trunk, frames)
+            # each written mark scores as the letter it sits on
+            spans = [(first, end) for (_, first, end), (marks, _) in zip(runs, pointing, strict=True)
+                     for _ in range(len(marks) + 1)]
+            alternatives = False   # an alternative word is searched on the flat path, whose marks the head replaced
+        elif self.legal_marks:
+            tokens = legal_tokens(tokens, best, self.alphabet)
+        point = {"pointing": pointing, "marks": self._marks}
+        characters, sure = ctc_characters(tokens, self.alphabet, best, WIDE_GAP * self.height / STRIDE, **point)
         characters = round_letters(characters)
         # The model writes the line as it looks, left to right, and a figure stands the same way there as in the text.
         found = tuple((m.group(), min(sure[m.start():m.end()])) for m in _FIGURE.finditer(characters))
         unsure = frozenset(m.group()[::-1] for m in _HEBREW_WORD.finditer(characters) if min(sure[m.start():m.end()]) < UNSURE_LETTER)
-        visual, _ = ctc_characters(tokens, self.alphabet)
-        scored, words = self._words(tokens, probabilities, visual, alternatives) if word_confidence else (None, None)
+        visual, _ = ctc_characters(tokens, self.alphabet, **point)
+        scored, words = self._words(tokens, probabilities, visual, alternatives, spans) if word_confidence else (None, None)
         left = logical_left_to_right(characters)
         if self.canonical_marks:
             left = _canonical_mark_order(left, list(range(len(left))))[0]
         return LineReading(samekh_in_words(self._output_logical(characters)[0]), found,
                            samekh_in_words(left), confidence, words, scored, unsure)
 
-    def _words(self, tokens, probabilities, visual: str, alternatives: bool) -> tuple[str, list[dict]]:
+    def _words(self, tokens, probabilities, visual: str, alternatives: bool, spans=None) -> tuple[str, list[dict]]:
         """The model's own text, before any repair, and its words with their scores."""
         np = self._np
         text, order = self._output_logical(visual)
         if not order:
             return text, []
-        # There is one emitted code point per nonblank run. Score its strongest
+        # There is one emitted code point per nonblank run (unless a mark head gave the spans). Score its strongest
         # frame, and compare against the runner-up in that same frame.
-        changes = np.flatnonzero(np.r_[True, tokens[1:] != tokens[:-1], True])
-        spans = [(a, b) for a, b in zip(changes[:-1], changes[1:]) if tokens[a]]
+        if spans is None:
+            changes = np.flatnonzero(np.r_[True, tokens[1:] != tokens[:-1], True])
+            spans = [(a, b) for a, b in zip(changes[:-1], changes[1:]) if tokens[a]]
         peaks = np.array([a + probabilities[a:b, tokens[a]].argmax() for a, b in spans])
         winners = probabilities[peaks, tokens[peaks]]
         runner_up = np.partition(probabilities[peaks], -2, axis=-1)[:, -2]
@@ -548,14 +590,18 @@ class CrnnReader:
             if tags is not None:
                 inputs["convention"] = self._np.asarray([tags[i] for i in group], dtype=self._np.int64)
             try:
-                logits, = self._session.run([self._output], inputs)
+                if self.mark_head is not None:
+                    logits, trunk = self._session.run([self._output, self._trunk], inputs)
+                else:
+                    (logits,), trunk = self._session.run([self._output], inputs), None
             except Exception as exc:
                 raise ValueError("CRNN ONNX line inference failed") from exc
             if logits.shape != (len(group), widest // STRIDE, len(self.alphabet) + 1):
                 raise ValueError("CRNN ONNX model returned incompatible line logits")
             frames = [logits[row, :tensors[i][0] // STRIDE] for row, i in enumerate(group)]
-            readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives)
-                        for line in frames]
+            trunks = [None if trunk is None else trunk[row, :tensors[i][0] // STRIDE] for row, i in enumerate(group)]
+            readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives, trunk=features)
+                        for line, features in zip(frames, trunks, strict=True)]
             if self.pointing_prior is not None:
                 readings = self.pointing_prior.reread(self, frames, readings, [tags[i] for i in group])
             for i, reading in zip(group, readings, strict=True):
