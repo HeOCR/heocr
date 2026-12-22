@@ -20,7 +20,7 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 
 from heocr import repairs
-from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_left, time_up
+from heocr.contract import Block, Cell, Document, Line, Page, Unread, _now, page_limit, pages_left_unread, time_left, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
 from heocr.ocr import beside, lone, orientation, rowsums, shallow_skew
@@ -57,6 +57,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     unrotate_box,
 )
 from heocr.pdf import numberflags, ocrretryfigures, ocrspots, regiontext
+from heocr.pdf.pdfium_lock import PDFIUM
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.fontdigits import DigitFont, DigitFonts, char_shape
 from heocr.pdf.frame import char_angle, frame_of
@@ -1125,6 +1126,15 @@ def _log_cell_repairs(doc: Document, table: Block) -> None:
 
 
 def read_pdf(body: bytes, doc: Document) -> None:
+    """Fill ``doc`` with a PDF's pages. PDFs are read one at a time in a process; the wait is not part of the time limit."""
+    asked = _now()
+    with PDFIUM:
+        if doc._deadline is not None:
+            doc._deadline += _now() - asked
+        _read_pdf(body, doc)
+
+
+def _read_pdf(body: bytes, doc: Document) -> None:
     import pypdfium2 as pdfium
     import pypdfium2.version as pdfium_version
 

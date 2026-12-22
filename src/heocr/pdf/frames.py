@@ -8,6 +8,7 @@ import math
 
 from heocr.contract import Document, time_up
 from heocr.pdf.frame import frame_of
+from heocr.pdf.pdfium_lock import PDFIUM
 
 
 def _type(raw, element) -> str:
@@ -102,7 +103,7 @@ def mark(doc: Document, body: bytes) -> bool:
 
     changed = False
     try:
-        with closing(pdfium.PdfDocument(body)) as pdf:
+        with PDFIUM, closing(pdfium.PdfDocument(body)) as pdf:
             if not raw.FPDFCatalog_IsTagged(pdf.raw):
                 return False
             for page_index, blocks in groups.items():

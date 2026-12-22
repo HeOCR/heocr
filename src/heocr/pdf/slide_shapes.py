@@ -11,6 +11,7 @@ from contextlib import closing
 from dataclasses import replace
 
 from heocr.contract import Document, time_up
+from heocr.pdf.pdfium_lock import PDFIUM
 
 PRODUCERS = ("impress", "powerpoint")
 ROW_OVERLAP = 0.5  # as the PPTX reader: boxes share a row when their heights overlap by this share
@@ -22,7 +23,7 @@ def _presentation(body: bytes) -> bool:
     import pypdfium2 as pdfium
 
     try:
-        with closing(pdfium.PdfDocument(body)) as pdf:
+        with PDFIUM, closing(pdfium.PdfDocument(body)) as pdf:
             meta = pdf.get_metadata_dict()
     except pdfium.PdfiumError:
         return False
