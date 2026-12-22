@@ -1034,5 +1034,6 @@ def read_xlsx(body: bytes, doc: Document) -> None:
         doc.flags.append("date_format_locale_assumed")
     if any("hidden_sheet" in b.flags for b in blocks):
         doc.flags.append("hidden_sheets_read")
-    if not any(b.kind == "table" for b in blocks):
+    # A sheet's text is in its cells, or in its drawings: text boxes and chart titles.
+    if not any(b.kind == "table" or "from_drawing" in b.flags or "from_chart" in b.flags for b in blocks):
         doc.flags.append("no_text")
