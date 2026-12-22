@@ -94,6 +94,13 @@ class NumbersApartInRtlTest(unittest.TestCase):
         # A full stop clearly closer to one side still hugs it.
         self.assertEqual(text(visual("1", WORD_SPACE, ".", 2.0, "1.2")), "1.2. 1")
 
+    def test_a_number_and_a_latin_word_in_a_list(self) -> None:
+        # "14:30, USB-C" in an RTL paragraph is shown as "USB-C ,14:30": the comma touches the number.
+        self.assertEqual(text(visual("USB-C", WORD_SPACE, ",", HUG, "14:30", WORD_SPACE, ":העש")), "שעה: 14:30, USB-C")
+        self.assertEqual(text(visual("Oak", WORD_SPACE, ";", HUG, "₪", WORD_SPACE, "2,300", WORD_SPACE, "ריחמ")), "מחיר 2,300 ₪; Oak")
+        # The Latin word first: one left-to-right run, the comma touching the word.
+        self.assertEqual(text(visual("USB-C", HUG, ",", WORD_SPACE, "14:30", WORD_SPACE, ":גוס")), "סוג: USB-C, 14:30")
+
     def test_a_number_in_brackets_after_a_number(self) -> None:
         # set A synth-039: "סעיף 11(5)" in an RTL line is shown as "(5)11 ףיעס", the brackets drawn
         # mirrored; it was read back "5(11)". The brackets take the paragraph's direction, not a

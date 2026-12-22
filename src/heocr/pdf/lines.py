@@ -923,6 +923,11 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
             # "1.2. 1", as "1 .1.2"). Numbers act as R on neutrals (UAX #9 N1), so they are two runs.
             # Punctuation that touches the left number ("1, 2" drawn left to right) keeps one run.
             side = base
+        elif rtl and i > 0 and j < n and types[j] == "EN" and any(
+                texts[k] == " " and texts[k + 1] in (",", ";") and texts[k + 2:k + 3] != [" "] for k in range(i, j - 1)):
+            # A comma that touches what is on its right, with the space on its left, before a number: "14:30, USB-C" is
+            # shown as "USB-C ,14:30". No left-to-right text is spaced so; the number is a run of its own (UAX #9 N1).
+            side = base
         elif (rtl and i > 0 and j < n and types[i - 1] == "EN" and types[j] == "EN" and any(texts[k] in _BRACKETS for k in range(i, j))
               and not _latin_around(types, texts, i, j, latin_lead)):
             # A bracket between two numbers in an RTL line: "11(5)" is shown as "(5)11". A bracket pair
