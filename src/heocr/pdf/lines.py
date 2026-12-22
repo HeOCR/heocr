@@ -87,7 +87,7 @@ class Atom:
     reflected_number: tuple[int, int] | None = None  # first stream index and length of this numeric object
     pdf_punctuation: str | None = None  # logical mark witnessed by the PDF's visible glyph
     settled: bool = False  # a bracket that its line put right from its place (``_same_name_pair``)
-    settled_seen: bool = False  # and its glyph had been seen when the line was last built
+    settled_seen: bool = False  # and its glyph had been seen then (``BuiltLine.settled_seen`` keeps it for the line's text)
     after_space: bool = False  # the PDF library put a word break between the character before it in the stream and this one
     before_space: bool = False  # and between this one and the next
     type_size: float = 0.0  # in points on the page, where it tells the letters' size better than a tall box; else 0
@@ -140,6 +140,7 @@ class BuiltLine:
     flags: list[str] = field(default_factory=list)
     row: int = 0
     slot: int = 0  # component index within the row, in reading order
+    settled_seen: bool = False  # its text has a bracket pair put right from its place after the glyphs had been seen
 
 
 @dataclass
@@ -984,6 +985,8 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
                 a = max(b, a + 1)
         out.extend(run)
         k = m
+    for atom in component:
+        atom.settled_seen = False  # of an earlier reading, perhaps in another line
     settled = _same_name_pair(out, texts, units) if rtl else ()
     joined = "".join(texts[x] for x in out).replace("\t", " ")
     text = joined.strip()
@@ -1296,7 +1299,7 @@ def build_lines(atoms: list[Atom], rtl: bool | None = None, default_rtl: bool | 
                 max(a.x1 for a in ink_atoms),
                 max(a.y1 for a in ink_atoms),
             ]
-            rendered.append(BuiltLine(text, bbox, direction, comp, flags, row_index, slot))
+            rendered.append(BuiltLine(text, bbox, direction, comp, flags, row_index, slot, any(a.settled_seen for a in comp)))
         if rendered:
             built_rows.append(rendered)
     for line in _english_lines([line for row in built_rows for line in row], ltr_document or rtl is False or default_rtl is False):
@@ -1341,6 +1344,7 @@ def carry_latin_context(lines: list[BuiltLine]) -> None:
     for previous, line in zip(lines, lines[1:]):
         if line.direction == "rtl" and continues_latin(previous.text):
             text, _, flags = logical_text(line.atoms, True, latin_lead=True)
+            line.settled_seen = any(a.settled_seen for a in line.atoms)
             if text != line.text:
                 line.text, line.flags = text, flags
 

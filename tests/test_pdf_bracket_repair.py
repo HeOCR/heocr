@@ -7,6 +7,7 @@ import heocr
 from heocr.contract import Block, Document, Line
 from heocr.pdf.reader import _repair_latin_wraps, _repair_rtl_brackets, _repair_witnessed_punctuation
 from heocr.pdf.tables import CellRepairs
+from heocr.pdf.lines import build_lines
 from tests.synth.pdf import PdfPage, TextLine, lines_block, make_pdf
 from tests.test_pdf_lines import WORD_SPACE, visual
 
@@ -120,6 +121,17 @@ class PdfBracketRepairTest(unittest.TestCase):
         with patch("heocr.pdf.punctuation.observe", side_effect=witness):
             doc = heocr.extract(data, ocr=False)
         self.assertEqual([line for block in doc.blocks if block.kind == "text" for line in block.text.splitlines()], [*expected, alone])
+
+    def test_a_later_reading_of_the_letters_leaves_the_built_line_its_vote(self):
+        atoms = visual("(", "הקומע", WORD_SPACE, "הניג", "(", WORD_SPACE, "הז")
+        before = build_lines(atoms).lines[0]
+        self.assertEqual((before.text, before.settled_seen), ("זה (גינה עמוקה)", False))
+        for atom, mark in zip((atoms[0], atoms[-3]), ")("):
+            self.assertEqual(atom.text, "(")
+            atom.pdf_punctuation = mark
+        after = build_lines(atoms).lines[0]
+        self.assertEqual((after.text, after.settled_seen), ("זה (גינה עמוקה)", True))
+        self.assertFalse(before.settled_seen)
 
     def test_directly_witnessed_brackets_are_repaired_by_their_own_pass(self):
         expected = ["הכניסה (מצד הגן) פתוחה.",
