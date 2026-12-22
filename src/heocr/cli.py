@@ -502,6 +502,7 @@ def _main(argv: list[str] | None = None) -> int:
         if output is not None and any(_same_file(output, path) for path in inputs):
             parser.error(f"the output {output} is one of the input files; write it elsewhere")
     status = 0
+    csv_written: dict[str, str] = {}  # table file (one file on a case-blind disk) -> the input it came from
     for name, output in outputs:
         try:
             source = _input_source(name)
@@ -628,7 +629,7 @@ def _main(argv: list[str] | None = None) -> int:
             if fmt in ("hocr", "alto"):
                 out = layout
             elif fmt == "csv":
-                text = _csv(doc, output)
+                text = _csv(doc, output, name, csv_written)
                 out = None if text is None else text.encode("utf-8")  # bytes: CRLF stays CRLF on every platform
             elif fmt == "docx":
                 out = doc.to_docx()
@@ -709,18 +710,26 @@ def _same_file(a: Path, b: Path) -> bool:
         return False
 
 
-def _csv(doc, output: "Path | None") -> "str | None":
+def _csv(doc, output: "Path | None", name: str, written: dict[str, str]) -> "str | None":
     """The tables as CSV: one file each when there are several and an output name is given (NAME-1.csv, ...;
-    then None), else all of them in one text, separated by an empty line."""
+    then None), else all of them in one text, separated by an empty line. ``written``: the files of the inputs before
+    this one; none of them is written over (the second table of "a" and the only one of "a-2" have one name)."""
     from heocr.table_export import tables, to_csv
 
     found = tables(doc)
     if not found:
         print("heocr: no tables were found", file=sys.stderr)
-    if output is not None and len(found) > 1:
-        for i, block in enumerate(found, 1):
-            output.with_name(f"{output.stem}-{i}{output.suffix or '.csv'}").write_text(
-                to_csv(block), encoding="utf-8", newline="")
+    several = output is not None and len(found) > 1
+    if output is not None:
+        paths = [output.with_name(f"{output.stem}-{i}{output.suffix or '.csv'}") for i in range(1, len(found) + 1)] if several else [output]
+        for path in paths:
+            if earlier := written.get(str(path).casefold()):
+                raise FileExistsError(f"{path.name} already holds a table of {earlier}, so the tables of {name} were not written; "
+                                      "rename one of the two input files")
+        written.update((str(path).casefold(), name) for path in paths)
+    if several:
+        for path, block in zip(paths, found):
+            path.write_text(to_csv(block), encoding="utf-8", newline="")
         return None
     return "\r\n".join(to_csv(block) for block in found)
 

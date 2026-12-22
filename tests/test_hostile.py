@@ -57,6 +57,14 @@ class HostileInputTest(unittest.TestCase):
                 self.assertIn("עמוק", doc.text)
                 self.assertIn("html_nesting_flattened", doc.flags)
 
+    def test_docx_nested_too_deep_is_reported(self) -> None:
+        for name, start, end in (("tables", "<w:tbl><w:tr><w:tc>", "</w:tc></w:tr></w:tbl>"),
+                                 ("content controls", "<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>")):
+            with self.subTest(name):
+                doc = self.read(Docx(body=[start * 3000 + para("עמוק") + end * 3000]).build())
+                self.assertEqual(self.reasons(doc), ["docx_unreadable"])
+                self.assertIn("not_read", doc.flags)
+
     def test_pptx_groups_nested_far_beyond_the_cap(self) -> None:
         nested = shape([slide_para("עמוק")], (0, 0, 100, 40))
         for _ in range(5000):
