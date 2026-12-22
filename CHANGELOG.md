@@ -6,6 +6,70 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+## 0.4.23
+
+- PDF tables whose body rows have no rulings are read row by row (ruled columns and header). A tall row that is mostly words stays one ruled row, and so does a single wrapped cell.
+
+- **Photos read with the pointed model keep their piece-by-piece reading more often.** The pointed model's word confidences run lower (the marks), so the fixed gate of 60 threw away pieces readings that were far better than the ordinary one. The pointed model now has its own gate (30) and asks the pieces reading for half as many sure letters as the ordinary one (factor 2.0); every other model is unchanged.
+
+- **Read the text of PowerPoint charts.** A chart's title, axis titles, series names, categories and cached values were never read (`chart_not_read`); they now come out as text and a categories-by-series table, in slide order. On by default.
+
+- **XLSX cells in more number formats are shown as Excel shows them.** Thousands scaling (`#,##0,` and `,,`), scientific (`0.00E+00`), fractions (`# ?/?`, `# ??/??`, `# ?/8`), elapsed time (`[h]:mm:ss`) and the accounting zero section (`"-"??`) were read as the raw value with `number_format_unknown`; they are now rendered. Cells in other formats (conditions, engineering notation) are unchanged.
+
+- **Table cell reader v1.2.** Modern table cells are read by heocr-reader-table v1.2: the v1.0 recipe, trained without lines from sources whose terms bar commercial use or copying. On the nine development scans it is level with v1.0. Prefetch it with `heocr --download-model heocr-reader-table-v1.2`.
+
+- **XLSX: `xlsx_split_tables` (opt-in, `--xlsx-split-tables`).** Each block of rows between empty rows of a sheet becomes a table block of its own, flagged `split_at_empty_rows`. Off by default; the default read is unchanged.
+
+- Two columns of verse with a printed rule between them are read as two page columns, right one first, not as a two-column table with one line from each column per row. Where the photo reader's line finder joined a line of one column to the line beside it, the line is cut at the rule. A heading that runs across the rule stays whole, and a column of labels beside a column of figures stays a table (#733).
+
+- **A double rule between two columns of verse leaves no piece between its strokes.** Where a photo's detector line runs across two close strokes, it is cut at both, and the stretch between them (no wider than the space kept from each stroke, or less than nothing) is no longer made into a piece of its own for the reader to read (#733).
+
+- **Number checks of a line the order network splits are counted once.** When the reading-order network cut a line over a gap and read its parts in two places, the line's replaced-number count was kept only if one part happened to be the page's first piece, while its number readings, re-read Latin runs and turned marks were copied to every part. Each count now goes with the line's first part read, once.
+
+- **Running headers and footers split off a PDF block keep its spread half, and clearing their columns no longer marks an incomplete page selection-safe.** When a block was split into furniture and body, the new blocks lost `half`, so on a spread split in two they no longer said which page they belong to. When only furniture had stood side by side, the page's `selection_safe` was set to true even if the page had unmapped glyphs, unread regions or OCR'd image regions; it is now set only for a page read in full.
+
+- **A row that continues a ruled table keeps a cell that starts a little over its left rule.** The 3 pt tolerance on a ruled table's columns now holds on a line's left edge as on its right: right-aligned text that fills its cell and starts up to 3 pt left of the rule is that cell's, not a cell spanning the column beside it.
+
+- **PPT, ODP, XLS and ODS files take the PPTX and XLSX readers' options.** Files that LibreOffice converts are read by the PPTX or XLSX reader, but `pptx_text_boxes` (on by default), `pptx_hidden_slides`, `xlsx_merge_spans` and `xlsx_split_tables` were switched off for them. A converted presentation now finds its text boxes as a PPTX does, and the hidden-slide unread entry no longer asks for an option that was already given.
+
+- **The OCR sign-order repair leaves a trailing sign after a Latin word.** In "Python 3.10+" or "C++ 1.5+" inside a Hebrew line the number runs left to right with the Latin word before it, so the `+` really follows it; the `ocr_sign_order` repair no longer rewrites it to "+3.10". After Hebrew text, or at the start of a line, it moves the sign as before.
+
+- **`text_form="unicode"` keeps a closing single quote.** An apostrophe or right single quote after a Hebrew letter becomes a geresh only when it does not close a quotation that a single quote opened ('שלום' stays as it is) and is not one of two apostrophes written for gershayim (צה''ל is left alone, where it became half geresh).
+
+- **A PDF line that starts with a final letter and a point (`ם. ...`) no longer stops the read.** The list-item pass took any Hebrew letter as a list marker, but numbered only the 22 letters without final forms, so such a line raised an error out of `heocr.extract`. A final letter is never a list marker; the line now stays ordinary text.
+
+- **A PDF line that ends in a hyphen keeps it, and a glyph read as a control character is reported instead of dropped.** pdfium reports a drawn hyphen at the end of a line that the next line continues as U+0002; the reader skipped every control character, so such a hyphen vanished from the text and from the page's character count. It is read as `-` again. Any other drawn glyph whose text is a control character (other than a tab) is now U+FFFD and counted as an unmapped glyph, with the `text_layer_unmapped_glyphs` flag and unread entry, so the page is `partial` rather than read in full with a letter missing. This includes a glyph with no Unicode that pdfium returns as its own code, such as a line feed, without reporting a mapping error.
+
+- **Paragraph view: narrow columns are measured over eight lines again.** Since 0.4.17 a second `NEAR` constant (three lines, meant only for list markers) replaced the eight-line window that line pitch and full-line checks use. In narrow columns, such as a newspaper's, the first and last paragraphs then often came apart into single lines in the text, Markdown and Word views. The record is unchanged.
+
+- **A line band that no reader reads is reported.** When an image that first read as empty is read again band by band, a band that neither the print nor the handwriting line reader read now gets a line `ocr_found_no_text` unread entry with its box. Before, it was dropped without a trace once any other band read.
+
+- **DOCX table rows and cells wrapped in content controls or `customXml` are read.** A row inside a row-level content control (a repeating section, `w:sdt`) or `w:customXml`, and a cell inside `w:customXml`, was silently dropped; they are now read in place, in document order.
+
+- **A section label split off a proposed table's first cell keeps that cell's span.** When `split_section_rows` puts a section label on a row of its own, the label cell now spans the columns the first cell spanned, so the new row is as wide as the table.
+
+- **A file is no longer taken for a PDF because `%PDF-` occurs in its first kilobyte.** HTML, ZIP-based Office files, images and RTF are told by their own signatures first; the search for a `%PDF-` header after leading junk comes after them. An HTML page that mentions `%PDF-1.7` was read as an unreadable PDF. Files that start with `%PDF-` are identified as before, with the same evidence.
+
+- **The handwriting page route reads a page lying on its side.** When print reads a page turned, the handwriting gate and line reading now see the page in that turn, and their boxes map back to the page as stored; before, the handwriting route always read the page as stored, and the guarded route refused every page print had turned. When print turned the page a quarter turn, the opposite quarter turn is checked too, since print can choose the one that leaves handwriting upside down: the line reader's confidence on the longest lines decides. When print tries the turns and none reads far better, or in force mode, a quarter turn is taken only when the handwriting segmenter finds at least five long lines in it and more than twice as many as in the page as stored; the line reader's confidence on the longest lines tells a quarter turn from three quarters. The page is segmented for these checks only when its print reading leaves a handwriting route open; a page print reads well costs no more than before. Upright pages are judged and read exactly as before (the segmentation made for the check is reused). Pages so read carry the flag `hw_page_turned` and the signal `hw_page_turn_degrees`.
+
+- **Scans: a table of contents is read as a list.** An unruled table of three-column rows (section number, title, page number; at least three rows, page numbers never decreasing) is now one `list_item` block per row (the number as `label`, the title and page as `text`, flag `toc_list`), and the page gets `ocr_contents_as_list`. Any other table is read as before.
+
+- **More XLSX number formats are shown as Excel shows them.** Text cells now go through their format's text section when it holds `@` (`0;-0;0;"Item: "@` shows `Item: abc`; a section without `@`, as in `;;;`, keeps the text as it is); a literal after `General` is kept (`General" kg"` shows `5 kg`); `0.##` on a whole number keeps the point (`12.`); a colour or locale before elapsed time (`[Red][h]:mm`) is no longer printed as text; built-in formats 41 and 43 (accounting without a currency symbol) are rendered instead of read as General; and a header or footer font colour (`&KFF0000`) no longer leaves its colour code in the text.
+
+- **The command line never writes over its input, and a failed write is an error for that file only.** An output path that is one of the input files (`heocr a.txt -o a.txt`, or several files with `-o` set to their own folder) is now refused; before, the input was emptied or replaced. Several input files whose outputs differ only in letter case are refused, as they are one file on macOS and Windows. A write that fails (a missing folder, a folder where the file goes) prints `heocr: …`, sets exit code 1 and goes on with the next file, instead of a traceback that stopped the run. `convert_timeout` (`--convert-timeout`) must be a positive number of seconds; 0 used to mean the default and a negative value made every conversion time out.
+
+- **DOCX text boxes are read once, and with their own fill.** A text box or image in a paragraph whose own text was all hidden was lost; it is now read (a drawing in a hidden run stays hidden). White text in a text box with a dark fill of its own was dropped as white text; the fill now counts as shading. A text box nested in another was read twice; it is now read once.
+
+- **Page roles and Word page fields are on by default.** PDF and scanned-page headers, footers, footnotes and endnotes now get their roles, with the JSON in header / body / footnotes / footer order, and Word paragraphs with a saved PAGE or NUMPAGES field list it in `fields`. On the invented born-digital suite this turns 66 failing documents (PDF footnotes, endnotes, furniture, text boxes; Word fields) into passes. The plain-text view keeps its reading order; the change is in the structured record. Turn off with `--no-document-roles` / `--no-docx-fields` (`document_roles=False`, `docx_fields=False`).
+
+- **Mark text boxes in slide PDFs.** A PDF exported from Impress or PowerPoint carries no frame tag for its text boxes, so side-by-side shapes on a slide stayed `body`. With `document_roles`, boxes that share a row in distinct horizontal slots now get role `textbox` (flag `slide_text_box`), as the PPTX reader already does; only documents whose producer is a presentation program are touched, and the plain text is unchanged. Producers that write one block per line (PowerPoint) get whole shapes tagged, not single lines.
+
+- New `heocr.ocr.constrained_marks.point_letters`: writes the pointed reader's niqqud on another reader's letters. The pointed model's frames are decoded forced to those letters, with marks free and only legal stacks kept, and a letter the model does not see there gets no marks. Not yet wired into page reading.
+
+- **Chart series with a literal name and charts with multi-level categories are read in full.** A series named by a literal (`<c:tx><c:v>`) lost its name, and multi-level categories (`c:multiLvlStrCache`) came out empty; the name is now read, and each category reads as its group labels, outermost first, then its own label (`2024 North`).
+
+- **PowerPoint numbered sub-lists restart after a shallower plain paragraph.** A level-1 numbered list interrupted by a level-0 paragraph without numbering continued its count (`3.`); it now restarts at `1.`, as PowerPoint shows it.
+
 - **Choose how the output text is spelled (`text_form`, `--text-form`).** The default, `as_read`, keeps the text exactly as read: records are unchanged. `nfc` applies Unicode NFC and writes Hebrew presentation forms (U+FB1D–U+FB4F, the wide letters and the alef-lamed ligature included) and the Yiddish ligatures װ ױ ײ as plain letters and marks (וו, וי, יי). `unicode` does that and also writes geresh, gershayim and maqaf for an ASCII apostrophe (or ’) after a Hebrew letter, and a double quote (or ”) or hyphen between Hebrew letters. A colon stays a colon, since it cannot be told from a verse end, and no reader produces teamim. Word spans, number boxes, bidi runs, note references and list label spans move with the text, and `options.text_form` names the form.
 
 - **The route record no longer calls the default model a manual choice.** A document read with the default model because nobody named one now says `"reason": "default_model"` instead of `"manual_override"`. `manual_override` is kept for a model the caller named.
