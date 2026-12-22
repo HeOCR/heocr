@@ -55,6 +55,9 @@ class MarksTest(unittest.TestCase):
         atoms = [Atom("טוֹ", 20.0, 10.0, 25.0, 16.4, 12.0, 0, column_em=12.0),
                  Atom("נֻ", 28.5, 10.0, 32.5, 16.4, 12.0, 2, column_em=12.0), Atom("מְ", 33.5, 10.0, 39.5, 16.4, 12.0, 1, column_em=12.0)]
         self.assertEqual(logical_text(atoms)[0], "מְנֻ טוֹ")
+        # A verse number of 8 points keeps its narrower space, 1.5 points, before a pointed word of 12.
+        verse = [Atom("נֻ", 28.5, 10.0, 32.5, 16.4, 12.0, 2, column_em=12.0), Atom("ב", 34.0, 10.0, 38.0, 18.0, 8.0, 0)]
+        self.assertEqual(logical_text(verse)[0], "ב נֻ")
 
     def test_without_stream_order_the_slots_split_the_words(self) -> None:
         with mock.patch("heocr.pdf.reader.MARK_SPLIT_STREAM_ORDER", False):
