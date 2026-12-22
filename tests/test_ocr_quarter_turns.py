@@ -3,13 +3,14 @@
 
 import unittest
 from io import BytesIO
+from pathlib import Path
 from unittest import mock
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 import heocr
 from heocr.contract import Block, Cell, Line, Unread
-from heocr.ocr import orientation
+from heocr.ocr import orientation, wayup
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf import reader
 
@@ -107,6 +108,82 @@ class ChoiceTest(unittest.TestCase):
         poor.lines[0].confidences[:] = [75.0] * 4 + [20.0] * 4  # averages under STANDS, with four sure words
         engine = self.engine(lambda image: poor if image is page else reading(count=orientation.TIMES * 4 - 1))
         self.assertEqual(orientation.best_turn(engine, page, 300)[0], 0)
+
+
+FONTS = ("/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf", "C:/Windows/Fonts/arial.ttf",
+         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+PLAIN = ("החתול ישן על הספסל", "בגינה פרח עץ לימון", "הילדה קראה סיפור קצר", "הרוח נשבה מן הים", "סבא תיקן את השעון")
+POINTED = ("הֶחָתוּל יָשֵׁן עַל הַסַּפְסָל", "בַּגִּנָּה פָּרַח עֵץ לִימוֹן", "הַיַּלְדָּה קָרְאָה סִפּוּר קָצָר", "הָרוּחַ נָשְׁבָה מִן הַיָּם", "סַבָּא תִּקֵּן אֶת הַשָּׁעוֹן")
+
+
+class LessSureTurnTest(unittest.TestCase):
+    """A turn that reads far better than the page as it stands and still not surely, as pointed print does."""
+
+    def turn(self, scores, *, good=40, confidence=61.0, first=2):
+        """``best_turn`` of a page on its head whose turned reading has ``good`` sure words, averaging ``confidence``, in five
+        lines, for which the classifier's scores are ``scores``."""
+        page = orientation.turned(upright_page(), 180)
+
+        def sheet(sure, unsure, mean):
+            each = [90.0] * sure + [(mean * (sure + unsure) - 90.0 * sure) / unsure] * unsure
+            lines = [reading(box=(60, 90 + 60 * k, 500, 120 + 60 * k), count=(sure + unsure) // 5).lines[0] for k in range(5)]
+            for k, line in enumerate(lines):
+                line.confidences[:] = each[k::5]
+            return OcrResult(lines)
+
+        def answer(image):
+            on_its_feet = image.size == page.size and image.getpixel((MARK[0] + 5, MARK[1] + 5)) < 128
+            return sheet(good, 60, confidence) if on_its_feet else sheet(first, 98, 24.0)
+
+        engine = mock.Mock(lang="heb", psm=3)
+        engine.recognize.side_effect = lambda image, *a, **k: answer(image)
+        self.asked, components = [], {}
+        with mock.patch.object(wayup, "scores", side_effect=lambda cuts: self.asked.extend(cuts) or scores):
+            degrees, _, result = orientation.best_turn(engine, page, 300, components=components)
+        self.components = components
+        return degrees
+
+    def test_it_is_taken_when_its_lines_are_seen_to_stand(self):
+        self.assertEqual(self.turn([-4.0] * 5), 180)
+        self.assertEqual([cut.size for cut in self.asked], [(440, 30)] * 5)
+        self.assertEqual(list(self.components), ["orientation:orient-v1.onnx"])
+
+    def test_it_is_left_when_they_are_not(self):
+        for scores in ([4.0] * 5, [-4.0, 4.0, -4.0, 4.0, -4.0], [-0.2] * 5):
+            with self.subTest(scores=scores):
+                self.assertEqual(self.turn(scores), 0)
+
+    def test_the_lines_shapes_do_not_replace_the_reading(self):
+        self.assertEqual(self.turn([-4.0] * 5, first=20), 0)  # not three times as many sure words
+        self.assertEqual(self.asked, [])
+
+    def test_a_sure_turn_does_not_ask(self):
+        self.assertEqual(self.turn([4.0] * 5, confidence=75.0), 180)
+        self.assertEqual((self.asked, self.components), ([], {}))
+
+    def test_drawn_lines_plain_and_pointed_are_seen_to_stand_and_on_their_heads(self):
+        path = next((path for path in FONTS if Path(path).exists()), None)
+        if path is None:
+            self.skipTest("no font with Hebrew letters here")
+        font = ImageFont.truetype(path, 44, layout_engine=ImageFont.Layout.BASIC)
+        for name, texts in (("plain", PLAIN), ("pointed", POINTED)):
+            page = Image.new("L", (900, 700), 255)
+            boxes = []
+            for k, text in enumerate(texts):
+                x, y = 840.0, 60 + 120 * k
+                for ch in text:  # right to left, each mark at its letter
+                    if "\u0591" <= ch <= "\u05c7" and ch != "\u05be":
+                        ImageDraw.Draw(page).text((x + width / 2, y), ch, font=font, fill=0, anchor="ma")
+                        continue
+                    width = font.getlength(ch)
+                    x -= width
+                    ImageDraw.Draw(page).text((x, y), ch, font=font, fill=0)
+                boxes.append((int(x) - 4, y - 4, 844, y + 64))
+            on_head = [orientation.box_before_turn(box, 180, page.size) for box in boxes]
+            for image, found, stands in ((page, boxes, True), (orientation.turned(page, 180), on_head, False)):
+                with self.subTest(name, stands=stands):
+                    result = OcrResult([reading(box=box, count=4).lines[0] for box in found])
+                    self.assertIs(orientation._seen_to_stand(image, result, None), stands)
 
 
 class PageStandsTest(unittest.TestCase):

@@ -3424,7 +3424,7 @@ def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, 
         rendered = _render(page)
         if rendered[1] * 72 < RENDER_DPI:
             flags = flags + ["render_dpi_reduced"]
-    turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc))
+    turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc), components=doc.components)
     if turn is None:
         return None
     if not turn[0]:
@@ -4533,7 +4533,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             and turned_read is not None and not time_up(doc)):
         # Other pages are tried at other turns only after they read badly (``_ocr_page``). A straightened photo has been
         # read already, and that reading stands for the page as it is.
-        turn = orientation.best_turn(engine, image, round(scale * 72), stop=lambda: time_up(doc), first=turned_read[1])
+        turn = orientation.best_turn(engine, image, round(scale * 72), stop=lambda: time_up(doc), first=turned_read[1],
+                                     components=doc.components)
     if turn is not None:
         quarter_turn, upright, reading = turn
         engine.hebrew_page = is_hebrew(reading.lines) if reading is not None and len(reading.lines) >= PAGE_LINES else None
