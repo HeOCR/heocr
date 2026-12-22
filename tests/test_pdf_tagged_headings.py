@@ -115,6 +115,46 @@ class TaggedHeadings(unittest.TestCase):
         plain = [PdfPage(lines=[TextLine(f"{text} {'אבג'[n]}", 520, 810 - 24 * i, 12) for i, text in enumerate(BODY)]) for n in range(3)]
         self.assertEqual(len(self.headings(make_pdf(chapters + plain))), 3)
 
+    def test_words_that_are_no_heading(self):
+        for text in ("זה משפט מומצא קצר.", "בואו אלינו היום!", "(נכון ליום מומצא)", "פרטים באתר www.example.org", "תרשים 3: נתונים מומצאים"):
+            with self.subTest(text):
+                self.assertEqual(self.headings(page(*BODY, (text, ("H2", 0), 14), *BODY)), [])
+
+    def test_call_in_a_title_s_letters(self):
+        self.assertEqual(self.headings(page(("בואו אלינו היום!", ("H1", 0), 20), *BODY)), [(1, "בואו אלינו היום!")])
+
+    def test_nothing_follows_on_the_page(self):
+        lines = [("הודעה מומצאת", ("H1", 0), 20), *BODY, ("לחצו כאן", ("H2", 1), 14)]
+        self.assertEqual(self.headings(page(*lines)), [(1, "הודעה מומצאת")])
+        self.assertEqual(self.headings(page(*lines, *BODY)), [(1, "הודעה מומצאת"), (2, "לחצו כאן")])
+
+    def test_names_under_titles(self):
+        def article(title, name, tag):
+            return PdfPage(lines=[TextLine(title, 520, 700, 20, tag=("P", 1)), TextLine(name, 520, 670, 15, tag=tag),
+                                  *(TextLine(text, 520, 600 - 24 * i, 12, tag=("P", 10 + i)) for i, text in enumerate(BODY))])
+        pages = [article("מסע מומצא", "דנה כהן", ("H2", 2)), article("סיפור אחר", "יוסי לוי", ("H2", 2))]
+        self.assertEqual(self.headings(make_pdf(pages)), [])
+        self.assertEqual(self.headings(make_pdf(pages[:1])), [(2, "דנה כהן")])  # one page alone shows no habit
+
+    def test_section_names_in_a_banner(self):
+        def sheet(name, title):
+            return PdfPage(lines=[TextLine(name, 520, 750, 15, tag=("H4", 1)), TextLine(title, 520, 640, 30, tag=("H2", 2)),
+                                  *(TextLine(text, 520, 560 - 24 * i, 12, tag=("P", 10 + i)) for i, text in enumerate(BODY))])
+        data = make_pdf([sheet("מחקר", "ים מומצא"), sheet("קהילה", "גן מומצא"), sheet("בוגרים", "הר מומצא")])
+        self.assertEqual(self.headings(data), [(2, "ים מומצא"), (2, "גן מומצא"), (2, "הר מומצא")])
+
+    def test_greeting_in_several_tags(self):
+        def lines(step):
+            return make_pdf([PdfPage(lines=[*(TextLine(text, 520, 760 - 24 * i, 12, tag=("P", 10 + i)) for i, text in enumerate(BODY)),
+                                            *(TextLine(text, 520, 660 - step * i, 15, tag=("H2", i)) for i, text in enumerate(("בברכה רבה", "ובריאות טובה", "צוות המרפאה"))),
+                                            *(TextLine(text, 520, 500 - 24 * i, 12, tag=("P", 20 + i)) for i, text in enumerate(BODY))])])
+        self.assertEqual(self.headings(lines(18)), [])
+        self.assertEqual(len(self.headings(lines(45))), 3)
+
+    def test_last_line_of_a_bold_paragraph(self):
+        data = page(*BODY, ("משפט מודגש ארוך שנמשך על פני רוב הרוחב של העמוד המומצא", ("P", 5), 16), ("וגם על השורה הזו", ("H3", 1), 16), *BODY)
+        self.assertEqual(self.headings(data), [])
+
     def test_untagged_file(self):
         self.assertEqual(self.headings(make_pdf([PdfPage(lines=[TextLine("מבוא", 520, 760, 16), TextLine(BODY[0], 520, 730)])])), [])
 

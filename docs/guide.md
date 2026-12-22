@@ -492,13 +492,20 @@ one counts only where the page agrees:
 - its letters stand out from the page's other text: larger, or bold or of another colour
   where that text is not;
 - it is not a long sentence: at most 120 letters and digits, or 60 if it ends with a
-  full stop, colon or semicolon;
+  colon or semicolon;
 - a reader can see it: white letters on white paper do not count;
 - it is not a running header or footer. That is nearly the same text at the same height
   near the edge of three pages or more (both pages, in a file of two), or different
   tagged texts at the very edge of three pages or more, where the document's other text
   seldom reaches. On pages wider than tall, such as slides, only repeated text counts. A
-  file of one page shows no repeat, so its tag counts.
+  file of one page shows no repeat, so its tag counts;
+- it does not read as something else: a statement that ends in a full stop, a call with an
+  exclamation mark in letters of about the text's size, a remark in brackets, a web
+  address, or a numbered caption such as "Table 3";
+- other text follows it on the page, unless it is in the page's largest letters;
+- it is not the last line of a paragraph that looks the same, one of three or more tags
+  right under one another, a name that stands under most titles of the file, or a
+  section's name in a banner above larger titles on three pages or more.
 
 A level is the tag's own, also where the levels skip one. Empty tags give nothing, and
 a list item stays a list item. A heading that looks like the text around it is missed,
