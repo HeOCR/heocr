@@ -517,7 +517,9 @@ scanned PDF already has a usable OCR text layer, heocr can recover the grid from
 the image and put the existing text into its cells.
 
 Use `--join-tables` (Python `join_tables=True`) to export adjacent fragments
-of a supported table as one CSV or XLSX sheet. The join requires matching
+of a supported table as one CSV or XLSX sheet, and to write them as one table in the Markdown
+and Word views, where the table starts. A row that the page's end cut in two is one row
+there. In Markdown a comment marks the place on the next page. The join requires matching
 side bounds, continuity at the page edges (each part is the only table at its
 edge, with no text between it and the edge), and either a repeated header or,
 for a table that runs on without one, the same columns at the same places
@@ -527,7 +529,7 @@ with it if it repeats a value of the same column (an answer such as yes or
 no). The first header stays in
 the logical export. JSON retains each physical table, including a repeated
 header, with its group, part, `repeated_header_rows` and `basis` (`header`,
-`columns` or `page_bottom`) in `checks.table_continuation`. The ordinary text view preserves the physical
+`columns` or `page_bottom`) in `checks.table_continuation`. The plain-text view keeps the physical
 page reading.
 
 The same option links a heading left at the very bottom of a page to the
