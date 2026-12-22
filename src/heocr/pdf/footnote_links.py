@@ -10,6 +10,7 @@ import re
 from heocr.contract import Block, Document, Line, time_up
 from heocr.pdf.document_roles import _split_safe
 from heocr.pdf.frame import frame_of
+from heocr.pdf.pdfium_lock import PDFIUM
 
 _MARKER = re.compile(r"[0-9]{1,3}|[ivxlc]{1,6}")  # Arabic numerals, or lower-case Roman ones as endnotes are usually marked
 _LINK_LIMIT = 512
@@ -138,7 +139,7 @@ def mark(doc: Document, pdf_bytes: bytes, endnotes: bool = False) -> None:
 
     anchors, notes = defaultdict(dict), {}
     try:
-        with closing(pdfium.PdfDocument(pdf_bytes)) as pdf:
+        with PDFIUM, closing(pdfium.PdfDocument(pdf_bytes)) as pdf:
             for page_index, blocks in grouped.items():
                 if time_up(doc):
                     break
