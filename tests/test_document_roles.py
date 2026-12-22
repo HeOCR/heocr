@@ -8,6 +8,17 @@ from tests.synth.pdf import PdfPage, TextLine, make_pdf
 
 
 class DocumentRolesTest(unittest.TestCase):
+    def test_roles_and_docx_fields_are_on_by_default_and_can_be_turned_off(self):
+        lines = [TextLine("כותרת עליונה", 520, 820), TextLine("שורת תוכן ראשונה", 520, 720), TextLine("שורת תוכן נוספת", 520, 695),
+                 TextLine("1 הערה לדוגמה", 520, 65)]
+        data = make_pdf([PdfPage(lines=lines), PdfPage(lines=lines[:3] + [TextLine("2 הערה אחרת", 520, 65)])])
+        default = heocr.extract(data, ocr=False)
+        self.assertEqual([b.role for b in default.blocks], [b.role for b in heocr.extract(data, ocr=False, document_roles=True).blocks])
+        self.assertIn("header", [b.role for b in default.blocks])
+        self.assertNotIn("footnote", {b.role for b in heocr.extract(data, ocr=False, document_roles=False).blocks})
+        self.assertIn("footnote", {b.role for b in default.blocks})
+        self.assertEqual(default.text, heocr.extract(data, ocr=False, document_roles=False).text)
+
     def test_pdf_api_tags_furniture_and_keeps_page_text_in_order(self):
         lines = [
             TextLine("כותרת המדגם", 520, 806),
@@ -16,12 +27,12 @@ class DocumentRolesTest(unittest.TestCase):
             TextLine("1 הערה לדוגמה", 520, 65),
             TextLine("מהדורה ניסיונית", 520, 24),
         ]
-        data = make_pdf([PdfPage(lines=lines)])
-        baseline = heocr.extract(data, ocr=False)
+        data = make_pdf([PdfPage(lines=lines), PdfPage(lines=lines[:3] + [TextLine("2 הערה אחרת", 520, 65)] + lines[4:])])  # the running margin lines repeat; the notes differ
+        baseline = heocr.extract(data, ocr=False, document_roles=False)
         candidate = heocr.extract(data, ocr=False, document_roles=True)
-        self.assertFalse(any(b.role != "body" for b in baseline.blocks))
-        self.assertEqual([b.role for b in candidate.blocks], ["header", "body", "body", "footnote", "footer"])
-        self.assertEqual(candidate.text, "\n".join(line.text for line in lines) + "\n")
+        self.assertNotIn("footnote", [b.role for b in baseline.blocks])  # the footnote role is this pass's
+        self.assertEqual([b.role for b in candidate.blocks[:5]], ["header", "body", "body", "footnote", "footer"])
+        self.assertEqual(candidate.text, baseline.text)
         self.assertEqual(candidate.pages[0].flags[-1], "document_roles_ordered")
         self.assertEqual(heocr.validate(candidate.to_dict()), [])
 
@@ -34,18 +45,40 @@ class DocumentRolesTest(unittest.TestCase):
         mixed = Block(kind="text", text="\n".join(line.text for line in lines), page=0, source="ocr",
                       ocr={"status": "unverified"}, bbox=[20, 18, 90, 489], lines=lines,
                       checks={"test": True}, repairs=[{"rule": "fixture"}])
-        doc = Document("a"*64, 0, "png", "image", pages=[Page(0, 300, 500, "T5", "ocr")], blocks=[mixed])
+        again = Block(kind="text", text=mixed.text, page=1, source="ocr", ocr={"status": "unverified"}, bbox=list(mixed.bbox),
+                      lines=[Line(l.text, list(l.bbox), l.direction) for l in lines])
+        doc = Document("a"*64, 0, "png", "image", pages=[Page(0, 300, 500, "T5", "ocr"), Page(1, 300, 500, "T5", "ocr")], blocks=[mixed, again])
         plain = doc.text
         apply(doc)
         self.assertEqual(doc.text, plain)
         self.assertEqual(Counter(line.text for b in doc.blocks for line in b.lines),
-                         Counter(line.text for line in lines))
-        self.assertEqual([b.role for b in doc.blocks], ["header", "body", "body", "footnote", "footer"])
-        self.assertEqual([b.text for b in doc.blocks], ["Heading", "Body first", "Body next", "1 A note", "Footer"])
-        body = next(b for b in doc.blocks if b.role == "body")
+                         Counter(line.text for line in lines + lines))
+        first = [b for b in doc.blocks if b.page == 0]
+        self.assertEqual([b.role for b in first], ["header", "body", "body", "footnote", "footer"])
+        self.assertEqual([b.text for b in first], ["Heading", "Body first", "Body next", "1 A note", "Footer"])
+        body = next(b for b in first if b.role == "body")
         self.assertEqual(body.checks, {"test": True})
-        self.assertEqual(sum(len(b.repairs) for b in doc.blocks), 1)
+        self.assertEqual(sum(len(b.repairs) for b in first), 1)
         self.assertTrue(all(b.ocr["status"] == "unverified" for b in doc.blocks))
+
+    def test_header_needs_repetition_a_one_off_title_stays_body(self):
+        body = [TextLine("שורת תוכן ראשונה", 520, 720), TextLine("שורת תוכן נוספת", 520, 695), TextLine("עוד שורת תוכן", 520, 670)]
+        title_page = PdfPage(lines=[TextLine("כותרת המסמך", 520, 810)] + body)  # a title on page 1 only
+        other = PdfPage(lines=body)
+        doc = heocr.extract(make_pdf([title_page, other, other]), ocr=False)
+        self.assertEqual({b.role for b in doc.blocks}, {"body"})
+
+    def test_running_header_on_every_page_gets_its_role_even_with_changing_numbers(self):
+        body = [TextLine("שורת תוכן ראשונה", 520, 720), TextLine("שורת תוכן נוספת", 520, 695), TextLine("עוד שורת תוכן", 520, 670)]
+        pages = [PdfPage(lines=[TextLine(f"דוח שנתי עמוד {n}", 520, 810)] + body) for n in range(1, 4)]
+        doc = heocr.extract(make_pdf(pages), ocr=False)
+        self.assertEqual([b.text for b in doc.blocks if b.role == "header"], ["דוח שנתי עמוד 1", "דוח שנתי עמוד 2", "דוח שנתי עמוד 3"])
+
+    def test_single_page_memo_gets_no_header_or_footer_from_geometry(self):
+        lines = [TextLine("תזכיר פנימי", 520, 810), TextLine("שורת תוכן ראשונה", 520, 720), TextLine("שורת תוכן נוספת", 520, 695),
+                 TextLine("עמוד 1", 520, 24)]
+        doc = heocr.extract(make_pdf([PdfPage(lines=lines)]), ocr=False)
+        self.assertEqual({b.role for b in doc.blocks}, {"body"})
 
     def test_top_body_title_keeps_original_order(self):
         data = make_pdf([PdfPage(lines=[TextLine("כותרת צמודה", 520, 806),

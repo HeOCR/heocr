@@ -455,7 +455,8 @@ With Python, use `extract(..., profile="fast-mix-doc-v1")` and
 
 ### Page roles
 
-Use `--document-roles` (Python `document_roles=True`) for paginated PDFs
+Page roles are on by default (`--no-document-roles`, Python `document_roles=False`,
+turn them off) for paginated PDFs
 and scanner images with reliable line geometry. Supported margin lines
 receive header, footnote or footer roles. JSON follows header, body,
 footnotes and footer on each affected page. The body retains its previous

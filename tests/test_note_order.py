@@ -130,7 +130,7 @@ class NoteOrderTest(unittest.TestCase):
         source = BytesIO()
         Image.new("L", (600, 800), 255).save(source, format="PNG")
         with patch("heocr.api._readers", return_value={"png": reader}):
-            options = dict(ocr_model="heb", check_numbers=False, join_paragraphs=False)
+            options = dict(ocr_model="heb", check_numbers=False, join_paragraphs=False, document_roles=False)
             baseline = heocr.extract(source.getvalue(), ocr_note_order=False, **options)
             candidate = heocr.extract(source.getvalue(), **options)
             explicit = heocr.extract(source.getvalue(), ocr_note_order=True, **options)

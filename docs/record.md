@@ -175,7 +175,7 @@ projection use their own entry points.
 
 ### Cached Word pagination fields
 
-The opt-in `--docx-fields` flag adds a `fields` list to Word paragraph blocks
+The `--docx-fields` flag (on by default; `--no-docx-fields` turns it off) adds a `fields` list to Word paragraph blocks
 with a visible saved `PAGE` or `NUMPAGES` result. Each entry reports its `kind`
 and exact cached `value`. The reader preserves the existing paragraph text.
 It does not recalculate pagination fields.

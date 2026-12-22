@@ -51,21 +51,51 @@ def _group(block: Block, marks: list[str]) -> list[Block]:
     return pieces
 
 
-def _arrange(blocks: list[Block], page: Page, rtl: bool) -> list[Block]:
+def _key(text: str) -> str:
+    """A margin line as it repeats from page to page: a page number at either end is alike on every page, and
+    any other number (an amount, a date inside a sentence) is part of the text."""
+    words = text.split()
+    if len(words) > 1:
+        words = ["0" if k in (0, len(words) - 1) and re.fullmatch(r"[\[(]?\d{1,4}[\])]?", word) else word
+                 for k, word in enumerate(words)]
+    elif words and re.fullmatch(r"[\[(]?\d{1,4}[\])]?", words[0]):
+        words = ["0"]
+    return " ".join(words)
+
+
+def _bounds(blocks: list[Block], page: Page) -> tuple[float, float] | None:
     candidates = [b for b in blocks if _split_safe(b)]
     # The middle text and any intervening table define where the body ends.
     middle = [line.bbox for block in candidates for line in block.lines
               if line.bbox[3] > .068 * page.height and line.bbox[1] < .86 * page.height]
     middle.extend(b.bbox for b in blocks if b.kind == "table" and b.bbox and b.bbox[1] < .86 * page.height)
     if len(middle) < 2:
+        return None
+    return min(box[1] for box in middle), max(box[3] for box in middle)
+
+
+def _margin_keys(blocks: list[Block], page: Page) -> set[tuple[str, str]]:
+    """The (role, text) of every header and footer candidate on a page."""
+    bounds = _bounds(blocks, page)
+    if bounds is None:
+        return set()
+    return {(role, _key(line.text)) for block in blocks if _split_safe(block) for line in block.lines
+            if (role := _role(line, page, *bounds)) in ("header", "footer")}
+
+
+def _arrange(blocks: list[Block], page: Page, rtl: bool, repeated: set[tuple[str, str]]) -> list[Block]:
+    bounds = _bounds(blocks, page)
+    if bounds is None:
         return blocks
-    top = min(box[1] for box in middle)
-    bottom = max(box[3] for box in middle)
+    top, bottom = bounds
     new = []
     changed = False
     for block in blocks:
         if _split_safe(block):
             marks = [_role(line, page, top, bottom) for line in block.lines]
+            # A header or footer repeats: a line in the margin band that no other page shares is a title or a note.
+            marks = ["body" if role in ("header", "footer") and (role, _key(line.text)) not in repeated else role
+                     for role, line in zip(marks, block.lines, strict=True)]
             if any(role != "body" for role in marks):
                 new.extend(_group(block, marks))
                 changed = True
@@ -92,7 +122,13 @@ def apply(doc: Document) -> None:
     for block in doc.blocks:
         if block.page in pages:
             groups[block.page].append(block)
-    ordered = {i: _arrange(blocks, pages[i], doc._rtl) for i, blocks in groups.items()}
+    seen: dict[tuple[str, str], int] = defaultdict(int)
+    for i, blocks in groups.items():
+        for key in _margin_keys(blocks, pages[i]):
+            seen[key] += 1
+    needed = max(2, -(-len(groups) // 2))  # on at least two pages, and on half the pages of a long document
+    repeated = {key for key, count in seen.items() if count >= needed}
+    ordered = {i: _arrange(blocks, pages[i], doc._rtl, repeated) for i, blocks in groups.items()}
     emitted = set()
     result = []
     for block in doc.blocks:
