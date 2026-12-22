@@ -368,6 +368,7 @@ class Document:
     _pptx_text_boxes: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _pptx_hidden_slides: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _xlsx_merge_spans: bool = field(default=False, repr=False, compare=False, kw_only=True)
+    _xlsx_split_tables: bool = field(default=False, repr=False, compare=False, kw_only=True)
     # Run-time only, never serialized: OCR settings and the engine found for this document.
     _ocr_settings: dict[str, Any] | None = field(default=None, repr=False, compare=False)
     _form_catalog: Any = field(default=None, repr=False, compare=False)

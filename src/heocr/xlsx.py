@@ -360,6 +360,28 @@ def format_number(value: float, code: str, date1904: bool = False) -> str:
 # -- the workbook ------------------------------------------------------------------
 
 
+def _row_blocks(cells, merges):
+    """The cells of a sheet in blocks of rows, split where rows are empty (``xlsx_split_tables``).
+
+    A merge that covers rows on both sides of a gap keeps them together. Each block gets the merges anchored in it."""
+    rows = sorted({r for r, _ in cells})
+    if not rows:
+        return [(cells, merges)]
+    cuts = []
+    for before, after in zip(rows, rows[1:]):
+        if after - before > 1 and not any(r0 <= before and r1 >= after for r0, _, r1, _ in merges):
+            cuts.append(after)
+    if not cuts:
+        return [(cells, merges)]
+    starts = [rows[0], *cuts]
+    blocks = []
+    for i, start in enumerate(starts):
+        end = starts[i + 1] if i + 1 < len(starts) else None
+        inside = lambda r: r >= start and (end is None or r < end)
+        blocks.append(({k: v for k, v in cells.items() if inside(k[0])}, [m for m in merges if inside(m[0])]))
+    return blocks
+
+
 def _merge_axes(cells, merges, rows_kept, cols_kept):
     """Keep axes inside declared merges with a value at their top-left."""
     rows, cols = set(rows_kept), set(cols_kept)
@@ -587,12 +609,16 @@ class _Book:
             self.doc.unread.append(Unread(scope="block", reason="sheet_truncated", detail=f"sheet {name!r}: {dropped_cells} cells from row {first_dropped_row + 1} not read (the limit is {MAX_SHEET_CELLS} cells)"))
         if dropped_merges:
             self.doc.unread.append(Unread(scope="block", reason="merges_not_applied", detail=f"sheet {name!r}: {dropped_merges} merged ranges beyond the first {MAX_MERGES} not applied"))
-        table = self._grid(name, cells, sorted(merges), hidden_rows, hidden_cols, rtl,
-                           expand_merges=self.doc._xlsx_merge_spans and not (dropped_cells or dropped_merges))
-        if table is not None:
-            if state != "visible":
-                table.flags.append("hidden_sheet")
-            blocks.append(table)
+        expand = self.doc._xlsx_merge_spans and not (dropped_cells or dropped_merges)
+        parts = _row_blocks(cells, sorted(merges)) if self.doc._xlsx_split_tables else [(cells, sorted(merges))]
+        for part_cells, part_merges in parts:
+            table = self._grid(name, part_cells, part_merges, hidden_rows, hidden_cols, rtl, expand_merges=expand)
+            if table is not None:
+                if state != "visible":
+                    table.flags.append("hidden_sheet")
+                if len(parts) > 1:
+                    table.flags.append("split_at_empty_rows")
+                blocks.append(table)
         blocks += comments
         seen = set()
         for role, text in header_footer:

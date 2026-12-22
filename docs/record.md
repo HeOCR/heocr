@@ -205,6 +205,10 @@ With `--pptx-text-boxes`, paragraphs inside explicitly declared text boxes
 can receive the `textbox` role when their positions establish distinct
 side-by-side boxes. The recorded paragraph text and slide order stay intact.
 
+### Excel tables between empty rows
+
+With `--xlsx-split-tables` or `heocr.extract(..., xlsx_split_tables=True)`, each block of rows between empty rows of a sheet is a table block of its own (flag `split_at_empty_rows`), with the columns that block uses. A merged range that covers rows on both sides of a gap keeps them together. By default a sheet is one table block with its empty rows left out.
+
 ### Excel merged ranges
 
 With `--xlsx-merge-spans` or `heocr.extract(..., xlsx_merge_spans=True)`, the
