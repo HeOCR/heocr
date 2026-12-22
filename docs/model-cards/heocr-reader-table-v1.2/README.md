@@ -36,7 +36,22 @@ We compared v1.2 with v1.0 on the same nine development scans, with the same HeO
 | Table structure (GriTS-Con) | 0.776 | 0.775 | −0.0008 [−0.0023, +0.0002] |
 | Row-count exact match | 0.111 | 0.111 | 0 |
 
-No measure is worse beyond its interval, and no gain is shown. They do not establish performance on other scans, handwritten tables or arbitrary page layouts. PLACEHOLDER: add the held-out set rows when the gate has run.
+No measure is worse beyond its interval, and no gain is shown. They do not establish performance on other scans, handwritten tables or arbitrary page layouts.
+
+## Held-out results
+
+The table-scans v1 set (held out; read once per arm) and DocAtlas-Bench Hebrew, with the same build (HeOCR 0.4.22) and scorers for both arms; only the table reader file differed. Differences are v1.2 minus v1.0 with 95% intervals over documents.
+
+| Set and measure | v1.0 | v1.2 | Difference [95%] |
+|---|---:|---:|---|
+| table-scans v1, 40 printed and scanned pages, 10,088 value cells: value recall | 0.9303 | 0.9287 | −0.0016 [−0.0042, +0.0007] |
+| same, table similarity (TEDS) | | | −0.0002 [−0.0008, +0.0003] |
+| same, structure-only table similarity (TEDS-s) | | | −0.00002 [−0.0003, +0.0002] |
+| same, cell character errors | | | +0.0004 [−0.0005, +0.0013] |
+| table-scans v1, 8 simulated-scan pages: value recall 0.9807, TEDS 0.4372, TEDS-s 0.4915, cell CER 0.5802 | same | same | 0 |
+| DocAtlas-Bench Hebrew, 66 pages: Table TEDS and Overall | | | identical (every page's output is content-equal) |
+
+Every interval spans zero, so no row is worse or better beyond chance; the point estimates on the 40 printed and scanned pages are marginally worse on every measure (16 fewer value hits of 10,088). We read each set once per arm; PLACEHOLDER: exact evaluation counts N to be applied by the project lead.
 
 ## Data safeguards and sources
 
