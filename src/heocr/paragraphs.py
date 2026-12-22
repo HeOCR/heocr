@@ -66,7 +66,7 @@ OVERLAP = 0.5  # of the narrower line: two lines this much above one another are
 MIN_SLOPE, MAX_SLOPE = 0.004, 0.15  # of a page turned a little: less does not matter, more is not a small turn
 SIZED = 12  # letters a line needs for its height to say its size: a short one may have no tall letter
 FIT = 1.25  # a word's width over the line's average letter's: its spaces are narrower than letters
-NEAR = 3  # lines on each side where another marker makes a list
+MARKER_NEAR = 3  # lines on each side where another marker makes a list
 USUAL = 3  # long lines a run needs for its median size to be its usual one
 LOW = 0.8  # of its column's usual line size: a line's own box says no less (it may have no tall or deep letter)
 
@@ -354,7 +354,7 @@ def _wrapped(lines: list[_Line], i: int) -> bool:
     a = lines[i]
     if not a.prose or _finished(a.text) or a.text.rstrip(_MARKS + " ").endswith(":"):
         return False
-    near = [line for line in lines[max(0, i - NEAR):i + 2 + NEAR] if line.run == a.run]
+    near = [line for line in lines[max(0, i - MARKER_NEAR):i + 2 + MARKER_NEAR] if line.run == a.run]
     return sum(1 for line in near if _MARKER.match(line.text)) == 1
 
 
