@@ -125,6 +125,25 @@ class CliTest(unittest.TestCase):
         self.assertTrue(first.startswith("שם,,סכום\r\n"))
         self.assertTrue((self.dir / "t-2.csv").exists())
 
+    def test_csv_of_two_inputs_never_overwrites_one_file(self) -> None:
+        # "a" has two tables (a-1.csv, a-2.csv); "a-1" has one (a-1.csv too).
+        def page(*names: str) -> str:
+            return "<html><body>" + "<p>טקסט</p>".join(
+                f"<table><tr><td>{n}</td><td>ערך</td></tr></table>" for n in names) + "</body></html>"
+
+        two, one = self.dir / "a.html", self.dir / "a-1.html"
+        two.write_text(page("ראשונה", "שנייה"), encoding="utf-8")
+        one.write_text(page("אחרת"), encoding="utf-8")
+        for order, kept in (((two, one), {"a-1.csv": "ראשונה,ערך", "a-2.csv": "שנייה,ערך"}), ((one, two), {"a-1.csv": "אחרת,ערך"})):
+            with self.subTest(first=order[0].name):
+                out = self.dir / f"out-{order[0].stem}"
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    status = main([str(order[0]), str(order[1]), "-f", "csv", "-o", str(out)])
+                self.assertEqual({p.name: p.read_text(encoding="utf-8").strip() for p in out.iterdir()}, kept)
+                self.assertEqual(status, 1)
+                self.assertIn("a-1.csv", err.getvalue())
+
     def test_csv_to_standard_output_keeps_crlf(self) -> None:
         buffer = io.BytesIO()
         stdout = mock.Mock(buffer=buffer, isatty=lambda: False)
