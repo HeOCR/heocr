@@ -111,6 +111,19 @@ class NumbersApartInRtlTest(unittest.TestCase):
                 (("17", WORD_SPACE, "CFR", WORD_SPACE, "(2023)", WORD_SPACE, ";", HUG, "§", WORD_SPACE, "951-ב"), "ב-§ 951; 17 CFR (2023)")):
             with self.subTest(read=read):
                 self.assertEqual(text(visual(*shown)), read)
+        # The end of a Latin reference from the line before is read as shown, its year last.
+        reference = visual("Oak", WORD_SPACE, ";", HUG, "38", WORD_SPACE, "Int", WORD_SPACE, "257", WORD_SPACE, "(2013)")
+        self.assertEqual(text(reference), "38 Int 257 (2013); Oak")
+        numbers = visual("ליעל", WORD_SPACE, "Oak", WORD_SPACE, ";", HUG, "975", WORD_SPACE, "(1933)")
+        self.assertEqual(logical_text(numbers, True, latin_lead=True)[0], "975 (1933); Oak לעיל")
+        # One reference whose comma has its space on the wrong side is not parted.
+        self.assertIn("1(2) ,259 pp", text(visual("םג", WORD_SPACE, "Oak", WORD_SPACE, "1(2)", WORD_SPACE, ",", HUG, "259", WORD_SPACE, "pp")))
+        # A range is read from its lower number, whichever way it was set; a hyphen at the line's end stays with its number.
+        for shown, read in ((("Oak", WORD_SPACE, ";", HUG, "205–202", WORD_SPACE, "'מעב"), "בעמ' 202–205; Oak"),
+                            (("Oak", WORD_SPACE, ";", HUG, "674–679", WORD_SPACE, "'מעב"), "בעמ' 674–679; Oak"),
+                            (("27:00-", WORD_SPACE, ",", HUG, "176", WORD_SPACE, "ליעל"), "לעיל 176, 27:00-")):
+            with self.subTest(read=read):
+                self.assertEqual(text(visual(*shown)), read)
         # The Latin word first: one left-to-right run, the comma touching the word.
         self.assertEqual(text(visual("USB-C", HUG, ",", WORD_SPACE, "14:30", WORD_SPACE, ":גוס")), "סוג: USB-C, 14:30")
 
