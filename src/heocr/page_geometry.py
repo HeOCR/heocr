@@ -108,6 +108,11 @@ def _edges(ink, width, lengths):
 
 
 def _spans(block):
+    """The block's text with its boxes. A label the reader took out of the text ("1.", "(א)") is printed text too: it
+    goes back before the first line, whose box still covers it."""
+    label = "" if block.kind == "table" else block.label or ""
+    if label and "label_suffix_nothing" not in block.flags:
+        label += " "
     if block.cells:
         # PAGE text lines are not a table-structure format. Use each cell's
         # own geometry if available, otherwise one band per row.
@@ -127,10 +132,10 @@ def _spans(block):
                 for c in cells:
                     yield c.text, c.bbox, c.direction
     elif block.lines:
-        for line in block.lines:
-            yield line.text, line.bbox, line.direction
+        for i, line in enumerate(block.lines):
+            yield line.text if i else label + line.text, line.bbox, line.direction
     else:
-        yield block.text, block.bbox, block.direction
+        yield label + block.text, block.bbox, block.direction
 
 
 def _lines(block, page, width, height, image):
@@ -188,10 +193,11 @@ def _rasters(doc, source):
 
         from heocr.pdf.frame import frame_of
         from heocr.pdf.pagesize import correct_sizes
+        from heocr.pdf.pdfium_lock import PDFIUM
         from heocr.pdf.reader import _render
 
         try:
-            with closing(pdfium.PdfDocument(body)) as pdf:
+            with PDFIUM, closing(pdfium.PdfDocument(body)) as pdf:
                 correct_sizes(pdf, len(doc.pages))
 
                 def render(index):

@@ -1,0 +1,1 @@
+- **Markdown shows notes called from table cells.** A footnote or endnote whose call is in a table cell had no `[^1]` in the Markdown output, so viewers did not show the note. Its call is now written in the cell. Output changes only for documents with such notes; the record is the same.

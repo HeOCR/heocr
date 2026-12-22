@@ -726,7 +726,7 @@ def read_docx(body: bytes, doc: Document) -> None:
         blocks += reader.notes("endnotes", "endnote", "endnote")
         blocks += reader.notes("comments", "comment", "comment")
         blocks += reader.headers_footers()
-    except (zipfile.BadZipFile, DocxError, ElementTree.ParseError, defusedxml.DefusedXmlException) as exc:
+    except (zipfile.BadZipFile, DocxError, ElementTree.ParseError, defusedxml.DefusedXmlException, RecursionError) as exc:
         doc.unread.append(Unread(scope="document", reason="docx_unreadable", detail=f"{type(exc).__name__}: {exc}"[:300]))
         doc.flags.append("not_read")
         return
