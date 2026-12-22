@@ -1,6 +1,13 @@
+import io
+import json
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import heocr
+from heocr import cli
+from heocr.pdf import document_roles
 from tests.synth.pdf import PdfPage, TextLine, _advance, make_pdf
 
 BODY = ["זהו משפט ראשון של הטקסט הרגיל בעמוד", "וזהו משפט שני שממשיך את הפסקה כאן", "והנה שורה שלישית של גוף הטקסט הזה"]
@@ -139,6 +146,23 @@ class FootnoteZoneTest(unittest.TestCase):
     def test_option_off_keeps_the_old_record(self):
         doc = self.read(_page(*NOTES, rules=[RULE]), document_roles=False)
         self.assertNotIn("footnote", {b.role for b in doc.blocks})
+
+    def test_its_own_switch_leaves_the_other_roles_on(self):
+        page = _page(*NOTES, rules=[RULE])
+        self.assertEqual(len(self.notes(self.read(page))), 2)
+        with patch("heocr.pdf.document_roles.apply", wraps=document_roles.apply) as roles:
+            doc = self.read(page, footnote_zones=False)
+        roles.assert_called_once()
+        self.assertEqual(self.notes(doc), [])
+
+    def test_the_command_line_has_the_switch(self):
+        for arguments, count in (([], 2), (["--no-footnote-zones"], 0)):
+            with self.subTest(arguments), tempfile.TemporaryDirectory() as folder:
+                source = Path(folder, "a.pdf")
+                source.write_bytes(make_pdf([_page(*NOTES, rules=[RULE])]))
+                with patch("sys.stdout", new_callable=io.StringIO) as out:
+                    cli.main([str(source), "--no-ocr", "--format", "json", *arguments])
+                self.assertEqual(sum("footnote_zone" in block["flags"] for block in json.loads(out.getvalue())["blocks"]), count)
 
 
 if __name__ == "__main__":

@@ -154,6 +154,7 @@ def extract(
     ocr_photo_pieces: bool | None = None,
     ocr_line_reader: bool | None = None,
     document_roles: bool = True,
+    footnote_zones: bool = True,
     docx_fields: bool = True,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
@@ -1112,9 +1113,12 @@ def extract(
         if frames_marked or any("document_roles_ordered" in page.flags for page in doc.pages):
             doc.options["document_roles"] = True
         if kind.format == "pdf":
-            from heocr.pdf.footnote_zone import mark as mark_footnote_zone
+            if footnote_zones:
+                from heocr.pdf.footnote_zone import mark as mark_footnote_zone
+                from heocr.pdf.pdfium_lock import PDFIUM
 
-            mark_footnote_zone(doc, body)
+                with PDFIUM:
+                    mark_footnote_zone(doc, body)
             from heocr.pdf.footnote_links import mark as mark_footnote_links
 
             mark_footnote_links(doc, body, endnotes=document_roles)

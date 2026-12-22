@@ -465,6 +465,12 @@ original reading; the role and order changes are in the structured record. The r
 uses isolated page bands and a numbered or marked line for footnotes.
 Declared phone captures stay on their usual route.
 
+On PDF pages with a text layer, footnotes are also found below their separator,
+a drawn rule or a line of underscores, when the body cites the first note with a
+small raised number. Each note is its own block with role `footnote` and the flag
+`footnote_zone`. This step is on by default with the page roles;
+`--no-footnote-zones` (Python `footnote_zones=False`) turns only it off.
+
 ### Geometric OCR layout
 
 ```sh
