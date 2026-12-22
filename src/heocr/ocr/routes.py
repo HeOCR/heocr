@@ -180,6 +180,8 @@ def fixed_record(doc, model: str) -> dict:
     suggestion = doc.options.get("ocr", {}).get("model_route", {}).get("suggestion")
     if suggestion:
         record.update(reason="default_model", suggestion=suggestion)
+    elif doc._default_model and model == model_for(DEFAULT_DOMAIN):
+        record["reason"] = "default_model"  # nobody chose the model: not a manual override
     return record
 
 
