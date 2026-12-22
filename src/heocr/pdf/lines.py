@@ -333,6 +333,12 @@ def _seen_word_break(previous: Atom, atom: Atom, space: bool, least: float) -> b
     )
 
 
+def _letter_em(atom: Atom) -> float:
+    """The size of a letter where a gap beside it is measured. One glyph for a letter and its marks can have a much lower
+    box than the plain letters of its line, which would make the room between two of them a word break: its type size."""
+    return max(atom.em, atom.column_em) if len(atom.text) > 1 else atom.em
+
+
 def _raised_marker_before_year(component: list[Atom], index: int, marker: Atom) -> bool:
     """A small raised decimal marker next to a full-size year is a separate number."""
     year = component[index:index + 4]
@@ -381,7 +387,7 @@ def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
             if (previous.text.isdecimal() and atom.text.isdecimal()
                     and _raised_marker_before_year(component, index, previous) and has_hebrew(ink)):
                 units.append((" ", None))
-            elif gap > word_gap * max((a.height if joined else a.em) for a in (atom, previous)):
+            elif gap > word_gap * max((a.height if joined else _letter_em(a)) for a in (atom, previous)):
                 tight = gap <= min(atom.height, previous.height) * TIGHT_JOIN
                 # No space between hugging punctuation and its word when tight: the punctuation
                 # (right of the gap, or left of it) hugs this side when it sits clearly closer to it
