@@ -864,6 +864,41 @@ def _hebrew_segments(texts: list[str], types: list[str]) -> list[bool]:
     return out
 
 
+def _split_at_commas(texts: list[str], types: list[str]) -> set[int]:
+    """Part the Latin words from a number that comes before them in a right-to-left line: "14:30, USB-C" is shown as
+    "USB-C ,14:30", the comma touching the number on its right with its space on the left. No left-to-right text is
+    spaced so. The space and the comma become units of the line's direction in ``types``, so the number and the words
+    are two runs, with the brackets of each its own. Returns where the marks start that belong to the Latin words: those
+    between them and the comma ("Why Now? ;12": the words go on in the next line), and a bracket after it ("[2020] QB 5")."""
+    n = len(texts)
+    marks: set[int] = set()
+    for k in range(1, n - 2):
+        if not (texts[k] == " " and texts[k + 1] in (",", ";") and types[k + 1] == "N"):
+            continue
+        a, b = k - 1, k + 2
+        while a >= 0 and types[a] == "N":
+            a -= 1
+        while b < n and types[b] == "N" and (texts[b] in _BRACKETS or texts[b] in _QUOTES or unicodedata.category(texts[b][:1]) == "Sc"
+                                             or (texts[b] == " " and b > k + 2)):
+            b += 1
+        if a < 0 or b == n or types[a] in ("R", "S") or not (types[b] == "EN" or texts[b] == "§"):
+            continue
+        end, start = b, a
+        while end < n and types[end] not in ("R", "S"):
+            end += 1
+        while start >= 0 and types[start] not in ("R", "S"):
+            start -= 1
+        if "L" not in types[start + 1:a + 1]:
+            continue
+        if texts[b] == "§":
+            types[b] = "L"  # "§ 951" is read as it is shown
+        types[k] = types[k + 1] = "R"
+        marks.add(a + 1)
+        if "L" in types[b:end]:
+            marks.add(k + 2)
+    return marks
+
+
 def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool = False,
                  *, punctuation: dict[int, str] | None = None, brackets: dict[int, str] | None = None,
                  ltr: bool = False, inline_brackets: bool = False) -> tuple[str, str, list[str]]:
@@ -902,6 +937,7 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
                 elif around != ["L", "L"]:
                     types[i] = "R"
     hebrew = _hebrew_segments(texts, types)
+    latin_marks = _split_at_commas(texts, types) if rtl else set()
     # Neutrals between two LTR units (Latin or number) join them; otherwise base.
     ltr_like = [("L" if t in ("L", "EN") else t) for t in types]
     resolved = list(ltr_like)
@@ -917,20 +953,14 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
         # A line that continues a Latin reference starts (at its right end) inside that Latin run.
         right = ltr_like[j] if j < n else ("L" if rtl and latin_lead else base)
         side = left if left == right else base
-        if rtl and i > 0 and j < n and types[i - 1] == "EN" and types[j] == "EN" and texts[i] == " ":
+        if i in latin_marks:
+            side = "L"
+        elif rtl and i > 0 and j < n and types[i - 1] == "EN" and types[j] == "EN" and texts[i] == " ":
             # Two numbers apart in an RTL line, the space on the left of what lies between them: the
             # layout of an RTL paragraph ("1, 2" is shown as "2 ,1"; a section number and a note mark,
             # "1.2. 1", as "1 .1.2"). Numbers act as R on neutrals (UAX #9 N1), so they are two runs.
             # Punctuation that touches the left number ("1, 2" drawn left to right) keeps one run.
             side = base
-        elif rtl and i > 0 and j < n and types[j] == "EN" and any(
-                texts[k] == " " and texts[k + 1] in (",", ";") and texts[k + 2:k + 3] != [" "] for k in range(i, j - 1)):
-            # A comma that touches what is on its right, with the space on its left, before a number: "14:30, USB-C" is
-            # shown as "USB-C ,14:30". No left-to-right text is spaced so; the number is a run of its own (UAX #9 N1).
-            side = base
-            while texts[i] in (",", ";", ".", ":"):  # these touch the Latin words, which go on in the next line
-                resolved[i] = "L"
-                i += 1
         elif (rtl and i > 0 and j < n and types[i - 1] == "EN" and types[j] == "EN" and any(texts[k] in _BRACKETS for k in range(i, j))
               and not _latin_around(types, texts, i, j, latin_lead)):
             # A bracket between two numbers in an RTL line: "11(5)" is shown as "(5)11". A bracket pair

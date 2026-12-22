@@ -100,6 +100,17 @@ class NumbersApartInRtlTest(unittest.TestCase):
         self.assertEqual(text(visual("Oak", WORD_SPACE, ";", HUG, "₪", WORD_SPACE, "2,300", WORD_SPACE, "ריחמ")), "מחיר 2,300 ₪; Oak")
         # A comma that touches the Latin words is theirs: they go on in the next line.
         self.assertEqual(text(visual("Oak", WORD_SPACE, "Tree", HUG, ",", WORD_SPACE, ";", HUG, "28", WORD_SPACE, "ליעל")), "לעיל 28; Oak Tree,")
+        # So is any other mark between the words and the comma, and a bracket pair stays whole on either side.
+        for shown, read in (
+                (("How", WORD_SPACE, "Now?", WORD_SPACE, ";", HUG, "843", WORD_SPACE, "'מעב"), "בעמ' 843; How Now?"),
+                (("Regev-", WORD_SPACE, ";", HUG, ")2019(", WORD_SPACE, "269", WORD_SPACE, "בל"), "לב 269 (2019); Regev-"),
+                (("Albin", WORD_SPACE, "&", WORD_SPACE, ";", HUG, "194", WORD_SPACE, "ליעל"), "לעיל 194; Albin &"),
+                (("Report", WORD_SPACE, "(2019)", WORD_SPACE, ";", HUG, "49", WORD_SPACE, "ליעל"), "לעיל 49; Report (2019)"),
+                (("Haynes,", WORD_SPACE, "(Not)", WORD_SPACE, ";", HUG, "1725", WORD_SPACE, "ליעל"), "לעיל 1725; Haynes, (Not)"),
+                ((",ליעל", WORD_SPACE, "Cairns", WORD_SPACE, ";", HUG, "[2020]", WORD_SPACE, "QB", WORD_SPACE, "5"), "[2020] QB 5; Cairns לעיל,"),
+                (("17", WORD_SPACE, "CFR", WORD_SPACE, "(2023)", WORD_SPACE, ";", HUG, "§", WORD_SPACE, "951-ב"), "ב-§ 951; 17 CFR (2023)")):
+            with self.subTest(read=read):
+                self.assertEqual(text(visual(*shown)), read)
         # The Latin word first: one left-to-right run, the comma touching the word.
         self.assertEqual(text(visual("USB-C", HUG, ",", WORD_SPACE, "14:30", WORD_SPACE, ":גוס")), "סוג: USB-C, 14:30")
 
