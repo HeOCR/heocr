@@ -3573,16 +3573,26 @@ def _joins_tables(blocks, others) -> bool:
                for block in blocks if block.kind == "table" and (box := block.bbox) for a, b in pairs)
 
 
+def _left_unread(record: Page) -> bool:
+    """Whether the ordinary reading itself says that it found no text on the page, or too little for the page's ink."""
+    return bool({"ocr_found_no_text", "ocr_short_for_ink"} & set(record.flags))
+
+
 def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                                    rendered, turn, first: tuple[int, int, int], *, select_line_reader=None) -> None:
     """A page whose table cells the ordinary reading flags as misread, or whose unruled table it read column by column, is read
     piece by piece too, and that reading replaces it unless the ordinary one has clearly more sure letters. A page that reads
-    well is never touched. Figures in its tables that no second reading bears out are flagged: they look as sure as the rest."""
+    well is never touched. So is a PDF page the ordinary reading left unread, or short for its ink: print on a painted or
+    photographed ground, in a picture that is only part of the page (``_photo_in_pdf`` takes whole-page photos). There the
+    pieces must read clearly more, not nearly as much. Figures in its tables that no second reading bears out are flagged: they look as sure as the rest."""
     first_block, first_unread, first_page = first
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc)
-            or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)  # the other reading would lose them
-            or not (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:]))
-            or time_up(doc)):
+            or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)):  # the other reading would lose them
+        return
+    misread = _misread_tables(doc.blocks[first_block:], doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:])
+    whole_page = signals.get("images") == 1 and signals.get("image_coverage", 0.0) >= PAGE_IMAGE  # _photo_in_pdf has judged it
+    unread = page is not None and not whole_page and _left_unread(doc.pages[-1]) and "few_text_marks" not in signals
+    if not (misread or unread) or time_up(doc):
         return
     ordinary = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
     del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
@@ -3595,13 +3605,15 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
             flags = flags + ["render_dpi_reduced"]
     sure, _ = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn, confirm=True,
                                 select_line_reader=select_line_reader)
-    if (sure is not None and sure >= PIECES_MIN_CONFIDENCE
-            and _sure_letters(doc.blocks[first_block:]) * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0])
+    letters = _sure_letters(doc.blocks[first_block:]) if sure is not None else 0
+    as_good = misread and letters * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0])
+    fuller = unread and letters >= max(PLAIN_REREAD_MIN, PLAIN_REREAD_TIMES * _sure_letters(ordinary[0]))
+    if (sure is not None and sure >= PIECES_MIN_CONFIDENCE and (as_good or fuller)
             and rows_apart(doc.blocks[first_block:]) <= rows_apart(ordinary[0])
             and not _joins_tables(doc.blocks[first_block:], ordinary[0])
             and _ruled_cells(doc.blocks[first_block:]) >= RULED_KEPT * _ruled_cells(ordinary[0])):
         record = doc.pages[-1]
-        record.flags.append("ocr_pieces_for_misread_tables")
+        record.flags.append("ocr_pieces_for_misread_tables" if as_good else "ocr_pieces_for_unread_page")
         if doc.options.get("check_numbers", "suspect") and rendered[1] * 72 < ocrretryfigures.RETRY_DPI:
             body = doc.blocks[first_block:]
             changes, difference = ocrretryfigures.keep_figures(ordinary[0], body)
