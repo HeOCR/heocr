@@ -896,6 +896,14 @@ def _hebrew_segments(texts: list[str], types: list[str]) -> list[bool]:
     return out
 
 
+def _latin_list(texts: list[str], types: list[str]) -> bool:
+    """Whether a line with no Hebrew is a right-to-left list of Latin references: "Elm v. Oak; Ash v. Fir" is shown as
+    "Ash v. Fir ;Elm v. Oak", the mark touching the reference on its right with its space on the left."""
+    return "S" not in types and "R" not in types and any(
+        texts[k] == " " and texts[k + 1] in (",", ";") and texts[k + 2] != " " and types[k - 1] != "S"
+        and {"L", "EN"} & set(types[:k]) and {"L", "EN"} & set(types[k + 2:]) for k in range(1, len(texts) - 2))
+
+
 def _split_at_commas(texts: list[str], types: list[str], lead: bool) -> set[int]:
     """Part what comes before a comma in a right-to-left line from what comes after it: "14:30, USB-C" is shown as
     "USB-C ,14:30", the comma touching the number on its right with its space on the left. No left-to-right text is
@@ -914,7 +922,7 @@ def _split_at_commas(texts: list[str], types: list[str], lead: bool) -> set[int]
         while b < n and types[b] == "N" and (texts[b] in _BRACKETS or texts[b] in _QUOTES or unicodedata.category(texts[b][:1]) == "Sc"
                                              or (texts[b] == " " and b > k + 2)):
             b += 1
-        if a < 0 or b == n or types[a] in ("R", "S") or not (types[b] == "EN" or texts[b] == "§"):
+        if a < 0 or b == n or types[a] in ("R", "S") or not (types[b] in ("EN", "L") or texts[b] == "§"):
             continue
         end = b
         while end < n and types[end] not in ("R", "S"):
@@ -922,7 +930,7 @@ def _split_at_commas(texts: list[str], types: list[str], lead: bool) -> set[int]
         # A page and its year at the line's start ("975 (1933)") end a Latin reference too.
         latin = "L" in types[b:end] or (end == n and (lead or bool(_PAGE_AND_YEAR.fullmatch("".join(texts[b:n]).strip()))))
         between = texts[a + 1:k]
-        if types[a] == "EN" and (latin or ("".join(texts[a - 1:a] + between[:1]) in ("()", ")(") and types[a - 2:a - 1] == ["EN"])):
+        if types[a] == "EN" and types[b] != "L" and (latin or ("".join(texts[a - 1:a] + between[:1]) in ("()", ")(") and types[a - 2:a - 1] == ["EN"])):
             continue  # "Family, 1(2) ,259": one reference with a space out of its place
         if texts[b] == "§":
             types[b] = "L"  # "§ 951" is read as it is shown
@@ -946,7 +954,10 @@ def _split_at_commas(texts: list[str], types: list[str], lead: bool) -> set[int]
                 texts[pair[0]], texts[pair[1]] = _SUB_LEVEL_PAIRS[texts[pair[0]]]
             types[k + 2:n] = ["L" if kind == "N" else kind for kind in types[k + 2:n]]
         elif latin:
-            marks.add(k + 2)
+            last = max(x for x in range(b, end) if types[x] in ("L", "EN"))
+            if not (texts[k + 2] in _QUOTES and any(text in _QUOTES for text in texts[last + 1:end])
+                    and not any(text in _QUOTES for text in texts[b:last])):  # quotes round all of it are the line's
+                marks.add(k + 2)
         else:
             for dash in range(b + 1, end - 1):
                 if texts[dash] in _NEUTRAL_DASHES and types[dash - 1] == types[dash + 1] == "EN":
@@ -981,7 +992,7 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
             if (i > 0 and types[i - 1] == "EN") or (i + 1 < n and types[i + 1] == "EN"):
                 types[i] = "EN"
     rtl = not ltr and line_is_rtl("".join(texts), page_rtl)
-    if not rtl and not ltr and page_rtl and _cells_follow_page(texts, types):
+    if not rtl and not ltr and page_rtl and (_cells_follow_page(texts, types) or _latin_list(texts, types)):
         rtl = True
     base = "R" if rtl else "L"
     if rtl:
