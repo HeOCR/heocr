@@ -77,7 +77,7 @@ def mark(doc: Document, body: bytes) -> bool:
             (i, b) for i, b in blocks
             if b.kind == "text" and b.role == "body" and b.source == "text_layer" and b.text.strip()
             and not any(o is not b and _overlap(b.bbox, o.bbox, 0) > 0 and _overlap(b.bbox, o.bbox, 1) > 0
-                        for _, o in blocks)
+                        and not _stacked(b.bbox, o.bbox) for _, o in blocks)
         ]
         shapes = []
         for group in _shapes(isolated):
