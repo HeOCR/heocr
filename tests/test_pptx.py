@@ -168,6 +168,11 @@ class AroundTheSlideTest(unittest.TestCase):
         self.assertEqual([b.text for b in doc.blocks if "from_smartart" in b.flags], ["שלב ראשון", "שלב שני"])
         self.assertEqual(sorted(u.reason for u in doc.unread), ["chart_not_read", "image_not_read"])
 
+    def test_smartart_text_on_connector_and_assistant_points_is_read_but_layout_points_are_not(self) -> None:
+        deck = Deck(slides=[Slide([smartart()], smartart=["שלב ראשון", ("sibTrans", "בין השלבים"), ("asst", "עוזר"), ("pres", "פריסה")])])
+        doc = extract(deck)
+        self.assertEqual([b.text for b in doc.blocks if "from_smartart" in b.flags], ["שלב ראשון", "בין השלבים", "עוזר"])
+
     def test_pictures_are_read_by_ocr(self) -> None:
         image = Image.new("L", (600, 200), 255)
         ImageDraw.Draw(image).rectangle([20, 20, 580, 60], fill=0)

@@ -704,8 +704,8 @@ class _SlideReader:
             return []
         out = []
         for point in root.iter(DGM + "pt"):
-            if point.get("type", "node") not in ("node", ""):
-                continue
+            if point.get("type", "node") in ("pres", "doc"):
+                continue  # layout and document points carry no text; node, connector (sibTrans, parTrans) and assistant points can
             body = point.find(DGM + "t")
             if body is not None:
                 out += self.text_blocks(body, "body", flags=["from_smartart"])
