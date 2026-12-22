@@ -60,6 +60,10 @@ STRIP = 0.3  # line heights: a strip of bare paper between two columns is at lea
 STRIP_LINES = 10  # ... and runs through this many lines
 STRIP_MISS = 3  # a line it does not run through counts as this many that it does
 STRIP_ALONE = 0.6  # no other place in those lines is bare in this share as many: letters of one width stand in a grid, with many strips
+RULE_INK = 0.9  # of the height of the lines it runs through, an upright rule between two columns is ink this much, at least
+RULE_WIDTH = 0.15  # line heights: and is this narrow, at most
+RULE_GAP = 0.2  # line heights: the parts of a piece cut at a rule stand this far from it
+RULE_BARE = 0.1  # a line is cut there only when beside the rule, that far on each side, at most this share of it is ink: a heading over both columns goes on through the rule
 FULL_ROWS, FULL_LINES = 12, 0.6  # rows a column has, and this share of them fills its width, for it to be no table's
 FILLED = 0.4  # of a column's height is lines
 WORD_SPACE = 1.0  # line heights between two pieces of one line, at most
@@ -320,7 +324,7 @@ def _spread(sizes) -> float:
 def cut_apart(image, pieces) -> list[Piece]:
     """The pieces with those cut in two that join a line of one column to the line beside it in the other. Where columns stand
     close, the detector can take both lines for one. The lines above and below tell where the two columns meet."""
-    pieces = _cut_at_strip(image, pieces)
+    pieces = _cut_at_rule(image, _cut_at_strip(image, pieces))
     for _ in range(CLOSE_ROUNDS):  # what was cut tells more about the lines beside it
         before, pieces = len(pieces), _cut_beside(image, pieces)
         if len(pieces) == before:
@@ -395,6 +399,81 @@ def _edges_near(box, near, height) -> list[tuple[float, float, float, float]]:
             if -2 * CLOSE_OVER * height <= b - a <= BESIDE_SPACE * height and not any(abs(a - c) < 2 * height for c, *_ in found):
                 found.append((a, b, *long))
     return found
+
+
+def _cut_at_rule(image, pieces) -> list[Piece]:
+    """The pieces with those cut in two that an upright printed rule runs through, when it runs unbroken from the first to the last
+    of ``STRIP_LINES`` lines or more: columns of verse set on one leading, with a rule between them, are joined by the detector line by
+    line, and the rule leaves no bare strip. A letter's stroke is no rule: it does not go on between the lines."""
+    import numpy as np
+
+    if len(pieces) < STRIP_LINES:
+        return pieces
+    height = median(piece.height for piece in pieces)
+    wide = [i for i, p in enumerate(pieces) if p.width >= 2.2 * COLUMN_WIDTH * height and p.height <= 1.6 * height]
+    if len(wide) < STRIP_LINES:
+        return pieces
+    gray = np.asarray(image.convert("L"), dtype=np.int16)
+    paper, ink = np.percentile(gray, 60), np.percentile(gray, 2)
+    if paper - ink < 40:
+        return pieces
+    dark = gray < (paper + ink) / 2
+    span = max(1, round(RULE_WIDTH * height / 2))
+    near = dark.copy()  # a rule some pixels wide, and not quite upright, is still found at one place
+    for k in range(1, span + 1):
+        near[:, k:] |= dark[:, :-k]
+        near[:, :-k] |= dark[:, k:]
+    slope = math.tan(median(pieces[i].angle for i in wide))  # sideways per pixel down, for a rule square to the lines
+    top = max(0, round(min(pieces[i].centre[1] for i in wide)))
+    bottom = min(gray.shape[0], round(max(pieces[i].centre[1] for i in wide)))
+    if bottom - top < STRIP_LINES * height:
+        return pieces
+    rows = np.arange(top, bottom, 2)
+    middle = (top + bottom) / 2
+    shift = np.rint(-slope * (rows - middle)).astype(int)
+    xs = np.arange(gray.shape[1])
+    places = xs[None, :] + shift[:, None]
+    inside = (places >= 0) & (places < gray.shape[1])
+    covered = np.where(inside, near[rows[:, None], np.clip(places, 0, gray.shape[1] - 1)], False).mean(0)
+    rules = [int(x) for x in np.flatnonzero(covered >= RULE_INK)]
+    if not rules:
+        return pieces
+    groups, out = [], []
+    for x in rules:  # the places of one rule, each rule once
+        if groups and x - groups[-1][-1] <= 2 * span + 1:
+            groups[-1].append(x)
+        else:
+            groups.append([x])
+    lines = {i for i in wide}
+    for i, piece in enumerate(pieces):
+        cuts = []
+        if i in lines:
+            c, s = math.cos(piece.angle), math.sin(piece.angle)
+            for group in groups:
+                x = (group[0] + group[-1]) / 2 - slope * (piece.centre[1] - middle)
+                along = (x - piece.centre[0]) / c if c else 0.0
+                if abs(along) <= piece.width / 2 - COLUMN_WIDTH * height and _bare_beside(dark, x, piece, span, RULE_GAP * height):
+                    cuts.append(along)
+        if not cuts:
+            out.append(piece)
+            continue
+        gap = RULE_GAP * height
+        places = [-piece.width / 2, *sorted(cuts), piece.width / 2]
+        stretches = [(a + (gap if k else 0), b - (gap if k < len(places) - 2 else 0)) for k, (a, b) in enumerate(zip(places, places[1:]))]
+        out += [_part(piece, a, b) for a, b in stretches if b - a > 0.5 * height]  # between the strokes of a double rule: no line
+    return out
+
+
+def _bare_beside(dark, x: float, piece: Piece, span: int, reach: float) -> bool:
+    """Whether a line has bare paper on both sides of a rule at ``x``: ink at most ``RULE_BARE`` of its height, ``reach`` wide."""
+    top, bottom = max(0, round(piece.centre[1] - piece.height / 2)), min(dark.shape[0], round(piece.centre[1] + piece.height / 2))
+    if bottom <= top:
+        return False
+    for a, b in ((x - span - 1 - reach, x - span - 1), (x + span + 1, x + span + 1 + reach)):
+        a, b = max(0, round(a)), min(dark.shape[1], round(b))
+        if b <= a or dark[top:bottom, a:b].mean() > RULE_BARE:
+            return False
+    return True
 
 
 def _cut_at_strip(image, pieces) -> list[Piece]:

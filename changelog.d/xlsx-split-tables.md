@@ -1,0 +1,1 @@
+- **XLSX: `xlsx_split_tables` (opt-in, `--xlsx-split-tables`).** Each block of rows between empty rows of a sheet becomes a table block of its own, flagged `split_at_empty_rows`. Off by default; the default read is unchanged.

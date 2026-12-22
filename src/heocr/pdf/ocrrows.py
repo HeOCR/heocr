@@ -68,6 +68,9 @@ SIDE_ROWS = 4  # rows each part of the page has, at least
 SIDE_MATCHING = 0.6  # parts are tables of their own when at most this share of the smaller part's rows has a counterpart in the other
 DIVIDER = 0.8  # a vertical rule this share of the text's height, with the text on both sides of it, stands between two page columns ...
 DIVIDER_MATCHING = 0.75  # ... when at most this share of their rows are level: those of a table in two columns all are
+VERSE_ROWS = 8  # ... or, rows level or not, when each side has this many rows at least ...
+VERSE_WORDS = 3  # ... whose pieces are mostly phrases (two words of letters or more, no figure), this many words in the middle one ...
+VERSE_SHARE = 0.8  # ... this share of them: columns of verse are set on one leading, and a table is not phrases on both sides
 SIDE_LABELLED = 1 / 3  # scans: ... and at least this share of each part's rows is a label with its amounts
 SIDE_GAP_TEXT = 1.0  # scans: a strip this wide is enough between two page columns with running text in each
 SIDE_TEXT_WORDS = 6  # a line of running text has this many words ...
@@ -732,8 +735,21 @@ def _text_lines(part: list[Piece]) -> int:
     return sum(_is_text(p) and p.bbox[2] - p.bbox[0] >= SIDE_TEXT_WIDE * width for p in part)
 
 
-def _divided(pieces: list[Piece], height: float, vertical) -> list[list[Piece]] | None:
-    """The pieces on the two sides of a vertical rule between page columns, or None. ``vertical`` are (x, top, bottom), in pixels."""
+def _phrases(part: list[Piece]) -> bool:
+    """Whether a side of the page is set in phrases, as verse is: most pieces two words of letters or more and no figure, and
+    ``VERSE_WORDS`` words in the middle one. The cells of a table's column are labels, figures or single words."""
+    pieces = [p for p in part if p.words]
+    if not pieces:
+        return False
+    phrases = sum(sum(sum(ch.isalpha() for ch in word.text) >= 2 for word in p.words) >= 2 and not any(ch.isdigit() for ch in p.text)
+                  for p in pieces)
+    return phrases >= VERSE_SHARE * len(pieces) and statistics.median(len(p.words) for p in pieces) >= VERSE_WORDS
+
+
+def _divided(pieces: list[Piece], height: float, vertical, verse_only: bool = False) -> list[list[Piece]] | None:
+    """The pieces on the two sides of a vertical rule between page columns, or None. ``vertical`` are (x, top, bottom), in pixels.
+    Columns of verse have level rows, as a table's two columns have: they are told by their phrases. With ``verse_only`` only
+    they count (a photo, whose rows are found level by leaning them)."""
     top, bottom = min(p.bbox[1] for p in pieces), max(p.bbox[3] for p in pieces)
     for x, _, _ in sorted(vertical, key=lambda rule: rule[1] - rule[2])[:3]:
         parts = [(max(a, top), min(b, bottom)) for at, a, b in vertical if abs(at - x) <= height / 2]
@@ -741,7 +757,10 @@ def _divided(pieces: list[Piece], height: float, vertical) -> list[list[Piece]] 
             continue
         left, right = ([p for p in pieces if (p.bbox[0] + p.bbox[2] <= 2 * x) == side] for side in (True, False))
         one, two = _heights(left), _heights(right)
-        if min(len(one), len(two)) >= max(SIDE_ROWS, 2 * MIN_ROWS) and _matching(*sorted((one, two), key=len), height, True) <= DIVIDER_MATCHING:
+        if min(len(one), len(two)) >= VERSE_ROWS and _phrases(left) and _phrases(right):
+            return [left, right]
+        if (not verse_only and min(len(one), len(two)) >= max(SIDE_ROWS, 2 * MIN_ROWS)
+                and _matching(*sorted((one, two), key=len), height, True) <= DIVIDER_MATCHING):
             return [left, right]
     return None
 
@@ -807,6 +826,25 @@ def page_columns(lines: list[OcrLine], scale: float, rtl: bool) -> list[list[Ocr
     height = statistics.median(heights)
     pieces = [piece for line in lines if line.words for piece in _pieces(line, max(COLUMN_GAP_MIN_PT * scale, COLUMN_GAP_HEIGHTS * height))]
     sides = _sides(pieces, height, flat=True, rtl=rtl, by_text=True)
+    if not sides:
+        return [lines]
+    sides.sort(key=lambda side: statistics.median((p.bbox[0] + p.bbox[2]) / 2 for p in side), reverse=rtl)
+    of_line = {id(piece.line): k for k, side in enumerate(sides) for piece in side}
+    return [[line for line in lines if of_line.get(id(line), 0) == k] for k in range(len(sides))]
+
+
+def verse_columns(lines: list[OcrLine], scale: float, rtl: bool, rulings) -> list[list[OcrLine]]:
+    """The lines in the two columns an upright rule divides, the first one first, when both are set in phrases (``_divided``): verse
+    in two columns on one leading. One list otherwise. ``rulings`` gives the image's rules, in points."""
+    heights = [line.bbox[3] - line.bbox[1] for line in lines if line.bbox[3] > line.bbox[1]]
+    if rulings is None or len(heights) < 2 * VERSE_ROWS:
+        return [lines]
+    height = statistics.median(heights)
+    pieces = [piece for line in lines if line.words for piece in _pieces(line, max(COLUMN_GAP_MIN_PT * scale, COLUMN_GAP_HEIGHTS * height))]
+    if not pieces:
+        return [lines]
+    vertical = [(rule.pos * scale, rule.start * scale, rule.end * scale) for rule in rulings()[1]]
+    sides = _divided(pieces, height, vertical, verse_only=True) if vertical else None
     if not sides:
         return [lines]
     sides.sort(key=lambda side: statistics.median((p.bbox[0] + p.bbox[2]) / 2 for p in side), reverse=rtl)
@@ -1043,10 +1081,13 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
     tables = find(pieces)
     flat = flat and not cell_lines
     sides = _sides(pieces, height, flat=flat, rtl=rtl) if tables and (cell_lines or flat) else None
-    if sides is None and tables and flat and rulings is not None:
-        sides = _divided(pieces, height, [(rule.pos * scale, rule.start * scale, rule.end * scale) for rule in rulings()[1]])
+    by_rule = False
+    if sides is None and tables and (flat or cell_lines) and rulings is not None:
+        sides = _divided(pieces, height, [(rule.pos * scale, rule.start * scale, rule.end * scale) for rule in rulings()[1]],
+                         verse_only=not flat)
+        by_rule = sides is not None
     parts = [find(side) for side in sides] if sides else []
-    if sum(bool(part) for part in parts) >= 2 or sides and flat:
+    if sum(bool(part) for part in parts) >= 2 or sides and (flat or by_rule):
         tables = [table for part in parts for table in part]
         if flat:
             for side, part in zip(sides, parts):

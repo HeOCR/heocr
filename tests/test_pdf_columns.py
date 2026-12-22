@@ -288,5 +288,25 @@ class RuledTableContinuedTest(unittest.TestCase):
         self.assertEqual(len(table.cells), 4)
 
 
+    def test_a_line_that_starts_a_little_over_its_left_rule_stays_in_its_column(self) -> None:
+        """Right-aligned text that fills its cell may start a point or two left of the rule, as a line may end a point or
+        two past one: it is that cell's, not a cell spanning the column beside it."""
+        from heocr.pdf.columns import _Row, _fits, _ruled_rows
+        from heocr.pdf.lines import Atom, BuiltLine
+        from heocr.pdf.tables import CellRepairs
+
+        def line(x0, x1, text, y=100.0):
+            w = (x1 - x0) / len(text)
+            return BuiltLine(text, [x0, y, x1, y + 10], "rtl", [Atom(ch, x0 + i * w, y, x0 + (i + 1) * w, y + 10, 10, i) for i, ch in enumerate(text)])
+
+        xs = [0.0, 100.0, 200.0, 300.0]
+        for start in (198.0, 200.0, 203.0):
+            with self.subTest(start=start):
+                self.assertEqual(_fits(_Row([line(10, 90, "אבג"), line(start, 290, "דהו")]), xs), [(0, 0), (2, 2)])
+        self.assertEqual(_fits(_Row([line(10, 102, "אבג")]), xs), [(0, 0)])  # past the rule on the right, as before
+        self.assertEqual(_fits(_Row([line(10, 190, "אבג")]), xs), [(0, 1)])  # a cell over two columns
+        cells = _ruled_rows([_Row([line(10, 90, "אבג"), line(99, 190, "דהו")])], xs[:3], True, 10.0, CellRepairs())
+        self.assertEqual([c.colspan for c in cells[0]], [1, 1])  # two cells, not one over both columns
+
 if __name__ == "__main__":
     unittest.main()

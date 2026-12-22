@@ -18,6 +18,7 @@ with its readings. Marks touching the edge of the crop are its rulings, not text
 from __future__ import annotations
 
 import re
+import unicodedata
 
 _SIGNED = re.compile(r"^(?P<lead>[+\-−]?)\s*(?P<figure>\d[\d.,:/]*)\s*(?P<trail>[+\-−]?)$")
 _AMOUNT = r"(?P<prefix>[₪$€£]?)(?P<digits>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)(?P<suffix>[%‰₪$€£]|°[CF]?)?"
@@ -69,6 +70,9 @@ def logical_order(text: str, rtl: bool) -> str:
         value = number_value(raw)
         if value is None or not (value["unit"] or _DECIMAL.search(value["digits"])):
             return raw
+        strong = next((ch for ch in reversed(text[:match.start()]) if unicodedata.bidirectional(ch) in ("L", "R", "AL")), "")
+        if strong and unicodedata.bidirectional(strong) == "L":
+            return raw  # after a Latin word the number runs left to right with it (bidi W7): the sign stands where it was printed
         return match["sign"] + raw[:-1]
 
     return _POSTFIX.sub(reorder, text)

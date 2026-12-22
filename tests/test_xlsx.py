@@ -27,10 +27,10 @@ def tables(doc):
     return [b for b in doc.blocks if b.kind == "table"]
 
 
-# Styles: 0 General, 1 #,##0.00, 2 0%, 3 short date (14), 4 custom ₪ amount, 5 custom Hebrew long date, 6 fraction (unknown), 7 time.
+# Styles: 0 General, 1 #,##0.00, 2 0%, 3 short date (14), 4 custom ₪ amount, 5 custom Hebrew long date, 6 a condition (unknown), 7 time.
 STYLED = Workbook(
     strings=["שם", "סכום", "תאריך", "אחוז"],
-    num_fmts={164: '#,##0 "₪"', 165: "[$-40D]d mmmm yyyy", 166: "# ?/?"},
+    num_fmts={164: '#,##0 "₪"', 165: "[$-40D]d mmmm yyyy", 166: "[>100]0;0"},
     xfs=[0, 4, 9, 14, 164, 165, 166, 20],
 )
 
@@ -131,6 +131,14 @@ class FormatTest(unittest.TestCase):
             (8500000, "[$₪-40D] #,##0.00", "₪ 8,500,000.00"), (1234.5, "#,##0.00_);[Red](#,##0.00)", "1,234.50 "),
             (46342, "yyyy-mm-dd", "2026-11-16"), (46342.75, "dd/mm/yyyy h:mm", "16/11/2026 18:00"), (46342, "d-mmm-yy", "16-Nov-26"),
             (0.5, "h:mm AM/PM", "12:00 PM"), (61, "dd/mm/yyyy", "01/03/1900"), (46342, "dddd", "Monday"),
+            # accounting: "* " fills and "_-" pads, the zero section is a dash
+            (1234.5, '_-* #,##0.00_-;-* #,##0.00_-;_-* "-"??_-;_-@_-', " 1,234.50 "), (-1234.5, '_-* #,##0.00_-;-* #,##0.00_-;_-* "-"??_-;_-@_-', "-1,234.50 "),
+            (0, '_-* #,##0.00_-;-* #,##0.00_-;_-* "-"??_-;_-@_-', " - "), (5, "+0;-0;0", "+5"), (-5, "+0;-0;0", "-5"), (-0.256, "0.0%", "-25.6%"),
+            # thousands scaling, scientific, fractions, elapsed time
+            (1234.5, "#,##0.0,", "1.2"), (1234567, '#,##0,,"M"', "1M"), (12345678, "#,##0,", "12,346"),
+            (1234567, "0.00E+00", "1.23E+06"), (0.000123, "0.00E+00", "1.23E-04"), (999999, "0.0E+0", "1.0E+6"), (0, "0.0E+0", "0.0E+0"),
+            (0.5, "# ?/?", "1/2"), (1.5, "# ?/?", "1 1/2"), (2, "# ?/?", "2"), (3.14159, "# ??/??", "3 14/99"), (1.25, "# ?/8", "1 2/8"), (0.25, "?/?", "1/4"),
+            (1.5, "[h]:mm", "36:00"), (0.0105, "[m]:ss", "15:07"), (0.5, "h:mm", "12:00"),
         ]
         for value, code, expected in cases:
             with self.subTest(code=code, value=value):
@@ -144,10 +152,41 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(xlsx.format_number(serial, "hh:mm:ss"), "11:47:54")
 
     def test_codes_beyond_the_renderer(self) -> None:
-        for value, code in ((1.25, "# ?/?"), (12345678, "#,##0,"), (5, "[>100]0;0"), (1.5, "[h]:mm"), (1e5, "0.00E+00"), (0.5, "dd/mm/yyyy"), (60, "dd/mm/yyyy")):
+        for value, code in ((5, "[>100]0;0"), (0.5, "dd/mm/yyyy"), (60, "dd/mm/yyyy"), (1.5, "##0.0E+0"), (0.3, "# ?/?? ?")):
             with self.subTest(code=code):
                 with self.assertRaises(xlsx._Unknown):
                     xlsx.format_number(value, code)
+
+
+class SplitTablesTest(unittest.TestCase):
+    def book(self, merges=()):
+        return Workbook(sheets=[Sheet("א", merges=list(merges), rows=[
+            row(1, [c("A1", inline="שם"), c("B1", inline="סכום")]), row(2, [c("A2", inline="א"), c("B2", 1)]),
+            row(5, [c("A5", inline="תאריך"), c("B5", inline="ערך"), c("C5", inline="הערה")]), row(6, [c("A6", inline="ב"), c("B6", 2), c("C6", 3)]),
+            row(9, [c("D9", inline="סוף")]),
+        ])])
+
+    def test_default_is_one_table(self) -> None:
+        found = tables(extract(self.book()))
+        self.assertEqual(len(found), 1)
+        self.assertEqual(len(found[0].cells), 5)
+
+    def test_split_at_empty_rows(self) -> None:
+        found = tables(extract(self.book(), xlsx_split_tables=True))
+        self.assertEqual([grid(t) for t in found], [[["שם", "סכום"], ["א", "1"]], [["תאריך", "ערך", "הערה"], ["ב", "2", "3"]], [["סוף"]]])
+        self.assertTrue(all("split_at_empty_rows" in t.flags for t in found))
+
+    def test_a_merge_across_a_gap_keeps_its_rows_together(self) -> None:
+        found = tables(extract(self.book(["A2:A5"]), xlsx_split_tables=True))
+        self.assertEqual(len(found), 2)
+        self.assertEqual(len(found[0].cells), 4)
+
+    def test_off_by_default_is_byte_identical(self) -> None:
+        self.assertEqual(extract(self.book()).to_json(), extract(self.book(), xlsx_split_tables=False).to_json())
+
+    def test_a_sheet_without_a_gap_is_unchanged(self) -> None:
+        book = Workbook(sheets=[Sheet("א", rows=[row(1, [c("A1", 1)]), row(2, [c("A2", 2)])])])
+        self.assertEqual(extract(book).to_json(), extract(book, xlsx_split_tables=True).to_json())
 
 
 class MergeAndHiddenTest(unittest.TestCase):
