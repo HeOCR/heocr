@@ -112,6 +112,26 @@ class FurnitureTest(unittest.TestCase):
         self.assertEqual(sum(r["count"] for r in logged), 4)
         self.assertIn("• נספח", "\n".join(b.text for b in doc.blocks if b.role == "footer"))
 
+    def test_cleared_columns_do_not_make_an_incomplete_page_selection_safe(self) -> None:
+        pages = [tender_page(n) for n in range(1, 5)]
+        pages[0].unmapped = {"ק"}  # a glyph of the body has no Unicode on the first page only
+        doc = extract(pages)
+        first, rest = doc.pages[0], doc.pages[1:]
+        self.assertIn("columns_were_page_furniture", first.flags)
+        self.assertEqual(first.coverage["status"], "partial")
+        self.assertFalse(first.coverage["selection_safe"])
+        for page in rest:
+            self.assertTrue(page.coverage["selection_safe"])
+
+    def test_split_blocks_keep_their_spread_half(self) -> None:
+        from tests.test_pdf_spreads import spread_page
+        words = ["ראשון", "שני", "שלישי"]
+        doc = extract([spread_page(["כותרת ימנית מומצאת", f"גוף ימני בעמוד ה{w}"],
+                                   ["כותרת שמאלית מומצאת", f"גוף שמאלי בעמוד ה{w}"]) for w in words])
+        self.assertEqual(len([b for b in doc.blocks if b.role == "header"]), 6)
+        self.assertEqual([b.half for b in doc.blocks if "שמאלי" in b.text or "שמאלית" in b.text], ["left"] * 6)
+        self.assertEqual([b.half for b in doc.blocks if "ימני" in b.text or "ימנית" in b.text], ["right"] * 6)
+
 
 if __name__ == "__main__":
     unittest.main()
