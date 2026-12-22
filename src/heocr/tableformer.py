@@ -164,7 +164,9 @@ class TableFormerSession:
     def _convert(self, body: bytes):
         from docling.datamodel.base_models import DocumentStream
 
-        with self._lock:
+        from heocr.pdf.pdfium_lock import PDFIUM
+
+        with PDFIUM, self._lock:  # Docling reads the PDF with PDFium too
             if self._converter is None:
                 self._converter = self._make_converter()
             try:
@@ -177,7 +179,9 @@ class TableFormerSession:
     def _detected_tables(self, body: bytes, index: int, width: float, height: float, on_detection) -> list[dict] | None:
         import pypdfium2
 
-        with self._lock, pypdfium2.PdfDocument(body) as document:
+        from heocr.pdf.pdfium_lock import PDFIUM
+
+        with PDFIUM, self._lock, pypdfium2.PdfDocument(body) as document:
             if not 0 <= index < len(document):
                 return None
             page = document[index]

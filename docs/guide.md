@@ -916,6 +916,10 @@ for doc in heocr.extract_images(["page-01.png", "page-02.png"], workers=2):
     print(doc.text)
 ```
 
+`extract` may be called from several threads. PDFs are then read one at a time, because
+PDFium is not thread-safe, and the wait is not part of `time_limit`. To read PDFs in
+parallel, use processes.
+
 Each worker runs Tesseract on one thread. Time limits still apply per input, and
 running jobs concurrently can change when an explicit deadline is reached.
 

@@ -198,6 +198,14 @@ class LayoutTest(unittest.TestCase):
         breaks = [p for p in _body_xml(doc).iter(W + "p") if p.find(f"{W}pPr/{W}pageBreakBefore") is not None]
         self.assertEqual(["".join(t.text for t in p.iter(W + "t")) for p in breaks], ["ב"])
 
+    def test_tables_that_follow_each_other_stay_apart(self) -> None:
+        # Word shows two tables with nothing between them as one table.
+        doc = _doc()
+        doc.blocks = [Block(kind="table", cells=[[Cell(text)]]) for text in ("א", "ב")]
+        doc.blocks += [Block(kind="table", cells=[[Cell(text)]], role="footnote") for text in ("ג", "ד")]
+        tags = [child.tag.removeprefix(W) for child in _body_xml(doc)]
+        self.assertEqual(tags, ["tbl", "p", "tbl", "p", "tbl", "p", "tbl", "sectPr"])
+
     def test_rtl_table_with_spans(self) -> None:
         tbl = _body_xml(_sample()).find(W + "tbl")
         self.assertIsNotNone(tbl.find(f"{W}tblPr/{W}bidiVisual"))

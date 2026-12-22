@@ -114,6 +114,28 @@ class LayoutExportTest(unittest.TestCase):
         lines = ET.fromstring(doc.to_alto()).findall(".//" + A + "TextLine")
         self.assertEqual(list(map(alto_box, lines)), [(0, 0, 200, 100), (0, 100, 200, 200)])
 
+    def test_list_labels_are_kept(self):
+        lines = ["פתיחה קצרה של המסמך", "1. סעיף ראשון ברשימה", "2. סעיף שני ברשימה", "3. סעיף שלישי ברשימה"]
+        doc = extract(make_pdf([PdfPage(lines_block(lines))]), ocr=False)
+        self.assertEqual([b.label for b in doc.blocks], [None, "1.", "2.", "3."])
+        hocr = [" ".join("".join(line.itertext()).split()) for line in ET.fromstring(doc.to_hocr()).iter(H + "span")
+                if line.get("class") == "ocr_line"]
+        alto = [" ".join(word.get("CONTENT") for word in line.iter(A + "String"))
+                for line in ET.fromstring(doc.to_alto()).iter(A + "TextLine")]
+        self.assertEqual(hocr, lines)
+        self.assertEqual(alto, lines)
+
+    def test_a_label_joins_the_first_line_only(self):
+        doc = columns()
+        doc.blocks = [
+            Block("list_item", "אחת\nשתיים", page=0, bbox=[0, 0, 100, 40], label="(א)", flags=["label_suffix_nothing"]),
+            Block("list_item", "מבוא 3", page=0, bbox=[0, 50, 100, 70], label="1"),
+            Block("list_item", "", page=0, bbox=[0, 80, 100, 100], label="2."),
+        ]
+        lines = ET.fromstring(doc.to_alto()).findall(".//" + A + "TextLine")
+        self.assertEqual([[w.get("CONTENT") for w in line.iter(A + "String")] for line in lines],
+                         [["(א)אחת"], ["שתיים"], ["1", "מבוא", "3"], ["2."]])
+
     def test_no_silent_loss(self):
         with self.assertRaisesRegex(ValueError, "pages"):
             Document("0" * 64, 0, "docx", "").to_hocr()

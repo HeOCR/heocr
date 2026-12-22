@@ -20,7 +20,7 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 
 from heocr import repairs
-from heocr.contract import Block, Cell, Document, Line, Page, Unread, page_limit, pages_left_unread, time_left, time_up
+from heocr.contract import Block, Cell, Document, Line, Page, Unread, _now, page_limit, pages_left_unread, time_left, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
 from heocr.ocr import beside, lone, orientation, rowsums, shallow_skew
@@ -57,6 +57,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     unrotate_box,
 )
 from heocr.pdf import numberflags, ocrretryfigures, ocrspots, regiontext
+from heocr.pdf.pdfium_lock import PDFIUM
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.fontdigits import DigitFont, DigitFonts, char_shape
 from heocr.pdf.frame import char_angle, frame_of
@@ -1125,6 +1126,15 @@ def _log_cell_repairs(doc: Document, table: Block) -> None:
 
 
 def read_pdf(body: bytes, doc: Document) -> None:
+    """Fill ``doc`` with a PDF's pages. PDFs are read one at a time in a process; the wait is not part of the time limit."""
+    asked = _now()
+    with PDFIUM:
+        if doc._deadline is not None:
+            doc._deadline += _now() - asked
+        _read_pdf(body, doc)
+
+
+def _read_pdf(body: bytes, doc: Document) -> None:
     import pypdfium2 as pdfium
     import pypdfium2.version as pdfium_version
 
@@ -4079,9 +4089,19 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     closed = _closed_tables(ruled, read, pieces, doc._rtl) if ruled is not None else []
     in_cells = {number for table in closed for number in table.taken}
     lines = [line for line, _ in read if id(line) not in in_cells]
+    rules = None
+    if image is not None:
+        found_rules = []
+
+        def rules():
+            if not found_rules:
+                found_rules.append(image_rulings(image, scale))
+            return found_rules[0]
     if doc._photo and OCR_TABLE_ROWS:
         columns = {id(line) for line in found.running_columns([[*line.bbox, line] for line in lines], doc._rtl, level.lean)}
         place(level.rows())
+        if len(verse := verse_columns(lines, scale, doc._rtl, rules)) > 1:  # columns of verse on one leading: no banded table
+            columns |= {id(line) for column in verse for line in column}
         banded = _banded_tables(lines, level.lean, doc._rtl)
         place(level.boxes)
         closed += [table for table in banded if len(table.taken & columns) <= BANDED_RUNNING * len(table.taken)
@@ -4091,14 +4111,6 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
         lines = [line for line in lines if id(line) not in in_cells]
     running = {id(line) for line in found.running_columns([[*line.bbox, line] for line in lines], doc._rtl, level.lean)} if OCR_TABLE_ROWS else set()
     place(level.rows())
-    rules = None
-    if image is not None:
-        found_rules = []
-
-        def rules():
-            if not found_rules:
-                found_rules.append(image_rulings(image, scale))
-            return found_rules[0]
     columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
     if OCR_TABLE_ROWS and len(columns) == 1:
         columns = verse_columns(lines, scale, doc._rtl, rules)
