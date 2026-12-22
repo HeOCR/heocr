@@ -33,6 +33,22 @@ class RenderTest(unittest.TestCase):
         self.assertIn("[^1]: הערה", md)
         self.assertLess(md.index("סכום"), md.index("הערה"))
 
+    def test_a_note_of_several_blocks_is_one_markdown_footnote(self) -> None:
+        doc = Document(sha256="0" * 64, size=1, format="docx", format_evidence="test")
+        doc.blocks = [
+            Block(kind="text", text="גוף הטקסט", note_refs=[{"kind": "footnote", "id": "2", "offset": 9}]),
+            Block(kind="text", text="פסקה ראשונה", role="footnote", note_id="2"),
+            Block(kind="text", text="פסקה שנייה\nשורה בה", role="footnote", note_id="2"),
+            Block(kind="table", cells=[[Cell("א"), Cell("ב")]], role="footnote", note_id="2"),
+            Block(kind="text", text="הערה אחרת", role="footnote", note_id="3"),
+            Block(kind="text", text="סוף", role="endnote", note_id="2"),
+        ]
+        md = doc.markdown
+        # A second definition of the same key is dropped when the Markdown is shown.
+        self.assertEqual(md.count("[^2]:"), 1)
+        self.assertIn("[^2]: פסקה ראשונה\n\n    פסקה שנייה  \n    שורה בה\n\n    | א | ב |\n    |---|---|\n\n[^3]: הערה אחרת", md)
+        self.assertIn("[^e2]: סוף", md)
+
     def test_pages_and_unread_in_markdown(self) -> None:
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="test", page_count=2)
         doc.blocks = [Block(kind="text", text="א", page=0), Block(kind="text", text="ב", page=1)]
