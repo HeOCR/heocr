@@ -106,7 +106,16 @@ class PdfBracketRepairTest(unittest.TestCase):
         ]
         # On a page of its own, a bracket whose pair is not on the line: only the document tells how the layer names it.
         alone = "הנמצאת ליד השער) חלקה ויפה."
-        doc = heocr.extract(make_pdf([PdfPage(lines=lines_block(expected)), PdfPage(lines=lines_block([alone]))]), ocr=False)
+
+        def witness(page, atoms):
+            brackets = [atom for atom in atoms if atom.text in "()"]
+            for row in sorted({atom.y0 for atom in brackets})[4:]:
+                for atom, mark in zip(sorted((a for a in brackets if a.y0 == row), key=lambda a: -a.x0), "()"):
+                    atom.pdf_punctuation = mark
+
+        data = make_pdf([PdfPage(lines=lines_block(expected)), PdfPage(lines=lines_block([alone]))])
+        with patch("heocr.pdf.punctuation.observe", side_effect=witness):
+            doc = heocr.extract(data, ocr=False)
         self.assertEqual(doc.text.splitlines(), [*expected, alone])
 
     def test_directly_witnessed_brackets_are_repaired_by_their_own_pass(self):
