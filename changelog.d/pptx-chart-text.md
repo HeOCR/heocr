@@ -1,0 +1,1 @@
+- **Read the text of PowerPoint charts.** A chart's title, axis titles, series names, categories and cached values were never read (`chart_not_read`); they now come out as text and a categories-by-series table, in slide order. On by default.
