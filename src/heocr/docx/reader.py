@@ -45,6 +45,8 @@ _LETTER = re.compile(r"[^\W\d_]")
 _BLIP = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
 _IMAGEDATA = "{urn:schemas-microsoft-com:vml}imagedata"
 _TEXTBOX = W + "txbxContent"
+_DML = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_WPS = "{http://schemas.microsoft.com/office/word/2010/wordprocessingShape}"
 
 
 class DocxError(ValueError):
@@ -380,7 +382,7 @@ class _Reader:
         para.visible_chars += len(text.strip())
 
     def _drawing(self, element, para: _Paragraph) -> None:
-        boxes = [e for e in element.iter(_TEXTBOX)]
+        boxes = list(self._textboxes(element, False))
         if boxes:
             para.textboxes.extend(boxes)
         else:
@@ -389,6 +391,26 @@ class _Reader:
                     para.figures.append(e.get(R + "embed") or e.get(R + "link"))
                 elif e.tag == _IMAGEDATA:
                     para.figures.append(e.get(R + "id"))
+
+    def _textboxes(self, element, filled: bool):
+        """The outermost text boxes in a drawing, each with whether its shape has a fill of its
+        own (white text on it shows). A box nested in another is read with the outer box's text."""
+        for child in element:
+            if child.tag == _TEXTBOX:
+                yield child, filled
+            else:
+                yield from self._textboxes(child, self._filled(child) if child.tag == _WPS + "wsp" else filled)
+
+    @staticmethod
+    def _filled(shape) -> bool:
+        sppr = shape.find(_WPS + "spPr")
+        fill = sppr.find(_DML + "solidFill") if sppr is not None else None
+        if fill is None:
+            return False
+        rgb, scheme = fill.find(_DML + "srgbClr"), fill.find(_DML + "schemeClr")
+        if rgb is not None:
+            return (rgb.get("val") or "").upper() != "FFFFFF"
+        return scheme is None or scheme.get("val") not in ("bg1", "lt1")
 
     def _label(self, ppr, pstyle: str | None):
         """The paragraph's list label. ``numId`` and ``ilvl`` resolve field by field:
@@ -540,8 +562,8 @@ class _Reader:
     def _anchored(self, para: _Paragraph, role: str, note_id: str | None, paged: bool) -> list[Block]:
         """Blocks of the text boxes and images in a paragraph's runs, read after its text."""
         out: list[Block] = []
-        for box in para.textboxes:
-            for block in self.blocks(box, "textbox" if role == "body" else role, note_id):
+        for box, filled in para.textboxes:
+            for block in self.blocks(box, "textbox" if role == "body" else role, note_id, shaded=filled):
                 block.flags.append("from_text_box")
                 if paged:
                     block.page = self.page
