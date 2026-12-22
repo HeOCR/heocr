@@ -1,0 +1,1 @@
+- **A note of several paragraphs is one Markdown footnote.** Each paragraph was written as a definition of its own under the same key, and viewers show only one of them. Output changes only for such notes.
