@@ -1101,6 +1101,9 @@ def extract(
             from heocr.pdf.frames import mark as mark_frames
 
             frames_marked = mark_frames(doc, body)
+            from heocr.pdf.slide_shapes import mark as mark_slide_shapes
+
+            frames_marked = mark_slide_shapes(doc, body) or frames_marked
         if frames_marked or any("document_roles_ordered" in page.flags for page in doc.pages):
             doc.options["document_roles"] = True
         if kind.format == "pdf":
