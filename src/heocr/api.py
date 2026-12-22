@@ -154,6 +154,8 @@ def extract(
     ocr_photo_pieces: bool | None = None,
     ocr_line_reader: bool | None = None,
     document_roles: bool = True,
+    footnote_zones: bool = True,
+    pdf_wide_lists: bool = True,
     docx_fields: bool = True,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
@@ -199,12 +201,13 @@ def extract(
     ``ocr`` runs the OCR route on pages and regions that need it, through stock Tesseract
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
-    With the default model and the pointed line reader installed (``--download-model pointed``), every page read
-    by OCR is probed: five of its lines are read by the pointed line reader, and where marks appear every line gets
-    its marks from the pointed model's frames, aligned to the letters as first read, which never change (document
-    flag ``pointed_lines_reread``, page signal ``ocr_pointed_lines``). Without that reader, raster pages with sustained
-    vowel marks (a sample of up to three pages) are read with the pointed model when it is installed
-    (``model_route.reason`` is ``sustained_vowel_marks``); without it, the route record suggests installing it.
+    With the default model, a raster document with sustained vowel marks (a sample of up to three pages) is read
+    with the pointed model when it is installed (``model_route.reason`` is ``sustained_vowel_marks``). In any other
+    document, with the pointed line reader installed (``--download-model pointed``), every page read by OCR is probed:
+    five of its lines are read by the pointed line reader, and where marks appear every line gets its marks from the
+    pointed model's frames, aligned to the letters as first read, or the pointed reader's whole reading where that is
+    clearly surer (document flag ``pointed_lines_reread``, page signal ``ocr_pointed_lines``). With neither installed,
+    the route record suggests installing the pointed model.
     Set ``ocr_pointed=False`` to keep the default model and skip both.
     ``handwriting_auto_page`` checks for full-width notebook ruling before table recovery and
     compares ordinary Hebrew OCR with handwritten responses on worksheets. Notebook pages
@@ -1112,13 +1115,19 @@ def extract(
         if frames_marked or any("document_roles_ordered" in page.flags for page in doc.pages):
             doc.options["document_roles"] = True
         if kind.format == "pdf":
+            if footnote_zones:
+                from heocr.pdf.footnote_zone import mark as mark_footnote_zone
+                from heocr.pdf.pdfium_lock import PDFIUM
+
+                with PDFIUM:
+                    mark_footnote_zone(doc, body)
             from heocr.pdf.footnote_links import mark as mark_footnote_links
 
             mark_footnote_links(doc, body, endnotes=document_roles)
     if kind.format == "pdf":
         from heocr.pdf.list_items import mark as mark_list_items
 
-        mark_list_items(doc)
+        mark_list_items(doc, wide=pdf_wide_lists)
     failed = call_failures(doc)
     if form_fields:
         from heocr.pdf.form_fields import mark

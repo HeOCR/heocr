@@ -213,7 +213,8 @@ def pointed_evidence(doc, page_count, read_page) -> dict | None:
 
 
 def pointed_line_reader_here() -> bool:
-    """Whether the pointed line reader is already here (no download): the per-page pass then reads pointed print."""
+    """Whether the pointed line reader is already here (no download): the per-page pass then runs on documents that are
+    not switched to the pointed model."""
     from heocr.models import POINTED_LINE_READER, ModelError, locate
 
     try:
@@ -226,17 +227,16 @@ def pointed_line_reader_here() -> bool:
 def detect_pointed(doc, page_count, read_page) -> None:
     """Before the pages are read: read sustained pointed print with the pointed model.
 
-    Runs only when the caller left the default model. With the pointed line reader here it does nothing: each page
-    is probed as it is read (``crnn.pointed_page``), and the document keeps the default model. Without that reader,
-    sustained marks switch the document to the pointed model when it is installed; without the model too, the
-    document keeps the default model and the route record suggests the pointed one instead."""
+    Runs only when the caller left the default model. Sustained marks in the sample switch the whole document, letters
+    too, to the pointed model when it is installed. A document that is not switched keeps the default model, and with
+    the pointed line reader here each of its pages is probed as it is read (``crnn.pointed_page``). Without that reader
+    and without the pointed model, the route record suggests the pointed one instead."""
     settings = doc._ocr_settings
     if not settings:
         return
-    if getattr(doc, "_pointed_pass", False) and pointed_line_reader_here():
-        return
     evidence = pointed_evidence(doc, page_count, read_page)
-    doc._pointed_pass = False  # no pointed line reader here: the document reads as before the per-page pass
+    if not pointed_line_reader_here():
+        doc._pointed_pass = False
     if evidence is None:
         return
     from heocr.ocr import _released_model_missing
@@ -245,7 +245,10 @@ def detect_pointed(doc, page_count, read_page) -> None:
     if not _released_model_missing(pointed, include_downloads=True):
         settings["model"] = pointed
         doc._pointed_evidence = evidence
+        doc._pointed_pass = False  # the pointed model reads the document: no page is probed
         return
+    if getattr(doc, "_pointed_pass", False):
+        return  # its pages are probed: nothing to install
     record = manual_record(settings["model"])
     record.update(reason="default_model", suggestion={
         "model": "pointed", "reason": "sustained_vowel_marks",

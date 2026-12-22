@@ -59,6 +59,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
 from heocr.pdf import numberflags, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.pdfium_lock import PDFIUM
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
+from heocr.pdf.clip import hidden
 from heocr.pdf.fontdigits import DigitFont, DigitFonts, char_shape
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
@@ -144,6 +145,7 @@ class PageText:
     atoms: list[Atom] = field(default_factory=list)
     chars_total: int = 0  # non-space characters drawn by the page's own text objects
     outside: int = 0  # non-space characters drawn outside the page's visible box (not read)
+    clipped: int = 0  # non-space characters hidden by the page's clipping paths (not read)
     controls: int = 0
     unmapped: int = 0
     collapsed_mapping: int = 0
@@ -236,6 +238,7 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
         skip = 0
         after_space = False
         scaled, scale = None, 1.0
+        clipped_off: dict[int, bool] = {}  # text object -> whether its clipping paths hide all of it
         for index in range(count):
             if skip_next:
                 skip_next = False
@@ -300,6 +303,13 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 if unmapped or not ch.isspace():
                     out.outside += 1
                 continue
+            place = ctypes.cast(obj, ctypes.c_void_p).value
+            if place not in clipped_off:
+                clipped_off[place] = hidden(raw, obj)
+            if clipped_off[place]:
+                if unmapped or not ch.isspace():
+                    out.clipped += 1
+                continue
             font = ""
             repaired = None
             if shifted and (0xE0 <= code <= 0xFA or 0xF0E0 <= code <= 0xF0FA):
@@ -342,7 +352,6 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 # The lean would close the gaps between words.
                 box = frame.box(*slant.upright_box(left, bottom, right, top))
             rotated = angle >= 0 and abs(math.sin(frame.angle(angle))) > ROTATED_SIN and not ch.isspace()
-            place = ctypes.cast(obj, ctypes.c_void_p).value
             if place != scaled:
                 scaled, scale = place, _upright_scale(raw, textpage, index)
                 run = (place, ctypes.cast(raw.FPDFTextObj_GetFont(obj), ctypes.c_void_p).value or 0)
@@ -558,6 +567,7 @@ def _attach_marks(atoms: list[Atom], marks: list[Atom]) -> None:
     a mark before its base letter.
     """
     letters = [a for a in atoms if not a.is_space]
+    slots = _GlyphSlots(letters, marks)
     for mark in marks:
         if MARK_SPLIT_STREAM_ORDER and not any(_on_letter(mark, letter) for letter in letters):
             # A layer that gives each mark its own slot beside the letters (Internet Archive's OCR layers
@@ -566,8 +576,14 @@ def _attach_marks(atoms: list[Atom], marks: list[Atom]) -> None:
             # nearest letter before it in the stream, on its line, and that letter's box takes in the
             # mark's slot, so the slot does not read as a gap between words.
             before = [a for a in letters if a.index < mark.index and abs(a.cy - mark.cy) <= 0.5 * max(a.y1 - a.y0, 1.0)]
-            if before:
-                base = max(before, key=lambda a: a.index)
+            base = max(before, key=lambda a: a.index, default=None)
+            # One glyph for a letter and its marks (Chrome and LibreOffice print pointed text so) comes as equal slots
+            # side by side, and in a right-to-left line the PDF library can put another letter between them in the
+            # stream: "וֹל" as vav, lamed, holam. The mark belongs to the letter its slot touches, not to the one before it.
+            beside = slots.letters_beside(mark)
+            if beside and not any(a is base for a in beside):
+                base = min(beside, key=lambda a: abs(a.index - mark.index))
+            if base is not None:
                 base.text += mark.text
                 base.x0, base.x1 = min(base.x0, mark.x0), max(base.x1, mark.x1)
                 continue
@@ -581,6 +597,42 @@ def _attach_marks(atoms: list[Atom], marks: list[Atom]) -> None:
             atoms.append(mark)
         else:
             best.text += mark.text
+
+
+class _GlyphSlots:
+    """The boxes of a page's letters and marks as the PDF library gave them, to find the parts of one glyph: it cuts the
+    box of a glyph that stands for several characters into equal slots, one after another."""
+
+    TOUCH = 0.05  # points: slots this near touch, and widths this near are equal
+
+    def __init__(self, letters: list[Atom], marks: list[Atom]) -> None:
+        self.edges: dict[tuple[bool, int], list] = {}  # (left edge?, tenth of a point) -> (box, atom, is a letter)
+        for atoms, is_letter in ((letters, True), (marks, False)):
+            for atom in atoms:
+                slot = ((atom.x0, atom.x1, atom.cy), atom, is_letter)
+                self.edges.setdefault((True, round(10 * atom.x0)), []).append(slot)
+                self.edges.setdefault((False, round(10 * atom.x1)), []).append(slot)
+
+    def letters_beside(self, mark: Atom) -> list[Atom]:
+        """The letters, at most one on each side, whose slot touches the mark's, or that of a mark between them."""
+        found = []
+        width, near = mark.x1 - mark.x0, 0.5 * max(mark.y1 - mark.y0, 1.0)
+        if width <= self.TOUCH:
+            return found
+        for right in (True, False):
+            edge = mark.x1 if right else mark.x0
+            for _ in range(4):  # a letter holds a few marks at most
+                touching = [(box, atom, is_letter) for tenth in (-1, 0, 1)
+                            for box, atom, is_letter in self.edges.get((right, round(10 * edge) + tenth), ())
+                            if abs((box[0] if right else box[1]) - edge) <= self.TOUCH
+                            and abs(box[1] - box[0] - width) <= self.TOUCH and abs(box[2] - mark.cy) <= near]
+                letter = next((atom for _, atom, is_letter in touching if is_letter), None)
+                if letter is not None:
+                    found.append(letter)
+                if letter is not None or not touching:
+                    break
+                edge = touching[0][0][1 if right else 0]
+        return found
 
 
 MARK_SPLIT_STREAM_ORDER = True  # a mark on no letter joins the letter before it in the stream (see _attach_marks)
@@ -1031,7 +1083,7 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
                     line.flags.append("bullet_symbol_mapped")
             punctuation: dict[int, str] = {}
             brackets: dict[int, str] = {}
-            if text == line.text and any(a.pdf_punctuation for a in line.atoms):
+            if text == line.text and any(a.pdf_punctuation or a.settled for a in line.atoms):
                 rtl = line.direction == "rtl"
                 lead = rtl and bool(lines) and repairs.continues_latin(lines[-1].text)
                 rebuilt, _, _ = logical_text(line.atoms, rtl, lead, punctuation=punctuation, brackets=brackets, ltr=not rtl)
@@ -1050,7 +1102,8 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
                         new_marks = "".join(ch for ch in revised if ch in "()[]")
                         inline_brackets[(old_marks, new_marks)] += 1
                         text, punctuation, brackets = revised, revised_punctuation, revised_brackets
-            lines.append(Line(text, line.bbox, line.direction, punctuation, brackets))
+            lines.append(Line(text, line.bbox, line.direction, punctuation, brackets,
+                              _brackets_settled=line.settled_seen))
         flags = sorted({flag for line in group for flag in line.flags})
         digits = Counter(
             (atom.repaired, atom.layer_text, atom.text) for line in group for atom in line.atoms
@@ -1447,7 +1500,8 @@ def _repair_rtl_brackets(doc: Document) -> None:
     """Repair RTL text-layer brackets once, using complete local spans or document evidence."""
     done = ("brackets_mirrored", "brackets_kept_valid_as_read")
     blocks = [b for b in doc.blocks if b.source == "text_layer" and b.direction == "rtl" and b.lines]
-    lines = [line.text for b in blocks for line in b.lines if line.direction == "rtl"]
+    # A pair that its line put right and its glyphs confirm does not tell how the layer names the other brackets.
+    lines = [line.text for b in blocks for line in b.lines if line.direction == "rtl" and not line._brackets_settled]
     document_mirrored = repairs.brackets_mirrored_in(lines)
     # Table cells keep their document-level decision (D3).
     for table in (b for b in doc.blocks if document_mirrored and b.kind == "table" and b.source == "text_layer"
@@ -1618,6 +1672,11 @@ def _report_side_losses(doc: Document, index: int, text: PageText, flags: list[s
         flags.append("text_outside_page")
         doc.unread.append(
             Unread(scope="page", reason="text_outside_page", page=index, detail=f"{text.outside} characters drawn outside the page's visible box")
+        )
+    if text.clipped:
+        flags.append("text_clipped_off")
+        doc.unread.append(
+            Unread(scope="page", reason="text_clipped_off", page=index, detail=f"{text.clipped} characters the page's clipping paths hide")
         )
 
 
@@ -3435,7 +3494,7 @@ def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, 
         rendered = _render(page)
         if rendered[1] * 72 < RENDER_DPI:
             flags = flags + ["render_dpi_reduced"]
-    turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc))
+    turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc), components=doc.components)
     if turn is None:
         return None
     if not turn[0]:
@@ -3573,16 +3632,26 @@ def _joins_tables(blocks, others) -> bool:
                for block in blocks if block.kind == "table" and (box := block.bbox) for a, b in pairs)
 
 
+def _left_unread(record: Page) -> bool:
+    """Whether the ordinary reading itself says that it found no text on the page, or too little for the page's ink."""
+    return bool({"ocr_found_no_text", "ocr_short_for_ink"} & set(record.flags))
+
+
 def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                                    rendered, turn, first: tuple[int, int, int], *, select_line_reader=None) -> None:
     """A page whose table cells the ordinary reading flags as misread, or whose unruled table it read column by column, is read
     piece by piece too, and that reading replaces it unless the ordinary one has clearly more sure letters. A page that reads
-    well is never touched. Figures in its tables that no second reading bears out are flagged: they look as sure as the rest."""
+    well is never touched. So is a PDF page the ordinary reading left unread, or short for its ink: print on a painted or
+    photographed ground, in a picture that is only part of the page (``_photo_in_pdf`` takes whole-page photos). There the
+    pieces must read clearly more, not nearly as much. Figures in its tables that no second reading bears out are flagged: they look as sure as the rest."""
     first_block, first_unread, first_page = first
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc)
-            or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)  # the other reading would lose them
-            or not (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:]))
-            or time_up(doc)):
+            or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)):  # the other reading would lose them
+        return
+    misread = _misread_tables(doc.blocks[first_block:], doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:])
+    whole_page = signals.get("images") == 1 and signals.get("image_coverage", 0.0) >= PAGE_IMAGE  # _photo_in_pdf has judged it
+    unread = page is not None and not whole_page and _left_unread(doc.pages[-1]) and "few_text_marks" not in signals
+    if not (misread or unread) or time_up(doc):
         return
     ordinary = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
     del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
@@ -3595,13 +3664,15 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
             flags = flags + ["render_dpi_reduced"]
     sure, _ = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn, confirm=True,
                                 select_line_reader=select_line_reader)
-    if (sure is not None and sure >= PIECES_MIN_CONFIDENCE
-            and _sure_letters(doc.blocks[first_block:]) * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0])
+    letters = _sure_letters(doc.blocks[first_block:]) if sure is not None else 0
+    as_good = misread and letters * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0])
+    fuller = unread and letters >= max(PLAIN_REREAD_MIN, PLAIN_REREAD_TIMES * _sure_letters(ordinary[0]))
+    if (sure is not None and sure >= PIECES_MIN_CONFIDENCE and (as_good or fuller)
             and rows_apart(doc.blocks[first_block:]) <= rows_apart(ordinary[0])
             and not _joins_tables(doc.blocks[first_block:], ordinary[0])
             and _ruled_cells(doc.blocks[first_block:]) >= RULED_KEPT * _ruled_cells(ordinary[0])):
         record = doc.pages[-1]
-        record.flags.append("ocr_pieces_for_misread_tables")
+        record.flags.append("ocr_pieces_for_misread_tables" if as_good else "ocr_pieces_for_unread_page")
         if doc.options.get("check_numbers", "suspect") and rendered[1] * 72 < ocrretryfigures.RETRY_DPI:
             body = doc.blocks[first_block:]
             changes, difference = ocrretryfigures.keep_figures(ordinary[0], body)
@@ -4552,7 +4623,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             and turned_read is not None and not time_up(doc)):
         # Other pages are tried at other turns only after they read badly (``_ocr_page``). A straightened photo has been
         # read already, and that reading stands for the page as it is.
-        turn = orientation.best_turn(engine, image, round(scale * 72), stop=lambda: time_up(doc), first=turned_read[1])
+        turn = orientation.best_turn(engine, image, round(scale * 72), stop=lambda: time_up(doc), first=turned_read[1],
+                                     components=doc.components)
     if turn is not None:
         quarter_turn, upright, reading = turn
         engine.hebrew_page = is_hebrew(reading.lines) if reading is not None and len(reading.lines) >= PAGE_LINES else None

@@ -42,8 +42,8 @@ def nfd(texts):
     return [unicodedata.normalize("NFD", text) for text in texts]
 
 
-def _doc(on=True):
-    return SimpleNamespace(options={}, flags=[], components={}, _ocr_engines={}, _deadline=None, _pointed_pass=on,
+def _doc(on=True, letters=None):
+    return SimpleNamespace(options={"crnn": {"pointed_letters": letters}} if letters else {}, flags=[], components={}, _ocr_engines={}, _deadline=None, _pointed_pass=on,
                            _pointed_probe=None)
 
 
@@ -79,7 +79,7 @@ class ProbeTest(unittest.TestCase):
 
 class PassTest(unittest.TestCase):
     def _page(self, firsts, probe, seen=(), doc=None):
-        doc = doc or _doc()
+        doc = doc or _doc(letters="keep")  # the marks step alone; ArbitrateTest has the whole lines
         reader = _Reader(probe, seen)
         with patch.object(crnn, "_local_pointed_reader", lambda d: reader):
             texts, signal = crnn.pointed_page(doc, _crop, firsts)
@@ -102,7 +102,7 @@ class PassTest(unittest.TestCase):
         self.assertGreater(signal["mean_align"], crnn.LINE_ALIGN_MIN)
         self.assertEqual(signal["probe_lines"], 5)
 
-    def test_the_pointed_reader_never_changes_letters(self):
+    def test_the_marks_step_never_changes_letters(self):
         firsts = [PLAIN] * 5 + [PLAIN, "סעיף 12, לחוק", "אבג"]
         seen = [POINTED] * 5 + [OTHER_LETTERS, "סָעִיף 13 לַחוֹק", "קַקַק"]
         _, _, texts, signal = self._page(firsts, [POINTED] * 5, seen)
@@ -122,7 +122,7 @@ class PassTest(unittest.TestCase):
 
 
 class ArbitrateTest(unittest.TestCase):
-    """The experimental "arbitrate" arm: the pointed reader's own line replaces the marked first reading only where (a) it
+    """The default, "arbitrate": the pointed reader's own line replaces the marked first reading only where (a) it
     is surer by the margin, (b) sure in itself and (c) its Hebrew letters are as many, give or take one."""
 
     def _line(self, first_sure, second, second_sure, mode="arbitrate", env=None):
@@ -140,8 +140,8 @@ class ArbitrateTest(unittest.TestCase):
         text, signal = self._line(0.80, OTHER_LETTERS, 0.95)
         self.assertEqual(text, OTHER_LETTERS)
         self.assertEqual(signal["lines_arbitrated"], 1)
-        self.assertEqual(self._line(0.80, OTHER_LETTERS, 0.95, mode=None, env={"HEOCR_POINTED_LETTERS": "arbitrate"})[0],
-                         OTHER_LETTERS)
+        self.assertEqual(nfd([self._line(0.80, OTHER_LETTERS, 0.95, mode=None, env={"HEOCR_POINTED_LETTERS": "keep"})[0]]),
+                         nfd([POINTED]))
 
     def test_each_condition_blocks(self):
         longer = OTHER_LETTERS + " שלו"
@@ -155,12 +155,17 @@ class ArbitrateTest(unittest.TestCase):
                 self.assertEqual(signal["lines_arbitrated"], 0)
         self.assertEqual(self._line(0.5, PLAIN[:-1] + "ה", 0.99)[0], PLAIN[:-1] + "ה")  # one letter other: (c) holds
 
-    def test_keep_is_the_default(self):
-        for mode in (None, "keep", "anything"):
+    def test_arbitrate_is_the_default(self):
+        for mode in (None, "anything"):
             with self.subTest(mode=mode):
-                text, signal = self._line(0.80, OTHER_LETTERS, 0.95, mode=mode)
-                self.assertEqual(nfd([text]), nfd([POINTED]))
-                self.assertNotIn("lines_arbitrated", signal)
+                text, signal = self._line(0.80, OTHER_LETTERS, 0.95, mode=mode, env={"HEOCR_POINTED_LETTERS": ""})
+                self.assertEqual(text, OTHER_LETTERS)
+                self.assertEqual(signal["lines_arbitrated"], 1)
+
+    def test_keep_never_takes_a_whole_line(self):
+        text, signal = self._line(0.80, OTHER_LETTERS, 0.95, mode="keep")
+        self.assertEqual(nfd([text]), nfd([POINTED]))
+        self.assertNotIn("lines_arbitrated", signal)
 
 
 class UnionTest(unittest.TestCase):
@@ -225,7 +230,8 @@ class ScanPageTest(unittest.TestCase):
         return doc, block, pointed
 
     def test_a_pointed_page_gets_marks_and_keeps_its_letters(self):
-        doc, block, pointed = self._read([PLAIN] * 4 + ["סעיף 12 לחוק"], [POINTED] * 5, [POINTED] * 4 + ["סָעִיף 12 לַחוֹק"])
+        doc, block, pointed = self._read([PLAIN] * 4 + ["סעיף 12 לחוק"], [POINTED] * 5, [POINTED] * 4 + ["סָעִיף 12 לַחוֹק"],
+                                         mode="keep")
         self.assertEqual(nfd(line.text for line in block.lines), nfd([POINTED] * 4 + ["סָעִיף 12 לַחוֹק"]))
         self.assertEqual(block.text, "\n".join(line.text for line in block.lines))
         self.assertEqual(doc._pointed_probe["lines_constrained"], 5)
@@ -275,7 +281,7 @@ class PhotoTest(unittest.TestCase):
         gray = image.convert("L")
         expected = [found.cut(gray, piece, found._near(tilted, i), 255)[0].size for i, piece in enumerate(tilted)]
         reader = _Reader([POINTED] * 5, [POINTED] * 6)
-        doc = _doc()
+        doc = _doc(letters="keep")
         with patch.object(crnn, "_local_pointed_reader", lambda d: reader):
             out, signal = crnn.pointed_pieces(doc, image, tilted, read)
         self.assertEqual(reader.crops[1], expected)  # the straightened piece, not a crop of its box
@@ -315,16 +321,29 @@ class RoutingTest(unittest.TestCase):
                 with self.subTest(kwargs=kwargs):
                     self.assertFalse(self._extract(**kwargs)._pointed_pass)
 
-    def test_with_the_reader_here_the_document_is_not_switched(self):
+    def test_sustained_marks_switch_the_document_with_the_reader_here_too(self):
         from heocr.ocr import pointed_hint
 
         with (patch("heocr.ocr.routes.pointed_line_reader_here", return_value=True),
-              patch.object(pointed_hint, "sample") as sample):
+              patch("heocr.ocr._released_model_missing", return_value=False),
+              patch.object(pointed_hint, "sample", return_value=(9, 9))):
             doc = self._extract()
-        sample.assert_not_called()
-        self.assertEqual(doc._ocr_settings["model"], "heocr_modern_measured")
-        self.assertIsNone(doc._pointed_evidence)
-        self.assertNotIn("suggestion", doc.options["ocr"].get("model_route", {}))
+        self.assertEqual(doc._ocr_settings["model"], "heocr_pointed")  # letters too, as in 0.4.22
+        self.assertEqual(doc._pointed_evidence, {"sampled_pages": [0], "marked_lines": 9, "checked_lines": 9})
+        self.assertFalse(doc._pointed_pass)  # no page is probed as well
+
+    def test_a_document_not_switched_is_probed_page_by_page(self):
+        from heocr.ocr import pointed_hint
+
+        for name, seen, missing in (("too few marked lines", (9, 2), False), ("no pointed model", (9, 9), True)):
+            with (self.subTest(name), patch("heocr.ocr.routes.pointed_line_reader_here", return_value=True),
+                  patch("heocr.ocr._released_model_missing", return_value=missing),
+                  patch.object(pointed_hint, "sample", return_value=seen)):
+                doc = self._extract()
+                self.assertTrue(doc._pointed_pass)
+                self.assertEqual(doc._ocr_settings["model"], "heocr_modern_measured")
+                self.assertIsNone(doc._pointed_evidence)
+                self.assertNotIn("suggestion", doc.options["ocr"].get("model_route", {}))
 
     def test_without_the_reader_the_pass_is_off_and_the_hint_runs(self):
         from heocr.ocr import pointed_hint

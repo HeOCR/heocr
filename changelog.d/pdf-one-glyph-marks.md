@@ -1,0 +1,1 @@
+- **PDF text layers: vowel marks stay on their letter.** Where a letter and its marks are one glyph, as in PDFs from Chrome and LibreOffice, marks moved to the letter beside it and spaces appeared inside words (`עֹו לָם` for `עוֹלָם`). Output changes only for text layers with vowel or cantillation marks.
