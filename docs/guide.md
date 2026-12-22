@@ -455,7 +455,8 @@ With Python, use `extract(..., profile="fast-mix-doc-v1")` and
 
 ### Page roles
 
-Use `--document-roles` (Python `document_roles=True`) for paginated PDFs
+Page roles are on by default (`--no-document-roles`, Python `document_roles=False`,
+turn them off) for paginated PDFs
 and scanner images with reliable line geometry. Supported margin lines
 receive header, footnote or footer roles. JSON follows header, body,
 footnotes and footer on each affected page. The body retains its previous
@@ -902,6 +903,8 @@ print(doc.text)
 
 `join_paragraphs=False` (`--no-join-paragraphs`) keeps every line as it was read (by Tesseract or from the text layer), one to a line, in all three views.
 
+`text_form` (`--text-form`) chooses how the output text is spelled. `as_read`, the default, keeps it exactly as read: the record is unchanged. `nfc` applies Unicode NFC and writes Hebrew presentation forms (U+FB1D–U+FB4F) and the Yiddish ligatures װ ױ ײ as plain letters and marks (וו, וי, יי). `unicode` does that and also writes geresh (׳), gershayim (״) and maqaf (־) for an ASCII apostrophe (or ’) after a Hebrew letter, and a double quote (or ”) or hyphen between Hebrew letters. A colon stays a colon: it cannot be told from a verse end, so it never becomes sof pasuq. No reader produces teamim. Word spans and the other offsets into the text move with it, and `options.text_form` names the form.
+
 `heocr.validate(record)` checks a record (a dict) against the contract and returns a list of errors, which is empty when it is valid.
 
 Use up to eight workers for batches of independent image files. The iterator yields a
@@ -1008,7 +1011,7 @@ It reads eligible full-page OCR on image files and PDFs with the default modern 
 
 **Old, pointed and literary print** has a line reader of its own, `heocr-reader-print-v1.1` (16.6 MB, an int8 copy of v1.0 that reads the same), in the release wheel since 0.4.10. `heocr --download-model old-print` (or `modern-literature`, `pointed`) fetches the kind's 5.7 MB Tesseract model. In Python: `for name in heocr.models.files_for("old-print"): heocr.models.download(name)`. It then reads the lines whenever you name the kind of print with `--ocr-model old-print`, `modern-literature` or `pointed`, and the Tesseract model of that kind keeps the lines the reader is unsure of. It also reads pages that look like photos, because scans of yellowed paper do. Without it (an install from the GitHub repository), the bundled modern line reader reads old print in its place (document flag `modern_line_reader_for_print`; better than Tesseract alone, not as good as its own reader), and Tesseract reads literary and pointed print alone (the modern reader writes no vowel marks). The command line then says once how to get the reader (`heocr --download-model heocr_lines_print`), and the document is flagged `print_line_reader_unavailable`.
 
-**Modern table cells** use [heocr-reader-table v1.0](https://huggingface.co/HeOCR/heocr-reader-table) by default on ruled tables, row tables and dense numeric sheets. On the first eligible table, HeOCR requests the 16.9 MB model from Hugging Face if it is missing from the cache. Only the pinned model is requested. Document content and paths stay local. HeOCR checks the size and SHA-256 before caching the file. Run `heocr --download-model heocr-reader-table-v1.0` to prepare the cache in advance.
+**Modern table cells** use [heocr-reader-table v1.2](https://huggingface.co/HeOCR/heocr-reader-table) by default on ruled tables, row tables and dense numeric sheets. On the first eligible table, HeOCR requests the 16.9 MB model from Hugging Face if it is missing from the cache. Only the pinned model is requested. Document content and paths stay local. HeOCR checks the size and SHA-256 before caching the file. Run `heocr --download-model heocr-reader-table-v1.2` to prepare the cache in advance.
 
 Set `HF_HUB_OFFLINE=1` to prevent automatic model downloads. A document time limit also prevents the automatic request. If no verified local file is available and the download fails or is disabled, HeOCR keeps the usual table reading. A custom line model or `ocr_line_reader=False` bypasses the specialist. Text outside tables keeps its page reader.
 

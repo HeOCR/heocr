@@ -1,0 +1,1 @@
+- **PowerPoint numbered sub-lists restart after a shallower plain paragraph.** A level-1 numbered list interrupted by a level-0 paragraph without numbering continued its count (`3.`); it now restarts at `1.`, as PowerPoint shows it.

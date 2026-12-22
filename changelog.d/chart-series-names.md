@@ -1,0 +1,1 @@
+- **Chart series with a literal name and charts with multi-level categories are read in full.** A series named by a literal (`<c:tx><c:v>`) lost its name, and multi-level categories (`c:multiLvlStrCache`) came out empty; the name is now read, and each category reads as its group labels, outermost first, then its own label (`2024 North`).

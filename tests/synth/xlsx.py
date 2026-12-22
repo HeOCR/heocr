@@ -7,6 +7,8 @@ import zipfile
 from dataclasses import dataclass, field
 from xml.sax.saxutils import escape
 
+from tests.synth.fixedzip import FixedZip
+
 NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
 
@@ -15,7 +17,7 @@ def c(ref: str, value=None, *, t: str | None = None, s: int | None = None, f: st
     """One cell. ``value`` goes in <v>; ``inline`` makes an inline string."""
     attrs = f' r="{ref}"' + (f' t="{t}"' if t else "") + (f' s="{s}"' if s is not None else "")
     if inline is not None:
-        return f'<c r="{ref}" t="inlineStr"><is><t>{escape(inline)}</t></is></c>'
+        return f'<c r="{ref}" t="inlineStr"' + (f' s="{s}"' if s is not None else "") + f'><is><t>{escape(inline)}</t></is></c>'
     inner = (f"<f>{escape(f)}</f>" if f else "") + (f"<v>{escape(str(value))}</v>" if value is not None else "")
     return f"<c{attrs}>{inner}</c>"
 
@@ -67,7 +69,7 @@ class Workbook:
 
     def build(self) -> bytes:
         out = io.BytesIO()
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        with FixedZip(out, "w", zipfile.ZIP_DEFLATED) as z:
             ct = "application/vnd.openxmlformats-officedocument.spreadsheetml"
             overrides = [("/xl/workbook.xml", f"{ct}.sheet.main+xml"), ("/xl/sharedStrings.xml", f"{ct}.sharedStrings+xml"), ("/xl/styles.xml", f"{ct}.styles+xml")]
             overrides += [(f"/xl/worksheets/sheet{i}.xml", f"{ct}.worksheet+xml") for i in range(1, len(self.sheets) + 1)]

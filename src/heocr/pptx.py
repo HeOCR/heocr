@@ -40,12 +40,14 @@ from heocr import repairs
 from heocr.contract import Block, Cell, Document, Page, Unread, cap_span, page_limit
 from heocr.docx.numformat import hebrew_letter, hebrew_numeral, latin_letter, roman
 from heocr.docx.reader import DocxError, _Package, image_blocks
+from heocr.office_chart import read_chart
 from heocr.office_text import OfficeText
 
 TOOL = "heocr.pptx"
 P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+CH = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
 DGM = "{http://schemas.openxmlformats.org/drawingml/2006/diagram}"
 _STRICT = (
     (b"http://purl.oclc.org/ooxml/presentationml/main", b"http://schemas.openxmlformats.org/presentationml/2006/main"),
@@ -523,7 +525,8 @@ class _SlideReader:
                     extra.append(f"numbering_format_unsupported:{scheme}")
                 label = f"{before}{render(counters[para.level])}{after}"
             else:
-                counters.pop(para.level, None)
+                for level in [k for k in counters if k >= para.level]:
+                    del counters[level]
                 if para.bullet and para.bullet[0] == "char":
                     label = para.bullet[1]
                     if self.deck.repairs_on:
@@ -606,7 +609,7 @@ class _SlideReader:
             elif item.kind == "diagram":
                 out += self.diagram(item.element)
             elif item.kind == "chart":
-                self.doc.unread.append(Unread(scope="block", reason="chart_not_read", detail=f"slide {self.number}"))
+                out += self.chart(item.element)
             else:
                 self.doc.unread.append(Unread(scope="block", reason="embedded_content_not_read", detail=f"slide {self.number}: an embedded object (OLE or media)"))
             for block in out[before:]:
@@ -659,6 +662,25 @@ class _SlideReader:
             repairs=[{"rule": r, "from": a, "to": b, "count": n} for (r, a, b), n in sorted(table_repairs.items())],
             flags=["table_ltr_layout"] if not rtl and any(_HEBREW.search(c.text) for row in rows for c in row) else [],
         )
+
+    def chart(self, frame) -> list[Block]:
+        ref = frame.find(A + "graphic/" + A + "graphicData/" + CH + "chart")
+        target = self.part_rels.get(ref.get(R + "id", "")) if ref is not None else None
+        root = self.deck.xml(target) if target else None
+        data = read_chart(root) if root is not None else None
+        if data is None or not (data.titles or data.series):
+            self.doc.unread.append(Unread(scope="block", reason="chart_not_read", detail=f"slide {self.number}"))
+            return []
+        out = [Block(kind="text", text=title, role="body", source="office_xml", tool=TOOL, slide=self.number, flags=["from_chart"]) for title in data.titles]
+        width = len(data.series)
+        if width and any(v for _, values in data.series for v in values):
+            rows = [[Cell("")] + [Cell(name) for name, _ in data.series]] if any(name for name, _ in data.series) else []
+            count = max(len(data.categories), *(len(values) for _, values in data.series))
+            for i in range(count):
+                label = data.categories[i] if i < len(data.categories) else ""
+                rows.append([Cell(label)] + [Cell(values[i] if i < len(values) else "") for _, values in data.series])
+            out.append(Block(kind="table", cells=rows, source="office_xml", tool=TOOL, direction="ltr", slide=self.number, flags=["from_chart"]))
+        return out
 
     def picture(self, pic) -> list[Block]:
         blip = pic.find(P + "blipFill/" + A + "blip")

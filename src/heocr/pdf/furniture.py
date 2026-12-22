@@ -144,6 +144,7 @@ def _sub_block(block: Block, lines, role: str) -> Block:
         direction=block.direction,
         lines=list(lines),
         flags=flags,
+        half=block.half,
     )
 
 
@@ -342,5 +343,7 @@ def _clear_furniture_columns(doc: Document, reason: str = "columns_were_page_fur
         )
         if not side_by_side:
             page.flags = [f for f in page.flags if f not in side_flags] + [reason]
-            if "reading_order_invalid_geometry" not in page.flags:
+            # Only the columns are cleared: a page the reader found incomplete stays unsafe, as it set it.
+            if ("reading_order_invalid_geometry" not in page.flags and page.coverage.get("status") == "read"
+                    and not (page.coverage.get("image_regions_ocr") or page.coverage.get("chars_repeated_image"))):
                 page.coverage["selection_safe"] = True

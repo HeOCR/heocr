@@ -1,0 +1,1 @@
+- **`text_form="unicode"` keeps a closing single quote.** An apostrophe or right single quote after a Hebrew letter becomes a geresh only when it does not close a quotation that a single quote opened ('שלום' stays as it is) and is not one of two apostrophes written for gershayim (צה''ל is left alone, where it became half geresh).
