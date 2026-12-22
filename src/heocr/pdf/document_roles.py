@@ -51,14 +51,23 @@ def _group(block: Block, marks: list[str]) -> list[Block]:
     return pieces
 
 
+_PAGE_NUMBER = re.compile(r"[-–—\[(]?\d{1,4}[-–—\])]?")
+_PAGE_OF = re.compile(r"(?<!\S)\d{1,4}(\s*(?:/|מתוך|of)\s*)\d{1,4}(?!\S)")
+
+
 def _key(text: str) -> str:
-    """A margin line as it repeats from page to page: a page number at either end is alike on every page, and
-    any other number (an amount, a date inside a sentence) is part of the text."""
-    words = text.split()
+    """A margin line as it repeats from page to page: a page number at either end ("12", "(12)", "-12-", "- 12 -")
+    or as "12 מתוך 40" / "12 of 40" / "12/40" is alike on every page, and any other number (an amount, a date inside
+    a sentence) is part of the text."""
+    words = _PAGE_OF.sub(r"0\g<1>0", text).split()
+    while len(words) > 1 and not words[0].strip("-–—"):  # the dashes around "- 12 -"
+        words = words[1:]
+    while len(words) > 1 and not words[-1].strip("-–—"):
+        words = words[:-1]
     if len(words) > 1:
-        words = ["0" if k in (0, len(words) - 1) and re.fullmatch(r"[\[(]?\d{1,4}[\])]?", word) else word
+        words = ["0" if k in (0, len(words) - 1) and _PAGE_NUMBER.fullmatch(word) else word
                  for k, word in enumerate(words)]
-    elif words and re.fullmatch(r"[\[(]?\d{1,4}[\])]?", words[0]):
+    elif words and _PAGE_NUMBER.fullmatch(words[0]):
         words = ["0"]
     return " ".join(words)
 
