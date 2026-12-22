@@ -81,6 +81,40 @@ class TaggedHeadings(unittest.TestCase):
     def test_numbered_heading_alone(self):
         self.assertEqual(self.headings(page(("4. סיכום מומצא", ("H2", 0), 16), *BODY)), [(2, "4. סיכום מומצא")])
 
+    def test_heading_nobody_can_see(self):
+        body = [TextLine(text, 520, 700 - 24 * i, 12, tag=("P", 9)) for i, text in enumerate(BODY)]
+        for colour, count in (((1, 1, 1), 0), ((.98, .98, 1), 0), ((0, .4, .7), 1), ((.6, .6, .6), 1)):
+            title = TextLine("מבוא מומצא", 520, 740, 16, tag=("H1", 0), colour=colour)
+            self.assertEqual(len(self.headings(make_pdf([PdfPage(lines=[title, *body])]))), count, colour)
+        title = TextLine("מבוא מומצא", 520, 740, 16, tag=("H1", 0))
+        covered = PdfPage(lines=[title, *body], fills=[(300, 730, 240, 30)])
+        self.assertEqual(self.headings(make_pdf([covered])), [])
+
+    def paged(self, titles, y, body_top=700):
+        """A page for each title, at height ``y``, over the same body."""
+        return make_pdf([PdfPage(lines=[TextLine(title, 520, y, 16, tag=("H2", 0)),
+                                        *(TextLine(f"{text} {'אבגדה'[n]}", 520, body_top - 24 * i, 12, tag=("P", 1)) for i, text in enumerate(BODY))])
+                         for n, title in enumerate(titles)])
+
+    def test_tagged_running_header(self):
+        titles = ["חדשות מומצאות", "תרבות מומצאת", "ספורט מומצא", "דעות מומצאות"]
+        self.assertEqual(self.headings(self.paged(titles, 810)), [])
+        self.assertEqual(len(self.headings(self.paged(titles[:2], 810))), 2)  # two pages show no habit
+        self.assertEqual(len(self.headings(self.paged(titles, 750))), 4)  # chapters that start a page, below the margin
+
+    def test_nearly_the_same_header_repeated(self):
+        titles = ["ידיעון הכפר המומצא", "ידיעון הכפר  המומצא!", "ידיעון הכפר המומצאת", "ידיעון כפר המומצא"]
+        for count, kept in ((4, 0), (3, 0), (2, 0), (1, 1)):  # one page alone shows no repeat
+            self.assertEqual(len(self.headings(self.paged(titles[:count], 775))), kept, count)
+        other = ["ידיעון הכפר המומצא", "תוכנית העבודה לשנה", "סיכום והמלצות"]
+        self.assertEqual(len(self.headings(self.paged(other, 775))), 3)
+
+    def test_page_top_headings_where_body_text_also_starts(self):
+        titles = ["פרק מומצא", "פרק אחר", "פרק נוסף"]
+        chapters = [PdfPage(lines=[TextLine(title, 520, 810, 16, tag=("H2", 0)), *(TextLine(text, 520, 780 - 24 * i, 12) for i, text in enumerate(BODY))]) for title in titles]
+        plain = [PdfPage(lines=[TextLine(f"{text} {'אבג'[n]}", 520, 810 - 24 * i, 12) for i, text in enumerate(BODY)]) for n in range(3)]
+        self.assertEqual(len(self.headings(make_pdf(chapters + plain))), 3)
+
     def test_untagged_file(self):
         self.assertEqual(self.headings(make_pdf([PdfPage(lines=[TextLine("מבוא", 520, 760, 16), TextLine(BODY[0], 520, 730)])])), [])
 

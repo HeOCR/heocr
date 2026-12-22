@@ -115,6 +115,7 @@ class TextLine:
     angle: float = 0.0  # degrees the baseline turns counter-clockwise about (x, y)
     reflected: bool = False  # one logical-order run drawn right to left with a negative x scale
     single_object: bool = False  # the LTR glyphs share one native text object
+    colour: tuple[float, float, float] | None = None  # fill colour, each part 0 to 1; None is black
     tag: tuple[str, int] | None = None  # structure element that holds the line: (type, number); lines with one number share it
 
 
@@ -190,7 +191,7 @@ def make_pdf(pages: list[PdfPage], *,
         content: list[str] = []
         elements: dict[int, tuple[str, list[int]]] = {}  # number -> type, marked-content ids
         marked = 0
-        opened = False
+        opened = coloured = False
         for line in page.lines:
             if opened:
                 content.append("EMC")
@@ -200,6 +201,11 @@ def make_pdf(pages: list[PdfPage], *,
                 elements.setdefault(number, (kind, []))[1].append(marked)
                 content.append(f"/{kind} << /MCID {marked} >> BDC")
                 marked += 1
+            if coloured:
+                content.append("0 g")
+            coloured = line.colour is not None
+            if coloured:
+                content.append("{:g} {:g} {:g} rg".format(*line.colour))
             if line.single_object and not line.rtl:
                 glyphs = "".join(f"{codes[ch]:02X}" for ch in line.text)
                 mode = 3 if page.invisible else 0
@@ -250,6 +256,8 @@ def make_pdf(pages: list[PdfPage], *,
                                    f"{line.x + along * cos:.3f} {line.y + along * sin:.3f} Tm <{codes[ch]:02X}> Tj ET")
         if opened:
             content.append("EMC")
+        if coloured:
+            content.append("0 g")
         unturned = [f"BT /F1 12 Tf 1 0 0 1 {gx:.3f} {gy:.3f} Tm <{codes[ch]:02X}> Tj ET" for ch, gx, gy in page.glyphs]
         for x, y, w, h in page.fills:
             content.append(f"0.9 g {x:.2f} {y:.2f} {w:.2f} {h:.2f} re f 0 g")

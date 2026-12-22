@@ -12,7 +12,11 @@ the page bears it out:
 - these lines follow each other in one body block, at most ``_MAX_LINES`` of them: some files tag every paragraph as a heading;
 - it holds a letter, at most ``_MAX_LETTERS`` letters and digits, and at most ``_SENTENCE`` if it ends as a sentence does;
 - nearly all of it stands out from the page's other text: larger, or bold or of another colour where that
-  text is not. A sentence with only its first words in bold does not.
+  text is not. A sentence with only its first words in bold does not;
+- a reader can see it: white letters on white paper name nothing;
+- it is not a running header or footer: nearly the same text at the same height near the edge of several pages (of both
+  pages, in a file of two), or tagged text in the outer margin of several pages, where the document's other text seldom
+  reaches. One page alone shows no repeat, so its tag counts.
 
 A level is the tag's own, also where the levels skip one. An empty tag, or one whose text is not on the page, gives nothing.
 """
@@ -20,6 +24,7 @@ A level is the tag's own, also where the levels skip one. An empty tag, or one w
 from collections import Counter, defaultdict
 from contextlib import closing
 import ctypes
+from difflib import SequenceMatcher
 import math
 import re
 
@@ -37,6 +42,13 @@ _LARGER = 1.1
 _SHARE = .9  # of a heading's characters: a footnote sign in it may look otherwise
 _MIN_BODY = 60  # characters of other text a page needs for a comparison
 _FORCE_BOLD = 1 << 18  # font descriptor flag
+_SEEN = 40  # grey levels, of 255 in one colour, between a letter and what is around it, at least
+_SCALE = 2.0  # pixels per point of the page image that shows whether a heading can be seen
+_MARGIN = .07  # of the page's height, at its top and bottom, where running headers and footers stand (real page-top headings: from .075)
+_RUNNING = 3  # pages with tagged text there, at least
+_EDGE = .1  # of the page's height: text repeated within it, at one height, is a running header or footer (``furniture.BAND``)
+_LEVEL = 3.0  # points between the heights of one running header on two pages, at most
+_ALIKE = .8  # of the characters, digits aside, that two pages' running headers share, at least
 _MAX_ELEMENTS = 20000  # structure elements looked at on one page
 
 
@@ -122,13 +134,15 @@ def _stands_out(looks: Counter, body: Counter) -> bool:
     return apart >= _SHARE * sum(looks.values())
 
 
-def _heading_lines(raw, page, tags: list[tuple[int, set[int]]], lines: list[Line]) -> dict[int, tuple[int, int]]:
-    """``id(line)`` -> (tag number, level) for the lines that one heading tag fills, where all of the tag's lines are filled."""
+def _heading_lines(raw, page, tags: list[tuple[int, set[int]]], lines: list[Line]) -> tuple[dict[int, tuple[int, int]], dict[int, list]]:
+    """``id(line)`` -> (tag number, level) for the lines that one heading tag fills, where all of the tag's lines are filled;
+    and each tag's character boxes."""
     owner = {content: number for number, (_, ids) in enumerate(tags) for content in ids}
     frame = frame_of(page)
     on_line: dict[int, set[int | None]] = defaultdict(set)
     lost: set[int] = set()  # tags with a character outside every line
     looks: dict[int | None, Counter] = defaultdict(Counter)
+    boxes: dict[int, list] = defaultdict(list)
     with closing(page.get_textpage()) as text:
         left, right, bottom, top = (ctypes.c_double() for _ in range(4))
         for index in range(text.count_chars()):
@@ -140,6 +154,8 @@ def _heading_lines(raw, page, tags: list[tuple[int, set[int]]], lines: list[Line
             if not raw.FPDFText_GetCharBox(text.raw, index, left, right, bottom, top) or left.value >= right.value:
                 continue
             x0, y0, x1, y1 = frame.box(left.value, bottom.value, right.value, top.value)
+            if number is not None:
+                boxes[number].append((x0, y0, x1, y1))
             x, y = (x0 + x1) / 2, (y0 + y1) / 2
             line = next((ln for ln in lines if ln.bbox[0] - 1 <= x <= ln.bbox[2] + 1 and ln.bbox[1] <= y <= ln.bbox[3]), None)
             if line is not None:
@@ -154,7 +170,72 @@ def _heading_lines(raw, page, tags: list[tuple[int, set[int]]], lines: list[Line
             lost.add(number)
     mixed = {number for owners in on_line.values() if len(owners) > 1 for number in owners}
     return {line: (number, tags[number][0]) for line, owners in on_line.items() if len(owners) == 1
-            for number in owners if number is not None and number not in mixed and number not in lost}
+            for number in owners if number is not None and number not in mixed and number not in lost}, boxes
+
+
+def _seen(image, boxes: list) -> bool:
+    """Whether at least half of these characters differ from what is around them in the page's image."""
+    seen = 0
+    for x0, y0, x1, y1 in boxes:
+        box = (max(0, math.floor(x0 * _SCALE)), max(0, math.floor(y0 * _SCALE)),
+               min(image.width, math.ceil(x1 * _SCALE)), min(image.height, math.ceil(y1 * _SCALE)))
+        if box[0] < box[2] and box[1] < box[3]:
+            seen += max(high - low for low, high in image.crop(box).getextrema()) >= _SEEN
+    return 2 * seen >= len(boxes)
+
+
+def _repeated(doc: Document, found: dict[int, tuple], sizes: dict) -> set[tuple[int, int]]:
+    """(page, tag) of the tagged text that stands, nearly the same, at one height near the edge of several pages."""
+    near = []  # (page, tag or None, top, bottom, text) of each line near an edge
+    for block in doc.blocks:
+        if block.source != "text_layer" or block.page not in sizes:
+            continue
+        marks, whole = found[block.page][1:] if block.page in found else ({}, set())
+        for line in block.lines or []:
+            text = re.sub(r"[\W\d_]+", "", line.text)
+            if text and (line.bbox[3] <= _EDGE * sizes[block.page].height or line.bbox[1] >= (1 - _EDGE) * sizes[block.page].height):
+                number = marks.get(id(line), (None,))[0]
+                near.append((block.page, number if number in whole else None, line.bbox[1], line.bbox[3], text))
+    least = min(_RUNNING, max(2, len(sizes)))
+    out = set()
+    for index, number, top, bottom, text in near:
+        if number is None:
+            continue
+        # Both edges: the same word in smaller letters, such as a column's name, is another thing.
+        pages = {other for other, _, y0, y1, words in near if other != index and abs(y0 - top) <= _LEVEL and abs(y1 - bottom) <= _LEVEL
+                 and SequenceMatcher(None, text, words, autojunk=False).ratio() >= _ALIKE}
+        if len(pages) + 1 >= least:
+            out.add((index, number))
+    return out
+
+
+def _margin(line: Line, page) -> str | None:
+    if page.width > page.height:
+        return None  # a slide's title stands at its top edge
+    if line.bbox[3] <= _MARGIN * page.height:
+        return "top"
+    return "bottom" if line.bbox[1] >= (1 - _MARGIN) * page.height else None
+
+
+def _running(doc: Document, found: dict[int, tuple]) -> set[tuple[int, int]]:
+    """(page, tag) of the tagged running headers and footers: text that repeats near an edge, and all tagged text in an outer
+    margin that holds tagged text on several pages, and other body text on fewer."""
+    sizes = {page.index: page for page in doc.pages}
+    tagged: dict[str, set[tuple[int, int]]] = defaultdict(set)
+    other: dict[str, set[int]] = defaultdict(set)
+    marked = {line: (index, number) for index, (_, marks, whole) in found.items()
+              for line, (number, _) in marks.items() if number in whole}
+    for block in doc.blocks:
+        if block.source != "text_layer" or block.role != "body" or block.page not in sizes:
+            continue
+        for line in block.lines or []:
+            edge = _margin(line, sizes[block.page])
+            if edge and id(line) in marked:
+                tagged[edge].add(marked[id(line)])
+            elif edge and sum(c.isalpha() for c in line.text) >= 3:  # not a page number
+                other[edge].add(block.page)
+    return _repeated(doc, found, sizes) | {tag for edge, tags in tagged.items() if len(pages := {index for index, _ in tags}) >= _RUNNING and len(pages) > len(other[edge])
+            for tag in tags}
 
 
 def _split(block: Block, marks: dict[int, tuple[int, int]], whole: set[int]) -> list[Block]:
@@ -210,7 +291,7 @@ def mark(doc: Document, body: bytes) -> bool:
             pages[block.page].append(block)
     if not pages or time_up(doc):
         return False
-    pieces: dict[int, list[Block]] = {}
+    found: dict[int, tuple] = {}
     try:
         with PDFIUM, closing(pdfium.PdfDocument(body)) as pdf:
             if not raw.FPDFCatalog_IsTagged(pdf.raw):
@@ -221,14 +302,22 @@ def mark(doc: Document, body: bytes) -> bool:
                 try:
                     with closing(pdf[index]) as page:
                         tags = _tags(raw, page)
-                        marks = _heading_lines(raw, page, tags, [line for b in blocks for line in b.lines]) if tags else {}
+                        if not tags:
+                            continue
+                        marks, boxes = _heading_lines(raw, page, tags, [line for b in blocks for line in b.lines])
+                        if whole := _whole(blocks, marks):
+                            image = page.render(scale=_SCALE, rotation=-page.get_rotation() % 360 if frame_of(page).sideways else 0).to_pil().convert("RGB")
+                            if whole := {number for number in whole if _seen(image, boxes[number])}:
+                                found[index] = blocks, marks, whole
                 except pdfium.PdfiumError:
                     continue
-                whole = _whole(blocks, marks)
-                if whole:
-                    pieces.update((id(b), _split(b, marks, whole)) for b in blocks)
     except pdfium.PdfiumError:
         pass
+    running = _running(doc, found)
+    pieces: dict[int, list[Block]] = {}
+    for index, (blocks, marks, whole) in found.items():
+        whole = {number for number in whole if (index, number) not in running}
+        pieces.update((id(b), _split(b, marks, whole)) for b in blocks)
     result = [piece for block in doc.blocks for piece in pieces.get(id(block), [block])]
     if [id(b) for b in result] == [id(b) for b in doc.blocks]:
         return False
