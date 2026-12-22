@@ -181,6 +181,12 @@ POINTED_LINE_READER = ReleasedModel(
     url="https://huggingface.co/HeOCR/heocr-reader-pointed/resolve/6cf2a095ac2d5bc63f3211d823b96d5c2d7a3432/heocr-reader-pointed-v1.1.onnx",
     doi=None, licence="Apache-2.0", bundled=False, hf_revision="6cf2a095ac2d5bc63f3211d823b96d5c2d7a3432", suffix=".onnx")
 
+# ARMS BUILD ONLY, never merged: HEOCR_POINTED_ARM_SHA256 pins another pointed reader, so that one build reads every DEV arm.
+# Its file stands in $HEOCR_MODELS under the released file's name.
+if os.environ.get("HEOCR_POINTED_ARM_SHA256"):
+    from dataclasses import replace as _replace
+    POINTED_LINE_READER = _replace(POINTED_LINE_READER, sha256=os.environ["HEOCR_POINTED_ARM_SHA256"])
+
 # Keep the previous version available by its exact name and for offline caches, outside the auto download list.
 POINTED_LINE_READER_V10 = ReleasedModel(
     name="heocr-reader-pointed-v1.0", sha256="6c9e37bdc6703603ff6ba27cd9e6a1ca09298f36574bbf8ae870611d38d0bc69", size=17_897_531,

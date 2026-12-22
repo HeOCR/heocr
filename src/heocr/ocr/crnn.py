@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import unicodedata
 from collections import Counter
@@ -721,6 +722,17 @@ POINTED_LINE_MARKS = 1  # a line whose first reading holds this many niqqud mark
 POINTED_PAGE_LINES = 3  # with this many such lines the page is partly pointed: all its lines are read again (lone marks the first reading lost)
 
 
+def _arm_box(image, box):
+    """ARMS BUILD ONLY, never merged: the pointed reader's crop at the margin HEOCR_POINTED_ARM_MARGIN_Y (a share of the line's
+    height) in place of CROP_MARGIN_Y. The first reader's crops stay, and so do a photo's pieces, which have their own margins."""
+    margin = float(os.environ.get("HEOCR_POINTED_ARM_MARGIN_Y") or CROP_MARGIN_Y)
+    if margin == CROP_MARGIN_Y:
+        return box
+    x0, y0, x1, y1 = box
+    grow = (margin - CROP_MARGIN_Y) * (y1 - y0) / (1 + 2 * CROP_MARGIN_Y)
+    return x0, max(0, math.floor(y0 - grow)), x1, min(image.height, math.ceil(y1 + grow))
+
+
 def _local_pointed_reader(doc):
     """The pointed line reader when its model is already here (no download), loaded once for the document; else None."""
     from heocr.models import POINTED_LINE_READER, ModelError, locate
@@ -730,6 +742,8 @@ def _local_pointed_reader(doc):
         try:
             reader = CrnnReader(locate(POINTED_LINE_READER), POINTED_LINE_READER.sha256)
         except (ModelError, OSError, ValueError):
+            if os.environ.get("HEOCR_POINTED_ARM_SHA256"):  # ARMS BUILD ONLY: an arm that does not load stops the read
+                raise
             reader = None
         if reader is not None and getattr(doc, "_deadline", None) is None:
             from heocr.ocr.nakdan import installed_prior
@@ -1096,7 +1110,7 @@ def pointed_blocks(doc, blocks, image, scale: float) -> tuple[int, dict | None]:
     keep = [k for k, (x0, y0, x1, y1) in enumerate(boxes) if x0 < x1 and y0 < y1]
     if not keep:
         return 0, None
-    texts, signal = pointed_page(doc, lambda j: image.crop(boxes[keep[j]]), [lines[k][1].text for k in keep],
+    texts, signal = pointed_page(doc, lambda j: image.crop(_arm_box(image, boxes[keep[j]])), [lines[k][1].text for k in keep],
                                  [_sureness(lines[k][1]) / 100 for k in keep])
     if signal is None:
         return 0, None
@@ -1220,7 +1234,7 @@ def _pointed_plan(doc, reader, image, boxes, lines, readings):
     if getattr(reader, "sha256", None) != LINE_READER.sha256 or getattr(reader, "convention_aware", False) is True:
         return None
     texts = [reading.text if reading is not None else line.text for line, reading in zip(lines, readings, strict=True)]
-    probed = probe_page(doc, lambda i: image.crop(boxes[i]), texts)
+    probed = probe_page(doc, lambda i: image.crop(_arm_box(image, boxes[i])), texts)
     if probed is not None:
         sure = [reading.confidence if reading is not None else _sureness(line) / 100
                 for line, reading in zip(lines, readings, strict=True)]
@@ -1239,7 +1253,7 @@ def _mark_page_lines(doc, plan, lines, image, boxes) -> int:
     if time_up(doc):
         out, counts = texts, {"lines_constrained": 0, "lines_left": len(texts), "marks_added": 0, "mean_align": None}
     else:
-        out, counts = marks_onto(pointed, [image.crop(boxes[i]) for i in chosen], texts, sure, arbitrate=mode == "arbitrate",
+        out, counts = marks_onto(pointed, [image.crop(_arm_box(image, boxes[i])) for i in chosen], texts, sure, arbitrate=mode == "arbitrate",
                                  modern=[modern[i] for i in chosen] if mode == "union" else None)
     if signal is not None:
         signal.update(lines=len(lines), **counts)
