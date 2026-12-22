@@ -525,7 +525,8 @@ class _SlideReader:
                     extra.append(f"numbering_format_unsupported:{scheme}")
                 label = f"{before}{render(counters[para.level])}{after}"
             else:
-                counters.pop(para.level, None)
+                for level in [k for k in counters if k >= para.level]:
+                    del counters[level]
                 if para.bullet and para.bullet[0] == "char":
                     label = para.bullet[1]
                     if self.deck.repairs_on:
