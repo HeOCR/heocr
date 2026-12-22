@@ -549,6 +549,9 @@ def _separate_reference_number(texts: list[str], types: list[str], resolved: lis
     return True
 
 
+_LATIN_ABBREVIATION = re.compile(r" (?:Ltd|Inc|Corp|Co|Bros|Jr|Sr|al|etc|ed|eds)$")
+
+
 def _balanced_latin_group(units, texts: list[str], types: list[str], resolved: list[str], start: int, end: int) -> bool:
     """Keep drawn, balanced Latin brackets with their contents at a Hebrew boundary.
 
@@ -605,6 +608,16 @@ def _balanced_latin_group(units, texts: list[str], types: list[str], resolved: l
         latin_before = latin_before or types[index] == "L"
     if closers or not found_latin or any(types[k] != "N" for k in range(last + 1, end)):
         return False
+    if drawn == [first, final] and last == final:
+        inside = "".join(texts[first + 1:final])
+        end = len(inside) - len(inside.lstrip("+"))
+        if (end and types[first + 1 + end] == "L") or (inside[:1] == "." and _LATIN_ABBREVIATION.search(inside)):
+            # The words end with a mark that the page shows at their left end: "(C++)" is drawn "(++C)", and
+            # "(Oak Ltd.)" is drawn "(.Oak Ltd)". The brackets and the mark take the line's direction (UAX #9 N0, N1).
+            end = end or 1
+            texts[first], texts[final] = _SUB_LEVEL_PAIRS[texts[final]][::-1]
+            resolved[first:final + 1] = ["R"] * (end + 1) + ["L"] * (final - first - end - 1) + ["R"]
+            return True
     if normalize:
         texts[first], texts[final] = outer
     elif same_name:
