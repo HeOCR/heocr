@@ -560,6 +560,8 @@ def _balanced_latin_group(units, texts: list[str], types: list[str], resolved: l
     inside the brackets follow the Latin letters before them, as UAX #9 W7 settles them (``“Track C” (03:24)``).
     """
     marks = " .,;:!?"
+    if end < len(types) and types[end] == "R" and end - start > 1 and texts[end - 1] in "-\u2013\u05be" and texts[end - 2] != " ":
+        end -= 1  # the hyphen of a Hebrew prefix: "ב-Model A (2019)" is drawn "Model A (2019)-ב"
     group = "".join(texts[start:end]).strip(marks).rstrip("".join(_QUOTES)).rstrip(marks)
     if not group or group[-1] not in _SUB_LEVEL_PAIRS:
         return False

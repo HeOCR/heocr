@@ -76,6 +76,18 @@ class PunctuationSpacingTest(unittest.TestCase):
         self.assertEqual(text(visual("(", 2.0, "see", 2.0, ")"), rtl=False), "(see)")
 
 
+class HebrewPrefixTest(unittest.TestCase):
+    def test_a_hyphen_after_a_hebrew_prefix_does_not_open_latin_brackets(self) -> None:
+        # As Chrome prints them: the Latin words and their brackets are one left-to-right run, left of the prefix.
+        for drawn, expected in (("Model A (2019)-ב", "ב-Model A (2019)"), ("GATE 7 (14:30)-ו", "ו-GATE 7 (14:30)"),
+                                ("Oak & Elm (2,300)-ל", "ל-Oak & Elm (2,300)"), ("USB-C (2020-2024)-ה", "ה-USB-C (2020-2024)")):
+            with self.subTest(expected=expected):
+                atoms = [a for a in visual(*(part for word in drawn.split() for part in (word, WORD_SPACE)), "קדבנ")]
+                for atom in atoms:
+                    atom.run = (1, 1)
+                self.assertEqual(text(atoms), "נבדק " + expected)
+
+
 class NumbersApartInRtlTest(unittest.TestCase):
     """Two numbers with a space between them in an RTL line are two runs, as an RTL paragraph lays them out."""
 
