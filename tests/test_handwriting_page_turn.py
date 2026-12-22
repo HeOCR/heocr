@@ -8,8 +8,9 @@ from PIL import Image, ImageDraw
 
 import heocr
 from heocr import handwriting_page as hp
-from heocr.contract import Page
+from heocr.contract import Block, Page
 from heocr.handwriting_page import HandwritingPageConfig, HandwritingPageReader, TextLine
+from heocr.pdf.reader import _hw_page_turn
 from tests.test_handwriting_page import AUTO, FakeSegmenter, box_line, invented_page, png
 
 WIDTH, HEIGHT = 220, 420  # stored portrait: the writing runs down the left half
@@ -186,6 +187,59 @@ class AutoPageTurnTest(unittest.TestCase):
             self.assertEqual(seen["reconsider"], [((WIDTH, HEIGHT), {})])
             self.assertNotIn("hw_page_turn_degrees", doc.pages[0].signals)
             self.assertEqual(chooser.call_count, int(returned == 0))
+
+
+def guarded(segmenter, reader):
+    return HandwritingPageReader(HandwritingPageConfig("kraken-own", mode="guarded", segmenter_model="/local/own.safetensors",
+                                                       segmenter_sha256="c" * 64), segmenter=segmenter, reader=reader)
+
+
+class PrintSettlesTest(unittest.TestCase):
+    """A page is segmented to find its turn only when its print reading leaves a handwriting route open."""
+
+    def turn(self, confidence, flags, abstained, *, competing=True):
+        doc = heocr.Document("", 0, "png", "invented")
+        segmenter = TurnSegmenter()
+        doc.pages.append(Page(0, WIDTH, HEIGHT, "T5", "ocr", {"ocr_page_turn_degrees": 90} if flags else {}, {"status": "ocr"},
+                              list(flags)))
+        doc.blocks.append(Block("paragraph", "שורה מודפסת לדוגמה", page=0, ocr={"mean_confidence": confidence}))
+        if competing:
+            doc._hw_page_auto = HandwritingPageReader(HandwritingPageConfig("ruled", mode="competing", rectify=True))
+        degrees = _hw_page_turn(doc, (0, 0, 0), sideways_page(), abstained, competing, guarded(segmenter, InkReader()))
+        return degrees, segmenter.calls
+
+    def test_the_segmenter_is_not_called_when_print_rules_out_both_routes(self):
+        for competing in (True, False):
+            self.assertEqual(self.turn(92.0, ["ocr_page_turned"], False, competing=competing), (90, 0))  # print's turn stands
+            self.assertEqual(self.turn(92.0, [], True, competing=competing), (0, 0))
+
+    def test_a_weak_print_reading_is_still_checked(self):
+        self.assertEqual(self.turn(20.0, ["ocr_page_turned"], False), (270, 2))
+        self.assertEqual(self.turn(20.0, [], True), (270, 3))
+
+    def test_a_page_one_route_may_still_take_is_checked(self):
+        # Too sure for the manuscript route, not sure enough to keep the ruled one out.
+        self.assertEqual(self.turn(60.0, [], True), (270, 3))
+        self.assertEqual(self.turn(60.0, [], True, competing=False), (0, 0))
+
+    def test_a_sideways_handwritten_page_is_still_turned_and_read(self):
+        def printed(doc, index, page, w, h, kind, sig, text, fl, *args, **kwargs):
+            doc.pages.append(Page(index, w, h, kind, "ocr", {**sig, "ocr_page_turn_degrees": 90}, {"status": "ocr"},
+                                  fl + ["ocr_page_turned"]))
+            doc.blocks.append(Block("paragraph", "קשקוש", page=index, ocr={"mean_confidence": 20.0}))
+            return 90
+
+        segmenter, reader = TurnSegmenter(), InkReader()
+        with (patch("heocr.handwriting_page.load_segmenter", return_value=segmenter),
+              patch("heocr.handwriting_page.load_line_reader", return_value=reader),
+              patch("heocr.handwriting_page._gate_score", return_value=(3.0, 2.0)),
+              patch("heocr.handwriting_page._contains_code", return_value=False),
+              patch("heocr.pdf.reader._ocr_page_print", side_effect=printed)):
+            doc = heocr.extract(png(sideways_page()), handwriting=guarded(None, None).config, check_numbers=False)
+        (page,) = doc.pages
+        self.assertTrue(page.signals["hw_page_auto"]["routed"])
+        self.assertIn("hw_page_turned", page.flags)
+        self.assertEqual(page.signals["hw_page_turn_degrees"], 270)  # print's turn left it upside down
 
 
 class GuardedVetoTest(unittest.TestCase):
