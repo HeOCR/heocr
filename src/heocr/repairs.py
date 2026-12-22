@@ -504,7 +504,10 @@ def pdf_bidi_punctuation(text: str, evidence: dict[int, str] | None = None) -> t
 
 
 _LINE_ENDS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
-_COMMA_SPACE = re.compile(r"[^\S\r\n]+,(?=\S|$)|(?<=[א-ת)\]])[ \t]+,(?=[ \t]+[א-ת])")
+# A Hebrew letter as it ends: the letter, or its last point or cantillation mark (pointed text, marks after the letter).
+# Maqaf, paseq, sof pasuq and nun hafukha are characters, not marks.
+_HEBREW_END = "א-ת\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7"
+_COMMA_SPACE = re.compile(rf"[^\S\r\n]+,(?=\S|$)|(?<=[{_HEBREW_END})\]])[ \t]+,(?=[ \t]+[א-ת])")
 
 
 def _nearest_letter_is_hebrew(chars) -> bool:
@@ -601,7 +604,7 @@ def repair_ocr_date_brackets(doc: Document) -> None:
             block.repairs += record(OCR_DATE_BRACKET_ORDER, changes)
 
 
-_HEBREW_ELLIPSIS = re.compile(r"(?<=[א-ת])\.\.\.(?=[ \t]+[א-ת]|[ \t]*$)")
+_HEBREW_ELLIPSIS = re.compile(rf"(?<=[{_HEBREW_END}])\.\.\.(?=[ \t]+[א-ת]|[ \t]*$)")
 
 
 def ocr_hebrew_ellipsis(text: str) -> tuple[str, Counter]:
