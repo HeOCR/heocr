@@ -742,7 +742,6 @@ class HandwritingPageReader:
     nc_pins: dict | None = None
     rectification: str | None = None
     load_error: int = 0
-    memo: tuple | None = field(default=None, repr=False)  # (image key, lines) from ``segmenter_turn``, used once
 
     def _flat_read(self, doc, image) -> tuple[PageReading, list[list[float]]] | None:
         """Try the pinned sheet model. Reject a bad map for the entire page, never drop individual lines."""
@@ -832,10 +831,7 @@ class HandwritingPageReader:
                 return "hw_page_time_limit", []
         try:
             if flat is None:
-                memo, self.memo = self.memo, None
-                segmenter = (_Segmented(self.segmenter, memo[1]) if memo is not None and memo[0] == _image_key(image)
-                             else self.segmenter)
-                reading = read_lines(image, segmenter, self.reader, stop=lambda: time_up(doc))
+                reading = read_lines(image, self.segmenter, self.reader, stop=lambda: time_up(doc))
                 boxes = [_bbox(r.line, image.size) for r in reading.read]
             else:
                 reading, boxes = flat
@@ -850,123 +846,6 @@ class HandwritingPageReader:
         self.lines_unread = reading.lines_unread
         return "hw_page_lines", [OcrLine(r.text, box, [round(100 * r.confidence, 2)])
                                  for r, box in zip(reading.read, boxes, strict=True)]
-
-
-TURN_LONG_SHARE = .25  # a long line spans at least a quarter of the page's width, and four times its height
-TURN_MIN_LONG = 5  # a page with this many long lines as it stands is taken as upright
-TURN_PROBE_LINES = 5  # the longest lines read to tell a quarter turn from three quarters
-
-
-def _image_key(image) -> tuple:
-    return image.mode, image.size, hashlib.blake2b(image.tobytes(), digest_size=16).digest()
-
-
-class _Segmented:
-    """A segmenter whose lines for one image are known already (``segmenter_turn``): the page is not segmented twice."""
-
-    def __init__(self, segmenter, lines):
-        self._segmenter, self._lines = segmenter, lines
-
-    def segment(self, image) -> list[TextLine]:
-        return list(self._lines)
-
-    def __getattr__(self, name):
-        return getattr(self._segmenter, name)
-
-
-def _long_lines(lines: Sequence[TextLine], size) -> int:
-    count = 0
-    for line in lines:
-        if not (line.boundary or line.baseline):
-            continue
-        x0, y0, x1, y1 = line.bbox
-        count += x1 - x0 >= TURN_LONG_SHARE * size[0] and x1 - x0 >= 4 * (y1 - y0)
-    return count
-
-
-def _probe_confidence(reader: "HandwritingPageReader", image, lines) -> float:
-    """Mean line-reader confidence on the longest lines of one turn of the page."""
-    read = reader.reader.read
-    if getattr(reader.segmenter, "name", None) == "kraken-own" and hasattr(type(reader.reader), "read_manuscript"):
-        read = reader.reader.read_manuscript
-    longest = sorted((line for line in lines if len(line.boundary) >= 3),
-                     key=lambda line: line.bbox[0] - line.bbox[2])[:TURN_PROBE_LINES]
-    scores = []
-    for line in longest:
-        crop = crop_line(image, line.boundary)
-        if crop is None:
-            continue
-        try:
-            scores.append(float(read(crop)[1]))
-        except Exception:
-            continue
-    return sum(scores) / len(scores) if scores else 0.0
-
-
-def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
-    """The counter-clockwise quarter turn (0, 90 or 270) a page is read in when print has not chosen one: print
-    abstained, or did not read the page (force mode). A page whose segmentation as it stands finds ``TURN_MIN_LONG``
-    long lines stays as it is. Otherwise a quarter or three-quarter turn is taken only when its segmentation finds at
-    least that many long lines and more than twice as many as the page as it stands; the two turns segment alike, so
-    the line reader's mean confidence on their longest lines decides between them. Half turns are left to print."""
-    reader._load(doc)
-    if reader.segmenter is None or time_up(doc):
-        return 0
-    try:
-        here = reader.segmenter.segment(gray)
-    except Exception:
-        return 0
-    reader.memo = (_image_key(gray), here)
-    standing = _long_lines(here, gray.size)
-    if standing >= TURN_MIN_LONG:
-        return 0
-    from heocr.ocr.orientation import turned
-
-    found = {}
-    for degrees in (90, 270):
-        if time_up(doc):
-            return 0
-        image = turned(gray, degrees)
-        try:
-            lines = reader.segmenter.segment(image)
-        except Exception:
-            continue
-        if _long_lines(lines, image.size) >= max(TURN_MIN_LONG, 2 * standing + 1):
-            found[degrees] = image, lines
-    if not found or time_up(doc):
-        return 0
-    chosen = next(iter(found)) if len(found) == 1 else max(found, key=lambda d: _probe_confidence(reader, *found[d]))
-    image, lines = found[chosen]
-    reader.memo = (_image_key(image), lines)
-    return chosen
-
-
-def quarter_check(doc: Document, reader: "HandwritingPageReader", gray, degrees: int) -> int:
-    """Print's quarter turn of a handwritten page, checked against the opposite quarter turn. Print chooses between
-    them by how well each reads as print, which on handwriting can leave the page upside down; the two segment
-    alike, so the line reader's mean confidence on their longest lines decides, and print's turn is kept unless the
-    other reads strictly more confidently. Half turns and pages print left as they stand are not checked."""
-    if degrees not in (90, 270):
-        return degrees
-    reader._load(doc)
-    if reader.segmenter is None or time_up(doc):
-        return degrees
-    from heocr.ocr.orientation import turned
-
-    found = {}
-    for turn in (degrees, 360 - degrees):
-        if time_up(doc):
-            return degrees
-        image = turned(gray, turn)
-        try:
-            found[turn] = image, reader.segmenter.segment(image)
-        except Exception:
-            return degrees
-    other = 360 - degrees
-    chosen = other if _probe_confidence(reader, *found[other]) > _probe_confidence(reader, *found[degrees]) else degrees
-    image, lines = found[chosen]
-    reader.memo = (_image_key(image), lines)
-    return chosen
 
 
 def read_page(doc: Document, image, page: Page, scale: float) -> bool:
@@ -1251,25 +1130,9 @@ def read_notebook(doc: Document, image, page: Page, scale: float, reader: Handwr
     return True
 
 
-def print_settles(page: Page, blocks, reader: "HandwritingPageReader") -> bool:
-    """Whether ``reconsider`` keeps the print reading of ``page`` whatever ``reader`` would find on it: its tests that
-    look at the print reading only, asked before the page is segmented to find its turn (``segmenter_turn``,
-    ``quarter_check``), which costs far more than an ordinary page's reading."""
-    mode = reader.config.mode
-    if mode == "confident":
-        return False
-    weak, confidence = print_weak(page, blocks)
-    if mode == "competing":
-        from heocr.handwriting_compete import print_stands
-
-        return print_stands(page, blocks, confidence)
-    return not weak or mode == "guarded" and _guarded_print(blocks, ruled=reader.config.segmenter == "ruled")
-
-
 def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], before: tuple[dict, list],
-               chars_total: int, turned: int = 0) -> None:
-    """Replace print only when the requested policy accepts a handwriting reading. ``turned``: the page ``image`` is
-    already turned the way print read it (or ``segmenter_turn`` chose), so a turned print reading is no veto.
+               chars_total: int) -> None:
+    """Replace print only when the requested policy accepts a handwriting reading.
 
     Auto uses page geometry and weak print. Confident checks the count and
     share of confident lines, including failures in the denominator.
@@ -1285,7 +1148,7 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
     by_confidence = reader.config.mode == "confident"
     guarded = reader.config.mode == "guarded"
     ruled = reader.config.segmenter == "ruled"
-    if guarded and (not weak or "ocr_page_turned" in printed.flags and not turned
+    if guarded and (not weak or "ocr_page_turned" in printed.flags
                     or _guarded_print(doc.blocks[first_block:], ruled=ruled)):
         printed.signals["hw_page_auto"]["veto"] = "print"
         return
@@ -1350,8 +1213,7 @@ def with_page_reader(doc: Document, reader: "HandwritingPageReader", function, *
         doc._hw_page_auto = saved
 
 
-def reconsider_manuscript(doc: Document, image, scale: float, first, before, chars_total: int, decision: dict,
-                          turned: int = 0) -> None:
+def reconsider_manuscript(doc: Document, image, scale: float, first, before, chars_total: int, decision: dict) -> None:
     """The default manuscript route (``doc._hw_manuscript``): after the ordinary reading and any notebook reading, a page
     the gate found handwritten is read again when the guarded rules accept it. Its decision is recorded in
     ``signals.hw_page_manuscript``; ``signals.hw_page_auto`` keeps the notebook route's decision unless this one routed."""
@@ -1359,8 +1221,7 @@ def reconsider_manuscript(doc: Document, image, scale: float, first, before, cha
         return
     kept = doc.pages[-1].signals.get("hw_page_auto")
     doc.pages[-1].signals["hw_page_auto"] = decision
-    with_page_reader(doc, doc._hw_manuscript, reconsider, image, scale, first, before, chars_total,
-                     *((turned,) if turned else ()))
+    with_page_reader(doc, doc._hw_manuscript, reconsider, image, scale, first, before, chars_total)
     page = doc.pages[-1]
     if not page.signals.get("hw_page_auto", {}).get("routed"):
         page.signals["hw_page_manuscript"] = page.signals.pop("hw_page_auto", decision)

@@ -160,17 +160,12 @@ def hypotheses(doc, gray, reader, ink, geometry):
             return
 
 
-def print_stands(printed, blocks, confidence) -> bool:
-    """The print reading alone rules out every handwriting hypothesis, whatever the page's lines would read as."""
-    return ("ocr_page_turned" in printed.flags or any(b.kind == "table" or b.cells for b in blocks)
-            or (confidence is None and any(b.text.strip() for b in blocks if b.text))
-            or (confidence is not None and confidence >= 78))
-
-
 def compete(doc, gray, reader, printed, blocks, decision):
     """Return the winning reader and mapped output, or leave the original document intact."""
     confidence = decision["print_confidence"]
-    if print_stands(printed, blocks, confidence):
+    if ("ocr_page_turned" in printed.flags or any(b.kind == "table" or b.cells for b in blocks)
+            or (confidence is None and any(b.text.strip() for b in blocks if b.text))
+            or (confidence is not None and confidence >= 78)):
         decision["veto"] = "print"
         return None
     ink = ink_map(gray)
