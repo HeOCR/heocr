@@ -495,7 +495,8 @@ one counts only where the page agrees:
   full stop, colon or semicolon.
 
 A level is the tag's own, also where the levels skip one. Empty tags give nothing, and
-a list item stays a list item. A heading in bold on a page that is mostly bold is missed.
+a list item stays a list item. A heading that looks like the text around it is missed,
+and so is a bold one on a page that is mostly bold.
 The words, their order and the plain text stay as they are. `--no-pdf-tagged-headings`
 (Python `pdf_tagged_headings=False`) turns this off.
 
