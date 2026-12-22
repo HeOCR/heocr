@@ -3850,11 +3850,18 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if select_line_reader is not None:
         signals = dict(signals)
         select_line_reader(engine, signals)
+    pointed_probe = None
     if _line_model_reads(doc):
         from heocr.ocr import crnn
 
         read = crnn.read_pieces(doc, image, pieces, read, scale)
         result = OcrResult([line for line, _ in read])
+    elif getattr(doc, "_pointed_pass", False):  # the default model: the pointed line reader reads the pieces' lines where marks appear
+        from heocr.ocr import crnn
+
+        read, pointed_probe = crnn.pointed_pieces(doc, image, pieces, read)
+        if pointed_probe is not None:
+            result = OcrResult([line for line, _ in read])
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width, ruled, image=image)
     if _line_model_reads(doc):
@@ -3871,6 +3878,8 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     signals = {**signals, "render_dpi": round(scale * 72, 1), "ocr_pieces": len(pieces)}
     if boxes:
         signals["ocr_bracket_boxes"] = boxes
+    if pointed_probe is not None:
+        signals["ocr_pointed_lines"] = pointed_probe
     restored = sum(line.word_order_restored for line in result.lines)
     if restored:
         signals["ocr_word_order_lines"] = restored
@@ -4278,11 +4287,20 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
         points = shallow_skew.Layout(angle, image.width / (2 * scale))
         _place_ocr_row_tables(doc, first_block, blocks, tables, scale, points, level_tables, line_records)
         read += in_rows
+    probe = None
     if _line_model_reads(doc):
         from heocr.ocr.crnn import read_page_lines
 
         read += read_page_lines(doc, doc.blocks[first_block:], image, scale)
-    record.signals = {key: value for key, value in record.signals.items() if key not in ("deskew_degrees", "ocr_word_order_lines", *BOX_SIGNALS)}
+        probe, doc._pointed_probe = getattr(doc, "_pointed_probe", None), None
+    elif getattr(doc, "_pointed_pass", False):
+        from heocr.ocr.crnn import pointed_blocks
+
+        delta, probe = pointed_blocks(doc, doc.blocks[first_block:], image, scale)
+        read += delta
+    record.signals = {key: value for key, value in record.signals.items() if key not in ("deskew_degrees", "ocr_word_order_lines", *BOX_SIGNALS, "ocr_pointed_lines")}
+    if probe is not None:
+        record.signals["ocr_pointed_lines"] = probe
     record.signals["ocr_plain_reread"] = "kept"
     restored = sum(line.word_order_restored for line in result.lines)
     if restored:
@@ -5236,6 +5254,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             if getattr(doc._crnn, "sha256", None) == LINE_READER.sha256:
                 line_options["numeric_review"] = NumericReview(doc, engine, index)
         read += read_page_lines(doc, doc.blocks[first:], page_image, scale, **line_options)
+        if getattr(doc, "_pointed_probe", None) is not None:
+            signals["ocr_pointed_lines"], doc._pointed_probe = doc._pointed_probe, None
         if (numeric := line_options.get("numeric_review")) is not None:
             if changes := numeric.apply(round(scale * 72)):
                 flags = flags + ["ocr_numeric_alternatives"]
@@ -5309,6 +5329,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             if headings := review_headings(doc.blocks[first:], line_records.by_line, gray.height):
                 flags = flags + ["ocr_repeated_heading"]
                 signals["ocr_repeated_heading"] = headings
+    elif getattr(doc, "_pointed_pass", False):  # the default model, no line model on this page: the pointed line reader where marks appear
+        from heocr.ocr.crnn import pointed_blocks
+
+        delta, probe = pointed_blocks(doc, doc.blocks[first:], page_image, scale)
+        if probe is not None:
+            read += delta
+            signals["ocr_pointed_lines"] = probe
     if verify_gutters and seams:
         from heocr.pdf.verified_gutters import split_notes
 

@@ -30,6 +30,12 @@ def raster(*images):
 
 
 class PointedHintTest(TestCase):
+    def setUp(self):
+        # The raster sample decides only without the pointed line reader here (else each page is probed as it is read).
+        here = patch('heocr.ocr.routes.pointed_line_reader_here', return_value=False)
+        here.start()
+        self.addCleanup(here.stop)
+
     def test_pointed_pages_suggest_an_explicit_kind_without_the_model(self):
         shown = invented_page(range(17))
         with patch('heocr.pdf.reader._ocr_page'), patch('heocr.ocr._released_model_missing', return_value=True):
