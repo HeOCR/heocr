@@ -44,6 +44,14 @@ class PdfSlideShapesTest(unittest.TestCase):
         self.assertEqual(roles["תיבה שמאלית"], "textbox")
         self.assertEqual(roles["כותרת השקף"], "body")
 
+    def test_the_title_stays_body_even_when_a_label_shares_its_row(self):
+        data = make_pdf([PdfPage(lines=[TextLine("כותרת השקף", 400, 500, size=24), TextLine("תווית", 650, 500, size=10),
+                                        TextLine("תיבה ימנית", 560, 300), TextLine("תיבה שמאלית", 200, 300)],
+                                 width=720, height=540)], producer="Microsoft PowerPoint")
+        _, roles = self.roles(data)
+        self.assertEqual(roles["כותרת השקף"], "body")
+        self.assertEqual(roles["תיבה ימנית"], "textbox")
+
     def test_option_off_leaves_roles_alone(self):
         doc = heocr.extract(_slide(producer="Impress"), ocr=False, document_roles=False)
         self.assertEqual({b.role for b in doc.blocks}, {"body"})

@@ -84,7 +84,13 @@ def mark(doc: Document, body: bytes) -> bool:
             boxes = [b.bbox for _, b in group]
             shapes.append((group, (min(x[0] for x in boxes), min(x[1] for x in boxes),
                                    max(x[2] for x in boxes), max(x[3] for x in boxes))))
+        texts = [b for _, b in blocks if b.kind == "text" and b.text.strip()]
+        top = min((b.bbox[1] for b in texts), default=0)
+        tall = max((b.bbox[3] - b.bbox[1] for b in texts), default=0)
         for group, box in shapes:
+            # The slide's title is the topmost, tallest line: a label that shares its row does not make it a box.
+            if any(b.bbox[1] == top and b.bbox[3] - b.bbox[1] >= tall for _, b in group):
+                continue
             beside = any(
                 other is not group and _overlap(box, obox, 0) < 0
                 and _overlap(box, obox, 1) >= ROW_OVERLAP * min(box[3] - box[1], obox[3] - obox[1])
