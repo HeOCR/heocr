@@ -1,0 +1,1 @@
+- **Table cell reader v1.2.** Modern table cells are read by heocr-reader-table v1.2: the v1.0 recipe, trained without lines from sources whose terms bar commercial use or copying. On the nine development scans it is level with v1.0. Prefetch it with `heocr --download-model heocr-reader-table-v1.2`.
