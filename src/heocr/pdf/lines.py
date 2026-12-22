@@ -928,6 +928,9 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
             # A comma that touches what is on its right, with the space on its left, before a number: "14:30, USB-C" is
             # shown as "USB-C ,14:30". No left-to-right text is spaced so; the number is a run of its own (UAX #9 N1).
             side = base
+            while texts[i] in (",", ";", ".", ":"):  # these touch the Latin words, which go on in the next line
+                resolved[i] = "L"
+                i += 1
         elif (rtl and i > 0 and j < n and types[i - 1] == "EN" and types[j] == "EN" and any(texts[k] in _BRACKETS for k in range(i, j))
               and not _latin_around(types, texts, i, j, latin_lead)):
             # A bracket between two numbers in an RTL line: "11(5)" is shown as "(5)11". A bracket pair

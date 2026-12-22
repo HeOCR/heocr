@@ -98,6 +98,8 @@ class NumbersApartInRtlTest(unittest.TestCase):
         # "14:30, USB-C" in an RTL paragraph is shown as "USB-C ,14:30": the comma touches the number.
         self.assertEqual(text(visual("USB-C", WORD_SPACE, ",", HUG, "14:30", WORD_SPACE, ":העש")), "שעה: 14:30, USB-C")
         self.assertEqual(text(visual("Oak", WORD_SPACE, ";", HUG, "₪", WORD_SPACE, "2,300", WORD_SPACE, "ריחמ")), "מחיר 2,300 ₪; Oak")
+        # A comma that touches the Latin words is theirs: they go on in the next line.
+        self.assertEqual(text(visual("Oak", WORD_SPACE, "Tree", HUG, ",", WORD_SPACE, ";", HUG, "28", WORD_SPACE, "ליעל")), "לעיל 28; Oak Tree,")
         # The Latin word first: one left-to-right run, the comma touching the word.
         self.assertEqual(text(visual("USB-C", HUG, ",", WORD_SPACE, "14:30", WORD_SPACE, ":גוס")), "סוג: USB-C, 14:30")
 
