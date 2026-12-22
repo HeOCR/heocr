@@ -4,11 +4,13 @@ the switch that leaves the order to the rules."""
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
 import heocr
 from heocr.ocr import ordernet
+from heocr.ocr.tesseract import OcrLine, OcrWord
 from tests import ORDER_MODEL
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
 from tests.test_pdf_textcolumns import column, story
@@ -18,6 +20,37 @@ def words_line(texts_and_boxes):
     words = [SimpleNamespace(text=t, bbox=list(b), confidence=90.0) for t, b in texts_and_boxes]
     return SimpleNamespace(words=words, bbox=[min(w.bbox[0] for w in words), min(w.bbox[1] for w in words),
                                               max(w.bbox[2] for w in words), max(w.bbox[3] for w in words)], paragraph=("1", "1"))
+
+
+class SplitLineCountsTest(unittest.TestCase):
+    """A line cut over a gap and put in order in two places: what was counted on it is counted once."""
+
+    @staticmethod
+    def line(words, **counts):
+        words = [OcrWord(text, list(box), 90.0) for text, box in words]
+        box = [min(w.bbox[0] for w in words), min(w.bbox[1] for w in words), max(w.bbox[2] for w in words), max(w.bbox[3] for w in words)]
+        return OcrLine(" ".join(w.text for w in words), box, [w.confidence for w in words], words=words, **counts)
+
+    def test_the_counts_of_a_split_line_go_with_one_of_its_parts(self):
+        reading = {"first": "1,234", "second": "1,284"}
+        lines = [
+            self.line([("אבג", (800, 0, 900, 20)), ("דהו", (690, 0, 790, 20))]),
+            self.line([("זחט", (800, 40, 900, 60)), ("1,284", (100, 40, 200, 60))], numbers_replaced=1, number_readings=[reading],
+                      latin_runs_reread=1, marks_unsure=1),  # a gap of 600 pixels: cut in two
+            self.line([("מנס", (800, 80, 900, 100)), ("עפצ", (690, 80, 790, 100))]),
+        ]
+        pieces, _ = ordernet.cut(lines)
+        self.assertEqual(len(pieces), 4)
+        order = [0, 1, 3, 2]  # the right part of the second line before the third line, its left part after it
+        rank = {k: i for i, k in enumerate(order)}
+        before = np.array([[4.0 if rank[a] < rank[b] else -4.0 for b in range(4)] for a in range(4)])
+        after = np.array([[4.0 if rank[b] == rank[a] + 1 else -4.0 for b in range(4)] for a in range(4)])
+        with mock.patch.object(ordernet, "scores", return_value=(before, after)):
+            out = ordernet.in_order(lines, "order.onnx")
+        self.assertEqual([line.text for line in out], ["אבג דהו", "זחט", "מנס עפצ", "1,284"])
+        for name in ("numbers_replaced", "latin_runs_reread", "marks_unsure"):
+            self.assertEqual(sum(getattr(line, name) for line in out), 1, name)
+        self.assertEqual(sum(len(line.number_readings) for line in out), 1)
 
 
 class OrderNetworkTest(unittest.TestCase):

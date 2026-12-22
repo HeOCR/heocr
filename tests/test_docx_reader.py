@@ -406,6 +406,23 @@ class DocxRobustnessTest(unittest.TestCase):
         doc = heocr.extract(Docx(body=[shaded]).build())
         self.assertEqual(doc.text, "ריק\n")
 
+    def test_rows_and_cells_inside_content_controls_and_custom_xml_are_read_in_place(self) -> None:
+        def tc(text: str) -> str:
+            return f"<w:tc>{para(text)}</w:tc>"
+
+        rows = (
+            f"<w:tr>{tc('כותרת א')}{tc('כותרת ב')}</w:tr>"
+            f"<w:sdt><w:sdtPr/><w:sdtContent><w:tr>{tc('שורה א1')}{tc('שורה א2')}</w:tr></w:sdtContent></w:sdt>"
+            f'<w:customXml w:element="x"><w:tr>{tc("שורה ב1")}{tc("שורה ב2")}</w:tr></w:customXml>'
+            f'<w:tr>{tc("שורה ג1")}<w:customXml w:element="y">{tc("שורה ג2")}</w:customXml></w:tr>'
+        )
+        body = f'<w:tbl><w:tblPr><w:bidiVisual/></w:tblPr><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>{rows}</w:tbl>'
+        doc = heocr.extract(Docx(body=[body]).build())
+        self.assertEqual(
+            [[c.text for c in row] for row in doc.blocks[0].cells],
+            [["כותרת א", "כותרת ב"], ["שורה א1", "שורה א2"], ["שורה ב1", "שורה ב2"], ["שורה ג1", "שורה ג2"]],
+        )
+
     def test_minimal_document_without_styles_or_numbering(self) -> None:
         d = Docx(body=[para("שלום עולם")])
         doc = heocr.extract(d.build())
