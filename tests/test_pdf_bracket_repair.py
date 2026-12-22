@@ -70,6 +70,31 @@ class PdfBracketRepairTest(unittest.TestCase):
         self.assertEqual(sum(change["count"] for change in mixed_block.repairs), 2)
         self._assert_idempotent(doc)
 
+    def test_document_mirroring_keeps_a_pair_the_line_settled(self):
+        # PDFium gives both brackets of the line with Latin words one name, and the line puts them right from their place. The
+        # document pass, which the other lines ask for, must not turn them again.
+        expected = [
+            "הכניסה (מצד הגן) פתוחה.",
+            "הציוד (ליד השער) מוכן.",
+            "הספסל (מתחת לעץ) נצבע.",
+            "השביל (מאחורי הבית) נסלל.",
+            'המונח "deep garden" (גינה עמוקה) חדש.',
+            "המופע (באולם הקטן) נמשך.",
+        ]
+
+        def witness(page, atoms):  # what the glyphs say of that pair in Chrome's and LibreOffice's PDFs
+            row = sorted({atom.y0 for atom in atoms if atom.text in "()"})[4]
+            pair = sorted((atom for atom in atoms if atom.text in "()" and atom.y0 == row), key=lambda atom: -atom.x0)
+            for atom, mark in zip(pair, "()", strict=True):
+                atom.pdf_punctuation = mark
+
+        data = make_pdf([PdfPage(lines=lines_block(expected))])
+        for seen in (None, witness):
+            with self.subTest(witnessed=bool(seen)), patch("heocr.pdf.punctuation.observe", side_effect=seen):
+                doc = heocr.extract(data, ocr=False)
+                self.assertEqual(doc.text.splitlines(), expected)
+                self._assert_idempotent(doc)
+
     def test_directly_witnessed_brackets_are_repaired_by_their_own_pass(self):
         expected = ["הכניסה (מצד הגן) פתוחה.",
                     "הציוד (ליד השער) מוכן.",

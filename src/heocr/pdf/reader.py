@@ -1029,7 +1029,7 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
                     line.flags.append("bullet_symbol_mapped")
             punctuation: dict[int, str] = {}
             brackets: dict[int, str] = {}
-            if text == line.text and any(a.pdf_punctuation for a in line.atoms):
+            if text == line.text and any(a.pdf_punctuation or a.settled for a in line.atoms):
                 rtl = line.direction == "rtl"
                 lead = rtl and bool(lines) and repairs.continues_latin(lines[-1].text)
                 rebuilt, _, _ = logical_text(line.atoms, rtl, lead, punctuation=punctuation, brackets=brackets, ltr=not rtl)
