@@ -104,8 +104,10 @@ class PdfBracketRepairTest(unittest.TestCase):
             'המונח "deep garden" (גינה עמוקה) חדש.',
             'המונח "stone path" (שביל אבן) ישן.',
         ]
-        doc = heocr.extract(make_pdf([PdfPage(lines=lines_block(expected))]), ocr=False)
-        self.assertEqual(doc.text.splitlines(), expected)
+        # On a page of its own, a bracket whose pair is not on the line: only the document tells how the layer names it.
+        alone = "הנמצאת ליד השער) חלקה ויפה."
+        doc = heocr.extract(make_pdf([PdfPage(lines=lines_block(expected)), PdfPage(lines=lines_block([alone]))]), ocr=False)
+        self.assertEqual(doc.text.splitlines(), [*expected, alone])
 
     def test_directly_witnessed_brackets_are_repaired_by_their_own_pass(self):
         expected = ["הכניסה (מצד הגן) פתוחה.",
