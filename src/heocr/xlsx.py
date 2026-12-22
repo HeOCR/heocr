@@ -9,8 +9,9 @@
   - a formula's **cached** value; a formula with no cached value is an empty cell flagged
     ``formula_not_cached``;
   - numbers and dates **as their number format displays them** (``General``, ``0.00``,
-    ``#,##0``, percentages, currency symbols and literals, dates and times). When a format is
-    beyond this renderer (fractions, scientific, conditions, elapsed time), the cell shows the
+    ``#,##0``, percentages, currency symbols and literals, accounting layouts, thousands scaling (``#,##0,``),
+    scientific (``0.00E+00``), fractions (``# ?/?``), elapsed time (``[h]:mm``), dates and times). When a format
+    is beyond this renderer (conditions, engineering notation, DBNum), the cell shows the
     raw value and is flagged ``number_format_unknown``. Excel's locale-dependent short date (id
     14 and 22) is shown day first, as Israeli Excel shows it, and the document is flagged
     ``date_format_locale_assumed``;
@@ -172,6 +173,53 @@ def _tokens(section: str) -> tuple[list[tuple[str, str]], bool]:
     return tokens, hebrew
 
 
+_ELAPSED = re.compile(r"\[(h+|m+|s+)\]", re.I)
+_ELAPSED_PART = re.compile(r"\[(?:h+|m+|s+)\]|hh?|mm?|ss?", re.I)
+
+
+def _elapsed(section: str, value: float) -> str:
+    """``[h]:mm:ss``: hours, minutes or seconds counted past their usual limit; the rest is time of day."""
+    total = round(value * 86_400)
+    hours, minutes, seconds = total // 3600, total // 60 % 60, total % 60
+    first = _ELAPSED.search(section).group(1).lower()[0]
+    big = {"h": hours, "m": total // 60, "s": total}[first]
+
+    def part(match):
+        token = match.group().strip("[]").lower()
+        if match.group().startswith("["):
+            return str(big).zfill(len(token))
+        return str({"h": hours, "m": minutes, "s": seconds}[token[0]]).zfill(len(token))
+
+    return "".join(_split_literals(section, part))
+
+
+def _split_literals(section: str, part):
+    """Substitute the time tokens of ``section`` with ``part``, keeping quoted text and escapes as written."""
+    i, out = 0, []
+    while i < len(section):
+        ch = section[i]
+        if ch == '"':
+            end = section.find('"', i + 1)
+            end = len(section) if end < 0 else end
+            out.append(section[i + 1 : end])
+            i = end + 1
+        elif ch == "\\" and i + 1 < len(section):
+            out.append(section[i + 1])
+            i += 2
+        elif ch in "_*" and i + 1 < len(section):
+            out.append(" " if ch == "_" else "")
+            i += 2
+        else:
+            match = _ELAPSED_PART.match(section, i)
+            if match:
+                out.append(part(match))
+                i = match.end()
+            else:
+                out.append(ch)
+                i += 1
+    return out
+
+
 def _is_date(tokens) -> bool:
     text = "".join(t for kind, t in tokens if kind == "code").lower()
     text = text.replace("general", "")
@@ -198,10 +246,14 @@ def general(value: float) -> str:
 
 def _number(tokens, value: float) -> str:
     codes = "".join(t for kind, t in tokens if kind == "code")
-    if re.search(r"[eE?/]", codes):
-        raise _Unknown("scientific or fraction")
-    if re.search(r"[0#],+(?![0#,])", codes):
-        raise _Unknown("thousands scaling")
+    if "/" in codes:
+        return _fraction(tokens, value)
+    if re.search(r"[eE][+-]", codes):
+        return _scientific(tokens, value)
+    if re.search(r"[eE]", codes):
+        raise _Unknown("scientific")
+    tokens = [("code", "#") if kind == "code" and t == "?" else (kind, t) for kind, t in tokens]  # "?" pads with a space, which is no text
+    codes = codes.replace("?", "#")
     if "@" in codes:
         return "".join(general(value) if t == "@" and kind == "code" else t for kind, t in tokens)
     placeholder = re.compile(r"[0#.,%]")
@@ -212,6 +264,11 @@ def _number(tokens, value: float) -> str:
             return re.sub("general", general(value), out, flags=re.I)
         return out
     last = max(n for n, (kind, t) in enumerate(tokens) if kind == "code" and t in "0#.")
+    scaled = 0  # a comma after the last digit place divides by a thousand
+    while last + 1 < len(tokens) and tokens[last + 1] == ("code", ","):
+        scaled += 1
+        del tokens[last + 1]
+    value = value / 1000**scaled
     while first > 0 and tokens[first - 1][0] == "code" and tokens[first - 1][1] in ".,":
         first -= 1
     pattern = "".join(t for _, t in tokens[first : last + 1])
@@ -236,6 +293,56 @@ def _number(tokens, value: float) -> str:
         padded = digits.zfill(minimum)
         whole = ("-" if whole.startswith("-") else "") + (f"{int(padded):,}".zfill(len(padded)) if "," in integer else padded)
     return "".join(t for _, t in tokens[:first]) + whole + dot + frac + "".join(t for _, t in tokens[last + 1 :])
+
+
+def _scientific(tokens, value: float) -> str:
+    """``0.00E+00``: one digit before the point, a sign for the exponent ("E+" always, "E-" for negative ones)."""
+    codes = "".join(t if kind == "code" else "\x00" for kind, t in tokens)
+    match = re.fullmatch(r"(?P<head>\x00*)(?P<int>[0#])(?:\.(?P<frac>[0#]*))?(?P<e>[eE])(?P<sign>[+-])(?P<exp>0+)(?P<tail>\x00*)", codes)
+    if match is None:
+        raise _Unknown("scientific")
+    places = len(match["frac"] or "")
+    literals = iter(t for kind, t in tokens if kind == "lit")
+    head = "".join(next(literals) for _ in match["head"])
+    tail = "".join(next(literals) for _ in match["tail"])
+    if value == 0:
+        mantissa, exponent = Decimal(0), 0
+    else:
+        exponent = Decimal(repr(abs(value))).adjusted()
+        mantissa = _round(value / 10.0**exponent, places)
+        if abs(mantissa) >= 10:
+            exponent += 1
+            mantissa = _round(value / 10.0**exponent, places)
+    text = f"{mantissa:.{places}f}"
+    if places and "0" not in (match["frac"] or ""):
+        text = text.rstrip("0").rstrip(".")
+    sign = "-" if exponent < 0 else "+" if match["sign"] == "+" else ""
+    return f"{head}{text}{match['e']}{sign}{abs(exponent):0{len(match['exp'])}d}{tail}"
+
+
+def _fraction(tokens, value: float) -> str:
+    """``# ?/?``, ``# ??/??``, ``?/?`` and ``# ?/8``: the nearest fraction with a denominator of the places' width."""
+    from fractions import Fraction
+
+    codes = "".join(t if kind == "code" else "\x00" for kind, t in tokens)
+    match = re.fullmatch(r"(?P<head>\x00*)(?:(?P<whole>[#0?]+)[ \x00]+)?(?P<num>[#0?]+)/(?P<den>[#0?]+|\d+)(?P<tail>\x00*)", codes)
+    if match is None:
+        raise _Unknown("fraction")
+    if match["den"].isdigit():  # a fixed denominator is kept as it is: 2/8, not 1/4
+        denominator = int(match["den"])
+        numerator = int(_round(value * denominator, 0))
+    else:
+        best = Fraction(value).limit_denominator(10 ** len(match["den"]) - 1)
+        numerator, denominator = best.numerator, best.denominator
+    literals = [t for kind, t in tokens if kind == "lit"]
+    head = "".join(literals[: len(match["head"])])
+    tail = "".join(literals[len(match["head"]) :])
+    if match["whole"]:
+        whole, numerator = divmod(numerator, denominator)
+        body = str(whole) if numerator == 0 else (f"{whole} " if whole else "") + f"{numerator}/{denominator}"
+    else:
+        body = f"{numerator}/{denominator}"
+    return head + body + tail
 
 
 def serial_to_datetime(value: float, date1904: bool) -> dt.datetime:
@@ -341,6 +448,10 @@ def format_number(value: float, code: str, date1904: bool = False) -> str:
         section, value = sections[1], -value
     else:
         section = sections[0]
+    if _ELAPSED.search(section):
+        if value < 0:
+            raise _Unknown("negative elapsed time")
+        return _elapsed(section, value)
     tokens, hebrew = _tokens(section)
     if not [t for k, t in tokens if k == "code"] and not any(t for k, t in tokens):
         return ""
