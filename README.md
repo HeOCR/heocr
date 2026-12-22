@@ -293,6 +293,8 @@ Neither is bundled. heocr records the version and executable hash of each one it
 
 Apache-2.0. The core depends only on permissive libraries: pypdfium2, Pillow, defusedxml, NumPy, ONNX Runtime and ZXing-C++. Copyleft tools are never in a default route. See [NOTICE](NOTICE), and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for the audit of the dependencies and the libraries they bundle.
 
+With thanks to [Rivok Labs](https://github.com/RivoksLab): heocr's default Hebrew recognizer is a fine-tune of their Tesseract model [heb_rivok](https://huggingface.co/Rivok/tesseract-heb-rivok) ([the version used](https://huggingface.co/Rivok/tesseract-heb-rivok/tree/9253cacf097ab396a2fc36d633737c43af5c28a3), Apache-2.0), and one word-order rule is derived, with changes, from their [ocrmypdf-hebrew](https://github.com/RivoksLab/ocrmypdf-hebrew) ([the version used](https://github.com/RivoksLab/ocrmypdf-hebrew/tree/955ebbe1b646170100bbdcbbddda715773736e8b), Apache-2.0).
+
 ## Project
 
 `heocr` is part of [HeOCR](https://github.com/HeOCR), an open Hebrew OCR project. Its plan is in [`planning/`](planning/). The project-wide decisions behind it (0019, 0020) are in [heocr-engine](https://github.com/HeOCR/heocr-engine/tree/main/planning/decisions).
