@@ -7,6 +7,8 @@ import zipfile
 from dataclasses import dataclass, field
 from xml.sax.saxutils import escape
 
+from tests.synth.fixedzip import FixedZip
+
 NS = (
     'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
     'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
@@ -134,7 +136,7 @@ class Deck:
     def build(self) -> bytes:
         out = io.BytesIO()
         ct = "application/vnd.openxmlformats-officedocument.presentationml"
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        with FixedZip(out, "w", zipfile.ZIP_DEFLATED) as z:
             overrides = [("/ppt/presentation.xml", f"{ct}.presentation.main+xml"), ("/ppt/slideLayouts/slideLayout1.xml", f"{ct}.slideLayout+xml"), ("/ppt/slideMasters/slideMaster1.xml", f"{ct}.slideMaster+xml")]
             overrides += [(f"/ppt/slides/slide{i}.xml", f"{ct}.slide+xml") for i in range(1, len(self.slides) + 1)]
             overrides += [(f"/ppt/notesSlides/notesSlide{i}.xml", f"{ct}.notesSlide+xml") for i, s in enumerate(self.slides, 1) if s.notes]

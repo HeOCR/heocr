@@ -10,6 +10,8 @@ import zipfile
 from dataclasses import dataclass, field
 from xml.sax.saxutils import escape
 
+from tests.synth.fixedzip import FixedZip
+
 NS = (
     'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
     'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
@@ -268,7 +270,7 @@ class Docx:
         ).encode()
         parts.update(self.extra_parts)
         buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        with FixedZip(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             for name in ["[Content_Types].xml", *sorted(n for n in parts if n != "[Content_Types].xml")]:
                 archive.writestr(name, parts[name])
         return buffer.getvalue()
