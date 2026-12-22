@@ -1,4 +1,3 @@
-<!-- DRAFT of the Hugging Face model card (HeOCR/heocr-reader-table, v1.2). Placeholders: upload revision, held-out rows, category wording (data to confirm). Not published. -->
 ---
 license: apache-2.0
 language:
@@ -51,7 +50,7 @@ The table-scans v1 set (held out; read once per arm) and DocAtlas-Bench Hebrew, 
 | table-scans v1, 8 simulated-scan pages: value recall 0.9807, TEDS 0.4372, TEDS-s 0.4915, cell CER 0.5802 | same | same | 0 |
 | DocAtlas-Bench Hebrew, 66 pages: Table TEDS and Overall | | | identical (every page's output is content-equal) |
 
-Every interval spans zero, so no row is worse or better beyond chance; the point estimates on the 40 printed and scanned pages are marginally worse on every measure (16 fewer value hits of 10,088). We read each set once per arm; PLACEHOLDER: exact evaluation counts N to be applied by the project lead.
+Every interval spans zero, so no row is worse or better beyond chance; the point estimates on the 40 printed and scanned pages are marginally worse on every measure (16 fewer value hits of 10,088). Each arm was read once on each of these sets (and once on the nine development scans).
 
 ## Data safeguards and sources
 

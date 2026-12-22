@@ -160,8 +160,8 @@ LINE_READER = ReleasedModel(
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="569a601b9349deb7ed743b28cb3a5d204966f0a5", suffix=".onnx")
 
 # Cell-only companion for modern tables. The page reader remains the bundled scan model.
-# PLACEHOLDER pins (draft): the weights are not yet on Hugging Face. Replace hf_revision with the commit of the upload.
-TABLE_READER_REVISION = "0" * 40
+# v1.2 is on Hugging Face at tag v1.2; this is its commit.
+TABLE_READER_REVISION = "823f29079553903ebbebc3d8dff60ea280f7d646"
 TABLE_LINE_READER = ReleasedModel(
     name="heocr_lines_table", sha256="86a1fa32c2577c47ef88a48432130165a488af6215089cd29b9843c80f5c1622", size=16_933_302,
     url=f"https://huggingface.co/HeOCR/heocr-reader-table/resolve/{TABLE_READER_REVISION}/heocr-reader-table-v1.2.onnx",
