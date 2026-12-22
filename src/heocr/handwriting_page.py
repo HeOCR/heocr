@@ -1251,6 +1251,21 @@ def read_notebook(doc: Document, image, page: Page, scale: float, reader: Handwr
     return True
 
 
+def print_settles(page: Page, blocks, reader: "HandwritingPageReader") -> bool:
+    """Whether ``reconsider`` keeps the print reading of ``page`` whatever ``reader`` would find on it: its tests that
+    look at the print reading only, asked before the page is segmented to find its turn (``segmenter_turn``,
+    ``quarter_check``), which costs far more than an ordinary page's reading."""
+    mode = reader.config.mode
+    if mode == "confident":
+        return False
+    weak, confidence = print_weak(page, blocks)
+    if mode == "competing":
+        from heocr.handwriting_compete import print_stands
+
+        return print_stands(page, blocks, confidence)
+    return not weak or mode == "guarded" and _guarded_print(blocks, ruled=reader.config.segmenter == "ruled")
+
+
 def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], before: tuple[dict, list],
                chars_total: int, turned: int = 0) -> None:
     """Replace print only when the requested policy accepts a handwriting reading. ``turned``: the page ``image`` is
