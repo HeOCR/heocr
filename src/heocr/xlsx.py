@@ -74,6 +74,7 @@ BUILTIN = {
     12: "# ?/?", 13: "# ??/??", 14: "dd/mm/yyyy", 15: "d-mmm-yy", 16: "d-mmm", 17: "mmm-yy",
     18: "h:mm AM/PM", 19: "h:mm:ss AM/PM", 20: "h:mm", 21: "h:mm:ss", 22: "dd/mm/yyyy h:mm",
     37: "#,##0 ;(#,##0)", 38: "#,##0 ;[Red](#,##0)", 39: "#,##0.00;(#,##0.00)", 40: "#,##0.00;[Red](#,##0.00)",
+    41: '_(* #,##0_);_(* \\(#,##0\\);_(* "-"_);_(@_)', 43: '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)',
     45: "mm:ss", 46: "[h]:mm:ss", 47: "mmss.0", 48: "##0.0E+0", 49: "@",
 }
 LOCALE_DATES = (14, 22)
@@ -209,6 +210,11 @@ def _split_literals(section: str, part):
         elif ch in "_*" and i + 1 < len(section):
             out.append(" " if ch == "_" else "")
             i += 2
+        elif ch == "[" and not _ELAPSED.match(section, i):
+            end = section.find("]", i)
+            end = len(section) if end < 0 else end
+            out.extend(text for _, text in _tokens(section[i : end + 1])[0])  # colour, locale, currency; else _Unknown
+            i = end + 1
         else:
             match = _ELAPSED_PART.match(section, i)
             if match:
@@ -282,8 +288,8 @@ def _number(tokens, value: float) -> str:
     places = sum(1 for ch in fraction if ch in "0#")
     rounded = _round(value, places)
     text = f"{rounded:,.{places}f}" if "," in integer else f"{rounded:.{places}f}"
-    if places and "0" not in fraction:  # "#.##": trailing zeros are not shown
-        text = text.rstrip("0").rstrip(".") if "." in text else text
+    if places and "0" not in fraction:  # "#.##": trailing zeros are not shown, the point is (12.)
+        text = text.rstrip("0") if "." in text else text
     whole, dot, frac = text.partition(".")
     if "0" not in integer and whole in ("0", "-0"):
         whole = whole[:-1]  # "#.00" shows .50, not 0.50
@@ -458,7 +464,8 @@ def format_number(value: float, code: str, date1904: bool = False) -> str:
     if "".join(t for k, t in tokens if k == "code").strip().lower() == "general":
         text = general(value)
         prefix = "".join(t for k, t in tokens[: next(n for n, (k, _) in enumerate(tokens) if k == "code")])
-        return prefix + text if not negative_section else prefix + text
+        suffix = "".join(t for k, t in tokens[max(n for n, (k, _) in enumerate(tokens) if k == "code") + 1 :])
+        return prefix + text + suffix
     if _is_date(tokens):
         if value < 0:
             raise _Unknown("negative date")
@@ -614,15 +621,17 @@ class _Book:
         raw = v.text if v is not None and v.text is not None else None
         if kind == "inlineStr":
             inline = c.find(S + "is")
-            return (_rich_text(inline) if inline is not None else ""), []
+            return self._text(c, _rich_text(inline) if inline is not None else "")
         if raw is None:
             return "", (["formula_not_cached"] if f is not None else [])
         if kind == "s":
             try:
-                return self.strings[int(raw)], []
+                return self._text(c, self.strings[int(raw)])
             except (ValueError, IndexError):
                 return "", ["shared_string_missing"]
-        if kind in ("str", "d"):
+        if kind == "str":
+            return self._text(c, raw)
+        if kind == "d":
             return raw, []
         if kind == "b":
             return ("TRUE" if raw.strip() in ("1", "true") else "FALSE"), []
@@ -642,6 +651,26 @@ class _Book:
         if fmt_id in LOCALE_DATES and fmt_id not in self._custom_ids():
             self.locale_dates += 1
         return text, []
+
+    def _text(self, c, text: str) -> tuple[str, list[str]]:
+        """Text as its format shows it: by the fourth section (``;;;`` hides it), or a lone section with ``@``."""
+        style = c.get("s", "0")
+        fmt_id = self.xf_formats[int(style)] if style.isdigit() and int(style) < len(self.xf_formats) else 0
+        code = self.formats.get(fmt_id, "General")
+        sections = _sections(code)
+        if len(sections) >= 4:
+            section = sections[3]
+        elif len(sections) == 1 and "@" in code:
+            section = sections[0]
+        else:
+            return text, []
+        try:
+            tokens, _ = _tokens(section)
+        except _Unknown:
+            return text, ["number_format_unknown"]
+        if len(sections) < 4 and ("code", "@") not in tokens:
+            return text, []  # "@" only inside a literal
+        return "".join(text if (kind, t) == ("code", "@") else t for kind, t in tokens), []
 
     def _custom_ids(self) -> set[int]:
         return {i for i in self.formats if i not in BUILTIN or self.formats[i] != BUILTIN[i]}
@@ -863,7 +892,7 @@ def _raw(text: str) -> str:
         return text
 
 
-_HF_CODE = re.compile(r'&(?:"[^"]*"|\d+|[LCRPNDTFAZGSUXYBIEKOH&+\-])')
+_HF_CODE = re.compile(r'&(?:"[^"]*"|K(?:[0-9A-Fa-f]{6}|\d\d[+-]\d{3})|\d+|[LCRPNDTFAZGSUXYBIEKOH&+\-])')
 
 
 def _header_footer_text(text: str) -> str:

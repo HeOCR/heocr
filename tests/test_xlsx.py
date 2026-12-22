@@ -118,6 +118,22 @@ class ValueTest(unittest.TestCase):
         cell = tables(extract(book))[0].cells[0][0]
         self.assertEqual((cell.text, cell.flags), ("1.25", ["number_format_unknown"]))
 
+    def test_text_cells_use_the_text_section_of_their_format(self) -> None:
+        book = Workbook(strings=["סוד", "אבג"], num_fmts={164: ";;;", 165: '0;-0;0;"פריט: "@', 166: '"שם: "@'}, xfs=[0, 164, 165, 166],
+                        sheets=[Sheet("א", rows=[row(1, [
+                            c("A1", 0, t="s", s=1), c("B1", 1, t="s", s=2), c("C1", 1, t="s", s=3), c("D1", inline="דלת", s=2),
+                            c("E1", "גימל", t="str", f='"גימל"', s=3), c("F1", 5, s=2), c("G1", 1, t="s"), c("H1", 1, t="s", s=1),
+                        ])])])
+        doc = extract(book)
+        self.assertEqual(grid(tables(doc)[0]), [["פריט: אבג", "שם: אבג", "פריט: דלת", "שם: גימל", "5", "אבג"]])
+        self.assertNotIn("סוד", doc.text)
+
+    def test_builtin_accounting_formats_without_a_currency_symbol(self) -> None:
+        book = Workbook(xfs=[0, 41, 43], sheets=[Sheet("א", rows=[row(1, [
+            c("A1", "1234.5", s=1), c("B1", "-1234.5", s=1), c("C1", "1234.5", s=2), c("D1", "-1234.5", s=2),
+        ])])])
+        self.assertEqual(grid(tables(extract(book))[0]), [[" 1,235 ", " (1,235)", " 1,234.50 ", " (1,234.50)"]])
+
     def test_the_1904_date_system(self) -> None:
         book = Workbook(date1904=True, xfs=[0, 14], sheets=[Sheet("א", rows=[row(1, [c("A1", "44880", s=1)])])])
         self.assertEqual(grid(tables(extract(book))[0]), [["16/11/2026"]])
@@ -139,6 +155,10 @@ class FormatTest(unittest.TestCase):
             (1234567, "0.00E+00", "1.23E+06"), (0.000123, "0.00E+00", "1.23E-04"), (999999, "0.0E+0", "1.0E+6"), (0, "0.0E+0", "0.0E+0"),
             (0.5, "# ?/?", "1/2"), (1.5, "# ?/?", "1 1/2"), (2, "# ?/?", "2"), (3.14159, "# ??/??", "3 14/99"), (1.25, "# ?/8", "1 2/8"), (0.25, "?/?", "1/4"),
             (1.5, "[h]:mm", "36:00"), (0.0105, "[m]:ss", "15:07"), (0.5, "h:mm", "12:00"),
+            # a literal after General; "#" places keep the decimal point; a colour before elapsed time
+            (5, 'General" יח\'"', "5 יח'"), (-5, 'General" יח\'"', "-5 יח'"), (5, '"סך: "General', "סך: 5"),
+            (12, "0.##", "12."), (1234, "#,##0.##", "1,234."), (12.5, "0.##", "12.5"), (0.5, "#.##", ".5"),
+            (1.5, "[Red][h]:mm", "36:00"), (1.5, "[$-40D][h]:mm", "36:00"),
         ]
         for value, code, expected in cases:
             with self.subTest(code=code, value=value):
@@ -266,6 +286,9 @@ class AroundTheGridTest(unittest.TestCase):
         self.assertEqual([(b.text, b.note_id) for b in comments], [("לבדוק את הסכום", "א!A1")])
         self.assertEqual([b.text for b in doc.blocks if b.role == "header"], ["משרד האוצר  מכרז 5/2026"])
         self.assertEqual([b.text for b in doc.blocks if b.role == "footer"], ["עמוד  מתוך"])
+        # A font colour (&K with RGB hex or a theme colour and tint) is a code, not text.
+        coloured = Workbook(sheets=[Sheet("א", rows=[row(1, [c("A1", 1)])], header="&L&KFF0000סודי&R&K01+000דוח &KFFFFFF1234")])
+        self.assertEqual([b.text for b in extract(coloured).blocks if b.role == "header"], ["סודי  דוח 1234"])
         self.assertEqual(sorted(u.reason for u in doc.unread), ["chart_not_read", "xlsx_drawing_not_read"])
         body, _, rest = doc.text.partition("--- Comments ---")
         self.assertNotIn("לבדוק", body)
