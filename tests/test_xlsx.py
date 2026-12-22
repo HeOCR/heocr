@@ -379,6 +379,11 @@ class DrawingTextTest(unittest.TestCase):
         doc = extract(Workbook(sheets=[Sheet("א", rows=[row(1, [c("A1", 1)])], drawing=True, drawing_xml=_box(2, 1, "תיבה"))]))
         self.assertEqual(doc.unread, [])
 
+    def test_a_sheet_whose_only_text_is_a_text_box_is_not_flagged_without_text(self) -> None:
+        doc = extract(Workbook(sheets=[Sheet("א", drawing=True, drawing_xml=_box(2, 1, "הודעה בדויה"))]))
+        self.assertEqual([b.text for b in doc.blocks if "from_drawing" in b.flags], ["הודעה בדויה"])
+        self.assertNotIn("no_text", doc.flags)
+
     def test_chart_titles_are_read_and_the_chart_data_stays_with_the_cells(self) -> None:
         chart = ('<xdr:twoCellAnchor><xdr:from><xdr:col>4</xdr:col><xdr:row>1</xdr:row></xdr:from><xdr:graphicFrame macro="">'
                  '<a:graphic><a:graphicData><c:chart r:id="rIdG"/></a:graphicData></a:graphic></xdr:graphicFrame></xdr:twoCellAnchor>')
