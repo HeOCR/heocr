@@ -116,6 +116,7 @@ class NumbersApartInRtlTest(unittest.TestCase):
         self.assertEqual(text(reference), "38 Int 257 (2013); Oak לעיל")
         numbers = visual("ליעל", WORD_SPACE, "Oak", WORD_SPACE, ";", HUG, "975", WORD_SPACE, "(1933)")
         self.assertEqual(logical_text(numbers, True, latin_lead=True)[0], "975 (1933); Oak לעיל")
+        self.assertEqual(text(numbers), "975 (1933); Oak לעיל")  # a page and its year at the line's start: the same
         # One reference whose comma has its space on the wrong side is not parted.
         self.assertIn("1(2) ,259 pp", text(visual("םג", WORD_SPACE, "Oak", WORD_SPACE, "1(2)", WORD_SPACE, ",", HUG, "259", WORD_SPACE, "pp")))
         self.assertIn("1(2) ,259", text(visual("םג", WORD_SPACE, "Oak", WORD_SPACE, "1(2)", WORD_SPACE, ",", HUG, "259")))

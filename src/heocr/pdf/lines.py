@@ -442,6 +442,7 @@ def _latin_around(types: list[str], texts: list[str], i: int, j: int, lead: bool
 SUB_LEVEL_UNITS = 3  # a sub-level in brackets after a number ("76(1)", "77(2)(a)", "(iv)") holds at most this many glyphs
 _SUB_LEVEL_PAIRS = {"(": ("(", ")"), ")": ("(", ")"), "[": ("[", "]"), "]": ("[", "]")}
 _SEPARATE_LATIN_LABEL = re.compile(r" *(?P<label>\([A-Z][A-Z0-9]+\)|\[[A-Z][A-Z0-9]+\]) (?P<word>[A-Za-z]+) *$")
+_PAGE_AND_YEAR = re.compile(r"[0-9]+ [()][0-9]{4}[()]")  # as shown, whatever the layer names its brackets
 _REFERENCE_NUMBER = re.compile(r"[0-9]+(?:[.,:/-][0-9]+)*")
 
 
@@ -887,7 +888,8 @@ def _split_at_commas(texts: list[str], types: list[str], lead: bool) -> set[int]
         end = b
         while end < n and types[end] not in ("R", "S"):
             end += 1
-        latin = "L" in types[b:end] or (lead and end == n)
+        # A page and its year at the line's start ("975 (1933)") end a Latin reference too.
+        latin = "L" in types[b:end] or (end == n and (lead or bool(_PAGE_AND_YEAR.fullmatch("".join(texts[b:n]).strip()))))
         between = texts[a + 1:k]
         if types[a] == "EN" and (latin or ("".join(texts[a - 1:a] + between[:1]) in ("()", ")(") and types[a - 2:a - 1] == ["EN"])):
             continue  # "Family, 1(2) ,259": one reference with a space out of its place
