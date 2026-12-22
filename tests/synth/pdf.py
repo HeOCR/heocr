@@ -114,7 +114,7 @@ class TextLine:
     slant: float = 0.0  # shear of the letters over their baseline (0.25: a browser's italics in a font without them)
     angle: float = 0.0  # degrees the baseline turns counter-clockwise about (x, y)
     reflected: bool = False  # one logical-order run drawn right to left with a negative x scale
-    clip: tuple[float, float, float, float] | None = None  # the clipping rectangle it is drawn in: x, y, w, h
+    clip: tuple | str | None = None  # the clipping it is drawn in: a rectangle x, y, w, h, or content-stream operators
     single_object: bool = False  # the LTR glyphs share one native text object
 
 
@@ -195,7 +195,7 @@ def make_pdf(pages: list[PdfPage], *,
                 content.append("Q")
             clipped = line.clip is not None
             if clipped:
-                content.append("q {:g} {:g} {:g} {:g} re W n".format(*line.clip))
+                content.append("q " + (line.clip if isinstance(line.clip, str) else "{:g} {:g} {:g} {:g} re W n".format(*line.clip)))
             if line.single_object and not line.rtl:
                 glyphs = "".join(f"{codes[ch]:02X}" for ch in line.text)
                 mode = 3 if page.invisible else 0

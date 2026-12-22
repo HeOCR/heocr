@@ -45,6 +45,37 @@ class ClippedOff(unittest.TestCase):
             self.assertEqual(doc.text.strip(), "שורה בקצה הדף")
             self.assertNotIn("text_clipped_off", doc.pages[0].flags)
 
+    def shown(self, clip, y=60, **page):
+        """What is read of a line at height ``y`` under a clipping, beside a line without one."""
+        doc = self.read(PdfPage(lines=[TextLine("שורה גלויה", 520, 700), TextLine("שורה בחיתוך", 520, y, clip=clip)], **page))
+        return "שורה בחיתוך" in doc.text
+
+    def test_nested_clips(self):
+        outer = "0 40 595 760 re W n "
+        self.assertFalse(self.shown(outer + "0 100 595 700 re W n"))
+        self.assertTrue(self.shown(outer + "0 50 595 700 re W n"))
+        self.assertFalse(self.shown("0 50 595 40 re W n 0 600 595 40 re W n"))  # two that share nothing
+
+    def test_clipping_not_known(self):
+        self.assertTrue(self.shown("W n"))  # no path
+        self.assertTrue(self.shown("50 650 0 0 re W n"))
+        self.assertTrue(self.shown("50 650 m W n"))
+        self.assertTrue(self.shown("50 650 m 450 650 l W n"))
+        self.assertFalse(self.shown("50 650 0 0 re W n 0 100 595 700 re W n"))  # the other path still counts
+
+    def test_clip_set_by_letters(self):
+        letters = "BT 7 Tr /F1 60 Tf 1 0 0 1 100 600 Tm <0102> Tj ET"
+        self.assertTrue(self.shown(letters))
+        self.assertFalse(self.shown("0 100 595 700 re W n " + letters))
+
+    def test_rotated_page(self):
+        for rotate in (0, 90, 180, 270):  # the page's flag: an upside-down page is not read as Hebrew lines
+            lines = [TextLine("שורה גלויה", 520, 700), TextLine("שורה בחיתוך", 520, 400, clip=PAPER)]
+            doc = self.read(PdfPage(lines=lines, rotate=rotate))
+            self.assertNotIn("text_clipped_off", doc.pages[0].flags, rotate)
+            doc = self.read(PdfPage(lines=[*lines, TextLine("שורה נסתרת", 520, 60, clip=PAPER)], rotate=rotate))
+            self.assertEqual([u.detail.split()[0] for u in doc.unread if u.reason == "text_clipped_off"], ["9"], rotate)
+
     def test_hidden_spaces_are_not_reported(self):
         doc = self.read(PdfPage(lines=[TextLine("שורה גלויה", 520, 700), TextLine("  ", 520, 60, clip=PAPER)]))
         self.assertEqual((doc.pages[0].flags, doc.unread), ([], []))
