@@ -1,0 +1,1 @@
+- **Read SmartArt text on connector and assistant points.** The PPTX reader took only `node` points of a SmartArt data part; text typed on `sibTrans`, `parTrans` and assistant points (org charts, process arrows) was dropped silently. It now reads every point that holds text except layout (`pres`) and document points. On by default.

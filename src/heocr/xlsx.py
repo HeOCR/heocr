@@ -9,8 +9,9 @@
   - a formula's **cached** value; a formula with no cached value is an empty cell flagged
     ``formula_not_cached``;
   - numbers and dates **as their number format displays them** (``General``, ``0.00``,
-    ``#,##0``, percentages, currency symbols and literals, dates and times). When a format is
-    beyond this renderer (fractions, scientific, conditions, elapsed time), the cell shows the
+    ``#,##0``, percentages, currency symbols and literals, accounting layouts, thousands scaling (``#,##0,``),
+    scientific (``0.00E+00``), fractions (``# ?/?``), elapsed time (``[h]:mm``), dates and times). When a format
+    is beyond this renderer (conditions, engineering notation, DBNum), the cell shows the
     raw value and is flagged ``number_format_unknown``. Excel's locale-dependent short date (id
     14 and 22) is shown day first, as Israeli Excel shows it, and the document is flagged
     ``date_format_locale_assumed``;
@@ -23,7 +24,10 @@
   ``hidden_row`` / ``hidden_column`` on cells), never dropped silently.
 - **Also read:** cell comments (role ``comment``, with the cell reference as ``note_id``) and the
   sheet's print header and footer (roles ``header`` and ``footer``, field codes removed).
-- **Not read, and recorded:** drawings (pictures, charts, text boxes) on a sheet.
+- **Drawings:** the text of a sheet's shapes and text boxes (role ``textbox``, flag ``from_drawing``, in anchor
+  order) and the titles of its charts (flag ``from_chart``; the chart's data stays with the cells it
+  charts). A chart sheet gives its titles and its own table.
+- **Not read, and recorded:** pictures and shapes without text (``xlsx_drawing_not_read``).
 - **Limits,** each with an ``unread`` entry when reached:
   - at most ``MAX_SHEET_CELLS`` cells with a value are held per sheet; the rest are counted
     while the part streams by, never kept (``sheet_truncated``), and the grid is cut to the
@@ -48,8 +52,14 @@ from defusedxml import ElementTree
 
 from heocr.contract import MAX_SPAN, Block, Cell, Document, Unread
 from heocr.docx.reader import DocxError, _Package
+from heocr.office_chart import read_chart
 
 TOOL = "heocr.xlsx"
+XDR = "{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}"
+DML = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+CHART = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
+MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+MAX_DRAWING_SHAPES = 2000
 MAX_SHEET_CELLS = 2_000_000  # cells with a value kept per sheet, and grid positions per table
 MAX_MERGE_POSITIONS = 2_000_000  # grid positions merges may cover per sheet, applied or not
 MAX_MERGES = 100_000  # mergeCell entries read per sheet
@@ -73,6 +83,7 @@ BUILTIN = {
     12: "# ?/?", 13: "# ??/??", 14: "dd/mm/yyyy", 15: "d-mmm-yy", 16: "d-mmm", 17: "mmm-yy",
     18: "h:mm AM/PM", 19: "h:mm:ss AM/PM", 20: "h:mm", 21: "h:mm:ss", 22: "dd/mm/yyyy h:mm",
     37: "#,##0 ;(#,##0)", 38: "#,##0 ;[Red](#,##0)", 39: "#,##0.00;(#,##0.00)", 40: "#,##0.00;[Red](#,##0.00)",
+    41: '_(* #,##0_);_(* \\(#,##0\\);_(* "-"_);_(@_)', 43: '_(* #,##0.00_);_(* \\(#,##0.00\\);_(* "-"??_);_(@_)',
     45: "mm:ss", 46: "[h]:mm:ss", 47: "mmss.0", 48: "##0.0E+0", 49: "@",
 }
 LOCALE_DATES = (14, 22)
@@ -172,6 +183,58 @@ def _tokens(section: str) -> tuple[list[tuple[str, str]], bool]:
     return tokens, hebrew
 
 
+_ELAPSED = re.compile(r"\[(h+|m+|s+)\]", re.I)
+_ELAPSED_PART = re.compile(r"\[(?:h+|m+|s+)\]|hh?|mm?|ss?", re.I)
+
+
+def _elapsed(section: str, value: float) -> str:
+    """``[h]:mm:ss``: hours, minutes or seconds counted past their usual limit; the rest is time of day."""
+    total = round(value * 86_400)
+    hours, minutes, seconds = total // 3600, total // 60 % 60, total % 60
+    first = _ELAPSED.search(section).group(1).lower()[0]
+    big = {"h": hours, "m": total // 60, "s": total}[first]
+
+    def part(match):
+        token = match.group().strip("[]").lower()
+        if match.group().startswith("["):
+            return str(big).zfill(len(token))
+        return str({"h": hours, "m": minutes, "s": seconds}[token[0]]).zfill(len(token))
+
+    return "".join(_split_literals(section, part))
+
+
+def _split_literals(section: str, part):
+    """Substitute the time tokens of ``section`` with ``part``, keeping quoted text and escapes as written."""
+    i, out = 0, []
+    while i < len(section):
+        ch = section[i]
+        if ch == '"':
+            end = section.find('"', i + 1)
+            end = len(section) if end < 0 else end
+            out.append(section[i + 1 : end])
+            i = end + 1
+        elif ch == "\\" and i + 1 < len(section):
+            out.append(section[i + 1])
+            i += 2
+        elif ch in "_*" and i + 1 < len(section):
+            out.append(" " if ch == "_" else "")
+            i += 2
+        elif ch == "[" and not _ELAPSED.match(section, i):
+            end = section.find("]", i)
+            end = len(section) if end < 0 else end
+            out.extend(text for _, text in _tokens(section[i : end + 1])[0])  # colour, locale, currency; else _Unknown
+            i = end + 1
+        else:
+            match = _ELAPSED_PART.match(section, i)
+            if match:
+                out.append(part(match))
+                i = match.end()
+            else:
+                out.append(ch)
+                i += 1
+    return out
+
+
 def _is_date(tokens) -> bool:
     text = "".join(t for kind, t in tokens if kind == "code").lower()
     text = text.replace("general", "")
@@ -198,10 +261,14 @@ def general(value: float) -> str:
 
 def _number(tokens, value: float) -> str:
     codes = "".join(t for kind, t in tokens if kind == "code")
-    if re.search(r"[eE?/]", codes):
-        raise _Unknown("scientific or fraction")
-    if re.search(r"[0#],+(?![0#,])", codes):
-        raise _Unknown("thousands scaling")
+    if "/" in codes:
+        return _fraction(tokens, value)
+    if re.search(r"[eE][+-]", codes):
+        return _scientific(tokens, value)
+    if re.search(r"[eE]", codes):
+        raise _Unknown("scientific")
+    tokens = [("code", "#") if kind == "code" and t == "?" else (kind, t) for kind, t in tokens]  # "?" pads with a space, which is no text
+    codes = codes.replace("?", "#")
     if "@" in codes:
         return "".join(general(value) if t == "@" and kind == "code" else t for kind, t in tokens)
     placeholder = re.compile(r"[0#.,%]")
@@ -212,6 +279,11 @@ def _number(tokens, value: float) -> str:
             return re.sub("general", general(value), out, flags=re.I)
         return out
     last = max(n for n, (kind, t) in enumerate(tokens) if kind == "code" and t in "0#.")
+    scaled = 0  # a comma after the last digit place divides by a thousand
+    while last + 1 < len(tokens) and tokens[last + 1] == ("code", ","):
+        scaled += 1
+        del tokens[last + 1]
+    value = value / 1000**scaled
     while first > 0 and tokens[first - 1][0] == "code" and tokens[first - 1][1] in ".,":
         first -= 1
     pattern = "".join(t for _, t in tokens[first : last + 1])
@@ -225,8 +297,8 @@ def _number(tokens, value: float) -> str:
     places = sum(1 for ch in fraction if ch in "0#")
     rounded = _round(value, places)
     text = f"{rounded:,.{places}f}" if "," in integer else f"{rounded:.{places}f}"
-    if places and "0" not in fraction:  # "#.##": trailing zeros are not shown
-        text = text.rstrip("0").rstrip(".") if "." in text else text
+    if places and "0" not in fraction:  # "#.##": trailing zeros are not shown, the point is (12.)
+        text = text.rstrip("0") if "." in text else text
     whole, dot, frac = text.partition(".")
     if "0" not in integer and whole in ("0", "-0"):
         whole = whole[:-1]  # "#.00" shows .50, not 0.50
@@ -236,6 +308,56 @@ def _number(tokens, value: float) -> str:
         padded = digits.zfill(minimum)
         whole = ("-" if whole.startswith("-") else "") + (f"{int(padded):,}".zfill(len(padded)) if "," in integer else padded)
     return "".join(t for _, t in tokens[:first]) + whole + dot + frac + "".join(t for _, t in tokens[last + 1 :])
+
+
+def _scientific(tokens, value: float) -> str:
+    """``0.00E+00``: one digit before the point, a sign for the exponent ("E+" always, "E-" for negative ones)."""
+    codes = "".join(t if kind == "code" else "\x00" for kind, t in tokens)
+    match = re.fullmatch(r"(?P<head>\x00*)(?P<int>[0#])(?:\.(?P<frac>[0#]*))?(?P<e>[eE])(?P<sign>[+-])(?P<exp>0+)(?P<tail>\x00*)", codes)
+    if match is None:
+        raise _Unknown("scientific")
+    places = len(match["frac"] or "")
+    literals = iter(t for kind, t in tokens if kind == "lit")
+    head = "".join(next(literals) for _ in match["head"])
+    tail = "".join(next(literals) for _ in match["tail"])
+    if value == 0:
+        mantissa, exponent = Decimal(0), 0
+    else:
+        exponent = Decimal(repr(abs(value))).adjusted()
+        mantissa = _round(value / 10.0**exponent, places)
+        if abs(mantissa) >= 10:
+            exponent += 1
+            mantissa = _round(value / 10.0**exponent, places)
+    text = f"{mantissa:.{places}f}"
+    if places and "0" not in (match["frac"] or ""):
+        text = text.rstrip("0").rstrip(".")
+    sign = "-" if exponent < 0 else "+" if match["sign"] == "+" else ""
+    return f"{head}{text}{match['e']}{sign}{abs(exponent):0{len(match['exp'])}d}{tail}"
+
+
+def _fraction(tokens, value: float) -> str:
+    """``# ?/?``, ``# ??/??``, ``?/?`` and ``# ?/8``: the nearest fraction with a denominator of the places' width."""
+    from fractions import Fraction
+
+    codes = "".join(t if kind == "code" else "\x00" for kind, t in tokens)
+    match = re.fullmatch(r"(?P<head>\x00*)(?:(?P<whole>[#0?]+)[ \x00]+)?(?P<num>[#0?]+)/(?P<den>[#0?]+|\d+)(?P<tail>\x00*)", codes)
+    if match is None:
+        raise _Unknown("fraction")
+    if match["den"].isdigit():  # a fixed denominator is kept as it is: 2/8, not 1/4
+        denominator = int(match["den"])
+        numerator = int(_round(value * denominator, 0))
+    else:
+        best = Fraction(value).limit_denominator(10 ** len(match["den"]) - 1)
+        numerator, denominator = best.numerator, best.denominator
+    literals = [t for kind, t in tokens if kind == "lit"]
+    head = "".join(literals[: len(match["head"])])
+    tail = "".join(literals[len(match["head"]) :])
+    if match["whole"]:
+        whole, numerator = divmod(numerator, denominator)
+        body = str(whole) if numerator == 0 else (f"{whole} " if whole else "") + f"{numerator}/{denominator}"
+    else:
+        body = f"{numerator}/{denominator}"
+    return head + body + tail
 
 
 def serial_to_datetime(value: float, date1904: bool) -> dt.datetime:
@@ -341,13 +463,18 @@ def format_number(value: float, code: str, date1904: bool = False) -> str:
         section, value = sections[1], -value
     else:
         section = sections[0]
+    if _ELAPSED.search(section):
+        if value < 0:
+            raise _Unknown("negative elapsed time")
+        return _elapsed(section, value)
     tokens, hebrew = _tokens(section)
     if not [t for k, t in tokens if k == "code"] and not any(t for k, t in tokens):
         return ""
     if "".join(t for k, t in tokens if k == "code").strip().lower() == "general":
         text = general(value)
         prefix = "".join(t for k, t in tokens[: next(n for n, (k, _) in enumerate(tokens) if k == "code")])
-        return prefix + text if not negative_section else prefix + text
+        suffix = "".join(t for k, t in tokens[max(n for n, (k, _) in enumerate(tokens) if k == "code") + 1 :])
+        return prefix + text + suffix
     if _is_date(tokens):
         if value < 0:
             raise _Unknown("negative date")
@@ -358,6 +485,28 @@ def format_number(value: float, code: str, date1904: bool = False) -> str:
 
 
 # -- the workbook ------------------------------------------------------------------
+
+
+def _row_blocks(cells, merges):
+    """The cells of a sheet in blocks of rows, split where rows are empty (``xlsx_split_tables``).
+
+    A merge that covers rows on both sides of a gap keeps them together. Each block gets the merges anchored in it."""
+    rows = sorted({r for r, _ in cells})
+    if not rows:
+        return [(cells, merges)]
+    cuts = []
+    for before, after in zip(rows, rows[1:]):
+        if after - before > 1 and not any(r0 <= before and r1 >= after for r0, _, r1, _ in merges):
+            cuts.append(after)
+    if not cuts:
+        return [(cells, merges)]
+    starts = [rows[0], *cuts]
+    blocks = []
+    for i, start in enumerate(starts):
+        end = starts[i + 1] if i + 1 < len(starts) else None
+        inside = lambda r: r >= start and (end is None or r < end)
+        blocks.append(({k: v for k, v in cells.items() if inside(k[0])}, [m for m in merges if inside(m[0])]))
+    return blocks
 
 
 def _merge_axes(cells, merges, rows_kept, cols_kept):
@@ -481,15 +630,17 @@ class _Book:
         raw = v.text if v is not None and v.text is not None else None
         if kind == "inlineStr":
             inline = c.find(S + "is")
-            return (_rich_text(inline) if inline is not None else ""), []
+            return self._text(c, _rich_text(inline) if inline is not None else "")
         if raw is None:
             return "", (["formula_not_cached"] if f is not None else [])
         if kind == "s":
             try:
-                return self.strings[int(raw)], []
+                return self._text(c, self.strings[int(raw)])
             except (ValueError, IndexError):
                 return "", ["shared_string_missing"]
-        if kind in ("str", "d"):
+        if kind == "str":
+            return self._text(c, raw)
+        if kind == "d":
             return raw, []
         if kind == "b":
             return ("TRUE" if raw.strip() in ("1", "true") else "FALSE"), []
@@ -510,6 +661,26 @@ class _Book:
             self.locale_dates += 1
         return text, []
 
+    def _text(self, c, text: str) -> tuple[str, list[str]]:
+        """Text as its format shows it: by the fourth section, or a lone section, when that section holds ``@``."""
+        style = c.get("s", "0")
+        fmt_id = self.xf_formats[int(style)] if style.isdigit() and int(style) < len(self.xf_formats) else 0
+        code = self.formats.get(fmt_id, "General")
+        sections = _sections(code)
+        if len(sections) >= 4:
+            section = sections[3]
+        elif len(sections) == 1 and "@" in code:
+            section = sections[0]
+        else:
+            return text, []
+        try:
+            tokens, _ = _tokens(section)
+        except _Unknown:
+            return text, ["number_format_unknown"]
+        if ("code", "@") not in tokens:
+            return text, []  # a section without the text itself (";;;" hides it in Excel): the text is kept, never dropped
+        return "".join(text if (kind, t) == ("code", "@") else t for kind, t in tokens), []
+
     def _custom_ids(self) -> set[int]:
         return {i for i in self.formats if i not in BUILTIN or self.formats[i] != BUILTIN[i]}
 
@@ -527,6 +698,7 @@ class _Book:
         dropped_merges = 0
         rtl = False
         drawings = 0
+        drawing_ids = []
         legacy_drawings = []
         header_footer: list[tuple[str, str]] = []
         row_index = -1
@@ -570,7 +742,7 @@ class _Book:
             elif tag == S + "sheetView":
                 rtl = element.get("rightToLeft", "0").lower() in ("1", "true")
             elif tag == S + "drawing":
-                drawings += 1
+                drawing_ids.append(element.get(R + "id"))
             elif tag in (S + "legacyDrawing", S + "legacyDrawingHF"):
                 legacy_drawings.append(element.get(R + "id"))
             elif tag in (S + "oddHeader", S + "oddFooter", S + "evenHeader", S + "evenFooter", S + "firstHeader", S + "firstFooter"):
@@ -581,18 +753,32 @@ class _Book:
         if legacy_drawings:
             vml_parts = {rid: target for rid, typ, target in self.pkg.rels(part) if typ.endswith("/vmlDrawing")}
             drawings += sum(not comments or not self._comment_art(vml_parts.get(rid)) for rid in legacy_drawings)
+        drawing_parts = {rid: target for rid, typ, target in self.pkg.rels(part) if typ.endswith("/drawing")}
+        drawing_blocks: list[Block] = []
+        for rid in drawing_ids:
+            found, left = self._drawing(drawing_parts.get(rid or ""), rtl)
+            drawing_blocks += found
+            drawings += left
         if drawings:
-            self.doc.unread.append(Unread(scope="block", reason="xlsx_drawing_not_read", detail=f"sheet {name!r}: {drawings} drawings (pictures, charts or text boxes)"))
+            self.doc.unread.append(Unread(scope="block", reason="xlsx_drawing_not_read", detail=f"sheet {name!r}: {drawings} drawings (pictures or shapes without text)"))
         if dropped_cells:
             self.doc.unread.append(Unread(scope="block", reason="sheet_truncated", detail=f"sheet {name!r}: {dropped_cells} cells from row {first_dropped_row + 1} not read (the limit is {MAX_SHEET_CELLS} cells)"))
         if dropped_merges:
             self.doc.unread.append(Unread(scope="block", reason="merges_not_applied", detail=f"sheet {name!r}: {dropped_merges} merged ranges beyond the first {MAX_MERGES} not applied"))
-        table = self._grid(name, cells, sorted(merges), hidden_rows, hidden_cols, rtl,
-                           expand_merges=self.doc._xlsx_merge_spans and not (dropped_cells or dropped_merges))
-        if table is not None:
-            if state != "visible":
-                table.flags.append("hidden_sheet")
-            blocks.append(table)
+        expand = self.doc._xlsx_merge_spans and not (dropped_cells or dropped_merges)
+        parts = _row_blocks(cells, sorted(merges)) if self.doc._xlsx_split_tables else [(cells, sorted(merges))]
+        for part_cells, part_merges in parts:
+            table = self._grid(name, part_cells, part_merges, hidden_rows, hidden_cols, rtl, expand_merges=expand)
+            if table is not None:
+                if state != "visible":
+                    table.flags.append("hidden_sheet")
+                if len(parts) > 1:
+                    table.flags.append("split_at_empty_rows")
+                blocks.append(table)
+        if state != "visible":
+            for block in drawing_blocks:
+                block.flags.append("hidden_sheet")
+        blocks += drawing_blocks
         blocks += comments
         seen = set()
         for role, text in header_footer:
@@ -682,6 +868,108 @@ class _Book:
             for shape in shapes
         )
 
+    def chartsheet(self, name: str, part: str, state: str = "visible") -> list[Block]:
+        """A sheet that is one chart: its titles, and the chart's own table (there are no cells to hold the data)."""
+        hidden = ["hidden_sheet"] if state != "visible" else []
+        blocks = [Block(kind="heading", text=name, level=2, source="office_xml", tool=TOOL, direction="rtl" if _HEBREW.search(name) else "ltr", flags=["sheet_name", "chart_sheet"] + hidden)]
+        found = 0
+        for _, typ, target in self.pkg.rels(part):
+            if typ.endswith("/drawing"):
+                got, _ = self._drawing(target, False, chart_tables=True)
+                for block in got:
+                    block.flags += hidden
+                blocks += got
+                found += len(got)
+        if not found:
+            self.doc.unread.append(Unread(scope="block", reason="chart_not_read", detail=f"chart sheet {name!r}"))
+        return blocks
+
+    def _drawing(self, part: str | None, rtl: bool, *, chart_tables: bool = False) -> tuple[list[Block], int]:
+        """The text of a sheet's drawing: shapes and text boxes (by anchor, top to bottom), chart titles.
+
+        Returns the blocks and the number of drawings left unread (pictures and shapes that carry no text)."""
+        root = self.xml(part) if part else None
+        if root is None:
+            return [], 1
+        rels = {rid: target for rid, typ, target in self.pkg.rels(part)}
+        found: list[tuple[tuple[int, int], int, list[Block]]] = []
+        unread = 0
+        count = 0
+
+        def text_of(body) -> list[str]:
+            paragraphs = []
+            for p in body.iter(DML + "p"):
+                pieces = []
+                for child in p:
+                    if child.tag in (DML + "r", DML + "fld"):
+                        t = child.find(DML + "t")
+                        pieces.append(t.text or "" if t is not None else "")
+                    elif child.tag == DML + "br":
+                        pieces.append("\n")
+                text = "".join(pieces).strip()
+                if text:
+                    paragraphs.append(text)
+            return paragraphs
+
+        def walk(element, position, order):
+            nonlocal unread, count
+            for child in element:
+                count += 1
+                if count > MAX_DRAWING_SHAPES:
+                    unread += 1
+                    return
+                tag = child.tag
+                if tag == MC + "AlternateContent":
+                    choice = child.find(MC + "Choice")
+                    walk(choice if choice is not None else child, position, order)
+                elif tag == XDR + "grpSp":
+                    walk(child, position, order)
+                elif tag in (XDR + "sp", XDR + "cxnSp"):
+                    body = child.find(XDR + "txBody")
+                    paragraphs = text_of(body) if body is not None else []
+                    if paragraphs:
+                        text = "\n".join(paragraphs)
+                        found.append((position, order, [Block(kind="text", text=text, role="textbox", source="office_xml", tool=TOOL, direction="rtl" if _HEBREW.search(text) else "ltr", flags=["from_drawing"])]))
+                    else:
+                        unread += 1  # a shape without text: a line, a frame, a picture fill
+                elif tag == XDR + "graphicFrame":
+                    ref = child.find(DML + "graphic/" + DML + "graphicData/" + CHART + "chart")
+                    chart_part = rels.get(ref.get(R + "id", "")) if ref is not None else None
+                    chart_root = self.xml(chart_part) if chart_part else None
+                    data = read_chart(chart_root) if chart_root is not None else None
+                    out = [Block(kind="text", text=title, role="body", source="office_xml", tool=TOOL, direction="rtl" if _HEBREW.search(title) else "ltr", flags=["from_chart"]) for title in (data.titles if data else [])]
+                    if data and chart_tables and data.series and any(v for _, values in data.series for v in values):
+                        rows = [[Cell("")] + [Cell(n) for n, _ in data.series]] if any(n for n, _ in data.series) else []
+                        for i in range(max(len(data.categories), *(len(v) for _, v in data.series))):
+                            label = data.categories[i] if i < len(data.categories) else ""
+                            rows.append([Cell(label)] + [Cell(v[i] if i < len(v) else "") for _, v in data.series])
+                        out.append(Block(kind="table", cells=rows, source="office_xml", tool=TOOL, direction="ltr", flags=["from_chart"]))
+                    if out:
+                        found.append((position, order, out))
+                    elif data is None:
+                        unread += 1  # a chart part that is missing or not a chart; a chart without titles holds only the sheet's own cells
+                elif tag in (XDR + "pic", XDR + "contentPart"):
+                    unread += 1
+
+        def anchors(parent):
+            for element in parent:
+                if element.tag == MC + "AlternateContent":  # Excel wraps whole anchors for newer features (a14, cx1)
+                    branch = element.find(MC + "Choice")
+                    if branch is None:
+                        branch = element.find(MC + "Fallback")
+                    if branch is not None:
+                        yield from anchors(branch)
+                elif element.tag in (XDR + "twoCellAnchor", XDR + "oneCellAnchor", XDR + "absoluteAnchor"):
+                    yield element
+
+        for order, anchor in enumerate(anchors(root)):
+            start = anchor.find(XDR + "from")
+            row = _int(start.findtext(XDR + "row"), 0) if start is not None else 0
+            col = _int(start.findtext(XDR + "col"), 0) if start is not None else 0
+            walk(anchor, (row, -col if rtl else col), order)
+        found.sort(key=lambda item: (item[0], item[1]))
+        return [b for _, _, blocks in found for b in blocks], unread
+
     def _comments(self, sheet_part: str, name: str) -> list[Block]:
         out = []
         for _, typ, target in self.pkg.rels(sheet_part):
@@ -726,7 +1014,7 @@ def _raw(text: str) -> str:
         return text
 
 
-_HF_CODE = re.compile(r'&(?:"[^"]*"|\d+|[LCRPNDTFAZGSUXYBIEKOH&+\-])')
+_HF_CODE = re.compile(r'&(?:"[^"]*"|K(?:[0-9A-Fa-f]{6}|\d\d[+-]\d{3})|\d+|[LCRPNDTFAZGSUXYBIEKOH&+\-])')
 
 
 def _header_footer_text(text: str) -> str:
@@ -746,7 +1034,7 @@ def read_xlsx(body: bytes, doc: Document) -> None:
         for name, rid, state in book.sheets:
             typ, target = book.rels.get(rid, ("", ""))
             if typ.endswith("/chartsheet"):
-                doc.unread.append(Unread(scope="block", reason="chart_not_read", detail=f"chart sheet {name!r}"))
+                blocks += book.chartsheet(name, target, state)
                 continue
             if not typ.endswith("/worksheet"):
                 doc.unread.append(Unread(scope="block", reason="sheet_not_read", detail=f"sheet {name!r} of type {posixpath.basename(typ) or 'unknown'}"))
@@ -761,5 +1049,6 @@ def read_xlsx(body: bytes, doc: Document) -> None:
         doc.flags.append("date_format_locale_assumed")
     if any("hidden_sheet" in b.flags for b in blocks):
         doc.flags.append("hidden_sheets_read")
-    if not any(b.kind == "table" for b in blocks):
+    # A sheet's text is in its cells, or in its drawings: text boxes and chart titles.
+    if not any(b.kind == "table" or "from_drawing" in b.flags or "from_chart" in b.flags for b in blocks):
         doc.flags.append("no_text")

@@ -104,15 +104,22 @@ A PDF page with a good text layer, and an office or web file, is read by heocr's
 
 ## Automatic OCR routing
 
-When no model is named, raster Hebrew with sustained vowel marks is read with
+When no model is named and the pointed line reader is installed
+(`heocr --download-model pointed`), every page is read on one path: heocr reads five
+of the page's lines with the pointed reader, and where vowel marks appear it reads
+every line's marks from it. The pointed reader never changes a letter: its frames are
+aligned to the first reading's letters, and each letter gets the marks it sees before
+it. Scans and phone photos alike; the page signal `ocr_pointed_lines` gives the counts.
+
+Without that reader, raster Hebrew with sustained vowel marks is read with
 the pointed model, which is in the release wheel. heocr samples up to three pages before
 reading (first, middle and last) and needs five marked lines, at least a third
 of those checked. `options.ocr.model_route` then says `sustained_vowel_marks`
 and names the requested default model. On first use, pointed print fetches its
 own v1.1 line reader (18.7 MB) from Hugging Face and checks its SHA-256.
-Use `heocr --download-model pointed` to prefetch it. Offline or under a time limit,
+Offline or under a time limit,
 HeOCR uses local files only, preferring v1.1, then v1.0, then the print reader (v1.1 if cached, else the bundled v1.2). Use `--no-ocr-pointed` or `ocr_pointed=False`
-to keep the default model.
+to keep the default model and skip both.
 
 Automatic routing is experimental. Opt in with `--ocr-model auto`, or name a
 print kind. The four measured models are in the release wheel, so neither needs

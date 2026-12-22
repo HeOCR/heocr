@@ -69,7 +69,7 @@ MODEL_IDENTITIES = {
     "heocr_phist_measured": ("heocr-tess-oldprint", "v1.2", "heocr-p-hist-measured"),
     "heocr_literature": ("heocr-tess-literature", "v1.1", "heocr-literature-measured"),
     "heocr_pointed": ("heocr-tess-pointed", "v1.0", "heocr-pointed-measured"),
-    "heocr_lines_table": ("heocr-reader-table", "v1.0", "heocr-lines-table"),
+    "heocr_lines_table": ("heocr-reader-table", "v1.2", "heocr-lines-table"),
     "heocr_lines_modern": ("heocr-reader-modern", "v1.0", "heocr-lines-modern"),
     "heocr_lines_print": ("heocr-reader-print", "v1.2", "heocr-lines-print"),
     "heocr_lines_n2": ("heocr-reader-literature", "v1.0", "heocr-lines-n2"),
@@ -160,10 +160,12 @@ LINE_READER = ReleasedModel(
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="569a601b9349deb7ed743b28cb3a5d204966f0a5", suffix=".onnx")
 
 # Cell-only companion for modern tables. The page reader remains the bundled scan model.
+# v1.2 is on Hugging Face at tag v1.2; this is its commit.
+TABLE_READER_REVISION = "823f29079553903ebbebc3d8dff60ea280f7d646"
 TABLE_LINE_READER = ReleasedModel(
-    name="heocr_lines_table", sha256="179904567a8c16b993443de443217669d3621c8356bc6e2144593c6936c2c34a", size=16_933_301,
-    url="https://huggingface.co/HeOCR/heocr-reader-table/resolve/05c21f4acf64d4280a173982b57d9fd8080697e1/heocr-reader-table-v1.0.onnx",
-    doi=None, licence="Apache-2.0", hf_revision="05c21f4acf64d4280a173982b57d9fd8080697e1", suffix=".onnx")
+    name="heocr_lines_table", sha256="86a1fa32c2577c47ef88a48432130165a488af6215089cd29b9843c80f5c1622", size=16_933_302,
+    url=f"https://huggingface.co/HeOCR/heocr-reader-table/resolve/{TABLE_READER_REVISION}/heocr-reader-table-v1.2.onnx",
+    doi=None, licence="Apache-2.0", hf_revision=TABLE_READER_REVISION, suffix=".onnx")
 
 # The line reader of old and literary print, used when one of their Tesseract models is asked for. Bundled in the release
 # wheel: v1.2 (next release), v1.1's design trained anew on its lines and then on punctuation (maqaf, dashes, quotes,

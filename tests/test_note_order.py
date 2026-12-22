@@ -58,6 +58,17 @@ class NoteOrderTest(unittest.TestCase):
             apply(doc)
             self.assertEqual(doc.pages[0].flags, ["ocr_footnote_order"])
 
+    def test_a_call_after_a_pointed_word_is_found(self):
+        # The pointed pass adds marks before the notes are ordered: a pointed word ends in its last mark, not its letter.
+        # Words that end in a mark: a furtive patah under the last letter, a final kaf with sheva.
+        for call in ("רְאוּ אֶת הַמִּזְבֵּחַ,7 שֶׁבְּסוֹף הַפֶּרֶק", "רְאוּ אֶת הַמִּזְבֵּחַ7 שֶׁבְּסוֹף הַפֶּרֶק", "כָּךְ אָמַר הַמֶּלֶךְ.7"):
+            with self.subTest(call=call):
+                doc = document(article(call))
+                before = list(doc.blocks)
+                apply(doc)
+                self.assertEqual(doc.blocks, before[:2] + before[4:] + before[2:4])
+                self.assertEqual(doc.pages[0].flags, ["ocr_footnote_order"])
+
     def test_ambiguous_numbers_and_unrelated_footer_stay_in_place(self):
         for call in ("המרחק 7 קילומטרים", "המסלול,7 ומפה,7", "מחירו,7.50", "סעיף [70]"):
             self.unchanged(document(article(call)))
@@ -130,7 +141,7 @@ class NoteOrderTest(unittest.TestCase):
         source = BytesIO()
         Image.new("L", (600, 800), 255).save(source, format="PNG")
         with patch("heocr.api._readers", return_value={"png": reader}):
-            options = dict(ocr_model="heb", check_numbers=False, join_paragraphs=False)
+            options = dict(ocr_model="heb", check_numbers=False, join_paragraphs=False, document_roles=False)
             baseline = heocr.extract(source.getvalue(), ocr_note_order=False, **options)
             candidate = heocr.extract(source.getvalue(), **options)
             explicit = heocr.extract(source.getvalue(), ocr_note_order=True, **options)

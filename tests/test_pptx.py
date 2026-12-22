@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 
 import heocr
 from heocr import pptx
-from tests.synth.pptx import Deck, Slide, chart, group, para, picture, shape, smartart, table
+from tests.synth.pptx import Deck, Slide, chart, chart_space, group, para, picture, shape, smartart, table
 
 FAKE_TESSERACT = [sys.executable, str(Path(__file__).parent / "synth" / "fake_tesseract.py")]
 
@@ -98,6 +98,16 @@ class SlideTest(unittest.TestCase):
         ])
         self.assertIn("bullet_symbol_mapped", doc.blocks[7].flags)
 
+    def test_a_shallower_unnumbered_paragraph_restarts_deeper_numbering(self) -> None:
+        paras = [
+            para("סעיף א", autonum="arabicPeriod", lvl=1), para("סעיף ב", autonum="arabicPeriod", lvl=1),
+            para("חלק שני"), para("סעיף ג", autonum="arabicPeriod", lvl=1),
+        ]
+        doc = extract(Deck(slides=[Slide([shape(paras, (50, 50, 600, 400))])]))
+        self.assertEqual([(b.label, b.text) for b in doc.blocks], [
+            ("1.", "סעיף א"), ("2.", "סעיף ב"), (None, "חלק שני"), ("1.", "סעיף ג"),
+        ])
+
     def test_footer_placeholders_are_footers(self) -> None:
         shapes = [shape([para("תוכן")], (50, 50, 600, 40)), shape([para("משרד האוצר")], (50, 500, 300, 20), ph="ftr"), shape([para("4", rtl=None)], (600, 500, 50, 20), ph="sldNum")]
         doc = extract(Deck(slides=[Slide(shapes)]))
@@ -157,6 +167,11 @@ class AroundTheSlideTest(unittest.TestCase):
         doc = extract(deck)
         self.assertEqual([b.text for b in doc.blocks if "from_smartart" in b.flags], ["שלב ראשון", "שלב שני"])
         self.assertEqual(sorted(u.reason for u in doc.unread), ["chart_not_read", "image_not_read"])
+
+    def test_smartart_text_on_connector_and_assistant_points_is_read_but_layout_points_are_not(self) -> None:
+        deck = Deck(slides=[Slide([smartart()], smartart=["שלב ראשון", ("sibTrans", "בין השלבים"), ("asst", "עוזר"), ("pres", "פריסה")])])
+        doc = extract(deck)
+        self.assertEqual([b.text for b in doc.blocks if "from_smartart" in b.flags], ["שלב ראשון", "בין השלבים", "עוזר"])
 
     def test_pictures_are_read_by_ocr(self) -> None:
         image = Image.new("L", (600, 200), 255)
@@ -262,3 +277,44 @@ class LibreOfficePptxTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChartTextTest(unittest.TestCase):
+    def test_chart_titles_categories_and_values_are_read(self) -> None:
+        xml = chart_space("מכירות לפי רבעון", ["רבעון א", "רבעון ב"], {"2024": ["10", "12.5"], "2025": ["11", "14"]}, axis="רבעונים")
+        doc = heocr.extract(Deck(slides=[Slide([chart()], chart_xml=xml)]).build(), ocr=False)
+        self.assertEqual(sorted(u.reason for u in doc.unread), [])
+        self.assertEqual([b.text for b in doc.blocks if b.kind == "text"], ["מכירות לפי רבעון", "רבעונים"])
+        table = next(b for b in doc.blocks if b.kind == "table")
+        self.assertEqual([[c.text for c in row] for row in table.cells],
+                         [["", "2024", "2025"], ["רבעון א", "10", "11"], ["רבעון ב", "12.5", "14"]])
+        self.assertIn("רבעון ב", doc.text)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_chart_without_a_readable_part_stays_unread(self) -> None:
+        doc = heocr.extract(Deck(slides=[Slide([chart()])]).build(), ocr=False)
+        self.assertEqual([u.reason for u in doc.unread], ["chart_not_read"])
+
+    def test_literal_series_names_and_multi_level_categories_are_read(self) -> None:
+        def pts(values):
+            return f'<c:ptCount val="{len(values)}"/>' + "".join(f'<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>' for i, v in enumerate(values))
+
+        categories = (
+            '<c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:ptCount val="3"/>'
+            "<c:lvl>" + "".join(f'<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>' for i, v in enumerate(["צפון", "דרום", "מרכז"])) + "</c:lvl>"
+            '<c:lvl><c:pt idx="0"><c:v>2024</c:v></c:pt><c:pt idx="2"><c:v>2025</c:v></c:pt></c:lvl>'
+            "</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>"
+        )
+        series = (
+            f'<c:ser><c:idx val="0"/><c:tx><c:v>הכנסות</c:v></c:tx>{categories}'
+            f'<c:val><c:numRef><c:numCache>{pts(["5", "7", "9"])}</c:numCache></c:numRef></c:val></c:ser>'
+        )
+        xml = (
+            '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart>'
+            f"<c:plotArea><c:barChart>{series}</c:barChart></c:plotArea></c:chart></c:chartSpace>"
+        )
+        doc = heocr.extract(Deck(slides=[Slide([chart()], chart_xml=xml)]).build(), ocr=False)
+        table = next(b for b in doc.blocks if b.kind == "table")
+        self.assertEqual([[c.text for c in row] for row in table.cells],
+                         [["", "הכנסות"], ["2024 צפון", "5"], ["2024 דרום", "7"], ["2025 מרכז", "9"]])

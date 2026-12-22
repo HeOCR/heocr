@@ -314,6 +314,40 @@ class OcrRowsTest(unittest.TestCase):
         self.assertEqual(table_rows(page, SCALE, rtl=True, rulings=self.ruled((1150, 290, 900), (1152, 910, 1850))), [])  # a scan has it in two parts
         self.assertEqual(len(table_rows(page, SCALE, rtl=True, rulings=self.ruled((1150, 290, 900)))), 1)  # too short
 
+    @staticmethod
+    def verse(left, tops, block, words=("שיר", "ערב", "בהר", "רחוק")):
+        """A column of verse: lines of phrases, ragged where they end."""
+        out = []
+        for k, top in enumerate(tops):
+            count = 3 + k % 2
+            width = 600 // len(words)
+            out.append(line([(words[(k + n) % len(words)], left + 600 - (n + 1) * width + 10, left + 600 - n * width - 10)
+                             for n in range(count)], top, block))
+        return out
+
+    def test_columns_of_verse_with_a_rule_between_them_are_no_table(self) -> None:
+        """Verse in two columns on one leading: every row is level with one beside it, as a table's are. The rule and the phrases on
+        both sides tell them apart."""
+        tops = range(300, 1500, 60)
+        page = self.verse(1300, tops, "1") + self.verse(300, tops, "2")
+        self.assertTrue(table_rows(page, SCALE, rtl=True, cell_lines=True))  # no rule: two columns of cells
+        rule = self.ruled((1100, 290, 1500))
+        self.assertEqual(table_rows(page, SCALE, rtl=True, rulings=rule), [])
+        self.assertEqual(table_rows(page, SCALE, rtl=True, cell_lines=True, rulings=rule), [])
+        columns = ocrrows.verse_columns(page, SCALE, True, rule)
+        self.assertEqual([len(column) for column in columns], [len(tops), len(tops)])
+        self.assertTrue(all(line.bbox[0] >= 1300 for line in columns[0]))  # the right column first
+        self.assertEqual(len(ocrrows.verse_columns(page, SCALE, True, self.ruled((1100, 290, 700)))), 1)  # a short rule is none
+        self.assertEqual(len(ocrrows.verse_columns(page, SCALE, True, None)), 1)
+
+    def test_a_rule_between_a_column_of_labels_and_one_of_figures_leaves_the_table(self) -> None:
+        tops = range(300, 1500, 60)
+        labels = self.verse(1300, tops, "1")
+        figures = [line([(f"{k}4,5", 600, 800)], top, "2") for k, top in enumerate(tops)]
+        rule = self.ruled((1100, 290, 1500))
+        self.assertTrue(table_rows([*labels, *figures], SCALE, rtl=True, cell_lines=True, rulings=rule))
+        self.assertEqual(len(ocrrows.verse_columns([*labels, *figures], SCALE, True, rule)), 1)
+
     def test_a_rule_inside_a_table_of_two_columns_leaves_it_whole(self) -> None:
         tops = range(300, 1200, 70)
         page = [line([(f"סעיף{k}", 1300, 1500)], top, "1") for k, top in enumerate(tops)] + [line([(f"{k}45", 900, 1000)], top, "2") for k, top in enumerate(tops)]

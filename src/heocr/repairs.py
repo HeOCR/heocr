@@ -504,7 +504,11 @@ def pdf_bidi_punctuation(text: str, evidence: dict[int, str] | None = None) -> t
 
 
 _LINE_ENDS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
-_COMMA_SPACE = re.compile(r"[^\S\r\n]+,(?=\S|$)|(?<=[א-ת)\]])[ \t]+,(?=[ \t]+[א-ת])")
+# A Hebrew letter as it ends: the letter, or its last point or cantillation mark (pointed text, marks after the letter).
+# Maqaf, paseq, sof pasuq and nun hafukha are characters, not marks.
+_MARKS = "\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7"  # points and cantillation marks
+_HEBREW_END = "א-ת" + _MARKS
+_COMMA_SPACE = re.compile(rf"[^\S\r\n]+,(?=\S|$)|(?<=[{_HEBREW_END})\]])[ \t]+,(?=[ \t]+[א-ת])")
 
 
 def _nearest_letter_is_hebrew(chars) -> bool:
@@ -555,9 +559,16 @@ _HEBREW_MONTHS = {
     )
 }
 _HEBREW_MONTHS["מרס"] = 3
+
+
+def _with_marks(word: str) -> str:
+    """The word as a pattern whose letters may carry marks: a pointed page's lines have them before the repairs run."""
+    return "".join(f"{ch}[{_MARKS}]*" for ch in word)
+
+
 _OCR_DATE_INNER_BRACKETS = re.compile(
-    r"(?<!\S)([0-9]{1,2})\)([ \t]+)ב(" + "|".join(_HEBREW_MONTHS)
-    + r")([ \t]+)\(([1-9][0-9]{3})(?=$|[ \t,.;:!?])(?![.,:][0-9])"
+    r"(?<!\S)([0-9]{1,2})\)([ \t]+)(" + _with_marks("ב") + "(?:" + "|".join(map(_with_marks, _HEBREW_MONTHS))
+    + r"))([ \t]+)\(([1-9][0-9]{3})(?=$|[ \t,.;:!?])(?![.,:][0-9])"
 )
 
 
@@ -568,12 +579,13 @@ def ocr_date_bracket_order(text: str) -> tuple[str, Counter]:
     match = _OCR_DATE_INNER_BRACKETS.search(text)
     if not match:
         return text, Counter()
-    day, left_space, month, right_space, year = match.groups()
+    day, left_space, written, right_space, year = match.groups()
+    month = re.sub(f"[{_MARKS}]", "", written)[1:]  # without "ב" and the marks
     try:
         date(int(year), _HEBREW_MONTHS[month], int(day))
     except ValueError:
         return text, Counter()
-    parenthetical = f"({day}{left_space}ב{month}{right_space}{year})"
+    parenthetical = f"({day}{left_space}{written}{right_space}{year})"
     repaired = text[:match.start()] + parenthetical + text[match.end():]
     return repaired, Counter({("U+0029 U+0028", "U+0028 U+0029"): 1})
 
@@ -601,7 +613,7 @@ def repair_ocr_date_brackets(doc: Document) -> None:
             block.repairs += record(OCR_DATE_BRACKET_ORDER, changes)
 
 
-_HEBREW_ELLIPSIS = re.compile(r"(?<=[א-ת])\.\.\.(?=[ \t]+[א-ת]|[ \t]*$)")
+_HEBREW_ELLIPSIS = re.compile(rf"(?<=[{_HEBREW_END}])\.\.\.(?=[ \t]+[א-ת]|[ \t]*$)")
 
 
 def ocr_hebrew_ellipsis(text: str) -> tuple[str, Counter]:

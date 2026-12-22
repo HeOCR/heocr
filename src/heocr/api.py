@@ -153,8 +153,8 @@ def extract(
     ocr_numeric_lattice_sha256: str | None = None,
     ocr_photo_pieces: bool | None = None,
     ocr_line_reader: bool | None = None,
-    document_roles: bool = False,
-    docx_fields: bool = False,
+    document_roles: bool = True,
+    docx_fields: bool = True,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
     force_ocr: bool = False,
@@ -184,6 +184,8 @@ def extract(
     pptx_text_boxes: bool = True,
     pptx_hidden_slides: bool = False,
     xlsx_merge_spans: bool = False,
+    xlsx_split_tables: bool = False,
+    text_form: str = "as_read",
     _ocr_fallback_to_stock: bool = False,
 ) -> Document:
     """Read a document and return its ``heocr_document.v1`` record.
@@ -197,9 +199,13 @@ def extract(
     ``ocr`` runs the OCR route on pages and regions that need it, through stock Tesseract
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
-    With the default model, raster pages with sustained vowel marks (a sample of up to three pages) are read with
-    the pointed model when it is installed (``model_route.reason`` is ``sustained_vowel_marks``); without it, the
-    route record suggests installing it. Set ``ocr_pointed=False`` to keep the default model and skip the sample.
+    With the default model and the pointed line reader installed (``--download-model pointed``), every page read
+    by OCR is probed: five of its lines are read by the pointed line reader, and where marks appear every line gets
+    its marks from the pointed model's frames, aligned to the letters as first read, which never change (document
+    flag ``pointed_lines_reread``, page signal ``ocr_pointed_lines``). Without that reader, raster pages with sustained
+    vowel marks (a sample of up to three pages) are read with the pointed model when it is installed
+    (``model_route.reason`` is ``sustained_vowel_marks``); without it, the route record suggests installing it.
+    Set ``ocr_pointed=False`` to keep the default model and skip both.
     ``handwriting_auto_page`` checks for full-width notebook ruling before table recovery and
     compares ordinary Hebrew OCR with handwritten responses on worksheets. Notebook pages
     use the bundled line reader unless ``handwriting_nc`` is requested. Set it to False to skip
@@ -356,6 +362,13 @@ def extract(
     ``join_paragraphs`` (on by default) makes the text, Markdown and Word views join the printed lines of an OCR or PDF
     text-layer paragraph into one paragraph (``heocr.paragraphs``); ``False`` keeps every line as it was read. The record
     is the same either way.
+    ``text_form`` chooses how the output text is spelled (``heocr.text_form``). ``"as_read"`` (the default) keeps the
+    text exactly as read; nothing changes. ``"nfc"`` applies Unicode NFC and writes Hebrew presentation forms
+    (U+FB1D–U+FB4F) and the Yiddish ligatures (U+05F0–U+05F2) as plain letters and marks. ``"unicode"`` also writes
+    geresh, gershayim and maqaf for an ASCII apostrophe, double quote or hyphen between Hebrew letters. A colon stays a
+    colon (it cannot be told from a verse end), and no reader produces teamim. Block, line and cell texts change, with
+    the word spans, number boxes, bidi runs, note references and list label spans that point into them; the record's
+    ``options.text_form`` names the form when it is not ``"as_read"``.
     By default, OCR orders a detached display sidebar before its
     article or a numbered footnote after the section citing it on Hebrew OCR pages.
     It moves whole blocks only. Set ``ocr_note_order=False`` to retain the earlier order.
@@ -470,6 +483,9 @@ def extract(
         if not ocr:
             raise ValueError("handwriting needs OCR and a HandwritingConfig or HandwritingPageConfig")
         hw_page_auto, handwriting = handwriting, None
+    from heocr import text_form as _text_form
+
+    _text_form.check(text_form)
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
         raise ValueError("max_pages must be a positive integer")
     if tables is not None and (tables != "tableformer" or tables_models is None):
@@ -484,6 +500,11 @@ def extract(
         isinstance(time_limit, bool) or not isinstance(time_limit, (int, float)) or not math.isfinite(time_limit) or time_limit <= 0
     ):
         raise ValueError("time_limit must be a positive number of seconds, or None")
+    if convert_timeout is not None and (
+        isinstance(convert_timeout, bool) or not isinstance(convert_timeout, (int, float)) or not math.isfinite(convert_timeout)
+        or convert_timeout <= 0
+    ):
+        raise ValueError("convert_timeout must be a positive number of seconds, or None")
     ocr_numbers = check_numbers is not None  # by default all numbers of scans are read a second time, and the doubtful ones of photos
     if check_numbers is None:
         check_numbers = "suspect"
@@ -853,6 +874,7 @@ def extract(
             doc.options["handwriting"]["routing"] = "off"
             doc.flags.append("hw_page_auto_needs_own_segmenter")
     doc._max_pages = max_pages
+    doc._default_model = default_model
     doc.options["max_pages"] = max_pages
     if time_limit is not None:
         doc.options["time_limit"] = time_limit
@@ -862,6 +884,7 @@ def extract(
             and profile is None and ocr_router is None and ocr_capture_type is None
             and all(option is None for option in (ocr_old_print_model, ocr_line_v6, crnn_model, handwriting, hybrid))):
         doc._ocr_settings["detect_pointed"] = True
+        doc._pointed_pass = True  # every OCR page is probed for pointed print when the pointed line reader is here
     if handwriting_nc_line:
         doc._handwriting_nc = handwriting_nc
         doc._handwriting_nc_line = True
@@ -1032,6 +1055,8 @@ def extract(
             Unread(scope="document", reason="format_not_supported", detail=f"no route for format {kind.format!r} yet")
         )
         doc.flags.append("not_read")
+        if text_form != _text_form.AS_READ:
+            _text_form.apply_to_document(doc, text_form)
         return doc
     if os.environ.get("HEOCR_NOTEBOOK_DIAGNOSTICS") == "1":
         doc._hw_diagnostics = {}
@@ -1041,9 +1066,11 @@ def extract(
         doc._form_catalog = _catalog(form_templates)
     if kind.format in ("docx", "xlsx", "pptx", "html", *CONVERSIONS):
         routes.born_digital(doc)
-    doc._pptx_text_boxes = pptx_text_boxes and kind.format == "pptx"
-    doc._pptx_hidden_slides = pptx_hidden_slides and kind.format == "pptx"
-    doc._xlsx_merge_spans = xlsx_merge_spans and kind.format == "xlsx"
+    read_as = CONVERSIONS[kind.format][1] if kind.format in CONVERSIONS else kind.format  # PPT and ODP are read as PPTX, ...
+    doc._pptx_text_boxes = pptx_text_boxes and read_as == "pptx"
+    doc._pptx_hidden_slides = pptx_hidden_slides and read_as == "pptx"
+    doc._xlsx_merge_spans = xlsx_merge_spans and read_as == "xlsx"
+    doc._xlsx_split_tables = xlsx_split_tables and read_as == "xlsx"
     try:
         with _temporary_models():  # only a temporary model copy (the cache unusable) needs it
             reader(body, doc)
@@ -1079,6 +1106,9 @@ def extract(
             from heocr.pdf.frames import mark as mark_frames
 
             frames_marked = mark_frames(doc, body)
+            from heocr.pdf.slide_shapes import mark as mark_slide_shapes
+
+            frames_marked = mark_slide_shapes(doc, body) or frames_marked
         if frames_marked or any("document_roles_ordered" in page.flags for page in doc.pages):
             doc.options["document_roles"] = True
         if kind.format == "pdf":
@@ -1119,6 +1149,8 @@ def extract(
         from heocr.handwriting_notebook import report
 
         report(doc)
+    if text_form != _text_form.AS_READ:
+        _text_form.apply_to_document(doc, text_form)
     return doc
 
 

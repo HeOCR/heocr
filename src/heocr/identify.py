@@ -49,7 +49,7 @@ def identify(body: bytes) -> FileKind:
     """Return the format of ``body`` and the evidence for it."""
     if not body:
         return FileKind("empty", "zero bytes")
-    if b"%PDF-" in body[:1024]:
+    if body.startswith(b"%PDF-"):
         return FileKind("pdf", "%PDF- header in the first 1024 bytes")
     if body.startswith((b"PK\x03\x04", b"PK\x05\x06")):
         return _zip_kind(body)
@@ -64,6 +64,8 @@ def identify(body: bytes) -> FileKind:
         return FileKind("webp", "RIFF WEBP header")
     if _HTML.match(body[:4096]):
         return FileKind("html", "HTML start tag")
+    if b"%PDF-" in body[:1024]:  # after junk: only once no format's own signature starts the file
+        return FileKind("pdf", "%PDF- header in the first 1024 bytes")
     if b"\x00" not in body[:65536]:
         try:
             body[:65536].decode("utf-8")

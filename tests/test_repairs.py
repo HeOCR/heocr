@@ -38,6 +38,15 @@ class OcrDateBracketTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(repairs.ocr_date_bracket_order(text), (text, {}))
 
+    def test_a_pointed_date_gets_the_repair_a_bare_date_gets(self) -> None:
+        # Marks go onto a pointed page's lines before the repairs run.
+        self.assertEqual(repairs.ocr_date_bracket_order("נִפְתַּח 29)  בְּפֶבְּרוּאָר (2028,"),
+                         ("נִפְתַּח (29  בְּפֶבְּרוּאָר 2028),", {("U+0029 U+0028", "U+0028 U+0029"): 1}))
+        self.assertEqual(repairs.ocr_date_bracket_order("בְּיוֹם 9) בְּמֶרְץ (2028")[0], "בְּיוֹם (9 בְּמֶרְץ 2028)")
+        for text in ("נִפְתַּח 29) בְּפֶבְּרוּאָר (2027", "נִפְתַּח 6) בַּחֹדֶשׁ (2028"):
+            with self.subTest(text=text):
+                self.assertEqual(repairs.ocr_date_bracket_order(text), (text, {}))
+
     def test_preserves_a_balanced_wrapped_pair_and_pdf_text_layer(self) -> None:
         box = [0, 0, 1, 1]
         middle = "בשעה 9) במרץ (2028 ניפגש"
@@ -71,6 +80,32 @@ class RuleListTest(unittest.TestCase):
         expected = raw.replace("בבית...", "בבית…").replace("נפתח...", "נפתח…")
         self.assertEqual(repairs.ocr_hebrew_ellipsis(raw), (expected, {("...", "…"): 2}))
         self.assertEqual(repairs.ocr_hebrew_ellipsis(expected), (expected, {}))
+
+    def test_pointed_text_gets_the_repairs_bare_text_gets(self) -> None:
+        # Marks go onto a line before these repairs run; a point after the last letter must not hide the letter.
+        def point(text, marks="\u05b8\u05bc"):  # qamats and dagesh after every Hebrew letter
+            return "".join(ch + marks if "א" <= ch <= "ת" else ch for ch in text)
+
+        def bare(text):
+            return "".join(ch for ch in text if not ("\u0591" <= ch <= "\u05c7" and ch not in "\u05be\u05c0\u05c3\u05c6"))
+
+        samples = [
+            "בבית... שוב\r\nהשער נפתח...\nList... options\nפריט ....... 22\nקוד 20...23\nדגם... 45\nשדה.... מילוי",
+            "(העציץ פרח)\t,שוב באביב ,\r\nהחלון נסגר ,אבל הדלת פתוחה",
+            "נעצר (לרגע) ,  והמשיך\nנגמר\n ,ואז התחיל",
+            "מחיר 12 ,345 ו־8,900\nעוד 67 , 890\nרשימה (map , compass) פתוחה\nסוף Chapter IX ,\nMaps ,Compasses",
+            "שיר־... ועוד! מה? כן; לא: \"ציטוט\" (סוגר) — קו – מקף׃ פסוק׀ סוף׃",
+        ]
+        for marks in ("\u05b8\u05bc", "\u05b0", "\u05b4\u0591"):
+            for text in samples:
+                for rule in (repairs.ocr_hebrew_ellipsis, repairs.hebrew_comma_spacing):
+                    with self.subTest(rule=rule.__name__, text=text, marks=marks):
+                        expected, changes = rule(text)
+                        repaired, pointed_changes = rule(point(text, marks))
+                        self.assertEqual(bare(repaired), expected)
+                        self.assertEqual(sum(pointed_changes.values()), sum(changes.values()))
+        self.assertEqual(repairs.ocr_hebrew_ellipsis("רוּחֲךָ... אַשְׁרֵי")[0], "רוּחֲךָ… אַשְׁרֵי")
+        self.assertEqual(repairs.hebrew_comma_spacing("הַבַּיִת ,וְהַגַּן")[0], "הַבַּיִת, וְהַגַּן")
 
     def test_every_rule_is_documented_and_its_example_holds(self) -> None:
         self.assertIn("symbol_font_bullet", repairs.RULES)

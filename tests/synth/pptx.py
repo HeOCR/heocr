@@ -7,6 +7,8 @@ import zipfile
 from dataclasses import dataclass, field
 from xml.sax.saxutils import escape
 
+from tests.synth.fixedzip import FixedZip
+
 NS = (
     'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
     'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
@@ -120,7 +122,8 @@ class Slide:
     notes: list[str] | None = None  # paragraphs of the speaker notes
     hidden: bool = False
     images: dict[str, bytes] = field(default_factory=dict)  # rId -> image bytes
-    smartart: list[str] | None = None  # node texts of a SmartArt data part (rIdDm)
+    smartart: list[str | tuple[str, str]] | None = None  # node texts of a SmartArt data part (rIdDm); (type, text) for a point of another type
+    chart_xml: str | None = None  # the slide's chart part (rIdC), a whole c:chartSpace
 
 
 @dataclass
@@ -133,7 +136,7 @@ class Deck:
     def build(self) -> bytes:
         out = io.BytesIO()
         ct = "application/vnd.openxmlformats-officedocument.presentationml"
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        with FixedZip(out, "w", zipfile.ZIP_DEFLATED) as z:
             overrides = [("/ppt/presentation.xml", f"{ct}.presentation.main+xml"), ("/ppt/slideLayouts/slideLayout1.xml", f"{ct}.slideLayout+xml"), ("/ppt/slideMasters/slideMaster1.xml", f"{ct}.slideMaster+xml")]
             overrides += [(f"/ppt/slides/slide{i}.xml", f"{ct}.slide+xml") for i in range(1, len(self.slides) + 1)]
             overrides += [(f"/ppt/notesSlides/notesSlide{i}.xml", f"{ct}.notesSlide+xml") for i, s in enumerate(self.slides, 1) if s.notes]
@@ -175,8 +178,31 @@ class Deck:
                 if slide.smartart is not None:
                     srels.append(f'<Relationship Id="rIdDm" Type="{REL}diagramData" Target="../diagrams/data{i}.xml"/>')
                     points = "".join(
-                        f'<dgm:pt modelId="{k}"><dgm:t><a:bodyPr/>{para(text)}</dgm:t></dgm:pt>' for k, text in enumerate(slide.smartart, 1)
+                        f'<dgm:pt modelId="{k}"' + (f' type="{item[0]}"' if isinstance(item, tuple) else "") + f'><dgm:t><a:bodyPr/>{para(item[1] if isinstance(item, tuple) else item)}</dgm:t></dgm:pt>'
+                        for k, item in enumerate(slide.smartart, 1)
                     )
                     z.writestr(f"ppt/diagrams/data{i}.xml", f'<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" {NS}><dgm:ptLst><dgm:pt modelId="0" type="doc"/>{points}</dgm:ptLst></dgm:dataModel>')
+                if slide.chart_xml is not None:
+                    srels.append(f'<Relationship Id="rIdC" Type="{REL}chart" Target="../charts/chart{i}.xml"/>')
+                    z.writestr(f"ppt/charts/chart{i}.xml", slide.chart_xml)
                 z.writestr(f"ppt/slides/_rels/slide{i}.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(srels) + "</Relationships>")
         return out.getvalue()
+
+
+def chart_space(title: str, categories: list[str], series: dict[str, list[str]], axis: str | None = None) -> str:
+    """A bar chart part with cached labels and values (invented)."""
+    def pts(values):
+        return f'<c:ptCount val="{len(values)}"/>' + "".join(f'<c:pt idx="{i}"><c:v>{escape(v)}</c:v></c:pt>' for i, v in enumerate(values))
+    sers = "".join(
+        f'<c:ser><c:idx val="{k}"/><c:tx><c:strRef><c:strCache>{pts([name])}</c:strCache></c:strRef></c:tx>'
+        f'<c:cat><c:strRef><c:strCache>{pts(categories)}</c:strCache></c:strRef></c:cat>'
+        f'<c:val><c:numRef><c:numCache>{pts(values)}</c:numCache></c:numRef></c:val></c:ser>'
+        for k, (name, values) in enumerate(series.items())
+    )
+    axis_title = f'<c:title><c:tx><c:rich><a:bodyPr/>{para(axis)}</c:rich></c:tx></c:title>' if axis else ""
+    return (
+        '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart>'
+        f'<c:title><c:tx><c:rich><a:bodyPr/>{para(title)}</c:rich></c:tx></c:title>'
+        f'<c:plotArea><c:barChart>{sers}</c:barChart><c:catAx>{axis_title}</c:catAx></c:plotArea></c:chart></c:chartSpace>'
+    )

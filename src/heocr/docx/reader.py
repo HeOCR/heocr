@@ -45,6 +45,8 @@ _LETTER = re.compile(r"[^\W\d_]")
 _BLIP = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
 _IMAGEDATA = "{urn:schemas-microsoft-com:vml}imagedata"
 _TEXTBOX = W + "txbxContent"
+_DML = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_WPS = "{http://schemas.microsoft.com/office/word/2010/wordprocessingShape}"
 
 
 class DocxError(ValueError):
@@ -224,6 +226,19 @@ class _Reader:
             else:
                 yield child
 
+    def _wrapped(self, element, tag: str):
+        """Children named ``tag`` in document order, also those wrapped in content
+        controls (``sdt``/``sdtContent``) or ``customXml``: rows of a table, cells of a row."""
+        for child in self._children(element):
+            if child.tag == tag:
+                yield child
+            elif child.tag == W + "sdt":
+                content = child.find(W + "sdtContent")
+                if content is not None:
+                    yield from self._wrapped(content, tag)
+            elif child.tag == W + "customXml":
+                yield from self._wrapped(child, tag)
+
     def blocks(self, container, role: str, note_id: str | None = None, shaded: bool = False, paged: bool = False) -> list[Block]:
         out: list[Block] = []
         for child in self._children(container):
@@ -332,7 +347,10 @@ class _Reader:
                 except ValueError:
                     para.flags.append("symbol_unreadable")
             elif tag in (W + "drawing", W + "pict", W + "object"):
-                self._drawing(child, para)
+                if hidden:
+                    para.flags.append("hidden_text_dropped")  # a drawing in a hidden run is hidden with it
+                else:
+                    self._drawing(child, para)
             elif tag in (W + "footnoteReference", W + "endnoteReference"):
                 para.flags.append("has_note_reference")
                 if not hidden:
@@ -364,7 +382,7 @@ class _Reader:
         para.visible_chars += len(text.strip())
 
     def _drawing(self, element, para: _Paragraph) -> None:
-        boxes = [e for e in element.iter(_TEXTBOX)]
+        boxes = list(self._textboxes(element, False))
         if boxes:
             para.textboxes.extend(boxes)
         else:
@@ -373,6 +391,26 @@ class _Reader:
                     para.figures.append(e.get(R + "embed") or e.get(R + "link"))
                 elif e.tag == _IMAGEDATA:
                     para.figures.append(e.get(R + "id"))
+
+    def _textboxes(self, element, filled: bool):
+        """The outermost text boxes in a drawing, each with whether its shape has a fill of its
+        own (white text on it shows). A box nested in another is read with the outer box's text."""
+        for child in element:
+            if child.tag == _TEXTBOX:
+                yield child, filled
+            else:
+                yield from self._textboxes(child, self._filled(child) if child.tag == _WPS + "wsp" else filled)
+
+    @staticmethod
+    def _filled(shape) -> bool:
+        sppr = shape.find(_WPS + "spPr")
+        fill = sppr.find(_DML + "solidFill") if sppr is not None else None
+        if fill is None:
+            return False
+        rgb, scheme = fill.find(_DML + "srgbClr"), fill.find(_DML + "schemeClr")
+        if rgb is not None:
+            return (rgb.get("val") or "").upper() != "FFFFFF"
+        return scheme is None or scheme.get("val") not in ("bg1", "lt1")
 
     def _label(self, ppr, pstyle: str | None):
         """The paragraph's list label. ``numId`` and ``ilvl`` resolve field by field:
@@ -423,7 +461,8 @@ class _Reader:
             self._label(ppr, pstyle)
             white = para.hidden_chars and para.white_chars == para.hidden_chars
             self.doc.flags.append("white_paragraph_dropped" if white else "hidden_paragraph_dropped")
-            return []
+            # Its text boxes and images are in visible runs and still show.
+            return self._anchored(para, role, note_id, paged)
         label = self._label(ppr, pstyle)
         out: list[Block] = []
         bidi = toggle(ppr, "bidi") if ppr is not None else None
@@ -517,8 +556,14 @@ class _Reader:
             if paged and len(segments) > 1:
                 self.page += len(segments) - 1
                 self.page_breaks = True
-        for box in para.textboxes:
-            for block in self.blocks(box, "textbox" if role == "body" else role, note_id):
+        out.extend(self._anchored(para, role, note_id, paged))
+        return out
+
+    def _anchored(self, para: _Paragraph, role: str, note_id: str | None, paged: bool) -> list[Block]:
+        """Blocks of the text boxes and images in a paragraph's runs, read after its text."""
+        out: list[Block] = []
+        for box, filled in para.textboxes:
+            for block in self.blocks(box, "textbox" if role == "body" else role, note_id, shaded=filled):
                 block.flags.append("from_text_box")
                 if paged:
                     block.page = self.page
@@ -576,9 +621,7 @@ class _Reader:
         open_merges: dict[int, Cell] = {}
         flags: list[str] = []
         table_repairs: Counter = Counter()
-        for tr in self._children(tbl):
-            if tr.tag != W + "tr":
-                continue
+        for tr in self._wrapped(tbl, W + "tr"):
             row: list[Cell] = []
             column = 0
             trpr = tr.find(W + "trPr")
@@ -588,32 +631,24 @@ class _Reader:
             before = trpr.find(W + "gridBefore") if trpr is not None else None
             if before is not None and (before.get(W + "val") or "").isdigit():
                 column += int(before.get(W + "val"))
-            for tc in self._children(tr):
-                if tc.tag == W + "sdt":
-                    content = tc.find(W + "sdtContent")
-                    cells = [c for c in content if c.tag == W + "tc"] if content is not None else []
-                elif tc.tag == W + "tc":
-                    cells = [tc]
+            for cell_el in self._wrapped(tr, W + "tc"):
+                tcpr = cell_el.find(W + "tcPr")
+                span_el = tcpr.find(W + "gridSpan") if tcpr is not None else None
+                span = int(span_el.get(W + "val")) if span_el is not None and (span_el.get(W + "val") or "").isdigit() else 1
+                vmerge = tcpr.find(W + "vMerge") if tcpr is not None else None
+                cell = self._cell(cell_el, table_repairs)
+                span = cell.colspan = cap_span(span, cell.flags)
+                if vmerge is not None and vmerge.get(W + "val", "continue") == "continue" and column in open_merges:
+                    open_merges[column].rowspan += 1
+                    cell.flags.append("merged_above")
+                    if cell.text.strip():
+                        cell.flags.append("merged_cell_has_text")
+                elif vmerge is not None and vmerge.get(W + "val") == "restart":
+                    open_merges[column] = cell
                 else:
-                    continue
-                for cell_el in cells:
-                    tcpr = cell_el.find(W + "tcPr")
-                    span_el = tcpr.find(W + "gridSpan") if tcpr is not None else None
-                    span = int(span_el.get(W + "val")) if span_el is not None and (span_el.get(W + "val") or "").isdigit() else 1
-                    vmerge = tcpr.find(W + "vMerge") if tcpr is not None else None
-                    cell = self._cell(cell_el, table_repairs)
-                    span = cell.colspan = cap_span(span, cell.flags)
-                    if vmerge is not None and vmerge.get(W + "val", "continue") == "continue" and column in open_merges:
-                        open_merges[column].rowspan += 1
-                        cell.flags.append("merged_above")
-                        if cell.text.strip():
-                            cell.flags.append("merged_cell_has_text")
-                    elif vmerge is not None and vmerge.get(W + "val") == "restart":
-                        open_merges[column] = cell
-                    else:
-                        open_merges.pop(column, None)
-                    row.append(cell)
-                    column += max(span, 1)
+                    open_merges.pop(column, None)
+                row.append(cell)
+                column += max(span, 1)
             rows.append(row)
         if not rtl and any(re.search(r"[֐-׿]", c.text) for row in rows for c in row):
             flags.append("table_ltr_layout")

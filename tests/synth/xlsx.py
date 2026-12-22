@@ -7,7 +7,11 @@ import zipfile
 from dataclasses import dataclass, field
 from xml.sax.saxutils import escape
 
+from tests.synth.fixedzip import FixedZip
+
 NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+XDR_NS = ('xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+          'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"')
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
 
 
@@ -15,7 +19,7 @@ def c(ref: str, value=None, *, t: str | None = None, s: int | None = None, f: st
     """One cell. ``value`` goes in <v>; ``inline`` makes an inline string."""
     attrs = f' r="{ref}"' + (f' t="{t}"' if t else "") + (f' s="{s}"' if s is not None else "")
     if inline is not None:
-        return f'<c r="{ref}" t="inlineStr"><is><t>{escape(inline)}</t></is></c>'
+        return f'<c r="{ref}" t="inlineStr"' + (f' s="{s}"' if s is not None else "") + f'><is><t>{escape(inline)}</t></is></c>'
     inner = (f"<f>{escape(f)}</f>" if f else "") + (f"<v>{escape(str(value))}</v>" if value is not None else "")
     return f"<c{attrs}>{inner}</c>"
 
@@ -36,6 +40,8 @@ class Sheet:
     footer: str | None = None
     comments: dict[str, str] = field(default_factory=dict)
     drawing: bool = False
+    drawing_xml: str = ""  # anchors inside xdr:wsDr; written as xl/drawings/drawingN.xml
+    chart_xml: str = ""  # a chart part for the drawing's graphicFrame (r:id rIdG)
 
     def xml(self) -> str:
         cols = "".join(f'<col min="{a}" max="{b}" hidden="1"/>' for a, b in self.hidden_cols)
@@ -63,11 +69,13 @@ class Workbook:
     xfs: list[int] = field(default_factory=lambda: [0])  # cellXfs: numFmtId per style index
     date1904: bool = False
     chart_sheets: list[str] = field(default_factory=list)
+    chart_sheet_charts: dict[str, str] = field(default_factory=dict)  # chart sheet name -> its chart part
+    chart_sheet_states: dict[str, str] = field(default_factory=dict)  # chart sheet name -> hidden / veryHidden
     strict: bool = False
 
     def build(self) -> bytes:
         out = io.BytesIO()
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        with FixedZip(out, "w", zipfile.ZIP_DEFLATED) as z:
             ct = "application/vnd.openxmlformats-officedocument.spreadsheetml"
             overrides = [("/xl/workbook.xml", f"{ct}.sheet.main+xml"), ("/xl/sharedStrings.xml", f"{ct}.sharedStrings+xml"), ("/xl/styles.xml", f"{ct}.styles+xml")]
             overrides += [(f"/xl/worksheets/sheet{i}.xml", f"{ct}.worksheet+xml") for i in range(1, len(self.sheets) + 1)]
@@ -101,12 +109,24 @@ class Workbook:
                                '<v:shape><x:ClientData ObjectType="Note"/></v:shape></xml>')
                 if sheet.drawing:
                     sheet_rels.append(f'<Relationship Id="rIdD" Type="{REL}drawing" Target="../drawings/drawing{i}.xml"/>')
+                    if sheet.drawing_xml:
+                        z.writestr(f"xl/drawings/drawing{i}.xml", f"<xdr:wsDr {XDR_NS}>{sheet.drawing_xml}</xdr:wsDr>")
+                    if sheet.chart_xml:
+                        z.writestr(f"xl/charts/chart{i}.xml", sheet.chart_xml)
+                        z.writestr(f"xl/drawings/_rels/drawing{i}.xml.rels", f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdG" Type="{REL}chart" Target="../charts/chart{i}.xml"/></Relationships>')
                 if sheet_rels:
                     z.writestr(f"xl/worksheets/_rels/sheet{i}.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(sheet_rels) + "</Relationships>")
             for j, name in enumerate(self.chart_sheets, 1):
                 n += 1
                 rels.append(f'<Relationship Id="rId{n}" Type="{REL}chartsheet" Target="chartsheets/sheet{j}.xml"/>')
-                sheets.append(f'<sheet name="{escape(name)}" sheetId="{n}" r:id="rId{n}"/>')
+                state = f' state="{self.chart_sheet_states[name]}"' if name in self.chart_sheet_states else ""
+                sheets.append(f'<sheet name="{escape(name)}" sheetId="{n}"{state} r:id="rId{n}"/>')
+                if name in self.chart_sheet_charts:
+                    z.writestr(f"xl/chartsheets/sheet{j}.xml", f'<chartsheet {NS}><drawing r:id="rIdD"/></chartsheet>')
+                    z.writestr(f"xl/chartsheets/_rels/sheet{j}.xml.rels", f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdD" Type="{REL}drawing" Target="../drawings/drawingC{j}.xml"/></Relationships>')
+                    z.writestr(f"xl/drawings/drawingC{j}.xml", f'<xdr:wsDr {XDR_NS}><xdr:absoluteAnchor><xdr:graphicFrame macro=""><a:graphic><a:graphicData><c:chart r:id="rIdG"/></a:graphicData></a:graphic></xdr:graphicFrame></xdr:absoluteAnchor></xdr:wsDr>')
+                    z.writestr(f"xl/drawings/_rels/drawingC{j}.xml.rels", f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdG" Type="{REL}chart" Target="../charts/chartC{j}.xml"/></Relationships>')
+                    z.writestr(f"xl/charts/chartC{j}.xml", self.chart_sheet_charts[name])
             n += 1
             rels.append(f'<Relationship Id="rId{n}" Type="{REL}sharedStrings" Target="sharedStrings.xml"/>')
             n += 1

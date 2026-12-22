@@ -12,7 +12,7 @@ and how v1 may change is in [contract-v1.md](contract-v1.md).
 | `schema` | `"heocr_document.v1"` |
 | `producer` | `name` (`heocr`), `version`, and `components`: every external tool and model used, with its version or hash |
 | `document` | `sha256`, `bytes`, `format` (decided from the content), `format_evidence`, and `page_count` when known. **Never a file name or path.** |
-| `options` | The options the record was made with: `repairs`, `ocr`, `convert`, `max_pages`, `check_numbers`, `reading_order` (`by`: `network` with the order network's `model_sha256`, or `rules`), and `time_limit` when one is set |
+| `options` | The options the record was made with: `repairs`, `ocr`, `convert`, `max_pages`, `check_numbers`, `reading_order` (`by`: `network` with the order network's `model_sha256`, or `rules`), `time_limit` when one is set, and `text_form` (`nfc` or `unicode`) when the text was respelled (`--text-form`) |
 | `pages` | One entry per page, slide or image frame, in order (below) |
 | `blocks` | The text, in reading order (below) |
 | `form_fields` | Native PDF label/value records with a zero-based `page` and field `bbox`, when any |
@@ -175,7 +175,7 @@ projection use their own entry points.
 
 ### Cached Word pagination fields
 
-The opt-in `--docx-fields` flag adds a `fields` list to Word paragraph blocks
+The `--docx-fields` flag (on by default; `--no-docx-fields` turns it off) adds a `fields` list to Word paragraph blocks
 with a visible saved `PAGE` or `NUMPAGES` result. Each entry reports its `kind`
 and exact cached `value`. The reader preserves the existing paragraph text.
 It does not recalculate pagination fields.
@@ -204,6 +204,10 @@ such as `(A7)`.
 With `--pptx-text-boxes`, paragraphs inside explicitly declared text boxes
 can receive the `textbox` role when their positions establish distinct
 side-by-side boxes. The recorded paragraph text and slide order stay intact.
+
+### Excel tables between empty rows
+
+With `--xlsx-split-tables` or `heocr.extract(..., xlsx_split_tables=True)`, each block of rows between empty rows of a sheet is a table block of its own (flag `split_at_empty_rows`), with the columns that block uses. A merged range that covers rows on both sides of a gap keeps them together. By default a sheet is one table block with its empty rows left out.
 
 ### Excel merged ranges
 
@@ -318,6 +322,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `ocr_numeric_headers` marks a page and table where the header pass grouped titles or column labels. `options.ocr.numeric_headers` records the setting when explicitly supplied or when a numeric grid is accepted. Merged cells carry `colspan` or `rowspan` and a box covering their grid positions.
   - `ocr_numeric_lattice` marks a page and table refined by the bundled lattice or a caller-supplied local replacement. The model digest is in `options.ocr.numeric_lattice_sha256`. The underlying `ocr_numeric_grid` flag remains present.
   - `ocr_numeric_lattice_unavailable` marks a page where no verified classifier was available. The reader retained the simple numeric grid. A caller-supplied file must still pass its digest and schema checks.
+  - `hw_page_turned` (page flag; signal `hw_page_turn_degrees`, counter-clockwise, 90, 180 or 270): the handwriting page route read the page turned: the way print read it, or, when print chose no turn or did not read the page (force mode), a quarter turn in which the handwriting segmenter found far more long lines. Boxes are given back in the page's own coordinates. `hw_page_turn_degrees` alone, on a page print kept, records the turn its handwriting hypotheses were judged in.
   - `ocr_page_turned` (also set by the automatic numeric patch check or explicit `ocr_table_turns` before detection, or by `ocr_try_turns`, on by default: the page read badly as it stood and was read turned by `signals.ocr_page_turn_degrees`, counter-clockwise, 90, 180 or 270; boxes are given back in the page's own coordinates, and `width` and `height` are the page's as received);
   - cell flag `ocr_word_order`, and page signal `ocr_word_order_lines` (how many lines of the page's reading): Tesseract had read a Hebrew line with English in it left to right, and its words were put back in reading order from their boxes (`heocr.ocr.wordorder`);
   - `ocr_sign_unsure` (block flag): a "<" or ">" in the block was read by OCR, and its shape on the page or the way the text runs there was not clear, so it stands as read and may be turned round. Signs and brackets that were set by their shape are logged in `repairs` as `ocr_mark_shape`;
@@ -353,7 +358,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `print_line_reader_unavailable` (document flag: the line reader of old, literary and pointed print, a download, is not installed; literary and pointed print were read by Tesseract alone)
   - `modern_line_reader_for_print` (document flag: without that reader, old print was read by the bundled modern line reader in its place)
   - `pointed_line_reader_unavailable` (document flag: the line reader of pointed print, `heocr-reader-pointed`, a download, is not installed; pointed print was read by the print line reader in its place)
-  - `pointed_lines_reread` (document flag: lines of a page read by the modern line reader held niqqud, as prose that points only some words does, and the pointed line reader, when installed, read their marks again; letters are kept as first read)
+  - `pointed_lines_reread` (document flag: the pointed line reader, when installed, read the marks of lines on some page. With the default model every page read by OCR is probed: five of its lines with at least three Hebrew letters, spread over the page, are read by the pointed reader. Marks appear when those readings hold at least 30 Hebrew letters of which at least 20% carry a vowel, or when two of them have three pointed letters each. Then every OCR line of the page, as the page settled it, gets its marks from the pointed model's frames: they are decoded forced to write that line's Hebrew letters in order, with marks free in front of each letter (spaces, signs and figures where the frames have them; characters the model has no class for pass through), and each letter whose surest frame is at least 0.3 gets the surest legal mark of each kind (one vowel, dagesh, shin or sin dot, rafe, meteg; none Hebrew does not put on that letter), each at a sureness of at least 0.3. A line whose letters score under ln 0.5 on average (the log of each letter's surest frame, counted at least ln 0.01), or that the frames cannot carry, stays as first read. Letters, spaces, signs and figures never change; the pointing prior is not used. Where marks do not appear the page reads as without the pointed reader, including the older rule: lines in which the modern line reader saw niqqud get their marks the same way. The page signal `ocr_pointed_lines` gives the probe's counts (`probe_lines`, `probe_letters`, `probe_density`, `probe_marked_lines`) and the lines' (`lines`, `lines_constrained`: lines that got the model's marks, `lines_left`, `marks_added`, `mean_align`: the mean line score) on each page where marks appeared. Experimental, for development reads only, on pages where marks appeared: with `options["crnn"]["pointed_letters"]` (or the environment variable `HEOCR_POINTED_LETTERS`) set to `"arbitrate"`, the pointed reader's own reading of a line replaces it where that reading's confidence beats the first reading's by more than 0.05, is at least 0.9, and holds as many Hebrew letters give or take one (the signal counts `lines_arbitrated`); set to `"union"`, a letter also gets the modern line reader's own dagesh where both readings have that letter, never on het or ayin or a letter with a dagesh or rafe (the signal counts `dagesh_added`))
   - `pages[].signals.ocr_line_reader_refused` gives the effective page `model` and a `reason` when Automatic or an explicit line-reader request cannot use its matching reader.
   - `number_readers_differ` (with the line reader of scans or `crnn_model`: Tesseract and the line model read different figures in a line or a table cell; the text has the model's, and the block's `checks.number_readings` has both);
   - `digit_groups_suspect`, `digit_groups_confirmed`.

@@ -368,6 +368,7 @@ class Document:
     _pptx_text_boxes: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _pptx_hidden_slides: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _xlsx_merge_spans: bool = field(default=False, repr=False, compare=False, kw_only=True)
+    _xlsx_split_tables: bool = field(default=False, repr=False, compare=False, kw_only=True)
     # Run-time only, never serialized: OCR settings and the engine found for this document.
     _ocr_settings: dict[str, Any] | None = field(default=None, repr=False, compare=False)
     _form_catalog: Any = field(default=None, repr=False, compare=False)
@@ -383,6 +384,9 @@ class Document:
     _order: str = field(default="", repr=False, compare=False)  # the order network's model file; empty: the rules order the page alone
     _route: Any = field(default=None, repr=False, compare=False)  # ocr_model="auto": the probe's state, then its decision
     _pointed_evidence: Any = field(default=None, repr=False, compare=False)  # default model: why pointed print was read with the pointed model
+    _default_model: bool = field(default=False, repr=False, compare=False)  # the caller named no OCR model
+    _pointed_pass: bool = field(default=False, repr=False, compare=False)  # default model: each OCR page is probed for pointed print (crnn.pointed_page)
+    _pointed_probe: Any = field(default=None, repr=False, compare=False)  # the last ``read_page_lines`` page's pointed probe signal, for its page record
     _hybrid: Any = field(default=None, repr=False, compare=False)  # optional hosted page reader
     _crnn: Any = field(default=None, repr=False, compare=False)  # optional CPU line recognizer
     _handwriting: Any = field(default=None, repr=False, compare=False)  # optional handwriting route: Kraken, or whole-page lines (handwriting_page)
@@ -723,6 +727,8 @@ def validate(payload: Any) -> list[str]:
         errors.append("options.convert must be false or an object")
     elif options.get("check_numbers", False) not in (False, "suspect", "tables", "all"):
         errors.append("options.check_numbers must be 'suspect', 'tables', 'all' or false")
+    elif options.get("text_form", "nfc") not in ("nfc", "unicode"):
+        errors.append("options.text_form must be 'nfc' or 'unicode' when present")
 
     pages = payload.get("pages")
     if not isinstance(pages, list):

@@ -4,7 +4,7 @@ inspection forms: the answer sat beside only one fragment of its question). ``ta
 import unittest
 
 from heocr.contract import Block, Cell
-from heocr.pdf.tabletidy import join_wrapped_questions, tidy
+from heocr.pdf.tabletidy import join_wrapped_questions, split_section_rows, tidy
 from tests.synth.inspection import EXPECTED
 
 LINE = 12.0  # line height, points
@@ -91,6 +91,16 @@ class WrappedQuestionsTest(unittest.TestCase):
         empty_lines = table(row(q("האם בוצעה", 100)), row(Cell("בדיקה", _lines=[]), "כן"))
         self.assertEqual(join_wrapped_questions(empty_lines), (0, 0))
 
+
+
+class SectionRowTest(unittest.TestCase):
+    def test_a_section_label_split_off_a_spanned_first_cell_keeps_its_span(self) -> None:
+        first = Cell("פרק א\nפריט ראשון", colspan=2, _lines=[["פרק א", [200, 10, 300, 20]], ["פריט ראשון", [200, 30, 300, 40]]])
+        values = [Cell("12", _lines=[["12", [100, 30, 120, 40]]]), Cell("34", _lines=[["34", [10, 30, 30, 40]]])]
+        block = Block(kind="table", cells=[[Cell("א", colspan=2), Cell("ב"), Cell("ג")], [first, *values]], flags=["tableformer_proposed"])
+        self.assertEqual(split_section_rows(block), 1)
+        self.assertEqual([[c.text for c in row] for row in block.cells], [["א", "ב", "ג"], ["פרק א", "", ""], ["פריט ראשון", "12", "34"]])
+        self.assertEqual([sum(c.colspan for c in row) for row in block.cells], [4, 4, 4])
 
 if __name__ == "__main__":
     unittest.main()

@@ -116,6 +116,13 @@ class FigureSignTest(unittest.TestCase):
         self.assertEqual(logical_order(ambiguous, rtl=True), ambiguous)
         self.assertEqual(logical_order("שינוי 7%-", rtl=True), "שינוי -7%")
 
+    def test_a_number_after_a_latin_word_keeps_its_trailing_sign(self):
+        # After a Latin letter the number belongs to its left-to-right run, which is shown as it is stored.
+        for text in ("נדרש Python 3.10+ להתקנה", "C++ 1.5+", "גרסה 2.5+ או Java 11.0+"):
+            with self.subTest(text=text):
+                expected = text.replace("גרסה 2.5+", "גרסה +2.5")
+                self.assertEqual(logical_order(text, rtl=True), expected)
+
 
 def readings(*texts):
     models = ("heb", "crnn", "eng")

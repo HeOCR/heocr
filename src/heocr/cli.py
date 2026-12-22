@@ -53,10 +53,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--no-ocr", action="store_true", help="do not run OCR; pages that need it are reported unread")
     parser.add_argument("--force-ocr", action="store_true", help="read every PDF page by OCR, ignoring its text layer (a workaround for a text layer heocr reads badly)")
-    parser.add_argument("--docx-fields", action="store_true",
-                        help="export cached PAGE and NUMPAGES fields from Word paragraphs")
-    parser.add_argument("--document-roles", action="store_true",
-                        help="tag supported page headers, footnotes and footers with pagewise JSON order")
+    parser.add_argument("--docx-fields", action=argparse.BooleanOptionalAction, default=True,
+                        help="export cached PAGE and NUMPAGES fields from Word paragraphs (on by default; --no-docx-fields turns it off)")
+    parser.add_argument("--document-roles", action=argparse.BooleanOptionalAction, default=True,
+                        help="tag page headers, footnotes and footers, with pagewise JSON order (on by default; --no-document-roles turns it off)")
     parser.add_argument("--ocr-line-v6", metavar="MODEL", help="reread Rivok Full prose lines with the pinned local v6 model")
     parser.add_argument("--ocr-line-batch", action="store_true", help="batch Rivok and v6 prose crops within each page (needs --ocr-line-v6)")
     parser.add_argument("--ocr-number-batch", action="store_true", help="batch full-page OCR number-word rereads")
@@ -170,6 +170,11 @@ def _parser() -> argparse.ArgumentParser:
                         help="keep detached gazette folios where OCR placed them")
     parser.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
                         help="read pointed print with the default model too: no pointed sample, no switch, no suggestion")
+    parser.add_argument("--text-form", choices=("as_read", "nfc", "unicode"), default="as_read",
+                        help="how the output text is spelled: as_read (default) keeps it exactly as read; nfc applies "
+                             "Unicode NFC and writes Hebrew presentation forms and Yiddish ligatures as plain letters and "
+                             "marks; unicode also writes geresh, gershayim and maqaf for an ASCII apostrophe, double quote "
+                             "or hyphen between Hebrew letters (a colon stays a colon; no reader produces teamim)")
     parser.add_argument("--no-handwriting-lines", dest="handwriting_lines", action="store_false",
                         help="never read a one-line image again with the handwriting reader; keep the print reading")
     parser.add_argument("--hw-auto-page", action=argparse.BooleanOptionalAction, default=True,
@@ -180,7 +185,7 @@ def _parser() -> argparse.ArgumentParser:
                         help="read handwriting with the NON-COMMERCIAL reader heocr-reader-handwriting-nc (CC BY-NC-SA "
                              "4.0, based on Mishkefet-v1 by Itay Inbar); download it first")
     parser.add_argument("--hw-nc-bundle", metavar="DIR", type=Path,
-                        help="like --hw-nc, with a local NC bundle: DIR holds its five files and PINS.json")
+                        help="like --hw-nc, with a local NC bundle: DIR holds PINS.json and the files it pins")
     parser.add_argument("--hw-nc-line", action="store_true",
                         help="read a single-frame image as one handwritten line, using --hw-nc or --hw-nc-bundle")
     parser.add_argument("--hw-nc-half-char-lm", action="store_true",
@@ -235,6 +240,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="read PowerPoint slides hidden in the presentation too (by default each is one unread entry)")
     parser.add_argument("--xlsx-merge-spans", action="store_true",
                         help="preserve native Excel merge spans across otherwise empty rows and columns")
+    parser.add_argument("--xlsx-split-tables", action="store_true",
+                        help="read each block of rows between empty rows of an Excel sheet as a table of its own")
     parser.add_argument("--ocr-boundary-punctuation", action="store_true",
                         help="experimental: corroborate visible word-boundary punctuation on modern raster pages")
     parser.add_argument("--ocr-rtl-number-commas", action="store_true",
@@ -455,8 +462,14 @@ def _main(argv: list[str] | None = None) -> int:
                 args.hw_page_reader, args.hw_page_reader_sha256)):
             raise ValueError("the --hw-page-* options require --hw-page-path SEGMENTER")
         if args.hw_nc or args.hw_nc_bundle:
-            print("heocr: --hw-nc reads handwriting with a model licensed CC BY-NC-SA 4.0 (based on Mishkefet-v1 by "
-                  "Itay Inbar): non-commercial use only.", file=sys.stderr)
+            from heocr.ocr.handwriting_nc import HTR_FORMAT, bundle_format
+
+            htr = bundle_format(args.hw_nc_bundle) == HTR_FORMAT
+            if htr and args.hw_nc_half_char_lm:
+                raise ValueError("--hw-nc-half-char-lm needs an NC bundle with a character language model")
+            print("heocr: --hw-nc reads handwriting with a model licensed CC BY-NC-SA 4.0"
+                  + ("" if htr else " (based on Mishkefet-v1 by Itay Inbar)")
+                  + ": non-commercial use only.", file=sys.stderr)
         if args.ocr_hybrid and not args.no_ocr:
             if args.ocr_hybrid_confidence is not None:
                 content = "Selected line images and their local OCR drafts"
@@ -475,7 +488,7 @@ def _main(argv: list[str] | None = None) -> int:
     if len(args.file) > 1:
         suffix = {"text": ".txt", "markdown": ".md", "json": ".json", "forms": ".json", "alto": ".alto.xml"}.get(fmt, f".{fmt}")
         outputs = [(name, args.output / f"{Path(name).stem}{suffix}") for name in args.file]
-        if len({str(output) for _, output in outputs}) != len(outputs):
+        if len({str(output).casefold() for _, output in outputs}) != len(outputs):  # one file on a case-blind disk
             parser.error("several input files would write to the same output file; rename one of them")
         try:
             args.output.mkdir(parents=True, exist_ok=True)
@@ -484,6 +497,10 @@ def _main(argv: list[str] | None = None) -> int:
             return 1
     else:
         outputs = [(args.file[0], args.output)]
+    inputs = [Path(name) for name, _ in outputs if name != "-"]
+    for _, output in outputs:
+        if output is not None and any(_same_file(output, path) for path in inputs):
+            parser.error(f"the output {output} is one of the input files; write it elsewhere")
     status = 0
     for name, output in outputs:
         try:
@@ -585,6 +602,8 @@ def _main(argv: list[str] | None = None) -> int:
                 pptx_text_boxes=args.pptx_text_boxes,
                 pptx_hidden_slides=args.pptx_hidden_slides,
                 xlsx_merge_spans=args.xlsx_merge_spans,
+                xlsx_split_tables=args.xlsx_split_tables,
+                text_form=args.text_form,
                 tables=args.tables,
                 tables_models=args.tables_models,
                 join_tables=args.join_tables,
@@ -605,36 +624,42 @@ def _main(argv: list[str] | None = None) -> int:
             print(f"heocr: {where}{exc}", file=sys.stderr)
             status = 1
             continue
-        if fmt in ("hocr", "alto"):
-            out = layout
-        elif fmt == "csv":
-            text = _csv(doc, output)
-            out = None if text is None else text.encode("utf-8")  # bytes: CRLF stays CRLF on every platform
-        elif fmt == "docx":
-            out = doc.to_docx()
-        elif fmt == "xlsx":
-            out = doc.to_xlsx()
-        elif fmt == "json":
-            out = doc.to_json() + "\n"
-        elif fmt == "forms":
-            out = json.dumps(doc.to_forms(join_pages=args.join_form_pages), ensure_ascii=False, indent=2) + "\n"
-        elif fmt == "markdown":
-            out = doc.markdown
-        else:
-            out = doc.text
-        if out is None:
-            pass  # written already, one file per table
-        elif isinstance(out, bytes):
-            if output:
-                output.write_bytes(out)
+        try:
+            if fmt in ("hocr", "alto"):
+                out = layout
+            elif fmt == "csv":
+                text = _csv(doc, output)
+                out = None if text is None else text.encode("utf-8")  # bytes: CRLF stays CRLF on every platform
+            elif fmt == "docx":
+                out = doc.to_docx()
+            elif fmt == "xlsx":
+                out = doc.to_xlsx()
+            elif fmt == "json":
+                out = doc.to_json() + "\n"
+            elif fmt == "forms":
+                out = json.dumps(doc.to_forms(join_pages=args.join_form_pages), ensure_ascii=False, indent=2) + "\n"
+            elif fmt == "markdown":
+                out = doc.markdown
             else:
-                sys.stdout.buffer.write(out)
-        elif output:
-            output.write_text(out, encoding="utf-8")
-        else:
-            if hasattr(sys.stdout, "reconfigure"):
-                sys.stdout.reconfigure(encoding="utf-8")
-            sys.stdout.write(out)
+                out = doc.text
+            if out is None:
+                pass  # written already, one file per table
+            elif isinstance(out, bytes):
+                if output:
+                    output.write_bytes(out)
+                else:
+                    sys.stdout.buffer.write(out)
+            elif output:
+                output.write_text(out, encoding="utf-8")
+            else:
+                if hasattr(sys.stdout, "reconfigure"):
+                    sys.stdout.reconfigure(encoding="utf-8")
+                sys.stdout.write(out)
+        except OSError as exc:
+            where = f"{name}: " if len(outputs) > 1 else ""
+            print(f"heocr: {where}{exc}", file=sys.stderr)
+            status = 1
+            continue
         # A missing OCR model changes the results, so it is reported even with --quiet.
         for line in _model_warnings(doc):
             print(line, file=sys.stderr)
@@ -674,6 +699,14 @@ def _main(argv: list[str] | None = None) -> int:
                 detail = f" ({item.detail})" if item.detail else ""
                 print(f"heocr: unread: {where}{item.reason}{detail}", file=sys.stderr)
     return status
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    """Whether two paths name one existing file."""
+    try:
+        return a.exists() and b.exists() and a.samefile(b)
+    except OSError:
+        return False
 
 
 def _csv(doc, output: "Path | None") -> "str | None":

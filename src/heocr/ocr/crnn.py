@@ -515,9 +515,33 @@ class CrnnReader:
         Dynamic batches group at most BATCH_LINES crops of similar widths and
         keep scores inside each crop's unpadded frames.
         """
+        crops = list(crops)
+        results: list[LineReading | None] = [None] * len(crops)
+        for group, frames, tags in self._run_many(crops, convention_evidence):
+            readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives)
+                        for line in frames]
+            if self.pointing_prior is not None:
+                readings = self.pointing_prior.reread(self, frames, readings, tags)
+            for i, reading in zip(group, readings, strict=True):
+                results[i] = reading
+        return results
+
+    def frames_many(self, crops, *, convention_evidence=None) -> list:
+        """Each line's frames as log-probabilities over the model's classes (blank first), left to right as the image runs:
+        what ``read_many`` reads, with no minimum confidence and no pointing prior."""
+        np = self._np
+        crops = list(crops)
+        results: list = [None] * len(crops)
+        for group, frames, _ in self._run_many(crops, convention_evidence):
+            for i, line in zip(group, frames, strict=True):
+                line = line.astype(np.float64)
+                results[i] = line - np.logaddexp.reduce(line, axis=-1, keepdims=True)
+        return results
+
+    def _run_many(self, crops, convention_evidence=None):
+        """Run the model over a list of line crops in batches of similar widths. Yields each batch's crop indices, their
+        unpadded frames (logits) and their convention tags (None for a model without a convention input)."""
         router = self._cantillation_router if self.convention_aware and self.convention is None else None
-        if router is not None:
-            crops = list(crops)
         tensors = [self._tensor(crop) for crop in crops]
         tags = None
         if self.convention_aware:
@@ -528,7 +552,6 @@ class CrnnReader:
                 tags = [CONVENTIONS.index(router.classify(crop, text)) for crop, text in zip(crops, evidence, strict=True)]
             else:
                 tags = [CONVENTIONS.index(self.convention or infer_convention(text)) for text in evidence]
-        results: list[LineReading | None] = [None] * len(tensors)
         order = sorted(range(len(tensors)), key=lambda i: tensors[i][0])
         groups, current = [], []
         for i in order:
@@ -554,13 +577,7 @@ class CrnnReader:
             if logits.shape != (len(group), widest // STRIDE, len(self.alphabet) + 1):
                 raise ValueError("CRNN ONNX model returned incompatible line logits")
             frames = [logits[row, :tensors[i][0] // STRIDE] for row, i in enumerate(group)]
-            readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives)
-                        for line in frames]
-            if self.pointing_prior is not None:
-                readings = self.pointing_prior.reread(self, frames, readings, [tags[i] for i in group])
-            for i, reading in zip(group, readings, strict=True):
-                results[i] = reading
-        return results
+            yield group, frames, None if tags is None else [tags[i] for i in group]
 
 
 # Without the reader of older print (a download), the bundled reader of modern documents reads old print in its place.
@@ -708,10 +725,6 @@ POINTED_LINE_MARKS = 1  # a line whose first reading holds this many niqqud mark
 POINTED_PAGE_LINES = 3  # with this many such lines the page is partly pointed: all its lines are read again (lone marks the first reading lost)
 
 
-def _letters(text: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.category(c).startswith("M"))
-
-
 def _local_pointed_reader(doc):
     """The pointed line reader when its model is already here (no download), loaded once for the document; else None."""
     from heocr.models import POINTED_LINE_READER, ModelError, locate
@@ -737,36 +750,360 @@ def _local_pointed_reader(doc):
     return doc._ocr_engines[key]
 
 
-def pointed_lines(doc, reader, image, boxes, readings):
-    """Partly pointed prose: lines of a page read by the modern reader that hold niqqud are read again by the pointed reader.
-    A page that points only some words never reaches the pointed model by the page sample (``routes.detect_pointed``), and
-    the modern reader misses lone marks. Where ``POINTED_PAGE_LINES`` lines show marks every line of the page is read again,
-    else only those lines. The pointed reading is taken only where its letters are the first reading's, so letters never
-    change. Only when the pointed model is here."""
+# Marks onto the first reading's letters. The pointed reader never changes a letter: the first reading's text stays, every
+# character but its marks, and the pointed model's frames are decoded forced to its letters, with marks free in front of
+# each (``heocr.ocr.constrained_marks.point_letters``; the model writes a line as it looks, left to right, and a letter's
+# marks just before it). Each letter the model sees gets the surest legal mark of each kind. The pointing prior (Dicta) is
+# not used here.
+POINTED_MARK_MIN = 0.3  # a mark's surest frame below this is not written (``point_letters``' default). On the 84 unpointed DEV
+                        # pages (3,408 Hebrew lines, 156,621 letters) it wrote one mark (0.0006 per 100 letters; 0.0013 even at
+                        # 0; under 0.05 at every minimum). The surest mark of a letter there: p50, p99 and p99.9 0, max 0.71
+POINTED_LETTER_MIN = 0.3  # a letter whose surest frame is below this gets no marks (``point_letters``' default)
+LINE_ALIGN_MIN = math.log(0.5)  # the mean over a line's letters of the log of each one's surest frame; below it the line
+                                # stays as first read
+LETTER_FLOOR = math.log(0.01)  # in that mean a letter counts at least this: one letter the first reader got wrong would
+                               # otherwise leave a whole line of right letters without marks
+
+
+class MarkDecoding(NamedTuple):
+    """One line's constrained mark decoding: its text, its line score (None when nothing was aligned), the marks written,
+    and whether the decoding was taken."""
+
+    text: str
+    score: float | None = None
+    marks: int = 0
+    taken: bool = False
+
+
+def _strip_marks(text: str) -> str:
+    return "".join(c for c in text if not unicodedata.category(c).startswith("M"))
+
+
+def constrained_marks(first: str, frames, alphabet) -> MarkDecoding:
+    """The first reading of a line with marks read from the pointed model's ``frames`` (log-probabilities) of the same
+    crop, by ``point_letters``. Every character but the marks stays, byte for byte: where it would not, where the frames
+    cannot carry the letters, or where the line scores under ``LINE_ALIGN_MIN``, the line stays as first read."""
+    from heocr.ocr.constrained_marks import point_letters
+
+    if frames is None or not first.strip():
+        return MarkDecoding(first)
+    pointing = point_letters(frames, alphabet, first, letter_min=POINTED_LETTER_MIN, mark_min=POINTED_MARK_MIN,
+                             log_probabilities=True)
+    if not pointing.aligned or not pointing.letters:
+        return MarkDecoding(first)
+    line = sum(max(math.log(sure) if sure > 0 else -math.inf, LETTER_FLOOR)
+               for sure in pointing.letters.values()) / len(pointing.letters)
+    if line < LINE_ALIGN_MIN or _strip_marks(pointing.text) != _strip_marks(first):  # never: letters, spaces, signs stay
+        return MarkDecoding(first, line)
+    return MarkDecoding(pointing.text, line, len(pointing.marks), True)
+
+
+# Experimental, for DEV arms only (not in the CLI): ``doc.options["crnn"]["pointed_letters"]``, or else the environment
+# variable HEOCR_POINTED_LETTERS, is "keep" (the default, arm C: the pointed reader never changes a letter), "union" (arm CU:
+# C, plus on pages where the probe found marks the modern line reader's own dagesh, ``union_dagesh``) or "arbitrate" (arm
+# CA): on a page where the probe found marks, the pointed reader's own reading of a line (letters and marks, the pointing
+# prior applied) is taken in place of the marks put onto the first reading where all of these hold:
+POINTED_CONFIDENCE_MARGIN = 0.05  # (a) its confidence beats the first reading's (0-1: the modern line reader's, or
+                                  #     Tesseract's mean word confidence / 100) by more than this, as in 28290eb, which
+                                  #     also never took a reading that changes figures, loses a comparison sign or reads a
+                                  #     mostly Latin line, nor one of a line with print the pointed model cannot write
+POINTED_ARBITRATE_SURE = 0.9      # (b) its own confidence is at least this
+POINTED_ARBITRATE_LETTERS = 1     # (c) its Hebrew letters (marks aside) are as many as the first reading's, give or take this
+POINTED_LETTERS = ("keep", "arbitrate", "union")
+_DAGESH, _RAFE = "\u05bc", "\u05bf"
+_NO_DAGESH = "חע"
+
+
+def pointed_letters(doc) -> str:
+    """``keep``, ``arbitrate`` or ``union`` (see ``POINTED_LETTERS``); anything else is ``keep``."""
+    import os
+
+    mode = (doc.options.get("crnn") or {}).get("pointed_letters") or os.environ.get("HEOCR_POINTED_LETTERS") or "keep"
+    return mode if mode in POINTED_LETTERS else "keep"
+
+
+def _letters(text: str) -> str:
+    """The Hebrew letters of a text (U+05D0-U+05EA, after NFD), without marks, punctuation, spaces or maqaf."""
+    return "".join(_HEBREW_LETTER.findall(unicodedata.normalize("NFD", text)))
+
+
+def arbitrated(pointed, text: str, sure: float | None, second) -> bool:
+    """Whether, in the "arbitrate" arm, the pointed reader's own reading ``second`` of a line replaces the line first read as
+    ``text`` with confidence ``sure`` (conditions a to c of ``POINTED_LETTERS``)."""
+    return (second is not None and bool(second.text.strip()) and second.text != text and bool(text.strip())
+            and sure is not None and second.confidence is not None
+            and second.confidence > sure + POINTED_CONFIDENCE_MARGIN                                   # (a)
+            and second.confidence >= POINTED_ARBITRATE_SURE                                             # (b)
+            and abs(len(_letters(second.text)) - len(_letters(text))) <= POINTED_ARBITRATE_LETTERS      # (c)
+            and not figures_differ(text, second.text) and not comparison_lost(text, second.text)
+            and not mostly_latin(text, second.text) and not _unwritable_for(pointed, text))
+
+
+def _clusters(text: str) -> list[tuple[int, int]]:
+    """The spans of each character with the marks that follow it."""
+    spans = []
+    for i, char in enumerate(text):
+        if unicodedata.category(char).startswith("M") and spans:
+            spans[-1] = (spans[-1][0], i + 1)
+        else:
+            spans.append((i, i + 1))
+    return spans
+
+
+def union_dagesh(text: str, modern: str | None) -> tuple[str, int]:
+    """Arm CU: ``text`` with the modern line reader's own dagesh (its reading ``modern`` of the same line) on each Hebrew letter
+    where the two readings' letters match (difflib over the Hebrew letters alone, as markhead's tools/union_dagesh.py), unless
+    that letter has a dagesh or a rafe already or is het or ayin. Only dagesh is added; every other character stays as it is.
+    Returns the text and the dagesh added."""
+    if not modern:
+        return text, 0
+    own, theirs = _clusters(text), _clusters(modern)
+    mine = [k for k, (a, _) in enumerate(own) if "\u05d0" <= text[a] <= "\u05ea"]
+    seen = [k for k, (a, _) in enumerate(theirs) if "\u05d0" <= modern[a] <= "\u05ea"]
+    add = set()
+    for a, b, size in SequenceMatcher(None, "".join(modern[theirs[k][0]] for k in seen),
+                                      "".join(text[own[k][0]] for k in mine), autojunk=False).get_matching_blocks():
+        for j in range(size):
+            start, end = theirs[seen[a + j]]
+            at, stop = own[mine[b + j]]
+            if (_DAGESH in modern[start + 1:end] and text[at] not in _NO_DAGESH
+                    and _DAGESH not in text[at + 1:stop] and _RAFE not in text[at + 1:stop]):
+                add.add(mine[b + j])
+    if not add:
+        return text, 0
+    pieces = []
+    for k, (a, b) in enumerate(own):
+        pieces.append(text[a] + "".join(sorted(text[a + 1:b] + _DAGESH, key=unicodedata.combining)) if k in add else text[a:b])
+    out = "".join(pieces)
+    return (out, len(add)) if _strip_marks(out) == _strip_marks(text) else (text, 0)
+
+
+def marks_onto(pointed, crops, texts, sure=None, *, arbitrate=False, modern=None) -> tuple[list[str], dict]:
+    """``constrained_marks`` for each line: its text (the first reading where nothing was taken), and the counts. With
+    ``arbitrate``, the pointed reader's own reading where ``arbitrated`` against ``sure``, each line's first confidence.
+    With ``modern``, each line's modern line reader's reading (or None), its dagesh too (``union_dagesh``)."""
+    crops, texts = list(crops), list(texts)
+    frames = pointed.frames_many(crops, convention_evidence=texts) if texts else []
+    decoded = [constrained_marks(text, line, pointed.alphabet) for text, line in zip(texts, frames, strict=True)]
+    scores = [d.score for d in decoded if d.score is not None]
+    taken = sum(d.taken for d in decoded)
+    out = [d.text for d in decoded]
+    counts = {"lines_constrained": taken, "lines_left": len(decoded) - taken, "marks_added": sum(d.marks for d in decoded),
+              "mean_align": round(sum(scores) / len(scores), 4) if scores else None}
+    if arbitrate and texts:
+        seconds = pointed.read_many(crops, alternatives=False, convention_evidence=texts)
+        chosen = [i for i, (text, first, second) in enumerate(zip(texts, sure or [None] * len(texts), seconds, strict=True))
+                  if arbitrated(pointed, text, first, second)]
+        for i in chosen:
+            out[i] = seconds[i].text
+        counts["lines_arbitrated"] = len(chosen)
+    if modern is not None:
+        added = [union_dagesh(text, other) for text, other in zip(out, modern, strict=True)]
+        out = [text for text, _ in added]
+        counts["dagesh_added"] = sum(n for _, n in added)
+    return out, counts
+
+
+def _set_line_texts(changes) -> int:
+    """Put new texts on lines, ``(block, line, text)`` each, and the blocks' text and flags after them. Returns the change in
+    character count."""
+    from heocr.textflags import text_flags
+
+    blocks = {}
+    for block, line, text in changes:
+        if text == line.text:
+            continue
+        blocks.setdefault(id(block), (block, block.text))
+        if line.words is not None and line._word_source is None:
+            line._word_source = line.text
+        line.text = text
+        line._align_words()
+    difference = 0
+    for block, original in blocks.values():
+        block.text = "\n".join(line.text for line in block.lines)
+        difference += sum(not c.isspace() for c in block.text) - sum(not c.isspace() for c in original)
+        stale = set(text_flags(original))
+        block.flags[:] = [flag for flag in block.flags if flag not in stale] + text_flags(block.text)
+    return difference
+
+
+def _reread_flag(doc, before, after) -> None:
+    if any(a != b for a, b in zip(before, after, strict=True)) and "pointed_lines_reread" not in doc.flags:
+        doc.flags.append("pointed_lines_reread")
+
+
+def pointed_lines(doc, reader, readings):
+    """Partly pointed prose: which lines of a page read by the modern reader the pointed reader adds marks to, when the page
+    probe did not find marks. A page that points only some words never reaches the pointed model by the page sample
+    (``routes.detect_pointed``), and the modern reader misses lone marks. Where ``POINTED_PAGE_LINES`` lines show marks every
+    line of the page is read again, else only those lines. Returns the pointed reader and the lines, or None (not this reader,
+    turned off, no marked line, or the pointed model not here)."""
     from heocr.models import LINE_READER
 
     if (getattr(reader, "sha256", None) != LINE_READER.sha256 or getattr(reader, "convention_aware", False) is True
             or (doc.options.get("crnn") or {}).get("pointed_lines") is False):
-        return readings
+        return None
     marked = [i for i, reading in enumerate(readings)
               if reading is not None and len(_POINT.findall(reading.text)) >= POINTED_LINE_MARKS]
     if not marked:
-        return readings
+        return None
     if len(marked) >= POINTED_PAGE_LINES:
         marked = [i for i, reading in enumerate(readings) if reading is not None]
     pointed = _local_pointed_reader(doc)
+    return None if pointed is None else (pointed, marked)
+
+
+# One page path for all print. With the default model and the pointed line reader here, every page read by OCR is probed:
+# a few of its lines are read by the pointed reader, and where marks appear the pointed model's frames of every line give
+# that line's marks (``constrained_marks``). The raster sample before the pages are read (``routes.detect_pointed``) no
+# longer switches the document; it missed most phone photos.
+POINTED_PROBE_LINES = 5          # lines spread evenly over the page's OCR text lines, read by the pointed reader first
+POINTED_PROBE_LINE_LETTERS = 3   # a line with fewer Hebrew letters is not probed (page numbers, rules, specks)
+# Marks appear when the probe readings hold routes.POINTED_MIN_LETTERS letters at routes.POINTED_MIN_DENSITY (the
+# raster sample's and the line-crop route's own numbers), or when partly pointed prose shows in a few lines:
+POINTED_PARTIAL_MARKS = 3        # a probe line with this many pointed letters ...
+POINTED_PARTIAL_LINES = 2        # ... in this many of the probe lines
+_HEBREW_LETTER = re.compile("[\u05d0-\u05ea]")
+
+
+def _pointed_letters(text: str) -> int:
+    from heocr.ocr.routes import point_density
+
+    letters, density = point_density(text)
+    return round(letters * density)
+
+
+def _probe_indexes(texts) -> list[int]:
+    """At most ``POINTED_PROBE_LINES`` lines, evenly spread over those with enough Hebrew letters."""
+    eligible = [i for i, text in enumerate(texts) if len(_HEBREW_LETTER.findall(text)) >= POINTED_PROBE_LINE_LETTERS]
+    if len(eligible) <= POINTED_PROBE_LINES:
+        return eligible
+    step = (len(eligible) - 1) / (POINTED_PROBE_LINES - 1)
+    return [eligible[round(k * step)] for k in range(POINTED_PROBE_LINES)]
+
+
+def marks_appear(readings) -> tuple[bool, dict]:
+    """Whether the probe readings show pointed print, and their counts (the page signal)."""
+    from heocr.ocr.routes import POINTED_MIN_DENSITY, POINTED_MIN_LETTERS, point_density
+
+    texts = [reading.text for reading in readings if reading is not None]
+    letters, density = point_density(" ".join(texts))
+    partial = sum(_pointed_letters(text) >= POINTED_PARTIAL_MARKS for text in texts)
+    found = letters >= POINTED_MIN_LETTERS and density >= POINTED_MIN_DENSITY or partial >= POINTED_PARTIAL_LINES
+    return found, {"probe_lines": len(readings), "probe_letters": letters, "probe_density": round(density, 4),
+                   "probe_marked_lines": partial}
+
+
+def _pointed_pass_on(doc) -> bool:
+    from heocr.contract import time_up
+
+    return (getattr(doc, "_pointed_pass", False) is True and (doc.options.get("crnn") or {}).get("pointed_lines") is not False
+            and not time_up(doc))
+
+
+def probe_page(doc, crop, texts):
+    """The page probe. ``crop(i)``: line i's image; ``texts``: per line, its first reading. Returns the pointed reader and the
+    page signal where marks appear, else None (the probe did not run, or marks did not appear: then nothing changes)."""
+    if not texts or not _pointed_pass_on(doc):
+        return None
+    probe = _probe_indexes(texts)
+    if not probe:
+        return None
+    pointed = _local_pointed_reader(doc)
     if pointed is None:
-        return readings
-    again = pointed.read_many([image.crop(boxes[i]) for i in marked], alternatives=False)
-    out = list(readings)
-    taken = 0
-    for i, second in zip(marked, again, strict=True):
-        if second is not None and second.text != out[i].text and _letters(second.text) == _letters(out[i].text):
-            out[i] = out[i]._replace(text=second.text, left=None, words=None, scored=None)
-            taken += 1
-    if taken and "pointed_lines_reread" not in doc.flags:
-        doc.flags.append("pointed_lines_reread")
-    return out
+        return None
+    found, signal = marks_appear(pointed.read_many([crop(i) for i in probe], alternatives=False,
+                                                   convention_evidence=[texts[i] for i in probe]))
+    return (pointed, signal) if found else None
+
+
+def _modern_readings(doc, crops, texts) -> list[str | None]:
+    """Arm CU on a page Tesseract read alone: the modern line reader's (the bundled reader of the default model) reading of
+    each line, or None."""
+    reader = line_reader_for(doc, "heocr_modern_measured")
+    if reader is None:
+        return [None] * len(texts)
+    return [None if reading is None else reading.text for reading in reader.read_many(crops, alternatives=False)]
+
+
+def pointed_page(doc, crop, texts, sure=None) -> tuple[list[str], dict | None]:
+    """The page probe, then where marks appear every line's marks from the pointed model's frames (``marks_onto``). ``sure``:
+    each line's first confidence (0-1 or None), for the "arbitrate" arm only. Returns each line's text (the first reading
+    where nothing changed) and the page signal (None where nothing ran)."""
+    texts = list(texts)
+    probed = probe_page(doc, crop, texts)
+    if probed is None:
+        return texts, None
+    pointed, signal = probed
+    mode, crops = pointed_letters(doc), [crop(i) for i in range(len(texts))]
+    modern = _modern_readings(doc, crops, texts) if mode == "union" else None
+    out, counts = marks_onto(pointed, crops, texts, sure, arbitrate=mode == "arbitrate", modern=modern)
+    signal.update(lines=len(texts), **counts)
+    _reread_flag(doc, texts, out)
+    return out, signal
+
+
+def pointed_pieces(doc, image, pieces, read) -> tuple[list, dict | None]:
+    """``pointed_page`` on a photo read piece by piece by Tesseract alone (the default model): the first reading is
+    Tesseract's line. Each cut is the one ``read_pieces`` gives the line model: the piece straightened and level as
+    photographed, since a piece's box is not a straight crop of the photo (it may lean or bend). Returns ``read`` with the
+    marks added, and the page signal."""
+    from dataclasses import replace
+    from statistics import median
+
+    from heocr.ocr import pieces as found
+    from heocr.ocr.tesseract import OcrWord
+
+    if not read or not _pointed_pass_on(doc):
+        return read, None
+    gray = image.convert("L")
+    paper = int(median(gray.resize((32, 32)).tobytes()))
+
+    def crop(k):
+        i = read[k][1]
+        return found.cut(gray, pieces[i], found._near(pieces, i), paper)[0]
+
+    texts, signal = pointed_page(doc, crop, [line.text for line, _ in read],
+                                 [sum(line.confidences) / len(line.confidences) / 100 if line.confidences else None for line, _ in read])
+    if signal is None:
+        return read, None
+    out = []
+    for (line, i), text in zip(read, texts, strict=True):
+        if text == line.text or any(word.inserted for word in line.words):
+            out.append((line, i))
+            continue
+        parts = text.split()
+        if len(parts) == len(line.words):  # each word keeps its box and confidence
+            words = [replace(word, text=a, unconfirmed=word.unconfirmed and _strip_marks(a) == _strip_marks(word.text))
+                     for a, word in zip(parts, line.words, strict=True)]
+        else:  # an arbitrated reading ("arbitrate" arm) with other words: they share the line's box by their length, the first on the right
+            x0, y0, x1, y1 = line.bbox
+            sure = sum(line.confidences) / len(line.confidences) if line.confidences else 0.0
+            unit, right, words = (x1 - x0) / sum(len(a) + 1 for a in parts), x1, []
+            for a in parts:
+                words.append(OcrWord(a, [right - len(a) * unit, y0, right, y1], sure))
+                right -= (len(a) + 1) * unit
+            text = " ".join(parts)
+        out.append((replace(line, text=text, confidences=[word.confidence for word in words], words=words), i))
+    return out, signal
+
+
+def pointed_blocks(doc, blocks, image, scale: float) -> tuple[int, dict | None]:
+    """``pointed_page`` on the text blocks of a page Tesseract read alone (no line model): a scan page the line reader does
+    not read, or a photo read whole. Returns the change in character count and the page signal."""
+    lines = [(block, line) for block in blocks if block.lines and block.source == "ocr" and block.kind == "text"
+             for line in block.lines]
+    if not lines or not _pointed_pass_on(doc):
+        return 0, None
+    boxes = [line_box(image, line.bbox, scale, CROP_MARGIN_X, CROP_MARGIN_Y) for _, line in lines]
+    keep = [k for k, (x0, y0, x1, y1) in enumerate(boxes) if x0 < x1 and y0 < y1]
+    if not keep:
+        return 0, None
+    texts, signal = pointed_page(doc, lambda j: image.crop(boxes[keep[j]]), [lines[k][1].text for k in keep],
+                                 [_sureness(lines[k][1]) / 100 for k in keep])
+    if signal is None:
+        return 0, None
+    return _set_line_texts((*lines[k], text) for k, text in zip(keep, texts, strict=True) if not lines[k][1]._inserted), signal
 
 
 def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None) -> int:
@@ -789,7 +1126,9 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
     if getattr(reader, "convention_aware", False) is True:
         options["convention_evidence"] = [line.text for block, _ in work for line in block.lines]
     everything = reader.read_many([image.crop(box) for _, boxes in work for box in boxes], **options)  # one pass over the page's lines
-    everything = pointed_lines(doc, reader, image, [box for _, boxes in work for box in boxes], everything)
+    flat = [box for _, boxes in work for box in boxes]
+    doc._pointed_probe = None
+    marks = _pointed_plan(doc, reader, image, flat, [line for block, _ in work for line in block.lines], everything)
     position = 0
     for block, boxes in work:
         readings = everything[position:position + len(boxes)]
@@ -868,7 +1207,48 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
                     punctuation.consider(block, line, image, box)
     if punctuation is not None:
         difference += punctuation.apply(max(1, round(scale * 72)))
+    if marks is not None:  # last, on the lines as they now read: the marks go onto those letters
+        difference += _mark_page_lines(doc, marks, [(block, line) for block, _ in work for line in block.lines], image, flat)
     return difference
+
+
+def _pointed_plan(doc, reader, image, boxes, lines, readings):
+    """Before a page read by the modern line reader is settled: whether the pointed reader will add marks to its lines, and
+    to which. The page probe reads with the modern reader's reading of each line as the first one, or Tesseract's line where
+    it had none; where it finds no marks, the lines in which the modern reader saw niqqud (``pointed_lines``). Returns the
+    pointed reader, the lines, the probe's signal, the lines' first confidences and their modern readings (the last three None
+    for the older rule), or None."""
+    from heocr.models import LINE_READER
+
+    if getattr(reader, "sha256", None) != LINE_READER.sha256 or getattr(reader, "convention_aware", False) is True:
+        return None
+    texts = [reading.text if reading is not None else line.text for line, reading in zip(lines, readings, strict=True)]
+    probed = probe_page(doc, lambda i: image.crop(boxes[i]), texts)
+    if probed is not None:
+        sure = [reading.confidence if reading is not None else _sureness(line) / 100
+                for line, reading in zip(lines, readings, strict=True)]
+        return probed[0], list(range(len(lines))), probed[1], sure, [reading and reading.text for reading in readings]
+    older = pointed_lines(doc, reader, readings)
+    return None if older is None else (*older, None, None, None)
+
+
+def _mark_page_lines(doc, plan, lines, image, boxes) -> int:
+    """``marks_onto`` the settled lines of the plan (``_pointed_plan``). Returns the change in character count."""
+    from heocr.contract import time_up
+
+    pointed, chosen, signal, sure, modern = plan
+    texts = [lines[i][1].text for i in chosen]
+    mode = pointed_letters(doc) if signal is not None else "keep"  # the older rule (no probe signal) is always arm C
+    if time_up(doc):
+        out, counts = texts, {"lines_constrained": 0, "lines_left": len(texts), "marks_added": 0, "mean_align": None}
+    else:
+        out, counts = marks_onto(pointed, [image.crop(boxes[i]) for i in chosen], texts, sure, arbitrate=mode == "arbitrate",
+                                 modern=[modern[i] for i in chosen] if mode == "union" else None)
+    if signal is not None:
+        signal.update(lines=len(lines), **counts)
+        doc._pointed_probe = signal
+    _reread_flag(doc, texts, out)
+    return _set_line_texts((*lines[i], text) for i, text in zip(chosen, out, strict=True))
 
 
 def read_pieces(doc, image, pieces, read, scale: float) -> list:

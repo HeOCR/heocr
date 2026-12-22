@@ -10,6 +10,7 @@ from unittest import mock
 
 import heocr
 from heocr import xlsx
+from tests.synth.pptx import chart_space
 from tests.synth.xlsx import Sheet, Workbook, c, row
 
 
@@ -27,10 +28,10 @@ def tables(doc):
     return [b for b in doc.blocks if b.kind == "table"]
 
 
-# Styles: 0 General, 1 #,##0.00, 2 0%, 3 short date (14), 4 custom ₪ amount, 5 custom Hebrew long date, 6 fraction (unknown), 7 time.
+# Styles: 0 General, 1 #,##0.00, 2 0%, 3 short date (14), 4 custom ₪ amount, 5 custom Hebrew long date, 6 a condition (unknown), 7 time.
 STYLED = Workbook(
     strings=["שם", "סכום", "תאריך", "אחוז"],
-    num_fmts={164: '#,##0 "₪"', 165: "[$-40D]d mmmm yyyy", 166: "# ?/?"},
+    num_fmts={164: '#,##0 "₪"', 165: "[$-40D]d mmmm yyyy", 166: "[>100]0;0"},
     xfs=[0, 4, 9, 14, 164, 165, 166, 20],
 )
 
@@ -118,6 +119,22 @@ class ValueTest(unittest.TestCase):
         cell = tables(extract(book))[0].cells[0][0]
         self.assertEqual((cell.text, cell.flags), ("1.25", ["number_format_unknown"]))
 
+    def test_text_cells_use_the_text_section_of_their_format(self) -> None:
+        book = Workbook(strings=["סוד", "אבג"], num_fmts={164: ";;;", 165: '0;-0;0;"פריט: "@', 166: '"שם: "@'}, xfs=[0, 164, 165, 166],
+                        sheets=[Sheet("א", rows=[row(1, [
+                            c("A1", 0, t="s", s=1), c("B1", 1, t="s", s=2), c("C1", 1, t="s", s=3), c("D1", inline="דלת", s=2),
+                            c("E1", "גימל", t="str", f='"גימל"', s=3), c("F1", 5, s=2), c("G1", 1, t="s"), c("H1", 1, t="s", s=1),
+                        ])])])
+        doc = extract(book)
+        # ";;;" hides a cell in Excel, but has no "@": the text is kept, never dropped.
+        self.assertEqual(grid(tables(doc)[0]), [["סוד", "פריט: אבג", "שם: אבג", "פריט: דלת", "שם: גימל", "5", "אבג", "אבג"]])
+
+    def test_builtin_accounting_formats_without_a_currency_symbol(self) -> None:
+        book = Workbook(xfs=[0, 41, 43], sheets=[Sheet("א", rows=[row(1, [
+            c("A1", "1234.5", s=1), c("B1", "-1234.5", s=1), c("C1", "1234.5", s=2), c("D1", "-1234.5", s=2),
+        ])])])
+        self.assertEqual(grid(tables(extract(book))[0]), [[" 1,235 ", " (1,235)", " 1,234.50 ", " (1,234.50)"]])
+
     def test_the_1904_date_system(self) -> None:
         book = Workbook(date1904=True, xfs=[0, 14], sheets=[Sheet("א", rows=[row(1, [c("A1", "44880", s=1)])])])
         self.assertEqual(grid(tables(extract(book))[0]), [["16/11/2026"]])
@@ -131,6 +148,18 @@ class FormatTest(unittest.TestCase):
             (8500000, "[$₪-40D] #,##0.00", "₪ 8,500,000.00"), (1234.5, "#,##0.00_);[Red](#,##0.00)", "1,234.50 "),
             (46342, "yyyy-mm-dd", "2026-11-16"), (46342.75, "dd/mm/yyyy h:mm", "16/11/2026 18:00"), (46342, "d-mmm-yy", "16-Nov-26"),
             (0.5, "h:mm AM/PM", "12:00 PM"), (61, "dd/mm/yyyy", "01/03/1900"), (46342, "dddd", "Monday"),
+            # accounting: "* " fills and "_-" pads, the zero section is a dash
+            (1234.5, '_-* #,##0.00_-;-* #,##0.00_-;_-* "-"??_-;_-@_-', " 1,234.50 "), (-1234.5, '_-* #,##0.00_-;-* #,##0.00_-;_-* "-"??_-;_-@_-', "-1,234.50 "),
+            (0, '_-* #,##0.00_-;-* #,##0.00_-;_-* "-"??_-;_-@_-', " - "), (5, "+0;-0;0", "+5"), (-5, "+0;-0;0", "-5"), (-0.256, "0.0%", "-25.6%"),
+            # thousands scaling, scientific, fractions, elapsed time
+            (1234.5, "#,##0.0,", "1.2"), (1234567, '#,##0,,"M"', "1M"), (12345678, "#,##0,", "12,346"),
+            (1234567, "0.00E+00", "1.23E+06"), (0.000123, "0.00E+00", "1.23E-04"), (999999, "0.0E+0", "1.0E+6"), (0, "0.0E+0", "0.0E+0"),
+            (0.5, "# ?/?", "1/2"), (1.5, "# ?/?", "1 1/2"), (2, "# ?/?", "2"), (3.14159, "# ??/??", "3 14/99"), (1.25, "# ?/8", "1 2/8"), (0.25, "?/?", "1/4"),
+            (1.5, "[h]:mm", "36:00"), (0.0105, "[m]:ss", "15:07"), (0.5, "h:mm", "12:00"),
+            # a literal after General; "#" places keep the decimal point; a colour before elapsed time
+            (5, 'General" יח\'"', "5 יח'"), (-5, 'General" יח\'"', "-5 יח'"), (5, '"סך: "General', "סך: 5"),
+            (12, "0.##", "12."), (1234, "#,##0.##", "1,234."), (12.5, "0.##", "12.5"), (0.5, "#.##", ".5"),
+            (1.5, "[Red][h]:mm", "36:00"), (1.5, "[$-40D][h]:mm", "36:00"),
         ]
         for value, code, expected in cases:
             with self.subTest(code=code, value=value):
@@ -144,10 +173,41 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(xlsx.format_number(serial, "hh:mm:ss"), "11:47:54")
 
     def test_codes_beyond_the_renderer(self) -> None:
-        for value, code in ((1.25, "# ?/?"), (12345678, "#,##0,"), (5, "[>100]0;0"), (1.5, "[h]:mm"), (1e5, "0.00E+00"), (0.5, "dd/mm/yyyy"), (60, "dd/mm/yyyy")):
+        for value, code in ((5, "[>100]0;0"), (0.5, "dd/mm/yyyy"), (60, "dd/mm/yyyy"), (1.5, "##0.0E+0"), (0.3, "# ?/?? ?")):
             with self.subTest(code=code):
                 with self.assertRaises(xlsx._Unknown):
                     xlsx.format_number(value, code)
+
+
+class SplitTablesTest(unittest.TestCase):
+    def book(self, merges=()):
+        return Workbook(sheets=[Sheet("א", merges=list(merges), rows=[
+            row(1, [c("A1", inline="שם"), c("B1", inline="סכום")]), row(2, [c("A2", inline="א"), c("B2", 1)]),
+            row(5, [c("A5", inline="תאריך"), c("B5", inline="ערך"), c("C5", inline="הערה")]), row(6, [c("A6", inline="ב"), c("B6", 2), c("C6", 3)]),
+            row(9, [c("D9", inline="סוף")]),
+        ])])
+
+    def test_default_is_one_table(self) -> None:
+        found = tables(extract(self.book()))
+        self.assertEqual(len(found), 1)
+        self.assertEqual(len(found[0].cells), 5)
+
+    def test_split_at_empty_rows(self) -> None:
+        found = tables(extract(self.book(), xlsx_split_tables=True))
+        self.assertEqual([grid(t) for t in found], [[["שם", "סכום"], ["א", "1"]], [["תאריך", "ערך", "הערה"], ["ב", "2", "3"]], [["סוף"]]])
+        self.assertTrue(all("split_at_empty_rows" in t.flags for t in found))
+
+    def test_a_merge_across_a_gap_keeps_its_rows_together(self) -> None:
+        found = tables(extract(self.book(["A2:A5"]), xlsx_split_tables=True))
+        self.assertEqual(len(found), 2)
+        self.assertEqual(len(found[0].cells), 4)
+
+    def test_off_by_default_is_byte_identical(self) -> None:
+        self.assertEqual(extract(self.book()).to_json(), extract(self.book(), xlsx_split_tables=False).to_json())
+
+    def test_a_sheet_without_a_gap_is_unchanged(self) -> None:
+        book = Workbook(sheets=[Sheet("א", rows=[row(1, [c("A1", 1)]), row(2, [c("A2", 2)])])])
+        self.assertEqual(extract(book).to_json(), extract(book, xlsx_split_tables=True).to_json())
 
 
 class MergeAndHiddenTest(unittest.TestCase):
@@ -227,6 +287,9 @@ class AroundTheGridTest(unittest.TestCase):
         self.assertEqual([(b.text, b.note_id) for b in comments], [("לבדוק את הסכום", "א!A1")])
         self.assertEqual([b.text for b in doc.blocks if b.role == "header"], ["משרד האוצר  מכרז 5/2026"])
         self.assertEqual([b.text for b in doc.blocks if b.role == "footer"], ["עמוד  מתוך"])
+        # A font colour (&K with RGB hex or a theme colour and tint) is a code, not text.
+        coloured = Workbook(sheets=[Sheet("א", rows=[row(1, [c("A1", 1)])], header="&L&KFF0000סודי&R&K01+000דוח &KFFFFFF1234")])
+        self.assertEqual([b.text for b in extract(coloured).blocks if b.role == "header"], ["סודי  דוח 1234"])
         self.assertEqual(sorted(u.reason for u in doc.unread), ["chart_not_read", "xlsx_drawing_not_read"])
         body, _, rest = doc.text.partition("--- Comments ---")
         self.assertNotIn("לבדוק", body)
@@ -288,3 +351,80 @@ class LibreOfficeXlsxTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _box(row_, col, *paragraphs: str) -> str:
+    body = "".join(f"<a:p><a:r><a:t>{p}</a:t></a:r></a:p>" for p in paragraphs)
+    return (f"<xdr:twoCellAnchor><xdr:from><xdr:col>{col}</xdr:col><xdr:row>{row_}</xdr:row></xdr:from>"
+            f"<xdr:to><xdr:col>{col + 2}</xdr:col><xdr:row>{row_ + 2}</xdr:row></xdr:to>"
+            f"<xdr:sp><xdr:txBody><a:bodyPr/>{body}</xdr:txBody></xdr:sp></xdr:twoCellAnchor>")
+
+
+class DrawingTextTest(unittest.TestCase):
+    def test_text_boxes_are_read_in_sheet_order_and_pictures_stay_unread(self) -> None:
+        picture = "<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:row>0</xdr:row></xdr:from><xdr:pic/></xdr:twoCellAnchor>"
+        group = ('<xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:row>5</xdr:row></xdr:from><xdr:grpSp>'
+                 '<xdr:sp><xdr:txBody><a:p><a:r><a:t>בתוך קבוצה</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:grpSp></xdr:twoCellAnchor>')
+        doc = extract(Workbook(sheets=[Sheet(
+            "א", rows=[row(1, [c("A1", 1)])], drawing=True,
+            drawing_xml=_box(20, 1, "הערה תחתונה") + picture + _box(2, 3, "כותרת עליונה", "שורה שנייה") + group,
+        )]))
+        boxes = [b for b in doc.blocks if "from_drawing" in b.flags]
+        self.assertEqual([b.text for b in boxes], ["כותרת עליונה\nשורה שנייה", "בתוך קבוצה", "הערה תחתונה"])
+        self.assertTrue(all(b.role == "textbox" and b.direction == "rtl" for b in boxes))
+        self.assertEqual([u.reason for u in doc.unread], ["xlsx_drawing_not_read"])
+        self.assertIn("1 drawings", doc.unread[0].detail)
+
+    def test_anchors_inside_alternate_content_are_read_or_recorded(self) -> None:
+        # Excel wraps whole anchors in mc:AlternateContent for newer features: form controls (a14), chartex charts (cx1).
+        wrap = ('<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+                '<mc:Choice Requires="{}">{}</mc:Choice><mc:Fallback/></mc:AlternateContent>').format
+        chartex = ('<xdr:twoCellAnchor><xdr:from><xdr:col>4</xdr:col><xdr:row>8</xdr:row></xdr:from><xdr:graphicFrame macro="">'
+                   '<a:graphic><a:graphicData><cx:chart xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" r:id="rIdX"/>'
+                   '</a:graphicData></a:graphic></xdr:graphicFrame></xdr:twoCellAnchor>')
+        doc = extract(Workbook(sheets=[Sheet(
+            "א", rows=[row(1, [c("A1", 1)])], drawing=True, drawing_xml=wrap("a14", _box(2, 1, "תווית בדויה")) + wrap("cx1", chartex),
+        )]))
+        self.assertEqual([b.text for b in doc.blocks if "from_drawing" in b.flags], ["תווית בדויה"])
+        self.assertEqual([u.reason for u in doc.unread], ["xlsx_drawing_not_read"])
+        self.assertIn("1 drawings", doc.unread[0].detail)
+
+    def test_only_text_boxes_leave_nothing_unread(self) -> None:
+        doc = extract(Workbook(sheets=[Sheet("א", rows=[row(1, [c("A1", 1)])], drawing=True, drawing_xml=_box(2, 1, "תיבה"))]))
+        self.assertEqual(doc.unread, [])
+
+    def test_a_sheet_whose_only_text_is_a_text_box_is_not_flagged_without_text(self) -> None:
+        doc = extract(Workbook(sheets=[Sheet("א", drawing=True, drawing_xml=_box(2, 1, "הודעה בדויה"))]))
+        self.assertEqual([b.text for b in doc.blocks if "from_drawing" in b.flags], ["הודעה בדויה"])
+        self.assertNotIn("no_text", doc.flags)
+
+    def test_chart_titles_are_read_and_the_chart_data_stays_with_the_cells(self) -> None:
+        chart = ('<xdr:twoCellAnchor><xdr:from><xdr:col>4</xdr:col><xdr:row>1</xdr:row></xdr:from><xdr:graphicFrame macro="">'
+                 '<a:graphic><a:graphicData><c:chart r:id="rIdG"/></a:graphicData></a:graphic></xdr:graphicFrame></xdr:twoCellAnchor>')
+        doc = extract(Workbook(sheets=[Sheet(
+            "א", rows=[row(1, [c("A1", 1)])], drawing=True, drawing_xml=chart,
+            chart_xml=chart_space("הכנסות לפי רבעון", ["א", "ב"], {"סכום": ["1", "2"]}, axis="רבעון"),
+        )]))
+        charts = [b for b in doc.blocks if "from_chart" in b.flags]
+        self.assertEqual([b.text for b in charts], ["הכנסות לפי רבעון", "רבעון"])
+        self.assertEqual(doc.unread, [])
+
+    def test_a_chart_sheet_gives_its_titles_and_its_own_table(self) -> None:
+        doc = extract(Workbook(chart_sheets=["גרף"], chart_sheet_charts={"גרף": chart_space("מגמה שנתית", ["2024", "2025"], {"סכום": ["7", "9"]})}))
+        self.assertEqual([b.text for b in doc.blocks if b.kind == "heading"], ["גרף"])
+        self.assertEqual([b.text for b in doc.blocks if "from_chart" in b.flags and b.kind == "text"], ["מגמה שנתית"])
+        table = next(b for b in doc.blocks if "from_chart" in b.flags and b.kind == "table")
+        self.assertEqual(grid(table), [["", "סכום"], ["2024", "7"], ["2025", "9"]])
+        self.assertEqual(doc.unread, [])
+
+    def test_the_drawing_text_of_hidden_sheets_is_flagged_hidden(self) -> None:
+        chart = chart_space("גרף מוסתר בדוי", ["2024"], {"סכום": ["7"]})
+        doc = extract(Workbook(
+            sheets=[Sheet("נסתר", state="hidden", rows=[row(1, [c("A1", 1)])], drawing=True, drawing_xml=_box(2, 1, "תיבה בדויה"))],
+            chart_sheets=["גרף"], chart_sheet_charts={"גרף": chart}, chart_sheet_states={"גרף": "hidden"},
+        ))
+        drawn = [b for b in doc.blocks if {"from_drawing", "from_chart"} & set(b.flags)]
+        self.assertEqual(len(drawn), 3)  # the text box, the chart title and the chart's table
+        self.assertEqual([b.text for b in doc.blocks if b.kind == "heading"], ["נסתר", "גרף"])
+        self.assertTrue(all("hidden_sheet" in b.flags for b in drawn + [b for b in doc.blocks if b.kind == "heading"]))
+        self.assertIn("hidden_sheets_read", doc.flags)
