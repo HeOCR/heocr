@@ -423,6 +423,39 @@ class DocxRobustnessTest(unittest.TestCase):
             [["כותרת א", "כותרת ב"], ["שורה א1", "שורה א2"], ["שורה ב1", "שורה ב2"], ["שורה ג1", "שורה ג2"]],
         )
 
+    @staticmethod
+    def box(content: str, fill: str = "") -> str:
+        sppr = f'<wps:spPr><a:solidFill><a:srgbClr val="{fill}"/></a:solidFill></wps:spPr>' if fill else ""
+        return (
+            "<w:r><w:drawing><wp:anchor><a:graphic><a:graphicData>"
+            f"<wps:wsp>{sppr}<wps:txbx><w:txbxContent>{content}</w:txbxContent></wps:txbx></wps:wsp>"
+            "</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"
+        )
+
+    def test_text_box_or_image_in_a_paragraph_without_visible_text_is_read(self) -> None:
+        hidden_mark = para(self.box(para("תיבה גלויה"))).replace("<w:pPr>", "<w:pPr><w:rPr><w:vanish/></w:rPr>", 1)
+        hidden_run = para(run("הערה", hidden=True), self.box(para("תיבה שנייה")))
+        hidden_image = para(run("הערה", hidden=True), IMAGE)
+        doc = heocr.extract(Docx(body=[hidden_mark, hidden_run, hidden_image, para("אחרי")]).build(), ocr=False)
+        self.assertEqual([(b.kind, b.text) for b in doc.blocks],
+                         [("text", "תיבה גלויה"), ("text", "תיבה שנייה"), ("figure", ""), ("text", "אחרי")])
+        self.assertNotIn("הערה", doc.text)
+        # A text box in a hidden run is hidden with it.
+        hidden_box = para("גלוי", self.box(para("תיבה סמויה")).replace("<w:r>", "<w:r><w:rPr><w:vanish/></w:rPr>", 1))
+        doc = heocr.extract(Docx(body=[hidden_box]).build(), ocr=False)
+        self.assertEqual(doc.text, "גלוי\n")
+
+    def test_white_text_in_a_text_box_with_a_dark_fill_is_kept(self) -> None:
+        filled = para("מבוא", self.box(para(WHITE), fill="1F3864"))
+        unfilled = para("מבוא", self.box(para(WHITE)))
+        self.assertEqual([b.text for b in heocr.extract(Docx(body=[filled]).build()).blocks], ["מבוא", "ריק"])
+        self.assertEqual([b.text for b in heocr.extract(Docx(body=[unfilled]).build()).blocks], ["מבוא"])
+
+    def test_nested_text_box_is_read_once(self) -> None:
+        inner = self.box(para("תיבה פנימית"))
+        doc = heocr.extract(Docx(body=[para(self.box(para("תיבה חיצונית", inner)))]).build())
+        self.assertEqual([b.text for b in doc.blocks], ["תיבה חיצונית", "תיבה פנימית"])
+
     def test_minimal_document_without_styles_or_numbering(self) -> None:
         d = Docx(body=[para("שלום עולם")])
         doc = heocr.extract(d.build())
