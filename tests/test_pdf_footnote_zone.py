@@ -84,6 +84,30 @@ class FootnoteZoneTest(unittest.TestCase):
                 doc = self.read(_page(*lines, rules=[(545 - width, y, 545, y)]))
                 self.assertEqual(self.notes(doc), [])
 
+    def test_the_zone_ends_at_a_rule_across_the_page(self):
+        box = _text(("כתבו: צוות המחלקה", 236), ("לפרטים נוספים יש לפנות למוקד", 220))
+        frame = [(50, 250, 545, 250), (50, 212, 545, 212), (50, 212, 50, 250), (545, 212, 545, 250)]
+        doc = self.read(_page(*NOTES, *box, rules=[RULE, *frame]))
+        self.assertEqual([b.text[:2] for b in self.notes(doc)], ["1 ", "2 "])
+        outside = "\n".join(b.text for b in doc.blocks if b.role != "footnote")
+        self.assertTrue(all(line.text in outside for line in box))
+
+    def test_a_link_underlined_across_the_page_does_not_end_the_zone(self):
+        link = "www.example.org/" + "a" * 70
+        width = sum(map(_advance, link)) * 9 / 1000
+        self.assertGreater(width, .6 * 595)
+        notes = [NOTES[0], TextLine(link, 545 - width, 286, 9, rtl=False), NOTES[2]]
+        doc = self.read(_page(*notes, rules=[RULE, (545 - width, 287, 545, 287)]))
+        self.assertEqual([b.text[:2] for b in self.notes(doc)], ["1 ", "2 "])
+        self.assertIn(link, self.notes(doc)[0].text)
+
+    def test_a_page_number_above_the_bottom_margin_is_not_a_note(self):
+        for number in ("| 9 |", "- 9 -", "9"):
+            with self.subTest(number):
+                doc = self.read(PdfPage(lines=[*_body(), *REFERENCES, *NOTES, TextLine(number, 440, 120, 9, rtl=False)], rules=[RULE]))
+                self.assertEqual(len(self.notes(doc)), 2)
+                self.assertNotIn("9", "".join(b.text for b in self.notes(doc)))
+
     def test_body_text_framed_by_a_rule_like_the_notes_rule_stays_body(self):
         framed = _text(("המשרד מעיר כי הדבר טעון תיקון", 300), ("ויש להשלים אותו בתוך שנה", 282))
         doc = self.read(_page(*NOTES, rules=[RULE]), _page(*framed, rules=[RULE], references=()))

@@ -15,7 +15,8 @@ number in the body.
 - A page whose notes only go on from the page before has no such number at the top. There the separator
   counts when it is as wide as one proved on another page of the document, stands at the text margin or in the
   same place, and has text below it set smaller than the body's.
-- Every line below it in its own column is a footnote, except a page number (digits only, in the last 7% of the page).
+- Every line below it in its own column is a footnote, down to a rule across the page (the edge of a box, or a
+  footer's), except a page number (digits only, last on the page or in its last 7%, or set as "| 9 |").
 - A note starts at a line whose first or last number, at the line's edge, is one the text refers to, or
   follows the note before it.
 
@@ -47,6 +48,7 @@ UNDERLINE = 5.0  # points: how far under a line of text its underline is drawn
 _NUMBER_ONLY = re.compile(r"\s*\d{1,3}\s*")
 _STARRED = re.compile(r"\s*\*")
 _PAGE_NUMBER = re.compile(r"\s*\d{1,4}\s*")
+_DRESSED_NUMBER = re.compile(r"\s*[|\-–—]\s*\d{1,4}\s*[|\-–—]\s*")  # "| 9 |", "- 9 -"
 MIN_RULE, MAX_RULE_SHARE, MAX_RULE_HEIGHT = 30.0, 0.6, 2.5
 LOWER_FROM, PAGE_NUMBER_FROM = 0.25, 0.93
 SMALL = 0.88  # a reference is at most this share of the size of the text beside it
@@ -125,6 +127,7 @@ class _Separator:
     x1: float
     column: tuple[float, float]  # the text column it stands in
     at_margin: bool
+    end: float  # the next rule across the page, as a box or a footer has: nothing from there on is a note
 
     def like(self, other: "_Separator") -> bool:
         """The same line on another page: as wide, and at the margin or in the same place (facing pages mirror it)."""
@@ -143,20 +146,20 @@ def _separators(blocks: list[Block], rules, page) -> list[_Separator]:
     """The lines on the page that could head notes, from the top."""
     lines = [line for block in blocks if _text_layer(block) for line in block.lines]
     tables = max((b.bbox[3] for b in blocks if b.kind == "table" and b.bbox), default=0.0)
+    rules = [rule for rule in rules if not any(_underlines(*rule, line.bbox) for line in lines)]
     drawn = [(y, x0, x1, True) for y, x0, x1 in rules if x1 - x0 <= MAX_RULE_SHARE * page.width]
     typed = [(line.bbox[1], line.bbox[0], line.bbox[2], False) for line in lines if _SEPARATOR_TEXT.fullmatch(line.text)]
+    across = [y for y, x0, x1 in rules if x1 - x0 > MAX_RULE_SHARE * page.width]
     found = []
     for y, x0, x1, is_drawn in drawn + typed:
         if not max(LOWER_FROM * page.height, tables) < y < PAGE_NUMBER_FROM * page.height:
-            continue
-        if is_drawn and any(_underlines(y, x0, x1, line.bbox) for line in lines):
             continue
         # The column runs as wide as most of its lines, so a title across two columns does not join them.
         inside = [line.bbox for line in lines if line.bbox[0] < x1 and line.bbox[2] > x0]
         column = (median(b[0] for b in inside), median(b[2] for b in inside)) if inside else (x0, x1)
         above = [b for b in inside if b[3] <= y + 0.5]
         at_margin = bool(above) and (abs(x0 - min(b[0] for b in above)) <= MARGIN + 1 or abs(x1 - max(b[2] for b in above)) <= MARGIN + 1)
-        found.append(_Separator(y, is_drawn, x0, x1, column, at_margin))
+        found.append(_Separator(y, is_drawn, x0, x1, column, at_margin, min((at for at in across if at > y + 1), default=math.inf)))
     return sorted(found, key=lambda s: s.y)
 
 
@@ -174,7 +177,8 @@ def _below(blocks: list[Block], page, separator: _Separator) -> list[Line]:
         return line.bbox[0] < x1 + room and line.bbox[2] > x0 - room
 
     return sorted((line for block in blocks if _text_layer(block) or _noted(block) for line in block.lines
-                   if line.bbox[1] >= y - 0.5 and inside(line) and not _SEPARATOR_TEXT.fullmatch(line.text) and not _is_page_number(line, page)),
+                   if line.bbox[1] >= y - 0.5 and line.bbox[1] + line.bbox[3] < 2 * separator.end and inside(line)
+                   and not _SEPARATOR_TEXT.fullmatch(line.text) and not _is_page_number(line, page)),
                   key=lambda line: (line.bbox[1], line.bbox[0]))
 
 
@@ -238,7 +242,7 @@ def _continued(blocks: list[Block], page, separators: list[_Separator], numbers:
 
 
 def _is_page_number(line: Line, page) -> bool:
-    return line.bbox[1] >= PAGE_NUMBER_FROM * page.height and bool(_PAGE_NUMBER.fullmatch(line.text))
+    return bool(_DRESSED_NUMBER.fullmatch(line.text)) or (line.bbox[1] >= PAGE_NUMBER_FROM * page.height and bool(_PAGE_NUMBER.fullmatch(line.text)))
 
 
 def _pieces(block: Block, separator: _Separator, below: set[int], starts: dict[int, int]) -> list[Block]:
@@ -301,7 +305,10 @@ def mark(doc: Document, pdf_bytes: bytes) -> None:
     for index, separator in zones.items():
         y = separator.y
         lines = _below(grouped[index], pages[index], separator)
-        below, starts = {id(line) for line in lines}, _note_starts(lines, seen[index][1], y)
+        starts = _note_starts(lines, seen[index][1], y)
+        if len(lines) > 1 and _PAGE_NUMBER.fullmatch(lines[-1].text) and id(lines[-1]) not in starts:
+            lines.pop()  # a page number well above the edge of the page
+        below = {id(line) for line in lines}
         arranged: list[Block] = []
         notes: list[Block] = []
         for block in grouped[index]:
