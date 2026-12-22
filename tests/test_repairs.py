@@ -38,6 +38,15 @@ class OcrDateBracketTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(repairs.ocr_date_bracket_order(text), (text, {}))
 
+    def test_a_pointed_date_gets_the_repair_a_bare_date_gets(self) -> None:
+        # Marks go onto a pointed page's lines before the repairs run.
+        self.assertEqual(repairs.ocr_date_bracket_order("נִפְתַּח 29)  בְּפֶבְּרוּאָר (2028,"),
+                         ("נִפְתַּח (29  בְּפֶבְּרוּאָר 2028),", {("U+0029 U+0028", "U+0028 U+0029"): 1}))
+        self.assertEqual(repairs.ocr_date_bracket_order("בְּיוֹם 9) בְּמֶרְץ (2028")[0], "בְּיוֹם (9 בְּמֶרְץ 2028)")
+        for text in ("נִפְתַּח 29) בְּפֶבְּרוּאָר (2027", "נִפְתַּח 6) בַּחֹדֶשׁ (2028"):
+            with self.subTest(text=text):
+                self.assertEqual(repairs.ocr_date_bracket_order(text), (text, {}))
+
     def test_preserves_a_balanced_wrapped_pair_and_pdf_text_layer(self) -> None:
         box = [0, 0, 1, 1]
         middle = "בשעה 9) במרץ (2028 ניפגש"
