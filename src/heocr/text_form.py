@@ -41,7 +41,8 @@ _LIGATURES = {"\u05F0": "\u05D5\u05D5", "\u05F1": "\u05D5\u05D9", "\u05F2": "\u0
 _LETTER = "\u05D0-\u05EA"
 _MARKS = "".join(chr(c) for c in range(0x0591, 0x05C8) if unicodedata.category(chr(c)) == "Mn") + "\uFB1E"
 _MARK_CLASS = f"[{re.escape(_MARKS)}]"
-_GERESH = re.compile(f"([{_LETTER}]{_MARK_CLASS}*)['\u2019]")
+_AFTER_LETTER = re.compile(f"[{_LETTER}]{_MARK_CLASS}*\\Z")
+_STARTS_LETTER = re.compile(f"[{_LETTER}]")
 _GERSHAYIM = re.compile(f"([{_LETTER}]{_MARK_CLASS}*)[\"\u201D](?=[{_LETTER}])")
 _MAQAF = re.compile(f"([{_LETTER}]{_MARK_CLASS}*)-(?=[{_LETTER}])")
 
@@ -125,8 +126,29 @@ def _nfc(text: str) -> tuple[str, list[int]]:
     return "".join(parts), index
 
 
+def _geresh(text: str) -> str:
+    """An apostrophe (or right single quote) after a Hebrew letter as a geresh, unless it closes a quotation that a single
+    quote opened ('שלום'), or is one of two written for gershayim (צה''ל), which stay as they are: one character for one."""
+    chars, quoted = list(text), False
+    for i, char in enumerate(text):
+        if char not in "'\u2018\u2019":
+            continue
+        after = _AFTER_LETTER.search(text, 0, i) is not None
+        letter_next = _STARTS_LETTER.match(text, i + 1) is not None
+        if char == "\u2018" or not after:
+            quoted = quoted or letter_next  # a quotation opens
+            continue
+        if "'" in text[i - 1:i] + text[i + 1:i + 2]:
+            continue
+        if quoted and not letter_next:
+            quoted = False  # it closes the quotation
+            continue
+        chars[i] = "\u05F3"
+    return "".join(chars)
+
+
 def _signs(text: str) -> str:
-    text = _GERESH.sub("\\1\u05F3", text)
+    text = _geresh(text)
     text = _GERSHAYIM.sub("\\1\u05F4", text)
     return _MAQAF.sub("\\1\u05BE", text)
 

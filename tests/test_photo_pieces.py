@@ -289,6 +289,20 @@ class RuleTest(unittest.TestCase):
             self.assertLess(abs(piece.centre[0] - 700), 700)
             self.assertFalse(piece.bbox()[0] < 700 < piece.bbox()[2])
 
+    def test_a_double_rule_leaves_no_piece_between_its_strokes(self):
+        """Two thin strokes, closer than twice the space kept from a rule: the stretch between them is no piece, not even one of no
+        width or less, which the reader would read as a line."""
+        for strokes in ((693, 707), (692, 708)):
+            with self.subTest(strokes=strokes):
+                image, found = self.page(rule=None)
+                for x in strokes:
+                    ImageDraw.Draw(image).line([(x, 80), (x, 1220)], fill=20, width=1)
+                cut = pieces._cut_at_rule(image, found)
+                self.assertEqual(len(cut), 2 * len(found))
+                for piece in cut:
+                    self.assertGreater(piece.width, pieces.COLUMN_WIDTH * piece.height)
+                    self.assertFalse(piece.bbox()[0] < 700 < piece.bbox()[2])
+
     def test_no_rule_or_a_short_one_cuts_nothing(self):
         for rule in (None, (80, 500)):
             with self.subTest(rule=rule):

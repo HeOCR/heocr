@@ -25,8 +25,8 @@ from heocr.pdf.document_roles import _split_safe
 
 _DOTTED = re.compile(r"^(\d{1,3}(?:\.\d{1,3})*[.)]|\d{1,3}(?:\.\d{1,3})+)\s+(?=\S)")
 _PAREN = re.compile(r"^\((\d{1,3})\)\s+(?=\S)")
-_LETTER = re.compile(r"^([א-ת])[.)]\s+(?=\S)")
-_ALPHABET = "אבגדהוזחטיכלמנסעפצקרשת"
+_ALPHABET = "אבגדהוזחטיכלמנסעפצקרשת"  # no final forms: a final letter is never a list marker
+_LETTER = re.compile(rf"^([{_ALPHABET}])[.)]\s+(?=\S)")
 _TIGHT = 1.9  # line pitches: the most a continuation line may be below the line before it
 _INDENT = 2.5  # points: how far a continuation line must start inside its marker's edge
 
