@@ -68,14 +68,42 @@ class PointedHintTest(TestCase):
         self.assertEqual(doc._ocr_settings['model'], 'heocr_modern_measured')
         self.assertIsNone(doc._pointed_evidence)
 
-    def test_hint_requires_five_marked_lines_in_the_sample(self):
+    def test_hint_requires_four_marked_lines_in_the_sample(self):
         page = invented_page(range(17))
-        for marks, shown in ((4, False), (5, True)):
+        for marks, shown in ((3, False), (4, True)):
             with (self.subTest(marks=marks), patch("heocr.pdf.reader._ocr_page"),
                   patch("heocr.ocr._released_model_missing", return_value=True),
                   patch.object(pointed_hint, "sample", side_effect=[(6, 2), (6, marks - 2)])):
                 doc = extract(raster(page, page))
             self.assertEqual("suggestion" in doc.options["ocr"]["model_route"], shown)
+
+    def test_small_dots_of_a_large_photo_are_sampled_at_full_size(self):
+        # 4-pixel vowel dots on a 2960-pixel page: lost in the 920-pixel preview, kept in lines cut from the page.
+        scale = 4
+        page = Image.new('L', (740 * scale, 860 * scale), 248)
+        draw = ImageDraw.Draw(page)
+        for line in range(17):
+            y = (24 + 47 * line) * scale
+            for column in range(22):
+                x = (32 + 29 * column) * scale
+                draw.rectangle((x, y, x + 17 * scale, y + 20 * scale), outline=20, width=3 * scale)
+                draw.rectangle((x + 6 * scale, y + 23 * scale, x + 6 * scale + 3, y + 23 * scale + 3), fill=20)
+        preview = page.copy()
+        preview.thumbnail((pointed_hint.EDGE, pointed_hint.EDGE), Image.Resampling.BILINEAR)
+        self.assertLess(pointed_hint.sample(preview)[1], pointed_hint.MIN_MARKED)
+        self.assertGreaterEqual(pointed_hint.sample(page)[1], pointed_hint.MIN_MARKED)
+
+    def test_a_plain_page_read_by_default_is_not_a_manual_choice(self):
+        from heocr.ocr import routes
+
+        with patch('heocr.pdf.reader._ocr_page'), patch('heocr.ocr._released_model_missing', return_value=False):
+            doc = extract(raster(invented_page([])))
+        self.assertTrue(doc._default_model)
+
+        doc._default_model = True
+        self.assertEqual(routes.fixed_record(doc, 'heocr_modern_measured')['reason'], 'default_model')
+        doc._default_model = False
+        self.assertEqual(routes.fixed_record(doc, 'heocr_modern_measured')['reason'], 'manual_override')
 
     def test_one_pointed_line_in_a_document_stays_quiet(self):
         page = invented_page([5])

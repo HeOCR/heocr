@@ -180,6 +180,8 @@ def fixed_record(doc, model: str) -> dict:
     suggestion = doc.options.get("ocr", {}).get("model_route", {}).get("suggestion")
     if suggestion:
         record.update(reason="default_model", suggestion=suggestion)
+    elif doc._default_model and model == model_for(DEFAULT_DOMAIN):
+        record["reason"] = "default_model"  # nobody chose the model: not a manual override
     return record
 
 
@@ -205,7 +207,7 @@ def pointed_evidence(doc, page_count, read_page) -> dict | None:
             continue  # the regular reader accounts for unreadable pages
     checked = sum(count for _, count, _ in totals)
     marked = sum(count for _, _, count in totals)
-    if checked < hint.MIN_LINES or marked < 5 or marked / checked < hint.MIN_MARKED_SHARE:
+    if checked < hint.MIN_LINES or marked < hint.MIN_MARKED or marked / checked < hint.MIN_MARKED_SHARE:
         return None
     return {"sampled_pages": [index for index, _, _ in totals], "marked_lines": marked, "checked_lines": checked}
 

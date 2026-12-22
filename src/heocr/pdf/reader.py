@@ -1161,7 +1161,7 @@ def read_pdf(body: bytes, doc: Document) -> None:
                             with closing(page.get_textpage()) as text:
                                 if text.count_chars():
                                     return None
-                        return pointed_hint.preview_pdf(page, pointed_hint.EDGE)
+                        return pointed_hint.preview_pdf(page, pointed_hint.SOURCE_EDGE)
                 except (pdfium.PdfiumError, MemoryError) as exc:
                     raise OSError("PDF page could not be sampled") from exc
 

@@ -6,6 +6,9 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **Pointed print in phone photos reaches the pointed model more often.** The page sample that decides, before reading, whether a document is pointed print now cuts its sample lines from the page at up to 2,400 pixels instead of from the 920-pixel preview. At 920 pixels the vowel dots of a phone photo are one or two pixels. It also needs 4 marked lines of the 9 it samples instead of 5. On the niqqud DEV photos, default reading now picks the pointed model on 8 of 15 A33 pages (was 4), 2 of 15 angled photos (was 0) and 13 of 16 Adobe Scan documents (was 9). None of the 84 unpointed DEV pages (34 modern scans, 50 phone photos) changed route; none had more than 2 marked lines.
+- **The route record no longer calls the default model a manual choice.** A document read with the default model because nobody named one now says `"reason": "default_model"` instead of `"manual_override"`. `manual_override` is kept for a model the caller named.
+
 - **`--hw-nc-bundle` also loads NC readers in HeOCR's own reader format.** A local NC bundle whose `PINS.json` says `"format": "htr-vt-ctc"` holds an HTR-VT model, its alphabet and its priors. It is read by the same line reader as the Apache model, under the NC licence. The released `--hw-nc` model and the Mishkefet-format bundles behave as before.
 
 ## 0.4.22

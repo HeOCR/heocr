@@ -853,6 +853,7 @@ def extract(
             doc.options["handwriting"]["routing"] = "off"
             doc.flags.append("hw_page_auto_needs_own_segmenter")
     doc._max_pages = max_pages
+    doc._default_model = default_model
     doc.options["max_pages"] = max_pages
     if time_limit is not None:
         doc.options["time_limit"] = time_limit

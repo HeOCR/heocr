@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 EDGE = 920
+SOURCE_EDGE = 2400  # sampled lines are cut from the page at up to this size: at 920 px a phone photo's vowel dots are 1-2 px
+MIN_MARKED = 4  # niqqud DEV photos: 4 -> 8 of 15 pages (A33), unpointed DEV (84 pages) at most 2 of 9 lines
 SAMPLE_LINES = 9
 MIN_LINES = 7
 MIN_MARKED_SHARE = .33
@@ -175,11 +177,14 @@ def sample(image) -> tuple[int, int]:
     import numpy as np
     from PIL import Image, ImageFilter
 
-    gray = image.convert('L') if image.mode != 'L' else image.copy()
+    source = image.convert('L') if image.mode != 'L' else image.copy()
+    source.thumbnail((SOURCE_EDGE, SOURCE_EDGE), Image.Resampling.BILINEAR)
+    gray = source.copy()
     gray.thumbnail((EDGE, EDGE), Image.Resampling.BILINEAR)
     width, height = gray.size
     if min(width, height) < 100:
         return 0, 0
+    ratio = source.width / width
     pixels = np.asarray(gray, dtype=np.int16)
     background = np.asarray(gray.filter(ImageFilter.BoxBlur(8)), dtype=np.int16)
     bands = _line_windows((pixels < background - 18) & (pixels < 215))
@@ -195,9 +200,9 @@ def sample(image) -> tuple[int, int]:
         margin = max(1, round(LINE_MARGIN / scale))
         left = max(0, left-3, right-round(WIDTH / scale))
         y0, y1 = max(0, top-margin), min(height, bottom+margin)
-        raw = gray.crop((left, y0, right, y1))
-        size = (min(WIDTH, max(1, round(raw.width*scale))),
-                min(LINE_STEP, max(1, round(raw.height*scale))))
-        line = raw.resize(size, Image.Resampling.BILINEAR)
+        raw = source.crop((round(left*ratio), round(y0*ratio), round(right*ratio), round(y1*ratio)))
+        size = (min(WIDTH, max(1, round((right-left)*scale))),
+                min(LINE_STEP, max(1, round((y1-y0)*scale))))
+        line = raw.resize(size, Image.Resampling.LANCZOS if ratio > 1 else Image.Resampling.BILINEAR)
         marked += _marked_line(np.asarray(line, dtype=np.uint8))
     return n, marked

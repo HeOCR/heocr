@@ -115,7 +115,7 @@ class ModelRouteTest(unittest.TestCase):
             self.assertEqual(main([str(source), "-o", str(output), "--quiet"]), 0)
         result = json.loads(output.read_text(encoding="utf-8"))
         expected = {"mode": "fixed", "domain": "modern-documents", "model": "heb",
-                    "reason": "manual_override", "unavailable": "heocr_modern_measured",
+                    "reason": "default_model", "unavailable": "heocr_modern_measured",
                     "requested": "heocr_modern_measured", "effective": "heb", "switch_reason": "model_unavailable"}
         self.assertEqual(result["options"]["ocr"]["model_route"], expected)
         self.assertEqual(result["blocks"][0]["ocr"]["model_route"], expected)
@@ -158,7 +158,7 @@ class ModelRouteTest(unittest.TestCase):
         self.assertEqual(doc.to_dict()["options"]["ocr"]["model"], "heocr_modern_measured")
         self.assertEqual(doc.blocks[0].ocr["model_route"],
                          {"mode": "fixed", "domain": "modern-documents", "model": "heb",
-                          "reason": "manual_override", "unavailable": "heocr_modern_measured",
+                          "reason": "default_model", "unavailable": "heocr_modern_measured",
                           "requested": "heocr_modern_measured", "effective": "heb", "switch_reason": "model_unavailable"})
         self.assertIn("routed_model_unavailable", doc.flags)
         self.assertEqual(doc.blocks[0].ocr["lang"], "heb")
