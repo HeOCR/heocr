@@ -142,6 +142,7 @@ class Line:
     direction: str = "rtl"
     _pdf_punctuation: dict[int, str] = field(default_factory=dict, repr=False, compare=False)
     _pdf_brackets: dict[int, str] = field(default_factory=dict, repr=False, compare=False)  # beside numbers or Latin letters
+    _brackets_settled: bool = field(default=False, repr=False, compare=False, kw_only=True)  # put right from their place in the line
     _form_mark_reading: tuple[str, str] | None = field(default=None, repr=False, compare=False)
     _form_grid_words: tuple[tuple[str, list[float]], ...] = field(default=(), repr=False, compare=False)
     _words: tuple[tuple[str, float], ...] = field(default=(), repr=False, compare=False)  # Tesseract's, with confidences, for a line model

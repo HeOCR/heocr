@@ -95,6 +95,18 @@ class PdfBracketRepairTest(unittest.TestCase):
                 self.assertEqual(doc.text.splitlines(), expected)
                 self._assert_idempotent(doc)
 
+    def test_settled_pairs_do_not_outvote_the_document(self):
+        expected = [
+            "הכניסה (מצד הגן) פתוחה.",
+            "הציוד (ליד השער) מוכן.",
+            "הספסל (מתחת לעץ) נצבע.",
+            "השביל (מאחורי הבית) נסלל.",
+            'המונח "deep garden" (גינה עמוקה) חדש.',
+            'המונח "stone path" (שביל אבן) ישן.',
+        ]
+        doc = heocr.extract(make_pdf([PdfPage(lines=lines_block(expected))]), ocr=False)
+        self.assertEqual(doc.text.splitlines(), expected)
+
     def test_directly_witnessed_brackets_are_repaired_by_their_own_pass(self):
         expected = ["הכניסה (מצד הגן) פתוחה.",
                     "הציוד (ליד השער) מוכן.",
