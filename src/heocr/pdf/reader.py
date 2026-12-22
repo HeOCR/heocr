@@ -558,6 +558,7 @@ def _attach_marks(atoms: list[Atom], marks: list[Atom]) -> None:
     a mark before its base letter.
     """
     letters = [a for a in atoms if not a.is_space]
+    slots = _GlyphSlots(letters, marks)
     for mark in marks:
         if MARK_SPLIT_STREAM_ORDER and not any(_on_letter(mark, letter) for letter in letters):
             # A layer that gives each mark its own slot beside the letters (Internet Archive's OCR layers
@@ -566,8 +567,14 @@ def _attach_marks(atoms: list[Atom], marks: list[Atom]) -> None:
             # nearest letter before it in the stream, on its line, and that letter's box takes in the
             # mark's slot, so the slot does not read as a gap between words.
             before = [a for a in letters if a.index < mark.index and abs(a.cy - mark.cy) <= 0.5 * max(a.y1 - a.y0, 1.0)]
-            if before:
-                base = max(before, key=lambda a: a.index)
+            base = max(before, key=lambda a: a.index, default=None)
+            # One glyph for a letter and its marks (Chrome and LibreOffice print pointed text so) comes as equal slots
+            # side by side, and in a right-to-left line the PDF library can put another letter between them in the
+            # stream: "וֹל" as vav, lamed, holam. The mark belongs to the letter its slot touches, not to the one before it.
+            beside = slots.letters_beside(mark)
+            if beside and not any(a is base for a in beside):
+                base = min(beside, key=lambda a: abs(a.index - mark.index))
+            if base is not None:
                 base.text += mark.text
                 base.x0, base.x1 = min(base.x0, mark.x0), max(base.x1, mark.x1)
                 continue
@@ -581,6 +588,42 @@ def _attach_marks(atoms: list[Atom], marks: list[Atom]) -> None:
             atoms.append(mark)
         else:
             best.text += mark.text
+
+
+class _GlyphSlots:
+    """The boxes of a page's letters and marks as the PDF library gave them, to find the parts of one glyph: it cuts the
+    box of a glyph that stands for several characters into equal slots, one after another."""
+
+    TOUCH = 0.05  # points: slots this near touch, and widths this near are equal
+
+    def __init__(self, letters: list[Atom], marks: list[Atom]) -> None:
+        self.edges: dict[tuple[bool, int], list] = {}  # (left edge?, tenth of a point) -> (box, atom, is a letter)
+        for atoms, is_letter in ((letters, True), (marks, False)):
+            for atom in atoms:
+                slot = ((atom.x0, atom.x1, atom.cy), atom, is_letter)
+                self.edges.setdefault((True, round(10 * atom.x0)), []).append(slot)
+                self.edges.setdefault((False, round(10 * atom.x1)), []).append(slot)
+
+    def letters_beside(self, mark: Atom) -> list[Atom]:
+        """The letters, at most one on each side, whose slot touches the mark's, or that of a mark between them."""
+        found = []
+        width, near = mark.x1 - mark.x0, 0.5 * max(mark.y1 - mark.y0, 1.0)
+        if width <= self.TOUCH:
+            return found
+        for right in (True, False):
+            edge = mark.x1 if right else mark.x0
+            for _ in range(4):  # a letter holds a few marks at most
+                touching = [(box, atom, is_letter) for tenth in (-1, 0, 1)
+                            for box, atom, is_letter in self.edges.get((right, round(10 * edge) + tenth), ())
+                            if abs((box[0] if right else box[1]) - edge) <= self.TOUCH
+                            and abs(box[1] - box[0] - width) <= self.TOUCH and abs(box[2] - mark.cy) <= near]
+                letter = next((atom for _, atom, is_letter in touching if is_letter), None)
+                if letter is not None:
+                    found.append(letter)
+                if letter is not None or not touching:
+                    break
+                edge = touching[0][0][1 if right else 0]
+        return found
 
 
 MARK_SPLIT_STREAM_ORDER = True  # a mark on no letter joins the letter before it in the stream (see _attach_marks)
@@ -1031,7 +1074,7 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
                     line.flags.append("bullet_symbol_mapped")
             punctuation: dict[int, str] = {}
             brackets: dict[int, str] = {}
-            if text == line.text and any(a.pdf_punctuation for a in line.atoms):
+            if text == line.text and any(a.pdf_punctuation or a.settled for a in line.atoms):
                 rtl = line.direction == "rtl"
                 lead = rtl and bool(lines) and repairs.continues_latin(lines[-1].text)
                 rebuilt, _, _ = logical_text(line.atoms, rtl, lead, punctuation=punctuation, brackets=brackets, ltr=not rtl)
@@ -1050,7 +1093,8 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
                         new_marks = "".join(ch for ch in revised if ch in "()[]")
                         inline_brackets[(old_marks, new_marks)] += 1
                         text, punctuation, brackets = revised, revised_punctuation, revised_brackets
-            lines.append(Line(text, line.bbox, line.direction, punctuation, brackets))
+            lines.append(Line(text, line.bbox, line.direction, punctuation, brackets,
+                              _brackets_settled=line.settled_seen))
         flags = sorted({flag for line in group for flag in line.flags})
         digits = Counter(
             (atom.repaired, atom.layer_text, atom.text) for line in group for atom in line.atoms
@@ -1447,7 +1491,8 @@ def _repair_rtl_brackets(doc: Document) -> None:
     """Repair RTL text-layer brackets once, using complete local spans or document evidence."""
     done = ("brackets_mirrored", "brackets_kept_valid_as_read")
     blocks = [b for b in doc.blocks if b.source == "text_layer" and b.direction == "rtl" and b.lines]
-    lines = [line.text for b in blocks for line in b.lines if line.direction == "rtl"]
+    # A pair that its line put right and its glyphs confirm does not tell how the layer names the other brackets.
+    lines = [line.text for b in blocks for line in b.lines if line.direction == "rtl" and not line._brackets_settled]
     document_mirrored = repairs.brackets_mirrored_in(lines)
     # Table cells keep their document-level decision (D3).
     for table in (b for b in doc.blocks if document_mirrored and b.kind == "table" and b.source == "text_layer"

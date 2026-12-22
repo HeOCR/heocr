@@ -1,0 +1,1 @@
+- **PDF text layers: a Latin name with brackets keeps its order after a Hebrew prefix.** `ו-USB-C (2020)` was read as `ו-(USB-C )2020`. Output changes only for lines with a hyphen between a Hebrew letter and a Latin group with brackets.

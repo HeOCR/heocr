@@ -1,0 +1,1 @@
+- **PDF text layers: a number before a Latin word in a list is read in its order.** `14:30, USB-C` in a Hebrew line was read as `USB-C ,14:30`. Output changes only where a comma or semicolon touches the number on its right and has its space on the left.
