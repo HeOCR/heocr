@@ -650,7 +650,7 @@ def _load_line_reader(doc, model) -> CrnnReader:
         path = _specialist_path(doc, model) if model is POINTED_LINE_READER else locate(model)
         return CrnnReader(path, model.sha256)
     except (ModelError, HTTPException, OSError, ValueError):
-        if model is not POINTED_LINE_READER:
+        if model is not POINTED_LINE_READER or os.environ.get("HEOCR_POINTED_ARM_SHA256"):  # ARMS BUILD ONLY: no stand-in for an arm
             raise
         return CrnnReader(locate(POINTED_LINE_READER_V10), POINTED_LINE_READER_V10.sha256)
 
@@ -681,6 +681,8 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
             doc._ocr_engines[key] = reader
             doc.components[f"line_reader:{model.name}"] = f"sha256:{reader.sha256}"
         except (ModelError, OSError, ValueError):  # its file, onnxruntime or numpy is missing
+            if model.name == POINTED_LINE_READER.name and os.environ.get("HEOCR_POINTED_ARM_SHA256"):
+                raise  # ARMS BUILD ONLY: an arm that does not load stops the read, on a switched document too
             doc._ocr_engines[key] = None
             if model.name == POINTED_LINE_READER.name:  # pointed print falls back to the print reader, as before it had its own
                 if "pointed_line_reader_unavailable" not in doc.flags:
