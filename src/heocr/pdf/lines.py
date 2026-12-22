@@ -901,6 +901,7 @@ def _split_at_commas(texts: list[str], types: list[str], lead: bool) -> set[int]
             # Not the right one of two marks round the words ('"ArtLab" ,(2006)'): that pair is the line's.
             first = next(x for x in range(start + 1, a + 1) if types[x] in ("L", "EN"))
             if not (between and any(texts[k - 1] in kind and any(text in kind for text in texts[start + 1:first])
+                                    and not any(text in kind for text in texts[first:k - 1])
                                     for kind in (_QUOTES, "()", "[]"))):
                 marks.add(a + 1)
         elif between == ["-"]:

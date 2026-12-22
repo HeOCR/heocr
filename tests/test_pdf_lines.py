@@ -120,6 +120,7 @@ class NumbersApartInRtlTest(unittest.TestCase):
         self.assertIn("1(2) ,259 pp", text(visual("םג", WORD_SPACE, "Oak", WORD_SPACE, "1(2)", WORD_SPACE, ",", HUG, "259", WORD_SPACE, "pp")))
         self.assertIn("1(2) ,259", text(visual("םג", WORD_SPACE, "Oak", WORD_SPACE, "1(2)", WORD_SPACE, ",", HUG, "259")))
         # Marks round the words, or between two numbers, are the line's.
+        self.assertIn("Report (2019)", text(visual(":ןלהל(", WORD_SPACE, "Report", WORD_SPACE, "(2019)", WORD_SPACE, ";", HUG, "49", WORD_SPACE, "ליעל")))
         self.assertEqual(text(visual('"Oak"', WORD_SPACE, ",", HUG, "2006", WORD_SPACE, "תנש")), 'שנת 2006, "Oak"')
         self.assertEqual(text(visual("Oak", WORD_SPACE, ";", HUG, "2.4", WORD_SPACE, "§", WORD_SPACE, ",", HUG, "189", WORD_SPACE, "ליעל")),
                          "לעיל 189, § 2.4; Oak")
