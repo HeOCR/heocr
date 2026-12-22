@@ -383,6 +383,8 @@ class Document:
     _order: str = field(default="", repr=False, compare=False)  # the order network's model file; empty: the rules order the page alone
     _route: Any = field(default=None, repr=False, compare=False)  # ocr_model="auto": the probe's state, then its decision
     _pointed_evidence: Any = field(default=None, repr=False, compare=False)  # default model: why pointed print was read with the pointed model
+    _pointed_pass: bool = field(default=False, repr=False, compare=False)  # default model: each OCR page is probed for pointed print (crnn.pointed_page)
+    _pointed_probe: Any = field(default=None, repr=False, compare=False)  # the last ``read_page_lines`` page's pointed probe signal, for its page record
     _hybrid: Any = field(default=None, repr=False, compare=False)  # optional hosted page reader
     _crnn: Any = field(default=None, repr=False, compare=False)  # optional CPU line recognizer
     _handwriting: Any = field(default=None, repr=False, compare=False)  # optional handwriting route: Kraken, or whole-page lines (handwriting_page)

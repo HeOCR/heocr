@@ -759,6 +759,206 @@ def pointed_lines(doc, reader, image, boxes, readings):
     return out
 
 
+# One page path for all print. With the default model and the pointed line reader here, every page read by OCR is probed:
+# a few of its lines are read by the pointed reader, and where marks appear every line is. The raster sample before the
+# pages are read (``routes.detect_pointed``) no longer switches the document; it missed most phone photos.
+POINTED_PROBE_LINES = 5          # lines spread evenly over the page's OCR text lines, read by the pointed reader first
+POINTED_PROBE_LINE_LETTERS = 3   # a line with fewer Hebrew letters is not probed (page numbers, rules, specks)
+# Marks appear when the probe readings hold routes.POINTED_MIN_LETTERS letters at routes.POINTED_MIN_DENSITY (the
+# raster sample's and the line-crop route's own numbers), or when partly pointed prose shows in a few lines:
+POINTED_PARTIAL_MARKS = 3        # a probe line with this many pointed letters ...
+POINTED_PARTIAL_LINES = 2        # ... in this many of the probe lines
+# Where the pointed reading's letters differ from the first reading's, the surer one stays: the pointed reading must beat the
+# first one's confidence (0-1: the modern line reader's, or Tesseract's mean word confidence / 100) by more than this.
+POINTED_CONFIDENCE_MARGIN = 0.05
+_HEBREW_LETTER = re.compile("[\u05d0-\u05ea]")
+
+
+def _pointed_letters(text: str) -> int:
+    from heocr.ocr.routes import point_density
+
+    letters, density = point_density(text)
+    return round(letters * density)
+
+
+def _probe_indexes(texts) -> list[int]:
+    """At most ``POINTED_PROBE_LINES`` lines, evenly spread over those with enough Hebrew letters."""
+    eligible = [i for i, text in enumerate(texts) if len(_HEBREW_LETTER.findall(text)) >= POINTED_PROBE_LINE_LETTERS]
+    if len(eligible) <= POINTED_PROBE_LINES:
+        return eligible
+    step = (len(eligible) - 1) / (POINTED_PROBE_LINES - 1)
+    return [eligible[round(k * step)] for k in range(POINTED_PROBE_LINES)]
+
+
+def marks_appear(readings) -> tuple[bool, dict]:
+    """Whether the probe readings show pointed print, and their counts (the page signal)."""
+    from heocr.ocr.routes import POINTED_MIN_DENSITY, POINTED_MIN_LETTERS, point_density
+
+    texts = [reading.text for reading in readings if reading is not None]
+    letters, density = point_density(" ".join(texts))
+    partial = sum(_pointed_letters(text) >= POINTED_PARTIAL_MARKS for text in texts)
+    found = letters >= POINTED_MIN_LETTERS and density >= POINTED_MIN_DENSITY or partial >= POINTED_PARTIAL_LINES
+    return found, {"probe_lines": len(readings), "probe_letters": letters, "probe_density": round(density, 4),
+                   "probe_marked_lines": partial}
+
+
+def _pointed_pass_on(doc) -> bool:
+    from heocr.contract import time_up
+
+    return (getattr(doc, "_pointed_pass", False) is True and (doc.options.get("crnn") or {}).get("pointed_lines") is not False
+            and not time_up(doc))
+
+
+def pointed_page(doc, crop, firsts) -> tuple[list, dict | None]:
+    """The page probe and the letter-gated pass. ``crop(i)``: line i's image; ``firsts``: per line, its first reading's text
+    and confidence (0-1, or None when unknown). Returns, per line, the pointed reading to take or None, and the page signal
+    (None when the probe did not run or marks did not appear: then nothing changes)."""
+    nothing = [None] * len(firsts)
+    if not firsts or not _pointed_pass_on(doc):
+        return nothing, None
+    texts = [text for text, _ in firsts]
+    probe = _probe_indexes(texts)
+    if not probe:
+        return nothing, None
+    pointed = _local_pointed_reader(doc)
+    if pointed is None:
+        return nothing, None
+    found, signal = marks_appear(pointed.read_many([crop(i) for i in probe], alternatives=False,
+                                                   convention_evidence=[texts[i] for i in probe]))
+    if not found:
+        return nothing, None
+    again = pointed.read_many([crop(i) for i in range(len(firsts))], alternatives=False, convention_evidence=texts)
+    chosen = list(nothing)
+    by_letters = by_confidence = 0
+    for i, (second, (text, sure)) in enumerate(zip(again, firsts, strict=True)):
+        if second is None or not second.text.strip() or second.text == text:
+            continue
+        if _letters(second.text) == _letters(text):  # marks gained, letters unchanged
+            chosen[i] = second
+            by_letters += 1
+        elif (sure is not None and second.confidence is not None and second.confidence > sure + POINTED_CONFIDENCE_MARGIN
+              and text.strip() and not figures_differ(text, second.text) and not comparison_lost(text, second.text)
+              and not mostly_latin(text, second.text)):
+            chosen[i] = second
+            by_confidence += 1
+    signal.update(lines=len(firsts), taken_same_letters=by_letters, taken_by_confidence=by_confidence)
+    if (by_letters or by_confidence) and "pointed_lines_reread" not in doc.flags:
+        doc.flags.append("pointed_lines_reread")
+    return chosen, signal
+
+
+def _pointed_page_lines(doc, reader, image, boxes, lines, readings):
+    """``pointed_page`` on a page the modern line reader read: its reading is the first one, or Tesseract's line where it
+    had none. None when the probe found no marks (the page then goes on as before)."""
+    from heocr.models import LINE_READER
+
+    if getattr(reader, "sha256", None) != LINE_READER.sha256 or getattr(reader, "convention_aware", False) is True:
+        return None
+    firsts = [(reading.text, reading.confidence) if reading is not None else (line.text, _sureness(line) / 100)
+              for line, reading in zip(lines, readings, strict=True)]
+    chosen, signal = pointed_page(doc, lambda i: image.crop(boxes[i]), firsts)
+    doc._pointed_probe = signal
+    if signal is None:
+        return None
+    out = list(readings)
+    for i, second in enumerate(chosen):
+        if second is None:
+            continue
+        first = out[i]
+        if first is not None and _letters(second.text) == _letters(first.text):
+            out[i] = first._replace(text=second.text, left=None, words=None, scored=None)
+        else:
+            out[i] = second._replace(left=None, words=None, scored=None,
+                                     figures=first.figures if first is not None else second.figures)
+    return out
+
+
+def pointed_pieces(doc, image, pieces, read) -> tuple[list, dict | None]:
+    """``pointed_page`` on a photo read piece by piece by Tesseract alone (the default model): the first reading is
+    Tesseract's line, its confidence the mean of its word confidences / 100. Each cut is the one ``read_pieces`` gives the
+    line model: the piece straightened and level as photographed, since a piece's box is not a straight crop of the photo
+    (it may lean or bend). Returns ``read`` with the lines taken, and the page signal."""
+    from dataclasses import replace
+    from statistics import median
+
+    from heocr.ocr import pieces as found
+    from heocr.ocr.tesseract import OcrWord
+
+    if not read or not _pointed_pass_on(doc):
+        return read, None
+    pointed = _local_pointed_reader(doc)
+    if pointed is None:
+        return read, None
+    gray = image.convert("L")
+    paper = int(median(gray.resize((32, 32)).tobytes()))
+    firsts = [(line.text, sum(line.confidences) / len(line.confidences) / 100 if line.confidences else None) for line, _ in read]
+
+    def crop(k):
+        i = read[k][1]
+        return found.cut(gray, pieces[i], found._near(pieces, i), paper)[0]
+
+    chosen, signal = pointed_page(doc, crop, firsts)
+    if signal is None:
+        return read, None
+    out = []
+    for (line, i), second in zip(read, chosen, strict=True):
+        if (second is None or any(word.inserted for word in line.words) or _unwritable_for(pointed, line.text)
+                or comparison_lost(line.text, second.text)):
+            out.append((line, i))
+            continue
+        texts = second.text.split()
+        if len(texts) == len(line.words):
+            words = [OcrWord(text, list(word.bbox), word.confidence, unconfirmed=word.unconfirmed and text == word.text,
+                             marks_shown=word.marks_shown)
+                     for text, word in zip(texts, line.words, strict=True)]
+        else:  # the reader gives no boxes: the words share the line's box by their length, the first word on the right
+            x0, y0, x1, y1 = line.bbox
+            sure = sum(line.confidences) / len(line.confidences) if line.confidences else 100 * (second.confidence or 0.0)
+            unit, right, words = (x1 - x0) / sum(len(text) + 1 for text in texts), x1, []
+            for text in texts:
+                words.append(OcrWord(text, [right - len(text) * unit, y0, right, y1], sure))
+                right -= (len(text) + 1) * unit
+        out.append((replace(line, text=" ".join(texts), confidences=[word.confidence for word in words], words=words), i))
+    return out, signal
+
+
+def pointed_blocks(doc, blocks, image, scale: float) -> tuple[int, dict | None]:
+    """``pointed_page`` on the text blocks of a page Tesseract read alone (no line model): a scan page the line reader does
+    not read, or a photo read whole. Returns the change in character count and the page signal."""
+    from heocr.textflags import text_flags
+
+    lines = [(block, line) for block in blocks if block.lines and block.source == "ocr" and block.kind == "text"
+             for line in block.lines]
+    if not lines or not _pointed_pass_on(doc):
+        return 0, None
+    boxes = [line_box(image, line.bbox, scale, CROP_MARGIN_X, CROP_MARGIN_Y) for _, line in lines]
+    keep = [k for k, (x0, y0, x1, y1) in enumerate(boxes) if x0 < x1 and y0 < y1]
+    if not keep:
+        return 0, None
+    chosen, signal = pointed_page(doc, lambda j: image.crop(boxes[keep[j]]),
+                                  [(lines[k][1].text, _sureness(lines[k][1]) / 100) for k in keep])
+    if signal is None:
+        return 0, None
+    pointed = _local_pointed_reader(doc)
+    changed = {}
+    for k, second in zip(keep, chosen, strict=True):
+        block, line = lines[k]
+        if second is None or line._inserted or _unwritable_for(pointed, line.text) or comparison_lost(line.text, second.text):
+            continue
+        changed.setdefault(id(block), (block, block.text))
+        if line.words is not None and line._word_source is None:
+            line._word_source = line.text
+        line.text = second.text
+        line._align_words()
+    difference = 0
+    for block, original in changed.values():
+        block.text = "\n".join(line.text for line in block.lines)
+        difference += sum(not c.isspace() for c in block.text) - sum(not c.isspace() for c in original)
+        stale = set(text_flags(original))
+        block.flags[:] = [flag for flag in block.flags if flag not in stale] + text_flags(block.text)
+    return difference, signal
+
+
 def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None) -> int:
     """Read the existing prose boxes in order. Return the change in character count."""
     from heocr.contract import time_up
@@ -779,7 +979,10 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
     if getattr(reader, "convention_aware", False) is True:
         options["convention_evidence"] = [line.text for block, _ in work for line in block.lines]
     everything = reader.read_many([image.crop(box) for _, boxes in work for box in boxes], **options)  # one pass over the page's lines
-    everything = pointed_lines(doc, reader, image, [box for _, boxes in work for box in boxes], everything)
+    flat = [box for _, boxes in work for box in boxes]
+    doc._pointed_probe = None
+    pointed = _pointed_page_lines(doc, reader, image, flat, [line for block, _ in work for line in block.lines], everything)
+    everything = pointed if pointed is not None else pointed_lines(doc, reader, image, flat, everything)
     position = 0
     for block, boxes in work:
         readings = everything[position:position + len(boxes)]
