@@ -423,6 +423,27 @@ class DocxRobustnessTest(unittest.TestCase):
             [["כותרת א", "כותרת ב"], ["שורה א1", "שורה א2"], ["שורה ב1", "שורה ב2"], ["שורה ג1", "שורה ג2"]],
         )
 
+    @staticmethod
+    def box(content: str) -> str:
+        return (
+            "<w:r><w:drawing><wp:anchor><a:graphic><a:graphicData>"
+            f"<wps:wsp><wps:txbx><w:txbxContent>{content}</w:txbxContent></wps:txbx></wps:wsp>"
+            "</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"
+        )
+
+    def test_text_box_or_image_in_a_paragraph_without_visible_text_is_read(self) -> None:
+        hidden_mark = para(self.box(para("תיבה גלויה"))).replace("<w:pPr>", "<w:pPr><w:rPr><w:vanish/></w:rPr>", 1)
+        hidden_run = para(run("הערה", hidden=True), self.box(para("תיבה שנייה")))
+        hidden_image = para(run("הערה", hidden=True), IMAGE)
+        doc = heocr.extract(Docx(body=[hidden_mark, hidden_run, hidden_image, para("אחרי")]).build(), ocr=False)
+        self.assertEqual([(b.kind, b.text) for b in doc.blocks],
+                         [("text", "תיבה גלויה"), ("text", "תיבה שנייה"), ("figure", ""), ("text", "אחרי")])
+        self.assertNotIn("הערה", doc.text)
+        # A text box in a hidden run is hidden with it.
+        hidden_box = para("גלוי", self.box(para("תיבה סמויה")).replace("<w:r>", "<w:r><w:rPr><w:vanish/></w:rPr>", 1))
+        doc = heocr.extract(Docx(body=[hidden_box]).build(), ocr=False)
+        self.assertEqual(doc.text, "גלוי\n")
+
     def test_minimal_document_without_styles_or_numbering(self) -> None:
         d = Docx(body=[para("שלום עולם")])
         doc = heocr.extract(d.build())

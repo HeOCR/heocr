@@ -345,7 +345,10 @@ class _Reader:
                 except ValueError:
                     para.flags.append("symbol_unreadable")
             elif tag in (W + "drawing", W + "pict", W + "object"):
-                self._drawing(child, para)
+                if hidden:
+                    para.flags.append("hidden_text_dropped")  # a drawing in a hidden run is hidden with it
+                else:
+                    self._drawing(child, para)
             elif tag in (W + "footnoteReference", W + "endnoteReference"):
                 para.flags.append("has_note_reference")
                 if not hidden:
@@ -436,7 +439,8 @@ class _Reader:
             self._label(ppr, pstyle)
             white = para.hidden_chars and para.white_chars == para.hidden_chars
             self.doc.flags.append("white_paragraph_dropped" if white else "hidden_paragraph_dropped")
-            return []
+            # Its text boxes and images are in visible runs and still show.
+            return self._anchored(para, role, note_id, paged)
         label = self._label(ppr, pstyle)
         out: list[Block] = []
         bidi = toggle(ppr, "bidi") if ppr is not None else None
@@ -530,6 +534,12 @@ class _Reader:
             if paged and len(segments) > 1:
                 self.page += len(segments) - 1
                 self.page_breaks = True
+        out.extend(self._anchored(para, role, note_id, paged))
+        return out
+
+    def _anchored(self, para: _Paragraph, role: str, note_id: str | None, paged: bool) -> list[Block]:
+        """Blocks of the text boxes and images in a paragraph's runs, read after its text."""
+        out: list[Block] = []
         for box in para.textboxes:
             for block in self.blocks(box, "textbox" if role == "body" else role, note_id):
                 block.flags.append("from_text_box")
