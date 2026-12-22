@@ -888,12 +888,23 @@ def _split_at_commas(texts: list[str], types: list[str], lead: bool) -> set[int]
         while end < n and types[end] not in ("R", "S"):
             end += 1
         latin = "L" in types[b:end] or (lead and end == n)
-        if latin and types[a] == "EN":
+        between = texts[a + 1:k]
+        if types[a] == "EN" and (latin or (between[:1] == [")"] and texts[a - 1:a] == ["("] and types[a - 2:a - 1] == ["EN"])):
             continue  # "Family, 1(2) ,259": one reference with a space out of its place
         if texts[b] == "§":
             types[b] = "L"  # "§ 951" is read as it is shown
         types[k] = types[k + 1] = "R"
-        marks.add(a + 1)
+        start = a
+        while start >= 0 and types[start] not in ("R", "S"):
+            start -= 1
+        if "L" in types[start + 1:a + 1]:
+            # Not the right one of two marks round the words ('"ArtLab" ,(2006)'): that pair is the line's.
+            first = next(x for x in range(start + 1, a + 1) if types[x] in ("L", "EN"))
+            if not (between and any(texts[k - 1] in kind and any(text in kind for text in texts[start + 1:first])
+                                    for kind in (_QUOTES, "()", "[]"))):
+                marks.add(a + 1)
+        elif between == ["-"]:
+            marks.add(a + 1)  # a range that goes on in the next line ("29-")
         if latin and end == n:
             # The end of a Latin reference from the line before ("410 U.S. 113 (1973)"): all of it is read as shown.
             pair = [x for x in range(k + 2, n) if texts[x] in _SUB_LEVEL_PAIRS]

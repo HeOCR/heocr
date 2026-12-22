@@ -118,6 +118,12 @@ class NumbersApartInRtlTest(unittest.TestCase):
         self.assertEqual(logical_text(numbers, True, latin_lead=True)[0], "975 (1933); Oak לעיל")
         # One reference whose comma has its space on the wrong side is not parted.
         self.assertIn("1(2) ,259 pp", text(visual("םג", WORD_SPACE, "Oak", WORD_SPACE, "1(2)", WORD_SPACE, ",", HUG, "259", WORD_SPACE, "pp")))
+        self.assertIn("1(2) ,259", text(visual("םג", WORD_SPACE, "Oak", WORD_SPACE, "1(2)", WORD_SPACE, ",", HUG, "259")))
+        # Marks round the words, or between two numbers, are the line's.
+        self.assertEqual(text(visual('"Oak"', WORD_SPACE, ",", HUG, "2006", WORD_SPACE, "תנש")), 'שנת 2006, "Oak"')
+        self.assertEqual(text(visual("Oak", WORD_SPACE, ";", HUG, "2.4", WORD_SPACE, "§", WORD_SPACE, ",", HUG, "189", WORD_SPACE, "ליעל")),
+                         "לעיל 189, § 2.4; Oak")
+        self.assertEqual(text(visual("20%–15%", ")", WORD_SPACE, ",", HUG, "1994", WORD_SPACE, "תנש")), "שנת 1994, )15%–20%")
         # A range is read from its lower number, whichever way it was set; a hyphen at the line's end stays with its number.
         for shown, read in ((("Oak", WORD_SPACE, ";", HUG, "205–202", WORD_SPACE, "'מעב"), "בעמ' 202–205; Oak"),
                             (("Oak", WORD_SPACE, ";", HUG, "674–679", WORD_SPACE, "'מעב"), "בעמ' 674–679; Oak"),
