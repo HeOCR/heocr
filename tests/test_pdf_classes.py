@@ -157,8 +157,9 @@ class PageClassTest(unittest.TestCase):
         doc, record = self.assertClass(PdfPage(lines=lines_block(bulleted)), "T1")
         self.assertEqual(record.signals["private_use_chars"], 6)
         self.assertEqual(record.signals["private_use_next_to_hebrew"], 0)
-        lines = [l.text for b in doc.blocks for l in b.lines]
-        self.assertEqual(lines, ["• " + line for line in HEBREW] + ["• סעיף אחרון"])
+        self.assertEqual([(b.kind, b.label, b.text) for b in doc.blocks],
+                         [("list_item", "•", line) for line in [*HEBREW, "סעיף אחרון"]])
+        self.assertEqual(doc.text.splitlines(), ["• " + line for line in HEBREW] + ["• סעיף אחרון"])
         repairs = doc.blocks[0].repairs
         self.assertIn({"rule": "symbol_font_bullet", "from": "U+F0B7", "to": "•", "count": 5}, repairs)
         self.assertIn("bullet_symbol_mapped", doc.blocks[0].flags)

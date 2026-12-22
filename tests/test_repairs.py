@@ -194,7 +194,8 @@ class SwitchTest(unittest.TestCase):
     def test_pdf_bullets_on_and_off(self) -> None:
         body = make_pdf([PdfPage(lines=lines_block(BULLETED))])
         on = heocr.extract(body)
-        self.assertEqual(pdf_lines(on), ["• סעיף ראשון", "• סעיף שני", "• סעיף שלישי"])
+        self.assertEqual([(b.label, b.text) for b in on.blocks], [("•", "סעיף ראשון"), ("•", "סעיף שני"), ("•", "סעיף שלישי")])
+        self.assertEqual(on.text.splitlines(), ["• סעיף ראשון", "• סעיף שני", "• סעיף שלישי"])
         self.assertEqual(
             on.blocks[0].repairs,
             [
