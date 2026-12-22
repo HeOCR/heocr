@@ -263,7 +263,7 @@ or the same columns at the page edges, links them in `checks.table_continuation`
 `columns`, or `page_bottom` for a part cut by the page's bottom margin whose next part opens with a row that only
 looks like a header, every cell holding words, and repeats a value of the earlier part's column; with
 `ocr_scan_tables`, `scan_link` for two scan tables the detector's link head joined where these rules join nothing). On a split spread (`half`), boxes are in the coordinates of the whole
-page. The joined view that `join_tables` gives the CSV and XLSX exports has no single page, so its cells carry no
+page. The joined view that `join_tables` gives the CSV, XLSX, Markdown and Word exports has no single page, so its cells carry no
 boxes: take positions from the record's blocks. CSV and XLSX hold no positions.
 
 ## OCR number boxes

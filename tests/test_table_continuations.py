@@ -55,6 +55,34 @@ class TableContinuationsTest(unittest.TestCase):
             self.assertNotIn("xl/worksheets/sheet2.xml", file.namelist())
             self.assertEqual(file.read("xl/worksheets/sheet1.xml").decode().count("קטגוריה"), 1)
 
+    def word_tables(self, doc):
+        return [[[cell.text for cell in row] for row in b.cells] for b in heocr.extract(doc.to_docx()).blocks if b.kind == "table"]
+
+    def test_markdown_and_word_write_the_joined_table_once(self):
+        data = sample()
+        base = heocr.extract(data, ocr=False)
+        joined = heocr.extract(data, ocr=False, join_tables=True)
+        self.assertEqual(base.markdown.count("|---|---|---|"), 2)
+        self.assertEqual(joined.markdown.count("|---|---|---|"), 1)
+        rows = [line for line in joined.markdown.splitlines() if line.startswith("| ")]
+        self.assertEqual(rows, ["| פריט | קטגוריה | כמות |", "| סגול | אור | 2 |", "| ירוק | צל | 9 |", "| צהוב | צל | 4 |", "| אדום | אור | 7 |"])
+        self.assertLess(joined.markdown.index("<!-- page 2 -->"), joined.markdown.index("table above goes on here"))
+        self.assertEqual([len(table) for table in self.word_tables(base)], [3, 3])
+        self.assertEqual([len(table) for table in self.word_tables(joined)], [5])
+
+    def test_row_cut_by_the_page_is_one_row(self):
+        doc = heocr.extract(make_pdf([form_part(160, FIRST), form_part(803, SECOND)]), ocr=False, join_tables=True)
+        first, second = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual(second.checks["table_continuation"]["part"], 1)
+        self.assertEqual(doc.markdown.count("| פירוט הבדיקה |"), 1)
+        second.flags = [*second.flags, "table_row_continuation"]  # as a row whose lines go on over the page
+        first.cells[-1][0].note_refs = [{"kind": "footnote", "id": "1", "offset": 5}]
+        second.cells[0][0].note_refs = [{"kind": "footnote", "id": "2", "offset": 6}]
+        self.assertIn("| פירוט[^1] הבדיקה<br>פריטים[^2] חסרים | 0 | נבדק במחסן |", doc.markdown)
+        self.assertEqual([len(table) for table in self.word_tables(doc)], [5])
+        self.assertEqual((first.cells[-1][0].text, second.cells[0][0].text), ("פירוט הבדיקה", "פריטים חסרים"))  # the record keeps its parts
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
     def test_running_title_and_folio_between_matching_fragments(self):
         def furniture(n):
             return [TextLine("רשימת גוונים", 410, 755), TextLine(f"עמוד {n} מתוך 20", 340, 75)]

@@ -30,24 +30,17 @@ if TYPE_CHECKING:  # pragma: no cover
     from heocr.contract import Block, Document
 
 
-def tables(doc: "Document") -> list["Block"]:
-    """Return physical tables or their verified logical joins in reading order."""
-    blocks = [b for b in doc.blocks if b.kind == "table" and b.cells]
+def joined_tables(doc: "Document") -> dict[int, "Block | None"]:
+    """``id(block)`` of each table that a verified join holds: the first part gives the whole table, a later part None.
+    Empty without ``join_tables``."""
     if not doc.options.get("join_tables"):
-        return blocks
+        return {}
     groups = defaultdict(list)
-    output = []
-    for block in blocks:
-        link = (block.checks or {}).get("table_continuation")
-        if link is None:
-            output.append(block)
-            continue
-        key = link["group"]
-        if not groups[key]:
-            output.append(key)
-        groups[key].append((link["part"], link["repeated_header_rows"], block))
-    joined = {}
-    for key, parts in groups.items():
+    for block in doc.blocks:
+        if block.kind == "table" and block.cells and (link := (block.checks or {}).get("table_continuation")):
+            groups[link["group"]].append((link["part"], link["repeated_header_rows"], block))
+    out: dict[int, Block | None] = {}
+    for parts in groups.values():
         parts.sort(key=lambda part: part[0])
         # A joined table has no single page, so its cells drop their boxes: positions stay on the physical blocks.
         cells = []
@@ -57,10 +50,23 @@ def tables(doc: "Document") -> list["Block"]:
                 # Join in logical column order only. The physical rows and
                 # both sets of boxes stay on their respective pages.
                 for before, after in zip(cells.pop(), rows[0], strict=True):
+                    shift = len(before.text) + 1 if before.text and after.text else 0
+                    if before.note_refs:
+                        after.note_refs = [*before.note_refs, *({**ref, "offset": ref["offset"] + shift} for ref in after.note_refs or [])]
+                    elif shift and after.note_refs:
+                        after.note_refs = [{**ref, "offset": ref["offset"] + shift} for ref in after.note_refs]
                     after.text = "\n".join(text for text in (before.text, after.text) if text)
             cells.extend(rows)
-        joined[key] = replace(parts[0][2], cells=cells)
-    return [joined[entry] if isinstance(entry, str) else entry for entry in output]
+            out[id(block)] = None
+        out[id(parts[0][2])] = replace(parts[0][2], cells=cells)
+    return out
+
+
+def tables(doc: "Document") -> list["Block"]:
+    """Return physical tables or their verified logical joins in reading order."""
+    joined = joined_tables(doc)
+    blocks = [joined.get(id(b), b) for b in doc.blocks if b.kind == "table" and b.cells]
+    return [b for b in blocks if b is not None]
 
 
 def table_grid(block: "Block") -> tuple[list[list[str]], list[tuple[int, int, int, int]]]:
