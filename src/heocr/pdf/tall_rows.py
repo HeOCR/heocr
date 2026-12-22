@@ -163,8 +163,9 @@ def _column_of(word, columns: list[tuple[float, float]]) -> int:
 
 def widen_figure_columns(rows: list[list[list]], made: list[tuple[int, int]], rtl: bool) -> tuple[dict[tuple[int, int], int], bool]:
     """A column of the rows ``split_tall_rows`` made that holds several figures to a line becomes one column for each
-    x range its figures share. When it stands among columns that only the header fills, as many as the ranges, the
-    figures go to those columns; else a row outside the made ones keeps one cell that spans the new columns. A line
+    x range its figures share. When it stands among columns that only the header fills, the figures take the place of
+    those columns too, and with fewer of them than ranges the header's words go to the range they stand over; else a
+    row outside the made ones keeps one cell that spans the new columns. A line
     of words among the figures spans them too. Rebuilds ``rows`` in place. Returns the column spans
     ``{(row, column): k}`` and whether a column of figures has no such ranges (``ragged``): nothing is changed then,
     and the caller keeps the table as it was."""
@@ -189,7 +190,7 @@ def widen_figure_columns(rows: list[list[list]], made: list[tuple[int, int]], rt
         if crowded > SHARED * sum(len(line) for line in values):
             return {}, True
         first, end = _header_only(rows, body, column, width)
-        if end - first != len(columns):
+        if end - first > len(columns):
             first, end = column, column + 1
         plans[first] = (end - first, column, columns)
     spans: dict[tuple[int, int], int] = {}
@@ -215,8 +216,13 @@ def widen_figure_columns(rows: list[list[list]], made: list[tuple[int, int]], rt
             elif r in body or taken == 1:
                 spans[(r, len(new))] = len(columns)
                 new.append(cell)
-            else:
+            elif taken == len(columns):
                 new.extend(row[at:at + taken])
+            else:
+                for held, k in _over(row[at:at + taken], columns, rtl):
+                    if k > 1:
+                        spans[(r, len(new))] = k
+                    new.append(held)
             at += taken
         row[:] = new
     return spans, False
@@ -234,6 +240,31 @@ def _header_only(rows: list[list[list]], body: set[int], column: int, width: int
     while end < width and empty(end):
         end += 1
     return first, end
+
+
+def _over(cells: list[list], columns: list[tuple[float, float]], rtl: bool) -> list[tuple[list, int]]:
+    """The cells of a header row laid out over ``columns``, as (pieces, columns spanned): a run of words goes to the
+    column it stands over, and one that stands over several joins them into one cell."""
+    centres = [(left + right) / 2 for left, right in columns]
+    runs: list[tuple[int, int, object, list]] = []  # first and last column, the line, the words
+    for piece in (piece for cell in cells for piece in cell):
+        part: list = []
+        for word in [*sorted(piece.words, key=lambda word: word.bbox[0]), None]:
+            if part and (word is None or word.bbox[0] - max(w.bbox[2] for w in part) > word.bbox[3] - word.bbox[1]):
+                left, right = part[0].bbox[0], max(w.bbox[2] for w in part)
+                under = [c for c, x in enumerate(centres) if left <= x <= right]
+                near = min(range(len(centres)), key=lambda c: abs(centres[c] - (left + right) / 2))
+                kept = {id(w) for w in part}
+                runs.append((min(under, default=near), max(under, default=near), piece.line, [w for w in piece.words if id(w) in kept]))
+                part = []
+            if word is not None:
+                part.append(word)
+    joined = [c for c in range(len(columns)) if any(first < c <= last for first, last, _, _ in runs)]  # c shares a cell with c - 1
+    starts = [c for c in range(len(columns)) if c not in joined]
+    out = []
+    for start, end in zip(starts, [*starts[1:], len(columns)]):
+        out.append(([Piece(line, words) for first, _, line, words in runs if start <= first < end], end - start))
+    return out[::-1] if rtl else out
 
 
 def _is_heading(words: list) -> bool:

@@ -160,3 +160,17 @@ def test_no_piece_is_lost_or_doubled():
         assert sum(n for _, n in made) == (len(rows) if made else 0)
         widen_figure_columns(rows, made, rtl=True)
         assert sorted(id(word) for row in rows for cell in row for p in cell for word in p.words) == words
+
+
+def test_header_words_go_over_the_figures_they_name():
+    ys = [100 + 20 * i for i in range(10)]
+    figures = [P(None, [W(str(10 * i + k), [100 + 150 * k, y, 130 + 150 * k, y + 10]) for k in range(4)]) for i, y in enumerate(ys)]
+    title = P(None, [W("both", [250, 10, 290, 20]), W("years", [295, 10, 440, 20])])
+    rows = [[[P(None, [W("a", [100, 30, 120, 40])])], [title], [P(None, [W("d", [550, 30, 570, 40])])]],
+            [[P(None, [W("x", [100, 60, 120, 70])])], [], [P(None, [W("y", [250, 60, 270, 70]), W("z", [400, 60, 420, 70])])]],
+            [[], figures, []]]
+    made = split_tall_rows(rows)
+    spans, ragged = widen_figure_columns(rows, made, rtl=False)
+    text = [["".join(p.text for p in cell) for cell in row] for row in rows]
+    assert not ragged and spans == {(0, 1): 2}
+    assert text[:3] == [["a", "both years", "d"], ["x", "y", "z", ""], ["0", "1", "2", "3"]]
