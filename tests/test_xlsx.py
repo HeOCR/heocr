@@ -375,6 +375,20 @@ class DrawingTextTest(unittest.TestCase):
         self.assertEqual([u.reason for u in doc.unread], ["xlsx_drawing_not_read"])
         self.assertIn("1 drawings", doc.unread[0].detail)
 
+    def test_anchors_inside_alternate_content_are_read_or_recorded(self) -> None:
+        # Excel wraps whole anchors in mc:AlternateContent for newer features: form controls (a14), chartex charts (cx1).
+        wrap = ('<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+                '<mc:Choice Requires="{}">{}</mc:Choice><mc:Fallback/></mc:AlternateContent>').format
+        chartex = ('<xdr:twoCellAnchor><xdr:from><xdr:col>4</xdr:col><xdr:row>8</xdr:row></xdr:from><xdr:graphicFrame macro="">'
+                   '<a:graphic><a:graphicData><cx:chart xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" r:id="rIdX"/>'
+                   '</a:graphicData></a:graphic></xdr:graphicFrame></xdr:twoCellAnchor>')
+        doc = extract(Workbook(sheets=[Sheet(
+            "א", rows=[row(1, [c("A1", 1)])], drawing=True, drawing_xml=wrap("a14", _box(2, 1, "תווית בדויה")) + wrap("cx1", chartex),
+        )]))
+        self.assertEqual([b.text for b in doc.blocks if "from_drawing" in b.flags], ["תווית בדויה"])
+        self.assertEqual([u.reason for u in doc.unread], ["xlsx_drawing_not_read"])
+        self.assertIn("1 drawings", doc.unread[0].detail)
+
     def test_only_text_boxes_leave_nothing_unread(self) -> None:
         doc = extract(Workbook(sheets=[Sheet("א", rows=[row(1, [c("A1", 1)])], drawing=True, drawing_xml=_box(2, 1, "תיבה"))]))
         self.assertEqual(doc.unread, [])
