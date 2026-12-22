@@ -64,6 +64,26 @@ class FootnoteZoneTest(unittest.TestCase):
         form = _text(("* שדה חובה", 306), ("יש למלא את כל הפרטים", 290), size=9)
         self.assertEqual(self.notes(self.read(_page(*form, rules=[RULE]))), [])
 
+    def test_a_rule_under_one_column_leaves_the_other_column_alone(self):
+        words = ["טקסט רגיל בעמודה זו", "ממשיך כאן בשורה נוספת", "ועוד שורה של אותה עמודה"]
+        for name, notes_x, other_x, rule in (("right", 545, 270, (450, 300, 545, 300)), ("left", 270, 545, (175, 300, 270, 300))):
+            with self.subTest(name):
+                column = [TextLine(words[i % 3], notes_x, 700 - 18 * i, 12) for i in range(21)]
+                other = [TextLine("עמודה אחרת " + words[i % 3][:12], other_x, 700 - 18 * i, 12) for i in range(33)]
+                calls = [TextLine(str(i + 1), notes_x - 1 - sum(map(_advance, words[i])) * 12 / 1000, 705 - 18 * i, 7) for i in (0, 1)]
+                notes = [TextLine("1 ראו את החוק הראשון", notes_x, 286, 9), TextLine("2 ראו גם את השני", notes_x, 272, 9)]
+                doc = self.read(PdfPage(lines=[*column, *other, *calls, *notes], rules=[rule]))
+                self.assertEqual([b.text for b in self.notes(doc)], [n.text for n in notes])
+                self.assertEqual(sum("עמודה אחרת" in line.text for b in doc.blocks if b.role == "body" for line in b.lines), 33)
+
+    def test_an_underline_is_not_a_separator_even_above_a_cited_number(self):
+        lines = _text(("תנאים כלליים", 324), ("1. המבקש ימסור את המסמכים", 300), ("2. המשרד ישיב בתוך חודש", 282))
+        width = sum(map(_advance, "תנאים כלליים")) * 12 / 1000
+        for y in (321, 325):  # under the letters, and through their foot
+            with self.subTest(y):
+                doc = self.read(_page(*lines, rules=[(545 - width, y, 545, y)]))
+                self.assertEqual(self.notes(doc), [])
+
     def test_body_text_framed_by_a_rule_like_the_notes_rule_stays_body(self):
         framed = _text(("המשרד מעיר כי הדבר טעון תיקון", 300), ("ויש להשלים אותו בתוך שנה", 282))
         doc = self.read(_page(*NOTES, rules=[RULE]), _page(*framed, rules=[RULE], references=()))
