@@ -285,6 +285,29 @@ class OpenRows(unittest.TestCase):
         block = self.read(make_pdf([PdfPage(lines=lines, rules=rules)]))
         self.assertEqual(self.rows(block)[1:], [list(reversed(row)) for row in rows])
 
+    def test_a_letter_next_to_a_column_line_stays_in_its_cell(self):
+        text = "Whole labels"
+        for over in (1.5, 2, 2.5):  # points the label runs over the line: the middle of its first letter is within a point of it
+            low, xs = TOP - 20, [40, 130, 220, 310, 400, 520]
+            rules = [(40, y, 520, y) for y in (TOP, low, low - 116)] + [(x, TOP, x, low - 116) for x in xs]
+            lines = [TextLine(t, x + 6, TOP - 14, size=10, rtl=False) for t, x in zip(("2015", "2016", "2017", "2018", "Name"), xs)]
+            for k in range(7):
+                figures = {c: str(10 * k + c + 10) for c in range(4) if k != 3 or c in (0, 3)}
+                lines += [TextLine(t, xs[c] + 6, low - 12 - 16 * k, size=10, rtl=False) for c, t in figures.items()]
+                lines.append(TextLine(text if k == 3 else "ענף", 400 - over if k == 3 else 514, low - 12 - 16 * k, size=10, rtl=k != 3))
+            doc = heocr.extract(make_pdf([PdfPage(lines=lines, rules=rules)]), ocr=False)
+            self.assertEqual([b.kind for b in doc.blocks], ["table"])
+            self.assertEqual([c.text for c in doc.blocks[0].cells[4]], [text, "43", "", "", "40"])
+
+    def test_header_years_closer_than_a_space_keep_their_columns(self):
+        xs, low = [40, 61, 82, 103, 124, 204], TOP - 20
+        rules = [(40, y, 204, y) for y in (TOP, low, low - 116)] + [(x, TOP, x, low - 116) for x in xs]
+        lines = [TextLine(str(2015 + c), xs[c] + 0.5, TOP - 14, size=10, rtl=False) for c in range(4)] + [TextLine("ענף", 198, TOP - 14, size=10)]
+        for k in range(7):
+            lines += [TextLine(str(10 * k + c + 10), xs[c] + 5, low - 12 - 16 * k, size=10, rtl=False) for c in range(4)] + [TextLine("ענף", 198, low - 12 - 16 * k, size=10)]
+        block = self.read(make_pdf([PdfPage(lines=lines, rules=rules)]))
+        self.assertEqual([c.text for c in block.cells[0]], ["ענף", "2018", "2017", "2016", "2015"])
+
     def test_a_date_of_the_header_that_runs_over_a_column_line_stays_whole(self):
         def drawn(text, x):
             return [Atom(ch, x + 5 * k, 0, x + 5 * k + 5, 10, 10, k) for k, ch in enumerate(text)]

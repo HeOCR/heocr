@@ -647,9 +647,13 @@ def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
                           for c, span, x0, x1 in ([(first, cell["colspan"], cell["box"][0], cell["box"][2])] if whole else [(c, 1, x0, x1) for c, x0, x1 in columns])]
         for a, b, cells in zip(starts, [*starts[1:], len(lines)], made):
             y0, y1 = cells[0]["box"][1], cells[0]["box"][3]
-            # A mark that stands high or low goes with its line, not to the row its own place is in.
-            points.update((id(atom), (atom.cx, (y0 + y1) / 2)) for line in lines[a:b] for word in line for atom in word if not y0 <= atom.cy <= y1)
             out.append(_phrases_whole(table.xs, cells, lines[a:b], points))
+            # A mark that stands high or low goes with its line, not to the row its own place is in. A letter on a column
+            # line, or so near one that no cell would have it, goes to the cell its middle is in.
+            for atom in (atom for line in lines[a:b] for word in line for atom in word if id(atom) not in points):
+                box = next((c["box"] for c in out[-1] if c["box"][0] <= atom.cx < c["box"][2]), None)
+                if box and not _within(atom, [box[0], y0, box[2], y1], INSIDE):
+                    points[id(atom)] = (min(max(atom.cx, box[0] + INSIDE), box[2] - INSIDE), (y0 + y1) / 2)
     if not cut:
         return table
     out = [part for row in out for part in _under_headings(row)]
@@ -661,8 +665,19 @@ def _words_whole(atoms: list[Atom], boxes: list[list[float]]) -> dict[int, tuple
     """The place of a header's characters, by word: all of a word's in the cell with most of it, also one on a column line."""
     ink = sorted((a for a in atoms if not a.is_space), key=lambda a: a.height)
     points: dict[int, tuple[float, float]] = {}
-    for word in (word for line in (_text_rows(ink, ink[len(ink) // 2].height) if ink else []) for word in visual_words(line)):
-        homes = [next((i for i, b in enumerate(boxes) if b[0] <= a.cx < b[2] and b[1] <= a.cy <= b[3]), None) for a in word]
+
+    def home(a):
+        return next((i for i, b in enumerate(boxes) if b[0] <= a.cx < b[2] and b[1] <= a.cy <= b[3]), None)
+
+    def parts(word):
+        """The word, or two columns' own texts that stand closer than a space: the gap over the column line is wider than its others."""
+        pairs = [(home(a) == home(b), b.x0 - a.x1) for a, b in zip(word, word[1:])]
+        usual = max((gap for same, gap in pairs if same), default=0.0)
+        cuts = [0, *(k for k, (same, gap) in enumerate(pairs, 1) if not same and gap > max(usual, 0.0) + 0.02 * word[0].height), len(word)]
+        return [word[a:b] for a, b in zip(cuts, cuts[1:])]
+
+    for word in (part for line in (_text_rows(ink, ink[len(ink) // 2].height) if ink else []) for word in visual_words(line) for part in parts(word)):
+        homes = [home(a) for a in word]
         held = Counter(i for i in homes if i is not None)
         if held:
             box = boxes[max(held, key=held.get)]
