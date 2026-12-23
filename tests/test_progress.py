@@ -22,6 +22,7 @@ from heocr.pdf import reader
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 from tests.test_crnn_cells import RUNTIME, FakeSession, reader_with
 from tests.test_hard_photo import Scripted
+from tests.test_handwriting_page_turn import InkReader, TurnSegmenter, sideways_page
 from tests.test_images import FAKE, encoded, page_image
 
 
@@ -134,6 +135,19 @@ class ExtractTest(unittest.TestCase):
 
         with self.assertRaises(ZeroDivisionError):
             heocr.extract(self.scan, tesseract=FAKE, progress=show)
+
+    def test_an_error_in_it_stops_the_handwriting_route_too(self) -> None:
+        for stage in ("open", "layout", "lines", "finish"):
+            with self.subTest(stage=stage):
+                def show(now, stage=stage):
+                    if now.stage == stage and now.line == (2 if stage == "lines" else 0):
+                        raise RuntimeError("the window was closed") from KeyError("window")
+
+                with (mock.patch("heocr.handwriting_page.load_segmenter", return_value=TurnSegmenter()),
+                      mock.patch("heocr.handwriting_page.load_line_reader", return_value=InkReader()),
+                      self.assertRaisesRegex(RuntimeError, "the window was closed") as caught):
+                    heocr.extract(encoded(sideways_page(), "PNG"), handwriting=handwriting_page.HandwritingPageConfig("kraken-blla"), progress=show)
+                self.assertIsInstance(caught.exception.__cause__, KeyError)
 
 
 def page_of(*blocks):

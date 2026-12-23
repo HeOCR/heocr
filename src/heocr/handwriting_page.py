@@ -926,7 +926,7 @@ def _words_run_across(doc: Document, gray) -> bool:
     the detector cannot run."""
     from heocr.ocr import pieces
 
-    detector = pieces.detector_for(doc)
+    detector = pieces.detector_for(doc, flag=False)
     if detector is None:
         return False
     try:

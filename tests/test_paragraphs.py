@@ -368,15 +368,16 @@ class NarrowColumnTest(unittest.TestCase):
 class GardenPageTest(unittest.TestCase):
     """A page on which headings and the cells of a table must not be joined to anything."""
 
-    def _check(self, page, size, degrees: int) -> None:
+    def _check(self, page, size, degrees: int, signals: dict | None = None, flags: tuple = ()) -> None:
         width, height = size
         if degrees:  # the record keeps the boxes of the page as it lay before it was turned for reading
             before = (height, width) if degrees % 180 else size
             page = [[(text, box_before_turn(box, degrees, before)) for text, box in lines] for lines in page]
             width, height = before
         doc = make([block(lines) for lines in page])
-        signals = {"ocr_page_turn_degrees": degrees} if degrees else {}
-        doc.pages.append(Page(0, width, height, "image", "ocr", signals))
+        if signals is None:
+            signals = {"ocr_page_turn_degrees": degrees} if degrees else {}
+        doc.pages.append(Page(0, width, height, "image", "ocr", signals, flags=list(flags)))
         lines = [text for group in page for text, _ in group]
         expected = [line for line in lines if not any(line in paragraph for paragraph in GARDEN_PARAGRAPHS)]
         self.assertEqual([line for line in doc.text.split("\n") if line and line not in GARDEN_PARAGRAPHS], expected)
@@ -392,6 +393,25 @@ class GardenPageTest(unittest.TestCase):
         for degrees in (0, 90, 180, 270):
             with self.subTest(degrees=degrees):
                 self._check(GARDEN_PHOTO, (492.96, 408.96), degrees)
+
+    def test_a_page_the_handwriting_route_read_turned(self) -> None:
+        for degrees in (90, 180, 270):
+            for printed in ({}, {"ocr_page_turn_degrees": (degrees + 180) % 360}):  # print can choose the opposite turn
+                with self.subTest(degrees=degrees, printed=printed):
+                    self._check(GARDEN_SCAN, (595.44, 469.44), degrees, {**printed, "hw_page_turn_degrees": degrees}, ("hw_page_turned",))
+
+    def test_a_turn_the_handwriting_route_only_looked_at_changes_nothing(self) -> None:
+        for degrees, printed in ((0, {}), (90, {"ocr_page_turn_degrees": 90})):
+            with self.subTest(degrees=degrees):
+                self._check(GARDEN_SCAN, (595.44, 469.44), degrees, {**printed, "hw_page_turn_degrees": 270})
+
+    def test_a_turned_handwritten_page_leaves_the_printed_page_before_it_in_paragraphs(self) -> None:
+        printed = paragraph(GARDEN, 100)
+        size = (595.44, 841.92)
+        written = [(f"שורה כתובה {i}", box_before_turn([60, 100 + 20 * i, 780, 112 + 20 * i], 90, size)) for i in range(4)]
+        doc = make([*each(printed), *each(written, 1)], pages=2)
+        doc.pages += [Page(0, *size, "T5", "ocr"), Page(1, *size, "T5", "ocr", {"hw_page_turn_degrees": 90}, flags=["hw_page_turned"])]
+        self.assertIn(text_of(GARDEN), doc.text)
 
 
 class HyphenTest(unittest.TestCase):
