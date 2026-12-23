@@ -1060,9 +1060,12 @@ def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPa
         doc.components["handwriting_reader:local"] = f"sha256:{config.reader_sha256}"
         tool = LOCAL_TOOL
     dpi = round(scale * 72, 1)
+    right, bottom = page.width, page.height
+    if abs(gray.width / scale - right) > abs(gray.width / scale - bottom):
+        right, bottom = bottom, right  # read on its side: these boxes are in the turned page until they are turned back
     for read in readings:
         x0, y0, x1, y1 = (v / scale for v in read.bbox)
-        bbox = [x0, y0, min(x1, page.width), min(y1, page.height)]
+        bbox = [x0, y0, min(x1, right), min(y1, bottom)]
         doc.blocks.append(Block(
             kind="text", source="ocr", tool=tool, page=page.index, text=read.text, bbox=bbox, direction="rtl",
             lines=[Line(read.text, bbox)],
