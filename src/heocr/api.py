@@ -156,6 +156,7 @@ def extract(
     document_roles: bool = True,
     footnote_zones: bool = True,
     pdf_wide_lists: bool = True,
+    pdf_tagged_headings: bool = False,
     docx_fields: bool = True,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
@@ -1128,6 +1129,11 @@ def extract(
         from heocr.pdf.list_items import mark as mark_list_items
 
         mark_list_items(doc, wide=pdf_wide_lists)
+        if pdf_tagged_headings:  # after the lists: an item stays an item
+            from heocr.pdf.tagged_headings import mark as mark_tagged_headings
+
+            doc.options["pdf_tagged_headings"] = True
+            mark_tagged_headings(doc, body)
     failed = call_failures(doc)
     if form_fields:
         from heocr.pdf.form_fields import mark
