@@ -93,6 +93,13 @@ class LightGridTest(unittest.TestCase):
         self.assertIn("table_grid_unresolved", doc.pages[0].flags)
         self.assertIn("www.example-invented-address.org/page", doc.text)
 
+    def test_a_grid_with_a_missed_column_line_is_left_out(self) -> None:
+        # The line between two columns under a merged heading was too short to be found: two texts in each cell of one column.
+        beside = [TextLine(word, XS[2] - 90, 842 - (TOP + ROW * r + 25), size=10) for r, word in enumerate(WORDS[:3], 1)]
+        doc, tables = read(page(FULL, over=beside))
+        self.assertFalse(any("table_light_grid" in t.flags for t in tables))
+        self.assertIn("table_grid_unresolved", doc.pages[0].flags)
+
     def test_a_shaded_box_with_lines_in_it_is_no_light_grid(self) -> None:
         # Noise breaks a scanned box's shade into lines, which close a grid; ``_drawn`` stands for them.
         for shade, table in ((None, True), (235, False)):

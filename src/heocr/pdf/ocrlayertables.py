@@ -9,7 +9,7 @@ from collections import Counter
 from dataclasses import replace
 
 from heocr.ocr.regions import INK_LEVEL, paper_level
-from heocr.pdf.lines import visual_words
+from heocr.pdf.lines import components, rows as text_rows, visual_words
 from heocr.pdf.ocrtables import (CELL_INSET_PT, FAINT_DARK_SHARE, FAINT_INK_DELTA, FAINT_INNER_DELTA, _tables_at, cell_crop,
                                  cell_has_faint_ink, cell_has_ink, image_rulings, tables_in)
 from heocr.pdf.regiontext import REDACTION_PAD_PT, blank_boxes, redacted_cells
@@ -115,6 +115,21 @@ def _cuts_word(cells: list[dict], letters: list) -> bool:
     return False
 
 
+def _misses_column(table: Table, letters: list) -> bool:
+    """Whether two columns stand in one: under the grid's first row, every cell of a column that holds text holds two texts
+    side by side, a column gap apart. A line that runs only under a merged heading can be too short to be found."""
+    heights = sorted(a.y1 - a.y0 for a in letters)
+    apart: dict[int, list[bool]] = {}
+    for row in table.rows[1:]:
+        for cell in row:
+            x0, y0, x1, y1 = cell["box"] or (0, 0, 0, 0)
+            mine = [a for a in letters if x0 <= (a.x0 + a.x1) / 2 < x1 and y0 <= (a.y0 + a.y1) / 2 < y1]
+            if mine and not cell["placeholder"] and cell["colspan"] == 1:
+                height = heights[len(heights) // 2]
+                apart.setdefault(cell["col"], []).append(any(len(components(line, height)) > 1 for line in text_rows(mine, height)))
+    return any(map(all, apart.values()))
+
+
 def _shaded(gray, scale: float, table: Table, level: int) -> bool:
     """Whether at least half of the grid's cells are shaded inside their lines."""
     shares = []
@@ -148,7 +163,8 @@ def _filled(table: Table, atoms: list) -> bool | None:
     with_text = {id(cells[i]) for i in held}
     rows_filled = sum(sum(id(cell) in with_text for cell in row) >= 2 for row in table.rows)
     if (len(table.rows) < 2 or columns < 2 or len(cells) < UNMERGED * len(table.rows) * columns
-            or across > ACROSS * len(letters) or rows_filled < 2 or _cuts_word(cells, letters)):
+            or across > ACROSS * len(letters) or rows_filled < 2 or _cuts_word(cells, letters)
+            or _misses_column(table, letters)):
         return None
     in_column = [[i in held for i, cell in enumerate(cells) if cell["col"] == c and cell["colspan"] == 1] for c in range(columns)]
     if len(held) >= FILLED * len(cells) and all(2 * sum(column) >= len(column) for column in in_column):
