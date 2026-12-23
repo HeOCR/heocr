@@ -117,10 +117,40 @@ class TaggedHeadings(unittest.TestCase):
 
     def test_words_that_are_no_heading(self):
         for text in ("זה משפט מומצא קצר.", "בואו אלינו היום!", "(נכון ליום מומצא)", "פרטים באתר www.example.org", "תרשים 3: נתונים מומצאים",
-                     "מבוא מומצא ........ 7", "שם הממלא ______", "לכבוד", "בברכה,", "הצדדים המומצאים הסכימו כדלקמן:",
+                     "מבוא מומצא ........ 7", "שם הממלא ______", "לכבוד", "בברכה,", "מאי 2031", "ה' באייר תשצ\"א", "הצדדים המומצאים הסכימו כדלקמן:",
                      "רשימת הפריטים המומצאים מתעדכנת מדי שנה לפי שלושה מרכיבים:"):
             with self.subTest(text):
                 self.assertEqual(self.headings(page(*BODY, (text, ("H2", 0), 14), *BODY)), [])
+
+    def test_words_that_start_like_a_date_or_a_body(self):
+        for text in ("תשתיות", "תשבץ", "משרדים להשכרה", "אבני דרך 2031"):
+            with self.subTest(text):
+                self.assertEqual(self.headings(page(*BODY, (text, ("H2", 0), 14), *BODY)), [(2, text)])
+
+    def test_name_of_a_body_on_the_first_pages(self):
+        def sheet(*top):
+            return PdfPage(lines=[*(TextLine(text, 520, 740 - 34 * i, 24, tag=("H1", i)) for i, text in enumerate(top)),
+                                  *(TextLine(text, 520, 560 - 24 * i, 12, tag=("P", 10 + i)) for i, text in enumerate(BODY))])
+        self.assertEqual(self.headings(make_pdf([sheet("מועצה מקומית", "גן מומצא")])), [])
+        self.assertEqual(self.headings(make_pdf([sheet("משרד הדמיון")])), [])
+        self.assertEqual(self.headings(make_pdf([sheet("דוח שנתי מומצא"), sheet("סיכום"), sheet("משרד הדמיון")])),
+                         [(1, "דוח שנתי מומצא"), (1, "סיכום"), (1, "משרד הדמיון")])  # later on, a chapter about it
+
+    def test_small_print_on_a_cover(self):
+        cover = PdfPage(lines=[TextLine("עיריית דמיון", 520, 740, 30, tag=("H1", 0)), TextLine("תכנית מומצאת", 520, 600, 24, tag=("H1", 1)),
+                               TextLine("הוכן בידי דנה כהן", 520, 500, 16, tag=("H2", 2)), TextLine("כל הזכויות שמורות לעירייה המומצאת", 520, 300, 12, tag=("P", 3))])
+        body = PdfPage(lines=[TextLine(text, 520, 700 - 24 * i, 12, tag=("P", i)) for i, text in enumerate(BODY)])
+        self.assertEqual(self.headings(make_pdf([cover, *[body] * 4])), [(1, "תכנית מומצאת")])
+
+    def test_label_of_a_blank(self):
+        def form(rules, text="שעות הפתיחה:"):
+            lines = [TextLine(text, 520, 700, 14, tag=("H2", 0)), *(TextLine(text, 520, 640 - 24 * i, 12, tag=("P", 1 + i)) for i, text in enumerate(BODY))]
+            return make_pdf([PdfPage(lines=lines, rules=rules)])
+        blank = [(150, 702, 400, 702)]
+        self.assertEqual(self.headings(form(blank)), [])
+        self.assertEqual(self.headings(form([])), [(2, "שעות הפתיחה:")])
+        self.assertEqual(self.headings(form(blank, "שעות הפתיחה")), [(2, "שעות הפתיחה")])  # a line that adorns a title
+        self.assertEqual(self.headings(form([(100, 690, 520, 690)])), [(2, "שעות הפתיחה:")])  # the top of a table
 
     def test_small_copy_over_other_text(self):
         lines = [TextLine("מבוא מומצא", 520, 700, 24, tag=("P", 1)), TextLine("מבוא מומצא", 510, 703, 15, tag=("H2", 2)),

@@ -23,6 +23,8 @@ the page bears it out:
   blank, a letter's greeting, or words that lead in what follows ("as follows:");
 - it stands where a heading does: no other text lies under it; other text follows it on the page, unless it is in the page's largest letters; it is not
   the last line of a paragraph that looks the same, nor one of three or more tags right under one another (a greeting);
+- it is not the name of a public body on the first two pages, a date, or smaller print on a cover page;
+- it is not the label of one field, with a drawn blank beside it;
 - it is not a name that the file's style puts under every title, nor a section's name in a banner over larger titles, at one
   height on several pages.
 
@@ -67,6 +69,18 @@ _CAPTION = re.compile(r"(?:תרשים|לוח|טבלה|איור|תמונה|גרף
 _LEADERS = re.compile(r"\.{4}|\u2026{2}|(?:[.\u00b7] ){4}|_{4}")  # a line of a table of contents, or a blank to fill in
 _FORMULA = re.compile(r"(?:לכבוד|אל|שלום רב|בברכה|בברכה רבה|בכבוד רב|תודה|תודה רבה|dear sirs?|sincerely|regards)\W*", re.I)  # of a letter
 _FOLLOWS = re.compile(r"(?:כדלקמן|כדלהלן|כלהלן|להלן|הבא|הבאה|הבאים|הבאות)\W*[:;]\W*\Z")  # leads in what follows
+_NAMED = re.compile(  # a public body, by how its name starts: on a cover or a letterhead it says whose document this is
+    r"(?:מדינת ישראל|ה?משרד|ה?רשות|ה?מועצה (?:ה?מקומית|ה?אזורית|ה?דתית)|עיריית|ה?עירייה|ה?אוניברסיטה|אוניברסיטת|ה?מכללה|מכללת|ה?מוסד|"
+    r"הביטוח הלאומי|בית ה?חולים|נציבות|הכנסת|מי?נהל|ה?אגף|ה?מחלקה|מחלקת|ה?חטיבה|חטיבת|ה?פקולטה|ה?עמותה|עמותת|קרן|ה?חברה|חברת|"
+    r"בנק|מבקר המדינה|state of israel|ministry of|(?:the )?(?:municipality|university|department) of)(?!\w)", re.I)
+_NAME = 60  # letters and digits of such a name, at most
+_FRONT = 2  # the first pages, where such names stand by themselves
+_COVER = 300  # letters and digits on a cover page, at most: only its largest letters are a title
+_MONTH = ("ינואר|פברואר|מרץ|מרס|אפריל|מאי|יוני|יולי|אוגוסט|ספטמבר|אוקטובר|נובמבר|דצמבר|תשרי|ח?שוון|מרחשוון|כסלו|טבת|שבט|אדר|ניסן|אייר|סיו?ון|"
+          "תמוז|אב|אלול|january|february|march|april|may|june|july|august|september|october|november|december")
+_YEAR = r"ה?תש[א-ת]?[\"'\u05f3\u05f4\u201d][א-ת]?(?!\w)"
+_DATE = re.compile(rf"(?=.*(?:(?<!\w)[בה]?(?:{_MONTH})(?!\w)|{_YEAR}))(?:\W|\d|[בה]?(?:{_MONTH})(?!\w)|{_YEAR}|(?<!\w)[א-ל][\"\u05f4]?[א-ט]?(?!\w))+", re.I)
+_BLANK = 40.0  # points of a drawn line beside a label, at least: a blank to fill in
 _AFTER = 20  # letters and digits of other text that follow a heading on its page, at least, unless it is the page's largest text
 _NEXT = .8  # of the line's height: the gap to the line before it in the same paragraph, at most
 _FULL = .4  # of the page's width: a line that a paragraph goes on from, at least
@@ -215,6 +229,28 @@ def _seen(image, boxes: list) -> bool:
     return 2 * seen >= len(boxes)
 
 
+def _blank_beside(image, line: Line) -> bool:
+    """Whether a thin line is drawn beside this one, in its lower half: a form's blank. A table's border is below it."""
+    x0, y0, x1, y1 = line.bbox
+    rows = range(max(3, round((y0 + y1) / 2 * _SCALE)), min(image.height - 3, round(y1 * _SCALE)))
+    reach = round(4 * _BLANK * _SCALE)
+    left, right = max(0, round(x0 * _SCALE) - reach), min(image.width, round(x1 * _SCALE) + reach)
+    if not rows or left >= right:
+        return False
+    gray = image.crop((left, rows[0] - 3, right, rows[-1] + 4)).convert("L")
+    width, data = gray.width, gray.tobytes()
+    inside = range(round(x0 * _SCALE) - left, round(x1 * _SCALE) - left)
+    for y in range(3, gray.height - 3):
+        run = 0
+        for x in range(width):
+            here = data[y * width + x] + _SEEN
+            # Darker than what is just above and just below it: a line, not a coloured band.
+            run = run + 1 if x not in inside and here <= data[(y - 3) * width + x] and here <= data[(y + 3) * width + x] else 0
+            if run >= _BLANK * _SCALE:
+                return True
+    return False
+
+
 def _repeated(doc: Document, found: dict[int, tuple], sizes: dict) -> set[tuple[int, int]]:
     """(page, tag) of the tagged text that stands, nearly the same, at one height near the edge of several pages."""
     near = []  # (page, tag or None, top, bottom, text) of each line near an edge
@@ -290,6 +326,10 @@ def _unlike(doc: Document, found: dict[int, tuple]) -> dict[tuple[int, int], str
         for points, line, owner in sized:
             letters[round(points, 1)] += len(line.text) if owner is None else 0
         usual = letters.most_common(1)[0][0] if letters else 0
+        front = index < _FRONT
+        cover = (index == 0 and len(doc.pages) > 2 * _FRONT and all(line is not None for line, _ in items)
+                 and sum(c.isalnum() for line, _ in items for c in line.text) <= _COVER)
+        named, last_size = None, 0.0  # the name of a body that a line right under it may go on
         stack: list[tuple[int, int]] = []  # tags of one look or one level, each right under the one before
         last = None
         for number in dict.fromkeys(owner for _, owner in items if owner is not None):
@@ -305,6 +345,15 @@ def _unlike(doc: Document, found: dict[int, tuple]) -> dict[tuple[int, int], str
                     or _LEADERS.search(text) or _FORMULA.fullmatch(text) or _FOLLOWS.search(text)
                     or _CALL.search(text) and look[1] < _TITLE * usual):
                 out[key] = "not a heading's words"
+            if _DATE.fullmatch(text):
+                out.setdefault(key, "date")
+            size = sum(c.isalnum() for c in text)
+            if front and size <= _NAME and (_NAMED.match(text) and ":" not in text
+                                            or named and named == before[1] and len(text.split()) <= 3 and gap <= height and look[1] >= last_size / _LARGER):
+                out.setdefault(key, "name of a body")
+                named, last_size = number, look[1]
+            else:
+                named = None
             after = 0
             for line, owner in items[at[-1] + 1:]:
                 after += _AFTER if line is None else 0 if owner is not None else sum(c.isalnum() for c in line.text)
@@ -327,6 +376,10 @@ def _unlike(doc: Document, found: dict[int, tuple]) -> dict[tuple[int, int], str
             under[level, look].append((key, title and not any(c.isdigit() for c in text)))
             below = max((points for points, line, _ in sized if line.bbox[1] >= box[3]), default=0)
             high[level, look[0], round(look[1], 1)].append((key, box[1], box[3] <= _BANNER * sizes[index].height and below >= _TITLE * look[1]))
+        if cover:  # the title is what is largest once the name of the body is left out
+            most = max((points for points, _, owner in sized if out.get((index, owner)) != "name of a body"), default=0)
+            out.update(((index, owner), "small on a cover") for points, _, owner in sized
+                       if owner is not None and (index, owner) not in out and points < most / _LARGER)
     for tags in under.values():
         if len(tags) > 1 and sum(title for _, title in tags) >= _SHARE * len(tags):
             out.update((key, "under a title") for key, title in tags if title and key not in out)
@@ -409,7 +462,9 @@ def mark(doc: Document, body: bytes) -> bool:
                         marks, boxes, looks = _heading_lines(raw, page, tags, [line for b in blocks for line in b.lines])
                         if whole := _whole(blocks, marks):
                             image = page.render(scale=_SCALE, rotation=-page.get_rotation() % 360 if frame_of(page).sideways else 0).to_pil().convert("RGB")
-                            if whole := {number for number in whole if _seen(image, boxes[number])}:
+                            fields = {marks[id(line)][0] for b in blocks for line in b.lines
+                                      if id(line) in marks and line.text.rstrip().endswith(":") and _blank_beside(image, line)}
+                            if whole := {number for number in whole if number not in fields and _seen(image, boxes[number])}:
                                 found[index] = blocks, marks, whole, looks
                 except pdfium.PdfiumError:
                     continue
