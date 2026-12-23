@@ -50,6 +50,7 @@ COVER = 0.6  # a boundary exists when a ruling covers this share of the cell edg
 MIN_GAP = 6.0  # pt: grid lines closer than this are one line (cells drawn as separate boxes double each border)
 FULL_ROW = 0.8  # row by row: a band boundary is a ruling across this share of the table's width
 UNRULED_BODY_LINES = 5  # a ruled row holding this many text rows in a column has no row rulings: its rows are unruled
+CONTINUATION = 0.75  # of the usual gap between rows: a lone line closer to the row above goes on with its cell (as in ``columns``)
 RUN_GAP = 0.6  # of a letter box's height: words closer than this on a line are one phrase
 _BARE_NUMBER = re.compile(r"^[(+−-]?\d[\d,.:/]*%?\)?$|^[-–−.]{1,3}$")
 INSIDE = 1.0  # pt: a character belongs to a cell when its centre is this far inside or more
@@ -609,8 +610,10 @@ def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
             continue
         cut = True
         middles = [sum(a.y0 + a.y1 for w in line for a in w) / (2 * sum(map(len, line))) for line in lines]
-        edges = [row[0]["box"][1], *((a + b) / 2 for a, b in zip(middles, middles[1:])), row[0]["box"][3]]
-        made: list[list[dict]] = [[] for _ in lines]
+        heads = _row_heads(table, lines)
+        starts = [k for k, head in enumerate(heads) if head]
+        edges = [row[0]["box"][1], *((middles[k - 1] + middles[k]) / 2 for k in starts[1:]), row[0]["box"][3]]
+        made: list[list[dict]] = [[] for _ in starts]
         for cell in row:
             first, last = cell["col"], cell["col"] + cell["colspan"]
             columns = list(zip(range(first, last), table.xs[first:], table.xs[first + 1:]))
@@ -621,12 +624,29 @@ def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
             mine = [_runs([w for w in line if cell["box"][0] <= _middle(w) < cell["box"][2]]) for line in lines]
             if not all(fits(run) for line, runs in zip(lines, mine) if len(line) > 1 for run in runs if len(run) == 1 and _bare(run[0])):
                 return table
-            for (y0, y1), runs, cells in zip(zip(edges, edges[1:]), mine, made):
+            grouped = [[run for runs in mine[a:b] for run in runs] for a, b in zip(starts, [*starts[1:], len(lines)])]
+            for (y0, y1), runs, cells in zip(zip(edges, edges[1:]), grouped, made):
                 whole = not all(map(fits, runs))
                 cells += [{"box": [x0, y0, x1, y1], "colspan": span, "rowspan": 1, "placeholder": False, "col": c, "unruled": True}
                           for c, span, x0, x1 in ([(first, cell["colspan"], cell["box"][0], cell["box"][2])] if whole else [(c, 1, x0, x1) for c, x0, x1 in columns])]
         out += made
     return Table(table.bbox, out, [*table.flags, "table_body_unruled", "table_rows_unruled"], table.xs, table.ink) if cut else table
+
+
+def _row_heads(table: Table, lines: list[list[list[Atom]]]) -> list[bool]:
+    """For each text line, whether it begins a row. One phrase in a column the line above fills too, closer to that line than
+    rows are to each other, is the rest of a wrapped cell, by the rule of ``heocr.pdf.columns`` for unruled rows."""
+    tops = [min(a.y0 for w in line for a in w) for line in lines]
+    feet = [max(a.y1 for w in line for a in w) for line in lines]
+    runs = [_runs(line) for line in lines]
+    held = [{c for w in line for c in range(len(table.xs) - 1) if table.xs[c] <= _middle(w) < table.xs[c + 1]} for line in lines]
+    gaps = sorted(tops[k] - feet[k - 1] for k in range(1, len(lines)) if len(runs[k]) > 1)
+    usual = gaps[len(gaps) // 2] if len(gaps) >= 2 else 0.0
+    heads = [True]
+    for k in range(1, len(lines)):
+        heads.append(not (usual > 0 and len(runs[k]) == 1 and len(held[k]) == 1 and held[k] <= held[k - 1]
+                          and tops[k] - feet[k - 1] < CONTINUATION * usual))
+    return heads
 
 
 def _bare(word: list[Atom]) -> bool:
@@ -660,8 +680,9 @@ def _body_lines(table: Table, row: list[dict], inside: list[Atom]) -> list[list[
     lines = [visual_words(line) for line in _text_rows(ink, heights[len(heights) // 2])]
     if len(lines) < UNRULED_BODY_LINES:
         return []
-    columns = [{next((c for c in range(len(table.xs) - 1) if table.xs[c] <= _middle(w) < table.xs[c + 1]), None)
-                for w in line if _bare(w) and any(a.text.isdigit() for a in w)} for line in lines]
+    columns = [{next((c for c in range(len(table.xs) - 1) if table.xs[c] <= _middle(run[0]) < table.xs[c + 1]), None)
+                for run in _runs(line) if len(run) == 1 and _bare(run[0]) and any(a.text.isdigit() for a in run[0])}
+               for line in lines]  # a number in a phrase is text: a ruled row of wrapped text stays one row
     if 2 * sum(len(c - {None}) >= 2 for c in columns) < len(lines):
         return []
     return sorted(lines, key=lambda line: sum(a.y0 + a.y1 for w in line for a in w) / sum(map(len, line)))

@@ -133,6 +133,26 @@ class OpenRows(unittest.TestCase):
         block = self.read(open_rows([["", w, w, w] for w in text]))
         self.assertNotIn("table_rows_unruled", block.flags)
 
+    def test_a_label_wrapped_to_a_second_line_stays_in_its_row(self):
+        rest = TextLine("ותפירה", XS[-1] - 8, TOP - STEP * 3 - 16 - 11, size=10)
+        for drop in ((), (1, 2)):
+            block = self.read(open_rows(SIX, drop=drop, extra=[rest]))
+            wanted = [list(reversed(row)) for row in [HEAD, *SIX]]
+            wanted[3][0] += "\nותפירה"
+            self.assertEqual(self.rows(block), wanted)
+
+    def test_a_ruled_row_of_wrapped_text_with_numbers_in_it_stays_one_row(self):
+        text = ["אספקה עד 30 יום", "מחיר עד 500 שח", "הובלה 40 שח", "אחריות 24 חודש", "כולל התקנה"]
+        lines, rules, y = [], [(40, 760, 500, 760)], 760
+        for k in range(3):
+            lines += [TextLine(t, right, y - 11 * (i + 1), size=9) for i, t in enumerate(text) for right in (265, 425)]
+            lines.append(TextLine(str(k + 1), 440, y - 11, size=9, rtl=False))
+            y -= 60
+            rules.append((40, y, 500, y))
+        block = self.read(make_pdf([PdfPage(lines=lines, rules=rules + [(x, 760, x, y) for x in (40, 270, 430, 500)])]))
+        self.assertEqual(self.rows(block)[0], ["1", "\n".join(text), "\n".join(text)])
+        self.assertNotIn("table_rows_unruled", block.flags)
+
     def test_a_short_body_is_left_as_it_is(self):
         block = self.read(open_rows(SIX[:3]))
         self.assertNotIn("table_rows_unruled", block.flags)
