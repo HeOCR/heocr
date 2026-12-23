@@ -30,7 +30,7 @@ from __future__ import annotations
 import re
 
 from heocr.ocr.regions import INK_LEVEL, MIN_INK_PIXELS, MIN_INK_SHARE, has_ink, paper_level
-from heocr.pdf.tables import OPEN_SIDE, SNAP, Rule, Table, _merge, find_tables
+from heocr.pdf.tables import MIN_GAP, OPEN_SIDE, SNAP, Rule, Table, _merge, _positions, find_tables
 
 MIN_RULE_PT = 40.0  # a ruling is at least this long (text strokes and underlined words are shorter)
 CELL_INSET_PT = 2.0  # crop this far inside the cell's rulings
@@ -182,7 +182,45 @@ def _faint_tables(image, scale: float) -> list[Table]:
         return []
     rulings = image_rulings(gray, scale, level)
     found = _tables_at(gray, scale, level, rulings)
+    if any(_rows_beyond(table, rulings[0]) for table in found):
+        found = _whole_faint_tables(gray, scale, level, found)
     return found or _inside_faint_frames(gray, scale, rulings)
+
+
+def _rows_beyond(table: Table, horizontal: list[Rule]) -> bool:
+    """Two rulings or more above the table, or below it, share one of its side edges and at least half its width: rows
+    of the same table, whose upright rulings were not found."""
+    left, top, right, bottom = table.bbox
+    beyond = [rule for rule in horizontal if rule.end - rule.start >= .5 * (right - left)
+              and rule.start >= left - OPEN_END_PT and rule.end <= right + OPEN_END_PT
+              and (rule.start <= left + OPEN_END_PT or rule.end >= right - OPEN_END_PT)]
+    reach = bottom - top
+    return (sum(top - reach <= rule.pos < top - MIN_GAP for rule in beyond) >= 2
+            or sum(bottom + MIN_GAP < rule.pos <= bottom + reach for rule in beyond) >= 2)
+
+
+def _whole_faint_tables(gray, scale: float, level: int, found: list[Table]) -> list[Table]:
+    """A light upright ruling that leans a little breaks into pieces too short to count, and the table loses the rows
+    beside them. With ink that reaches a pixel or two further, half a point, it holds together. A table found that way takes the place of
+    the one it contains, if it has more rows and no fewer columns."""
+    from PIL import ImageFilter
+
+    reach = max(1, round(.5 * scale))
+    wider = _tables_at(gray.filter(ImageFilter.MinFilter(2 * reach + 1)), scale, level)
+
+    def whole(table: Table) -> Table:
+        for other in wider:
+            if (len(other.rows) > len(table.rows) and max(map(len, other.rows)) >= max(map(len, table.rows))
+                    and all(a <= b + OPEN_END_PT for a, b in zip(other.bbox[:2], table.bbox[:2]))
+                    and all(a >= b - OPEN_END_PT for a, b in zip(other.bbox[2:], table.bbox[2:]))):
+                return other
+        return table
+
+    out: list[Table] = []
+    for table in map(whole, found):
+        if not any(table is other for other in out):
+            out.append(table)
+    return out
 
 
 FAINT_INNER_DELTA = 6  # grey levels below the paper that a form's lightest inner rulings reach, at least (seen: 9-13)
@@ -218,6 +256,7 @@ def _tables_at(image, scale: float, level: int = INK_LEVEL, rulings: tuple[list[
         if table.rows and min(table.bbox[2] - table.bbox[0], table.bbox[3] - table.bbox[1]) >= min_extent
     ]
     tables = [_with_open_sides(table, horizontal, vertical) or table for table in tables]
+    tables += _broken_outer_rule(horizontal, vertical, tables, min_extent)
     _open_sided_rows(horizontal, vertical, tables, min_extent)
     tables += _short_grids(image, scale, level, horizontal, vertical, tables, min_extent)
     return [table for table in tables if not _grid_continues(table, horizontal, vertical, min_extent) and _on_paper(image, table.bbox, scale)]
@@ -321,6 +360,64 @@ def _with_open_sides(table: Table, horizontal: list[Rule], vertical: list[Rule])
     if y1 is not None:
         within[0].flags.append("table_open_bottom")
     return within[0]
+
+
+BROKEN_TRACKS = 4  # upright rulings that start (or end) level with each other, at least, along a broken outer rule
+BROKEN_DRAWN = 1 / 3  # of a broken outer rule, at least, is drawn
+
+
+def _rows_cross(horizontal: list[Rule], uprights: list[Rule], places: list[float], drawn: list[Rule]) -> bool:
+    """Most rows of the grid run across each column that is open at the outer rule: it is one of the table's columns,
+    not the space between two tables that stand side by side."""
+    left, right = places[0], places[-1]
+    top, bottom = max(rule.start for rule in uprights) + OPEN_END_PT, min(rule.end for rule in uprights) + OPEN_END_PT
+    inner = [rule for rule in horizontal if top < rule.pos <= bottom and rule.end > left and rule.start < right]
+    rows = _positions([rule.pos for rule in inner if rule.start <= left + OPEN_END_PT or rule.end >= right - OPEN_END_PT])
+    if not rows:
+        return False
+    for a, b in zip(places, places[1:]):
+        middle = (a + b) / 2
+        if not any(rule.start <= middle <= rule.end for rule in drawn):
+            crossed = sum(any(abs(rule.pos - y) <= MIN_GAP and rule.start <= middle <= rule.end for rule in inner) for y in rows)
+            if crossed * 2 <= len(rows):
+                return False
+    return True
+
+
+def _broken_outer_rule(horizontal: list[Rule], vertical: list[Rule], tables: list[Table], min_extent: float) -> list[Table]:
+    """Grids whose top or bottom rule is drawn over some of their columns only, as where a page break cuts a row and the
+    program that made the page leaves a cell open there. All the grid's upright rulings must start (or end) level with
+    the part that is drawn. The grid must be closed once the rule is completed, and new to the page."""
+    added = []
+    for end_of in (lambda rule: rule.start, lambda rule: rule.end):
+        rest = sorted(vertical, key=end_of)
+        while rest:
+            level = [rule for rule in rest if end_of(rule) - end_of(rest[0]) <= OPEN_END_PT]
+            rest = rest[len(level):]
+            if len(level) < BROKEN_TRACKS:
+                continue
+            places = sorted(rule.pos for rule in level)
+            left, right = places[0], places[-1]
+            at = sorted(map(end_of, level))[len(level) // 2]
+            drawn = [rule for rule in horizontal if abs(rule.pos - at) <= OPEN_END_PT
+                     and rule.start >= left - OPEN_END_PT and rule.end <= right + OPEN_END_PT]
+            share = sum(rule.end - rule.start for rule in drawn) / max(right - left, 1)
+            # Each drawn part runs from one upright ruling to another: it is cells' own edge, not a stroke nearby.
+            if (share >= BROKEN_DRAWN and all(min(abs(x - place) for place in places) <= OPEN_END_PT
+                                              for rule in drawn for x in (rule.start, rule.end))
+                    and _rows_cross(horizontal, level, places, drawn)):
+                added.append(Rule(sum(rule.pos for rule in drawn) / len(drawn), left, right))
+    if not added:
+        return []
+    found = []
+    for table in find_tables(_merge(horizontal + added), vertical, require_closed=True):
+        left, top, right, bottom = table.bbox
+        if table.rows and min(right - left, bottom - top) >= min_extent and not any(
+                min(right, other.bbox[2]) > max(left, other.bbox[0]) and min(bottom, other.bbox[3]) > max(top, other.bbox[1])
+                for other in tables):
+            table.flags.append("table_open_sides_closed")
+            found.append(table)
+    return found
 
 
 def _grid_continues(table: Table, horizontal: list[Rule], vertical: list[Rule], min_extent: float) -> bool:
