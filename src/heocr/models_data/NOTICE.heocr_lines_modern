@@ -1,33 +1,46 @@
-heocr_lines_modern.onnx, HeOCR's line reader for scans of modern documents, bundled in the heocr wheel.
-sha256 e541e4b3c271e75876200eba6d406a6c955f9ed9206d99d72632ad549f9ebd18, 16,933,302 bytes.
+heocr_lines_modern.onnx, HeOCR's line reader for scans of modern documents (v1.1), bundled in the heocr wheel.
+sha256 PENDING-SHA256, PENDING-SIZE bytes.
 
 A neural network of 8.4 million parameters, stored in 16 bits, that reads one printed line of Hebrew, with
 numbers and English in it. HeOCR trained it from scratch in December 2026, and it continues no other model. The
 weights are licensed under the Apache License, Version 2.0 (LICENSE.heocr_lines_modern).
 
-It was trained on:
-- lines from the Rivok Labs line dataset (https://huggingface.co/datasets/Rivok/tesseract-heb-rivok-v2-lines,
-  revision 62ce5c18badf325f0d71f91579e506f4fb145f33), licensed CC BY-SA 4.0, credit Rivok Labs. The line images are
-  cut from public-domain scans on Wikimedia Commons; the line texts come from Hebrew Wikisource
-  (https://he.wikisource.org), CC BY-SA 4.0, with attribution to its contributors (page histories);
-- lines from HeOCR's Hebrew print line pairs (https://huggingface.co/datasets/HeOCR/hebrew-print-line-pairs, revision
-  c4376626813153a2b61ebbec8f60b3f14236a427), licensed CC BY-SA 4.0. The line images are cut from scans of printings
-  in the public domain in Israel, from the Internet Archive and its holding libraries and from Wikimedia Commons.
-  The texts are public-domain texts of Project Ben-Yehuda (https://benyehuda.org) and its volunteers, and texts of
-  Hebrew Wikisource, CC BY-SA 4.0, with attribution to its contributors. The method of pairing lines with text is
-  Rivok Labs';
-- lines from the plenary records of the Knesset and from official gazettes of the State of Israel (Reshumot), which
-  Israeli law excludes from copyright (section 6 of the Copyright Act, 2007);
-- lines from HeOCR's own printed sheets, photographed and scanned. The images are released under CC0 1.0. The printed
-  texts are mostly CC BY 4.0 (Hebrew Wikinews articles and open-access articles), with Unicode CLDR territory names
-  (Copyright (c) Unicode, Inc., Unicode License v3); their authors and sources are listed in
+It was trained on 594,255 lines, and on lines drawn during training:
+- 93,378 lines from HeOCR's Hebrew print line pairs (https://huggingface.co/datasets/HeOCR/hebrew-print-line-pairs,
+  revision e3ffbe140b918547edc18fd355a4363830aad7b7), licensed CC BY-SA 4.0. The line images are cut from scans of
+  printings in the public domain in Israel, from the Internet Archive and its holding libraries and from Wikimedia
+  Commons. The texts of about 70,100 lines are public-domain texts of Project Ben-Yehuda (https://benyehuda.org) and
+  its volunteers; the texts of about 23,300 lines come from Hebrew Wikisource (https://he.wikisource.org), CC BY-SA
+  4.0, with attribution to its contributors (page histories). The method of pairing lines with text is Rivok Labs';
+- 23,410 lines from the plenary records of the Knesset and 3,493 lines from official gazettes of the State of Israel
+  (Reshumot), which Israeli law excludes from copyright (section 6 of the Copyright Act, 2007);
+- 4,969 lines rendered from 95 public documents of Israeli public bodies and non-profit organisations, and 1,156 lines
+  rendered from 14 further public documents of higher-education and non-profit organisations. Many of these documents
+  carry no open licence. They were used for training only, under Israeli fair use (section 19 of the Copyright Act,
+  2007), and neither the documents nor their lines are redistributed. The site that published four of them (100 lines)
+  permits non-commercial use only; these lines are 0.02% of the training lines;
+- 123,858 lines from 270 pages of published statistical tables, printed and then scanned: 58,728 lines from the Central
+  Bureau of Statistics, used under its open licence (https://www.cbs.gov.il/en/Pages/Enduser-license.aspx), 62,417
+  lines from the National Insurance Institute of Israel and 2,713 lines from the Bank of Israel. The tables of the last
+  two carry no open licence; they were used for training only, under section 19, and are not redistributed;
+- 1,480 lines from 17 printed and scanned pages of public documents: State Comptroller reports (843), Central Bureau of
+  Statistics publications (467, under its open licence) and two non-profit organisations (170, no open licence, training
+  only, not redistributed);
+- 4,417 lines from forms, letters and notices that HeOCR invented, printed, and then scanned or photographed (CC0 1.0);
+- 4,422 lines from HeOCR's own printed sheets, photographed and scanned. The images are released under CC0 1.0. The
+  printed texts are mostly CC BY 4.0 (Hebrew Wikinews articles and open-access articles), with Unicode CLDR territory
+  names (Copyright (c) Unicode, Inc., Unicode License v3); their authors and sources are listed in
   CREDITS.heocr_lines_modern.txt;
-- lines drawn by HeOCR's generators with open fonts, partly from HeOCR's collection of Project Ben-Yehuda's
-  public-domain texts (CC0). No font is distributed with the model.
+- 333,672 lines from invented documents that HeOCR's generator drew to look like phone photos, and lines drawn during
+  training with open fonts, partly from HeOCR's collection of Project Ben-Yehuda's public-domain texts (CC0). No font is
+  distributed with the model.
 The lines were changed for training (cut again, resized, worn, blurred and tilted).
 
-Some lines come from reprints of 1932 to 1936 whose status in the United States is not verified.
+A publisher may ask to be left out of future training at https://github.com/HeOCR/heocr/issues.
+
+The earlier version of this model (v1.0) helped clean the labels of the lines rendered from public documents.
 
 heocr uses it to read the lines that Tesseract finds on scans (heocr.ocr.crnn). It is run on the CPU with onnxruntime.
 
-Neither Rivok Labs, Project Ben-Yehuda, Wikisource nor the Knesset endorses heocr.
+None of the people and bodies named here endorses heocr. That includes Rivok Labs, Project Ben-Yehuda, Wikisource, the
+Knesset, the Central Bureau of Statistics, the National Insurance Institute, the Bank of Israel and the State Comptroller.

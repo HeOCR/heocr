@@ -70,7 +70,7 @@ MODEL_IDENTITIES = {
     "heocr_literature": ("heocr-tess-literature", "v1.1", "heocr-literature-measured"),
     "heocr_pointed": ("heocr-tess-pointed", "v1.0", "heocr-pointed-measured"),
     "heocr_lines_table": ("heocr-reader-table", "v1.2", "heocr-lines-table"),
-    "heocr_lines_modern": ("heocr-reader-modern", "v1.0", "heocr-lines-modern"),
+    "heocr_lines_modern": ("heocr-reader-modern", "v1.1", "heocr-lines-modern"),
     "heocr_lines_print": ("heocr-reader-print", "v1.1", "heocr-lines-print"),
     "heocr_lines_n2": ("heocr-reader-literature", "v1.0", "heocr-lines-n2"),
     "uvdoc_flat_int8": ("heocr-flatten-uvdoc", "v1.0", "heocr-uvdoc-int8"),
@@ -151,11 +151,13 @@ SHEET_FLATTENER = ReleasedModel(
     doi=None, licence="MIT", bundled=True, hf_revision="0ba4107b4c4fbd58336e398a102c027c9e6276af", suffix=".onnx")
 
 # The line reader of scans of modern documents (heocr.ocr.crnn): HeOCR's own. Tesseract finds the lines, this model reads them.
-# Bundled in the release wheel, like the default recognizer.
+# Bundled in the release wheel, like the default recognizer. v1.1 is trained without any image of Rivok Labs' benchmark; v1.0 had seen some.
+# PLACEHOLDERS until v1.1 is trained, checked and uploaded: the sha256, the size and the revision.
+LINE_READER_REVISION = "0" * 40
 LINE_READER = ReleasedModel(
-    name="heocr_lines_modern", sha256="e541e4b3c271e75876200eba6d406a6c955f9ed9206d99d72632ad549f9ebd18", size=16_933_302,
-    url="https://huggingface.co/HeOCR/heocr-reader-modern/resolve/569a601b9349deb7ed743b28cb3a5d204966f0a5/heocr-reader-modern-v1.0.onnx",
-    doi=None, licence="Apache-2.0", bundled=True, hf_revision="569a601b9349deb7ed743b28cb3a5d204966f0a5", suffix=".onnx")
+    name="heocr_lines_modern", sha256="0" * 64, size=16_933_302,
+    url=f"https://huggingface.co/HeOCR/heocr-reader-modern/resolve/{LINE_READER_REVISION}/heocr-reader-modern-v1.1.onnx",
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision=LINE_READER_REVISION, suffix=".onnx")
 
 # Cell-only companion for modern tables. The page reader remains the bundled scan model.
 # v1.2 is on Hugging Face at tag v1.2; this is its commit.
