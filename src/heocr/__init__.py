@@ -8,6 +8,7 @@ from heocr.handwriting import HandwritingConfig  # noqa: E402
 from heocr.handwriting_page import HandwritingPageConfig  # noqa: E402
 from heocr.ocr.vlm import VlmConfig  # noqa: E402
 from heocr.ocr.vlm_vllm import VlmUnavailable  # noqa: E402
+from heocr.progress import Cancelled, Progress  # noqa: E402
 
 
 def write_docx(doc: Document, path) -> None:
@@ -27,5 +28,5 @@ def write_xlsx(doc: Document, path) -> None:
     Path(path).write_bytes(doc.to_xlsx())
 
 
-__all__ = ["SCHEMA_ID", "ContractError", "Document", "HandwritingConfig", "HandwritingPageConfig", "VlmConfig", "VlmUnavailable", "__version__", "extract", "extract_images", "validate", "write_docx",
+__all__ = ["SCHEMA_ID", "Cancelled", "ContractError", "Document", "HandwritingConfig", "HandwritingPageConfig", "Progress", "VlmConfig", "VlmUnavailable", "__version__", "extract", "extract_images", "validate", "write_docx",
            "write_xlsx"]

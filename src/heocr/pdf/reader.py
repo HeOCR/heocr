@@ -19,7 +19,7 @@ import statistics
 import unicodedata
 from dataclasses import dataclass, field, replace
 
-from heocr import repairs
+from heocr import progress, repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, _now, page_limit, pages_left_unread, time_left, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
@@ -1246,6 +1246,7 @@ def _read_pdf(body: bytes, doc: Document) -> None:
             if time_up(doc):
                 pages_left_unread(doc, index, pages)
                 break
+            progress.page(doc, index, pages)
             failed = call_failures(doc)
             first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
             first_field = len(doc.form_fields)
@@ -3097,6 +3098,7 @@ def _confident(result) -> bool:
 def _kept_photo_reading(doc: Document, engine, image, dpi: int):
     """The reading of a straightened photo, when it is confident enough to keep: ``(result, retried)``, or None.
     With ``retry_empty``, a reading with no word is tried again with the local threshold, as an upright page is."""
+    progress.stage(doc, "ocr")
     try:
         result = engine.recognize(image, dpi=dpi)
         if _confident(result):
@@ -3879,6 +3881,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         return None, turn
     dpi = round(scale * 72)
     engine.hebrew_page = True
+    progress.stage(doc, "ocr")
     try:
         if turn is None and (doc._ocr_settings or {}).get("try_turns"):
             degrees, image, pieces = found.stand(
@@ -4760,6 +4763,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     dpi = round(scale * 72)
     probe = None
     probed = not route_probed and bool(rectified) and routes.pending(doc)
+    progress.stage(doc, "ocr")
     if probed:
         # The unmasked reading can choose the model and serve as fallback.
         try:
@@ -5295,6 +5299,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         elif record_lines and _order_ocr_gaps(doc.blocks, first, index, engine, scale, line_records, places=points):
             flags = flags + ["reading_order_ocr_disjoint_gaps_unverified"]
     if unruled:
+        progress.stage(doc, "tables")
         row_blocks, in_rows = _ocr_row_tables(doc, index, engine, unruled, scale, page_image)
         if verify_gutters:
             from heocr.pdf.verified_gutters import locate_table, split_table
@@ -5335,6 +5340,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 if bands:
                     flags = flags + ["ocr_scan_table_stroke_gaps_bridged"]
                     signals["ocr_scan_table_dropout_bands"] = bands
+            progress.stage(doc, "tables")
             t_blocks, in_cells = _ocr_tables(doc, index, engine, table_image, scale, grids,
                                             None if numbers is engine else numbers,
                                             **({"form_probe": form_probe} if form_probe else {}),
