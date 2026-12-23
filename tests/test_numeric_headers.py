@@ -3,8 +3,11 @@ from io import BytesIO
 import unittest
 from unittest.mock import Mock, patch
 
+from PIL import Image, ImageDraw
+
 import heocr
 from heocr.cli import _parser
+from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf.numeric_grid import reconstruct
 from heocr.pdf.numeric_headers import recover
 from heocr.table_export import table_grid
@@ -115,3 +118,32 @@ class NumericHeadersTest(unittest.TestCase):
                     self.assertTrue(all(c.bbox for row in block.cells for c in row))
                 else:
                     self.assertEqual(merges, [])
+
+    def test_a_note_beside_the_column_names_is_not_lost(self):
+        """A page number on the same OCR line as names that stand apart above the figures. #828 took the line's names for the
+        header and lost the rest of the line, with nothing said."""
+        for rtl in (False, True):
+            with self.subTest(rtl=rtl):
+                places = range(1300, 499, -200) if rtl else range(300, 1101, 200)
+                note = [(140, "Sheet"), (60, "12")] if rtl else [(1260, "Sheet"), (1340, "12")]
+                rows = [(100, [*zip(places, ("Homes", "Flats", "Rent", "Price", "Total")), *note]),
+                        (134, [*zip(places, ("new", "let", "paid", "asked", "known"))])]
+                rows += [(208 + 42 * i, [(x, f"{1003 + 37 * i + 211 * k:,}") for k, x in enumerate(places)]) for i in range(18)]
+                image = Image.new("L", (1600, 1200), 255)
+                draw = ImageDraw.Draw(image)
+                lines = []
+                for y, row in rows:
+                    found = [OcrWord(text, [x - 7 * len(text), y, x + 7 * len(text), y + 20], 94) for x, text in sorted(row)]
+                    for word in found:
+                        draw.rectangle(word.bbox, outline=0, width=3)
+                    lines.append(OcrLine(" ".join(w.text for w in found), [found[0].bbox[0], y, found[-1].bbox[2], y + 20],
+                                         [94] * len(found), ("1", str(y)), found))
+                buf = BytesIO()
+                image.save(buf, "PNG", dpi=(150, 150))
+                engine = Mock(lang="heb", psm=3, version="invented", route=None, failures=0)
+                engine.recognize.return_value = OcrResult(lines)
+                with patch("heocr.pdf.reader.engine_for", return_value=engine), patch("heocr.ocr.table_turns.table_turn", return_value=0):
+                    doc = heocr.extract(buf.getvalue(), ocr_numeric_grid=True, ocr_scan_tables=False, ocr_try_turns=False,
+                                        ocr_photo_pieces=False, ocr_line_reader=False, check_numbers=False)
+                self.assertIn("ocr_numeric_grid", doc.pages[0].flags)
+                self.assertCountEqual(doc.text.replace("|", " ").split(), [w.text for line in lines for w in line.words])

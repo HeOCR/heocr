@@ -362,8 +362,8 @@ def extract(
     bundled modern reader stands in for old print (``modern_line_reader_for_print``), Tesseract reads literary and pointed print
     alone, and the document is flagged ``print_line_reader_unavailable``.
     Pointed print has a reader of its own (heocr-reader-pointed v2.0, included in ``files_for("pointed")``).
-    Its first use can download the pinned reader unless offline or under a time limit. A verified local v1.0
-    serves as fallback. With neither version available the print reader reads pointed print and the document is flagged ``pointed_line_reader_unavailable``.
+    Its first use can download the pinned reader unless offline or under a time limit.
+    Without it the print reader reads pointed print and the document is flagged ``pointed_line_reader_unavailable``.
     ``ocr_line_reader=False`` leaves the reading to Tesseract.
     ``join_paragraphs`` (on by default) makes the text, Markdown and Word views join the printed lines of an OCR or PDF
     text-layer paragraph into one paragraph (``heocr.paragraphs``); ``False`` keeps every line as it was read. The record
@@ -1082,17 +1082,22 @@ def extract(
     doc._xlsx_split_tables = xlsx_split_tables and read_as == "xlsx"
     if progress is not None:
         doc._progress = Reporter(progress)
-        _progress.stage(doc, "open")
+    callback_error = None
     try:
+        _progress.stage(doc, "open")
         with _temporary_models():  # only a temporary model copy (the cache unusable) needs it
             reader(body, doc)
         _progress.stage(doc, "finish")
         routes.finish(doc)
+    except _progress.CallbackError as error:
+        callback_error = error.__cause__
     finally:
         doc._hybrid = None
         doc._form_catalog = None
         if table_detector is not None:
             doc._table_proposer._on_detection = None
+    if callback_error is not None:
+        raise callback_error  # as the caller raised it, with its own cause
     for index in detector_pages:
         if index < len(doc.pages):
             doc.pages[index].flags.append(f"table_detector_{table_detector}")
