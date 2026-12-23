@@ -7,7 +7,8 @@ along its centre, and a wide one is **shading**, never a ruling. Word shades eac
 each line of text inside it, with its own rectangle, so shading edges taken as rulings split
 a cell of two text lines into two rows and gave columns that were not there. A grid drawn as
 one path, as thin filled rectangles, or as stroked cell boxes all yield the same lines, and
-collinear pieces are merged.
+collinear pieces are merged. A border drawn as a filled shape around the grid, as browsers draw
+rounded ones, closes the grid where its own lines run to that shape.
 
 **The grid.** Intersecting horizontal and vertical lines form a table. Its distinct line
 positions give rows and columns. A cell boundary exists where a ruling covers most of that
@@ -276,7 +277,9 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
                                   if (part := (max(s[0], x0), max(s[1], y0), min(s[2], x1), min(s[3], y1))) and part[0] < part[2] and part[1] < part[3]]
     vertical = _merge(vertical)
     horizontal.extend(_cut_edges(cut, _merge(horizontal), vertical))
-    return _merge(horizontal + _shaded_rows(shades, vertical)), vertical
+    horizontal = _merge(horizontal + _shaded_rows(shades, vertical))
+    ends, sides = _filled_border(shades, horizontal, vertical)
+    return (_merge(horizontal + ends), _merge(vertical + sides)) if ends else (horizontal, vertical)
 
 
 def _shown(rules: list[Rule], low: float, high: float, start: float, end: float) -> list[Rule]:
@@ -308,6 +311,30 @@ def _shaded_rows(shades, vertical: list[Rule]) -> list[Rule]:
 
     return [Rule(y, x0, x1) for x0, y0, x1, y1 in shades
             if on_column(x0, y0, y1) and on_column(x1, y0, y1) for y in (y0, y1)]
+
+
+def _filled_border(shades, horizontal: list[Rule], vertical: list[Rule]) -> tuple[list[Rule], list[Rule]]:
+    """The outer lines of a grid whose border is a filled shape and not a line: a ring, a box behind the table, or its
+    shadow, as browsers draw rounded and mixed borders. The shape alone says nothing, since cards, charts and highlights
+    are filled too. It is a border where the grid fills it: a row line runs across all of it, and a column line runs to
+    its top or bottom. Only an end that a column line reaches is closed."""
+    ends: list[Rule] = []
+    sides: list[Rule] = []
+    for x0, y0, x1, y1 in {tuple(round(v, 1) for v in shade) for shade in shades}:
+        if x1 - x0 <= 2 * MIN_GAP or y1 - y0 <= 2 * MIN_GAP:
+            continue
+        rows = [h for h in horizontal if y0 + MIN_GAP < h.pos < y1 - MIN_GAP and abs(h.start - x0) <= THIN_FILL and abs(h.end - x1) <= THIN_FILL]
+        if not rows:
+            continue
+        columns = [v for v in vertical if x0 + MIN_GAP < v.pos < x1 - MIN_GAP and v.start >= y0 - THIN_FILL and v.end <= y1 + THIN_FILL]
+        top, bottom = min((v.start for v in columns), default=y1), max((v.end for v in columns), default=y0)
+        left, right = min(h.start for h in rows), max(h.end for h in rows)
+        closed = [Rule(end, left, right) for end, edge in ((top, y0), (bottom, y1)) if abs(end - edge) <= THIN_FILL]
+        if closed:
+            ends += closed
+            reach = [h.pos for h in rows] + [rule.pos for rule in closed]
+            sides += [Rule(x, min(reach), max(reach)) for x in (left, right)]
+    return ends, sides
 
 
 def _filled(points, height, horizontal, vertical, shades=None) -> None:
