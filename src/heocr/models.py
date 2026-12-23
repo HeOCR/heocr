@@ -177,8 +177,8 @@ PRINT_LINE_READER = ReleasedModel(
 # print reader.
 POINTED_LINE_READER = ReleasedModel(
     name="heocr_lines_pointed", sha256="03d83ac70f09017ae4d05502a6a24add2699e4ef7ee5d394edae01dd8113bfc1", size=18_319_243,
-    url="https://huggingface.co/HeOCR/heocr-reader-pointed/resolve/PENDING-UPLOAD/heocr-reader-pointed-v2.0.onnx",
-    doi=None, licence="Apache-2.0", bundled=False, hf_revision="PENDING-UPLOAD", suffix=".onnx")
+    url="https://huggingface.co/HeOCR/heocr-reader-pointed/resolve/b99dfddcf22816d9bbdd36ebac5519787ac2864e/heocr-reader-pointed-v2.0.onnx",
+    doi=None, licence="Apache-2.0", bundled=False, hf_revision="b99dfddcf22816d9bbdd36ebac5519787ac2864e", suffix=".onnx")
 
 # The reader of handwritten lines (heocr.ocr.handwriting_lines): HeOCR's own. A one-line image that the print readers
 # read badly is read by it as well, and the reading that looks like Hebrew is kept. Bundled in the release wheel.
