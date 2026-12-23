@@ -47,7 +47,10 @@ import hashlib
 import math
 import re
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Callable, Literal, Protocol, Sequence
 
@@ -679,7 +682,8 @@ def _notify(done: int, total: int, text: str) -> None:
 
 def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count=lambda total: None) -> PageReading:
     """Segment one page image and read each line with ``reader`` (``read(image) -> (text, confidence)``). ``count(total)`` gives
-    what to call with the number of lines handled so far, or None (``heocr.progress.lines``)."""
+    what to call with the number of lines handled so far, or None (``heocr.progress.lines``). A reader whose
+    ``lines_at_once`` is above 1 is called from that many threads; the lines are still taken, and reported, in order."""
     started = time.perf_counter()
     lines = segmenter.segment(image)
     page = PageReading(lines_detected=len(lines), seconds_segment=time.perf_counter() - started)
@@ -692,32 +696,45 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count
     read = reader.read
     if getattr(segmenter, "name", None) == "kraken-own" and hasattr(type(reader), "read_manuscript"):
         read = reader.read_manuscript
-    for index, line in enumerate(lines):
-        if tell is not None:
-            tell(index)
-        if stop():
-            page.lines_unread_time.extend(lines[index:])
-            break
+
+    def reading(line: TextLine):
+        """What reads the line's crop, or None when it has no usable polygon."""
         if len(line.boundary) < 3:
-            page.lines_skipped.append(line)
-            _notify(index + 1, len(lines), "")
-            continue
+            return None
         crop = custom_crop(gray, line) if custom_crop else crop_line(gray, line.boundary)
-        if crop is None:
-            page.lines_skipped.append(line)
-            _notify(index + 1, len(lines), "")
-            continue
-        try:
-            text, confidence = read(crop)
-        except Exception:
-            page.lines_failed.append(line)
-            _notify(index + 1, len(lines), "")
-            continue
-        page.lines.append(LineReading(line, " ".join(text.split()), confidence))
-        _notify(index + 1, len(lines), page.lines[-1].text)
-    else:
-        if tell is not None:
-            tell(len(lines))
+        return None if crop is None else pool.submit(read, crop) if pool else partial(read, crop)
+
+    ahead = min(getattr(type(reader), "lines_at_once", 1), len(lines))
+    pool = ThreadPoolExecutor(ahead, "heocr-line") if ahead > 1 else None
+    waiting = deque()  # the readings of the lines from ``index`` on: the one taken next and those read meanwhile
+    try:
+        for index, line in enumerate(lines):
+            if tell is not None:
+                tell(index)
+            if stop():
+                page.lines_unread_time.extend(lines[index:])
+                break
+            while len(waiting) < max(ahead, 1) and index + len(waiting) < len(lines):
+                waiting.append(reading(lines[index + len(waiting)]))
+            found = waiting.popleft()
+            if found is None:
+                page.lines_skipped.append(line)
+                _notify(index + 1, len(lines), "")
+                continue
+            try:
+                text, confidence = found.result() if pool else found()
+            except Exception:
+                page.lines_failed.append(line)
+                _notify(index + 1, len(lines), "")
+                continue
+            page.lines.append(LineReading(line, " ".join(text.split()), confidence))
+            _notify(index + 1, len(lines), page.lines[-1].text)
+        else:
+            if tell is not None:
+                tell(len(lines))
+    finally:
+        if pool:
+            pool.shutdown(cancel_futures=True)
     page.seconds_read = time.perf_counter() - started
     return page
 
@@ -920,17 +937,32 @@ def _turn_unchecked(doc: Document) -> None:
         doc.flags.append("hw_page_turn_unchecked")
 
 
+def _words_run_across(doc: Document, gray) -> bool:
+    """Whether the photo detector's pieces clearly run across the page (``heocr.ocr.pieces.clearly_level``). It costs under a
+    second and also tells for a few lines of writing, which show ``orientation.lines_run_across`` too little ink. False when
+    the detector cannot run."""
+    from heocr.ocr import pieces
+
+    detector = pieces.detector_for(doc, flag=False)
+    if detector is None:
+        return False
+    try:
+        return pieces.clearly_level(detector.find(gray.convert("RGB")), gray.width)
+    except Exception:  # the full check then decides
+        return False
+
+
 def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
     """The counter-clockwise quarter turn (0, 90 or 270) a page is read in when print has not chosen one: print
-    abstained, or did not read the page (force mode). A page whose ink runs across it (``orientation.lines_run_across``)
-    stays as it is and is not segmented: segmenting it can cost more than all the rest of its reading. So does a page
-    whose segmentation as it stands finds ``TURN_MIN_LONG`` long lines. Otherwise a quarter or three-quarter turn is
-    taken only when its segmentation finds at least that many long lines and more than twice as many as the page as it
-    stands; the two turns segment alike, so the line reader's mean confidence on their longest lines decides between
-    them. Half turns are left to print."""
+    abstained, or did not read the page (force mode). A page whose ink runs across it (``orientation.lines_run_across``),
+    or else whose words do (``_words_run_across``), stays as it is and is not segmented: segmenting it can cost more than
+    all the rest of its reading. So does a page whose segmentation as it stands finds ``TURN_MIN_LONG`` long lines.
+    Otherwise a quarter or three-quarter turn is taken only when its segmentation finds at least that many long lines and
+    more than twice as many as the page as it stands; the two turns segment alike, so the line reader's mean confidence on
+    their longest lines decides between them. Half turns are left to print."""
     from heocr.ocr.orientation import lines_run_across, turned
 
-    if lines_run_across(gray):
+    if lines_run_across(gray) or _words_run_across(doc, gray):
         return 0
     reader._load(doc)
     if reader.segmenter is None:
@@ -1060,9 +1092,12 @@ def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPa
         doc.components["handwriting_reader:local"] = f"sha256:{config.reader_sha256}"
         tool = LOCAL_TOOL
     dpi = round(scale * 72, 1)
+    right, bottom = page.width, page.height
+    if abs(gray.width / scale - right) > abs(gray.width / scale - bottom):
+        right, bottom = bottom, right  # read on its side: these boxes are in the turned page until they are turned back
     for read in readings:
         x0, y0, x1, y1 = (v / scale for v in read.bbox)
-        bbox = [x0, y0, min(x1, page.width), min(y1, page.height)]
+        bbox = [x0, y0, min(x1, right), min(y1, bottom)]
         doc.blocks.append(Block(
             kind="text", source="ocr", tool=tool, page=page.index, text=read.text, bbox=bbox, direction="rtl",
             lines=[Line(read.text, bbox)],

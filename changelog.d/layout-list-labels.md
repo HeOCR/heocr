@@ -1,1 +1,0 @@
-- **hOCR and ALTO keep the labels of list items.** The number or bullet of a list item ("1.", "א.") was missing from both exports. Output changes only for documents with list labels.

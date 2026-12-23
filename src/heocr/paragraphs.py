@@ -526,11 +526,17 @@ def _segment(blocks: list["Block"], order: dict[int, int], turns: dict) -> list[
     return out
 
 
+def _turn_read_in(page) -> int:
+    """The turn the page's blocks were read in. ``hw_page_turn_degrees`` alone says only that the handwriting route looked at the
+    page in that turn: with the flag its reading was taken, and its turn can be the opposite of print's."""
+    return page.signals.get("hw_page_turn_degrees" if "hw_page_turned" in page.flags else "ocr_page_turn_degrees") or 0
+
+
 def view_blocks(doc, blocks: list["Block"]) -> list[tuple["Block", bool]]:
     """What the text, Markdown and Word views walk: ``paragraphs(blocks)``, or the blocks as they are when the
     document was read with ``join_paragraphs=False`` (or was not made by ``extract``)."""
     if not doc._join_paragraphs:
         return [(block, False) for block in blocks]
-    turns = {page.index: (page.signals["ocr_page_turn_degrees"], (page.width, page.height)) for page in doc.pages
-             if page.signals.get("ocr_page_turn_degrees") and page.width and page.height}
+    turns = {page.index: (degrees, (page.width, page.height)) for page in doc.pages
+             if (degrees := _turn_read_in(page)) and page.width and page.height}
     return paragraphs(list(blocks), turns)

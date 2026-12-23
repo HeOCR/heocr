@@ -240,11 +240,9 @@ def recover(table: TableRows, gray, rtl: bool, stop, others=()) -> TableRows | N
     boxes = table.cell_boxes
     if not boxes or len(boxes[0]) < 4 or table.spans or table.rowspans or stop():
         return None
-    from heocr.pdf import boxed_headers
+    from heocr.pdf.headers_above import with_lines_above
 
-    if (found := boxed_headers.recover(table, gray, rtl, others)) is not None or stop():
-        return found
-    if (found := boxed_headers.with_lines_above(table, others, rtl)) is not None:
+    if (found := with_lines_above(table, others, rtl)) is not None or stop():
         return found
     cut = _body(table.rows)
     if not 0 < cut <= 14:

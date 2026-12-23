@@ -31,18 +31,24 @@ class Scripted:
 
 
 class BareLineTest(unittest.TestCase):
-    def read(self, laid_out, bare):
+    def read(self, laid_out, bare, **options):
         found = [Piece((50, 20 + 40 * n), 80, 20, 0.0) for n in range(len(laid_out))]
         page = Image.new("L", (100, 40 * len(laid_out)), 0)
         for n in range(len(laid_out)):
             page.paste(n, (0, 40 * n, 100, 40 * n + 40))
         engine = Scripted(laid_out, bare)
-        return engine, pieces.read(engine, page, found, 300)
+        return engine, pieces.read(engine, page, found, 300, **options)
 
     def test_a_cut_with_no_line_found_is_read_as_one_line_at_twice_the_resolution(self):
         engine, lines = self.read([(), ("שלום", "לכם"), ()], [(), (), ("עלה", "עלה", "שמואל")])
         self.assertEqual([(line.text, n) for line, n in lines], [("שלום לכם", 1), ("עלה עלה שמואל", 2)])
         self.assertEqual(engine.calls, [(7, 300, [0, 1, 2]), (13, 600, [0, 2])])
+
+    def test_a_line_with_no_word_is_counted_when_it_was_read_again(self):
+        """Else the count is at its end while faint lines are still read."""
+        heard = []
+        self.read([(), ("שלום",), (), ("לכם",)], [()] * 4, progress=heard.append)
+        self.assertEqual(heard, [2, 4])
 
     def test_specks_that_give_a_word_or_two_are_left_out(self):
         _, lines = self.read([(), ()], [("שם",), ("סו", "שם")])

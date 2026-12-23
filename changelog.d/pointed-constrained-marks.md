@@ -1,1 +1,0 @@
-- New `heocr.ocr.constrained_marks.point_letters`: writes the pointed reader's niqqud on another reader's letters. The pointed model's frames are decoded forced to those letters, with marks free and only legal stacks kept, and a letter the model does not see there gets no marks. Not yet wired into page reading.

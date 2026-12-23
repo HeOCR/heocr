@@ -8,12 +8,16 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-STAGES = ("open", "layout", "ocr", "lines", "tables", "finish")
+STAGES = ("open", "layout", "ocr", "lines", "tables", "order", "finish")
 
 
 class Cancelled(BaseException):
     """The caller's ``progress`` returned False. Not an ``Exception``: a route that goes on after an error must not go on after
     this."""
+
+
+class CallbackError(BaseException):
+    """Carries an error in the caller's ``progress`` past the routes that go on after an error; ``extract`` raises the error itself."""
 
 
 @dataclass(frozen=True)
@@ -42,7 +46,11 @@ class Reporter:
 
     def _send(self, now: Progress) -> None:
         self._now = now
-        if self._tell(now) is False:
+        try:
+            answer = self._tell(now)
+        except Exception as error:
+            raise CallbackError() from error
+        if answer is False:
             raise Cancelled("cancelled by the caller")
 
     def page(self, page: int, pages: int | None) -> None:

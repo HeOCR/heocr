@@ -29,6 +29,7 @@ MARGIN_SIDES = 0.10  # ... and above and below it, or
 MARGIN_NEAR = 0.05  # this much where another piece is closer than that
 THREADS = 4  # of the detector, at most: left to itself it takes one per core of the machine, in every process
 BATCH = 40  # pieces per Tesseract call
+TOLD_BATCH = 16  # the same when a caller wants to know how far the reading is
 RAW_DPI = 2  # a cut Tesseract found no line in is read as one line at this many times the page's resolution ...
 RAW_WORDS = 3  # ... and that reading kept when it has this many words
 DOUBTFUL = 60.0  # a piece whose words average less counts as unread ...
@@ -39,6 +40,8 @@ WAY_PLAIN = 0.7  # of the letters sure as the page stands: it is the right way u
 WAY_TIMES = 1.5  # the other way up needs this many times the sure letters ...
 WAY_LETTERS = 20  # ... and this many
 CLEARLY = 3.0  # times as much length one way as the other says which way the lines run; else the pieces' sizes do
+LONG_PIECE = 4.0  # times as long as high is a long piece, and to be clear that lines run across a page, its long pieces ...
+LONG_ACROSS = 0.5  # ... reach over this share of its width, together
 COLUMNS_ROWS = 8  # rows of several columns side by side: fewer, and they may be the cells of a wide table
 COLUMN_ROWS = 3  # rows a column of running text has at least
 COLUMN_WIDTH = 8.0  # line heights: a narrower column is table cells or list numbers, read row by row
@@ -113,8 +116,9 @@ class Piece:
         return [min(xs), min(ys), max(xs), max(ys)]
 
 
-def detector_for(doc) -> Detector | None:
-    """The document's detector, loaded once; None, with a document flag, when it cannot run here."""
+def detector_for(doc, flag: bool = True) -> Detector | None:
+    """The document's detector, loaded once; None, with a document flag, when it cannot run here. Without ``flag`` the page is
+    no photo, and the document says nothing."""
     from heocr.models import PHOTO_DETECTOR, ModelError, locate
 
     key = ("photo_detector",)
@@ -128,7 +132,8 @@ def detector_for(doc) -> Detector | None:
             doc.components[f"photo_detector:{PHOTO_DETECTOR.name}"] = f"sha256:{PHOTO_DETECTOR.sha256}"
         except Unavailable:
             doc._ocr_engines[key] = None
-            doc.flags.append("photo_detector_unavailable")
+    if flag and doc._ocr_engines[key] is None and "photo_detector_unavailable" not in doc.flags:
+        doc.flags.append("photo_detector_unavailable")
     return doc._ocr_engines[key]
 
 
@@ -308,11 +313,24 @@ def upright(pieces) -> bool:
     """Whether the text runs level rather than standing on its side: most of the pieces' length lies along the rows. A figure
     alone in its cell is taller than wide on a page that stands, so a table of them can be about even. There the text is as
     high as its sizes are alike: words differ in length, not in height."""
-    level = sum(p.width for p in pieces if p.width > 1.5 * p.height)
-    standing = sum(p.height for p in pieces if p.height > 1.5 * p.width)
+    level, standing = _lengths(pieces)
     if max(level, standing) >= CLEARLY * min(level, standing):
         return level >= standing
     return _spread([p.height for p in pieces]) <= _spread([p.width for p in pieces])
+
+
+def _lengths(pieces) -> tuple[float, float]:
+    """How much length lies along the rows, and how much along the columns: a piece that is about as high as long says neither."""
+    return (sum(p.width for p in pieces if p.width > 1.5 * p.height), sum(p.height for p in pieces if p.height > 1.5 * p.width))
+
+
+def clearly_level(pieces, page_width: float) -> bool:
+    """Whether the text clearly runs level: ``CLEARLY`` times as much length along the rows as along the columns, and enough
+    of it in long pieces. Where dark ruled lines hide the writing only scraps are found, and scraps of a page on its side
+    can be a little wider than high."""
+    level, standing = _lengths(pieces)
+    long = sum(p.width for p in pieces if p.width >= LONG_PIECE * p.height)
+    return level >= CLEARLY * standing and long >= LONG_ACROSS * page_width
 
 
 def _spread(sizes) -> float:
@@ -371,7 +389,7 @@ def _edges_near(box, near, height) -> list[tuple[float, float, float, float]]:
     for side in (2, 0):  # the straight edge is the left column's right one, or the right column's left one
         ends = sorted(b[side] for b in near if box[0] + 2 * height < b[side] < box[2] - 2 * height)
         while len(ends) >= CLOSE_ROWS:
-            at = max(ends, key=lambda x: sum(abs(x - other) <= CLOSE_EDGE * height for other in ends))
+            at = _most_near(ends, CLOSE_EDGE * height)
             edge = median([x for x in ends if abs(x - at) <= CLOSE_EDGE * height])
             ends = [x for x in ends if abs(x - at) > 3 * height]
             left = [b for b in near if b[2] <= edge + height and b[2] >= edge - 12 * height]
@@ -943,10 +961,11 @@ def _rows(boxes):
     return [sorted(row, key=lambda b: -b[2]) for _, _, row in rows]
 
 
-def read(engine, image, pieces, dpi: int, prepare=None, cut=cut, around=None):
+def read(engine, image, pieces, dpi: int, prepare=None, cut=cut, around=None, progress=None):
     """The pieces' texts as Tesseract lines in the page's own pixels, read in batches, and the index of each one's piece.
     A piece with no text is left out. ``engine`` has Tesseract's ``recognize_batch``; another reader can stand in for it.
-    ``prepare(image, piece)`` makes a cut ready for it."""
+    ``prepare(image, piece)`` makes a cut ready for it. ``progress`` is called after each batch with the number of
+    pieces done, and the batches are smaller then: Tesseract reads every image of a list by itself, so the texts are the same."""
     from heocr.ocr.tesseract import OcrLine, OcrUnavailable, OcrWord
 
     gray = image.convert("L")
@@ -957,18 +976,23 @@ def read(engine, image, pieces, dpi: int, prepare=None, cut=cut, around=None):
     if prepare is not None:  # an image of the same size
         cuts = [(prepare(image, piece), back) for (image, back), piece in zip(cuts, pieces)]
     results = {}
-    for start in range(0, len(cuts), BATCH):
-        results.update(enumerate(engine.recognize_batch([c for c, _ in cuts[start:start + BATCH]], dpi, psm=7), start))
+    size = BATCH if progress is None else TOLD_BATCH
+    for start in range(0, len(cuts), size):
+        results.update(enumerate(engine.recognize_batch([c for c, _ in cuts[start:start + size]], dpi, psm=7), start))
+        if progress is not None:  # one with no word is done when it was read again, below
+            progress(sum(any(line.words for line in result.lines) for result in results.values()))
     # Faint or thin type falls apart into specks, and Tesseract's own look for a line in a cut finds none. Told the cut is one
     # line, it reads it, at a higher resolution, where it does not take the specks of small type for dirt. A cut of the grain of
     # a desk or a picture gives a word or two so: such a reading is left.
     empty = [i for i, result in results.items() if not any(line.words for line in result.lines)]
     try:
-        for start in range(0, len(empty), BATCH):
-            chosen = empty[start:start + BATCH]
+        for start in range(0, len(empty), size):
+            chosen = empty[start:start + size]
             for i, result in zip(chosen, engine.recognize_batch([cuts[i][0] for i in chosen], RAW_DPI * dpi, psm=13)):
                 if sum(len(line.words) for line in result.lines) >= RAW_WORDS:
                     results[i] = result
+            if progress is not None:
+                progress(len(cuts) - len(empty) + start + len(chosen))
     except OcrUnavailable:
         pass  # the first readings stand
     lines = []
@@ -1124,11 +1148,24 @@ def _running(side, height, depth: int = 0) -> bool:
     return False
 
 
+def _most_near(ends, reach):
+    """The first of the sorted ``ends`` with the most others within ``reach`` of it."""
+    best, most, first, after = ends[0], 0, 0, 0
+    for x in ends:
+        while abs(x - ends[first]) > reach:
+            first += 1
+        while after < len(ends) and (ends[after] <= x or abs(x - ends[after]) <= reach):
+            after += 1
+        if after - first > most:
+            best, most = x, after - first
+    return best
+
+
 def _close_gutters(side, height) -> list[float]:
     """Where many lines end in a straight edge that hardly a line goes over: columns that stand closer than ``_gutters`` sees."""
     ends, found = sorted(b[2] for b in side), []
     while len(ends) >= CLOSE_ROWS and len(found) < 4:
-        at = max(ends, key=lambda x: sum(abs(x - other) <= CLOSE_EDGE * height for other in ends))
+        at = _most_near(ends, CLOSE_EDGE * height)
         near = [x for x in ends if abs(x - at) <= CLOSE_EDGE * height]
         if len(near) < CLOSE_ROWS:
             break
@@ -1193,9 +1230,16 @@ def _blocks(boxes, height, depth):
     if not boxes:
         return []
     best = None
+    known = {}  # many places to cut at have the same boxes on a side
 
     def middle(b):
         return (b[1] + b[3]) / 2
+
+    def running(side):
+        key = tuple(map(id, side))
+        if key not in known:
+            known[key] = _running(side, height)
+        return known[key]
 
     if len(boxes) >= 2 * COLUMN_ROWS and depth < 12:
         usual = 1.2 * sorted(b[2] - b[0] for b in boxes)[3 * len(boxes) // 4]  # a line longer than this is a heading over columns, or two lines joined
@@ -1215,7 +1259,7 @@ def _blocks(boxes, height, depth):
                     size = min(len(right), len(left)), len(between)
                     if out and half > 0 and len(crossing) < len(touching) and not (_filled(right, height) and _filled(left, height)):
                         continue
-                    if (size[0] >= least and (best is None or size > best[0]) and _running(right, height) and _running(left, height)
+                    if (size[0] >= least and (best is None or size > best[0]) and running(right) and running(left)
                             and not _over_gap(right, left, height)
                             and (half > 0 or size[0] >= (found[0][0] * (1 if abs(x - found[5]) <= SAME_GAP * height else CLOSE_MORE) if found else 0)
                                  and _straight(right, left, height, x))):

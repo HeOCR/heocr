@@ -1,0 +1,1 @@
+- **Column names left above a scanned number table now belong to it.** Where names wrap over several lines and stood outside the table, they are its header, one cell for each column. A note or page number on the same line stays in the page's text. A header line in Hebrew and English keeps each language's word order.

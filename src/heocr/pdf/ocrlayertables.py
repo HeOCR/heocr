@@ -5,9 +5,11 @@ form's questions, answers and comments as loose lines. When the page has no vect
 for ruled grids as a scan's is (``ocrtables.tables_in``, faint rulings included), and the layer's characters fill
 their cells as they fill a vector grid's."""
 
+from collections import Counter
 from dataclasses import replace
 
 from heocr.ocr.regions import INK_LEVEL, paper_level
+from heocr.pdf.lines import components, rows as text_rows, visual_words
 from heocr.pdf.ocrtables import (CELL_INSET_PT, FAINT_DARK_SHARE, FAINT_INK_DELTA, FAINT_INNER_DELTA, _tables_at, cell_crop,
                                  cell_has_faint_ink, cell_has_ink, image_rulings, tables_in)
 from heocr.pdf.regiontext import REDACTION_PAD_PT, blank_boxes, redacted_cells
@@ -67,6 +69,109 @@ def image_tables(page, render) -> tuple[list[Table], list[str]]:
     gray = image.convert("L")
     found.extend(_faint_siblings(gray, scale, found))
     return mark_ink(gray, scale, found)
+
+
+GRID_DARK_SHARE = 0.25  # of the page, at most, is darker than a light grid's level: shaded header rows and page artwork included
+FILLED = 0.75  # of a light grid's cells, at least, hold text, or else ...
+EVERY_ROW = 0.9  # ... two of its columns hold text in this share of its rows, at least: a column for remarks is often blank
+UNMERGED = 0.7  # of its rows times its columns, at least, are cells: lines that cross at random close few of them
+SHADED = 0.7  # of the middle cell's area, at most, is darker than the light level: a shaded text box breaks up into lines
+ACROSS = 0.02  # of its letters, at most, stand across one of its lines
+
+
+def text_grids(gray, scale: float, known: list[Table], atoms: list) -> tuple[list[Table], bool]:
+    """Light closed grids that nothing else on the page confirms, taken as tables because the layer's text fills their
+    cells, and whether one that holds text was left out. The grid lines of charts, ruled paper and page artwork close
+    grids too: their cells are empty, or their labels stand across the lines. A grid that would cut a word in two is left
+    out as well: other text, such as a web page's floating header, is printed over it. So does a shaded text box in a noisy scan,
+    whose cells are shaded and not paper."""
+    level = paper_level(gray) - FAINT_INNER_DELTA
+    counts = gray.histogram()
+    if level <= INK_LEVEL or sum(counts[:level]) > GRID_DARK_SHARE * sum(counts):
+        return [], False
+    found, left_out = [], False
+    for table in _tables_at(gray, scale, level):
+        a = table.bbox
+        if any(a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1] for b in (other.bbox for other in known + found)):
+            continue
+        filled = _filled(table, atoms)
+        if filled and _shaded(gray, scale, table, level):
+            filled = None
+        if filled is None:
+            left_out = True
+        elif filled:
+            table.flags.append("table_light_grid")
+            found.append(table)
+    return found, left_out
+
+
+def _cuts_word(cells: list[dict], letters: list) -> bool:
+    """Whether a word has at least two letters on either side of a line."""
+    for word in visual_words(letters):
+        at = Counter(next((i for i, cell in enumerate(cells) if cell["box"][0] <= (a.x0 + a.x1) / 2 < cell["box"][2]
+                           and cell["box"][1] <= (a.y0 + a.y1) / 2 < cell["box"][3]), None) for a in word)
+        if len(at) > 1 and at.most_common(2)[1][1] >= 2:
+            return True
+    return False
+
+
+def _misses_column(table: Table, letters: list) -> bool:
+    """Whether two columns stand in one: under the grid's first row, every cell of a column that holds text holds two texts
+    side by side, a column gap apart. A line that runs only under a merged heading can be too short to be found."""
+    heights = sorted(a.y1 - a.y0 for a in letters)
+    apart: dict[int, list[bool]] = {}
+    for row in table.rows[1:]:
+        for cell in row:
+            x0, y0, x1, y1 = cell["box"] or (0, 0, 0, 0)
+            mine = [a for a in letters if x0 <= (a.x0 + a.x1) / 2 < x1 and y0 <= (a.y0 + a.y1) / 2 < y1]
+            if mine and not cell["placeholder"] and cell["colspan"] == 1:
+                height = heights[len(heights) // 2]
+                apart.setdefault(cell["col"], []).append(any(len(components(line, height)) > 1 for line in text_rows(mine, height)))
+    return any(map(all, apart.values()))
+
+
+def _shaded(gray, scale: float, table: Table, level: int) -> bool:
+    """Whether at least half of the grid's cells are shaded inside their lines."""
+    shares = []
+    for x0, y0, x1, y1 in (cell["box"] for row in table.rows for cell in row if not cell["placeholder"]):
+        box = [round(v * scale) for v in (x0 + CELL_INSET_PT, y0 + CELL_INSET_PT, x1 - CELL_INSET_PT, y1 - CELL_INSET_PT)]
+        if box[2] > box[0] and box[3] > box[1]:
+            counts = gray.crop(box).histogram()
+            shares.append(sum(counts[:level]) / sum(counts))
+    return bool(shares) and sorted(shares)[len(shares) // 2] > SHADED
+
+
+def _filled(table: Table, atoms: list) -> bool | None:
+    """Whether text fills the grid's cells in rows and in columns; None when half the cells hold text and it does not."""
+    left, top, right, bottom = table.bbox
+    letters = [a for a in atoms if not a.is_space and left < (a.x0 + a.x1) / 2 < right and top < (a.y0 + a.y1) / 2 < bottom]
+    cells = [cell for row in table.rows for cell in row if not cell["placeholder"]]
+    held = {}
+    across = 0
+    for a in letters:
+        x, y = (a.x0 + a.x1) / 2, (a.y0 + a.y1) / 2
+        for i, cell in enumerate(cells):
+            x0, y0, x1, y1 = cell["box"]
+            if x0 <= x < x1 and y0 <= y < y1:
+                held[i] = held.get(i, 0) + 1
+                wide, high = .25 * (a.x1 - a.x0), .25 * (a.y1 - a.y0)
+                across += x0 - a.x0 > wide or a.x1 - x1 > wide or y0 - a.y0 > high or a.y1 - y1 > high
+                break
+    if 2 * len(held) < len(cells) or not cells:
+        return False
+    columns = len(table.xs) - 1
+    with_text = {id(cells[i]) for i in held}
+    rows_filled = sum(sum(id(cell) in with_text for cell in row) >= 2 for row in table.rows)
+    if (len(table.rows) < 2 or columns < 2 or len(cells) < UNMERGED * len(table.rows) * columns
+            or across > ACROSS * len(letters) or rows_filled < 2 or _cuts_word(cells, letters)
+            or _misses_column(table, letters)):
+        return None
+    in_column = [[i in held for i, cell in enumerate(cells) if cell["col"] == c and cell["colspan"] == 1] for c in range(columns)]
+    if len(held) >= FILLED * len(cells) and all(2 * sum(column) >= len(column) for column in in_column):
+        return True
+    if len(table.rows) >= 3 and sum(sum(column) >= EVERY_ROW * len(table.rows) for column in in_column) >= 2:
+        return True
+    return None
 
 
 # Only for confirming known tracks in an otherwise ruled form. Too light for grid discovery.
