@@ -1346,9 +1346,10 @@ def print_settles(page: Page, blocks, reader: "HandwritingPageReader") -> bool:
         return False
     weak, confidence = print_weak(page, blocks)
     if mode == "competing":
-        from heocr.handwriting_compete import print_stands
+        from heocr.handwriting_compete import print_confidence, print_stands
 
-        return print_stands(page, blocks, confidence)
+        turned = "ocr_page_turned" in page.flags  # then it is judged in a turned view (``reader._hw_page_turn``)
+        return print_stands(page, blocks, print_confidence(blocks, confidence, turned), turned)
     return not weak or mode == "guarded" and _guarded_print(blocks, ruled=reader.config.segmenter == "ruled")
 
 
@@ -1383,7 +1384,7 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
         from heocr.handwriting_compete import compete
 
         try:
-            winner = compete(doc, gray, reader, printed, doc.blocks[first_block:], decision)
+            winner = compete(doc, gray, reader, printed, doc.blocks[first_block:], decision, turned)
         except Exception:
             decision["veto"] = "competition_unavailable"
             winner = None

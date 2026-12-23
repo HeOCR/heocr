@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import numpy as np
 from PIL import Image, ImageDraw
 
 import heocr
@@ -407,7 +408,9 @@ class PrintSettlesTest(unittest.TestCase):
                               list(flags)))
         doc.blocks.append(Block("paragraph", "שורה מודפסת לדוגמה", page=0, ocr={"mean_confidence": confidence}))
         if competing:
-            doc._hw_page_auto = HandwritingPageReader(HandwritingPageConfig("ruled", mode="competing", rectify=True))
+            self.ruled = TurnSegmenter()
+            doc._hw_page_auto = HandwritingPageReader(HandwritingPageConfig("ruled", mode="competing", rectify=True),
+                                                      segmenter=self.ruled, reader=InkReader())
         degrees = _hw_page_turn(doc, (0, 0, 0), sideways_page(), abstained, competing, guarded(segmenter, InkReader()))
         return degrees, segmenter.calls
 
@@ -424,6 +427,9 @@ class PrintSettlesTest(unittest.TestCase):
         # Too sure for the manuscript route, not sure enough to keep the ruled one out.
         self.assertEqual(self.turn(60.0, [], True), (270, 3))
         self.assertEqual(self.turn(60.0, [], True, competing=False), (0, 0))
+        self.assertEqual(self.turn(60.0, ["ocr_page_turned"], False), (270, 0))  # the ruled route checks print's turn itself,
+        self.assertEqual(self.ruled.calls, 2)  # without the manuscript route's far slower segmenter
+        self.assertEqual(self.turn(60.0, ["ocr_page_turned"], False, competing=False), (90, 0))
 
     def test_a_sideways_handwritten_page_is_still_turned_and_read(self):
         def printed(doc, index, page, w, h, kind, sig, text, fl, *args, **kwargs):
@@ -443,6 +449,45 @@ class PrintSettlesTest(unittest.TestCase):
         self.assertTrue(page.signals["hw_page_auto"]["routed"])
         self.assertIn("hw_page_turned", page.flags)
         self.assertEqual(page.signals["hw_page_turn_degrees"], 270)  # print's turn left it upside down
+
+
+class RuledRouteTurnTest(unittest.TestCase):
+    """The default route for ruled answers, on a worksheet print turned."""
+
+    def read(self, confidence):
+        def printed(doc, index, page, w, h, kind, sig, text, fl, *args, **kwargs):
+            doc.pages.append(Page(index, w, h, kind, "ocr", {**sig, "ocr_page_turn_degrees": 180}, {"status": "ocr"},
+                                  fl + ["ocr_page_turned"]))
+            doc.blocks.append(Block("paragraph", "הטקסט הרגיל", page=index, bbox=[20, 20, 200, 40], ocr={"mean_confidence": confidence}))
+            return 180
+
+        def read(crop, *, observe_ctc):
+            observe_ctc(np.log([[.99, .01], [.01, .99]]))
+            return "מילים בכתב יד", .97
+
+        lines = [box_line(45, y, 375, y + 25) for y in (15, 55, 95, 135, 175)]
+        with (patch("heocr.api.manuscript_config", return_value=None),
+              patch("heocr.handwriting_page._contains_code", return_value=False),
+              patch("heocr.handwriting_page.load_segmenter", return_value=FakeSegmenter(lines)),
+              patch("heocr.handwriting_page.load_line_reader", return_value=Mock(read=read)),
+              patch("heocr.pdf.reader._ocr_page_print", side_effect=printed)):
+            return heocr.extract(png(orientation.turned(invented_page(), 180)), check_numbers=False,
+                                 handwriting=HandwritingPageConfig("ruled", mode="competing"))
+
+    def test_a_worksheet_print_turned_is_read_as_handwriting_and_its_boxes_are_the_stored_page_s(self):
+        doc = self.read(40)
+        (page,) = doc.pages
+        self.assertTrue(page.signals["hw_page_auto"]["routed"], page.signals)
+        self.assertIn("hw_page_turned", page.flags)
+        self.assertEqual(doc.text.count("מילים בכתב יד"), 5)
+        first = next(b for b in doc.blocks if b.lines).lines[0].bbox
+        self.assertGreater(first[1], page.height / 2)  # the first line stands at the foot of the page as stored
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_a_printed_page_print_turned_stays_print(self):
+        doc = self.read(92)
+        self.assertEqual(doc.text.strip(), "הטקסט הרגיל")
+        self.assertEqual(doc.pages[0].signals["hw_page_auto"]["veto"], "print")
 
 
 class GuardedVetoTest(unittest.TestCase):

@@ -160,22 +160,41 @@ def hypotheses(doc, gray, reader, ink, geometry):
             return
 
 
-def print_stands(printed, blocks, confidence) -> bool:
-    """The print reading alone rules out every handwriting hypothesis, whatever the page's lines would read as."""
-    return ("ocr_page_turned" in printed.flags or any(b.kind == "table" or b.cells for b in blocks)
+def print_confidence(blocks, confidence, turned: int = 0):
+    """The print reading's confidence. Lines read by the print line reader carry only the one Tesseract gave the same words
+    (``layout_confidence``). It counts where nothing else does, and only on a page seen turned: there the lines are often
+    read so, piece by piece, though the same page upright is not."""
+    if confidence is not None or not turned:
+        return confidence
+    found = [(len(b.text), (b.ocr or {}).get("layout_confidence")) for b in blocks if b.text and b.text.strip()]
+    found = [(n, c) for n, c in found if c is not None]
+    return round(sum(n * c for n, c in found) / sum(n for n, _ in found), 1) if found else None
+
+
+def print_stands(printed, blocks, confidence, turned: int = 0) -> bool:
+    """The print reading alone rules out every handwriting hypothesis, whatever the page's lines would read as. ``turned``:
+    the hypotheses see the page turned the way print read it, so that print turned it rules out nothing."""
+    return ("ocr_page_turned" in printed.flags and not turned or any(b.kind == "table" or b.cells for b in blocks)
             or (confidence is None and any(b.text.strip() for b in blocks if b.text))
             or (confidence is not None and confidence >= 78))
 
 
-def compete(doc, gray, reader, printed, blocks, decision):
-    """Return the winning reader and mapped output, or leave the original document intact."""
-    confidence = decision["print_confidence"]
-    if print_stands(printed, blocks, confidence):
+def compete(doc, gray, reader, printed, blocks, decision, turned: int = 0):
+    """Return the winning reader and mapped output, or leave the original document intact. ``gray`` is already turned by
+    ``turned`` degrees; the print reading's boxes are those of the page as stored."""
+    confidence = decision["print_confidence"] = print_confidence(blocks, decision["print_confidence"], turned)
+    if print_stands(printed, blocks, confidence, turned):
         decision["veto"] = "print"
         return None
     ink = ink_map(gray)
-    default = ordinary(ink, [l.bbox for b in blocks for l in (b.lines or ())],
-                       (printed.width, printed.height), confidence)
+    boxes, size = [l.bbox for b in blocks for l in (b.lines or ())], (printed.width, printed.height)
+    if turned:
+        from heocr.ocr.orientation import box_before_turn
+
+        # The turned view, turned on to a whole turn, is the page as stored.
+        size = size if turned == 180 else size[::-1]
+        boxes = [box and box_before_turn(box, 360 - turned, size) for box in boxes]
+    default = ordinary(ink, boxes, size, confidence)
     geometry = decision["gate"]
     # On mixed sheets the prompts can dominate ordinary OCR. Only a
     # ruled response may challenge that evidence above the weak-print cut.
