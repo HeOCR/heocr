@@ -374,11 +374,14 @@ def _document_rtl(doc: "Document") -> bool:
 
 
 def _body(doc: "Document") -> str:
+    from heocr.table_export import joined_tables  # it imports this module
+
     rtl = _document_rtl(doc)
     parts: list[str] = []
     previous: int | None = None
     page_break = False
-    body = [block for block, _ in view_blocks(doc, doc.blocks) if block.role in _INLINE_ROLES]
+    joined = joined_tables(doc)  # a table that goes on over the page is written once, where it starts
+    body = [whole for block, _ in view_blocks(doc, doc.blocks) if block.role in _INLINE_ROLES and (whole := joined.get(id(block), block)) is not None]
     around = _around(body, [""] * len(body), rtl)
     for block, near in zip(body, around):
         where = block.page if block.page is not None else block.slide

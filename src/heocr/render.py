@@ -139,8 +139,11 @@ def _md_indent(md: str) -> str:
 
 
 def to_markdown(doc: "Document") -> str:
+    from heocr.table_export import joined_tables  # heocr.docx.writer imports this module
+
     parts: list[str] = []
     previous_page: int | None = None
+    joined = joined_tables(doc)
     for block, _ in view_blocks(doc, doc.blocks):
         if block.role not in _INLINE_ROLES:
             continue
@@ -150,6 +153,10 @@ def to_markdown(doc: "Document") -> str:
         elif block.page is None and block.slide is not None and block.slide != previous_page:
             parts.append(f"<!-- slide {block.slide} -->")
             previous_page = block.slide
+        block = joined.get(id(block), block)
+        if block is None:
+            parts.append("<!-- heocr: the table above goes on here; its rows are in it -->")
+            continue
         md = _md_block(block)
         if md:
             parts.append(md)

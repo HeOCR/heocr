@@ -59,6 +59,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
 from heocr.pdf import numberflags, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.pdfium_lock import PDFIUM
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
+from heocr.pdf.clip import hidden
 from heocr.pdf.fontdigits import DigitFont, DigitFonts, char_shape
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
@@ -144,6 +145,7 @@ class PageText:
     atoms: list[Atom] = field(default_factory=list)
     chars_total: int = 0  # non-space characters drawn by the page's own text objects
     outside: int = 0  # non-space characters drawn outside the page's visible box (not read)
+    clipped: int = 0  # non-space characters hidden by the page's clipping paths (not read)
     controls: int = 0
     unmapped: int = 0
     collapsed_mapping: int = 0
@@ -236,6 +238,7 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
         skip = 0
         after_space = False
         scaled, scale = None, 1.0
+        clipped_off: dict[int, bool] = {}  # text object -> whether its clipping paths hide all of it
         for index in range(count):
             if skip_next:
                 skip_next = False
@@ -300,6 +303,13 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 if unmapped or not ch.isspace():
                     out.outside += 1
                 continue
+            place = ctypes.cast(obj, ctypes.c_void_p).value
+            if place not in clipped_off:
+                clipped_off[place] = hidden(raw, obj)
+            if clipped_off[place]:
+                if unmapped or not ch.isspace():
+                    out.clipped += 1
+                continue
             font = ""
             repaired = None
             if shifted and (0xE0 <= code <= 0xFA or 0xF0E0 <= code <= 0xF0FA):
@@ -342,7 +352,6 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 # The lean would close the gaps between words.
                 box = frame.box(*slant.upright_box(left, bottom, right, top))
             rotated = angle >= 0 and abs(math.sin(frame.angle(angle))) > ROTATED_SIN and not ch.isspace()
-            place = ctypes.cast(obj, ctypes.c_void_p).value
             if place != scaled:
                 scaled, scale = place, _upright_scale(raw, textpage, index)
                 run = (place, ctypes.cast(raw.FPDFTextObj_GetFont(obj), ctypes.c_void_p).value or 0)
@@ -1663,6 +1672,11 @@ def _report_side_losses(doc: Document, index: int, text: PageText, flags: list[s
         flags.append("text_outside_page")
         doc.unread.append(
             Unread(scope="page", reason="text_outside_page", page=index, detail=f"{text.outside} characters drawn outside the page's visible box")
+        )
+    if text.clipped:
+        flags.append("text_clipped_off")
+        doc.unread.append(
+            Unread(scope="page", reason="text_clipped_off", page=index, detail=f"{text.clipped} characters the page's clipping paths hide")
         )
 
 

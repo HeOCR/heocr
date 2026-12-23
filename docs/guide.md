@@ -517,7 +517,9 @@ scanned PDF already has a usable OCR text layer, heocr can recover the grid from
 the image and put the existing text into its cells.
 
 Use `--join-tables` (Python `join_tables=True`) to export adjacent fragments
-of a supported table as one CSV or XLSX sheet. The join requires matching
+of a supported table as one CSV or XLSX sheet, and to write them as one table in the Markdown
+and Word views, where the table starts. A row that the page's end cut in two is one row
+there. In Markdown a comment marks the place on the next page. The join requires matching
 side bounds, continuity at the page edges (each part is the only table at its
 edge, with no text between it and the edge), and either a repeated header or,
 for a table that runs on without one, the same columns at the same places
@@ -527,7 +529,7 @@ with it if it repeats a value of the same column (an answer such as yes or
 no). The first header stays in
 the logical export. JSON retains each physical table, including a repeated
 header, with its group, part, `repeated_header_rows` and `basis` (`header`,
-`columns` or `page_bottom`) in `checks.table_continuation`. The ordinary text view preserves the physical
+`columns` or `page_bottom`) in `checks.table_continuation`. The plain-text view keeps the physical
 page reading.
 
 The same option links a heading left at the very bottom of a page to the
@@ -1037,7 +1039,7 @@ Set `HF_HUB_OFFLINE=1` to prevent automatic model downloads. A document time lim
 
 **Pointed print** uses a line reader that distinguishes modern, biblical and liturgical print. It infers the convention from accent marks when none is specified. `heocr --download-model pointed` fetches `heocr-reader-pointed-v1.1` (18.7 MB) together with the pointed Tesseract model. On first use the pointed route also fetches v1.1 from Hugging Face if its verified file is missing, even if v1.0 is installed. Only the model request leaves the machine. Set `HF_HUB_OFFLINE=1` or use a document time limit to prevent automatic downloads. The engine checks the SHA-256 before using the reader. If v1.1 is missing or unusable, a verified v1.0 in the cache still works offline. If neither reader is available, the engine uses `heocr-reader-print` and records `pointed_line_reader_unavailable`.
 
-**Pointed print with the default model.** Once the pointed line reader is installed, no model needs naming: every page read by OCR is probed with five of its lines, and where vowel marks appear every line of the page gets its marks from the pointed reader. The pointed reader never changes a letter, a space or a sign: its frames of each line are aligned to the line as first read, and each Hebrew letter gets the marks the model sees just before it, where it sees that letter well (document flag `pointed_lines_reread`, page signal `ocr_pointed_lines`; see [the record](record.md)). This works on scans and phone photos, and on pages that point only some words. Pages where marks do not appear read exactly as without the reader. The document is no longer switched to the pointed model by a sample of its pages; that sample now runs only when the reader is not installed. `--ocr-model pointed` reads every page with the pointed model, as before.
+**Pointed print with the default model.** No model needs naming. A scan whose sampled pages (up to three) show sustained vowel marks is read with the pointed model, letters and marks. That sample misses most phone photos, and pages that point only some words. So in every other document, once the pointed line reader is installed, each page read by OCR is probed with five of its lines, and where vowel marks appear every line of the page gets its marks from the pointed reader: its frames of each line are aligned to the line as first read, and each Hebrew letter gets the marks the model sees just before it, where it sees that letter well. Letters stay as first read, except on a line where the pointed reader's own reading is at least 0.9 sure, surer than the first reading by more than 0.05, and has as many Hebrew letters, give or take one: that line is taken from it whole. It is never taken where that would change a figure (document flag `pointed_lines_reread`, page signal `ocr_pointed_lines`; see [the record](record.md)). Pages where marks do not appear read exactly as without the reader. `--ocr-model pointed` reads every page with the pointed model, as before.
 
 - **To turn it off:** `--no-ocr-line-reader`, or `ocr_line_reader=False` in Python.
 - **Time:** on one core of an Apple M4 the modern line reader added about 0.5 to 1 second per scan page in local timing (one gazette page took 4.7 seconds with it and 3.9 seconds with it off).

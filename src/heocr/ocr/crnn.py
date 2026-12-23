@@ -740,7 +740,7 @@ def _local_pointed_reader(doc):
     return doc._ocr_engines[key]
 
 
-# Marks onto the first reading's letters. The pointed reader never changes a letter: the first reading's text stays, every
+# Marks onto the first reading's letters. This step never changes a letter: the first reading's text stays, every
 # character but its marks, and the pointed model's frames are decoded forced to its letters, with marks free in front of
 # each (``heocr.ocr.constrained_marks.point_letters``; the model writes a line as it looks, left to right, and a letter's
 # marks just before it). Each letter the model sees gets the surest legal mark of each kind. The pointing prior (Dicta) is
@@ -788,28 +788,28 @@ def constrained_marks(first: str, frames, alphabet) -> MarkDecoding:
     return MarkDecoding(pointing.text, line, len(pointing.marks), True)
 
 
-# Experimental, for DEV arms only (not in the CLI): ``doc.options["crnn"]["pointed_letters"]``, or else the environment
-# variable HEOCR_POINTED_LETTERS, is "keep" (the default, arm C: the pointed reader never changes a letter), "union" (arm CU:
-# C, plus on pages where the probe found marks the modern line reader's own dagesh, ``union_dagesh``) or "arbitrate" (arm
-# CA): on a page where the probe found marks, the pointed reader's own reading of a line (letters and marks, the pointing
-# prior applied) is taken in place of the marks put onto the first reading where all of these hold:
+# ``doc.options["crnn"]["pointed_letters"]``, or else the environment variable HEOCR_POINTED_LETTERS (neither is in the CLI:
+# for DEV arms), is "arbitrate" (the default, arm CA), "keep" (arm C: the pointed reader never changes a letter) or "union"
+# (arm CU: C, plus on pages where the probe found marks the modern line reader's own dagesh, ``union_dagesh``). With
+# "arbitrate", on a page where the probe found marks, the pointed reader's own reading of a line (letters and marks, the
+# pointing prior applied) is taken in place of the marks put onto the first reading where all of these hold:
 POINTED_CONFIDENCE_MARGIN = 0.05  # (a) its confidence beats the first reading's (0-1: the modern line reader's, or
                                   #     Tesseract's mean word confidence / 100) by more than this, as in 28290eb, which
                                   #     also never took a reading that changes figures, loses a comparison sign or reads a
                                   #     mostly Latin line, nor one of a line with print the pointed model cannot write
 POINTED_ARBITRATE_SURE = 0.9      # (b) its own confidence is at least this
 POINTED_ARBITRATE_LETTERS = 1     # (c) its Hebrew letters (marks aside) are as many as the first reading's, give or take this
-POINTED_LETTERS = ("keep", "arbitrate", "union")
+POINTED_LETTERS = ("arbitrate", "keep", "union")  # the first is the default
 _DAGESH, _RAFE = "\u05bc", "\u05bf"
 _NO_DAGESH = "חע"
 
 
 def pointed_letters(doc) -> str:
-    """``keep``, ``arbitrate`` or ``union`` (see ``POINTED_LETTERS``); anything else is ``keep``."""
+    """``arbitrate``, ``keep`` or ``union`` (see ``POINTED_LETTERS``); anything else is ``arbitrate``."""
     import os
 
-    mode = (doc.options.get("crnn") or {}).get("pointed_letters") or os.environ.get("HEOCR_POINTED_LETTERS") or "keep"
-    return mode if mode in POINTED_LETTERS else "keep"
+    mode = (doc.options.get("crnn") or {}).get("pointed_letters") or os.environ.get("HEOCR_POINTED_LETTERS")
+    return mode if mode in POINTED_LETTERS else POINTED_LETTERS[0]
 
 
 def _letters(text: str) -> str:
@@ -818,7 +818,7 @@ def _letters(text: str) -> str:
 
 
 def arbitrated(pointed, text: str, sure: float | None, second) -> bool:
-    """Whether, in the "arbitrate" arm, the pointed reader's own reading ``second`` of a line replaces the line first read as
+    """Whether, with "arbitrate", the pointed reader's own reading ``second`` of a line replaces the line first read as
     ``text`` with confidence ``sure`` (conditions a to c of ``POINTED_LETTERS``)."""
     return (second is not None and bool(second.text.strip()) and second.text != text and bool(text.strip())
             and sure is not None and second.confidence is not None
@@ -945,8 +945,9 @@ def pointed_lines(doc, reader, readings):
 
 # One page path for all print. With the default model and the pointed line reader here, every page read by OCR is probed:
 # a few of its lines are read by the pointed reader, and where marks appear the pointed model's frames of every line give
-# that line's marks (``constrained_marks``). The raster sample before the pages are read (``routes.detect_pointed``) no
-# longer switches the document; it missed most phone photos.
+# that line's marks (``constrained_marks``), or its whole reading where that is surer (``arbitrated``). A document whose raster
+# sample shows sustained marks never comes here: the pointed model reads all of it (``routes.detect_pointed``). That sample
+# misses most phone photos.
 POINTED_PROBE_LINES = 5          # lines spread evenly over the page's OCR text lines, read by the pointed reader first
 POINTED_PROBE_LINE_LETTERS = 3   # a line with fewer Hebrew letters is not probed (page numbers, rules, specks)
 # Marks appear when the probe readings hold routes.POINTED_MIN_LETTERS letters at routes.POINTED_MIN_DENSITY (the
@@ -1018,7 +1019,7 @@ def _modern_readings(doc, crops, texts) -> list[str | None]:
 
 def pointed_page(doc, crop, texts, sure=None) -> tuple[list[str], dict | None]:
     """The page probe, then where marks appear every line's marks from the pointed model's frames (``marks_onto``). ``sure``:
-    each line's first confidence (0-1 or None), for the "arbitrate" arm only. Returns each line's text (the first reading
+    each line's first confidence (0-1 or None), for "arbitrate" only. Returns each line's text (the first reading
     where nothing changed) and the page signal (None where nothing ran)."""
     texts = list(texts)
     probed = probe_page(doc, crop, texts)
@@ -1066,7 +1067,7 @@ def pointed_pieces(doc, image, pieces, read) -> tuple[list, dict | None]:
         if len(parts) == len(line.words):  # each word keeps its box and confidence
             words = [replace(word, text=a, unconfirmed=word.unconfirmed and _strip_marks(a) == _strip_marks(word.text))
                      for a, word in zip(parts, line.words, strict=True)]
-        else:  # an arbitrated reading ("arbitrate" arm) with other words: they share the line's box by their length, the first on the right
+        else:  # an arbitrated reading with other words: they share the line's box by their length, the first on the right
             x0, y0, x1, y1 = line.bbox
             sure = sum(line.confidences) / len(line.confidences) if line.confidences else 0.0
             unit, right, words = (x1 - x0) / sum(len(a) + 1 for a in parts), x1, []
