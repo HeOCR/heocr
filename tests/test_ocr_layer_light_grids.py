@@ -18,7 +18,7 @@ WORDS = ["שולחן", "כיסא", "מנורה", "ארון", "מדף", "שטיח
 FULL = [[WORDS[(3 * r + c) % len(WORDS)] for c in range(3)] for r in range(4)]
 
 
-def page(rows, *, banner=True, xs=XS, shift=0.0, shade=None):
+def page(rows, *, banner=True, xs=XS, shift=0.0, shade=None, over=()):
     """``rows[r][c]``, c from the left, None for an empty cell: a light grid, and the layer's text at each cell's right side."""
     from PIL import Image, ImageDraw
 
@@ -40,7 +40,7 @@ def page(rows, *, banner=True, xs=XS, shift=0.0, shade=None):
                 right = xs[c + 1] - 10 + shift
                 lines.append(TextLine(text, right, 842 - (TOP + r * ROW + 25), size=10))
                 draw.rectangle([px(right - 25), px(TOP + r * ROW + 17), px(right), px(TOP + r * ROW + 25)], fill=60)
-    return make_pdf([PdfPage(lines=lines, invisible=True, rasters=[(0, 0, 595, 842, image)])])
+    return make_pdf([PdfPage(lines=lines + list(over), invisible=True, rasters=[(0, 0, 595, 842, image)])])
 
 
 def read(pdf):
@@ -84,6 +84,14 @@ class LightGridTest(unittest.TestCase):
         self.assertIn("table_grid_unresolved", doc.pages[0].flags)
         for word in WORDS[:9]:
             self.assertIn(word, doc.markdown)
+
+    def test_a_grid_that_would_cut_a_word_is_left_out(self) -> None:
+        # A web page's floating header, printed over the table on each page: its address runs across a column line.
+        address = TextLine("www.example-invented-address.org/page", XS[1] - 60, 842 - (TOP + ROW + 10), size=10, rtl=False)
+        doc, tables = read(page(FULL, over=[address]))
+        self.assertFalse(any("table_light_grid" in t.flags for t in tables))
+        self.assertIn("table_grid_unresolved", doc.pages[0].flags)
+        self.assertIn("www.example-invented-address.org/page", doc.text)
 
     def test_a_shaded_box_with_lines_in_it_is_no_light_grid(self) -> None:
         # Noise breaks a scanned box's shade into lines, which close a grid; ``_drawn`` stands for them.

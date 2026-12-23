@@ -5,9 +5,11 @@ form's questions, answers and comments as loose lines. When the page has no vect
 for ruled grids as a scan's is (``ocrtables.tables_in``, faint rulings included), and the layer's characters fill
 their cells as they fill a vector grid's."""
 
+from collections import Counter
 from dataclasses import replace
 
 from heocr.ocr.regions import INK_LEVEL, paper_level
+from heocr.pdf.lines import visual_words
 from heocr.pdf.ocrtables import (CELL_INSET_PT, FAINT_DARK_SHARE, FAINT_INK_DELTA, FAINT_INNER_DELTA, _tables_at, cell_crop,
                                  cell_has_faint_ink, cell_has_ink, image_rulings, tables_in)
 from heocr.pdf.regiontext import REDACTION_PAD_PT, blank_boxes, redacted_cells
@@ -80,7 +82,8 @@ ACROSS = 0.02  # of its letters, at most, stand across one of its lines
 def text_grids(gray, scale: float, known: list[Table], atoms: list) -> tuple[list[Table], bool]:
     """Light closed grids that nothing else on the page confirms, taken as tables because the layer's text fills their
     cells, and whether one that holds text was left out. The grid lines of charts, ruled paper and page artwork close
-    grids too: their cells are empty, or their labels stand across the lines. So does a shaded text box in a noisy scan,
+    grids too: their cells are empty, or their labels stand across the lines. A grid that would cut a word in two is left
+    out as well: other text, such as a web page's floating header, is printed over it. So does a shaded text box in a noisy scan,
     whose cells are shaded and not paper."""
     level = paper_level(gray) - FAINT_INNER_DELTA
     counts = gray.histogram()
@@ -100,6 +103,16 @@ def text_grids(gray, scale: float, known: list[Table], atoms: list) -> tuple[lis
             table.flags.append("table_light_grid")
             found.append(table)
     return found, left_out
+
+
+def _cuts_word(cells: list[dict], letters: list) -> bool:
+    """Whether a word has at least two letters on either side of a line."""
+    for word in visual_words(letters):
+        at = Counter(next((i for i, cell in enumerate(cells) if cell["box"][0] <= (a.x0 + a.x1) / 2 < cell["box"][2]
+                           and cell["box"][1] <= (a.y0 + a.y1) / 2 < cell["box"][3]), None) for a in word)
+        if len(at) > 1 and at.most_common(2)[1][1] >= 2:
+            return True
+    return False
 
 
 def _shaded(gray, scale: float, table: Table, level: int) -> bool:
@@ -135,7 +148,7 @@ def _filled(table: Table, atoms: list) -> bool | None:
     with_text = {id(cells[i]) for i in held}
     rows_filled = sum(sum(id(cell) in with_text for cell in row) >= 2 for row in table.rows)
     if (len(table.rows) < 2 or columns < 2 or len(cells) < UNMERGED * len(table.rows) * columns
-            or across > ACROSS * len(letters) or rows_filled < 2):
+            or across > ACROSS * len(letters) or rows_filled < 2 or _cuts_word(cells, letters)):
         return None
     in_column = [[i in held for i, cell in enumerate(cells) if cell["col"] == c and cell["colspan"] == 1] for c in range(columns)]
     if len(held) >= FILLED * len(cells) and all(2 * sum(column) >= len(column) for column in in_column):
