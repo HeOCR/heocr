@@ -39,8 +39,9 @@ It was trained on:
   and 261 real modern handwritten lines collected by HeOCR, with the 557 Pinkas lines above.
 The character model still uses HeOCR's training lines. The word prior uses CC0 1.0 Hebrew word frequencies
 from HeOCR/htext-cc0 v1.2, TRAIN only. Frequency compilation dedicated under CC0 1.0
-(https://creativecommons.org/publicdomain/zero/1.0/). The pinned source and its edition credits are at
-https://huggingface.co/datasets/HeOCR/htext-cc0/tree/e7aee62785f66f86a03113f3e537f141885c2fe6.
+(https://creativecommons.org/publicdomain/zero/1.0/). Version 1.3 replaced v1.2 and leaves out some Sefaria
+editions whose terms are not CC0 or public domain, or are unclear. The current version and its edition credits are at
+https://huggingface.co/datasets/HeOCR/htext-cc0. The frequency table holds word counts, not text, and was not recounted.
 The counts cover Hebrew public-domain and CC0 texts, including Project Ben-Yehuda, Sefaria, the Westminster
 Leningrad Codex, official Israeli laws and plenary transcriptions. The decoder stores the plain forms that
 its alphabet can emit and that score above the unknown-word floor. The denominator includes all plain tokens.
