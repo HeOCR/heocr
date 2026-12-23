@@ -3618,6 +3618,7 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
     least, against = _pieces_gate(doc)
     if pieces is not None and (sure >= least
                                and _letters_by_sureness(pieces[0]) * against >= _letters_by_sureness(doc.blocks[first_block:])
+                               or _pointed_pieces_fuller(doc, pieces, doc.blocks[first_block:])
                                or _on_end(doc.blocks[first_block:]) >= ON_END > _on_end(pieces[0])):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
     elif (pieces is not None and sure >= least and turn is None and not late_rows
@@ -3646,6 +3647,28 @@ def _pieces_gate(doc: Document) -> tuple[float, float]:
     if (doc._ocr_settings or {}).get("model") == "heocr_pointed":
         return POINTED_PIECES_MIN_CONFIDENCE, POINTED_PIECES_AGAINST
     return PIECES_MIN_CONFIDENCE, PIECES_AGAINST
+
+
+def _pointed_pieces_fuller(doc: Document, pieces, ordinary) -> bool:
+    """Whether a photo of pointed print keeps its reading by pieces, whatever confidence Tesseract gave it: niqqud makes Tesseract
+    unsure of words it reads right, and a blurred page read right by pieces counted no sure letter at all. Where the pointed line
+    reader found marks in the pieces, or the pointed model read them with marks, all letters are compared, sure or not. A table
+    only the ordinary reading has keeps that one, and so do as many letters it is sure of as the pieces hold at all."""
+    from heocr.ocr.routes import POINTED_MIN_DENSITY, point_density
+
+    blocks, _, pages = pieces
+    if not pages or not ("ocr_pointed_lines" in pages[-1].signals or (doc._ocr_settings or {}).get("model") == "heocr_pointed"
+                         and point_density("\n".join(block.text for block in blocks))[1] >= POINTED_MIN_DENSITY):
+        return False
+    if sum(block.kind == "table" for block in blocks) < sum(block.kind == "table" for block in ordinary):
+        return False
+    letters = _all_letters(blocks)
+    return letters * PIECES_AGAINST >= _all_letters(ordinary) and letters > _letters_by_sureness(ordinary)
+
+
+def _all_letters(blocks) -> int:
+    return sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
+               for block in blocks)
 
 
 def _photo_unsure(doc: Document, index: int, first_block: int, first_page: int) -> None:
