@@ -29,7 +29,8 @@ LOOK_TILTS = range(-15, 16, 3)  # ... at these tilts, in degrees: a photo is sel
 LOOK_GAP, LOOK_RUN = 12, 60  # ink closer together than the first, in pixels, is one run; one this long is a line's
 LOOK_MARGIN = 30  # the outer 1/30 of each side is left out: scanner borders and book edges
 LOOK_RULE = 30  # ink unbroken for this many pixels, along or across, is a drawn line (ruling, table, form), not writing
-LOOK_SURE = 1.0  # the two signs, added as logarithms, have to pass this; anything less is left to the full check
+LOOK_SHARP = 0.3  # the sharpness of the rows, as a logarithm, has to pass this by itself, and ...
+LOOK_SURE = 1.0  # ... together with the runs this; anything less is left to the full check
 
 
 def _on_end(line) -> bool:
@@ -148,10 +149,11 @@ def _in_runs(ink) -> float:
 
 def lines_run_across(gray) -> bool:
     """Whether the page's lines, written or printed, clearly run across it rather than up and down it, by a cheap look at
-    its ink (a fraction of a second). Two signs are weighed together: how much sharper its rows of ink are than its
-    columns, and how much more of its ink lies in long runs along the rows than along the columns. False when it cannot tell.
-    A page and the same page on its side never both pass. It does not tell a page from one on its head, nor one quarter turn
-    from the other."""
+    its ink (a fraction of a second). Two signs are weighed together: how much sharper its rows of ink are than its columns,
+    and how much more of its ink lies in long runs along the rows than along the columns. The first has to hold by itself too:
+    the words of a list start at one edge, which on a page on its side is a long run along the rows. False when it cannot
+    tell. A page and the same page on its side never both pass. It does not tell a page from one on its head, nor one
+    quarter turn from the other."""
     import numpy as np
 
     ink = _look(gray)
@@ -166,7 +168,8 @@ def lines_run_across(gray) -> bool:
                 seen.append(np.log((_sharpest(ys, xs, height, width, slopes) + 1e-9)
                                    / (_sharpest(xs, ys, width, height, slopes) + 1e-9)))
     runs = np.log((_in_runs(ink) + .01) / (_in_runs(ink.T) + .01))
-    return bool((np.median(seen) if seen else 0) + runs > LOOK_SURE)
+    rows = np.median(seen) if seen else 0
+    return bool(rows > LOOK_SHARP and rows + runs > LOOK_SURE)
 
 
 def _seen_to_stand(image, result, components: dict[str, str] | None) -> bool:

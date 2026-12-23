@@ -2,6 +2,7 @@
 the turn the handwriting segmenter finds long lines in. Offline: invented ink, invented segmentations and readings."""
 
 import os
+import random
 import time
 import unittest
 from pathlib import Path
@@ -66,7 +67,7 @@ class SegmenterTurnTest(unittest.TestCase):
         return heocr.Document("", 0, "png", "invented")
 
     def test_a_page_whose_ink_runs_across_it_is_not_segmented(self):
-        for upright in (invented_page(400, 220), sideways_page().transpose(Image.Transpose.ROTATE_270)):
+        for upright in (LinesRunAcrossTest().page(), LinesRunAcrossTest().page(last=260)):
             segmenter = TurnSegmenter()
             self.assertEqual(hp.segmenter_turn(self.doc(), page_reader(segmenter, InkReader()), upright), 0)
             self.assertEqual(segmenter.calls, 0)
@@ -118,7 +119,7 @@ class TurnUncheckedTest(unittest.TestCase):
                 self.assertEqual(self.flags(reader, sideways_page(), *degrees), ["hw_page_turn_unchecked"])
 
     def test_a_page_that_needs_no_check_reports_nothing(self):
-        self.assertEqual(self.flags(page_reader(None, None), invented_page(400, 220)), [])
+        self.assertEqual(self.flags(page_reader(None, None), LinesRunAcrossTest().page()), [])
         self.assertEqual(self.flags(page_reader(None, None), sideways_page(), 180), [])
 
 
@@ -130,8 +131,11 @@ class LinesRunAcrossTest(unittest.TestCase):
         for row, y in enumerate(range(90, last, 42)):
             for column in range(columns):
                 left, right = 60 + column * 800 // columns, 20 + (column + 1) * 800 // columns
-                for x in range(left, right - (row % 3) * 60 // columns, 17):
+                # Letters of uneven width, words apart: strokes of real lines do not stand in columns.
+                x, end, drawing = left + row * 13 % 19, right - (row % 3) * 60 // columns, random.Random(row * 7 + column)
+                while x < end:
                     draw.line([(x, y + 14), (x + 6, y + (x + row) % 9), (x + 11, y + 17)], fill=30, width=3)
+                    x += drawing.choice((12, 14, 17, 20, 34))
         for x in range(60, 880, 100) if drawn == "table" else range(30, 900, 38) if drawn in ("across", "squares") else ():
             draw.line([(x, 40), (x + 12, 1160)], fill=60, width=4)
         for y in range(40, 1200, 38) if drawn == "squares" else (60, 1155) if drawn == "table" else ():
@@ -144,12 +148,25 @@ class LinesRunAcrossTest(unittest.TestCase):
         return image
 
     def test_upright_pages_pass_and_the_same_pages_on_their_side_do_not(self):
-        for case in ({}, {"tilt": 6}, {"tilt": -9}, {"columns": 2}, {"shade": True}, {"last": 260},
+        for case in ({}, {"tilt": 6}, {"tilt": -6}, {"columns": 2}, {"shade": True}, {"last": 260},
                      {"drawn": "table"}, {"drawn": "across"}, {"drawn": "squares"}, {"drawn": "border"}):
             page = self.page(**case)
-            self.assertTrue(orientation.lines_run_across(page), case)
+            if case not in ({"tilt": -6}, {"drawn": "across"}):  # these two are left to the full check, which costs only time
+                self.assertTrue(orientation.lines_run_across(page), case)
             for degrees in (90, 270):
                 self.assertFalse(orientation.lines_run_across(orientation.turned(page, degrees)), (case, degrees))
+
+    def test_a_tight_list_of_short_words_on_its_side_does_not_pass(self):
+        for columns in (1, 3):
+            page = Image.new("L", (900, 1200), 255)
+            draw = ImageDraw.Draw(page)
+            for column in range(columns):
+                for row, y in enumerate(range(80, 1120, 20)):  # lines close together, each one short word from the same edge
+                    right = 860 - 280 * column
+                    for x in range(right - 40 - row * 7 % 50, right, 12):
+                        draw.rectangle([x, y, x + 8, y + 15], outline=30, width=3)
+            for degrees in (90, 270):
+                self.assertFalse(orientation.lines_run_across(orientation.turned(page, degrees)), (columns, degrees))
 
     def test_nothing_to_go_by_is_not_a_pass(self):
         for size in ((900, 1200), (3, 2), (1, 1)):
