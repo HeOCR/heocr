@@ -1,0 +1,1 @@
+- **Handwriting on ruled and squared paper is read faster.** Its lines are now read up to four at a time, as other handwritten pages' already were, and so are the lines read to tell which way up a turned page lies. The text is the same.

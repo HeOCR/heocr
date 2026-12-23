@@ -4,11 +4,14 @@ and a scripted reader."""
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import numpy as np
 from PIL import Image
 
 from heocr import handwriting_page as hp
+from heocr.handwriting_compete import Evidence, candidate
 from heocr.handwriting_page import TextLine
 from tests.test_handwriting_page import FakeSegmenter, box_line
 
@@ -85,6 +88,58 @@ class LinesAtOnceTest(unittest.TestCase):
     def test_a_page_without_lines(self):
         page, heard = self.read(FourReader(), [])
         self.assertEqual((page.lines, page.lines_detected, heard), ([], 0, [(0, 0, "")]))
+
+
+class NotedReader(Reader):
+    """Also hands the noting wrapper of the ruled route one row of CTC output a line, another one for each width."""
+
+    def read(self, image, *, observe_ctc=None):
+        found = super().read(image)
+        if observe_ctc is not None:
+            share = .5 + image.width / 1000
+            observe_ctc(np.log([[share, 1 - share]]))
+        return found
+
+
+class NotedFourReader(NotedReader):
+    lines_at_once = 4
+
+
+class RuledRouteTest(unittest.TestCase):
+    """The ruled route wraps the reader to note how sure it is of each line."""
+
+    def judged(self, reader):
+        evidence, image = Evidence(reader), Image.new("L", (300, 120), 200)
+        page = hp.read_lines(image, FakeSegmenter(LINES), evidence)
+        trial = SimpleNamespace(last=page, config=SimpleNamespace(segmenter="ruled"))
+        found = [SimpleNamespace(bbox=hp._bbox(line.line, image.size)) for line in page.read]
+        return candidate(np.ones((120, 300), dtype=bool), image.size, trial, found, evidence.entropy), page
+
+    def test_the_wrapped_reader_reads_as_many_at_once_and_is_judged_alike(self):
+        one, four = NotedReader(), NotedFourReader()
+        (first, first_page), (second, second_page) = self.judged(one), self.judged(four)
+        self.assertEqual((one.most, hp.lines_at_once(Evidence(one))), (1, 1))
+        self.assertTrue(1 < four.most <= 4)
+        self.assertEqual(first, second)
+        self.assertEqual([line.text for line in first_page.lines], [line.text for line in second_page.lines])
+
+
+class ProbeTest(unittest.TestCase):
+    """The longest lines read to tell a quarter turn from its opposite."""
+
+    def confidence(self, reader):
+        page = SimpleNamespace(reader=reader, segmenter=FakeSegmenter(LINES))
+        return hp._probe_confidence(page, Image.new("L", (300, 120), 200), LINES + [SHAPELESS])
+
+    def test_the_same_mean_side_by_side_with_and_without_a_failing_line(self):
+        width = Reader()
+        self.confidence(width)
+        self.assertEqual(len(width.calls), hp.TURN_PROBE_LINES)
+        for broken in ((), {width.calls[1]}, set(width.calls)):
+            one, four = Reader(broken), FourReader(broken)
+            self.assertEqual(self.confidence(one), self.confidence(four))
+            self.assertEqual(one.most, 1)
+            self.assertTrue(1 < four.most <= 4)
 
 
 if __name__ == "__main__":

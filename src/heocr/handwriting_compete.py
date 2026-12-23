@@ -15,10 +15,11 @@ from heocr.contract import time_up
 
 
 class Evidence:
-    """Consume the base-scale CTC output during decoding, without storing logits."""
+    """Consume the base-scale CTC output during decoding, without storing logits. ``read`` may be called from several
+    threads, as often at once as the reader itself allows (``handwriting_page.lines_at_once``)."""
 
     def __init__(self, reader):
-        self.reader = reader
+        self.reader = self.reads_with = reader
         self.entropy = []
 
     def observe(self, lp):
@@ -91,7 +92,8 @@ def candidate(ink, size, reader, readings, entropy):
     f = layout(ink, [line.bbox for line in readings], size, ruled=ruled)
     count, support, total = _confidence_votes(page)
     f.update(confidence=sum(l.confidence for l in page.read) / max(1, page.lines_detected),
-             entropy=float(np.mean(entropy)) if entropy else 1., support=support / max(1, total),
+             entropy=math.fsum(entropy) / len(entropy) if entropy else 1.,  # lines finish in any order
+             support=support / max(1, total),
              count=count, ruled=ruled, complete=not (page.lines_failed or page.lines_unread_time))
     return dict(**f, score=quality(f))
 
