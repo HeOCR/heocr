@@ -4,7 +4,7 @@ import unittest
 from PIL import Image, ImageDraw
 
 from heocr.ocr.tesseract import OcrLine, OcrWord
-from heocr.pdf.boxed_headers import recover
+from heocr.pdf.boxed_headers import recover, with_lines_above
 from heocr.pdf.ocrrows import Piece, TableRows
 
 EDGES = [0, 120, 220, 320, 420, 520]  # a column of row names, then four of figures
@@ -105,6 +105,25 @@ class BoxedHeadersTest(unittest.TestCase):
     def test_without_boxes_nothing_changes(self):
         table, page, _ = sheet(HEADER, boxes=False)
         self.assertIsNone(recover(table, page, False))
+
+    def test_wrapped_names_above_a_table_without_boxes_come_in(self):
+        # Each name is centred at its own height, so lines of neighbours stand half a line apart.
+        header = [([(170, "Homes"), (370, "Rent")], 100), ([(60, "Place"), (270, "Old")], 108), ([(170, "sold"), (370, "paid")], 118),
+                  ([(270, "homes")], 126), ([(170, "new")], 136)]
+        for rtl in (False, True):
+            table, page, others = sheet(header, inside=False, rtl=rtl, boxes=False)
+            out = with_lines_above(table, [line([(180, "Homes"), (212, "by"), (244, "place"), (290, "today")], 78), *others], rtl)
+            self.assertEqual([text(c) for c in out.rows[0]][:: -1 if rtl else 1], ["Place", "Homes/sold/new", "Old/homes", "Rent/paid", ""])
+            self.assertIs(out.rows[1], table.rows[0])
+            self.assertEqual(len(out.lines), len(table.lines) + len(others))
+
+    def test_a_title_or_text_above_a_table_is_no_header(self):
+        table, page, _ = sheet(HEADER, inside=False, boxes=False)
+        title = line([(180, "Homes"), (222, "sold"), (252, "by"), (286, "place")], 140)
+        self.assertIsNone(with_lines_above(table, [title], False))
+        self.assertIsNone(with_lines_above(table, [line([(270, "2024")], 140)], False))
+        far = line([(60, "Place"), (170, "New"), (270, "Old"), (370, "Rent")], 60)
+        self.assertIsNone(with_lines_above(table, [far], False))
 
 
 if __name__ == "__main__":

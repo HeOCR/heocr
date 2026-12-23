@@ -225,6 +225,8 @@ def recover(table: TableRows, gray, rtl: bool, stop, others=()) -> TableRows | N
 
     if (found := boxed_headers.recover(table, gray, rtl, others)) is not None or stop():
         return found
+    if (found := boxed_headers.with_lines_above(table, others, rtl)) is not None:
+        return found
     cut = _body(table.rows)
     if not 0 < cut <= 14:
         return None
