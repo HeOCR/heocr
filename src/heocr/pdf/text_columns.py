@@ -6,7 +6,8 @@ they were then read line by line across. This module looks at the rows that noth
 several rows, and takes the text between them as columns only when it is running text:
 
 - each column's lines start at one edge (the right one in a right-to-left page);
-- its lines break because the next word had no room. The lines of a list, or a table's short cells, end before that.
+- its lines break because the next word had no room before the next column. The lines of a list, names beside their roles, or a
+  table's short cells end before that.
 
 Columns of very different widths are left as they are: notes in a margin belong beside their lines.
 """
@@ -25,6 +26,7 @@ EDGE = 0.4  # line heights: a line starts at its column's edge when it is this c
 ALIGNED = 0.8  # share of a column's lines that do
 WRAPPED = 0.7  # share of a column's line breaks where the next word had no room
 MIN_BREAKS = 3  # line breaks that show a column to be running text
+GUTTER = 3.0  # line heights: the widest usual space between columns; a line with more room than that beside it was not full
 MIN_COLUMNS = 2  # columns that show it by themselves
 LARGER = 1.2  # a row this much larger than the one above it opens the next group of columns (a figure over its text)
 APART = 0.5  # line heights over the usual gap: a line alone this far below the columns is not theirs
@@ -145,7 +147,7 @@ def _atoms(lines, strips, k) -> list[Atom]:
 def _running(columns, strips, rtl) -> bool:
     shown = 0
     widths = []
-    for column in columns:
+    for k, column in enumerate(columns):
         pieces = [p for p in column if p is not None]
         if len(pieces) < 2:
             return False
@@ -155,6 +157,11 @@ def _running(columns, strips, rtl) -> bool:
         height = statistics.median(p.height for p in pieces)
         if sum(abs((p.right if rtl else p.left) - edge) <= EDGE * height for p in pieces) < ALIGNED * len(pieces):
             return False
+        # A column can be a little wider than its longest line, up to the usual space before the next column.
+        if rtl and k > 0:
+            left = min(left, strips[k - 1][0] + GUTTER * height)
+        elif not rtl and k < len(strips):
+            right = max(right, strips[k][1] - GUTTER * height)
         breaks = full = 0
         for a, b in zip(pieces, pieces[1:]):
             if max(a.height, b.height) >= LARGER * min(a.height, b.height):
