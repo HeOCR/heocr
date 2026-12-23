@@ -51,6 +51,7 @@ from types import SimpleNamespace
 from dataclasses import dataclass, field
 
 from heocr.contract import Block, Cell
+from heocr.pdf import text_columns
 from heocr.pdf.lines import COLUMN_GAP_HEIGHTS, COLUMN_GAP_MIN, Atom, BuiltLine, build_lines, short_paired_rows, visual_words
 from heocr.pdf.tables import CellRepairs
 
@@ -145,6 +146,14 @@ def arrange(
     consumed: set[int] = set()
     tables, moved = _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height)
     runs = _runs(rows, consumed, gap_limit)
+    decided = set(consumed)
+    for run in runs:
+        found = _decide(rows, run, consumed, median_height, gap_limit, rtl, page_index, repairs_on)
+        if found.kind in ("table", "flow") or found.kind == "rows" and len(run) > 2:
+            decided.update(run)
+    flows = {first: (last, bands) for first, last, bands in text_columns.find(rows, decided, rtl)}
+    if flows:
+        runs = _runs(rows, consumed | {k for first, (last, _) in flows.items() for k in range(first, last + 1)}, gap_limit)
     segments: list[Segment] = []
     pending: list[Atom] = []
     start_of = {run[0]: run for run in runs}
@@ -152,6 +161,14 @@ def arrange(
     while i < len(rows):
         if i in consumed:
             i += 1
+            continue
+        if i in flows:
+            if pending:
+                segments.append(Segment("lines", pending))
+                pending = []
+            last, bands = flows[i]
+            segments.append(Segment("flow", [a for band in bands for a in band], bands=bands))
+            i = last + 1
             continue
         run = start_of.get(i)
         if run is None:
