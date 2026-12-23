@@ -369,6 +369,27 @@ class OcrRowsTest(unittest.TestCase):
         ocrrows.verse_columns([number, book, *right, *left], SCALE, True, None, head)  # nothing over the strip: each stays with its column
         self.assertEqual(head, [])
 
+    def test_a_running_head_read_in_two_lines_stays_one_row(self) -> None:
+        """The book and the chapter come as one line, which begins where the right column does; the page number stands alone."""
+        tops = range(300, 2700, 60)
+        both = line([("שירים", 1710, 1890), ("פרק", 1000, 1200), ("שלישי", 700, 980)], 200, "0")
+        number = line([("עמוד", 400, 520)], 196, "2")
+        right, left = self.verse(1300, tops, "3"), self.verse(300, tops, "4")
+        head = []
+        columns = ocrrows.verse_columns([number, both, *right, *left], SCALE, True, None, head)
+        self.assertEqual({id(x) for x in head}, {id(both), id(number)})
+        self.assertEqual([id(x) for x in columns[1]], [id(x) for x in left])
+
+    def test_a_first_line_too_long_for_its_column_is_no_running_head(self) -> None:
+        """No head: the first line of the right column runs over the strip. The line beside it still opens the left column."""
+        tops = range(300, 2700, 60)
+        right, left = self.verse(1300, tops, "1"), self.verse(300, tops, "2")
+        right[0] = line([("שיר", 1710, 1890), ("ערב", 1410, 1690), ("בהר", 1110, 1390), ("רחוק", 860, 1090)], 300, "1")
+        left[0] = line([("שיר", 710, 840), ("ערב", 510, 690), ("בהר", 310, 490)], 300, "2")
+        head = []
+        columns = ocrrows.verse_columns([*right, *left], SCALE, True, None, head)
+        self.assertEqual(([[id(x) for x in column] for column in columns], head), ([[id(x) for x in right], [id(x) for x in left]], []))
+
     def test_a_bare_strip_between_labels_and_figures_leaves_the_table(self) -> None:
         tops = range(300, 1500, 60)
         labels = self.verse(1300, tops, "1")

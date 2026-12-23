@@ -906,7 +906,10 @@ def verse_columns(lines: list[OcrLine], scale: float, rtl: bool, rulings, head: 
     of_line = {key: k for key, k in of_line.items() if k is not None}
     middle = statistics.median((p.bbox[1] + p.bbox[3]) / 2 for side in sides for p in side)
     top = min(p.bbox[1] for side in sides for p in side) + height
-    over = [line.bbox for line in lines if id(line) not in of_line and line.bbox[1] < top]
+    edge = 2 if rtl else 0
+    starts = [statistics.median(p.bbox[edge] for p in side) for side in sides]
+    # What begins where a column's lines begin is that column's own, too long for it: what stands beside it is the other's.
+    over = [p.bbox for p in pieces if id(p) not in side_of and p.bbox[1] < top and all(abs(p.bbox[edge] - start) > height for start in starts)]
     for line in lines:  # a running head in pieces is one row: what stands beside the piece over the strip is over both columns too
         if line.bbox[1] < top and any(min(line.bbox[3], b[3]) - max(line.bbox[1], b[1]) > (line.bbox[3] - line.bbox[1]) / 2 for b in over):
             of_line.pop(id(line), None)
