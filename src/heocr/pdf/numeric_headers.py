@@ -201,13 +201,32 @@ def _plan(bands, edges, h, gray, end):
     return titles, levels if max(map(len, levels)) <= 6 else []
 
 
+def _in_order(words):
+    """The words of one printed line as they are read: a name in the line's other language keeps its own direction."""
+    letters = [(len(re.findall("[א-ת]", w.text)), len(re.findall("[A-Za-z]", w.text))) for w in words]
+    rtl = sum(h for h, _ in letters) > sum(e for _, e in letters)
+    turned = {id(w): h < e if rtl else h > e for w, (h, e) in zip(words, letters)}
+    neutral = {id(w) for w, (h, e) in zip(words, letters) if h == e}
+    ordered = sorted(words, key=_x, reverse=rtl)
+    start = 0
+    while start < len(ordered):
+        if not turned[id(ordered[start])]:
+            start += 1
+            continue
+        end = last = start
+        while end < len(ordered) and (turned[id(ordered[end])] or id(ordered[end]) in neutral):
+            last = end if turned[id(ordered[end])] else last
+            end += 1
+        ordered[start : last + 1] = ordered[start : last + 1][::-1]
+        start = last + 1
+    return ordered
+
+
 def _pieces(lines, sources):
     result = []
     for words in lines:
-        text = "".join(w.text for w in words)
-        rtl = len(re.findall("[א-ת]", text)) > len(re.findall("[A-Za-z]", text))
         current = None
-        for word in sorted(words, key=_x, reverse=rtl):
+        for word in _in_order(words):
             line = sources[id(word)]
             if current is None or current.line is not line:
                 current = Piece(line, [])

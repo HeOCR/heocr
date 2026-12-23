@@ -270,6 +270,7 @@ def _recover(table, gray, rtl, others, wider) -> TableRows | None:
     if sum(grid[r][k] is None for r in range(len(levels)) for k in held) > GAPS * len(levels) * len(held):
         return None  # some of the rulings were missed
     # A column whose name has no box around it takes what stands there.
+    loose: list[tuple[int, int, _Box]] = []
     for k in range(n):
         r = 0
         while r < len(levels):
@@ -284,6 +285,7 @@ def _recover(table, gray, rtl, others, wider) -> TableRows | None:
                            min(after, default=edges[k + 1]) if k + 1 < n else float("inf"),
                            levels[b] if b < len(levels) else foot, k, k + 1)
                 starts.append((r, b, box))
+                loose.append((r, b, box))
                 for q in range(r, b):
                     grid[q][k] = box
             r = b + 1 if b == r else b
@@ -299,6 +301,15 @@ def _recover(table, gray, rtl, others, wider) -> TableRows | None:
             r = max(0, sum(y >= v for v in levels) - 1)
             box = grid[r][min(n - 1, max(0, bisect_right(edges, x) - 1))]
         box.words.append(w)
+
+    # One line of words with no gap between them, over several such columns, is one name.
+    loose.sort(key=lambda item: (item[0], item[1], item[2].first))
+    for (a, b, box), (a2, b2, after) in zip(loose, loose[1:]):
+        if (a, b) == (a2, b2) and box.end == after.first and box.words and after.words and len(_lines(box.words + after.words, h)) == 1:
+            left, right = max(box.words, key=lambda w: w.bbox[2]), min(after.words, key=lambda w: w.bbox[0])
+            if right.bbox[0] - left.bbox[2] <= NEAR * h and not _number(left.text) and not _number(right.text):
+                after.words, after.first, after.left = box.words + after.words, box.first, box.left
+                starts.remove((a, b, box))
 
     # Rows between the header and the first figures, left outside because only their names are printed.
     low = places[keep][0][1] if keep < len(places) else foot

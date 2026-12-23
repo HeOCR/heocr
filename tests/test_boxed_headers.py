@@ -5,6 +5,7 @@ from PIL import Image, ImageDraw
 
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from heocr.pdf.boxed_headers import recover, with_lines_above
+from heocr.pdf.numeric_headers import _in_order
 from heocr.pdf.ocrrows import Piece, TableRows
 
 EDGES = [0, 120, 220, 320, 420, 520]  # a column of row names, then four of figures
@@ -17,17 +18,17 @@ def line(items, y):
                    [94] * len(words), ("1", str(y)), words)
 
 
-def sheet(header, *, inside=True, rtl=False, boxes=True, extra=None):
+def sheet(header, *, inside=True, rtl=False, boxes=True, extra=None, group=True):
     """The table as the number columns give it: every word in the column its middle stands in. ``header``: (words, y) lines."""
     lines = [line(items, y) for items, y in header]
     body = [line([(60, "Name"), *((170 + 100 * k, f"{1000 + 10 * r + k:,}") for k in range(4))], 170 + 30 * r) for r in range(6)]
     page = Image.new("L", (560, 380), 255)
     draw = ImageDraw.Draw(page)
     if boxes:
-        for y in (TOP, FOOT):
-            draw.line((4, y, 516, y), fill=0, width=2)
+        draw.line((4 if group else 330, TOP, 516, TOP), fill=0, width=2)
+        draw.line((4, FOOT, 516, FOOT), fill=0, width=2)
         draw.line((130, MIDDLE, 330, MIDDLE), fill=0, width=2)
-        for x, top in ((130, TOP), (230, MIDDLE), (330, TOP), (430, TOP), (516, TOP)):
+        for x, top in ((130, TOP if group else MIDDLE), (230, MIDDLE), (330, TOP), (430, TOP), (516, TOP)):
             draw.line((x, top, x, FOOT), fill=0, width=2)
     if extra:
         draw.rectangle(extra, outline=0, width=2)
@@ -73,6 +74,26 @@ class BoxedHeadersTest(unittest.TestCase):
                 self.check(out, rtl)
                 self.assertIs(out.rows[2], table.rows[3])
                 self.assertFalse(table.spans)
+
+    def test_a_group_name_with_no_box_stays_whole(self):
+        header = [([(195, "Homes"), (240, "sold")], 78), *HEADER[1:]]
+        for rtl in (False, True):
+            with self.subTest(rtl=rtl):
+                table, page, _ = sheet(header, rtl=rtl, group=False)
+                out = recover(table, page, rtl)
+                k = [text(c) for c in out.rows[0]].index("Homes sold")
+                self.assertEqual(out.spans[0, k], 2)
+                table, page, _ = sheet([([(170, "Homes"), (270, "sold")], 78), *HEADER[1:]], rtl=rtl, group=False)
+                self.assertNotIn("Homes sold", [text(c) for c in recover(table, page, rtl).rows[0]])  # two names, a gap apart
+
+    def test_a_line_in_two_languages_keeps_the_order_of_each(self):
+        def read(*items):  # from left to right on the page
+            return " ".join(w.text for w in _in_order(line([(60 * k, text) for k, text in enumerate(items, 1)], 0).words))
+
+        self.assertEqual(read("Start", "of", "month(1)", "חודש(1)", "תחילת"), "Start of month(1) תחילת חודש(1)")
+        self.assertEqual(read("List", "of", "חנויות", "קטנות", "בעיר"), "בעיר קטנות חנויות List of")
+        self.assertEqual(read("Over", "5", "km", 'ק"מ', "5", "מעל"), 'Over 5 km מעל 5 ק"מ')
+        self.assertEqual(read("1990", "2000"), "1990 2000")
 
     def test_header_lines_left_outside_the_table_come_in(self):
         table, page, others = sheet(HEADER, inside=False)
