@@ -4722,9 +4722,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         if scantables.available():
             scan_boxes = scantables.page_boxes(image, as_scanned, scanned_turn)
-            scan_boxes = scantables.compatible_boxes(scan_boxes, [grid.bbox for grid in grids], scale)
+            rowless = {id(grid) for grid in scantables.without_rows(grids, scan_boxes, image, scale)}
+            scan_boxes = scantables.compatible_boxes(scan_boxes, [grid.bbox for grid in grids if id(grid) not in rowless], scale)
             # An open frame with full inner rules leaves a closed grid of its inner cells only: the box's table takes it.
-            kept_grids = [grid for grid in grids if not scantables.part_of(grid.bbox, scan_boxes, scale)]
+            # So it does a grid that shows none of the table's rows, unless another grid has turned the box down.
+            kept_grids = [grid for grid in grids if not scantables.part_of(grid.bbox, scan_boxes, scale)
+                          and not (id(grid) in rowless and scantables.around(grid.bbox, scan_boxes, scale))]
             if len(kept_grids) < len(grids):
                 signals["scan_tables_grids_widened"] = len(grids) - len(kept_grids)
                 grids = kept_grids
