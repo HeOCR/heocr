@@ -9,7 +9,7 @@ from tests.synth.inset_verse import VERSE, page
 
 
 class PointedPhotoPiecesTest(unittest.TestCase):
-    def kept(self, *, marks=True, confidence=42, rows=((0, 1, 2, 3, 4),), extra="", table=False, model=None, pointed_text=True):
+    def kept(self, *, marks=True, confidence=42, rows=((0, 1, 2, 3, 4),), extra="", whole=None, table=False, model=None, pointed_text=True):
         """The text kept of a photo read by pieces (all five rows, unsure) and the ordinary way (``rows``, plus ``extra``)."""
         pieces, _, record = page(((0, 1, 2, 3, 4),))
         ordinary, _, _ = page(rows)
@@ -17,6 +17,8 @@ class PointedPhotoPiecesTest(unittest.TestCase):
             block.ocr["mean_confidence"] = confidence
         for block in ordinary:
             block.text += extra
+            if whole is not None:
+                block.ocr["mean_confidence"] = whole
         if not pointed_text:  # the invented verse is pointed
             for block in pieces:
                 block.text = "".join(c for c in block.text if not "\u05b0" <= c <= "\u05c7")
@@ -31,11 +33,11 @@ class PointedPhotoPiecesTest(unittest.TestCase):
                 doc.pages[-1].signals["ocr_pointed_lines"] = {"lines": 5}
             return confidence, None
 
-        def whole(*args, **kwargs):
+        def whole_page(*args, **kwargs):
             doc.blocks.extend(ordinary)
             doc.pages.append(record)
 
-        with patch.object(reader, "_ocr_photo_pieces", alternate), patch.object(reader, "_ocr_page_ordinary", whole):
+        with patch.object(reader, "_ocr_photo_pieces", alternate), patch.object(reader, "_ocr_page_ordinary", whole_page):
             reader._ocr_page_as_found(doc, 0, None, 280, 455, "scan", {}, None, [], None, turn=None)
         return "pieces" if doc.blocks[0] is pieces[0] else "ordinary"
 
@@ -52,6 +54,13 @@ class PointedPhotoPiecesTest(unittest.TestCase):
 
     def test_a_clearly_fuller_ordinary_reading_stays(self):
         self.assertEqual(self.kept(extra=" " + "\n".join(VERSE)), "ordinary")
+
+    def test_a_sure_ordinary_reading_with_a_line_more_stays(self):
+        # The pieces lack a short line of the page, less than a twentieth of its letters.
+        for model, confidence in ((None, 42), ("heocr_pointed", 20)):
+            self.assertEqual(self.kept(extra="\nסוף", whole=95, model=model, confidence=confidence), "ordinary")
+            self.assertEqual(self.kept(extra="\nסוף", whole=42, model=model, confidence=confidence), "pieces")  # as unsure as the pieces
+            self.assertEqual(self.kept(rows=((0, 2, 4),), whole=95, model=model, confidence=confidence), "pieces")  # sure of half the page
 
     def test_a_table_only_the_ordinary_reading_has_stays(self):
         self.assertEqual(self.kept(rows=((0, 2, 4),), table=True), "ordinary")

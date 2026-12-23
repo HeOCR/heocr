@@ -3613,7 +3613,7 @@ def _pointed_pieces_fuller(doc: Document, pieces, ordinary) -> bool:
     """Whether a photo of pointed print keeps its reading by pieces, whatever confidence Tesseract gave it: niqqud makes Tesseract
     unsure of words it reads right, and a blurred page read right by pieces counted no sure letter at all. Where the pointed line
     reader found marks in the pieces, or the pointed model read them with marks, all letters are compared, sure or not. A table
-    only the ordinary reading has keeps that one."""
+    only the ordinary reading has keeps that one, and so do as many letters it is sure of as the pieces hold at all."""
     from heocr.ocr.routes import POINTED_MIN_DENSITY, point_density
 
     blocks, _, pages = pieces
@@ -3622,7 +3622,8 @@ def _pointed_pieces_fuller(doc: Document, pieces, ordinary) -> bool:
         return False
     if sum(block.kind == "table" for block in blocks) < sum(block.kind == "table" for block in ordinary):
         return False
-    return _all_letters(blocks) * PIECES_AGAINST >= _all_letters(ordinary)
+    letters = _all_letters(blocks)
+    return letters * PIECES_AGAINST >= _all_letters(ordinary) and letters > _letters_by_sureness(ordinary)
 
 
 def _all_letters(blocks) -> int:
