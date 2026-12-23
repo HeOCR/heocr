@@ -124,6 +124,23 @@ class BoxedHeadersTest(unittest.TestCase):
             self.assertEqual({k: v for k, v in out.spans.items() if k[0] == 0}, spans)
             self.assertEqual([text(c) for c in out.rows[1]], ["Place/names", "Homes sold", "Rent/paid", "Price/asked"])
 
+    def test_a_title_in_one_language_among_titles_in_two_keeps_to_its_cell(self):
+        both, one = ([(60, "Homes"), (440, "בתים"), (490, "שנמכרו")], 20), ([(40, "thousands"), (100, "each")], 44)
+        for rtl in (False, True):
+            for header, expected, spans in (([both, one], ["thousands each", "", "", "", ""], 0), ([one], ["thousands each"], 1)):
+                table, page, _ = sheet([*header, *HEADER], rtl=rtl)
+                out, row = recover(table, page, rtl), len(header) - 1
+                self.assertEqual([text(c) for c in out.rows[row]][:: -1 if rtl else 1], expected)
+                self.assertEqual(sum(k[0] <= row for k in out.spans), spans)
+
+    def test_two_languages_that_share_a_line_leave_the_sheet_as_it_is(self):
+        # "Rent" and its Hebrew name stand half a line lower than the names beside them.
+        header = [([(170, "בתים"), (270, "דירות"), (470, "מחיר")], 78), ([(380, "שכירות")], 84), ([(170, "Homes"), (270, "Flats"), (470, "Price")], 90),
+                  ([(380, "Rent")], 96)]
+        for rtl in (False, True):
+            table, page, others = sheet(header, inside=False, rtl=rtl, group=False)
+            self.assertIsNone(recover(table, page, rtl, others))
+
     def test_a_header_in_two_languages_has_a_row_for_each_printed_line(self):
         names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72),
                  ([(170, "חדשים"), (370, "ששולמה")], 90),

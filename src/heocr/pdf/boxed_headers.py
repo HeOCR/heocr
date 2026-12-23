@@ -79,10 +79,7 @@ def _value(text):
 
 def _printed_lines(boxes, h):
     """The header of a table in two languages, one row for each printed line, as such tables are made: ``(y, cells)``
-    from the top, a cell for each box the line goes through. None for a table in one language, whose names wrap in their
-    boxes, or when the lines of the boxes do not stand side by side."""
-    if not _two_languages([box.words for box in boxes], h):
-        return None
+    from the top, a cell for each box the line goes through. None when the lines of the boxes do not stand side by side."""
     owner = {id(w): box for box in boxes for w in box.words}
     out = []
     for words in _lines([w for box in boxes for w in box.words], h):
@@ -105,11 +102,8 @@ def _printed_lines(boxes, h):
     return out
 
 
-def _title(words, edges, h):
-    """A line above the header, as (first, end, words). One phrase is the table's title and stands over all its columns.
-    Of several, the outer two are captions at the table's edges (the title in each of two languages), each in the cell it
-    stands at; what is printed between them stands over the columns in between."""
-    n = len(edges) - 1
+def _phrases(words, h):
+    """The words of a title line, cut where they stand far apart."""
     phrases: list[list] = []
     reach = 0.0
     for w in sorted(words, key=lambda w: w.bbox[0]):
@@ -118,6 +112,25 @@ def _title(words, edges, h):
         else:
             phrases.append([w])
         reach = max(reach, w.bbox[2])
+    return phrases
+
+
+def _language(words) -> int:
+    text = "".join(w.text for w in words)
+    hebrew, latin = len(re.findall("[א-ת]", text)), len(re.findall("[A-Za-z]", text))
+    return (hebrew > latin) - (latin > hebrew)
+
+
+def _title(words, edges, h, both):
+    """A line above the header, as (first, end, words). One phrase is the table's title and stands over all its columns;
+    where the titles are given in two languages (``both``), it is one of a pair and keeps to the cell it stands at. Of several, the outer two are captions at the table's edges (the title in each of two languages), each in the cell it
+    stands at; what is printed between them stands over the columns in between."""
+    n = len(edges) - 1
+    phrases = _phrases(words, h)
+    if len(phrases) == 1 and both:
+        middle = (phrases[0][0].bbox[0] + max(w.bbox[2] for w in words)) / 2
+        at = min(n - 1, max(0, bisect_right(edges, middle) - 1))
+        return [(k, k + 1, words if k == at else []) for k in range(n)]
     if len(phrases) == 1:
         return [(0, n, words)]
     inner = [w for phrase in phrases[1:-1] for w in phrase]
@@ -282,10 +295,15 @@ def _recover(table, gray, rtl, others, wider) -> TableRows | None:
         rows.append(row)
         boxes_out.append(points)
 
+    both = any(_language(ends[0]) * _language(ends[-1]) < 0 for ends in (_phrases(row, h) for row in titles))
     for row in titles:
-        put([(a, b, 1, _lines(ws, h), None) for a, b, ws in _title(row, edges, h)],
+        put([(a, b, 1, _lines(ws, h), None) for a, b, ws in _title(row, edges, h, both)],
             min(w.bbox[1] for w in row), max(w.bbox[3] for w in row))
-    printed = _printed_lines([box for _, _, box in starts], h) or []
+    printed = []
+    if _two_languages([box.words for _, _, box in starts], h):
+        printed = _printed_lines([box for _, _, box in starts], h)
+        if printed is None:
+            return None  # the lines of the two languages would run together
     middles = [(a + b) / 2 for (a, _), (b, _) in zip(printed, printed[1:])]
     edge = [min(head, printed[0][0] - h / 2), *middles, max(foot, printed[-1][0] + h / 2)] if printed else []
     for (_, cells), top, bottom in zip(printed, edge, edge[1:]):
