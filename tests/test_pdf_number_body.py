@@ -200,6 +200,35 @@ class OpenRows(unittest.TestCase):
         block = self.read(make_pdf([PdfPage(lines=lines, rules=rules + [(x, TOP, x, y) for x in XS])]))
         self.assertEqual(self.rows(block), [list(reversed(row)) for row in [*SIX, *SIX[::-1]]])
 
+    def test_a_heading_over_drawn_column_lines_is_one_cell_over_them(self):
+        heading = TextLine("Invented units at 2015 prices", XS[0] + 20, TOP - STEP * 4 - 16, size=10, rtl=False)
+        body = [*SIX[:3], ["", "", "", ""], *SIX[3:]]
+        block = self.read(open_rows(body, extra=[heading]))
+        self.assertEqual([(c.text, c.colspan) for c in block.cells[4]], [("", 1), ("", 1), ("Invented units at 2015 prices", 2)])
+        self.assertEqual(self.rows(block)[5:], [list(reversed(row)) for row in SIX[3:]])
+
+    def test_a_label_that_runs_into_a_column_with_a_number_stays_whole_in_its_own(self):
+        label = TextLine("קרמיקה ופיסול בחומר", XS[-1] - 8, TOP - STEP * 4 - 16, size=10)
+        body = [*SIX[:3], ["31", "32", "", ""], *SIX[3:]]
+        number = TextLine("33", XS[2] + 6, TOP - STEP * 4 - 16, size=10, rtl=False)
+        block = self.read(open_rows(body, extra=[label, number]))
+        self.assertEqual(self.rows(block)[4], ["קרמיקה ופיסול בחומר", "33", "32", "31"])
+
+    def test_a_header_heading_with_a_line_under_it_is_one_cell_over_its_columns(self):
+        # The line under the heading spans two columns only, and a row of the body has its own columns: read row by row.
+        low = TOP - 60
+        bottom = low - 14 * len(SIX) - 14
+        rules = [(XS[0], y, XS[-1], y) for y in (TOP, low, bottom)] + [(XS[1], TOP - 24, XS[3], TOP - 24)]
+        rules += [(x, TOP, x, bottom) for x in (XS[0], XS[1], XS[3], XS[-1])] + [(XS[2], TOP - 24, XS[2], bottom)]
+        lines = [TextLine("Invented sector of crafts", XS[1] + 30, TOP - 16, size=10, rtl=False), TextLine("2021", XS[0] + 30, TOP - 50, size=10, rtl=False)]
+        lines += [TextLine(t, XS[c] + 30, TOP - 50, size=10, rtl=False) for c, t in ((1, "2022"), (2, "2023"))] + [TextLine("ענף", XS[-1] - 8, TOP - 50, size=10)]
+        for k, row in enumerate(SIX):
+            lines += [TextLine(t, XS[c + 1] - 8 if c == 3 else XS[c] + 30, low - 12 - 14 * k, size=10, rtl=c == 3) for c, t in enumerate(row)]
+        block = self.read(make_pdf([PdfPage(lines=lines, rules=rules)]))
+        text = " ".join(c.text for row in block.cells for c in row)
+        self.assertIn("Invented sector of crafts", text)
+        self.assertIn(("Invented sector of crafts", 2), [(c.text, c.colspan) for c in block.cells[0]])
+
     def test_a_short_body_is_left_as_it_is(self):
         block = self.read(open_rows(SIX[:3]))
         self.assertNotIn("table_rows_unruled", block.flags)
