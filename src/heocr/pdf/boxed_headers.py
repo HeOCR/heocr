@@ -92,21 +92,61 @@ def _lines(words, h):
     return lines
 
 
-def _title(words, edges, h):
-    """A line above the header: each of its phrases with the columns it stands on, as (first, end, words)."""
-    n = len(edges) - 1
-    ordered = sorted(words, key=lambda w: w.bbox[0])
-    parts, reach = [], ordered[0].bbox[2]
-    for w in ordered[1:]:
-        if w.bbox[0] - reach > PHRASES * h:
-            parts.append((reach + w.bbox[0]) / 2)
-        reach = max(reach, w.bbox[2])
-    cuts = sorted({0, n, *(min(range(n + 1), key=lambda i: abs(edges[i] - x)) for x in parts)})
-    out = [(i, j, []) for i, j in zip(cuts, cuts[1:])]
-    for w in words:
-        k = sum(_x(w) > x for x in parts)
-        out[k if len(out) == len(parts) + 1 else sum(_x(w) > edges[c] for c in cuts[1:-1])][2].append(w)
+def _two_languages(names, h) -> bool:
+    """Whether column names are given in Hebrew and again in English, on lines of their own. ``names``: the words of each."""
+    def languages(words):
+        found = set()
+        for one in _lines(words, h):
+            text = " ".join(w.text for w in one)
+            hebrew, latin = bool(re.search("[א-ת]", text)), bool(re.search("[A-Za-z]{2}", text))
+            if hebrew != latin:
+                found.add(hebrew)
+        return len(found) == 2
+
+    return sum(map(languages, names)) >= 2
+
+
+def _printed_lines(boxes, h):
+    """The header of a table in two languages, one row for each printed line, as such tables are made: ``(y, cells)``
+    from the top, a cell for each box the line goes through. None for a table in one language, whose names wrap in their
+    boxes, or when the lines of the boxes do not stand side by side."""
+    if not _two_languages([box.words for box in boxes], h):
+        return None
+    owner = {id(w): box for box in boxes for w in box.words}
+    out = []
+    for words in _lines([w for box in boxes for w in box.words], h):
+        if out and not any(c.isalnum() for w in words for c in w.text):  # a speck is no line: it stays with the one above
+            for box, ws in out[-1][1]:
+                ws.extend(w for w in words if owner[id(w)] is box)
+            words = [w for w in words if not any(owner[id(w)] is box for box, _ in out[-1][1])]
+            if not words:
+                continue
+        y = median(map(_y, words))
+        cells = [(box, [w for w in words if owner[id(w)] is box]) for box in boxes]
+        if any(len(_lines(ws, h)) > 1 for _, ws in cells) or out and y - out[-1][0] < NEAR * h:
+            return None
+        out.append((y, [(box, ws) for box, ws in cells if ws or box.top < y < box.bottom]))
     return out
+
+
+def _title(words, edges, h):
+    """A line above the header, as (first, end, words). One phrase is the table's title and stands over all its columns.
+    Of several, the outer two are captions at the table's edges (the title in each of two languages), each in the cell it
+    stands at; what is printed between them stands over the columns in between."""
+    n = len(edges) - 1
+    phrases: list[list] = []
+    reach = 0.0
+    for w in sorted(words, key=lambda w: w.bbox[0]):
+        if phrases and w.bbox[0] - reach <= PHRASES * h:
+            phrases[-1].append(w)
+        else:
+            phrases.append([w])
+        reach = max(reach, w.bbox[2])
+    if len(phrases) == 1:
+        return [(0, n, words)]
+    inner = [w for phrase in phrases[1:-1] for w in phrase]
+    between = [(1, n - 1, inner)] if inner else [(k, k + 1, []) for k in range(1, n - 1)]
+    return [(0, 1, phrases[0]), *between, (n - 1, n, phrases[-1])]
 
 
 def recover(table: TableRows, gray, rtl: bool, others=()) -> TableRows | None:
@@ -172,10 +212,17 @@ def with_lines_above(table: TableRows, others, rtl: bool) -> TableRows | None:
                 sources.update((id(w), piece.line) for w in piece.words)
     top, low = min(w.bbox[1] for words, _ in taken for w in words), places[cut][0][1]
     order = range(n - 1, -1, -1) if rtl else range(n)
-    used = {id(sources[id(w)]) for words, _ in taken for w in words}
-    return replace(table, rows=[[_pieces(_lines(names[k], h), sources) for k in order], *table.rows[cut:]],
-                   cell_boxes=[[[edges[k], top, edges[k + 1], low] for k in order], *places[cut:]],
-                   lines=[*(line for line in others if id(line) in used), *table.lines])
+    if _two_languages(names, h):  # each printed line is a row, as in ``_printed_lines``
+        tops = [min(w.bbox[1] for w in words) for words, _ in reversed(taken)] + [places[0][0][1]]
+        rows = [[_pieces([cells[k]] if cells[k] else [], sources) for k in order] for _, cells in reversed(taken)] + table.rows
+        boxes = [[[edges[k], a, edges[k + 1], b] for k in order] for a, b in zip(tops, tops[1:])] + places
+    else:
+        rows = [[_pieces(_lines(names[k], h), sources) for k in order], *table.rows[cut:]]
+        boxes = [[[edges[k], top, edges[k + 1], low] for k in order], *places[cut:]]
+    placed = {id(w) for words, _ in taken for w in words}
+    # A line that also holds a note beside the table is not the table's: the reader keeps the rest of it (``ocrrows.lines_left``).
+    used = {id(line) for line in others if line.words and all(id(w) in placed for w in line.words)}
+    return replace(table, rows=rows, cell_boxes=boxes, lines=[*(line for line in others if id(line) in used), *table.lines])
 
 
 def _first_figures(rows):
@@ -333,7 +380,14 @@ def _recover(table, gray, rtl, others, wider) -> TableRows | None:
     for row in titles:
         put([(a, b, 1, _lines(ws, h), None) for a, b, ws in _title(row, edges, h)],
             min(w.bbox[1] for w in row), max(w.bbox[3] for w in row))
-    for r, top in enumerate(levels):
+    printed = _printed_lines([box for _, _, box in starts], h) or []
+    middles = [(a + b) / 2 for (a, _), (b, _) in zip(printed, printed[1:])]
+    edge = [min(head, printed[0][0] - h / 2), *middles, max(foot, printed[-1][0] + h / 2)] if printed else []
+    for (_, cells), top, bottom in zip(printed, edge, edge[1:]):
+        items = [(box.first, box.end, 1, [ws] if ws else [], None) for box, ws in cells]
+        covered = {k for first, last, *_ in items for k in range(first, last)}
+        put(items + [(k, k + 1, 1, [], None) for k in range(n) if k not in covered], top, bottom)
+    for r, top in enumerate([] if printed else levels):
         put([(box.first, box.end, b - a, _lines(box.words, h), box.bottom) for a, b, box in starts if a == r],
             top, levels[r + 1] if r + 1 < len(levels) else foot)
     for words in _lines([w for line in between for w in line.words], h):
