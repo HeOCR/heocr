@@ -371,7 +371,7 @@ def _edges_near(box, near, height) -> list[tuple[float, float, float, float]]:
     for side in (2, 0):  # the straight edge is the left column's right one, or the right column's left one
         ends = sorted(b[side] for b in near if box[0] + 2 * height < b[side] < box[2] - 2 * height)
         while len(ends) >= CLOSE_ROWS:
-            at = max(ends, key=lambda x: sum(abs(x - other) <= CLOSE_EDGE * height for other in ends))
+            at = _most_near(ends, CLOSE_EDGE * height)
             edge = median([x for x in ends if abs(x - at) <= CLOSE_EDGE * height])
             ends = [x for x in ends if abs(x - at) > 3 * height]
             left = [b for b in near if b[2] <= edge + height and b[2] >= edge - 12 * height]
@@ -1124,11 +1124,24 @@ def _running(side, height, depth: int = 0) -> bool:
     return False
 
 
+def _most_near(ends, reach):
+    """The first of the sorted ``ends`` with the most others within ``reach`` of it."""
+    best, most, first, after = ends[0], 0, 0, 0
+    for x in ends:
+        while abs(x - ends[first]) > reach:
+            first += 1
+        while after < len(ends) and (ends[after] <= x or abs(x - ends[after]) <= reach):
+            after += 1
+        if after - first > most:
+            best, most = x, after - first
+    return best
+
+
 def _close_gutters(side, height) -> list[float]:
     """Where many lines end in a straight edge that hardly a line goes over: columns that stand closer than ``_gutters`` sees."""
     ends, found = sorted(b[2] for b in side), []
     while len(ends) >= CLOSE_ROWS and len(found) < 4:
-        at = max(ends, key=lambda x: sum(abs(x - other) <= CLOSE_EDGE * height for other in ends))
+        at = _most_near(ends, CLOSE_EDGE * height)
         near = [x for x in ends if abs(x - at) <= CLOSE_EDGE * height]
         if len(near) < CLOSE_ROWS:
             break
@@ -1193,9 +1206,16 @@ def _blocks(boxes, height, depth):
     if not boxes:
         return []
     best = None
+    known = {}  # many places to cut at have the same boxes on a side
 
     def middle(b):
         return (b[1] + b[3]) / 2
+
+    def running(side):
+        key = tuple(map(id, side))
+        if key not in known:
+            known[key] = _running(side, height)
+        return known[key]
 
     if len(boxes) >= 2 * COLUMN_ROWS and depth < 12:
         usual = 1.2 * sorted(b[2] - b[0] for b in boxes)[3 * len(boxes) // 4]  # a line longer than this is a heading over columns, or two lines joined
@@ -1215,7 +1235,7 @@ def _blocks(boxes, height, depth):
                     size = min(len(right), len(left)), len(between)
                     if out and half > 0 and len(crossing) < len(touching) and not (_filled(right, height) and _filled(left, height)):
                         continue
-                    if (size[0] >= least and (best is None or size > best[0]) and _running(right, height) and _running(left, height)
+                    if (size[0] >= least and (best is None or size > best[0]) and running(right) and running(left)
                             and not _over_gap(right, left, height)
                             and (half > 0 or size[0] >= (found[0][0] * (1 if abs(x - found[5]) <= SAME_GAP * height else CLOSE_MORE) if found else 0)
                                  and _straight(right, left, height, x))):
