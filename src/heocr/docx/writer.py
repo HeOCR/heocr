@@ -35,7 +35,7 @@ from xml.sax.saxutils import escape, quoteattr
 from heocr.contract import MAX_SPAN
 from heocr.paragraphs import view_blocks
 # The roles in the body flow, and the sections after it with their titles, as ``Document.text`` has them.
-from heocr.render import _INLINE_ROLES, _SECTIONS
+from heocr.render import _INLINE_ROLES, _SECTIONS, with_redactions
 
 if TYPE_CHECKING:  # pragma: no cover
     from heocr.contract import Block, Cell, Document
@@ -302,7 +302,7 @@ def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, 
 
 
 def _table(block: "Block", default_rtl: bool, around: bool | None = None) -> str:
-    rows = _grid(block.cells or [])
+    rows = _grid(with_redactions(block).cells or [])
     if not rows or not any(rows):
         return ""
     texts = " ".join(c.text for row in block.cells or [] for c in row)
