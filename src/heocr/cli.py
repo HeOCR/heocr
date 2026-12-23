@@ -60,8 +60,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--footnote-zones", action=argparse.BooleanOptionalAction, default=True,
                         help="find PDF footnotes below their separator, a block per note (on by default, with the document roles; "
                              "--no-footnote-zones turns it off)")
-    parser.add_argument("--pdf-tagged-headings", action=argparse.BooleanOptionalAction, default=True,
-                        help="mark the headings that a PDF names in its own structure tags (on by default; --no-pdf-tagged-headings turns it off)")
+    parser.add_argument("--pdf-tagged-headings", action="store_true",
+                        help="mark the headings that a PDF names in its own structure tags (off by default: a few marks are wrong and most headings are missed)")
     parser.add_argument("--pdf-wide-lists", action=argparse.BooleanOptionalAction, default=True,
                         help="mark bulleted lists in a PDF's text layer, and each numbered or lettered list by itself (on by default; "
                              "--no-pdf-wide-lists marks only a page whose numbers all count on)")

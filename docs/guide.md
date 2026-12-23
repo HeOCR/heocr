@@ -484,8 +484,10 @@ back to the older rule: numbered lists only, on a page where all the numbers cou
 ### Headings in a PDF
 
 Word, LibreOffice and other programs can write tags into a PDF that name its headings.
-On pages with a text layer, heocr turns a tagged heading into a `heading` block with the
-tag's `level`. Large or bold text without such a tag stays text. Tags can be wrong, so
+With `--pdf-tagged-headings` (Python `pdf_tagged_headings=True`), heocr turns a tagged
+heading on a page with a text layer into a `heading` block with the tag's `level`. It is
+off by default: the tags themselves are often wrong, so a few marks are wrong too, and
+most headings are missed. Large or bold text without such a tag stays text. Tags can be wrong, so
 one counts only where the page agrees:
 
 - the heading fills whole lines, three at most, that follow each other in one text block;
@@ -514,8 +516,7 @@ one counts only where the page agrees:
 A level is the tag's own, also where the levels skip one. Empty tags give nothing, and
 a list item stays a list item. A heading that looks like the text around it is missed,
 and so is a bold one on a page that is mostly bold.
-The words, their order and the plain text stay as they are. `--no-pdf-tagged-headings`
-(Python `pdf_tagged_headings=False`) turns this off.
+The words, their order and the plain text stay as they are.
 
 ### Geometric OCR layout
 

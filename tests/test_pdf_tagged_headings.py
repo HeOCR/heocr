@@ -25,7 +25,7 @@ def page(*lines):
 
 class TaggedHeadings(unittest.TestCase):
     def read(self, data, **kw):
-        doc = heocr.extract(data, ocr=False, **kw)
+        doc = heocr.extract(data, ocr=False, **{"pdf_tagged_headings": True, **kw})
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         return doc
 
@@ -43,6 +43,11 @@ class TaggedHeadings(unittest.TestCase):
         self.assertEqual("\n".join(b.text for b in on.blocks), "\n".join(b.text for b in off.blocks))
         self.assertEqual([b for b in off.blocks if b.kind == "heading"], [])
         self.assertIn("# מבוא מומצא", on.markdown)
+
+    def test_off_by_default(self):
+        doc = heocr.extract(page(("מבוא מומצא", ("H1", 0), 16), *BODY), ocr=False)
+        self.assertEqual([b for b in doc.blocks if b.kind == "heading"], [])
+        self.assertNotIn("pdf_tagged_headings", doc.options)
 
     def test_larger_line_without_a_heading_tag(self):
         self.assertEqual(self.headings(page(("מבוא מומצא", ("P", 0), 16), *BODY)), [])
@@ -210,7 +215,7 @@ class TaggedHeadings(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "a.pdf")
             path.write_bytes(page(("מבוא מומצא", ("H1", 0), 16), *BODY))
-            for arguments, count in (([], 1), (["--no-pdf-tagged-headings"], 0)):
+            for arguments, count in ((["--pdf-tagged-headings"], 1), ([], 0)):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     main([str(path), "--no-ocr", "--format", "json", *arguments])

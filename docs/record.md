@@ -12,7 +12,7 @@ and how v1 may change is in [contract-v1.md](contract-v1.md).
 | `schema` | `"heocr_document.v1"` |
 | `producer` | `name` (`heocr`), `version`, and `components`: every external tool and model used, with its version or hash |
 | `document` | `sha256`, `bytes`, `format` (decided from the content), `format_evidence`, and `page_count` when known. **Never a file name or path.** |
-| `options` | The options the record was made with: `repairs`, `ocr`, `convert`, `max_pages`, `check_numbers`, `reading_order` (`by`: `network` with the order network's `model_sha256`, or `rules`), `time_limit` when one is set, and `text_form` (`nfc` or `unicode`) when the text was respelled (`--text-form`) |
+| `options` | The options the record was made with: `repairs`, `ocr`, `convert`, `max_pages`, `check_numbers`, `reading_order` (`by`: `network` with the order network's `model_sha256`, or `rules`), `time_limit` when one is set, `pdf_tagged_headings` (`true`) when `--pdf-tagged-headings` marked headings in a PDF, and `text_form` (`nfc` or `unicode`) when the text was respelled (`--text-form`) |
 | `pages` | One entry per page, slide or image frame, in order (below) |
 | `blocks` | The text, in reading order (below) |
 | `form_fields` | Native PDF label/value records with a zero-based `page` and field `bbox`, when any |
