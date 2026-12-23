@@ -1,0 +1,1 @@
+- **Handwritten pages are read about a third faster.** A page that is recognised as handwriting, with its lines running across it, is now offered to the handwriting reader before print OCR tries the page on its sides and upside down. Those extra print readings are made only when the handwriting reader leaves the page to print.
