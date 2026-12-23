@@ -73,13 +73,15 @@ GRID_DARK_SHARE = 0.25  # of the page, at most, is darker than a light grid's le
 FILLED = 0.75  # of a light grid's cells, at least, hold text, or else ...
 EVERY_ROW = 0.9  # ... two of its columns hold text in this share of its rows, at least: a column for remarks is often blank
 UNMERGED = 0.7  # of its rows times its columns, at least, are cells: lines that cross at random close few of them
+SHADED = 0.7  # of the middle cell's area, at most, is darker than the light level: a shaded text box breaks up into lines
 ACROSS = 0.02  # of its letters, at most, stand across one of its lines
 
 
 def text_grids(gray, scale: float, known: list[Table], atoms: list) -> tuple[list[Table], bool]:
     """Light closed grids that nothing else on the page confirms, taken as tables because the layer's text fills their
     cells, and whether one that holds text was left out. The grid lines of charts, ruled paper and page artwork close
-    grids too: their cells are empty, or their labels stand across the lines."""
+    grids too: their cells are empty, or their labels stand across the lines. So does a shaded text box in a noisy scan,
+    whose cells are shaded and not paper."""
     level = paper_level(gray) - FAINT_INNER_DELTA
     counts = gray.histogram()
     if level <= INK_LEVEL or sum(counts[:level]) > GRID_DARK_SHARE * sum(counts):
@@ -90,12 +92,25 @@ def text_grids(gray, scale: float, known: list[Table], atoms: list) -> tuple[lis
         if any(a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1] for b in (other.bbox for other in known + found)):
             continue
         filled = _filled(table, atoms)
+        if filled and _shaded(gray, scale, table, level):
+            filled = None
         if filled is None:
             left_out = True
         elif filled:
             table.flags.append("table_light_grid")
             found.append(table)
     return found, left_out
+
+
+def _shaded(gray, scale: float, table: Table, level: int) -> bool:
+    """Whether at least half of the grid's cells are shaded inside their lines."""
+    shares = []
+    for x0, y0, x1, y1 in (cell["box"] for row in table.rows for cell in row if not cell["placeholder"]):
+        box = [round(v * scale) for v in (x0 + CELL_INSET_PT, y0 + CELL_INSET_PT, x1 - CELL_INSET_PT, y1 - CELL_INSET_PT)]
+        if box[2] > box[0] and box[3] > box[1]:
+            counts = gray.crop(box).histogram()
+            shares.append(sum(counts[:level]) / sum(counts))
+    return bool(shares) and sorted(shares)[len(shares) // 2] > SHADED
 
 
 def _filled(table: Table, atoms: list) -> bool | None:
