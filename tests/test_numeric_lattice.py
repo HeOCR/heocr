@@ -132,6 +132,22 @@ class LatticeTest(unittest.TestCase):
         tracks, _ = lattice._rows(numbers, band(20, "Title") + numbers, 12, np.ones(230))
         np.testing.assert_allclose(tracks, [20, 60, 80, 100, 120, 140, 160, 180, 200])
 
+    def test_a_long_name_is_not_cut_between_columns(self):
+        def place(words, columns, figures=(), lines=None):
+            """``words`` are (left, right); ``columns`` where each one's middle fell. Figures are 20 px high."""
+            items = [(lines[k] if lines else "line", None) for k in range(len(words))]
+            tokens = [lattice.Token((a + b) / 2, 10.0, b - a, 20.0, "") for a, b in words]
+            figure = np.array([k in figures for k in range(len(words))])
+            return lattice._whole_phrases(items, tokens, np.zeros(len(words), int), np.array(columns), figure, 20.0).tolist()
+
+        # Three words with normal spaces go where most of their width stands, a figure on its own track stays.
+        self.assertEqual(place([(0, 60), (70, 130), (138, 170), (178, 200)], [0, 0, 1, 1], figures={3}), [0, 0, 0, 1])
+        self.assertEqual(place([(0, 30), (38, 130), (138, 200)], [0, 1, 1]), [1, 1, 1])
+        # A wide gap, a figure between them or another line keeps words apart.
+        self.assertEqual(place([(0, 60), (80, 130)], [0, 1]), [0, 1])
+        self.assertEqual(place([(0, 60), (65, 80), (85, 130)], [0, 1, 2], figures={1}), [0, 1, 2])
+        self.assertEqual(place([(0, 60), (70, 130)], [0, 1], lines=["one", "two"]), [0, 1])
+
     def test_abstain_on_sparse_or_stopped_reads(self):
         model = lattice.load(self.path, self.write(linear()))
         self.assertIsNone(lattice.refine(rows(2), numeric_sheet(), model, lambda: False))
