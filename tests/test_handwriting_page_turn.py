@@ -14,6 +14,7 @@ import heocr
 from heocr import handwriting_page as hp
 from heocr.contract import Block, Page
 from heocr.handwriting_page import HandwritingPageConfig, HandwritingPageReader, TextLine
+from heocr.models import ModelError
 from heocr.ocr import orientation
 from heocr.ocr.pieces import Piece
 from heocr.pdf.reader import _hw_page_turn
@@ -317,6 +318,14 @@ class ForcedPageTurnTest(unittest.TestCase):
                 self.assertTrue(0 <= x0 < x1 <= sheet.width and 0 <= y0 < y1 <= sheet.height, (x0, y0, x1, y1))
                 self.assertGreater((y1 - y0) / sheet.height, .4)  # each line runs along half of the long side
             self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_without_the_photo_detector_a_written_page_is_not_called_a_photo(self):
+        with (patch("heocr.handwriting_page.load_segmenter", return_value=TurnSegmenter()),
+              patch("heocr.handwriting_page.load_line_reader", return_value=InkReader()),
+              patch("heocr.models.locate", side_effect=ModelError("not installed"))):
+            doc = heocr.extract(png(sideways_page()), handwriting=HandwritingPageConfig("kraken-blla"))
+        self.assertIn("hw_page_turned", doc.pages[0].flags)
+        self.assertNotIn("photo_detector_unavailable", doc.flags)
 
     def test_force_on_an_upright_page_is_unchanged(self):
         from tests.test_handwriting_page import FakeReader

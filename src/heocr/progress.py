@@ -16,6 +16,10 @@ class Cancelled(BaseException):
     this."""
 
 
+class CallbackError(BaseException):
+    """Carries an error in the caller's ``progress`` past the routes that go on after an error; ``extract`` raises the error itself."""
+
+
 @dataclass(frozen=True)
 class Progress:
     """Where a reading is.
@@ -42,7 +46,11 @@ class Reporter:
 
     def _send(self, now: Progress) -> None:
         self._now = now
-        if self._tell(now) is False:
+        try:
+            answer = self._tell(now)
+        except Exception as error:
+            raise CallbackError() from error
+        if answer is False:
             raise Cancelled("cancelled by the caller")
 
     def page(self, page: int, pages: int | None) -> None:
