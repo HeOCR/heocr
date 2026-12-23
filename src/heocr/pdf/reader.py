@@ -3439,7 +3439,30 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         if handwriting_page.read_notebook(doc, image, record, scale, notebook):
             return
     before = copy.deepcopy(signals), list(flags)
-    abstained = _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options) == 0
+    tried = {}  # what the handwriting routes said of the page before print tried its other turns
+
+    def handwriting_first() -> bool:
+        """Whether the handwriting routes take the page as it stands, asked before print reads it in three more turns: the
+        page would be read as handwriting after them too, and they cost more than the handwriting reading itself. Only for
+        a page the manuscript gate accepted and whose ink runs across it; what the routes say when they leave the page to
+        print is kept for the end, so they are not asked twice."""
+        if not judged_manuscript or not orientation.lines_run_across(image.convert("L")):
+            return False
+        printed = doc.pages[-1]
+        found = copy.deepcopy(printed.signals), list(printed.flags)
+        if judged:
+            handwriting_page.reconsider(doc, image, scale, first, before, text.chars_total)
+        handwriting_page.reconsider_manuscript(doc, image, scale, first, before, text.chars_total, dict(gated["hw_page_auto"]))
+        tried["page"], tried["routed"] = printed, len(doc.pages) == first[2] + 1 and doc.pages[-1] is not printed
+        if not tried["routed"]:
+            tried["said"] = copy.deepcopy(printed.signals), list(printed.flags)
+            _put_back(printed, found)
+        return tried["routed"]
+
+    abstained = _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered,
+                                handwriting_first=handwriting_first, **options) == 0
+    if tried.get("routed"):
+        return
     degrees = _hw_page_turn(doc, first, image, abstained, automatic, manuscript)
     hw_image = orientation.turned(image, degrees) if degrees else image
     turned = {"turned": degrees} if degrees else {}  # an upright page is reconsidered exactly as before
@@ -3451,6 +3474,9 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         gated = {}
         judged_manuscript = (manuscript is not None and "form_registration" not in signals
                              and handwriting_page.with_page_reader(doc, manuscript, handwriting_page.gate, hw_image, gated))
+    if tried and not degrees and doc.pages[-1] is tried["page"]:  # the page stands as it did when they were asked
+        _put_back(tried["page"], tried["said"])
+        return
     if judged:
         handwriting_page.reconsider(doc, hw_image, scale, first, before, text.chars_total, **turned)
     if judged_manuscript:
@@ -3460,6 +3486,13 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         _unquarter_records(doc, first[0], first[1], index, degrees, (image.width / scale, image.height / scale))
         doc.pages[-1].signals["hw_page_turn_degrees"] = degrees
         doc.pages[-1].flags.append("hw_page_turned")
+
+
+def _put_back(page: Page, said: tuple[dict, list]) -> None:
+    """Give a page the signals and flags in ``said``, in the objects it has."""
+    page.signals.clear()
+    page.signals.update(said[0])
+    page.flags[:] = said[1]
 
 
 def _hw_page_turn(doc: Document, first, image, abstained: bool, automatic: bool, manuscript) -> int:
@@ -3485,10 +3518,11 @@ def _hw_page_turn(doc: Document, first, image, abstained: bool, automatic: bool,
 
 
 def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-                    rendered=None, **options) -> int | None:
+                    rendered=None, *, handwriting_first=None, **options) -> int | None:
     """Read a page by OCR; when it does not read well as it stands, try it on its side and on its head, and read it
     again the way one of those turns reads far better (``heocr.ocr.orientation``). Returns the turn taken, 0 when the
-    turns were tried and none read far better, None when they were not tried."""
+    turns were tried and none read far better, None when they were not tried. ``handwriting_first`` is asked before the turns
+    are tried; when it has taken the page, they are not."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     asked = (doc._ocr_settings or {}).get("try_turns")
     route = copy.deepcopy(doc._route)
@@ -3516,6 +3550,8 @@ def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, 
             flags = flags + ["render_dpi_reduced"]
     if sideways:
         turn = sideways, orientation.turned(rendered[0], sideways), None
+    elif handwriting_first is not None and handwriting_first():
+        return None
     else:
         progress.stage(doc, "ocr")  # whole-page readings again, after the lines were counted to their end
         turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc), components=doc.components)
