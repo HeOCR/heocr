@@ -734,8 +734,14 @@ def _phrases_whole(xs: list[float], cells: list[dict], lines: list[list[list[Ato
 
     homes: list[tuple[list[list[Atom]], int]] = []  # each phrase, and the column that is surely its own
     placed: set[int] = set()
+
+    def left(phrase):
+        """The phrase, or, where a part of it has its cell already, the words of the rest that are cut: a figure beside it."""
+        rest = [word for word in phrase if id(word) not in placed]
+        return rest if len(rest) == len(phrase) else [word for word in rest if crosses(word)]
+
     # A phrase can take columns out of a merged cell: the other text of that cell is then looked at again.
-    while phrases := [phrase for phrase in crossing() if not any(id(word) in placed for word in phrase)]:
+    while phrases := [*filter(None, map(left, crossing()))]:
         placed.update(id(word) for phrase in phrases for word in phrase)
         for phrase in phrases:
             inside = {id(word) for word in phrase}
@@ -1053,6 +1059,7 @@ def usable_tables(tables: list[Table], atoms: list[Atom]) -> tuple[list[Table], 
 
 
 def _crosses_text(table: Table, atoms: list[Atom]) -> bool:
+    """Whether the grid's lines cut through text. A character that has its place in a cell (``Table.points``) is not cut."""
     ink = [a for a in atoms if not a.is_space]
     crossed = 0
     for row in table.rows:
@@ -1061,7 +1068,7 @@ def _crosses_text(table: Table, atoms: list[Atom]) -> bool:
             if box is None:
                 continue
             for a in ink:
-                if box[1] <= a.cy <= box[3] and (a.x0 + 0.5 < box[0] < a.x1 - 0.5 or a.x0 + 0.5 < box[2] < a.x1 - 0.5):
+                if id(a) not in table.points and box[1] <= a.cy <= box[3] and (a.x0 + 0.5 < box[0] < a.x1 - 0.5 or a.x0 + 0.5 < box[2] < a.x1 - 0.5):
                     crossed += 1
     return crossed > CROSSING_SHARE * max(len(ink), 1)
 

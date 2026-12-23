@@ -356,6 +356,34 @@ class OpenRows(unittest.TestCase):
         block = self.read(make_pdf([PdfPage(lines=lines, rules=rules)]))
         self.assertEqual([c.text for c in block.cells[4] if c.text], ["אלפי יחידות שהומצאו", "Invented thousands of units"])
 
+    def test_a_figure_beside_text_that_has_its_cell_already_stays_whole(self):
+        # Once the text around it has its cells, a line between two of them runs through the figure.
+        xs, at, line = [0.0, 45.0, 90.0, 110.0, 140.0, 185.0, 275.0], 0, []
+        for text, x in (("ab", 22.8), ("2015", 35.6), ("abcdef", 59.1), ("abcdefghi", 91.9), ("ab", 139.7), ("abcde", 169.7), ("abcdefghi", 197.5)):
+            line.append([Atom(t, x + 5 * k, 0.0, x + 5 * k + 5, 10.0, 10.0, at + k) for k, t in enumerate(text)])
+            at += len(text) + 1
+        cells = [{"box": [xs[c], 0.0, xs[c + 2], 10.0], "colspan": 2, "rowspan": 1, "placeholder": False, "col": c, "unruled": True} for c in (0, 2, 4)]
+        points = {}
+        cells = _phrases_whole(xs, cells, [line], points)
+        for word in line:
+            places = [points.get(id(a), (a.cx, a.cy))[0] for a in word]
+            self.assertEqual(len({next(k for k, c in enumerate(cells) if c["box"][0] <= x < c["box"][2]) for x in places}), 1, "".join(a.text for a in word))
+
+    def test_a_phrase_over_the_column_lines_of_a_small_table_does_not_undo_it(self):
+        # Two columns that the body does not rule: the phrase stands over their line, whole in one cell.
+        xs, low, bottom = [40.0, 120.0, 200.0, 260.0, 305.0], 680, 554
+        rules = [(xs[0], y, xs[-1], y) for y in (720, low, bottom)]
+        rules += [(x, 720, x, bottom if x != 120.0 else low) for x in xs]
+        lines = [TextLine(str(2015 + c), xs[c] + 5, 700, size=10, rtl=False) for c in range(4)]
+        for k in range(8):
+            if k != 3:
+                lines += [TextLine(str(10 * (k + 1) + c), xs[c] + 5, low - 12 - 14 * k, size=10, rtl=False) for c in range(4)]
+        y = low - 12 - 14 * 3
+        lines += [TextLine("thousands estimate", 48, y, size=10, rtl=False), TextLine("מוצרים אומדן 1,250", 281, y, size=10)]
+        block = self.read(make_pdf([PdfPage(lines=lines, rules=rules)]))
+        self.assertEqual(len(block.cells), 9)
+        self.assertEqual([c.text for c in block.cells[4] if c.text], ["מוצרים אומדן 1,250", "thousands estimate"])
+
     def test_a_header_heading_with_a_line_under_it_is_one_cell_over_its_columns(self):
         # The line under the heading spans two columns only, and a row of the body has its own columns: read row by row.
         low = TOP - 60
