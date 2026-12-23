@@ -139,6 +139,24 @@ class TableRows:
         return [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
 
 
+def lines_left(lines: list[OcrLine], table: TableRows) -> list[OcrLine]:
+    """The page's ``lines`` the table did not take. Of a line it took only some words of, the other words are left."""
+    taken = {id(line) for line in table.lines}
+    placed = {id(word) for row in table.rows for cell in row for piece in cell for word in piece.words}
+    left = []
+    for line in lines:
+        if id(line) in taken:
+            continue
+        words = [word for word in line.words if id(word) not in placed]
+        if len(words) == len(line.words):
+            left.append(line)
+        elif words:
+            box = [f(word.bbox[k] for word in words) for k, f in enumerate((min, min, max, max))]
+            left.append(replace(line, text=" ".join(word.text for word in words), bbox=box, words=words,
+                                confidences=[word.confidence for word in words]))
+    return left
+
+
 def _pieces(line: OcrLine, gap: float) -> list[Piece]:
     """The line cut at column gaps. Each piece keeps Tesseract's word order (its reading order)."""
     order = {id(w): i for i, w in enumerate(line.words)}
