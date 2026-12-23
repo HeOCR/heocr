@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import ctypes
+import functools
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from contextlib import contextmanager
@@ -3893,6 +3894,8 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 flags = flags + ["ocr_page_turned"]
         if not pieces or not found.upright(pieces):
             return None, turn
+        count = functools.partial(progress.lines, doc)
+
         def reading(image, pieces):
             ruled = ruledcells.find(image.convert("L"), pieces) if OCR_TABLE_ROWS else None
             if ruled is not None and not doc._photo:
@@ -3902,7 +3905,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
             if ruled is not None:
                 pieces = ruledcells.cut_at_lines(ruled, pieces)
             pieces = found.cut_apart(image, pieces)
-            return ruled, pieces, hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc))
+            return ruled, pieces, hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count)
 
         ruled, pieces, read = reading(image, pieces)
         sheet = None
@@ -3931,7 +3934,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 return None, turn
             engine.hebrew_page = True
             try:
-                read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc))
+                read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count)
             except OcrUnavailable:
                 return None, turn
             result = OcrResult([line for line, _ in read])

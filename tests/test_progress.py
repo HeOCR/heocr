@@ -15,11 +15,13 @@ import heocr
 from heocr import handwriting_page
 from heocr import progress as told
 from heocr.contract import Block, Line
-from heocr.ocr import crnn
+from heocr.ocr import crnn, hardphoto
 from heocr.ocr.line_models import read_page_lines as route_page_lines
+from heocr.ocr.pieces import Piece
 from heocr.pdf import reader
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 from tests.test_crnn_cells import RUNTIME, FakeSession, reader_with
+from tests.test_hard_photo import Scripted
 from tests.test_images import FAKE, encoded, page_image
 
 
@@ -178,6 +180,30 @@ class LineTest(unittest.TestCase):
         with mock.patch("heocr.ocr.line_models._v6_engine"), mock.patch("heocr.ocr.line_models._read_line", return_value=None):
             route_page_lines(doc, blocks, image, 1.0, mock.Mock())
         self.assertEqual([(now.line, now.lines) for now in heard if now.lines], [(n, 5) for n in range(6)])
+
+    def test_the_lines_of_a_photo_are_counted_as_tesseract_reads_them(self) -> None:
+        found = [Piece((700, 40 + 40 * k), 600, 30, 0.0) for k in range(40)]
+        image = Image.new("L", (1400, 1700), 230)
+
+        def reads(**options):
+            engine = Scripted(lambda call, number: 95.0)
+            return [i for _, i in hardphoto.read(engine, image, found, 300, **options)], engine.calls
+
+        doc, heard = self.doc()
+        with_count, calls = reads(count=lambda total: told.lines(doc, total))
+        self.assertEqual(calls, [16, 16, 8])
+        self.assertEqual([(now.line, now.lines) for now in heard if now.lines], [(0, 40), (16, 40), (32, 40), (40, 40)])
+        without, calls = reads()
+        self.assertEqual((without, calls), (with_count, [40]))
+
+    def test_the_short_trials_of_a_hard_photo_are_not_counted(self) -> None:
+        found = [Piece((700, 40 + 40 * k), 600, 30, 0.0) for k in range(20)]
+        doc, heard = self.doc()
+        hardphoto.read(Scripted(lambda call, number: 30.0 + 10 * call), Image.new("L", (1400, 900), 230), found, 300,
+                       count=lambda total: told.lines(doc, total))
+        self.assertTrue(heard)
+        self.assertTrue(all(now.lines is None or now.lines > hardphoto.TRIED for now in heard))
+        steps_in_order(self, heard)
 
     def test_handwritten_lines_are_counted_whatever_becomes_of_them(self) -> None:
         def line(*boundary):
