@@ -139,6 +139,24 @@ class TableRows:
         return [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
 
 
+def lines_left(lines: list[OcrLine], table: TableRows) -> list[OcrLine]:
+    """The page's ``lines`` the table did not take. Of a line it took only some words of, the other words are left."""
+    taken = {id(line) for line in table.lines}
+    placed = {id(word) for row in table.rows for cell in row for piece in cell for word in piece.words}
+    left = []
+    for line in lines:
+        if id(line) in taken:
+            continue
+        words = [word for word in line.words if id(word) not in placed]
+        if len(words) == len(line.words):
+            left.append(line)
+        elif words:
+            box = [f(word.bbox[k] for word in words) for k, f in enumerate((min, min, max, max))]
+            left.append(replace(line, text=" ".join(word.text for word in words), bbox=box, words=words,
+                                confidences=[word.confidence for word in words]))
+    return left
+
+
 def _pieces(line: OcrLine, gap: float) -> list[Piece]:
     """The line cut at column gaps. Each piece keeps Tesseract's word order (its reading order)."""
     order = {id(w): i for i, w in enumerate(line.words)}
@@ -881,10 +899,11 @@ def page_columns(lines: list[OcrLine], scale: float, rtl: bool) -> list[list[Ocr
     return [[line for line in lines if of_line.get(id(line), 0) == k] for k in range(len(sides))]
 
 
-def verse_columns(lines: list[OcrLine], scale: float, rtl: bool, rulings) -> list[list[OcrLine]]:
+def verse_columns(lines: list[OcrLine], scale: float, rtl: bool, rulings, head: list[OcrLine] | None = None) -> list[list[OcrLine]]:
     """The lines in the two columns an upright rule divides, the first one first, when both are set in phrases (``_divided``): verse
     in two columns on one leading. Without a rule, a strip of bare paper between them will do (``_gutter_sides``). One list
-    otherwise. ``rulings`` gives the image's rules, in points, or is None."""
+    otherwise. ``rulings`` gives the image's rules, in points, or is None. ``head`` receives the row at the top of the page that
+    stands over both columns, such as a running head, also when it is in pieces; its lines are in the first column too."""
     heights = [line.bbox[3] - line.bbox[1] for line in lines if line.bbox[3] > line.bbox[1]]
     if len(heights) < 2 * VERSE_ROWS:
         return [lines]
@@ -904,6 +923,16 @@ def verse_columns(lines: list[OcrLine], scale: float, rtl: bool, rulings) -> lis
         of_line[id(piece.line)] = k if of_line.get(id(piece.line), k) == k else None
     of_line = {key: k for key, k in of_line.items() if k is not None}
     middle = statistics.median((p.bbox[1] + p.bbox[3]) / 2 for side in sides for p in side)
+    top = min(p.bbox[1] for side in sides for p in side) + height
+    edge = 2 if rtl else 0
+    starts = [statistics.median(p.bbox[edge] for p in side) for side in sides]
+    # What begins where a column's lines begin is that column's own, too long for it: what stands beside it is the other's.
+    over = [p.bbox for p in pieces if id(p) not in side_of and p.bbox[1] < top and all(abs(p.bbox[edge] - start) > height for start in starts)]
+    for line in lines:  # a running head in pieces is one row: what stands beside the piece over the strip is over both columns too
+        if line.bbox[1] < top and any(min(line.bbox[3], b[3]) - max(line.bbox[1], b[1]) > (line.bbox[3] - line.bbox[1]) / 2 for b in over):
+            of_line.pop(id(line), None)
+            if head is not None:
+                head.append(line)
     for line in lines:  # over both columns: read before them when above their middle, else after them
         of_line.setdefault(id(line), 0 if line.bbox[1] + line.bbox[3] < 2 * middle else len(sides) - 1)
     return [[line for line in lines if of_line[id(line)] == k] for k in range(len(sides))]

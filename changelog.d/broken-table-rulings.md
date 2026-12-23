@@ -1,1 +1,0 @@
-- **Scanned tables with a broken outer rule or faint, leaning rules are found whole.** A table cut by a page break can have a top or bottom rule over some of its columns only, and it was not found as a table at all. In a light-grey table whose upright rules lean slightly, the rows beside them were dropped. Both kinds of table now keep all their rows and columns.

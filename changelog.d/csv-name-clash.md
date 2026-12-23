@@ -1,1 +1,0 @@
-- **CSV tables of several input files never overwrite each other.** `heocr a.html a-1.html -f csv -o out` could write a table of one input over a table of the other and still report success. It now writes neither over the other, says so and returns status 1. Other CSV output is the same.

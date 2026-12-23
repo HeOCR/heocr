@@ -47,7 +47,10 @@ import hashlib
 import math
 import re
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Callable, Literal, Protocol, Sequence
 
@@ -679,7 +682,8 @@ def _notify(done: int, total: int, text: str) -> None:
 
 def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count=lambda total: None) -> PageReading:
     """Segment one page image and read each line with ``reader`` (``read(image) -> (text, confidence)``). ``count(total)`` gives
-    what to call with the number of lines handled so far, or None (``heocr.progress.lines``)."""
+    what to call with the number of lines handled so far, or None (``heocr.progress.lines``). A reader whose
+    ``lines_at_once`` is above 1 is called from that many threads; the lines are still taken, and reported, in order."""
     started = time.perf_counter()
     lines = segmenter.segment(image)
     page = PageReading(lines_detected=len(lines), seconds_segment=time.perf_counter() - started)
@@ -692,32 +696,45 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count
     read = reader.read
     if getattr(segmenter, "name", None) == "kraken-own" and hasattr(type(reader), "read_manuscript"):
         read = reader.read_manuscript
-    for index, line in enumerate(lines):
-        if tell is not None:
-            tell(index)
-        if stop():
-            page.lines_unread_time.extend(lines[index:])
-            break
+
+    def reading(line: TextLine):
+        """What reads the line's crop, or None when it has no usable polygon."""
         if len(line.boundary) < 3:
-            page.lines_skipped.append(line)
-            _notify(index + 1, len(lines), "")
-            continue
+            return None
         crop = custom_crop(gray, line) if custom_crop else crop_line(gray, line.boundary)
-        if crop is None:
-            page.lines_skipped.append(line)
-            _notify(index + 1, len(lines), "")
-            continue
-        try:
-            text, confidence = read(crop)
-        except Exception:
-            page.lines_failed.append(line)
-            _notify(index + 1, len(lines), "")
-            continue
-        page.lines.append(LineReading(line, " ".join(text.split()), confidence))
-        _notify(index + 1, len(lines), page.lines[-1].text)
-    else:
-        if tell is not None:
-            tell(len(lines))
+        return None if crop is None else pool.submit(read, crop) if pool else partial(read, crop)
+
+    ahead = min(getattr(type(reader), "lines_at_once", 1), len(lines))
+    pool = ThreadPoolExecutor(ahead, "heocr-line") if ahead > 1 else None
+    waiting = deque()  # the readings of the lines from ``index`` on: the one taken next and those read meanwhile
+    try:
+        for index, line in enumerate(lines):
+            if tell is not None:
+                tell(index)
+            if stop():
+                page.lines_unread_time.extend(lines[index:])
+                break
+            while len(waiting) < max(ahead, 1) and index + len(waiting) < len(lines):
+                waiting.append(reading(lines[index + len(waiting)]))
+            found = waiting.popleft()
+            if found is None:
+                page.lines_skipped.append(line)
+                _notify(index + 1, len(lines), "")
+                continue
+            try:
+                text, confidence = found.result() if pool else found()
+            except Exception:
+                page.lines_failed.append(line)
+                _notify(index + 1, len(lines), "")
+                continue
+            page.lines.append(LineReading(line, " ".join(text.split()), confidence))
+            _notify(index + 1, len(lines), page.lines[-1].text)
+        else:
+            if tell is not None:
+                tell(len(lines))
+    finally:
+        if pool:
+            pool.shutdown(cancel_futures=True)
     page.seconds_read = time.perf_counter() - started
     return page
 
