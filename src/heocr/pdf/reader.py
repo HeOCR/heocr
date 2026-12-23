@@ -4513,7 +4513,8 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     if settings.get("numeric_headers", True):
         from heocr.pdf.numeric_headers import recover
 
-        headers = recover(table, gray, rtl, lambda: time_up(doc))
+        held = {id(line) for line in table.lines}
+        headers = recover(table, gray, rtl, lambda: time_up(doc), [line for line in result.lines if id(line) not in held])
         if time_up(doc):
             return False
         if headers is not None:
