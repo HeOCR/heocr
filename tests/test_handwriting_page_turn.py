@@ -162,7 +162,7 @@ class LinesRunAcrossTest(unittest.TestCase):
         page = self.page().resize((2700, 3600))
         started = time.process_time()
         orientation.lines_run_across(page)
-        self.assertLess(time.process_time() - started, 1.5)  # about 0.1 s; one segmentation takes several
+        self.assertLess(time.process_time() - started, 1.5)  # 0.1 to 0.3 s; one segmentation takes several
 
 
 @unittest.skipUnless(os.environ.get("HEOCR_TURN_PHOTOS"), "HEOCR_TURN_PHOTOS names no folder of photos")

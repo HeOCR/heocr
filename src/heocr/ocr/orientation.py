@@ -148,7 +148,7 @@ def _in_runs(ink) -> float:
 
 def lines_run_across(gray) -> bool:
     """Whether the page's lines, written or printed, clearly run across it rather than up and down it, by a cheap look at
-    its ink (about a tenth of a second). Two signs are weighed together: how much sharper its rows of ink are than its
+    its ink (a fraction of a second). Two signs are weighed together: how much sharper its rows of ink are than its
     columns, and how much more of its ink lies in long runs along the rows than along the columns. False when it cannot tell.
     A page and the same page on its side never both pass. It does not tell a page from one on its head, nor one quarter turn
     from the other."""
