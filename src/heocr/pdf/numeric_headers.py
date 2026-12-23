@@ -216,11 +216,15 @@ def _pieces(lines, sources):
     return result
 
 
-def recover(table: TableRows, gray, rtl: bool, stop) -> TableRows | None:
-    """Return a new grid only when the scan supports a structural change."""
+def recover(table: TableRows, gray, rtl: bool, stop, others=()) -> TableRows | None:
+    """Return a new grid only when the scan supports a structural change. ``others``: the page's lines outside the table."""
     boxes = table.cell_boxes
     if not boxes or len(boxes[0]) < 4 or table.spans or table.rowspans or stop():
         return None
+    from heocr.pdf import boxed_headers
+
+    if (found := boxed_headers.recover(table, gray, rtl, others)) is not None or stop():
+        return found
     cut = _body(table.rows)
     if not 0 < cut <= 14:
         return None

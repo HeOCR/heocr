@@ -1,0 +1,1 @@
+- **Column headers printed in boxes are kept whole in dense scanned number tables.** The boxes on the page now decide which words form one column name and which columns it covers. Before, headers were split by the spacing of the figures below. Header lines that had been left outside the table are now included, and titles above the header are no longer cut into columns.
