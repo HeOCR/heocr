@@ -640,7 +640,8 @@ def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
                 return table
             grouped = [[run for runs in mine[a:b] for run in runs] for a, b in zip(starts, [*starts[1:], len(lines)])]
             for (y0, y1), runs, cells in zip(zip(edges, edges[1:]), grouped, made):
-                whole = not all(map(fits, runs))
+                # A row of figures keeps its columns when its label runs into one of them; the label is made whole below.
+                whole = not all(map(fits, runs)) and sum(_bare(word) for run in runs for word in run) < 2
                 cells += [{"box": [x0, y0, x1, y1], "colspan": span, "rowspan": 1, "placeholder": False, "col": c, "unruled": True}
                           for c, span, x0, x1 in ([(first, cell["colspan"], cell["box"][0], cell["box"][2])] if whole else [(c, 1, x0, x1) for c, x0, x1 in columns])]
         for a, b, cells in zip(starts, [*starts[1:], len(lines)], made):
@@ -666,19 +667,23 @@ def _phrases_whole(xs: list[float], cells: list[dict], lines: list[list[list[Ato
     for line in lines:
         runs = _runs(line)
         heading = not any(len(run) == 1 and _bare(run[0]) for run in runs)  # no figures on the line
+        figures = {column(_middle(word)) for word in line if _bare(word) and not crosses(word)}
         for run in runs:
             if heading and crosses([a for word in run for a in word]):
                 phrases.append(run)
                 continue
-            over = [k for k, word in enumerate(run) if crosses(word)]
-            if not over or len(line) > 1 and not any(a.text.isalpha() for word in run for a in word):
+            if len(line) > 1 and not any(a.text.isalpha() for word in run for a in word):
                 continue
-            first, last = over[0], over[-1]
-            while first and not _bare(run[first - 1]):
-                first -= 1
-            while last + 1 < len(run) and not _bare(run[last + 1]):
-                last += 1
-            phrases.append(run[first:last + 1])
+            pieces: list[list[list[Atom]]] = [[]]  # the run without the figures that stand in one column
+            for word in run:
+                if _bare(word) and any(a.text.isdigit() for a in word) and not crosses(word):
+                    pieces.append([])
+                else:
+                    pieces[-1].append(word)
+            for piece in filter(None, pieces):
+                # Cut inside a word, or running into a column that has a figure of its own on this line.
+                if any(map(crosses, piece)) or crosses([a for word in piece for a in word]) and {column(a.cx) for word in piece for a in word} & figures:
+                    phrases.append(piece)
     for phrase in phrases:
         inside = {id(word) for word in phrase}
         others = {column(_middle(word)) for line in lines for word in line if id(word) not in inside}
@@ -777,6 +782,31 @@ def _runs(words: list[list[Atom]]) -> list[list[list[Atom]]]:
     return runs
 
 
+def _overprinted(words: list[list[Atom]], xs: list[float]) -> list[list[Atom]]:
+    """The words of a line, with a figure and a label that only look like one word taken apart: printed one over the other,
+    their characters alternate from left to right but the page's stream draws one and then the other; or they touch at a
+    column line."""
+    out: list[list[Atom]] = []
+    for word in words:
+        pieces: list[list[Atom]] = []
+        if any(a.text.isalpha() for a in word) and any(a.text.isdigit() for a in word):
+            for a in sorted(word, key=lambda a: a.index):
+                last = pieces[-1][-1] if pieces else None
+                turned = last and (a.text.isalpha() and last.text.isdigit() or a.text.isdigit() and last.text.isalpha())
+                if last is None or turned or a.index - last.index > 4:  # spaces may stand between two letters of a label
+                    pieces.append([a])
+                else:
+                    pieces[-1].append(a)
+        pieces = [sorted(piece, key=lambda a: a.x0) for piece in pieces]
+        if len(pieces) == 2 and any(map(_bare, pieces)):
+            (_, end), (start, _) = sorted((min(a.x0 for a in piece), max(a.x1 for a in piece)) for piece in pieces)
+            if start < end - 0.5 or any(abs(x - (start + end) / 2) <= word[0].height / 2 for x in xs):
+                out += pieces
+                continue
+        out.append(word)
+    return sorted(out, key=lambda word: word[0].x0)
+
+
 def _middle(word: list[Atom]) -> float:
     return (min(a.x0 for a in word) + max(a.x1 for a in word)) / 2
 
@@ -789,7 +819,7 @@ def _body_lines(table: Table, row: list[dict], inside: list[Atom]) -> list[list[
     if not ink:
         return []
     heights = sorted(a.y1 - a.y0 for a in ink)
-    lines = [visual_words(line) for line in _text_rows(ink, heights[len(heights) // 2])]
+    lines = [_overprinted(visual_words(line), table.xs) for line in _text_rows(ink, heights[len(heights) // 2])]
     if len(lines) < UNRULED_BODY_LINES:
         return []
     columns = [{next((c for c in range(len(table.xs) - 1) if table.xs[c] <= _middle(run[0]) < table.xs[c + 1]), None)

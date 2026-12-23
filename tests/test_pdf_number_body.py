@@ -4,6 +4,8 @@ merged cell, and its numbers belong to the grid's cells (invented text and numbe
 import unittest
 
 import heocr
+from heocr.pdf.lines import Atom
+from heocr.pdf.tables import _overprinted
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
 
 XS = [100.0, 200.0, 300.0, 400.0, 500.0]  # the labels stand in the last column, on the right
@@ -213,6 +215,34 @@ class OpenRows(unittest.TestCase):
         number = TextLine("33", XS[2] + 6, TOP - STEP * 4 - 16, size=10, rtl=False)
         block = self.read(open_rows(body, extra=[label, number]))
         self.assertEqual(self.rows(block)[4], ["קרמיקה ופיסול בחומר", "33", "32", "31"])
+
+    def test_a_label_that_runs_into_a_merged_body_does_not_join_the_figures(self):
+        # No drawn columns in the body: only the label's column is ruled off, and the label runs past its line.
+        low = TOP - 40
+        bottom = low - 14 * len(SIX) - 14
+        rules = [(XS[0], y, XS[-1], y) for y in (TOP, low, bottom)]
+        rules += [(x, TOP, x, bottom) for x in (XS[0], XS[3], XS[-1])] + [(x, TOP, x, low) for x in XS[1:3]]
+        lines = [TextLine(t, XS[c] + 6, TOP - 20, size=10, rtl=False) for c, t in enumerate(("2021", "2022", "2023"))]
+        lines.append(TextLine("ענף", XS[-1] - 8, TOP - 20, size=10))
+        rows = [[*row] for row in SIX]
+        rows[2][3] = "קרמיקה ופיסול בחומר ובאבן מקומית"
+        for k, row in enumerate(rows):
+            lines += [TextLine(t, XS[c + 1] - 8 if c == 3 else XS[c] + 6, low - 12 - 14 * k, size=10, rtl=c == 3) for c, t in enumerate(row)]
+        block = self.read(make_pdf([PdfPage(lines=lines, rules=rules)]))
+        self.assertEqual(self.rows(block)[1:], [list(reversed(row)) for row in rows])
+
+    def test_a_label_printed_over_a_figure_is_taken_apart(self):
+        def drawn(text, x, index):
+            return [Atom(ch, x + 5 * k, 0, x + 5 * k + 5, 10, 10, index + k) for k, ch in enumerate(text)]
+
+        def words(*parts, xs=()):
+            word = sorted((a for part in parts for a in part), key=lambda a: a.x0)
+            return ["".join(a.text for a in w) for w in _overprinted([word], list(xs))]
+
+        self.assertEqual(words(drawn("clay", 0, 1), drawn("3.4", 12, 6)), ["clay", "3.4"])
+        # Side by side with no overlap it is one word, unless a column line stands between the two.
+        self.assertEqual(words(drawn("clay", 0, 1), drawn("34", 20, 5)), ["clay34"])
+        self.assertEqual(words(drawn("clay", 0, 1), drawn("34", 20, 5), xs=[20]), ["clay", "34"])
 
     def test_a_header_heading_with_a_line_under_it_is_one_cell_over_its_columns(self):
         # The line under the heading spans two columns only, and a row of the body has its own columns: read row by row.
