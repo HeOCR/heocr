@@ -29,6 +29,7 @@ MARGIN_SIDES = 0.10  # ... and above and below it, or
 MARGIN_NEAR = 0.05  # this much where another piece is closer than that
 THREADS = 4  # of the detector, at most: left to itself it takes one per core of the machine, in every process
 BATCH = 40  # pieces per Tesseract call
+TOLD_BATCH = 16  # the same when a caller wants to know how far the reading is
 RAW_DPI = 2  # a cut Tesseract found no line in is read as one line at this many times the page's resolution ...
 RAW_WORDS = 3  # ... and that reading kept when it has this many words
 DOUBTFUL = 60.0  # a piece whose words average less counts as unread ...
@@ -943,10 +944,11 @@ def _rows(boxes):
     return [sorted(row, key=lambda b: -b[2]) for _, _, row in rows]
 
 
-def read(engine, image, pieces, dpi: int, prepare=None, cut=cut, around=None):
+def read(engine, image, pieces, dpi: int, prepare=None, cut=cut, around=None, progress=None):
     """The pieces' texts as Tesseract lines in the page's own pixels, read in batches, and the index of each one's piece.
     A piece with no text is left out. ``engine`` has Tesseract's ``recognize_batch``; another reader can stand in for it.
-    ``prepare(image, piece)`` makes a cut ready for it."""
+    ``prepare(image, piece)`` makes a cut ready for it. ``progress`` is called after each batch with the number of
+    pieces done, and the batches are smaller then: Tesseract reads every image of a list by itself, so the texts are the same."""
     from heocr.ocr.tesseract import OcrLine, OcrUnavailable, OcrWord
 
     gray = image.convert("L")
@@ -957,18 +959,23 @@ def read(engine, image, pieces, dpi: int, prepare=None, cut=cut, around=None):
     if prepare is not None:  # an image of the same size
         cuts = [(prepare(image, piece), back) for (image, back), piece in zip(cuts, pieces)]
     results = {}
-    for start in range(0, len(cuts), BATCH):
-        results.update(enumerate(engine.recognize_batch([c for c, _ in cuts[start:start + BATCH]], dpi, psm=7), start))
+    size = BATCH if progress is None else TOLD_BATCH
+    for start in range(0, len(cuts), size):
+        results.update(enumerate(engine.recognize_batch([c for c, _ in cuts[start:start + size]], dpi, psm=7), start))
+        if progress is not None:  # one with no word is done when it was read again, below
+            progress(sum(any(line.words for line in result.lines) for result in results.values()))
     # Faint or thin type falls apart into specks, and Tesseract's own look for a line in a cut finds none. Told the cut is one
     # line, it reads it, at a higher resolution, where it does not take the specks of small type for dirt. A cut of the grain of
     # a desk or a picture gives a word or two so: such a reading is left.
     empty = [i for i, result in results.items() if not any(line.words for line in result.lines)]
     try:
-        for start in range(0, len(empty), BATCH):
-            chosen = empty[start:start + BATCH]
+        for start in range(0, len(empty), size):
+            chosen = empty[start:start + size]
             for i, result in zip(chosen, engine.recognize_batch([cuts[i][0] for i in chosen], RAW_DPI * dpi, psm=13)):
                 if sum(len(line.words) for line in result.lines) >= RAW_WORDS:
                     results[i] = result
+            if progress is not None:
+                progress(len(cuts) - len(empty) + start + len(chosen))
     except OcrUnavailable:
         pass  # the first readings stand
     lines = []

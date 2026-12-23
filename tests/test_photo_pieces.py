@@ -729,6 +729,14 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual([[cell.text for cell in row] for row in table.cells], [[f"שם{k}", f"עיר{k}", f"סכום{k}"] for k in range(5)])
         self.assertIn("ocr_photo_pieces", table.flags)
 
+    def test_a_program_is_told_how_many_pieces_are_read(self):
+        cells = [Piece((x, 200 + 60 * row), 160, 30, 0.0) for row in range(6) for x in (1000, 600, 200)]
+        texts, heard = [f"מילה{k}" for k in range(18)], []
+        told = self.extract(cells, Reader(texts), progress=heard.append)
+        self.assertEqual([(now.line, now.lines) for now in heard if now.stage == "lines"], [(0, 18), (16, 18), (18, 18)])
+        self.assertEqual([now.stage for now in heard][-3:], ["ocr", "order", "finish"])
+        self.assertEqual(told.to_dict(), self.extract(cells, Reader(texts)).to_dict())
+
     def test_rows_of_cells_that_are_not_a_table_are_a_block_of_their_own(self):
         far = [Piece((x, 300 + 60 * row), 300, 30, 0.0) for row in range(2) for x in (900, 300)]
         near = [Piece((x, 600 + 60 * row), 300, 30, 0.0) for row in range(2) for x in (900, 590)]
