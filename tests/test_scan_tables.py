@@ -69,6 +69,26 @@ class BuildTest(unittest.TestCase):
         table = scantables.build(lines, [50, 80, 970, 345], 1.0, rtl=True)
         self.assertNotIn(lines[-1], table.lines)
 
+    def test_a_row_just_outside_the_box_has_a_place_of_its_own(self):
+        # The page's running text is large, so words well outside the table's box are taken as the table's too: here its
+        # header stands wholly above the box and its last row wholly below it. Upside-down places made the page unsavable.
+        large = [OcrWord("כותרת", [100 + 90 * i, y, 170 + 90 * i, y + 2 * H], 95.0) for y in (900, 1000) for i in range(9)]
+        page = [OcrLine(w.text, w.bbox, words=[w]) for w in large]
+        rows = [line(("שם", 850, 950), ("כמות", 500, 600), y=y) for y in (100, 140, 200, 264)]
+        for rtl in (True, False):
+            table = scantables.build(rows + page, [50, 130, 970, 250], 1.0, rtl=rtl)
+            self.assertEqual(len(table.rows), 4)
+            for cells, places in zip(table.rows, table.cell_boxes):
+                for cell, (left, top, right, bottom) in zip(cells, places):
+                    self.assertLess(left, right)
+                    self.assertLess(top, bottom)
+                    self.assertTrue(all(top <= (p.bbox[1] + p.bbox[3]) / 2 <= bottom for p in cell))
+
+    def test_a_split_body_has_no_row_upside_down(self):
+        self.assertEqual(scantables._row_place(100, 128, 120, [50, 130, 970, 250]), (100, 128))  # above the box
+        self.assertEqual(scantables._row_place(264, 264, 284, [50, 130, 970, 250]), (264, 284))  # below it
+        self.assertEqual(scantables._row_place(100, 180, 150, [50, 130, 970, 250]), (130, 180))  # partly in it: as before
+
     def test_no_table_from_text_in_two_columns(self):
         words = ("מילה", "של", "טקסט", "רץ", "בטור")
         prose = []
