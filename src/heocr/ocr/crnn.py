@@ -638,13 +638,19 @@ def table_document(doc, engine):
     model = models.TABLE_LINE_READER
     key = ("line_reader", model.name)
     if key not in doc._ocr_engines:
+        doc._ocr_engines[key] = None
         try:
             path = _specialist_path(doc, model)
+        except (models.ModelError, HTTPException, OSError, ValueError):  # no file: the page's own reader reads the cells
+            if "table_line_reader_unavailable" not in doc.flags:
+                doc.flags.append("table_line_reader_unavailable")
+            return doc
+        try:
             reader = CrnnReader(path, model.sha256)
             reader.settles_words = True
             doc._ocr_engines[key] = reader
-        except (models.ModelError, HTTPException, OSError, ValueError):
-            doc._ocr_engines[key] = None
+        except (OSError, ValueError):  # onnxruntime or numpy is missing, which a download would not change
+            pass
     reader = doc._ocr_engines[key]
     if reader is None:
         return doc
