@@ -3,12 +3,13 @@
 All text is invented."""
 
 import unittest
+import unittest.mock
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from heocr.pdf import scantables
-from heocr.pdf.tables import Rule
+from heocr.pdf.tables import Rule, Table
 
 H = 20  # word height in pixels
 
@@ -80,6 +81,63 @@ class BuildTest(unittest.TestCase):
     def test_no_table_from_a_single_column(self):
         prose = [line(("שורה", 600, 700), ("של", 520, 580), ("טקסט", 400, 500), y=100 + 30 * i) for i in range(6)]
         self.assertIsNone(scantables.build(prose, [380, 80, 720, 300], 1.0, rtl=True))
+
+
+def tall_body(figures=True):
+    """A header over a body of eight lines with no rule between them: names, two columns of
+    figures close together under one name, a remark."""
+    lines = [line(("פריט", 850, 950), y=100), line(("כמויות", 540, 640), y=100), line(("הערה", 150, 240), y=100)]
+    for i in range(8):
+        y = 170 + 26 * i
+        middle = [(str(210 + i), 590, 640), (str(35 + i), 540, 578)] if figures else [("מילים", 560, 640), ("רבות", 420, 480)]
+        lines += [line((f"דבר{'אבגדהוזח'[i]}", 850, 950), y=y), line(*middle, y=y), line(("בסדר", 150, 240), y=y)]
+    return lines
+
+
+class TallBodyTest(unittest.TestCase):
+    BOX = [50, 80, 970, 400]
+    RULES = [Rule(pos, 50, 970) for pos in (90, 150, 390)]
+
+    def found(self, lines, rtl=True):
+        image = Image.new("L", (1000, 500), 255)
+        with unittest.mock.patch("heocr.pdf.ocrtables.image_rulings", return_value=(self.RULES, [])):
+            (table,), _ = scantables.find(image, lines, 1.0, rtl, [], [], [(0.9, list(self.BOX))])
+        return table
+
+    def test_the_lines_of_a_body_with_no_rules_become_rows(self):
+        table = self.found(tall_body())
+        texts = [[" ".join(p.text for p in cell) for cell in row] for row in table.rows]
+        self.assertEqual(texts[0], ["פריט", "כמויות", "הערה"])
+        self.assertEqual(texts[1], ["דברא", "210", "35", "בסדר"])
+        self.assertEqual(len(texts), 9)
+        self.assertEqual(table.spans, {(0, 1): 2})
+        for row, places in zip(table.rows, table.cell_boxes):
+            self.assertEqual(len(row), len(places))
+            for cell, (left, top, right, bottom) in zip(row, places):
+                for word in (w for piece in cell for w in piece.words):
+                    self.assertTrue(left <= (word.bbox[0] + word.bbox[2]) / 2 <= right and top <= (word.bbox[1] + word.bbox[3]) / 2 <= bottom)
+
+    def test_paragraphs_side_by_side_stay_one_row(self):
+        table = self.found(tall_body(figures=False))
+        self.assertEqual(len(table.rows), 2)
+        self.assertFalse(table.spans)
+
+    def grid(self, *rows):
+        cells = [[{"box": [x, top, x + 100, bottom], "placeholder": False} for x in (50, 150, 250)] for top, bottom in rows]
+        return Table([50, rows[0][0], 350, rows[-1][1]], cells)
+
+    def test_a_grid_that_shows_no_rows_gives_way_to_the_box_around_it(self):
+        image = Image.new("L", (1000, 1000), 255)
+        draw = ImageDraw.Draw(image)
+        for i in range(10):
+            for x in (60, 160, 260):
+                draw.rectangle((x, 120 + 20 * i, x + 40, 130 + 20 * i), fill=0)
+        boxes = [(0.9, [40, 40, 370, 900])]
+        header, body, ruled = self.grid((60, 100)), self.grid((60, 100), (100, 340)), self.grid(*((110 + 20 * i, 130 + 20 * i) for i in range(10)))
+        self.assertEqual(scantables.without_rows([header], boxes, image, 1.0), [header])
+        self.assertEqual(scantables.without_rows([body], boxes, image, 1.0), [body])
+        self.assertEqual(scantables.without_rows([ruled], boxes, image, 1.0), [])
+        self.assertEqual(scantables.without_rows([header, body], [(0.9, [500, 40, 900, 900])], image, 1.0), [])
 
 
 class GeometryTest(unittest.TestCase):

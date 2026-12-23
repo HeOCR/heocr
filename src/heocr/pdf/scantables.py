@@ -19,6 +19,7 @@ from statistics import median
 
 from heocr.pdf.ocrrows import Piece, TableRows
 from heocr.pdf.scanlinks import LINK_DIM
+from heocr.pdf.tall_rows import FIGURES, _is_figure, split_tall_rows, widen_figure_columns
 
 SHA256 = "18c081c0cfd0834b3e9a709f0eccd6e722bb6626fa74e1ea569b4a9b2e16dfaa"  # scan_tables.onnx, v1.3
 PATH = os.environ.get("HEOCR_SCAN_TABLES", str(Path(__file__).resolve().parent.parent / "models_data" / "scan_tables.onnx"))
@@ -38,6 +39,8 @@ ROW_GAP = 0.8  # word heights: an empty band this tall between texts is between 
 MOST_COLUMNS = 8
 MISSING_RULE = 1.7  # a stretch between rules this many usual rows tall is missing a rule
 FILLED = 0.4  # share of the cells that hold text, at least
+STRIP = 0.1  # share of a box's height: a ruled grid of one row that is lower than this is only the table's header
+TALL_LINES = 6  # a ruled row with this many lines, as many in most of its cells, is a whole body with no rules in it
 REPLACES = 0.5  # an unruled table found by the word rows, this share of it inside a box, gives way to the box's table
 
 
@@ -329,6 +332,83 @@ def part_of(grid_box, boxes, scale: float) -> bool:
     return any(g[2] - g[0] <= NARROWER * (b[2] - b[0]) and _enclosed(g, b) for _, b in boxes)
 
 
+def around(grid_box, boxes, scale: float) -> bool:
+    """Whether one of ``boxes`` encloses a ruled grid (points)."""
+    return any(_enclosed([v * scale for v in grid_box], b) for _, b in boxes)
+
+
+def tall_row(grid, image, scale: float) -> bool:
+    """Whether a row of a ruled grid holds the table's body: at least three cells, and half of them, with as many lines."""
+    from heocr.pdf.ocrtables import cell_crop, cell_has_ink, cell_lines
+
+    for row in grid.rows:
+        cells = [cell for cell in row if not cell["placeholder"]]
+        if len(cells) < 3 or max(cell["box"][3] - cell["box"][1] for cell in cells) * scale < TALL_LINES * 2:
+            continue
+        crops = [cell_crop(image, cell["box"], scale) for cell in cells]
+        counts = [cell_lines(crop) for crop in crops if cell_has_ink(crop)]
+        if any(sum(abs(n - other) <= max(1, 0.1 * n) for other in counts) >= max(3, len(counts) / 2)
+               for n in counts if n >= TALL_LINES):
+            return True
+    return False
+
+
+def without_rows(grids, boxes, image, scale: float) -> list:
+    """The ruled grids that show no rows of a table the detector found around them: its header alone, or its body as one
+    row. Cell by cell they would give a few huge cells, or a header with its figures loose below."""
+    found = []
+    for grid in grids:
+        g = [v * scale for v in grid.bbox]
+        around = [b for _, b in boxes if _enclosed(g, b)]
+        if around and (len(grid.rows) == 1 and all(g[3] - g[1] < STRIP * (b[3] - b[1]) for b in around)
+                       or tall_row(grid, image, scale)):
+            found.append(grid)
+    return found
+
+
+def _split(table: TableRows, box, rtl: bool) -> None:
+    """Give the lines of a body that came out as one tall row their own rows, and its figures their own columns."""
+    rows = [[list(cell) for cell in row] for row in table.rows]
+    made = split_tall_rows(rows)
+
+    def figures(first, count, column):
+        lines = [[w.text for piece in row[column] for w in piece.words] for row in rows[first : first + count] if column < len(row)]
+        words = [text for line in lines for text in line]
+        return sum(map(bool, lines)) >= count / 2 and sum(map(_is_figure, words)) >= FIGURES * len(words)
+
+    if not made or not all(any(figures(at, n, c) for c in range(len(rows[at]))) for at, n in made):
+        return  # a tall row with no column of figures is a row of paragraphs
+    spans, ragged = widen_figure_columns(rows, made, rtl)
+    if ragged:
+        return
+    # The columns' edges lie between the text of neighbours; the rows' at the top of each one's text, as in build().
+    width = max(sum(spans.get((r, c), 1) for c in range(len(row))) for r, row in enumerate(rows))
+    sides: list[list[float]] = [[] for _ in range(width)]
+    for r, row in enumerate(rows):
+        at = 0
+        for c, cell in enumerate(row):
+            if spans.get((r, c), 1) == 1:
+                sides[at].extend(x for piece in cell for word in piece.words for x in (word.bbox[0], word.bbox[2]))
+            at += spans.get((r, c), 1)
+    if not all(sides):
+        return
+    order = sides[::-1] if rtl else sides
+    edges = [box[0], *((max(a) + min(b)) / 2 for a, b in zip(order, order[1:])), box[2]]
+    if sorted(edges) != edges:
+        return
+    rows_top = [min(word.bbox[1] for cell in row for piece in cell for word in piece.words) for row in rows] + [box[3]]
+    boxes = []
+    for r, row in enumerate(rows):
+        at, places = 0, []
+        for c in range(len(row)):
+            k = spans.get((r, c), 1)
+            left, right = (width - at - k, width - at) if rtl else (at, at + k)
+            places.append([edges[left], max(box[1], rows_top[r]), edges[right], max(rows_top[r], rows_top[r + 1])])
+            at += k
+        boxes.append(places)
+    table.rows, table.spans, table.cell_boxes = rows, spans, boxes
+
+
 def _table_body(table: TableRows) -> bool:
     """Require repeated populated columns outside a closed header or footer.
 
@@ -361,6 +441,7 @@ def find(image, lines, scale: float, rtl: bool, unruled: list[TableRows], ruled_
             continue
         if any(_enclosed(g, box) for g in grids) and not _table_body(table):
             continue
+        _split(table, box, rtl)
         table.detector_score = round(score, 3)
         table.detector_box = list(box)
         used.update(id(line) for line in table.lines)
