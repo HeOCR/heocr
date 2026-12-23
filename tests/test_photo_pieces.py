@@ -311,6 +311,27 @@ class RuleTest(unittest.TestCase):
 
 
 class OrderTest(unittest.TestCase):
+    def test_the_place_where_most_lines_end(self):
+        for ends, reach, place in (([1], 0, 1), ([1, 5, 6, 7, 20], 1, 6), ([1, 2, 8, 9], 1, 1), ([3, 3, 3, 4, 9, 10, 10.5, 11], 1, 3), ([0, 4, 4, 4], 0, 4)):
+            with self.subTest(ends=ends):
+                self.assertEqual(pieces._most_near(ends, reach), place)
+                self.assertEqual(place, max(ends, key=lambda x: sum(abs(x - other) <= reach for other in ends)))
+
+    def test_a_place_to_cut_at_does_not_look_at_the_same_lines_again(self):
+        """A newspaper page has hundreds of places to cut at, and took minutes."""
+        boxes = [[1000 * (1 - c), 40 * k, 1000 * (1 - c) + 900 + k % 3, 40 * k + 30, (c, k)] for c in range(2) for k in range(30)]
+        seen, running = [], pieces._running
+
+        def looked(side, height, depth=0):
+            if not depth:
+                seen.append(tuple(box[4] for box in side))
+            return running(side, height, depth)
+
+        with mock.patch.object(pieces, "_running", looked):
+            (block, other) = pieces._blocks(boxes, 30, 12 - 1)
+        self.assertEqual([len(block), len(other)], [30, 30])
+        self.assertEqual(len(seen), len(set(seen)))
+
     def names(self, found, rtl=True):
         return ["".join(str(item) + " " for row in block for item in row).strip() for block in pieces.in_order(found, rtl)]
 
