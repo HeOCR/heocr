@@ -881,10 +881,11 @@ def page_columns(lines: list[OcrLine], scale: float, rtl: bool) -> list[list[Ocr
     return [[line for line in lines if of_line.get(id(line), 0) == k] for k in range(len(sides))]
 
 
-def verse_columns(lines: list[OcrLine], scale: float, rtl: bool, rulings) -> list[list[OcrLine]]:
+def verse_columns(lines: list[OcrLine], scale: float, rtl: bool, rulings, head: list[OcrLine] | None = None) -> list[list[OcrLine]]:
     """The lines in the two columns an upright rule divides, the first one first, when both are set in phrases (``_divided``): verse
     in two columns on one leading. Without a rule, a strip of bare paper between them will do (``_gutter_sides``). One list
-    otherwise. ``rulings`` gives the image's rules, in points, or is None."""
+    otherwise. ``rulings`` gives the image's rules, in points, or is None. ``head`` receives the row at the top of the page that
+    stands over both columns, such as a running head, also when it is in pieces; its lines are in the first column too."""
     heights = [line.bbox[3] - line.bbox[1] for line in lines if line.bbox[3] > line.bbox[1]]
     if len(heights) < 2 * VERSE_ROWS:
         return [lines]
@@ -904,6 +905,16 @@ def verse_columns(lines: list[OcrLine], scale: float, rtl: bool, rulings) -> lis
         of_line[id(piece.line)] = k if of_line.get(id(piece.line), k) == k else None
     of_line = {key: k for key, k in of_line.items() if k is not None}
     middle = statistics.median((p.bbox[1] + p.bbox[3]) / 2 for side in sides for p in side)
+    top = min(p.bbox[1] for side in sides for p in side) + height
+    edge = 2 if rtl else 0
+    starts = [statistics.median(p.bbox[edge] for p in side) for side in sides]
+    # What begins where a column's lines begin is that column's own, too long for it: what stands beside it is the other's.
+    over = [p.bbox for p in pieces if id(p) not in side_of and p.bbox[1] < top and all(abs(p.bbox[edge] - start) > height for start in starts)]
+    for line in lines:  # a running head in pieces is one row: what stands beside the piece over the strip is over both columns too
+        if line.bbox[1] < top and any(min(line.bbox[3], b[3]) - max(line.bbox[1], b[1]) > (line.bbox[3] - line.bbox[1]) / 2 for b in over):
+            of_line.pop(id(line), None)
+            if head is not None:
+                head.append(line)
     for line in lines:  # over both columns: read before them when above their middle, else after them
         of_line.setdefault(id(line), 0 if line.bbox[1] + line.bbox[3] < 2 * middle else len(sides) - 1)
     return [[line for line in lines if of_line[id(line)] == k] for k in range(len(sides))]

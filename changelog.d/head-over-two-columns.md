@@ -1,0 +1,1 @@
+- **A running head over two columns stays in one piece.** On a two-column page with no line between the columns, the parts of a running head (book, chapter, author) went to the column below each of them, so one of them came out in the middle of the text. The whole row is now read first.
