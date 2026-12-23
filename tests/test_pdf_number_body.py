@@ -164,6 +164,32 @@ class OpenRows(unittest.TestCase):
         block = self.read(make_pdf([PdfPage(lines=lines, rules=rules + [(x, TOP, x, y) for x in XS])]))
         self.assertEqual(self.rows(block)[0], ["בוקר", *("\n".join(f"{6 + k}:{10 * c}5" for k in range(5)) for c in (2, 1, 0))])
 
+    def groups(self, *groups):
+        """Ruled rows of several lines each; ``groups``: the lines of each, their cells from the left."""
+        rules, lines, y = [(XS[0], TOP, XS[-1], TOP)], [], TOP
+        for group in groups:
+            for k, row in enumerate(group):
+                for c, text in enumerate(row):
+                    hebrew = any("א" <= ch <= "ת" for ch in text)
+                    if text:
+                        lines.append(TextLine(text, XS[c + 1] - 8 if hebrew else XS[c] + 30, y - 16 - 14 * k, size=10, rtl=hebrew))
+            y -= 14 * len(group) + 14
+            rules.append((XS[0], y, XS[-1], y))
+        return self.rows(self.read(make_pdf([PdfPage(lines=lines, rules=rules + [(x, TOP, x, y) for x in XS])])))
+
+    def test_a_label_of_two_lines_over_five_hours_keeps_its_row_whole(self):
+        day = [[f"{7 + k}:05", f"{7 + k}:15", f"{7 + k}:25", label] for k, label in enumerate(["ראשון", "23.12", "", "", ""])]
+        self.assertEqual(self.groups(day, day)[0][0], "ראשון\n23.12")
+
+    def test_a_sparse_column_of_remarks_is_no_label_of_the_body(self):
+        body = [["אומדן" if k == 2 else "", *row[1:]] for k, row in enumerate(SIX)]
+        total = [["", "80", "90", "סך הכול"]]
+        self.assertEqual(self.groups(body, total), [list(reversed(row)) for row in [*body, *total]])
+
+    def test_a_column_of_figures_that_begins_late_is_no_label_of_the_body(self):
+        body = [[str(50 + k) if k > 4 else "", str(20 + k), str(30 + k), str(1990 + k)] for k in range(9)]
+        self.assertEqual(self.groups(body, body), [list(reversed(row)) for row in [*body, *body]])
+
     def test_two_ruled_groups_of_figures_are_read_line_by_line(self):
         rules, lines, y = [(XS[0], TOP, XS[-1], TOP)], [], TOP
         for group in (SIX, SIX[::-1]):

@@ -635,12 +635,18 @@ def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
 
 
 def _one_label(table: Table, lines: list[list[list[Atom]]]) -> bool:
-    """Whether the first or the last column holds text on a few of the lines only: the label of the whole row."""
-    for x0, x1 in (table.xs[:2], table.xs[-2:]):
-        held = sum(any(x0 <= _middle(w) < x1 for w in line) for line in lines)
-        if 0 < 3 * held < len(lines):
-            return True
-    return False
+    """Whether the first or the last column holds the label of the whole row, such as a weekday and its date: text on fewer
+    than half of the lines, with a word in it or on two lines at most (a column of figures can begin in a later year). Not
+    where the column at the other edge names the lines: the sparse one then holds remarks."""
+    def held(x0, x1):
+        return [[w for w in line if x0 <= _middle(w) < x1] for line in lines if any(x0 <= _middle(w) < x1 for w in line)]
+
+    def words(line):
+        return any(not _bare(w) for w in line)
+
+    first, last = held(*table.xs[:2]), held(*table.xs[-2:])
+    return any(0 < 2 * len(edge) < len(lines) and (len(edge) <= 2 or any(map(words, edge))) and 2 * sum(map(words, other)) < len(lines)
+               for edge, other in ((first, last), (last, first)))
 
 
 def _row_heads(table: Table, lines: list[list[list[Atom]]]) -> list[bool]:
