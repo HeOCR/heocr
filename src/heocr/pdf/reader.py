@@ -3460,17 +3460,20 @@ def _hw_page_turn(doc: Document, first, image, abstained: bool, automatic: bool,
     """The quarter or half turn a page's handwriting hypotheses are judged in: print's, when print turned the page,
     with a quarter turn checked against the opposite one (``handwriting_page.quarter_check``); when print tried the
     turns and none read far better (it abstained), the handwriting segmenter's (``handwriting_page.segmenter_turn``);
-    else 0, the page as it stands."""
+    else 0, the page as it stands. The page is not segmented when the print reading alone settles that it stays print
+    (``handwriting_page.print_settles``)."""
     if not (automatic or manuscript is not None) or len(doc.pages) != first[2] + 1 or doc.pages[-1].route != "ocr" or time_up(doc):
         return 0
     printed = doc.pages[-1]
     reader = manuscript if manuscript is not None else doc._hw_page_auto if automatic else None
     from heocr import handwriting_page
 
+    routes = [route for route in (manuscript, doc._hw_page_auto if automatic else None) if route is not None]
+    settled = all(handwriting_page.print_settles(printed, doc.blocks[first[0]:], route) for route in routes)
     if "ocr_page_turned" in printed.flags:
         degrees = int(printed.signals.get("ocr_page_turn_degrees") or 0)
-        return degrees if reader is None else handwriting_page.quarter_check(doc, reader, image.convert("L"), degrees)
-    if not abstained or reader is None:
+        return degrees if reader is None or settled else handwriting_page.quarter_check(doc, reader, image.convert("L"), degrees)
+    if not abstained or reader is None or settled:
         return 0
     return handwriting_page.segmenter_turn(doc, reader, image.convert("L"))
 
