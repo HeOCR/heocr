@@ -35,7 +35,7 @@ from xml.sax.saxutils import escape, quoteattr
 from heocr.contract import MAX_SPAN
 from heocr.paragraphs import view_blocks
 # The roles in the body flow, and the sections after it with their titles, as ``Document.text`` has them.
-from heocr.render import _INLINE_ROLES, _SECTIONS
+from heocr.render import _INLINE_ROLES, _SECTIONS, with_redactions
 
 if TYPE_CHECKING:  # pragma: no cover
     from heocr.contract import Block, Cell, Document
@@ -302,7 +302,7 @@ def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, 
 
 
 def _table(block: "Block", default_rtl: bool, around: bool | None = None) -> str:
-    rows = _grid(block.cells or [])
+    rows = _grid(with_redactions(block).cells or [])
     if not rows or not any(rows):
         return ""
     texts = " ".join(c.text for row in block.cells or [] for c in row)
@@ -374,11 +374,14 @@ def _document_rtl(doc: "Document") -> bool:
 
 
 def _body(doc: "Document") -> str:
+    from heocr.table_export import joined_tables  # it imports this module
+
     rtl = _document_rtl(doc)
     parts: list[str] = []
     previous: int | None = None
     page_break = False
-    body = [block for block, _ in view_blocks(doc, doc.blocks) if block.role in _INLINE_ROLES]
+    joined = joined_tables(doc)  # a table that goes on over the page is written once, where it starts
+    body = [whole for block, _ in view_blocks(doc, doc.blocks) if block.role in _INLINE_ROLES and (whole := joined.get(id(block), block)) is not None]
     around = _around(body, [""] * len(body), rtl)
     for block, near in zip(body, around):
         where = block.page if block.page is not None else block.slide

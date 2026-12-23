@@ -76,6 +76,18 @@ class PunctuationSpacingTest(unittest.TestCase):
         self.assertEqual(text(visual("(", 2.0, "see", 2.0, ")"), rtl=False), "(see)")
 
 
+class HebrewPrefixTest(unittest.TestCase):
+    def test_a_hyphen_after_a_hebrew_prefix_does_not_open_latin_brackets(self) -> None:
+        # As Chrome prints them: the Latin words and their brackets are one left-to-right run, left of the prefix.
+        for drawn, expected in (("Model A (2019)-ב", "ב-Model A (2019)"), ("GATE 7 (14:30)-ו", "ו-GATE 7 (14:30)"),
+                                ("Oak & Elm (2,300)-ל", "ל-Oak & Elm (2,300)"), ("USB-C (2020-2024)-ה", "ה-USB-C (2020-2024)")):
+            with self.subTest(expected=expected):
+                atoms = [a for a in visual(*(part for word in drawn.split() for part in (word, WORD_SPACE)), "קדבנ")]
+                for atom in atoms:
+                    atom.run = (1, 1)
+                self.assertEqual(text(atoms), "נבדק " + expected)
+
+
 class NumbersApartInRtlTest(unittest.TestCase):
     """Two numbers with a space between them in an RTL line are two runs, as an RTL paragraph lays them out."""
 
@@ -93,6 +105,82 @@ class NumbersApartInRtlTest(unittest.TestCase):
         self.assertEqual(text(visual("1123", WORD_SPACE, ".", WORD_SPACE, "2007-ז")), "ז-2007 . 1123")
         # A full stop clearly closer to one side still hugs it.
         self.assertEqual(text(visual("1", WORD_SPACE, ".", 2.0, "1.2")), "1.2. 1")
+
+    def test_a_number_and_a_latin_word_in_a_list(self) -> None:
+        # "14:30, USB-C" in an RTL paragraph is shown as "USB-C ,14:30": the comma touches the number.
+        self.assertEqual(text(visual("USB-C", WORD_SPACE, ",", HUG, "14:30", WORD_SPACE, ":העש")), "שעה: 14:30, USB-C")
+        self.assertEqual(text(visual("Oak", WORD_SPACE, ";", HUG, "₪", WORD_SPACE, "2,300", WORD_SPACE, "ריחמ")), "מחיר 2,300 ₪; Oak")
+        # A comma that touches the Latin words is theirs: they go on in the next line.
+        self.assertEqual(text(visual("Oak", WORD_SPACE, "Tree", HUG, ",", WORD_SPACE, ";", HUG, "28", WORD_SPACE, "ליעל")), "לעיל 28; Oak Tree,")
+        # So is any other mark between the words and the comma, and a bracket pair stays whole on either side.
+        for shown, read in (
+                (("How", WORD_SPACE, "Now?", WORD_SPACE, ";", HUG, "843", WORD_SPACE, "'מעב"), "בעמ' 843; How Now?"),
+                (("Regev-", WORD_SPACE, ";", HUG, ")2019(", WORD_SPACE, "269", WORD_SPACE, "בל"), "לב 269 (2019); Regev-"),
+                (("Albin", WORD_SPACE, "&", WORD_SPACE, ";", HUG, "194", WORD_SPACE, "ליעל"), "לעיל 194; Albin &"),
+                (("Report", WORD_SPACE, "(2019)", WORD_SPACE, ";", HUG, "49", WORD_SPACE, "ליעל"), "לעיל 49; Report (2019)"),
+                (("Haynes,", WORD_SPACE, "(Not)", WORD_SPACE, ";", HUG, "1725", WORD_SPACE, "ליעל"), "לעיל 1725; Haynes, (Not)"),
+                ((",ליעל", WORD_SPACE, "Cairns", WORD_SPACE, ";", HUG, "[2020]", WORD_SPACE, "QB", WORD_SPACE, "5"), "[2020] QB 5; Cairns לעיל,"),
+                (("17", WORD_SPACE, "CFR", WORD_SPACE, "(2023)", WORD_SPACE, ";", HUG, "§", WORD_SPACE, "951-ב"), "ב-§ 951; 17 CFR (2023)")):
+            with self.subTest(read=read):
+                self.assertEqual(text(visual(*shown)), read)
+        # The end of a Latin reference from the line before is read as shown, its year last.
+        reference = visual("ליעל", WORD_SPACE, "Oak", WORD_SPACE, ";", HUG, "38", WORD_SPACE, "Int", WORD_SPACE, "257", WORD_SPACE, "(2013)")
+        self.assertEqual(text(reference), "38 Int 257 (2013); Oak לעיל")
+        numbers = visual("ליעל", WORD_SPACE, "Oak", WORD_SPACE, ";", HUG, "975", WORD_SPACE, "(1933)")
+        self.assertEqual(logical_text(numbers, True, latin_lead=True)[0], "975 (1933); Oak לעיל")
+        self.assertEqual(text(numbers), "975 (1933); Oak לעיל")  # a page and its year at the line's start: the same
+        # One reference whose comma has its space on the wrong side is not parted.
+        self.assertIn("1(2) ,259 pp", text(visual("םג", WORD_SPACE, "Oak", WORD_SPACE, "1(2)", WORD_SPACE, ",", HUG, "259", WORD_SPACE, "pp")))
+        self.assertIn("1(2) ,259", text(visual("םג", WORD_SPACE, "Oak", WORD_SPACE, "1(2)", WORD_SPACE, ",", HUG, "259")))
+        # Also where the layer names its brackets by the other one of the pair.
+        swapped = text(visual("םג", WORD_SPACE, ";", HUG, "Oak,", WORD_SPACE, "1)2(", WORD_SPACE, ",", HUG, "259", WORD_SPACE, "(1987)"))
+        self.assertLess(swapped.index("Oak"), swapped.index("259"))
+        # Marks round the words, or between two numbers, are the line's.
+        self.assertIn("Report (2019)", text(visual(":ןלהל(", WORD_SPACE, "Report", WORD_SPACE, "(2019)", WORD_SPACE, ";", HUG, "49", WORD_SPACE, "ליעל")))
+        self.assertEqual(text(visual('"Oak"', WORD_SPACE, ",", HUG, "2006", WORD_SPACE, "תנש")), 'שנת 2006, "Oak"')
+        self.assertEqual(text(visual("Oak", WORD_SPACE, ";", HUG, "2.4", WORD_SPACE, "§", WORD_SPACE, ",", HUG, "189", WORD_SPACE, "ליעל")),
+                         "לעיל 189, § 2.4; Oak")
+        self.assertEqual(text(visual("20%–15%", ")", WORD_SPACE, ",", HUG, "1994", WORD_SPACE, "תנש")), "שנת 1994, )15%–20%")
+        # A range is read from its lower number, whichever way it was set; a hyphen at the line's end stays with its number.
+        for shown, read in ((("Oak", WORD_SPACE, ";", HUG, "205–202", WORD_SPACE, "'מעב"), "בעמ' 202–205; Oak"),
+                            (("Oak", WORD_SPACE, ";", HUG, "674–679", WORD_SPACE, "'מעב"), "בעמ' 674–679; Oak"),
+                            (("27:00-", WORD_SPACE, ",", HUG, "176", WORD_SPACE, "ליעל"), "לעיל 176, 27:00-")):
+            with self.subTest(read=read):
+                self.assertEqual(text(visual(*shown)), read)
+        # The Latin word first: one left-to-right run, the comma touching the word.
+        self.assertEqual(text(visual("USB-C", HUG, ",", WORD_SPACE, "14:30", WORD_SPACE, ":גוס")), "סוג: USB-C, 14:30")
+
+    def test_a_list_of_latin_references(self) -> None:
+        # "Oak; Elm" in an RTL paragraph is shown as "Elm ;Oak": the mark touches the reference on its right.
+        elm, ash = ("Elm", WORD_SPACE, "v.", WORD_SPACE, "Oak"), ("Ash", WORD_SPACE, "Fir,", WORD_SPACE, "[2016]", WORD_SPACE, "QB", WORD_SPACE, "64")
+        for shown, read in (
+                (("Oak", WORD_SPACE, "Law", WORD_SPACE, ",", HUG, "Elm", WORD_SPACE, "ואר"), "ראו Elm, Oak Law"),
+                ((*elm, WORD_SPACE, ";", HUG, *ash, WORD_SPACE, "ואר"), "ראו Ash Fir, [2016] QB 64; Elm v. Oak"),
+                (("12", WORD_SPACE, ",", HUG, "Elm", WORD_SPACE, "רתאב"), "באתר Elm, 12"),
+                (("Fir", WORD_SPACE, ",", HUG, "Elm", WORD_SPACE, ",", HUG, "Ash", WORD_SPACE, "ואר"), "ראו Ash, Elm, Fir"),
+                (('"Elm"', WORD_SPACE, ",", HUG, '"Oak"', WORD_SPACE, "ואר"), 'ראו "Oak", "Elm"'),
+                (("Elm", WORD_SPACE, ";", HUG, "(Ash", WORD_SPACE, ":ןלהל("), "(להלן: Ash); Elm"),
+                # With no Hebrew in the line: each reference as it is shown, only their order changes.
+                ((*elm, WORD_SPACE, ";", HUG, *ash), "Ash Fir, [2016] QB 64; Elm v. Oak"),
+                (("(1999)", WORD_SPACE, ";", HUG, *elm), "Elm v. Oak; (1999)"),
+                ((*elm, WORD_SPACE, ";", HUG, "229,", WORD_SPACE, "234", WORD_SPACE, "(2011)"), "229, 234 (2011); Elm v. Oak"),
+                (("R", WORD_SPACE, ";", HUG, *elm, WORD_SPACE, ";", HUG, "Ash"), "Ash; Elm v. Oak; R"),
+                ((".Elm", WORD_SPACE, ";", HUG, "Ash"), "Ash; Elm."),
+                ((*elm, WORD_SPACE, ";", HUG, ")Ash"), "Ash); Elm v. Oak")):
+            with self.subTest(read=read):
+                self.assertEqual(text(visual(*shown)), read)
+
+    def test_what_is_not_a_list_of_latin_references(self) -> None:
+        for shown, rtl, read in (
+                # A left-to-right page, a mark with its space on the right, and a space slipped into a bracket pair.
+                (("Elm", WORD_SPACE, ",", HUG, "Oak"), False, "Elm ,Oak"),
+                (("Elm", HUG, ";", WORD_SPACE, "Oak"), True, "Elm; Oak"),
+                (("Elm", WORD_SPACE, "(Paper", WORD_SPACE, "109", WORD_SPACE, ",", HUG, "2019),", WORD_SPACE, "Oak"), True, "Elm (Paper 109 ,2019), Oak"),
+                # A formula, and a left-to-right run that ends the Hebrew text's bracket.
+                (("𝑥", WORD_SPACE, ",", HUG, "𝑦", WORD_SPACE, "ןיב"), True, "בין 𝑥 ,𝑦"),
+                (("Elm)", WORD_SPACE, ";", HUG, "Ash", WORD_SPACE, ":ןלהל("), True, "(להלן: Elm) ;Ash")):
+            with self.subTest(read=read):
+                self.assertEqual(text(visual(*shown), rtl), read)
 
     def test_a_number_in_brackets_after_a_number(self) -> None:
         # set A synth-039: "סעיף 11(5)" in an RTL line is shown as "(5)11 ףיעס", the brackets drawn
@@ -309,6 +397,18 @@ class BracketRepairOnceTest(unittest.TestCase):
         self.assertEqual([r["count"] for r in once[0][1]], [1, 1])
         _repair_rtl_brackets(doc)
         self.assertEqual([(b.text, list(b.repairs), sorted(b.flags)) for b in doc.blocks], once)
+
+
+class LatinEndMarkTest(unittest.TestCase):
+    def test_a_mark_that_ends_latin_words_in_brackets(self) -> None:
+        # In an RTL paragraph the mark is shown at the left end of the words, inside the brackets.
+        for drawn, expected in (("(++C)", "(C++)"), ("(.Oak Ltd)", "(Oak Ltd.)"), ("(.Oak et al)", "(Oak et al.)"),
+                                ("(.NET)", "(.NET)"), ("(.NET Core)", "(.NET Core)"), ("(Oak Ltd)", "(Oak Ltd)")):
+            with self.subTest(expected=expected):
+                atoms = visual("קדבנ", WORD_SPACE, *(part for word in drawn.split() for part in (word, WORD_SPACE)), "יוסינ")
+                for atom in atoms:
+                    atom.run = (1, 1)
+                self.assertEqual(text(atoms), f"ניסוי {expected} נבדק")
 
 
 if __name__ == "__main__":

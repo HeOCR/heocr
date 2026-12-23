@@ -148,7 +148,12 @@ class CellRepairs:
                 brackets: dict[int, str] = {}
                 ltr = line.direction == "ltr"
                 lead = not ltr and n > 0 and repairs.continues_latin(built[n - 1].text)
-                if logical_text(line.atoms, True, lead, punctuation=seen, brackets=brackets, ltr=ltr)[0] == text:
+                rebuilt = logical_text(line.atoms, True, lead, punctuation=seen, brackets=brackets, ltr=ltr)[0]
+                if rebuilt != text and ltr:  # a right-to-left list of Latin references
+                    seen.clear()
+                    brackets.clear()
+                    rebuilt = logical_text(line.atoms, True, punctuation=seen, brackets=brackets)[0]
+                if rebuilt == text:
                     text, changes = repairs.pdf_bidi_punctuation(text, {i: ch for i, ch in seen.items() if ch in repairs.PDF_SIGN_PAIRS})
                     self.punctuation.update(changes)
                     text, changes = repairs.pdf_bidi_brackets(text, brackets)
@@ -207,6 +212,7 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
     """Horizontal and vertical ruling lines of a page, in points, top-left origin."""
     import pypdfium2.raw as raw
 
+    from heocr.pdf.clip import clip_box
     from heocr.pdf.frame import frame_of
 
     frame = frame_of(page)
@@ -214,12 +220,18 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
     horizontal: list[Rule] = []
     vertical: list[Rule] = []
     shades: list[tuple[float, float, float, float]] = []
+    cut: list[tuple[float, float]] = []  # (y, x) where a clipping path cuts a vertical line off
     for obj in page.get_objects(max_depth=8):
         if obj.type != raw.FPDF_PAGEOBJ_PATH:
             continue
         matrix = raw.FS_MATRIX()
         if not raw.FPDFPageObj_GetMatrix(obj.raw, ctypes.byref(matrix)):
             continue
+        if (box := clip_box(raw, obj.raw)) is not None:
+            if box[0] > box[2] or box[1] > box[3]:
+                continue
+            box = frame.box(*box)
+        before = len(horizontal), len(vertical), len(shades)
         fill, stroke = ctypes.c_int(), ctypes.c_int()
         if not raw.FPDFPath_GetDrawMode(obj.raw, ctypes.byref(fill), ctypes.byref(stroke)):
             fill.value, stroke.value = 0, 1
@@ -253,8 +265,38 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
                 _piece((px, py), start, height, horizontal, vertical, True)
         if fill_only:
             _filled(subpath, height, horizontal, vertical, shades)
+        if box is not None:
+            x0, y0, x1, y1 = box
+            horizontal[before[0]:] = _shown(horizontal[before[0]:], y0, y1, x0, x1)
+            for rule in vertical[before[1]:]:
+                if x0 - STRAIGHT <= rule.pos <= x1 + STRAIGHT:
+                    cut.extend((edge, rule.pos) for edge in (y0, y1) if rule.start < edge - SNAP and rule.end > edge + SNAP)
+            vertical[before[1]:] = _shown(vertical[before[1]:], x0, x1, y0, y1)
+            shades[before[2]:] = [part for s in shades[before[2]:]
+                                  if (part := (max(s[0], x0), max(s[1], y0), min(s[2], x1), min(s[3], y1))) and part[0] < part[2] and part[1] < part[3]]
     vertical = _merge(vertical)
+    horizontal.extend(_cut_edges(cut, _merge(horizontal), vertical))
     return _merge(horizontal + _shaded_rows(shades, vertical)), vertical
+
+
+def _shown(rules: list[Rule], low: float, high: float, start: float, end: float) -> list[Rule]:
+    """The parts of rulings that a clipping box shows: it runs from ``low`` to ``high`` across them, ``start`` to ``end`` along them."""
+    return [Rule(r.pos, max(r.start, start), min(r.end, end)) for r in rules
+            if low - STRAIGHT <= r.pos <= high + STRAIGHT and min(r.end, end) - max(r.start, start) > 0]
+
+
+def _cut_edges(cut: list[tuple[float, float]], horizontal: list[Rule], vertical: list[Rule]) -> list[Rule]:
+    """The closing lines of grids that a clipping path cuts across, as at the end of a page's part of a long page: where it
+    cuts two or more column lines of one grid at one height, that height, as wide as the grid's nearest row line."""
+    out = []
+    for edge in sorted({y for y, _ in cut}):
+        columns = [v for v in vertical if any(abs(y - edge) <= SNAP and abs(x - v.pos) <= SNAP for y, x in cut)]
+        rows = [h for h in horizontal if sum(h.start - SNAP <= v.pos <= h.end + SNAP and v.start - SNAP <= h.pos <= v.end + SNAP
+                                             for v in columns) >= 2]
+        if rows and not any(abs(h.pos - edge) <= SNAP for h in rows + out):
+            nearest = min(rows, key=lambda h: abs(h.pos - edge))
+            out.append(Rule(edge, nearest.start, nearest.end))
+    return out
 
 
 def _shaded_rows(shades, vertical: list[Rule]) -> list[Rule]:
@@ -573,8 +615,12 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                 result = ledger.cell(mine, rtl, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=flags, bbox=box)
                 if "ink" in cell and not result.text.strip():
                     # A grid found in the page image under an OCR layer: an empty cell is blank paper, or ink the layer
-                    # has no text for (a mark, a stamp, handwriting, or text its OCR missed). Never the same thing.
-                    flags.append("layer_empty_with_ink" if cell["ink"] else "empty_no_ink")
+                    # has no text for (a mark, a stamp, handwriting, or text its OCR missed), or a blacked-out box. Never
+                    # the same thing.
+                    if cell["ink"] or not cell.get("redacted"):
+                        flags.append("layer_empty_with_ink" if cell["ink"] else "empty_no_ink")
+                if cell.get("redacted"):
+                    flags.append("redaction_box")
                 out_row.append(result)
             # A leading sliver joins the cell after it.
             while len(out_row) > 1 and "narrow" in out_row[0].flags:
@@ -597,7 +643,8 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                 tool=TOOL,
                 direction="rtl" if rtl else "ltr",
                 flags=[*([] if "tableformer_proposed" in table.flags else ["ruled_table"]), *table.flags,
-                       *(["table_cell_ink_unread"] if any("layer_empty_with_ink" in c.flags for r in cells_out for c in r) else [])],
+                       *(["table_cell_ink_unread"] if any("layer_empty_with_ink" in c.flags for r in cells_out for c in r) else []),
+                       *(["table_cell_redacted"] if any("redaction_box" in c.flags for r in cells_out for c in r) else [])],
                 _cell_repairs=ledger,
             )
         )

@@ -33,6 +33,9 @@ LOCAL_PATH = re.compile(r"(\A(/|~/|[A-Za-z]:[\\/]|\\\\|file:))|(/(Users|home|tmp
 # path guard skips them. A reading of a digit run can start with a slash ("/2."), and the guard
 # refused the whole record. Every other key of an entry, the model's name among them, is still checked.
 READING_KEYS = ("first", "second", "replaced")
+# The same for the repair log (what stood in the text and what stands there now: a "/" for a wrong "8"), a cached
+# Word field's value, and a font map's letters and font name, which come from the file.
+CONTENT_KEYS = {"repairs": ("from", "to"), "fields": ("value",), "font_maps": ("font", "map")}
 
 
 def json_schema() -> dict[str, Any]:
@@ -142,6 +145,7 @@ class Line:
     direction: str = "rtl"
     _pdf_punctuation: dict[int, str] = field(default_factory=dict, repr=False, compare=False)
     _pdf_brackets: dict[int, str] = field(default_factory=dict, repr=False, compare=False)  # beside numbers or Latin letters
+    _brackets_settled: bool = field(default=False, repr=False, compare=False, kw_only=True)  # put right from their place in the line, as their glyphs confirm
     _form_mark_reading: tuple[str, str] | None = field(default=None, repr=False, compare=False)
     _form_grid_words: tuple[tuple[str, list[float]], ...] = field(default=(), repr=False, compare=False)
     _words: tuple[tuple[str, float], ...] = field(default=(), repr=False, compare=False)  # Tesseract's, with confidences, for a line model
@@ -381,6 +385,7 @@ class Document:
     _ocr_engines: dict = field(default_factory=dict, repr=False, compare=False)  # ocr_model="auto": model -> engine
     _ocr_numbers: bool | str = field(default=True, repr=False, compare=False)  # whether the numbers of OCR pages are read a second time ("scans": not a photo's)
     _photo: bool = field(default=False, repr=False, compare=False)  # the page being read is a photo
+    _sheet_turn: int = field(default=0, repr=False, compare=False)  # the sure quarter turn of a page no number sheet was made of
     _order: str = field(default="", repr=False, compare=False)  # the order network's model file; empty: the rules order the page alone
     _route: Any = field(default=None, repr=False, compare=False)  # ocr_model="auto": the probe's state, then its decision
     _pointed_evidence: Any = field(default=None, repr=False, compare=False)  # default model: why pointed print was read with the pointed model
@@ -530,18 +535,21 @@ def _path_like(value: Any, where: str):
             yield from _path_like(item, f"{where}[{index}]")
 
 
+def _without_content(entries: Any, keys: tuple[str, ...]) -> Any:
+    """The entries of a list without the keys that hold document text, for the path guard."""
+    if not isinstance(entries, list):
+        return entries
+    return [{key: value for key, value in entry.items() if key not in keys} if isinstance(entry, dict) else entry for entry in entries]
+
+
 def _without_readings(checks: Any) -> Any:
     """Keep machine metadata for the path guard, excluding copied document text."""
     if not isinstance(checks, dict):
         return checks
     filtered = dict(checks)
     for name, text_keys in (("number_readings", READING_KEYS), ("figures_unconfirmed", {"text"}), ("form_fields", {"label", "value"})):
-        entries = checks.get(name)
-        if isinstance(entries, list):
-            filtered[name] = [
-                {key: value for key, value in entry.items() if key not in text_keys}
-                if isinstance(entry, dict) else entry for entry in entries
-            ]
+        if name in checks:
+            filtered[name] = _without_content(checks[name], text_keys)
     return filtered
 
 
@@ -859,7 +867,7 @@ def validate(payload: Any) -> list[str]:
     if not isinstance(fields, list) or any(not _is_pdf_form_field(item, len(pages)) for item in fields):
         errors.append("form_fields must have supported kinds, labels, typed values and page boxes")
 
-    # Provenance must be path-free. Block text and cells are content, not provenance.
+    # Provenance must be path-free. Block text and cells are content, not provenance; so are the values in CONTENT_KEYS.
     provenance = {key: value for key, value in payload.items() if key != "blocks"}
     if isinstance(fields, list) and "form_fields" in provenance:
         provenance["form_fields"] = [
@@ -872,8 +880,10 @@ def validate(payload: Any) -> list[str]:
             if isinstance(item, dict) and isinstance(item.get("readings"), list) else item
             for item in provenance["unread"]
         ]
+    if "font_maps" in provenance:
+        provenance["font_maps"] = _without_content(provenance["font_maps"], CONTENT_KEYS["font_maps"])
     provenance["blocks"] = [
-        {key: _without_readings(value) if key == "checks" else value for key, value in block.items() if key not in ("text", "cells", "lines", "label")}
+        {key: _without_readings(value) if key == "checks" else _without_content(value, CONTENT_KEYS.get(key, ())) for key, value in block.items() if key not in ("text", "cells", "lines", "label")}
         for block in blocks
         if isinstance(block, dict)
     ]

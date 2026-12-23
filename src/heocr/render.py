@@ -26,6 +26,7 @@ _SECTIONS = (
     ("notes", "Speaker notes"),
     ("navigation", "Navigation"),
 )
+REDACTED = "[redacted]"
 _MD_LIST_MARKER = re.compile(r"\A(\d+)([.)])\Z")
 
 
@@ -97,11 +98,21 @@ def _md_escape_cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", "<br>")
 
 
+def with_redactions(block: "Block") -> "Block":
+    """The table as Markdown and Word show it: a blacked-out cell with nothing else in it says so, since an empty cell
+    there means that nothing was filled in."""
+    if "table_cell_redacted" not in block.flags:
+        return block
+    return replace(block, cells=[[replace(cell, text=REDACTED) if "redaction_box" in cell.flags and not cell.text.strip() else cell
+                                  for cell in row] for row in block.cells or []])
+
+
 def _md_table(block: "Block") -> str:
     # The full grid (heocr.table_export.table_grid): a cell under a row span keeps its own column, and the positions a
     # span covers are empty cells. Markdown has no spans; HTML exports keep them.
     from heocr.table_export import table_grid  # heocr.docx.writer imports this module
 
+    block = with_redactions(block)
     if any(cell.note_refs for row in block.cells or [] for cell in row):
         block = replace(block, cells=[[replace(cell, text=_md_with_refs(cell.text, cell.note_refs)) for cell in row] for row in block.cells])
     grid, _ = table_grid(block)
@@ -139,8 +150,11 @@ def _md_indent(md: str) -> str:
 
 
 def to_markdown(doc: "Document") -> str:
+    from heocr.table_export import joined_tables  # heocr.docx.writer imports this module
+
     parts: list[str] = []
     previous_page: int | None = None
+    joined = joined_tables(doc)
     for block, _ in view_blocks(doc, doc.blocks):
         if block.role not in _INLINE_ROLES:
             continue
@@ -150,6 +164,10 @@ def to_markdown(doc: "Document") -> str:
         elif block.page is None and block.slide is not None and block.slide != previous_page:
             parts.append(f"<!-- slide {block.slide} -->")
             previous_page = block.slide
+        block = joined.get(id(block), block)
+        if block is None:
+            parts.append("<!-- heocr: the table above goes on here; its rows are in it -->")
+            continue
         md = _md_block(block)
         if md:
             parts.append(md)

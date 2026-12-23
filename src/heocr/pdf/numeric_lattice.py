@@ -27,6 +27,7 @@ from heocr.pdf.ocrrows import Piece, TableRows
 
 SCHEMA = "heocr.numeric_lattice.v1"
 _MAX_MODEL_BYTES = 32768
+PHRASE_GAP = 0.7  # words of one line no further apart than this many figure heights are one phrase
 _BUNDLED = Path(__file__).resolve().parent.parent / "models_data" / "numeric_lattice.json"
 
 
@@ -388,6 +389,33 @@ def _token(word):
     return Token((x + right) * 0.5, (y + bottom) * 0.5, right - x, bottom - y, word.text)
 
 
+def _whole_phrases(items, tokens, row, col, figure, h):
+    """Keep words that only a normal space parts in one column: a long row name can cross the cut between two columns.
+    A figure on its own column's track ends a phrase. The phrase goes where most of its width stands."""
+    col = col.copy()
+    order = sorted(range(len(items)), key=lambda k: (id(items[k][0]), row[k], tokens[k].x))
+    phrase: list[int] = []
+
+    def settle():
+        if len({int(col[k]) for k in phrase}) > 1:
+            widths: dict[int, float] = {}
+            for k in phrase:
+                widths[int(col[k])] = widths.get(int(col[k]), 0.0) + tokens[k].width
+            col[phrase] = max(widths, key=lambda c: widths[c])
+
+    for k in order:
+        if phrase:
+            last = phrase[-1]
+            gap = (tokens[k].x - tokens[k].width / 2) - (tokens[last].x + tokens[last].width / 2)
+            if items[k][0] is not items[last][0] or row[k] != row[last] or gap > PHRASE_GAP * h or figure[k]:
+                settle()
+                phrase = []
+        if not figure[k]:
+            phrase.append(k)
+    settle()
+    return col
+
+
 def refine(result, gray, model, stop):
     """Return a fitted table or abstain. The caller retains the existing numeric grid on abstention."""
     width, height = gray.size
@@ -457,11 +485,12 @@ def refine(result, gray, model, stop):
     sx = tx - drift
     cost = abs(_positions(actual)[:, modes] - drift[:, None] - anchors)
     grid = [[[] for _ in cols] for _ in rows]
+    place_row, place_col = np.searchsorted(yc, sy), np.searchsorted(xc, sx)
+    figure = np.array([_number(t.text) for t in actual]) & (cost.min(axis=1) < h * 1.25)
+    place_col[figure] = numcol[cost[figure].argmin(axis=1)]
+    place_col = _whole_phrases(items, actual, place_row, place_col, figure, h)
     for k, (line, word) in enumerate(items):
-        row = int(np.searchsorted(yc, sy[k]))
-        col = int(np.searchsorted(xc, sx[k]))
-        if _number(word.text) and cost[k].min() < h * 1.25:
-            col = int(numcol[cost[k].argmin()])
+        row, col = int(place_row[k]), int(place_col[k])
         cell = grid[row][col]
         if not cell or cell[-1].line is not line:
             cell.append(Piece(line, []))

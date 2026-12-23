@@ -1,0 +1,1 @@
+- **PDF text layers: the mark that ends bracketed Latin words goes at their end.** `(C++)` was read as `(++C)`, and `(Smith Ltd.)` as `(.Smith Ltd)`. Output changes only for bracketed Latin words with a plus sign or a known abbreviation.

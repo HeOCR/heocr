@@ -85,6 +85,49 @@ class OcrLayerTablesTest(unittest.TestCase):
         for actual, wanted in zip(answer.bbox, [XS[1], TOP + 4 * ROW, XS[2], TOP + 5 * ROW], strict=True):
             self.assertAlmostEqual(actual, wanted, delta=1.5)
 
+    def _covered(self, box, *, layer_text=False, grey=0):
+        """The form with a dark box over row 3's answer (12), ``box`` = insets of the cell in points: left, top, right, bottom."""
+        from PIL import ImageDraw
+
+        image, rows = form(), [list(row) for row in ROWS]
+        if not layer_text:
+            rows[2][1] = None
+        y = TOP + 2 * ROW
+        ImageDraw.Draw(image).rectangle([px(XS[1] + box[0]), px(y + box[1]), px(XS[2] - box[2]), px(y + ROW - box[3])], fill=grey)
+        doc = heocr.extract(layered(image, rows=rows), ocr=False)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        return doc, table, table.cells[2][1]
+
+    def test_a_blacked_out_answer_is_neither_blank_nor_unread(self) -> None:
+        doc, table, cell = self._covered((8, 8, 8, 8))
+        self.assertEqual((cell.text, cell.flags), ("", ["redaction_box"]))
+        self.assertIn("table_cell_redacted", table.flags)
+        self.assertNotIn("table_cell_ink_unread", table.flags)
+        self.assertEqual(table.cells[3][1].flags, ["empty_no_ink"])
+        self.assertEqual(doc.markdown.count("[redacted]"), 1)
+        word = [b for b in heocr.extract(doc.to_docx()).blocks if b.kind == "table"][0]
+        self.assertEqual(word.cells[2][1].text, "[redacted]")
+        for view in (doc.text, doc.tables_csv()[0]):  # they hold only what is printed
+            self.assertNotIn("redacted", view)
+
+    def test_a_box_over_part_of_a_cell_leaves_the_rest_unread(self) -> None:
+        # The print is at the cell's right side; the box covers the left half only.
+        _, table, cell = self._covered((8, 8, 52, 8))
+        self.assertEqual((cell.text, cell.flags), ("", ["layer_empty_with_ink", "redaction_box"]))
+        self.assertIn("table_cell_ink_unread", table.flags)
+
+    def test_text_beside_a_box_is_kept(self) -> None:
+        doc, _, cell = self._covered((8, 8, 52, 8), layer_text=True)
+        self.assertEqual((cell.text, cell.flags), ("12", ["redaction_box"]))
+        self.assertNotIn("[redacted]", doc.markdown)
+
+    def test_a_cell_dark_from_edge_to_edge_and_a_grey_box_are_not_redactions(self) -> None:
+        for box, grey in (((1, 1, 1, 1), 0), ((8, 8, 8, 8), 150)):
+            _, table, cell = self._covered(box, grey=grey)
+            self.assertNotIn("redaction_box", cell.flags)
+            self.assertNotIn("table_cell_redacted", table.flags)
+
     def test_vector_tables_do_not_carry_the_ink_flags(self) -> None:
         from tests.test_table_continuations import fragment
 

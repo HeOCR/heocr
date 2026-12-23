@@ -86,6 +86,8 @@ class Atom:
     font: str = ""  # the font's name, recorded for private-use codes (font_private_use_by_ocr)
     reflected_number: tuple[int, int] | None = None  # first stream index and length of this numeric object
     pdf_punctuation: str | None = None  # logical mark witnessed by the PDF's visible glyph
+    settled: bool = False  # a bracket that its line put right from its place (``_same_name_pair``)
+    settled_seen: bool = False  # and its glyph had been seen then (``BuiltLine.settled_seen`` keeps it for the line's text)
     after_space: bool = False  # the PDF library put a word break between the character before it in the stream and this one
     before_space: bool = False  # and between this one and the next
     type_size: float = 0.0  # in points on the page, where it tells the letters' size better than a tall box; else 0
@@ -138,6 +140,7 @@ class BuiltLine:
     flags: list[str] = field(default_factory=list)
     row: int = 0
     slot: int = 0  # component index within the row, in reading order
+    settled_seen: bool = False  # its text has a bracket pair put right from its place after the glyphs had been seen
 
 
 @dataclass
@@ -333,6 +336,19 @@ def _seen_word_break(previous: Atom, atom: Atom, space: bool, least: float) -> b
     )
 
 
+SMALLER_TYPE = 0.75  # a letter below this part of its neighbour's type size is set in smaller type
+
+
+def _pair_em(a: Atom, b: Atom) -> float:
+    """The size of two neighbouring letters where the gap between them is measured. One glyph for a letter and its marks
+    can have a much lower box than the plain letters of its line, which would make the room between two of them a word
+    break: its type size. Not beside smaller type (a verse number), whose space is narrower."""
+    sizes = sorted(max(atom.em, atom.column_em) for atom in (a, b))
+    if sizes[0] < SMALLER_TYPE * sizes[1]:
+        return max(a.em, b.em)
+    return max(max(atom.em, atom.column_em) if len(atom.text) > 1 else atom.em for atom in (a, b))
+
+
 def _raised_marker_before_year(component: list[Atom], index: int, marker: Atom) -> bool:
     """A small raised decimal marker next to a full-size year is a separate number."""
     year = component[index:index + 4]
@@ -381,7 +397,7 @@ def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
             if (previous.text.isdecimal() and atom.text.isdecimal()
                     and _raised_marker_before_year(component, index, previous) and has_hebrew(ink)):
                 units.append((" ", None))
-            elif gap > word_gap * max((a.height if joined else a.em) for a in (atom, previous)):
+            elif gap > word_gap * (max(atom.height, previous.height) if joined else _pair_em(atom, previous)):
                 tight = gap <= min(atom.height, previous.height) * TIGHT_JOIN
                 # No space between hugging punctuation and its word when tight: the punctuation
                 # (right of the gap, or left of it) hugs this side when it sits clearly closer to it
@@ -442,6 +458,7 @@ def _latin_around(types: list[str], texts: list[str], i: int, j: int, lead: bool
 SUB_LEVEL_UNITS = 3  # a sub-level in brackets after a number ("76(1)", "77(2)(a)", "(iv)") holds at most this many glyphs
 _SUB_LEVEL_PAIRS = {"(": ("(", ")"), ")": ("(", ")"), "[": ("[", "]"), "]": ("[", "]")}
 _SEPARATE_LATIN_LABEL = re.compile(r" *(?P<label>\([A-Z][A-Z0-9]+\)|\[[A-Z][A-Z0-9]+\]) (?P<word>[A-Za-z]+) *$")
+_PAGE_AND_YEAR = re.compile(r"[0-9]+ [()][0-9]{4}[()]")  # as shown, whatever the layer names its brackets
 _REFERENCE_NUMBER = re.compile(r"[0-9]+(?:[.,:/-][0-9]+)*")
 
 
@@ -549,6 +566,9 @@ def _separate_reference_number(texts: list[str], types: list[str], resolved: lis
     return True
 
 
+_LATIN_ABBREVIATION = re.compile(r" (?:Ltd|Inc|Corp|Co|Bros|Jr|Sr|al|etc|ed|eds)$")
+
+
 def _balanced_latin_group(units, texts: list[str], types: list[str], resolved: list[str], start: int, end: int) -> bool:
     """Keep drawn, balanced Latin brackets with their contents at a Hebrew boundary.
 
@@ -557,6 +577,8 @@ def _balanced_latin_group(units, texts: list[str], types: list[str], resolved: l
     inside the brackets follow the Latin letters before them, as UAX #9 W7 settles them (``“Track C” (03:24)``).
     """
     marks = " .,;:!?"
+    if end < len(types) and types[end] == "R" and end - start > 1 and texts[end - 1] in "-\u2013\u05be" and texts[end - 2] != " ":
+        end -= 1  # the hyphen of a Hebrew prefix: "ב-Model A (2019)" is drawn "Model A (2019)-ב"
     group = "".join(texts[start:end]).strip(marks).rstrip("".join(_QUOTES)).rstrip(marks)
     if not group or group[-1] not in _SUB_LEVEL_PAIRS:
         return False
@@ -605,6 +627,16 @@ def _balanced_latin_group(units, texts: list[str], types: list[str], resolved: l
         latin_before = latin_before or types[index] == "L"
     if closers or not found_latin or any(types[k] != "N" for k in range(last + 1, end)):
         return False
+    if drawn == [first, final] and last == final:
+        inside = "".join(texts[first + 1:final])
+        end = len(inside) - len(inside.lstrip("+"))
+        if (end and types[first + 1 + end] == "L") or (inside[:1] == "." and _LATIN_ABBREVIATION.search(inside)):
+            # The words end with a mark that the page shows at their left end: "(C++)" is drawn "(++C)", and
+            # "(Oak Ltd.)" is drawn "(.Oak Ltd)". The brackets and the mark take the line's direction (UAX #9 N0, N1).
+            end = end or 1
+            texts[first], texts[final] = _SUB_LEVEL_PAIRS[texts[final]][::-1]
+            resolved[first:final + 1] = ["R"] * (end + 1) + ["L"] * (final - first - end - 1) + ["R"]
+            return True
     if normalize:
         texts[first], texts[final] = outer
     elif same_name:
@@ -864,6 +896,138 @@ def _hebrew_segments(texts: list[str], types: list[str]) -> list[bool]:
     return out
 
 
+def _between_references(texts: list[str], types: list[str], k: int) -> bool:
+    """Whether the space and the comma or semicolon at ``k`` part two Latin references of a right-to-left list: "Elm v.
+    Oak; Ash v. Fir" is shown as "Ash v. Fir ;Elm v. Oak", the mark touching the reference on its right with its space
+    on the left. Not in a formula (its letters are spaced otherwise), nor inside a bracket pair ("(Paper 109 ,2019)"), nor
+    after a bracket opened in the Hebrew text ("Elm) ;Ash :להלן)"): a right-to-left list has it on the other side of "Elm"."""
+    n = len(texts)
+    if not (0 < k < n - 2 and texts[k] == " " and texts[k + 1] in (",", ";") and texts[k + 2] != " "):
+        return False
+    start, end = k, k + 2
+    while start > 0 and types[start - 1] not in ("R", "S"):
+        start -= 1
+    while end < n and types[end] not in ("R", "S"):
+        end += 1
+    left, right = "".join(texts[start:k]), "".join(texts[k + 2:end])
+    if not (re.search(r"\w", left) and re.search(r"\w", right)) or re.search("[\U0001d400-\U0001d7ff]", left + right):
+        return False
+    if left[-1] in "()[]":
+        pair = "()" if left[-1] in "()" else "[]"
+        if sum(ch in pair for ch in left) % 2:
+            return False
+    if right[0] in _BRACKETS:
+        return True
+    return not any(_open_at_end(left, *pair) and _open_at_end(right[::-1], *pair[::-1]) for pair in ("()", "[]"))
+
+
+def _open_at_end(text: str, opening: str, closing: str) -> bool:
+    """Whether a bracket of ``text`` is still open where it ends."""
+    depth = 0
+    for ch in reversed(text):
+        depth += (ch == opening) - (ch == closing)
+        if depth > 0:
+            return True
+    return False
+
+
+def _wraps_line(texts: list[str], types: list[str], start: int, end: int) -> bool:
+    """Whether the mark at the left end of a Latin run is the Hebrew text's: the quotes round all of the run, or a
+    bracket with no partner in it ("(להלן: Elm); Ash" is shown as "Ash ;(Elm :להלן)")."""
+    mark, rest = texts[start], texts[start + 1:end]
+    if mark in _QUOTES:
+        last = max(x for x in range(start, end) if types[x] in ("L", "EN"))
+        return any(text in _QUOTES for text in texts[last + 1:end]) and not any(text in _QUOTES for text in texts[start + 1:last])
+    pair = next((pair for pair in ("()", "[]") if mark in pair), None)
+    return pair is not None and not any(text in pair for text in rest)
+
+
+def _references_in_order(texts: list[str], types: list[str]) -> list[int]:
+    """The units of a line with no Hebrew in the order they are read, when it is a right-to-left list of references
+    (``_between_references``). Each reference is read as it is shown; only their order changes."""
+    n = len(texts)
+    order: list[int] = []
+    end = n
+    for k in range(n - 3, 0, -1):
+        if "L" in types and not {"R", "S"} & set(types) and _between_references(texts, types, k):
+            # "Elm);" that ends a bracket opened in the line before is shown as ";(Elm".
+            closed = texts[k + 2] in "()[]" and _wraps_line(texts, types, k + 2, end)
+            order += [*range(k + 2 + closed, end), *range(k + 2, k + 2 + closed), k + 1, k]
+            end = k
+    if not order:
+        return list(range(n))
+    # The full stop or semicolon at the left end is the list's last mark.
+    first = 1 if texts[0] in (".", ";", ",") and n > 1 and texts[1] != " " else 0
+    return order + [*range(first, end), *range(first)]
+
+
+def _split_at_commas(texts: list[str], types: list[str], lead: bool) -> set[int]:
+    """Part what comes before a comma in a right-to-left line from what comes after it: "14:30, USB-C" is shown as
+    "USB-C ,14:30", the comma touching the number on its right with its space on the left. No left-to-right text is
+    spaced so. The space and the comma become units of the line's direction in ``types``, so the number and the words
+    are two runs, with the brackets of each its own. Returns where the marks start that belong to the left run: those
+    between it and the comma ("Why Now? ;12": the words go on in the next line), and a bracket after it ("[2020] QB 5").
+    ``lead``: the line goes on with a Latin reference from the line before it, which then ends at such a comma."""
+    n = len(texts)
+    marks: set[int] = set()
+    references = {k for k in range(1, n - 2) if _between_references(texts, types, k)}
+    parted: list[tuple[int, int, int, int, bool]] = []
+    for k in range(n - 3, 0, -1):  # from the line's start, so that a run ends where the next one begins
+        if not (texts[k] == " " and texts[k + 1] in (",", ";") and types[k + 1] == "N"):
+            continue
+        a, b = k - 1, k + 2
+        while a >= 0 and types[a] == "N":
+            a -= 1
+        while b < n and types[b] == "N" and (texts[b] in _BRACKETS or texts[b] in _QUOTES or unicodedata.category(texts[b][:1]) == "Sc"
+                                             or (texts[b] == " " and b > k + 2)):
+            b += 1
+        if a < 0 or b == n or types[a] in ("R", "S") or not (types[b] == "EN" or texts[b] == "§" or (types[b] == "L" and k in references)):
+            continue
+        end = b
+        while end < n and types[end] not in ("R", "S"):
+            end += 1
+        # A page and its year at the line's start ("975 (1933)") end a Latin reference too.
+        latin = "L" in types[b:end] or (end == n and (lead or bool(_PAGE_AND_YEAR.fullmatch("".join(texts[b:n]).strip()))))
+        between = texts[a + 1:k]
+        if types[a] == "EN" and types[b] != "L" and (
+                latin or ("".join(texts[a - 1:a] + between[:1]) in ("()", ")(") and types[a - 2:a - 1] == ["EN"])):
+            continue  # "Family, 1(2) ,259": one reference with a space out of its place
+        if texts[b] == "§":
+            types[b] = "L"  # "§ 951" is read as it is shown
+        types[k] = types[k + 1] = "R"
+        parted.append((k, a, b, end, latin))
+    for k, a, b, end, latin in reversed(parted):
+        between = texts[a + 1:k]
+        start = a
+        while start >= 0 and types[start] not in ("R", "S"):
+            start -= 1
+        if "L" in types[start + 1:a + 1]:
+            # Not the right one of two marks round the words ('"ArtLab" ,(2006)'): that pair is the line's.
+            first = next(x for x in range(start + 1, a + 1) if types[x] in ("L", "EN"))
+            if not (between and any(texts[k - 1] in kind and any(text in kind for text in texts[start + 1:first])
+                                    and not any(text in kind for text in texts[first:k - 1])
+                                    for kind in (_QUOTES, "()", "[]"))):
+                marks.add(a + 1)
+        elif between == ["-"]:
+            marks.add(a + 1)  # a range that goes on in the next line ("29-")
+        if latin and end == n:
+            # The end of a Latin reference from the line before ("410 U.S. 113 (1973)"): all of it is read as shown.
+            pair = [x for x in range(k + 2, n) if texts[x] in _SUB_LEVEL_PAIRS]
+            if len(pair) == 2 and _SUB_LEVEL_PAIRS[texts[pair[0]]] == _SUB_LEVEL_PAIRS[texts[pair[1]]]:
+                texts[pair[0]], texts[pair[1]] = _SUB_LEVEL_PAIRS[texts[pair[0]]]
+            types[k + 2:n] = ["L" if kind == "N" else kind for kind in types[k + 2:n]]
+        elif latin and not _wraps_line(texts, types, k + 2, end):
+            marks.add(k + 2)
+        elif not latin:
+            for dash in range(b + 1, end - 1):
+                if texts[dash] in _NEUTRAL_DASHES and types[dash - 1] == types[dash + 1] == "EN":
+                    first = re.search(r"\d+$", "".join(texts[b:dash]))
+                    last = re.match(r"\d+", "".join(texts[dash + 1:end]))
+                    if first and last and int(first.group()) < int(last.group()):
+                        types[dash] = "EN"  # a range whose lower number stands left was set left to right
+    return marks
+
+
 def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool = False,
                  *, punctuation: dict[int, str] | None = None, brackets: dict[int, str] | None = None,
                  ltr: bool = False, inline_brackets: bool = False) -> tuple[str, str, list[str]]:
@@ -902,6 +1066,7 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
                 elif around != ["L", "L"]:
                     types[i] = "R"
     hebrew = _hebrew_segments(texts, types)
+    latin_marks = _split_at_commas(texts, types, latin_lead) if rtl else set()
     # Neutrals between two LTR units (Latin or number) join them; otherwise base.
     ltr_like = [("L" if t in ("L", "EN") else t) for t in types]
     resolved = list(ltr_like)
@@ -917,7 +1082,9 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
         # A line that continues a Latin reference starts (at its right end) inside that Latin run.
         right = ltr_like[j] if j < n else ("L" if rtl and latin_lead else base)
         side = left if left == right else base
-        if rtl and i > 0 and j < n and types[i - 1] == "EN" and types[j] == "EN" and texts[i] == " ":
+        if i in latin_marks:
+            side = "L"
+        elif rtl and i > 0 and j < n and types[i - 1] == "EN" and types[j] == "EN" and texts[i] == " ":
             # Two numbers apart in an RTL line, the space on the left of what lies between them: the
             # layout of an RTL paragraph ("1, 2" is shown as "2 ,1"; a section number and a note mark,
             # "1.2. 1", as "1 .1.2"). Numbers act as R on neutrals (UAX #9 N1), so they are two runs.
@@ -948,7 +1115,7 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
     flags: list[str] = []
     if rtl and inline_brackets and _inline_latin_brackets(units, types, texts, resolved):
         flags.append("pdf_inline_brackets_witnessed")
-    order = list(range(n))
+    order = _references_in_order(texts, types) if page_rtl and not rtl and not ltr else list(range(n))
     run_type = "L" if rtl else "R"
     if rtl:
         order.reverse()
@@ -982,8 +1149,9 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
                 a = max(b, a + 1)
         out.extend(run)
         k = m
-    if rtl:
-        _same_name_pair(out, texts, units)
+    for atom in component:
+        atom.settled_seen = False  # of an earlier reading, perhaps in another line
+    settled = _same_name_pair(out, texts, units) if rtl else ()
     joined = "".join(texts[x] for x in out).replace("\t", " ")
     text = joined.strip()
     if punctuation is not None:
@@ -991,7 +1159,9 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
         pure_rtl = rtl and not latin_lead and not set(types) & {"L", "EN", "S"}
         for x in out:
             atom = units[x][1]
-            if atom is not None and atom.pdf_punctuation is not None and len(texts[x]) == 1 and 0 <= position < len(text):
+            if x in settled and 0 <= position < len(text):
+                punctuation[position] = texts[x]  # right as it is: a repair of the document's brackets does not turn it again
+            elif atom is not None and atom.pdf_punctuation is not None and len(texts[x]) == 1 and 0 <= position < len(text):
                 # The witness is the mark of a right-to-left run; in a left-to-right one it is as shown.
                 mark = atom.pdf_punctuation if resolved[x] != "L" and (rtl or "R" in types) else other_of_pair(atom.pdf_punctuation)
                 if not rtl and (atom.text in PDF_SIGN_PAIRS or "R" in types):
@@ -1010,17 +1180,18 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
     return text, ("rtl" if rtl else "ltr"), flags
 
 
-def _same_name_pair(out: list[int], texts: list[str], units: list[tuple[str, Atom | None]]) -> bool:
+def _same_name_pair(out: list[int], texts: list[str], units: list[tuple[str, Atom | None]]) -> tuple[int, ...]:
     """The two brackets of a right-to-left line that a producer names by one character ("]לוח Bridge A-2]" for
     "[לוח Bridge A-2]"): the first in reading order opens and the last closes. The only two in the line, no glyph
-    evidence for either, the first with a space or the line's start before it and text straight after it, the last
+    evidence for either (seen after the line was first built, it must agree), the first with a space or the line's start before it and text straight after it, the last
     with text straight before it and a space, a mark or the line's end after it, and words between them: a pair of
-    list labels ("א) ... ב)") hugs its text on its left side only. Changes ``texts`` and says whether it did."""
+    list labels ("א) ... ב)") hugs its text on its left side only. Changes ``texts`` and returns the units it settled."""
     slots = [k for k, x in enumerate(out) if len(texts[x]) == 1 and texts[x] in "()[]"]
     if len(slots) != 2 or texts[out[slots[0]]] != texts[out[slots[1]]]:
-        return False
-    if any(units[out[k]][1] is None or units[out[k]][1].pdf_punctuation for k in slots):
-        return False
+        return ()
+    pair = [units[out[k]][1] for k in slots]
+    if any(atom is None or atom.pdf_punctuation and not atom.settled for atom in pair):
+        return ()
     a, b = slots
     around = [texts[x] for x in out]
     before = around[a - 1] if a else " "
@@ -1028,10 +1199,14 @@ def _same_name_pair(out: list[int], texts: list[str], units: list[tuple[str, Ato
     inside = "".join(around[a + 1:b])
     if not (b - a > 2 and before in (" ", "\t") and around[a + 1] not in (" ", "\t") and around[b - 1] not in (" ", "\t")
             and (after in " .,;:!?\t") and any(ch.isalnum() for ch in inside)):
-        return False
+        return ()
     opener, closer = _SUB_LEVEL_PAIRS[texts[out[a]]]
+    if any(atom.pdf_punctuation not in (None, mark) for atom, mark in zip(pair, (opener, closer))):
+        return ()
     texts[out[a]], texts[out[b]] = opener, closer
-    return True
+    for atom in pair:
+        atom.settled, atom.settled_seen = True, atom.pdf_punctuation is not None
+    return out[a], out[b]
 
 
 def short_paired_rows(rows: list[list[BuiltLine]]) -> bool:
@@ -1288,7 +1463,7 @@ def build_lines(atoms: list[Atom], rtl: bool | None = None, default_rtl: bool | 
                 max(a.x1 for a in ink_atoms),
                 max(a.y1 for a in ink_atoms),
             ]
-            rendered.append(BuiltLine(text, bbox, direction, comp, flags, row_index, slot))
+            rendered.append(BuiltLine(text, bbox, direction, comp, flags, row_index, slot, any(a.settled_seen for a in comp)))
         if rendered:
             built_rows.append(rendered)
     for line in _english_lines([line for row in built_rows for line in row], ltr_document or rtl is False or default_rtl is False):
@@ -1333,6 +1508,7 @@ def carry_latin_context(lines: list[BuiltLine]) -> None:
     for previous, line in zip(lines, lines[1:]):
         if line.direction == "rtl" and continues_latin(previous.text):
             text, _, flags = logical_text(line.atoms, True, latin_lead=True)
+            line.settled_seen = any(a.settled_seen for a in line.atoms)
             if text != line.text:
                 line.text, line.flags = text, flags
 

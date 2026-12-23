@@ -83,6 +83,47 @@ class ContractTest(unittest.TestCase):
         payload["blocks"][0]["checks"] = {"figures_unconfirmed": [{"line": 3, "text": "/2."}]}
         self.assertEqual(validate(payload), [])
 
+    # What a repaired character, a cached field or a font map may hold; all invented.
+    PATH_LIKE_CONTENT = ("/", "//", "/2", "\\", "\\\\", "~", "~/", "C:", "C:/", "C:\\", "file:", "https://example.org/home/a", "/tmp/")
+
+    def test_repaired_characters_are_content_not_paths(self) -> None:
+        # One digit put right to "/" refused the record of the whole file.
+        for value in self.PATH_LIKE_CONTENT:
+            for source, target in ((value, "8"), ("8", value)):
+                with self.subTest(source=source, target=target):
+                    doc = _doc()
+                    repair = {"rule": "font_digit_glyphs", "from": source, "to": target, "count": 1}
+                    doc.blocks[0].repairs = [repair]
+                    doc.blocks[1].repairs = [repair]
+                    payload = doc.to_dict()
+                    self.assertEqual(payload["blocks"][0]["repairs"], [repair])
+                    self.assertEqual(validate(json.loads(doc.to_json())), [])
+
+    def test_field_values_and_font_maps_are_content_not_paths(self) -> None:
+        for value in self.PATH_LIKE_CONTENT:
+            with self.subTest(value=value):
+                doc = _doc()
+                doc.blocks[0].fields = [{"kind": "PAGE", "value": value}]
+                doc.font_maps = [{"rule": "font_private_use_by_ocr", "font": value, "map": {"U+E001": value}}]
+                payload = doc.to_dict()
+                self.assertEqual(payload["font_maps"][0]["map"], {"U+E001": value})
+                self.assertEqual(payload["blocks"][0]["fields"][0]["value"], value)
+
+    def test_other_keys_beside_that_content_are_still_guarded(self) -> None:
+        for path in ("/Users/someone/run", "/tmp/x", "~/run", "C:\\run", "C:/run", "\\\\host\\run", "file:///run", "model in /home/someone/run"):
+            with self.subTest(path=path):
+                payload = _doc().to_dict()
+                payload["blocks"][0]["repairs"] = [{"rule": path, "from": "8", "to": "/", "count": 1, "model": path}]
+                payload["blocks"][0]["fields"] = [{"kind": "PAGE", "value": "1", "source": path}]
+                payload["font_maps"] = [{"rule": path, "font": "Invented", "map": {}, "evidence": {"U+E001": path}}]
+                payload["producer"]["components"]["model"] = path
+                payload["blocks"][0]["tool"] = path
+                payload["unread"] = [{"scope": "document", "reason": "x", "detail": path}]
+                errors = [e for e in validate(payload) if "filesystem path" in e]
+                for where in ("repairs[0].rule", "repairs[0].model", "fields[0].source", "font_maps[0].rule", "font_maps[0].evidence.U+E001",
+                              "components.model", "blocks[0].tool", "unread[0].detail"):
+                    self.assertTrue(any(where in e for e in errors), (where, errors))
+
     def test_number_readings_other_keys_are_still_guarded(self) -> None:
         payload = _doc().to_dict()
         payload["blocks"][0]["checks"] = {"number_readings": [{"first": "7", "second": "7", "model": "/tmp/models/x"}],

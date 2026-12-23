@@ -5,6 +5,7 @@ and a cell that holds ink but cannot be read can be made on purpose.
 """
 
 import io
+import importlib.util
 import json
 import os
 import shutil
@@ -16,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 import heocr
+from tests.synth.ink import word
 from tests.synth.pdf import PdfPage, make_pdf
 from tests.test_plain_reread import without_plain_reread
 
@@ -42,7 +44,7 @@ def scan(cells, *, line_width: int = 3):
     for r, row in enumerate(cells):
         for c, grey in enumerate(row):
             if grey is not None:
-                draw.rectangle([px(XS[c] + 30), px(YS[r] + 12), px(XS[c] + 100), px(YS[r] + 28)], fill=grey)
+                word(draw, [px(XS[c] + 30), px(YS[r] + 12), px(XS[c] + 100), px(YS[r] + 28)], grey, DPI / 72)
     return image
 
 
@@ -131,8 +133,8 @@ class OcrTableTest(unittest.TestCase):
         draw.line((px(100), px(390), px(460), px(390)), fill=0, width=3)
         for x in (220, 340):
             draw.line((px(x), px(302), px(x), px(389)), fill=0, width=3)
-        draw.rectangle((px(128), px(318), px(195), px(334)), fill=40)
-        draw.rectangle((px(370), px(318), px(425), px(334)), fill=60)
+        word(draw, (px(128), px(318), px(195), px(334)), 40, DPI / 72)
+        word(draw, (px(370), px(318), px(425), px(334)), 60, DPI / 72)
         # Unsupported divider ends do not make a table.
         pdf = scanned_pdf(image)
         doc = heocr.extract(pdf, tesseract=FAKE, check_numbers=False)
@@ -212,7 +214,7 @@ class OcrTableTest(unittest.TestCase):
             draw.rectangle([p3(x) - 2, p3(YS[0]), p3(x) + 2, p3(YS[-1])], fill=0)
         for r, row in enumerate(LEVELS):
             for c, grey in enumerate(row):
-                draw.rectangle([p3(XS[c] + 30), p3(YS[r] + 12), p3(XS[c] + 100), p3(YS[r] + 28)], fill=grey)
+                word(draw, [p3(XS[c] + 30), p3(YS[r] + 12), p3(XS[c] + 100), p3(YS[r] + 28)], grey, 300 / 72)
         # One short line of thin strokes, 45 levels under the paper: about 1,600 pixels, under the
         # page-share floor (0.05% of the page, about 4,350) but hundreds in its tiles.
         x = p3(480)
@@ -343,7 +345,7 @@ class OcrTableTest(unittest.TestCase):
 
     def test_a_table_in_an_image_region_is_read_cell_by_cell(self) -> None:
         def text_cells(draw, x0, y0, x1, y1, r, c):
-            draw.rectangle([x0 + px(30), y0 + px(15), x0 + px(100), y0 + px(30)], fill=LEVELS[r][2 - c])
+            word(draw, [x0 + px(30), y0 + px(15), x0 + px(100), y0 + px(30)], LEVELS[r][2 - c], DPI / 72)
 
         doc = heocr.extract(self.region_page(self.region_image(text_cells)), tesseract=FAKE)
         page = doc.pages[0]
@@ -365,7 +367,7 @@ class OcrTableTest(unittest.TestCase):
         from tests.synth.pdf import TextLine, lines_block
 
         def text_cells(draw, x0, y0, x1, y1, r, c):
-            draw.rectangle([x0 + px(30), y0 + px(15), x0 + px(100), y0 + px(30)], fill=LEVELS[r][2 - c])
+            word(draw, [x0 + px(30), y0 + px(15), x0 + px(100), y0 + px(30)], LEVELS[r][2 - c], DPI / 72)
 
         image = self.region_image(text_cells)
         expected = [[TEXTS[g] for g in row] for row in LEVELS]
@@ -411,6 +413,22 @@ class OcrTableTest(unittest.TestCase):
         self.assertEqual(doc.unread, [])
         for actual, expected in zip(table.cells[0][1].bbox, [XS[1], YS[0], XS[2], YS[1]], strict=True):
             self.assertAlmostEqual(actual, expected, delta=1)
+
+    def test_a_blacked_out_cell_is_not_sent_to_ocr(self) -> None:
+        from PIL import ImageDraw
+
+        levels = [list(row) for row in LEVELS]
+        levels[1][1] = None
+        image = scan(levels)
+        ImageDraw.Draw(image).rectangle([px(XS[1] + 20), px(YS[1] + 10), px(XS[2] - 20), px(YS[2] - 10)], fill=40)  # grey 40 reads as a word
+        doc = heocr.extract(scanned_pdf(image), tesseract=FAKE)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual([[c.text for c in row] for row in table.cells], [["שם", "תפקיד", "סכום"], ["ספק א", "", "100"], ["ספק ב", "עובד", "200"]])
+        self.assertEqual(table.cells[1][1].flags, ["redaction_box"])
+        self.assertIn("table_cell_redacted", table.flags)
+        self.assertEqual(self.calls("6|7"), 8)
+        self.assertEqual(doc.unread, [])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
 
     def test_a_row_whose_ink_ocr_cannot_read_is_never_silent(self) -> None:
         # Grey 140 is ink the fake engine cannot read. The middle row has nothing else.
@@ -767,7 +785,7 @@ class OcrTableTest(unittest.TestCase):
         (table,) = [b for b in doc.blocks if b.kind == "table"]
         return doc, table.cells[1][2]
 
-    def half_case(self, heb: str, eng: str | None, half: str, half_conf: str = "60.0", eng_conf: str = "40.0"):
+    def half_case(self, heb: str, eng: str | None, half: str, half_conf: str = "60.0", eng_conf: str = "40.0", **options):
         """Cell 70 read by heb as ``heb``, by the number model as ``eng`` at full resolution and ``half`` at half."""
         texts = {**TEXTS, 70: heb}
         cells = Path(self.tmp.name) / "cells.json"
@@ -777,7 +795,7 @@ class OcrTableTest(unittest.TestCase):
         halves.write_text(json.dumps({"70": half, "100": "200"}), encoding="utf-8")
         env = {"FAKE_CELLS_ENG_HALF": str(halves), "FAKE_CELLS_CONF": eng_conf, "FAKE_CELLS_CONF_HALF": half_conf, "FAKE_CELLS_CONF_HEB": "60.0"}
         with mock.patch.dict(os.environ, env):
-            doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, check_numbers="suspect")
+            doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, check_numbers="suspect", **options)
         (table,) = [b for b in doc.blocks if b.kind == "table"]
         return doc, table.cells[1][2]
 
@@ -794,6 +812,27 @@ class OcrTableTest(unittest.TestCase):
         self.assertEqual(cell.text, "52")
         doc, cell = self.half_case("92", "32", "52", half_conf="90.0")
         self.assertEqual(cell.text, "52")
+
+    @unittest.skipUnless(importlib.util.find_spec("onnxruntime"), "needs the optional heocr[crnn] runtime")
+    def test_the_line_readers_figure_is_doubted_but_not_replaced(self) -> None:
+        # A lone "1" in a tall cell: the line reader read it, and the number model said "4", surely, at half size or at both.
+        from tests.test_crnn_cells import many_from_one
+
+        def cell(eng, line="1"):
+            with mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:
+                reader = many_from_one(constructor.return_value)
+                reader.recognize.return_value, reader.version, reader.sha256 = line, "onnxruntime test", "0" * 64
+                return self.half_case("7", eng, "4", half_conf="95.0", eng_conf="95.0",
+                                      crnn_model="local.onnx", crnn_sha256="0" * 64)[1]
+
+        agreed = cell("1")
+        self.assertEqual(agreed.text, "1")
+        self.assertNotIn("number_read_at_half_resolution", agreed.flags)
+        doubted = cell("4")
+        self.assertEqual(doubted.text, "1")
+        self.assertIn("number_disagreement", doubted.flags)
+        self.assertEqual([reading["text"] for reading in doubted.readings][:2], ["1", "4"])
+        self.assertEqual(cell("4", line="ו").text, "4")  # with no figure of its own, it is still helped
 
     def test_an_unsupported_half_resolution_reading_is_not_taken(self) -> None:
         doc, cell = self.half_case("92", "32", "52", half_conf="60.0")

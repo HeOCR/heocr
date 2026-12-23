@@ -1,6 +1,7 @@
 import io
 import unittest
 import zipfile
+from dataclasses import replace
 
 import heocr
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
@@ -54,6 +55,34 @@ class TableContinuationsTest(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(joined.to_xlsx())) as file:
             self.assertNotIn("xl/worksheets/sheet2.xml", file.namelist())
             self.assertEqual(file.read("xl/worksheets/sheet1.xml").decode().count("קטגוריה"), 1)
+
+    def word_tables(self, doc):
+        return [[[cell.text for cell in row] for row in b.cells] for b in heocr.extract(doc.to_docx()).blocks if b.kind == "table"]
+
+    def test_markdown_and_word_write_the_joined_table_once(self):
+        data = sample()
+        base = heocr.extract(data, ocr=False)
+        joined = heocr.extract(data, ocr=False, join_tables=True)
+        self.assertEqual(base.markdown.count("|---|---|---|"), 2)
+        self.assertEqual(joined.markdown.count("|---|---|---|"), 1)
+        rows = [line for line in joined.markdown.splitlines() if line.startswith("| ")]
+        self.assertEqual(rows, ["| פריט | קטגוריה | כמות |", "| סגול | אור | 2 |", "| ירוק | צל | 9 |", "| צהוב | צל | 4 |", "| אדום | אור | 7 |"])
+        self.assertLess(joined.markdown.index("<!-- page 2 -->"), joined.markdown.index("table above goes on here"))
+        self.assertEqual([len(table) for table in self.word_tables(base)], [3, 3])
+        self.assertEqual([len(table) for table in self.word_tables(joined)], [5])
+
+    def test_row_cut_by_the_page_is_one_row(self):
+        doc = heocr.extract(make_pdf([form_part(160, FIRST), form_part(803, SECOND)]), ocr=False, join_tables=True)
+        first, second = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual(second.checks["table_continuation"]["part"], 1)
+        self.assertEqual(doc.markdown.count("| פירוט הבדיקה |"), 1)
+        second.flags = [*second.flags, "table_row_continuation"]  # as a row whose lines go on over the page
+        first.cells[-1][0].note_refs = [{"kind": "footnote", "id": "1", "offset": 5}]
+        second.cells[0][0].note_refs = [{"kind": "footnote", "id": "2", "offset": 6}]
+        self.assertIn("| פירוט[^1] הבדיקה<br>פריטים[^2] חסרים | 0 | נבדק במחסן |", doc.markdown)
+        self.assertEqual([len(table) for table in self.word_tables(doc)], [5])
+        self.assertEqual((first.cells[-1][0].text, second.cells[0][0].text), ("פירוט הבדיקה", "פריטים חסרים"))  # the record keeps its parts
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
 
     def test_running_title_and_folio_between_matching_fragments(self):
         def furniture(n):
@@ -331,6 +360,72 @@ class ScanTablePartsTest(unittest.TestCase):
         self.assertIsNone(self.compatible(self.part(40, header), self.part(62, header, scanned=False, page=1)))
         # Too far apart even for scans.
         self.assertIsNone(self.compatible(self.part(40, header), self.part(80, header, page=1)))
+
+    def test_an_edge_two_cells_share_counts_once(self):
+        """On an askew page each cell has a box of its own, so neighbours' edges lie a hair apart."""
+        numbers = ("5", "כן", "")
+        earlier, later = self.part(40, numbers, scanned=False), self.part(40, numbers, scanned=False, page=1)
+        for row in later.cells:
+            for col, cell in enumerate(row[1:], 1):
+                cell.bbox[0] += .4 * col
+        self.assertEqual(self.compatible(earlier, later), "columns")
+        # A real gap between the cells is not one shared edge.
+        for row in later.cells:
+            row[1].bbox[0] += 12
+        self.assertIsNone(self.compatible(earlier, later))
+
+    def test_a_last_row_under_a_merged_cell_takes_its_columns_from_the_row_above(self):
+        numbers = ("5", "כן", "")
+        earlier, later = self.part(40, numbers, scanned=False), self.part(40, numbers, scanned=False, page=1)
+        earlier.cells[1][0] = replace(earlier.cells[1][0], text="", bbox=None, flags=["merged_above"])
+        earlier.cells[0][0].rowspan = 2
+        self.assertEqual(self.compatible(earlier, later), "columns")
+
+    def test_a_footer_of_several_lines_on_both_pages_does_not_stop_the_join(self):
+        from types import SimpleNamespace
+
+        from heocr.contract import Block, Page
+        from heocr.pdf.table_continuations import mark
+
+        def linked(second_footer, first_footer="עמוד 1 מתוך 2\nרחוב הדוגמה 5\nטלפון 000"):
+            header, pages, blocks = ("שאלה", "תשובה", "הערה"), [], []
+            for n, footer in enumerate((first_footer, second_footer)):
+                part = self.part(40, header, scanned=False, page=n)
+                part.cells.append([replace(cell, bbox=[*cell.bbox[:1], 160, cell.bbox[2], 190]) for cell in part.cells[1]])
+                if n == 0:  # the first part ends at the foot of its page
+                    for cell in (c for row in part.cells for c in row):
+                        cell.bbox = [cell.bbox[0], cell.bbox[1] + 560, cell.bbox[2], cell.bbox[3] + 560]
+                part.bbox = [40, part.cells[0][0].bbox[1], 550, part.cells[-1][0].bbox[3]]
+                pages.append(Page(n, **self.PAGE))
+                blocks += [part, Block("text", source="ocr", page=n, bbox=[95, 780, 492, 818], text=footer)]
+            mark(SimpleNamespace(pages=pages, blocks=blocks))
+            return [b for b in blocks if "table_continuation" in b.flags]
+
+        self.assertEqual(len(linked("עמוד 2 מתוך 2\nרחוב הדוגמה 5\nטלפון 000")), 2)
+        # Read a little differently on the second scan, but long and in the same place.
+        self.assertEqual(len(linked("עמוד 2 מתוך 2\nרחוב הדוגמה הארוכה 5, קומה שנייה\nטלפון: 000",
+                                    "עמוד 1 מתוך 2\nרחוב הדוגמה הארוכה 5, קומה שנייה\nטלפון 000")), 2)
+        self.assertEqual(linked("הערה חדשה\nשאינה\nכותרת תחתונה"), [])
+
+    def test_many_columns_run_on_past_a_footer_without_a_header(self):
+        from types import SimpleNamespace
+
+        from heocr.contract import Block, Cell, Page
+        from heocr.pdf.table_continuations import mark
+
+        def linked(columns):
+            pages, blocks, xs = [], [], [40 + 510 * i / columns for i in range(columns + 1)]
+            for n, top in enumerate((660, 60)):
+                cells = [[Cell(str(10 * n + r) if c == 0 else "פריט", bbox=[xs[c], top + 30 * r, xs[c + 1], top + 30 * r + 30])
+                          for c in range(columns)] for r in range(3)]
+                pages.append(Page(n, **self.PAGE))
+                blocks += [Block("table", source="ocr", page=n, bbox=[40, top, 550, top + 90], direction="rtl", cells=cells),
+                           Block("text", source="ocr", page=n, bbox=[95, 780, 492, 805], text=f"{n + 28}\nהצהרת החותם")]
+            mark(SimpleNamespace(pages=pages, blocks=blocks))
+            return [b.checks["table_continuation"].get("basis") for b in blocks if "table_continuation" in b.flags]
+
+        self.assertEqual(linked(5), [None, "columns"])
+        self.assertEqual(linked(3), [])
 
     def test_a_header_read_a_little_differently(self):
         self.assertEqual(self.compatible(self.part(40, ("שאלה", "תשובה", "הערה")),

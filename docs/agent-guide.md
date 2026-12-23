@@ -73,7 +73,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `dpi_assumed`, `image_downscaled` | Image DPI was assumed or the image downscaled; check OCR and coordinates. With `dpi_from_paper_size` too, the DPI is the one at which the image is an A4 or Letter sheet. |
 | `page_size_corrected` | The PDF's stated page size could not be right; sizes and boxes are in a plausible one. Scale the boxes by `signals.page_size_corrected.stated_size` to draw them on the original. |
 | `pdf_page_unreadable` | The page could not be loaded or rendered and has no text; inspect `unread`. |
-| `page_rotated`, `text_sideways_on_screen`, `rotated_text_read`, `rotated_text_not_read`, `text_outside_page` | Rotation or text outside the displayed page affected reading; inspect the original and `unread`. |
+| `page_rotated`, `text_sideways_on_screen`, `rotated_text_read`, `rotated_text_not_read`, `text_outside_page`, `text_clipped_off` | Rotation, or text outside the displayed page or its clipping, affected reading; inspect the original and `unread`. |
 | `lone_surrogates_replaced` | Invalid Unicode surrogates were replaced; inspect the source text. |
 | `reading_order_invalid_geometry`, `reading_order_unresolved_columns`, `reading_order_row_major_unverified`, `reading_order_column_major_unverified` | Geometry or column order is uncertain; compare the order with the page. |
 | `columns_were_page_furniture`, `columns_were_site_menu` | Apparent columns were classified as page furniture or site navigation; check roles if order matters. |
@@ -120,6 +120,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `nested_table`, `image_not_read`, `hidden_text_dropped`, `white_text_dropped` | Nested or hidden content was flattened or omitted; inspect the source. |
 | `ocr_failed`, `ocr_empty_with_ink`, `faint_ink_read` | OCR failed, found no text despite ink, or read faint ink; verify the cell. |
 | `layer_empty_with_ink`, `empty_no_ink` (table flag `table_cell_ink_unread`) | In a ruled grid found in the image of a page under an OCR layer, an empty cell has ink the layer has no text for (verify it), or is blank paper. A printed 0 is text, never empty. |
+| `redaction_box` on a cell (table flag `table_cell_redacted`) | The cell is blacked out in the image. With no text, report it as redacted, never as blank or missing; do not try to read it. With text, only part of the cell is covered. |
 | `table_cell_unconfirmed`, `table_cell_sign_unconfirmed`, `table_cell_garbled`, `table_cell_not_a_number` | OCR cell readings are uncertain, garbled, or nonnumeric in a numeric column; inspect `readings`, `unread`, and source. |
 | `number_disagreement`, `number_read_by_number_model`, `number_read_at_half_resolution` | Number readings disagreed, or a number model or lower-resolution retry supplied the reading; inspect `readings` and verify. |
 
