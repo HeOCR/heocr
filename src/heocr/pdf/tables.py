@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from heocr import repairs
 from heocr.contract import Block, Cell
 from heocr.pdf.celldates import drawn_date
-from heocr.pdf.lines import Atom, build_lines, carry_latin_context, logical_text, rows as _text_rows
+from heocr.pdf.lines import Atom, build_lines, carry_latin_context, logical_text, rows as _text_rows, visual_words
 
 TOOL = "heocr.pdf"
 AMOUNT_UNITS = frozenset("₪$€£%‰")
@@ -592,6 +592,42 @@ def _release_unruled_body(table: Table, inside: list[Atom]) -> Table:
     return Table([table.bbox[0], table.bbox[1], table.bbox[2], top], table.rows[:-1], [*table.flags, "table_body_unruled"], table.xs, table.ink)
 
 
+def _split_number_body(table: Table, inside: list[Atom]) -> Table:
+    """A statistics table can draw its column lines in the header only and its row lines beside the row labels only. Its body
+    then closes as one merged cell that holds every number. Where such a cell holds nothing but numbers, at least two rows and
+    two columns of them, and each stands alone in one row and one column of the grid, its cells are the grid's."""
+    if table.ink is not None or not table.xs or "tableformer_proposed" in table.flags:
+        return table
+    bounds = [next(((c["box"][1], c["box"][3]) for c in row if c["box"] and c["rowspan"] == 1), None) for row in table.rows]
+    split = False
+    rows = [list(row) for row in table.rows]
+    for r, row in enumerate(table.rows):
+        for cell in row:
+            if cell["placeholder"] or cell["rowspan"] < 2 or cell["colspan"] < 2:
+                continue
+            ys, first, last = bounds[r:r + cell["rowspan"]], cell["col"], cell["col"] + cell["colspan"]
+            if None in ys or last >= len(table.xs):
+                continue
+            held = set()
+            for word in visual_words([a for a in inside if _within(a, cell["box"], 0.0)]):
+                x0, x1 = min(a.x0 for a in word), max(a.x1 for a in word)
+                middle = sum(a.y0 + a.y1 for a in word) / (2 * len(word))
+                at = (next((i for i, (y0, y1) in enumerate(ys) if y0 <= middle < y1), None),
+                      next((c for c in range(first, last) if table.xs[c] - INSIDE <= x0 and x1 <= table.xs[c + 1] + INSIDE), None))
+                if None in at or at in held or not _BARE_NUMBER.match("".join(a.text for a in word)):
+                    held = set()
+                    break
+                held.add(at)
+            if len({i for i, _ in held}) < 2 or len({c for _, c in held}) < 2:
+                continue
+            split = True
+            for i, (y0, y1) in enumerate(ys):
+                rows[r + i] = sorted([c for c in rows[r + i] if not first <= c["col"] < last] + [
+                    {"box": [table.xs[c], y0, table.xs[c + 1], y1], "colspan": 1, "rowspan": 1, "placeholder": False, "col": c}
+                    for c in range(first, last)], key=lambda c: c["col"])
+    return Table(table.bbox, rows, [*table.flags, "table_number_body_split"], table.xs, table.ink) if split else table
+
+
 def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: bool, repairs_on: bool = True) -> tuple[list[Block], list[Atom], int, int, list[list[float]]]:
     """(table blocks, the atoms left for lines, characters placed in cells, grids rejected, each block's column positions)."""
     remaining = list(atoms)
@@ -605,7 +641,7 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
         inside = [a for a in remaining if _within(a, table.bbox, 0.0)]
         if not any(not a.is_space for a in inside):
             continue  # a frame or a drawing, not a table of this layer's text
-        table = _release_unruled_body(table, inside)
+        table = _split_number_body(_release_unruled_body(table, inside), inside)
         inside = [a for a in inside if _within(a, table.bbox, 0.0)]
         proposed = "tableformer_proposed" in table.flags
         if not proposed and _crosses_text(table, inside):
