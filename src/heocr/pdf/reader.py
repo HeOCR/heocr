@@ -3378,7 +3378,9 @@ def _found_on_scan(doc: Document, image) -> list:
     flags = list(doc.flags)
     detector = pieces.detector_for(doc)
     if detector is None:
-        doc.flags[:] = flags
+        if len(doc.flags) > len(flags):  # tried just now: a photo further on tries again, and says so
+            doc.flags[:] = flags
+            doc._ocr_engines.pop(("photo_detector",), None)
         return []
     return detector.find(image)
 

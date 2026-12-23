@@ -7,6 +7,7 @@ lines above it start. A line already read changes in one case: it is a part of a
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
 from difflib import SequenceMatcher
 import re
@@ -24,6 +25,7 @@ COVERED = 0.5  # of a piece's length runs through lines already read, at most, f
 INSIDE = 0.15  # of a line's height at its top and bottom does not count: boxes of pointed lines reach into their neighbours'
 LIKE_LINES = (0.5, 2.0)  # a piece is this high against the lines read, by the detector's own heights
 LEVEL = 0.05  # radians: the pieces of a scan's lines lean this much, at most
+WIDER = 1.5  # times as wide as a skipped line and its other neighbour: a heading or a note across columns
 SAME_COLUMN = 0.5  # of the narrower of two lines is over the other, in one column
 MAX_FOUND = 40  # skipped lines on a page
 MIN_LETTERS = 6
@@ -33,6 +35,7 @@ SAME_PART = 0.75  # of that line's letters stand in the skipped line's reading i
 MIN_CONFIDENCE = 77  # Tesseract's mean for the line, or ...
 READER_SURE = 0.80  # ... the line reader's
 _HEBREW = re.compile(r"[\u05d0-\u05ea]")
+_NUMBER = re.compile(r"\d+|[A-Za-z]+")
 
 
 def _runs_through(box, line) -> bool:
@@ -81,33 +84,62 @@ def skipped(found, lines, width) -> list:
 
 
 def _parts(line, native) -> list | None:
-    """The indices of the lines already read that are parts of ``line``; None when one runs through it and is something else."""
+    """The indices of the lines already read that are parts of ``line``; None when one runs through it and is something else, or
+    has a number or a foreign word that ``line`` has not."""
     letters, out = "".join(_HEBREW.findall(line.text)), []
+    others = Counter(_NUMBER.findall(line.text))
     for i, old in enumerate(native):
-        if covered(line.bbox, [old.bbox]) < PART:
+        large = covered(line.bbox, [old.bbox]) >= PART
+        if not large and covered(old.bbox, [line.bbox]) <= COVERED:
             continue
         part = "".join(_HEBREW.findall(old.text))
         same = sum(m.size for m in SequenceMatcher(None, part, letters, autojunk=False).get_matching_blocks())
-        if not part or len(part) >= len(letters) or same < SAME_PART * len(part):
+        numbers = Counter(_NUMBER.findall(old.text))
+        if (part or numbers and not large) and len(part) < len(letters) and same >= SAME_PART * len(part) and numbers <= others:
+            out.append(i)
+        elif large:
             return None
-        out.append(i)
     return out
 
 
-def slot(box, lines) -> int | None:
-    """The index in ``lines`` a skipped line belongs at: after the line above it in its column, or before the one below it."""
-    middle = (box[1] + box[3]) / 2
+def slot(box, lines) -> tuple[int, bool] | None:
+    """Where in ``lines`` a skipped line belongs: the index, and whether it is that of the line below it in its column, which it
+    goes before, and not one past the line above it."""
+    middle, width = (box[1] + box[3]) / 2, box[2] - box[0]
     above, below = [], []
     for i, line in enumerate(lines):
         b = line.bbox
         over = min(box[2], b[2]) - max(box[0], b[0])
-        if over < SAME_COLUMN * min(box[2] - box[0], b[2] - b[0]):
+        if over < SAME_COLUMN * min(width, b[2] - b[0]):
             continue
         at = (b[1] + b[3]) / 2
         (above if at < middle else below).append((abs(at - middle), i))
-    if above and (not below or min(above)[0] <= 1.5 * min(below)[0]):
-        return min(above)[1] + 1
-    return min(below)[1] if below else None
+    if not above or not below:
+        return (min(above)[1] + 1, False) if above else (min(below)[1], True) if below else None
+    (up, before), (down, after) = min(above), min(below)
+    if after != before + 1:
+        # Other lines are read between the two: a heading over two columns, or a note under them, says nothing of the column.
+        upper, lower = (lines[i].bbox[2] - lines[i].bbox[0] for i in (before, after))
+        if upper > WIDER * max(width, lower):
+            return after, True
+        if lower > WIDER * max(width, upper):
+            return before + 1, False
+    return (before + 1, False) if up <= 1.5 * down else (after, True)
+
+
+def _in_order(extras) -> list:
+    """Skipped lines that stand at one index: first those that end a column, then those that begin the next, each from the top
+    down, and the pieces of one line from the right."""
+    out = []
+    for begins in (False, True):
+        rows = []
+        for line in sorted((line for first, line in extras if first == begins), key=lambda line: line.bbox[1] + line.bbox[3]):
+            if rows and _runs_through(line.bbox, rows[-1][0].bbox):
+                rows[-1].append(line)
+            else:
+                rows.append([line])
+        out += [line for row in rows for line in sorted(row, key=lambda line: -line.bbox[2])]
+    return out
 
 
 def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, line_reader=None):
@@ -142,23 +174,30 @@ def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, li
         if len(_HEBREW.findall(line.text)) < least[i] or i in unsure and i not in vouched:
             continue
         parts = _parts(line, native)
-        at = None if parts is None else parts[0] if parts else slot(line.bbox, native)
-        if at is None:
+        place = None if parts is None else (parts[0], False) if parts else slot(line.bbox, native)
+        if place is None:
             continue
+        at, begins = place
         gone.update(parts)
-        near = native[at - 1] if at and _follows(line, native[at - 1]) else native[min(at, len(native) - 1)]
-        insertions.setdefault(at, []).append(replace(line, paragraph=near.paragraph))
+        after = at and (_follows(line, native[at - 1])
+                        or not (parts or begins) and (at == len(native) or not _over(line, native[at])))
+        near = native[at - 1 if after else at]
+        insertions.setdefault(at, []).append((begins, replace(line, paragraph=near.paragraph)))
     if not insertions:
         return result
     lines = []
     for i in range(len(native) + 1):
-        lines += sorted(insertions.get(i, ()), key=lambda extra: extra.bbox[1])
+        lines += _in_order(insertions.get(i, ()))
         lines += [] if i in gone else native[i:i + 1]
     return OcrResult(lines, result.line_model_sha256)
 
 
+def _over(line, below) -> bool:
+    """Whether ``below`` stands under ``line`` in its column."""
+    over = min(line.bbox[2], below.bbox[2]) - max(line.bbox[0], below.bbox[0])
+    return over >= SAME_COLUMN * min(line.bbox[2] - line.bbox[0], below.bbox[2] - below.bbox[0]) and below.bbox[1] > line.bbox[1]
+
+
 def _follows(line, before) -> bool:
     """Whether ``before`` is the line right above ``line`` in its column."""
-    over = min(line.bbox[2], before.bbox[2]) - max(line.bbox[0], before.bbox[0])
-    return (over >= SAME_COLUMN * min(line.bbox[2] - line.bbox[0], before.bbox[2] - before.bbox[0])
-            and before.bbox[1] < line.bbox[1] and line.bbox[1] - before.bbox[3] < line.bbox[3] - line.bbox[1])
+    return _over(before, line) and line.bbox[1] - before.bbox[3] < line.bbox[3] - line.bbox[1]
