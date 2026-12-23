@@ -77,6 +77,49 @@ class TableTurnTest(unittest.TestCase):
             self.assertAlmostEqual(doc.pages[0].width, 640 * .24, delta=.1)
             self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    def test_a_sure_quarter_turn_needs_no_numbers(self):
+        image, engine = numeric_sheet(), Mock(hebrew_page=None)
+        weak = result(confidence=10)
+        for readings, turn, sure in (([weak, weak, result("words"), weak], None, [90]),
+                                     ([weak, weak, result("words", count=8), weak], None, []),
+                                     ([result("words", count=12), weak, result("words"), weak], None, []),
+                                     ([weak, result("words"), weak, weak], None, []),
+                                     ([weak, weak, weak, result()], 270, [270])):
+            engine.recognize.side_effect = readings
+            found = []
+            self.assertEqual(table_turns.numeric_turn(engine, image, 300, lambda: False, found), turn)
+            self.assertEqual(found, sure)
+
+    def test_numbers_stand(self):
+        def table(*texts):
+            return Mock(kind="table", cells=[[Mock(text=text) for text in texts]])
+
+        self.assertTrue(table_turns.numbers_stand([table("1,234", "5.6%", "", "שם")]))
+        self.assertTrue(table_turns.numbers_stand([table(*["7"] * 8, *["שם"] * 40)]))
+        self.assertFalse(table_turns.numbers_stand([table("0 יש", ":", "12", "שם", "ג")]))
+        self.assertFalse(table_turns.numbers_stand([Mock(kind="text", cells=[])]))
+
+    def test_a_sure_turn_is_read_again_unless_the_page_stands(self):
+        def probe(engine, image, dpi, stop, sure=None):
+            sure.append(270)
+
+        body = BytesIO()
+        orientation.turned(numeric_sheet(), 90).save(body, "PNG", dpi=(300, 300))
+        for stands, options, expected in ((False, {}, 270), (True, {}, None), (False, {"ocr_try_turns": False}, None)):
+            engine = Mock(lang="heb", psm=3, version="invented", route=None, failures=0)
+            engine.recognize.return_value = result()
+            with patch("heocr.pdf.reader.engine_for", return_value=engine), \
+                 patch("heocr.pdf.numeric_grid.candidate", return_value=True), \
+                 patch("heocr.pdf.numeric_grid.reconstruct", return_value=None), \
+                 patch("heocr.pdf.scantables.page_boxes", return_value=[]), \
+                 patch("heocr.ocr.table_turns.numbers_stand", return_value=stands), \
+                 patch("heocr.ocr.table_turns.numeric_turn", side_effect=probe):
+                doc = heocr.extract(body.getvalue(), check_numbers=False, **options)
+            self.assertEqual(doc.pages[0].signals.get("ocr_page_turn_degrees"), expected)
+            self.assertEqual("ocr_page_turned" in doc.pages[0].flags, expected is not None)
+            self.assertAlmostEqual(doc.pages[0].width, 640 * .24, delta=.1)
+            self.assertEqual(heocr.validate(doc.to_dict()), [])
+
     def test_options(self):
         self.assertTrue(_parser().parse_args(["--ocr-table-turns", "scan.pdf"]).ocr_table_turns)
         with self.assertRaisesRegex(ValueError, "ocr_table_turns needs OCR"):
