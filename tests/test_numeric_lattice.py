@@ -12,7 +12,9 @@ import numpy as np
 
 import heocr
 from heocr.cli import _parser
+from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf import numeric_lattice as lattice
+from heocr.pdf.ocrrows import Piece
 from scripts.fit_numeric_lattice import train
 from tests.synth.numeric_scan import numeric_sheet
 from tests.test_numeric_grid import rows
@@ -81,6 +83,49 @@ class LatticeTest(unittest.TestCase):
                 [id(word) for line in result.lines for word in line.words],
                 [id(word) for row in table.rows for cell in row for piece in cell for word in piece.words],
             )
+
+    def test_a_hebrew_table_starts_at_its_row_names_or_years(self):
+        # The model says left to right each time.
+        model = lattice.load(self.path, self.write(linear(-1)))
+        title = OcrLine("לוח מספרים לדוגמה בעברית", [20, 0, 900, 12], words=[OcrWord("לוח מספרים לדוגמה בעברית", [20, 0, 900, 12], 94)])
+        for name, side, other, page, expected in (
+            ("year", -1, None, [title], True), ("שורה", -1, None, [title], True),
+            ("year", 0, None, [title], False),  # its years on the left
+            ("שורה", -1, "Row", [title], False),  # names in both languages
+            ("שורה", -1, "שורה", [title], False),  # names on both sides
+            ("year", -1, None, [], False),  # nothing says the page is in Hebrew
+            (None, -1, None, [title], False),
+        ):
+            with self.subTest(name=name, side=side, other=other, title=bool(page)):
+                result = rows()
+                for r, line in enumerate(result.lines):
+                    if name:
+                        line.words[side].text = str(1990 + r) if name == "year" else name
+                    if other:
+                        line.words[0].text = other
+                result.lines += page
+                table, rtl = lattice.refine(result, numeric_sheet(), model, lambda: False)
+                self.assertEqual(rtl, expected)
+                self.assertEqual(table.cell_boxes[0][0][0] > table.cell_boxes[0][-1][0], expected)
+                if expected:
+                    self.assertEqual(table.rows[5][0][0].words[0].text, result.lines[5].words[-1].text)
+
+    def test_notes_and_titles_do_not_hide_where_the_row_names_stand(self):
+        def cell(text):
+            words = [OcrWord(text, [0, 0, 10, 10], 94)] if text else []
+            line = OcrLine(text, [0, 0, 10, 10], words=words)
+            return [Piece(line, words)] if words else []
+
+        figures = [["12.5", "340", str(year)] for year in range(2001, 2005)]
+        notes = [["הערה ארוכה מתחת ללוח", "", ""]] * 6
+        for grid, expected in ((figures + notes, True), (notes, False), (figures[:2] + notes, False),
+                               ([row[::-1] for row in figures] + notes, False)):
+            cells = [[cell(text) for text in row] for row in grid]
+            page = OcrResult([piece.line for row in cells for c in row for piece in c])
+            self.assertEqual(lattice.hebrew_from_the_right(cells, page), expected)
+        english = OcrResult([*page.lines, OcrLine("Notes", [0, 0, 9, 9], words=[OcrWord("Notes to the table", [0, 0, 9, 9], 94)])])
+        cells = [[cell(text) for text in row] for row in figures]
+        self.assertFalse(lattice.hebrew_from_the_right(cells, english))
 
     def test_right_and_decimal_anchors(self):
         words = [

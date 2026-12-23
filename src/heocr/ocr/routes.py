@@ -229,13 +229,16 @@ def detect_pointed(doc, page_count, read_page) -> None:
 
     Runs only when the caller left the default model. Sustained marks in the sample switch the whole document, letters
     too, to the pointed model when it is installed. A document that is not switched keeps the default model, and with
-    the pointed line reader here each of its pages is probed as it is read (``crnn.pointed_page``). Without that reader
+    the pointed line reader here each of its pages is probed as it is read (``crnn.pointed_page``); an earlier release's
+    reader is updated for that when the first page needs it (``crnn._pointed_reader_path``). Without that reader
     and without the pointed model, the route record suggests the pointed one instead."""
     settings = doc._ocr_settings
     if not settings:
         return
     evidence = pointed_evidence(doc, page_count, read_page)
-    if not pointed_line_reader_here():
+    from heocr.models import older_pointed_reader_here
+
+    if not pointed_line_reader_here() and not older_pointed_reader_here():  # with an earlier one the first page that needs it fetches its successor
         doc._pointed_pass = False
     if evidence is None:
         return

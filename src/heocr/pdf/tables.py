@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from heocr import repairs
 from heocr.contract import Block, Cell
 from heocr.pdf.celldates import drawn_date
-from heocr.pdf.lines import Atom, build_lines, carry_latin_context, logical_text, rows as _text_rows
+from heocr.pdf.lines import Atom, build_lines, carry_latin_context, logical_text, rows as _text_rows, visual_words
 
 TOOL = "heocr.pdf"
 AMOUNT_UNITS = frozenset("₪$€£%‰")
@@ -50,6 +50,8 @@ COVER = 0.6  # a boundary exists when a ruling covers this share of the cell edg
 MIN_GAP = 6.0  # pt: grid lines closer than this are one line (cells drawn as separate boxes double each border)
 FULL_ROW = 0.8  # row by row: a band boundary is a ruling across this share of the table's width
 UNRULED_BODY_LINES = 5  # a ruled row holding this many text rows in a column has no row rulings: its rows are unruled
+CONTINUATION = 0.75  # of the usual gap between rows: a lone line closer to the row above goes on with its cell (as in ``columns``)
+RUN_GAP = 0.6  # of a letter box's height: words closer than this on a line are one phrase
 _BARE_NUMBER = re.compile(r"^[(+−-]?\d[\d,.:/]*%?\)?$|^[-–−.]{1,3}$")
 INSIDE = 1.0  # pt: a character belongs to a cell when its centre is this far inside or more
 THIN_FILL = 4.0  # pt: a filled, unstroked subpath at most this thick is a border; a thicker one is shading
@@ -70,6 +72,8 @@ class Table:
     xs: list[float] = field(default_factory=list)  # the grid's column positions, left to right
     # A grid found in the page image under someone's OCR layer: that image's ink, to check the layer's words against.
     ink: object | None = field(default=None, repr=False, compare=False)
+    # Where a character counts as standing, by its id: a phrase that runs over a column line stays whole in one cell.
+    points: dict[int, tuple[float, float]] = field(default_factory=dict, repr=False, compare=False)
 
 
 @dataclass
@@ -548,6 +552,17 @@ def _rows_independent(hs: list[Rule], vs: list[Rule], xs: list[float], ys: list[
         for c, (x0, x1) in enumerate(zip(cuts, cuts[1:])):
             span = sum(1 for x in xs if x0 - MIN_GAP <= x < x1 - MIN_GAP)
             row.append({"box": [x0, top, x1, bottom], "colspan": max(span, 1), "rowspan": 1, "placeholder": False, "col": xs.index(min(xs, key=lambda v: abs(v - x0)))})
+        for y in (y for y in ys if top + MIN_GAP < y < bottom - MIN_GAP):
+            covered = [k for k, (x0, x1) in enumerate(zip(cuts, cuts[1:])) if _covered(hs, y, x0, x1)]
+            groups: list[list[int]] = []
+            for k in covered:
+                if groups and groups[-1][1] == k - 1 and not _covered(vs, cuts[k], top, y) and _covered(hs, y, cuts[k] - SNAP, cuts[k] + SNAP):
+                    groups[-1][1] = k
+                else:
+                    groups.append([k, k])
+            if groups := [g for g in groups if g[1] > g[0]]:
+                row[0]["under"] = (y, covered, groups)
+                break
         rows.append(row)
     if len(rows) < 1 or max(len(r) for r in rows) < 2:
         return Table([left, ys[0], right, ys[-1]], [], ["table_grid_unresolved"])
@@ -589,7 +604,332 @@ def _release_unruled_body(table: Table, inside: list[Atom]) -> Table:
     # A body of rows carries values: at least half its text lines hold a digit. Side-by-side wrapped text does not.
     if 2 * sum(any(ch.isdigit() for ch in t) for t in texts) < len(texts):
         return table
-    return Table([table.bbox[0], table.bbox[1], table.bbox[2], top], table.rows[:-1], [*table.flags, "table_body_unruled"], table.xs, table.ink)
+    return Table([table.bbox[0], table.bbox[1], table.bbox[2], top], table.rows[:-1], [*table.flags, "table_body_unruled"], table.xs, table.ink, table.points)
+
+
+def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
+    """Statistics tables rule their columns and their header but not their body's rows: the body closes as one tall row. Its
+    frame says where it ends and its columns are known, so each of its text lines is a row. Only for a body of numbers: at
+    least ``UNRULED_BODY_LINES`` text lines, half of them with bare numbers in two columns or more. A cell that spans columns
+    of the header is cut at them; a heading that crosses one, a year alone on its line too, stays whole in its own row. A
+    row of numbers that crosses one says the columns are not those of the header: the table stays as it was. A row with more
+    ruled rows below it is cut only if it has no label of its own: a timetable's row holds many lines and is one row."""
+    if table.ink is not None or not table.xs or "tableformer_proposed" in table.flags:
+        return table
+    out, cut, points, seen = [], False, {}, set()
+    for row in table.rows:
+        lines = _body_lines(table, row, inside)
+        if not lines or row is not table.rows[-1] and _one_label(table, lines):
+            out.append(row)
+            continue
+        cut = True
+        seen.update(id(a) for line in lines for word in line for a in word)
+        middles = [sum(a.y0 + a.y1 for w in line for a in w) / (2 * sum(map(len, line))) for line in lines]
+        heads = _row_heads(table, lines)
+        starts = [k for k, head in enumerate(heads) if head]
+        edges = [row[0]["box"][1], *((middles[k - 1] + middles[k]) / 2 for k in starts[1:]), row[0]["box"][3]]
+        made: list[list[dict]] = [[] for _ in starts]
+        for cell in row:
+            first, last = cell["col"], cell["col"] + cell["colspan"]
+            columns = list(zip(range(first, last), table.xs[first:], table.xs[first + 1:]))
+
+            def fits(words):
+                return any(x0 - INSIDE <= words[0][0].x0 and words[-1][-1].x1 <= x1 + INSIDE for _, x0, x1 in columns)
+
+            mine = [_runs([w for w in line if cell["box"][0] <= _middle(w) < cell["box"][2]]) for line in lines]
+            if not all(fits(run) for line, runs in zip(lines, mine) if len(line) > 1 for run in runs if len(run) == 1 and _bare(run[0])):
+                return table
+            grouped = [[run for runs in mine[a:b] for run in runs] for a, b in zip(starts, [*starts[1:], len(lines)])]
+            for (y0, y1), runs, cells in zip(zip(edges, edges[1:]), grouped, made):
+                # A row of figures keeps its columns when its label runs into one of them; the label is made whole below.
+                whole = not all(map(fits, runs)) and sum(_bare(word) for run in runs for word in run) < 2
+                cells += [{"box": [x0, y0, x1, y1], "colspan": span, "rowspan": 1, "placeholder": False, "col": c, "unruled": True}
+                          for c, span, x0, x1 in ([(first, cell["colspan"], cell["box"][0], cell["box"][2])] if whole else [(c, 1, x0, x1) for c, x0, x1 in columns])]
+        for a, b, cells in zip(starts, [*starts[1:], len(lines)], made):
+            y0, y1 = cells[0]["box"][1], cells[0]["box"][3]
+            out.append(_phrases_whole(table.xs, cells, lines[a:b], points))
+            # A mark that stands high or low goes with its line, not to the row its own place is in. A letter on a column
+            # line, or so near one that no cell would have it, goes to the cell its middle is in.
+            for atom in (atom for line in lines[a:b] for word in line for atom in word if id(atom) not in points):
+                box = next((c["box"] for c in out[-1] if c["box"][0] <= atom.cx < c["box"][2]), None)
+                if box and not _within(atom, [box[0], y0, box[2], y1], INSIDE):
+                    points[id(atom)] = (min(max(atom.cx, box[0] + INSIDE), box[2] - INSIDE), (y0 + y1) / 2)
+    if not cut:
+        return table
+    out = [part for row in out for part in _under_headings(row)]
+    kept = _words_whole([a for a in inside if id(a) not in seen], [cell["box"] for row in out for cell in row if cell["box"]])
+    return Table(table.bbox, out, [*table.flags, "table_body_unruled", "table_rows_unruled"], table.xs, table.ink, {**kept, **points})
+
+
+def _words_whole(atoms: list[Atom], boxes: list[list[float]]) -> dict[int, tuple[float, float]]:
+    """The place of a header's characters, by word: all of a word's in the cell with most of it, also one on a column line."""
+    ink = sorted((a for a in atoms if not a.is_space), key=lambda a: a.height)
+    points: dict[int, tuple[float, float]] = {}
+
+    def home(a):
+        return next((i for i, b in enumerate(boxes) if b[0] <= a.cx < b[2] and b[1] <= a.cy <= b[3]), None)
+
+    def parts(word):
+        """The word, or two columns' own texts that stand closer than a space: the gap over the column line is wider than its others."""
+        pairs = [(home(a) == home(b), b.x0 - a.x1) for a, b in zip(word, word[1:])]
+        usual = max((gap for same, gap in pairs if same), default=0.0)
+        cuts = [0, *(k for k, (same, gap) in enumerate(pairs, 1) if not same and gap > max(usual, 0.0) + 0.02 * word[0].height), len(word)]
+        return [word[a:b] for a, b in zip(cuts, cuts[1:])]
+
+    for word in (part for line in (_text_rows(ink, ink[len(ink) // 2].height) if ink else []) for word in visual_words(line) for part in parts(word)):
+        homes = [home(a) for a in word]
+        held = Counter(i for i in homes if i is not None)
+        if held:
+            box = boxes[max(held, key=held.get)]
+            points.update((id(a), ((box[0] + box[2]) / 2, a.cy)) for a in word if box[1] <= a.cy <= box[3])
+    return points
+
+
+def _phrases_whole(xs: list[float], cells: list[dict], lines: list[list[list[Atom]]], points: dict) -> list[dict]:
+    """The cells of one row read from text, with every phrase that runs over a column line whole in one cell: over the columns
+    it covers, or, where another column holds text of its own in this row, in the column that holds most of it. ``points``
+    gets the place of the phrase's characters."""
+    def column(x):
+        return next((c for c in range(len(xs) - 1) if xs[c] <= x < xs[c + 1]), None)
+
+    def crosses(letters):
+        return len({next((i for i, cell in enumerate(cells) if cell["box"][0] <= a.cx < cell["box"][2]), None) for a in letters}) > 1
+
+    def apart(run):
+        # Two columns' own texts can stand as close as words: no word is cut, and the gaps over the column lines are
+        # several, or not as wide as the run's other gaps.
+        if any(map(crosses, run)):
+            return False
+        over, between = [], []
+        for left, right in zip(run, run[1:]):
+            (over if crosses([left[-1], right[0]]) else between).append(right[0].x0 - left[-1].x1)
+        height = run[0][0].y1 - run[0][0].y0
+        if any(crosses([left[-1], right[0]]) and {_script(left), _script(right)} == {"hebrew", "arabic"} for left, right in zip(run, run[1:])):
+            return True
+        return len(over) > 1 or bool(between) and abs(over[0] - sorted(between)[len(between) // 2]) > 0.1 * height
+
+    def crossing():
+        phrases = []
+        for line in lines:
+            runs = _runs(line)
+            heading = not any(len(run) == 1 and _bare(run[0]) for run in runs)  # no figures on the line
+            figures = {column(_middle(word)) for word in line if _bare(word) and not crosses(word)}
+            for run in runs:
+                if heading and crosses([a for word in run for a in word]) and not apart(run):
+                    phrases.append(run)
+                    continue
+                if len(line) > 1 and not any(a.text.isalpha() for word in run for a in word):
+                    continue
+                pieces: list[list[list[Atom]]] = [[]]  # the run without the figures that stand in one column
+                for word in run:
+                    if _bare(word) and any(a.text.isdigit() for a in word) and not crosses(word):
+                        pieces.append([])
+                    else:
+                        pieces[-1].append(word)
+                for piece in filter(None, pieces):
+                    # Cut inside a word, or running into a column that has a figure of its own on this line.
+                    if any(map(crosses, piece)) or crosses([a for word in piece for a in word]) and {column(a.cx) for word in piece for a in word} & figures:
+                        phrases.append(piece)
+        return phrases
+
+    homes: list[tuple[list[list[Atom]], int]] = []  # each phrase, and the column that is surely its own
+    placed: set[int] = set()
+
+    def left(phrase):
+        """The phrase, or, where a part of it has its cell already, the words of the rest that are cut: a figure beside it."""
+        rest = [word for word in phrase if id(word) not in placed]
+        return rest if len(rest) == len(phrase) else [word for word in rest if crosses(word)]
+
+    # A phrase can take columns out of a merged cell: the other text of that cell is then looked at again.
+    while phrases := [*filter(None, map(left, crossing()))]:
+        placed.update(id(word) for phrase in phrases for word in phrase)
+        for phrase in phrases:
+            inside = {id(word) for word in phrase}
+            others = {column(_middle(word)) for line in lines for word in line if id(word) not in inside}
+            held = Counter(c for word in phrase for a in word if (c := column(a.cx)) is not None)
+            if not held:
+                continue
+            home = max(held, key=held.get)
+            first = last = home
+            while first - 1 in held and first - 1 not in others:
+                first -= 1
+            while last + 1 in held and last + 1 not in others:
+                last += 1
+            target = next((cell for cell in cells if cell["col"] <= first and last < cell["col"] + cell["colspan"]), None)
+            if target is None:
+                y0, y1 = cells[0]["box"][1], cells[0]["box"][3]
+                target = {"box": [xs[first], y0, xs[last + 1], y1], "colspan": last - first + 1, "rowspan": 1, "placeholder": False, "col": first, "unruled": True}
+                rest = []
+                for cell in cells:
+                    columns = range(cell["col"], cell["col"] + cell["colspan"])
+                    if columns[-1] < first or columns[0] > last:
+                        rest.append(cell)
+                    else:
+                        rest += [{**cell, "box": [xs[c], y0, xs[c + 1], y1], "colspan": 1, "col": c} for c in columns if not first <= c <= last]
+                cells = sorted([*rest, target], key=lambda cell: cell["col"])
+            homes.append((phrase, home))
+    for phrase, home in homes:  # when all cells are set: a later phrase can take a column of an earlier one's cell
+        box = next(cell["box"] for cell in cells if cell["col"] <= home < cell["col"] + cell["colspan"])
+        points.update((id(a), ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)) for word in phrase for a in word)
+    return cells
+
+
+def _script(word: list[Atom]) -> str | None:
+    text = "".join(a.text for a in word)
+    return "arabic" if re.search("[\u0621-\u064a\ufb50-\ufdff\ufe70-\ufeff]", text) else "hebrew" if re.search("[\u05d0-\u05ea]", text) else None
+
+
+def _under_headings(row: list[dict]) -> list[list[dict]]:
+    """A header band read row by row, as two rows where the page draws a line under a heading over several of its columns."""
+    y, covered, groups = row[0].get("under") or (None, (), ())
+    if y is None:
+        return [row]
+    upper, lower = [], []
+    for k, cell in enumerate(row):
+        x0, top, x1, bottom = cell["box"]
+        group = next((g for g in groups if g[0] <= k <= g[1]), None)
+        if k not in covered:
+            upper.append({**cell, "rowspan": 2})
+            lower.append({"box": None, "colspan": cell["colspan"], "rowspan": 1, "placeholder": True, "col": cell["col"]})
+            continue
+        lower.append({**cell, "box": [x0, y, x1, bottom]})
+        if group is None:
+            upper.append({**cell, "box": [x0, top, x1, y]})
+        elif k == group[0]:
+            over = row[group[0]:group[1] + 1]
+            upper.append({**cell, "box": [x0, top, over[-1]["box"][2], y], "colspan": sum(c["colspan"] for c in over)})
+    return [upper, lower]
+
+
+def _one_label(table: Table, lines: list[list[list[Atom]]]) -> bool:
+    """Whether the first or the last column holds the label of the whole row, such as a weekday and its date: text on fewer
+    than half of the lines, with a word in it or on two lines at most (a column of figures can begin in a later year). Not
+    where the column at the other edge names the lines: the sparse one then holds remarks."""
+    def held(x0, x1):
+        return [[w for w in line if x0 <= _middle(w) < x1] for line in lines if any(x0 <= _middle(w) < x1 for w in line)]
+
+    def words(line):
+        return any(not _bare(w) for w in line)
+
+    first, last = held(*table.xs[:2]), held(*table.xs[-2:])
+    return any(0 < 2 * len(edge) < len(lines) and (len(edge) <= 2 or any(map(words, edge))) and 2 * sum(map(words, other)) < len(lines)
+               for edge, other in ((first, last), (last, first)))
+
+
+def _row_heads(table: Table, lines: list[list[list[Atom]]]) -> list[bool]:
+    """For each text line, whether it begins a row. One phrase in a column the line above fills too, closer to that line than
+    rows are to each other, is the rest of a wrapped cell, by the rule of ``heocr.pdf.columns`` for unruled rows."""
+    tops = [min(a.y0 for w in line for a in w) for line in lines]
+    feet = [max(a.y1 for w in line for a in w) for line in lines]
+    runs = [_runs(line) for line in lines]
+    held = [{c for w in line for c in range(len(table.xs) - 1) if table.xs[c] <= _middle(w) < table.xs[c + 1]} for line in lines]
+    gaps = sorted(tops[k] - feet[k - 1] for k in range(1, len(lines)) if len(runs[k]) > 1)
+    usual = gaps[len(gaps) // 2] if len(gaps) >= 2 else 0.0
+    heads = [True]
+    for k in range(1, len(lines)):
+        heads.append(not (usual > 0 and len(runs[k]) == 1 and len(held[k]) == 1 and held[k] <= held[k - 1]
+                          and tops[k] - feet[k - 1] < CONTINUATION * usual))
+    return heads
+
+
+def _bare(word: list[Atom]) -> bool:
+    return bool(_BARE_NUMBER.match("".join(a.text for a in word)))
+
+
+def _runs(words: list[list[Atom]]) -> list[list[list[Atom]]]:
+    """A row's words, left to right, as numbers that stand alone and phrases: words a space apart, at least one of them text."""
+    runs: list[list[list[Atom]]] = []
+    for word in words:
+        near = runs and word[0].x0 - runs[-1][-1][-1].x1 < RUN_GAP * (word[0].y1 - word[0].y0)
+        if near and not (_bare(word) and _bare(runs[-1][-1])):
+            runs[-1].append(word)
+        else:
+            runs.append([word])
+    return runs
+
+
+def _overprinted(words: list[list[Atom]], xs: list[float]) -> list[list[Atom]]:
+    """The words of a line, with a figure and a label that only look like one word taken apart: printed one over the other,
+    their characters alternate from left to right but the page's stream draws one and then the other; or they touch at a
+    column line."""
+    out: list[list[Atom]] = []
+    for word in words:
+        pieces: list[list[Atom]] = []
+        if any(a.text.isalpha() for a in word) and any(a.text.isdigit() for a in word):
+            for a in sorted(word, key=lambda a: a.index):
+                last = pieces[-1][-1] if pieces else None
+                turned = last and (a.text.isalpha() and last.text.isdigit() or a.text.isdigit() and last.text.isalpha())
+                if last is None or turned or a.index - last.index > 4:  # spaces may stand between two letters of a label
+                    pieces.append([a])
+                else:
+                    pieces[-1].append(a)
+        pieces = [sorted(piece, key=lambda a: a.x0) for piece in pieces]
+        if len(pieces) == 2 and any(map(_bare, pieces)):
+            (_, end), (start, _) = sorted((min(a.x0 for a in piece), max(a.x1 for a in piece)) for piece in pieces)
+            if start < end - 0.5 or any(abs(x - (start + end) / 2) <= word[0].height / 2 for x in xs):
+                out += pieces
+                continue
+        out.append(word)
+    return sorted(out, key=lambda word: word[0].x0)
+
+
+def _middle(word: list[Atom]) -> float:
+    return (min(a.x0 for a in word) + max(a.x1 for a in word)) / 2
+
+
+def _body_lines(table: Table, row: list[dict], inside: list[Atom]) -> list[list[list[Atom]]]:
+    """The text lines, top to bottom and each as its words, of a row that is a whole body of numbers; else nothing."""
+    if len(row) < 2 or any(cell["placeholder"] or cell["rowspan"] != 1 or not cell["box"] for cell in row):
+        return []
+    ink = [a for a in inside if not a.is_space and row[0]["box"][1] <= (a.y0 + a.y1) / 2 < row[0]["box"][3]]
+    if not ink:
+        return []
+    heights = sorted(a.y1 - a.y0 for a in ink)
+    lines = [_overprinted(visual_words(line), table.xs) for line in _text_rows(ink, heights[len(heights) // 2])]
+    if len(lines) < UNRULED_BODY_LINES:
+        return []
+    columns = [{next((c for c in range(len(table.xs) - 1) if table.xs[c] <= _middle(run[0]) < table.xs[c + 1]), None)
+                for run in _runs(line) if len(run) == 1 and _bare(run[0]) and any(a.text.isdigit() for a in run[0])}
+               for line in lines]  # a number in a phrase is text: a ruled row of wrapped text stays one row
+    if 2 * sum(len(c - {None}) >= 2 for c in columns) < len(lines):
+        return []
+    return sorted(lines, key=lambda line: sum(a.y0 + a.y1 for w in line for a in w) / sum(map(len, line)))
+
+
+def _split_number_body(table: Table, inside: list[Atom]) -> Table:
+    """A statistics table can draw its column lines in the header only and its row lines beside the row labels only. Its body
+    then closes as one merged cell that holds every number. Where such a cell holds nothing but numbers, at least two rows and
+    two columns of them, and each stands alone in one row and one column of the grid, its cells are the grid's."""
+    if table.ink is not None or not table.xs or "tableformer_proposed" in table.flags:
+        return table
+    bounds = [next(((c["box"][1], c["box"][3]) for c in row if c["box"] and c["rowspan"] == 1), None) for row in table.rows]
+    split = False
+    rows = [list(row) for row in table.rows]
+    for r, row in enumerate(table.rows):
+        for cell in row:
+            if cell["placeholder"] or cell["rowspan"] < 2 or cell["colspan"] < 2:
+                continue
+            ys, first, last = bounds[r:r + cell["rowspan"]], cell["col"], cell["col"] + cell["colspan"]
+            if None in ys or last >= len(table.xs):
+                continue
+            held = set()
+            for word in visual_words([a for a in inside if _within(a, cell["box"], 0.0)]):
+                x0, x1 = min(a.x0 for a in word), max(a.x1 for a in word)
+                middle = sum(a.y0 + a.y1 for a in word) / (2 * len(word))
+                at = (next((i for i, (y0, y1) in enumerate(ys) if y0 <= middle < y1), None),
+                      next((c for c in range(first, last) if table.xs[c] - INSIDE <= x0 and x1 <= table.xs[c + 1] + INSIDE), None))
+                if None in at or at in held or not _bare(word):
+                    held = set()
+                    break
+                held.add(at)
+            if len({i for i, _ in held}) < 2 or len({c for _, c in held}) < 2:
+                continue
+            split = True
+            for i, (y0, y1) in enumerate(ys):
+                rows[r + i] = sorted([c for c in rows[r + i] if not first <= c["col"] < last] + [
+                    {"box": [table.xs[c], y0, table.xs[c + 1], y1], "colspan": 1, "rowspan": 1, "placeholder": False, "col": c}
+                    for c in range(first, last)], key=lambda c: c["col"])
+    return Table(table.bbox, rows, [*table.flags, "table_number_body_split"], table.xs, table.ink, table.points) if split else table
 
 
 def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: bool, repairs_on: bool = True) -> tuple[list[Block], list[Atom], int, int, list[list[float]]]:
@@ -605,7 +945,7 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
         inside = [a for a in remaining if _within(a, table.bbox, 0.0)]
         if not any(not a.is_space for a in inside):
             continue  # a frame or a drawing, not a table of this layer's text
-        table = _release_unruled_body(table, inside)
+        table = _release_unruled_body(_split_number_body(_rows_from_text(table, inside), inside), inside)
         inside = [a for a in inside if _within(a, table.bbox, 0.0)]
         proposed = "tableformer_proposed" in table.flags
         if not proposed and _crosses_text(table, inside):
@@ -613,7 +953,7 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
             # or a column rule over running text. The text stays as lines.
             rejected.append(table)
             continue
-        points: dict[int, tuple[float, float]] = {}
+        points: dict[int, tuple[float, float]] = dict(table.points)
         originals: dict[int, int] = {}  # a character moved onto its ink: its copy's id, and the layer character's
         if table.ink is not None:
             # An OCR layer's word over blank paper is out of place: it goes to the cell whose printed text it is.
@@ -645,7 +985,8 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                 taken.update(originals.get(id(a), id(a)) for a in mine)
                 placed += sum(1 for a in mine if not a.is_space)
                 narrow = cell["box"][2] - cell["box"][0] < NARROW_CELL and cell["rowspan"] == 1 and not mine
-                box = None if proposed else list(cell["box"])  # a learned grid's boxes are not lines the page draws
+                # A learned grid's boxes, and the rows of an unruled body, are not lines the page draws.
+                box = None if proposed or cell.get("unruled") else list(cell["box"])
                 if narrow and out_row and "merged_above" not in out_row[-1].flags:
                     # An empty sliver between doubled borders: folded into its neighbour's span.
                     out_row[-1].colspan += cell["colspan"]
@@ -718,6 +1059,7 @@ def usable_tables(tables: list[Table], atoms: list[Atom]) -> tuple[list[Table], 
 
 
 def _crosses_text(table: Table, atoms: list[Atom]) -> bool:
+    """Whether the grid's lines cut through text. A character that has its place in a cell (``Table.points``) is not cut."""
     ink = [a for a in atoms if not a.is_space]
     crossed = 0
     for row in table.rows:
@@ -726,7 +1068,7 @@ def _crosses_text(table: Table, atoms: list[Atom]) -> bool:
             if box is None:
                 continue
             for a in ink:
-                if box[1] <= a.cy <= box[3] and (a.x0 + 0.5 < box[0] < a.x1 - 0.5 or a.x0 + 0.5 < box[2] < a.x1 - 0.5):
+                if id(a) not in table.points and box[1] <= a.cy <= box[3] and (a.x0 + 0.5 < box[0] < a.x1 - 0.5 or a.x0 + 0.5 < box[2] < a.x1 - 0.5):
                     crossed += 1
     return crossed > CROSSING_SHARE * max(len(ink), 1)
 
