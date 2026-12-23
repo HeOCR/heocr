@@ -70,6 +70,7 @@ def correct_sizes(pdf, pages: int) -> dict[int, dict]:
 def _corrected(page, longer: float) -> float | None:
     import pypdfium2.raw as raw
 
+    from heocr.pdf.forms import page_bounds
     from heocr.pdf.frame import visible_box
 
     x0, y0, x1, y1 = visible_box(page)
@@ -79,7 +80,7 @@ def _corrected(page, longer: float) -> float | None:
             break
         if obj.type != raw.FPDF_PAGEOBJ_IMAGE:
             continue
-        a, b, c, d = obj.get_bounds()
+        a, b, c, d = page_bounds(obj)
         covers = max(0.0, min(c, x1) - max(a, x0)) * max(0.0, min(d, y1) - max(b, y0))
         if covers > area:
             area, pixels = covers, obj.get_px_size()

@@ -110,9 +110,11 @@ def _drawn_rules(page, frame) -> list[tuple[float, float, float]]:
     """(y, x0, x1) of each thin horizontal path in the visible frame."""
     import pypdfium2.raw as raw
 
+    from heocr.pdf.forms import page_bounds
+
     rules = []
     for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_PATH]):
-        left, bottom, right, top = obj.get_bounds()
+        left, bottom, right, top = page_bounds(obj)
         x0, y0, x1, y1 = frame.box(left, bottom, right, top)
         if y1 - y0 <= MAX_RULE_HEIGHT and x1 - x0 >= MIN_RULE:
             rules.append((y0, x0, x1))

@@ -135,6 +135,7 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
     """Images, paths and text objects of a page, with the text objects' text in content-stream order."""
     import pypdfium2.raw as raw
 
+    from heocr.pdf.forms import page_bounds
     from heocr.pdf.frame import frame_of
 
     stats = ObjectStats()
@@ -153,7 +154,7 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
             kind = obj.type
             if kind == raw.FPDF_PAGEOBJ_IMAGE:
                 stats.images += 1
-                x0, y0, x1, y1 = frame.box(*obj.get_bounds())  # top-left origin, in the visible box
+                x0, y0, x1, y1 = frame.box(*page_bounds(obj))  # top-left origin, in the visible box
                 x0, x1 = max(0.0, x0), min(width, x1)
                 y0, y1 = max(0.0, y0), min(height, y1)
                 if x1 > x0 and y1 > y0 and len(rects) < 500:
