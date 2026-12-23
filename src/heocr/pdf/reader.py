@@ -3389,7 +3389,77 @@ def _mostly_unread(record: Page, unread) -> bool:
 
 def _ocr_page(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
               rendered=None, **options) -> None:
-    """Read a page by OCR. With page-level handwriting routing on (``HandwritingPageConfig(mode="auto")``), a page
+    """Read a page by OCR (``_ocr_page_routed``). What was read of it before its route was chosen is kept no longer than that."""
+    doc._hw_kept = None
+    try:
+        _ocr_page_routed(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+    finally:
+        doc._hw_kept = None
+
+
+LOOK_WEAK = 40.0  # one whole-page print reading averaging under this confidence is noise: well under PRINT_WEAK_CONFIDENCE, near which the full print reading can still end up
+
+
+def _print_look(doc: Document, index: int, image, scale: float, width, height, page_class, signals, flags) -> tuple[Page, list[Block]] | None:
+    """One whole-page print reading of a page the manuscript gate accepted, as a provisional page and its lines, when it shows
+    what the full print reading would only confirm: words Tesseract is sure of nowhere, and no table. None when it does not, or
+    when the page is not read in the ordinary way; the page is then read as ever, and this reading serves as its first."""
+    engine = engine_for(doc)
+    settings = doc._ocr_settings or {}
+    if (engine is None or engine.psm != 3 or not _ordinary_reading(doc) or routes.pending(doc) or "few_text_marks" in signals
+            or settings.get("old_print_model") is not None  # it can read well what this reading reads badly
+            or time_up(doc) or not orientation.lines_run_across(image.convert("L"))):
+        return None
+    if tables_in(image, scale) or rectify_grid(image, scale) is not None:
+        return None
+    if settings.get("phone_tables"):
+        from heocr.pdf.phone_tables import grids_from_phone
+
+        if grids_from_phone(image):
+            return None
+    dpi = round(scale * 72)
+    engine.hebrew_page = None
+    try:
+        result = engine.recognize(image, dpi=dpi)
+    except OcrUnavailable:
+        return None
+    doc._hw_kept["print"] = _print_key(engine, image, dpi), copy.deepcopy(result)
+    lines = [line for line in result.lines if line.text.strip()]
+    if not lines or not all(line.confidences for line in lines):
+        return None
+    if OCR_TABLE_ROWS and table_rows(result.lines, scale, doc._rtl, layout=settings.get("layout") == "v1"):
+        return None
+    blocks = [Block(kind="text", text=line.text, page=index, bbox=[v / scale for v in line.bbox], source="ocr",
+                    lines=[Line(line.text, [v / scale for v in line.bbox])], ocr=block_ocr(engine, [line])) for line in lines]
+    from heocr.handwriting_page import print_weak
+
+    record = Page(index, width, height, page_class, "ocr", copy.deepcopy(signals), {}, list(flags))
+    confidence = print_weak(record, blocks)[1]
+    if confidence is None or confidence >= LOOK_WEAK:
+        return None
+    return record, blocks
+
+
+def _print_key(engine, image, dpi: int) -> tuple:
+    from heocr.handwriting_page import _image_key
+
+    return engine.lang, engine.psm, dpi, _image_key(image)
+
+
+def _whole_page(doc: Document, engine, image, dpi: int) -> OcrResult:
+    """The whole-page print reading of ``image``: the one ``_print_look`` made, when it is of this very image."""
+    kept = (doc._hw_kept or {}).get("print")
+    if kept is None or kept[0] != _print_key(engine, image, dpi):
+        return engine.recognize(image, dpi=dpi)
+    result = copy.deepcopy(kept[1])
+    if len(result.lines) >= PAGE_LINES:  # as ``recognize`` leaves the engine
+        engine.hebrew_page = is_hebrew(result.lines)
+    return result
+
+
+def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
+                     rendered=None, **options) -> None:
+    """With page-level handwriting routing on (``HandwritingPageConfig(mode="auto")``), a page
     the geometry gate finds handwritten and whose print reading is weak is read again line by line
     (``heocr.handwriting_page.reconsider``); every other page is read exactly as without it."""
     notebook = getattr(doc, "_hw_notebook", None)
@@ -3459,6 +3529,17 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
             _put_back(printed, found)
         return tried["routed"]
 
+    if judged_manuscript:
+        # Print reads a page of writing piece by piece, whole and line by line before it gives up. One look at it often tells.
+        doc._hw_kept = {}
+        look = _print_look(doc, index, image, scale, width, height, page_class, signals, flags)
+        if look is not None:
+            doc.pages.append(look[0])
+            doc.blocks.extend(look[1])
+            if handwriting_first():
+                return
+            del doc.blocks[first[0]:], doc.unread[first[1]:], doc.pages[first[2]:]
+            tried.clear()  # the full print reading is judged for itself; the lines read by hand are kept (``_hw_kept``)
     abstained = _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered,
                                 handwriting_first=handwriting_first, **options) == 0
     if tried.get("routed"):
@@ -4934,7 +5015,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                     signals["ocr_scan_dropout_bands"] = bands
                     break
             if result is None:
-                result = engine.recognize(page_image, dpi=dpi)
+                result = _whole_page(doc, engine, page_image, dpi)
         if not (probed or route_probed) and routes.pending(doc):
             switched = routes.observe(doc, page_image, result, dpi, last_page=last_page)
             engine = engine_for(doc)
