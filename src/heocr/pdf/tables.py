@@ -556,7 +556,7 @@ def _rows_independent(hs: list[Rule], vs: list[Rule], xs: list[float], ys: list[
             covered = [k for k, (x0, x1) in enumerate(zip(cuts, cuts[1:])) if _covered(hs, y, x0, x1)]
             groups: list[list[int]] = []
             for k in covered:
-                if groups and groups[-1][1] == k - 1 and not _covered(vs, cuts[k], top, y):
+                if groups and groups[-1][1] == k - 1 and not _covered(vs, cuts[k], top, y) and _covered(hs, y, cuts[k] - SNAP, cuts[k] + SNAP):
                     groups[-1][1] = k
                 else:
                     groups.append([k, k])
@@ -604,7 +604,7 @@ def _release_unruled_body(table: Table, inside: list[Atom]) -> Table:
     # A body of rows carries values: at least half its text lines hold a digit. Side-by-side wrapped text does not.
     if 2 * sum(any(ch.isdigit() for ch in t) for t in texts) < len(texts):
         return table
-    return Table([table.bbox[0], table.bbox[1], table.bbox[2], top], table.rows[:-1], [*table.flags, "table_body_unruled"], table.xs, table.ink)
+    return Table([table.bbox[0], table.bbox[1], table.bbox[2], top], table.rows[:-1], [*table.flags, "table_body_unruled"], table.xs, table.ink, table.points)
 
 
 def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
@@ -616,13 +616,14 @@ def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
     ruled rows below it is cut only if it has no label of its own: a timetable's row holds many lines and is one row."""
     if table.ink is not None or not table.xs or "tableformer_proposed" in table.flags:
         return table
-    out, cut, points = [], False, {}
+    out, cut, points, seen = [], False, {}, set()
     for row in table.rows:
         lines = _body_lines(table, row, inside)
         if not lines or row is not table.rows[-1] and _one_label(table, lines):
             out.append(row)
             continue
         cut = True
+        seen.update(id(a) for line in lines for word in line for a in word)
         middles = [sum(a.y0 + a.y1 for w in line for a in w) / (2 * sum(map(len, line))) for line in lines]
         heads = _row_heads(table, lines)
         starts = [k for k, head in enumerate(heads) if head]
@@ -645,12 +646,28 @@ def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
                 cells += [{"box": [x0, y0, x1, y1], "colspan": span, "rowspan": 1, "placeholder": False, "col": c, "unruled": True}
                           for c, span, x0, x1 in ([(first, cell["colspan"], cell["box"][0], cell["box"][2])] if whole else [(c, 1, x0, x1) for c, x0, x1 in columns])]
         for a, b, cells in zip(starts, [*starts[1:], len(lines)], made):
+            y0, y1 = cells[0]["box"][1], cells[0]["box"][3]
+            # A mark that stands high or low goes with its line, not to the row its own place is in.
+            points.update((id(atom), (atom.cx, (y0 + y1) / 2)) for line in lines[a:b] for word in line for atom in word if not y0 <= atom.cy <= y1)
             out.append(_phrases_whole(table.xs, cells, lines[a:b], points))
     if not cut:
         return table
     out = [part for row in out for part in _under_headings(row)]
-    kept = _whole_words(inside, [cell["box"] for row in out for cell in row if cell["box"]])
+    kept = _words_whole([a for a in inside if id(a) not in seen], [cell["box"] for row in out for cell in row if cell["box"]])
     return Table(table.bbox, out, [*table.flags, "table_body_unruled", "table_rows_unruled"], table.xs, table.ink, {**kept, **points})
+
+
+def _words_whole(atoms: list[Atom], boxes: list[list[float]]) -> dict[int, tuple[float, float]]:
+    """The place of a header's characters, by word: all of a word's in the cell with most of it, also one on a column line."""
+    ink = sorted((a for a in atoms if not a.is_space), key=lambda a: a.height)
+    points: dict[int, tuple[float, float]] = {}
+    for word in (word for line in (_text_rows(ink, ink[len(ink) // 2].height) if ink else []) for word in visual_words(line)):
+        homes = [next((i for i, b in enumerate(boxes) if b[0] <= a.cx < b[2] and b[1] <= a.cy <= b[3]), None) for a in word]
+        held = Counter(i for i in homes if i is not None)
+        if held:
+            box = boxes[max(held, key=held.get)]
+            points.update((id(a), ((box[0] + box[2]) / 2, a.cy)) for a in word if box[1] <= a.cy <= box[3])
+    return points
 
 
 def _phrases_whole(xs: list[float], cells: list[dict], lines: list[list[list[Atom]]], points: dict) -> list[dict]:
@@ -663,13 +680,26 @@ def _phrases_whole(xs: list[float], cells: list[dict], lines: list[list[list[Ato
     def crosses(letters):
         return len({next((i for i, cell in enumerate(cells) if cell["box"][0] <= a.cx < cell["box"][2]), None) for a in letters}) > 1
 
+    def apart(run):
+        # Two columns' own texts can stand as close as words: no word is cut, and the gaps over the column lines are
+        # several, or not as wide as the run's other gaps.
+        if any(map(crosses, run)):
+            return False
+        over, between = [], []
+        for left, right in zip(run, run[1:]):
+            (over if crosses([left[-1], right[0]]) else between).append(right[0].x0 - left[-1].x1)
+        height = run[0][0].y1 - run[0][0].y0
+        if any(crosses([left[-1], right[0]]) and {_script(left), _script(right)} == {"hebrew", "arabic"} for left, right in zip(run, run[1:])):
+            return True
+        return len(over) > 1 or bool(between) and abs(over[0] - sorted(between)[len(between) // 2]) > 0.1 * height
+
     phrases = []
     for line in lines:
         runs = _runs(line)
         heading = not any(len(run) == 1 and _bare(run[0]) for run in runs)  # no figures on the line
         figures = {column(_middle(word)) for word in line if _bare(word) and not crosses(word)}
         for run in runs:
-            if heading and crosses([a for word in run for a in word]):
+            if heading and crosses([a for word in run for a in word]) and not apart(run):
                 phrases.append(run)
                 continue
             if len(line) > 1 and not any(a.text.isalpha() for word in run for a in word):
@@ -684,6 +714,7 @@ def _phrases_whole(xs: list[float], cells: list[dict], lines: list[list[list[Ato
                 # Cut inside a word, or running into a column that has a figure of its own on this line.
                 if any(map(crosses, piece)) or crosses([a for word in piece for a in word]) and {column(a.cx) for word in piece for a in word} & figures:
                     phrases.append(piece)
+    homes: list[tuple[list[list[Atom]], int]] = []  # each phrase, and the column that is surely its own
     for phrase in phrases:
         inside = {id(word) for word in phrase}
         others = {column(_middle(word)) for line in lines for word in line if id(word) not in inside}
@@ -708,9 +739,16 @@ def _phrases_whole(xs: list[float], cells: list[dict], lines: list[list[list[Ato
                 else:
                     rest += [{**cell, "box": [xs[c], y0, xs[c + 1], y1], "colspan": 1, "col": c} for c in columns if not first <= c <= last]
             cells = sorted([*rest, target], key=lambda cell: cell["col"])
-        box = target["box"]
+        homes.append((phrase, home))
+    for phrase, home in homes:  # when all cells are set: a later phrase can take a column of an earlier one's cell
+        box = next(cell["box"] for cell in cells if cell["col"] <= home < cell["col"] + cell["colspan"])
         points.update((id(a), ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)) for word in phrase for a in word)
     return cells
+
+
+def _script(word: list[Atom]) -> str | None:
+    text = "".join(a.text for a in word)
+    return "arabic" if re.search("[\u0621-\u064a\ufb50-\ufdff\ufe70-\ufeff]", text) else "hebrew" if re.search("[\u05d0-\u05ea]", text) else None
 
 
 def _under_headings(row: list[dict]) -> list[list[dict]]:
@@ -863,7 +901,7 @@ def _split_number_body(table: Table, inside: list[Atom]) -> Table:
                 rows[r + i] = sorted([c for c in rows[r + i] if not first <= c["col"] < last] + [
                     {"box": [table.xs[c], y0, table.xs[c + 1], y1], "colspan": 1, "rowspan": 1, "placeholder": False, "col": c}
                     for c in range(first, last)], key=lambda c: c["col"])
-    return Table(table.bbox, rows, [*table.flags, "table_number_body_split"], table.xs, table.ink) if split else table
+    return Table(table.bbox, rows, [*table.flags, "table_number_body_split"], table.xs, table.ink, table.points) if split else table
 
 
 def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: bool, repairs_on: bool = True) -> tuple[list[Block], list[Atom], int, int, list[list[float]]]:

@@ -5,8 +5,8 @@ import unittest
 
 import heocr
 from heocr.pdf.lines import Atom
-from heocr.pdf.tables import _overprinted
-from tests.synth.pdf import PdfPage, TextLine, make_pdf
+from heocr.pdf.tables import _overprinted, _phrases_whole, _words_whole
+from tests.synth.pdf import _advance, PdfPage, TextLine, make_pdf
 
 XS = [100.0, 200.0, 300.0, 400.0, 500.0]  # the labels stand in the last column, on the right
 TOP, STEP = 700.0, 24.0
@@ -209,6 +209,60 @@ class OpenRows(unittest.TestCase):
         self.assertEqual([(c.text, c.colspan) for c in block.cells[4]], [("", 1), ("", 1), ("Invented units at 2015 prices", 2)])
         self.assertEqual(self.rows(block)[5:], [list(reversed(row)) for row in SIX[3:]])
 
+    def test_texts_of_neighbouring_columns_stay_apart_however_close_they_stand(self):
+        # A row of units: each text fills its own column, and the gaps over the column lines are as narrow as a space.
+        texts, gap = ("thousand NIS", "percent rise", "index points"), 3
+        xs = [40, 130]
+        for text in texts:
+            xs.append(xs[-1] + sum(map(_advance, text)) / 100 + gap)
+        units = [["", *texts, ""]]
+        body = [[str(10 * k + c) for c in range(4)] + ["ענף"] for k in range(1, 8)]
+        rules = [(40, y, xs[-1] + 80, y) for y in (TOP, TOP - 20, TOP - 170)] + [(x, TOP, x, TOP - 170) for x in [*xs, xs[-1] + 80]]
+        lines = [TextLine(t, x + 6, TOP - 14, size=10, rtl=False) for t, x in zip(("2015", "2016", "2017", "2018", "Name"), xs)]
+        for k, row in enumerate([*body[:3], *units, *body[3:]]):
+            lines += [TextLine(t, xs[c] + (gap / 2 if row in units else 6), TOP - 32 - 16 * k, size=10, rtl=False) for c, t in enumerate(row) if t]
+        block = self.read(make_pdf([PdfPage(lines=lines, rules=rules)]))
+        self.assertEqual([c.text for c in block.cells[4]], ["", *reversed(texts), ""])
+
+    def test_two_phrases_that_enter_one_column_from_both_sides_keep_a_cell_each(self):
+        xs = [40, 130, 170, 280, 320, 440]
+        body = [[str(10 * k + c) for c in range(4)] + ["ענף"] for k in range(1, 8)]
+        rules = [(40, y, 440, y) for y in (TOP, TOP - 20, TOP - 170)] + [(x, TOP, x, TOP - 170) for x in xs]
+        lines = [TextLine(t, x + 6, TOP - 14, size=10, rtl=False) for t, x in zip(("2015", "2016", "2017", "2018", "Name"), xs)]
+        for k, row in enumerate([*body[:3], [""] * 5, *body[3:]]):
+            lines += [TextLine(t, xs[c] + 6, TOP - 32 - 16 * k, size=10, rtl=False) for c, t in enumerate(row) if t]
+        lines += [TextLine(t, x, TOP - 32 - 16 * 3, size=10, rtl=False) for t, x in (("extraordinary", 134), ("manufacturing", 251))]
+        block = self.read(make_pdf([PdfPage(lines=lines, rules=rules)]))
+        self.assertEqual([c.text for c in block.cells[4] if c.text], ["manufacturing", "extraordinary"])
+
+    def test_a_label_kept_whole_stays_so_when_the_band_below_is_left_to_the_row_pass(self):
+        xs = [40, 130, 220, 310, 400, 520]
+        middle, low = TOP - 152, TOP - 268
+        rules = [(40, y, 520, y) for y in (TOP, TOP - 20, middle, low)] + [(x, TOP, x, low) for x in xs]
+        lines = [TextLine(t, x + 6, TOP - 14, size=10, rtl=False) for t, x in zip(("2015", "2016", "2017", "2018", "Name"), xs)]
+        for k in range(8):
+            figures = {c: str(10 * k + c + 10) for c in range(4) if k != 3 or c in (0, 3)}
+            lines += [TextLine(t, xs[c] + 6, TOP - 32 - 16 * k, size=10, rtl=False) for c, t in figures.items()]
+            lines.append(TextLine("מוצרי מתכת חשמל ומכונות כלליות" if k == 3 else "ענף", 514, TOP - 32 - 16 * k, size=10))
+        for k, text in enumerate(("remark one", "see below", "as before", "no change", "new rule", "old rule", "last one")):
+            y = middle - 12 - 16 * k
+            lines += [TextLine(str(300 + k), 46, y, size=10, rtl=False), TextLine(text, 226, y, size=10, rtl=False), TextLine("קדרות", 514, y, size=10)]
+        block = self.read(make_pdf([PdfPage(lines=lines, rules=rules)]))
+        self.assertEqual(self.rows(block)[4], ["מוצרי מתכת חשמל ומכונות כלליות", "43", "", "", "40"])
+
+    def test_two_headings_with_a_line_under_each_are_two_cells(self):
+        # The lines under the headings leave a gap between them, and the header band is read row by row.
+        xs, low = [40, 130, 220, 310, 400, 520], TOP - 44
+        bottom = low - 14 * 7 - 6
+        rules = [(40, y, 520, y) for y in (TOP, low, bottom)] + [(44, TOP - 15, 216, TOP - 15), (224, TOP - 15, 396, TOP - 15)]
+        rules += [(x, TOP if x in (40, 520) else TOP - 15, x, bottom) for x in xs]
+        lines = [TextLine(t, x, TOP - 11, size=10, rtl=False) for t, x in (("Group one", 90), ("Group two", 270))]
+        lines += [TextLine(t, x + 20, low + 6, size=10, rtl=False) for t, x in zip(("2015", "2016", "2017", "2018", "Name"), xs)]
+        for k in range(1, 8):
+            lines += [TextLine(str(10 * k + c), xs[c] + 20, low + 2 - 14 * k, size=10, rtl=False) for c in range(4)] + [TextLine("ענף", 514, low + 2 - 14 * k, size=10)]
+        block = self.read(make_pdf([PdfPage(lines=lines, rules=rules)]))
+        self.assertEqual([(c.text, c.colspan) for c in block.cells[0][1:]], [("Group two", 2), ("Group one", 2)])
+
     def test_a_label_that_runs_into_a_column_with_a_number_stays_whole_in_its_own(self):
         label = TextLine("קרמיקה ופיסול בחומר", XS[-1] - 8, TOP - STEP * 4 - 16, size=10)
         body = [*SIX[:3], ["31", "32", "", ""], *SIX[3:]]
@@ -230,6 +284,26 @@ class OpenRows(unittest.TestCase):
             lines += [TextLine(t, XS[c + 1] - 8 if c == 3 else XS[c] + 6, low - 12 - 14 * k, size=10, rtl=c == 3) for c, t in enumerate(row)]
         block = self.read(make_pdf([PdfPage(lines=lines, rules=rules)]))
         self.assertEqual(self.rows(block)[1:], [list(reversed(row)) for row in rows])
+
+    def test_a_date_of_the_header_that_runs_over_a_column_line_stays_whole(self):
+        def drawn(text, x):
+            return [Atom(ch, x + 5 * k, 0, x + 5 * k + 5, 10, 10, k) for k, ch in enumerate(text)]
+
+        date = drawn("31.5.2003", 70)
+        places = _words_whole(date, [[0, 0, 100, 20], [100, 0, 200, 20]])
+        self.assertEqual({places[id(a)][0] for a in date}, {50})
+
+    def test_touching_texts_in_hebrew_and_arabic_are_two_cells(self):
+        def drawn(text, x):
+            return [Atom(ch, x + 5 * k, 0, x + 5 * k + 5, 10, 10, int(x) + k) for k, ch in enumerate(text)]
+
+        def cells(*texts):  # one word on each side of the column line at 100, a space apart
+            words = [drawn(texts[0], 98 - 5 * len(texts[0])), drawn(texts[1], 101)]
+            row = [{"box": [x, 0, x + 100, 20], "colspan": 1, "rowspan": 1, "placeholder": False, "col": c} for c, x in enumerate((0, 100))]
+            return len(_phrases_whole([0, 100, 200], row, [words], {}))
+
+        self.assertEqual(cells("شمال", "צפון"), 2)
+        self.assertEqual(cells("כפרי", "צפון"), 1)
 
     def test_a_label_printed_over_a_figure_is_taken_apart(self):
         def drawn(text, x, index):
