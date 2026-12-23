@@ -67,7 +67,8 @@ def _two_languages(rows) -> bool:
 
 def join(table: TableRows) -> TableRows | None:
     """The sheet with each record in one row, or None. The lines of the names say which rows belong together: within a
-    name they are close, between records apart. A group with the figures of two records is left alone."""
+    name they are close, between records apart. Where two records stand as close as that, the wide steps set off the parts
+    of the sheet, and a close line can be a part's heading: nothing is joined. A cell never takes the figures of two rows."""
     rows, boxes = table.rows, table.cell_boxes
     if not boxes or table.spans or table.rowspans:
         return None
@@ -109,7 +110,13 @@ def join(table: TableRows) -> TableRows | None:
         members = {r for _, r in group}
         members |= {r for r in range(first, len(rows)) if holds[r] and (w := _words(others[r])) and low <= _middle(w) <= high}
         span = range(min(members), max(members) + 1)
-        if len(span) == 1 or len(group) > LINES or sum(record[r] for r in span) != 1:
+        if sum(record[r] for r in span) > 1:
+            return None
+        if len(span) == 1 or len(group) > LINES or not any(record[r] for r in span):
+            continue
+        own = next(r for r in span if record[r])
+        if any(any(_number(w.text) for w in _words([kept])) and any(c.isalnum() or c in "-–—" for p in cell for c in p.text)
+               for r in span if r != own for kept, cell in zip(others[own], others[r])):
             continue
         if any(owner[r] != r for r in span):
             return None

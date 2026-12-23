@@ -89,6 +89,33 @@ class WrappedNamesTest(unittest.TestCase):
         out = join(table)
         self.assertEqual(len((out or table).rows), len(table.rows))
 
+    @staticmethod
+    def parts(*parts):
+        """A sheet of parts: rows 18 pixels apart within one, 34 between two. Each row is a name and its two other cells."""
+        rows, places, y = [], [], 70
+        for part in parts:
+            for name, *rest in part:
+                rows.append([cell(name, 10, y), *(cell(t, 300 + 100 * c, y) for c, t in enumerate(rest))])
+                places.append([[a, y - 2, b, y + 16] for a, b in ((0, 280), (280, 380), (380, 480))])
+                y += 18
+            y += 16
+        return TableRows(rows, [p.line for r in rows for c in r for p in c], cell_boxes=places)
+
+    def test_the_heading_of_a_part_with_one_record_does_not_join_its_name(self):
+        north = [("North", "", ""), ("Haifa", "1201", "1301"), ("Acre", "1202", "1302"), ("Safed", "1203", "1303")]
+        out = join(self.parts(north, [("Centre", "", ""), ("Jaffa", "1204", "1304")], [("South", "", ""), ("Eilat", "1205", "1305")]))
+        self.assertEqual([[text(c) for c in row] for row in out.rows] if out else None, None)
+
+    def test_a_cell_does_not_take_the_figures_of_two_rows(self):
+        wrapped = [[("Toys", "1201", "1301")], [("Repair of", "", ""), ("bicycles", "1202", "1302")], [("Glass", "1203", "1303")],
+                   [("Paper and", "", ""), ("boxes", "1204", "1304")]]
+        self.assertEqual(len(join(self.parts(*wrapped, [("Boats", "1205", "1305")])).rows), 5)
+        for below in (("rented", "", "55"), ("rented", "-", "-"), ("Source: the", "invented", "yearbook")):
+            with self.subTest(below=below):
+                table = self.parts(*wrapped, [("Boats", "1205", "1305"), below])
+                out = join(table) or table  # a row with half the usual figures is a record too: the sheet is left alone
+                self.assertEqual([[text(c) for c in row] for row in out.rows[-2:]], [["Boats", "1205", "1305"], list(below)])
+
     def test_a_heading_without_figures_stays_a_row(self):
         table = sheet()
         heading = [cell("Factories", 10, 384), [], []]
