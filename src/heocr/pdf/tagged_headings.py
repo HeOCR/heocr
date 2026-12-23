@@ -10,7 +10,8 @@ the page bears it out:
 
 - its characters fill whole lines, and nothing else stands on those lines (a run-in heading stays in its paragraph);
 - these lines follow each other in one body block, at most ``_MAX_LINES`` of them: some files tag every paragraph as a heading;
-- it holds a letter, at most ``_MAX_LETTERS`` letters and digits, and at most ``_SENTENCE`` if it ends as a sentence does;
+- it holds a letter, at most ``_MAX_LETTERS`` letters and digits, and at most ``_LEAD`` if it ends as a sentence does
+  (``_SENTENCE`` where it is numbered);
 - nearly all of it stands out from the page's other text: larger, or bold or of another colour where that
   text is not. A sentence with only its first words in bold does not;
 - a reader can see it: white letters on white paper name nothing;
@@ -18,8 +19,9 @@ the page bears it out:
   pages, in a file of two), or tagged text in the outer margin of several pages, where the document's other text seldom
   reaches. One page alone shows no repeat, so its tag counts;
 - it does not read as something else: a statement that ends in a full stop, a call with an exclamation mark in letters of
-  about the text's size, a remark in brackets, a web address, a numbered caption;
-- it stands where a heading does: other text follows it on the page, unless it is in the page's largest letters; it is not
+  about the text's size, a remark in brackets, a web address, a numbered caption, a line of a table of contents or a form's
+  blank, a letter's greeting, or words that lead in what follows ("as follows:");
+- it stands where a heading does: no other text lies under it; other text follows it on the page, unless it is in the page's largest letters; it is not
   the last line of a paragraph that looks the same, nor one of three or more tags right under one another (a greeting);
 - it is not a name that the file's style puts under every title, nor a section's name in a banner over larger titles, at one
   height on several pages.
@@ -44,6 +46,7 @@ _HEADING = re.compile(r"H([1-6]?)|Title")
 _MAX_LINES = 3
 _MAX_LETTERS = 120
 _SENTENCE = 60  # a longer one that ends as a sentence does is a sentence
+_LEAD = 40  # and one that ends in a colon leads in what follows, unless it has a number of its own
 _LARGER = 1.1
 _TITLE = 1.25  # times the size of most of the page's text: letters that a title may be in
 _SHARE = .9  # of a heading's characters: a footnote sign in it may look otherwise
@@ -60,7 +63,10 @@ _STATEMENT = re.compile(r"[^.]\.[\"'\u05f4\u201d)\]]*\Z")
 _CALL = re.compile(r"![\"'\u05f4\u201d)\]]*\Z")  # a call to the reader; a title in much larger letters may end so
 _ASIDE = re.compile(r"[()][^()]*[()]")  # a remark in brackets, also where the file has them mirrored
 _ADDRESS = re.compile(r"https?:|www\.|\w@\w")
-_CAPTION = re.compile(r"(?:תרשים|לוח|טבלה|איור|תמונה|גרף|figure|fig\.|table|chart)\s+(?:מס['\u05f3]\s*)?\d|(?:תרשים|טבלה|איור|תמונה|גרף|figure|table|chart)\s*:", re.I)
+_CAPTION = re.compile(r"(?:תרשים|לוח|טבלה|איור|תמונה|גרף|figure|fig\.|table|chart)\s+(?:מס['\u05f3]\s*)?[\d\ufffd]|(?:תרשים|טבלה|איור|תמונה|גרף|figure|table|chart)\s*:", re.I)
+_LEADERS = re.compile(r"\.{4}|\u2026{2}|(?:[.\u00b7] ){4}|_{4}")  # a line of a table of contents, or a blank to fill in
+_FORMULA = re.compile(r"(?:לכבוד|אל|שלום רב|בברכה|בברכה רבה|בכבוד רב|תודה|תודה רבה|dear sirs?|sincerely|regards)\W*", re.I)  # of a letter
+_FOLLOWS = re.compile(r"(?:כדלקמן|כדלהלן|כלהלן|להלן|הבא|הבאה|הבאים|הבאות)\W*[:;]\W*\Z")  # leads in what follows
 _AFTER = 20  # letters and digits of other text that follow a heading on its page, at least, unless it is the page's largest text
 _NEXT = .8  # of the line's height: the gap to the line before it in the same paragraph, at most
 _FULL = .4  # of the page's width: a line that a paragraph goes on from, at least
@@ -296,6 +302,7 @@ def _unlike(doc: Document, found: dict[int, tuple]) -> dict[tuple[int, int], str
             before = items[at[0] - 1] if at[0] else (None, None)
             gap = box[1] - before[0].bbox[3] if before[0] is not None else math.inf
             if (_STATEMENT.search(text) or _ASIDE.fullmatch(text) or _ADDRESS.search(text) or _CAPTION.match(text)
+                    or _LEADERS.search(text) or _FORMULA.fullmatch(text) or _FOLLOWS.search(text)
                     or _CALL.search(text) and look[1] < _TITLE * usual):
                 out[key] = "not a heading's words"
             after = 0
@@ -308,6 +315,10 @@ def _unlike(doc: Document, found: dict[int, tuple]) -> dict[tuple[int, int], str
             same = close and gap >= -.5 * height and looks.get(id(before[0])) == look
             if same and before[1] is None and before[0].bbox[2] - before[0].bbox[0] >= _FULL * sizes[index].width:
                 out.setdefault(key, "end of a paragraph")
+            if any(owner != number and min(line.bbox[2], b[2]) - max(line.bbox[0], b[0]) > .5 * (b[2] - b[0])
+                   and min(line.bbox[3], b[3]) - max(line.bbox[1], b[1]) > .5 * (b[3] - b[1])
+                   for _, line, owner in sized for b in (ln.bbox for ln in lines)):
+                out.setdefault(key, "over other text")
             stack = [*stack, key] if stack and before[1] == last and (same or close and marks[id(before[0])][1] == level) else [key]
             if len(stack) >= _STACK:
                 out.update((k, "stack") for k in stack if k not in out)
@@ -350,7 +361,8 @@ def _split(block: Block, marks: dict[int, tuple[int, int]], whole: set[int]) -> 
 
 def _title(text: str) -> bool:
     letters = sum(c.isalnum() for c in text)
-    return any(c.isalpha() for c in text) and letters <= (_SENTENCE if text.rstrip().endswith((".", ":", ";")) else _MAX_LETTERS)
+    return any(c.isalpha() for c in text) and letters <= (
+        _MAX_LETTERS if not text.rstrip().endswith((".", ":", ";")) else _SENTENCE if text.lstrip()[:1].isdigit() else _LEAD)
 
 
 def _whole(blocks: list[Block], marks: dict[int, tuple[int, int]]) -> set[int]:

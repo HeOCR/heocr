@@ -491,8 +491,8 @@ one counts only where the page agrees:
 - the heading fills whole lines, three at most, that follow each other in one text block;
 - its letters stand out from the page's other text: larger, or bold or of another colour
   where that text is not;
-- it is not a long sentence: at most 120 letters and digits, or 60 if it ends with a
-  colon or semicolon;
+- it is not a long sentence: at most 120 letters and digits, or 40 if it ends with a
+  colon or semicolon (60 if it starts with a number);
 - a reader can see it: white letters on white paper do not count;
 - it is not a running header or footer. That is nearly the same text at the same height
   near the edge of three pages or more (both pages, in a file of two), or different
@@ -501,7 +501,8 @@ one counts only where the page agrees:
   file of one page shows no repeat, so its tag counts;
 - it does not read as something else: a statement that ends in a full stop, a call with an
   exclamation mark in letters of about the text's size, a remark in brackets, a web
-  address, or a numbered caption such as "Table 3";
+  address, a numbered caption such as "Table 3", a line of a table of contents, a blank
+  to fill in, a letter's greeting, or words such as "as follows:";
 - other text follows it on the page, unless it is in the page's largest letters;
 - it is not the last line of a paragraph that looks the same, one of three or more tags
   right under one another, a name that stands under most titles of the file, or a

@@ -116,9 +116,17 @@ class TaggedHeadings(unittest.TestCase):
         self.assertEqual(len(self.headings(make_pdf(chapters + plain))), 3)
 
     def test_words_that_are_no_heading(self):
-        for text in ("זה משפט מומצא קצר.", "בואו אלינו היום!", "(נכון ליום מומצא)", "פרטים באתר www.example.org", "תרשים 3: נתונים מומצאים"):
+        for text in ("זה משפט מומצא קצר.", "בואו אלינו היום!", "(נכון ליום מומצא)", "פרטים באתר www.example.org", "תרשים 3: נתונים מומצאים",
+                     "מבוא מומצא ........ 7", "שם הממלא ______", "לכבוד", "בברכה,", "הצדדים המומצאים הסכימו כדלקמן:",
+                     "רשימת הפריטים המומצאים מתעדכנת מדי שנה לפי שלושה מרכיבים:"):
             with self.subTest(text):
                 self.assertEqual(self.headings(page(*BODY, (text, ("H2", 0), 14), *BODY)), [])
+
+    def test_small_copy_over_other_text(self):
+        lines = [TextLine("מבוא מומצא", 520, 700, 24, tag=("P", 1)), TextLine("מבוא מומצא", 510, 703, 15, tag=("H2", 2)),
+                 *(TextLine(text, 520, 640 - 24 * i, 12, tag=("P", 10 + i)) for i, text in enumerate(BODY))]
+        self.assertEqual(self.headings(make_pdf([PdfPage(lines=lines)])), [])
+        self.assertEqual(self.headings(make_pdf([PdfPage(lines=lines[1:])])), [(2, "מבוא מומצא")])
 
     def test_call_in_a_title_s_letters(self):
         self.assertEqual(self.headings(page(("בואו אלינו היום!", ("H1", 0), 20), *BODY)), [(1, "בואו אלינו היום!")])
@@ -146,7 +154,7 @@ class TaggedHeadings(unittest.TestCase):
     def test_greeting_in_several_tags(self):
         def lines(step):
             return make_pdf([PdfPage(lines=[*(TextLine(text, 520, 760 - 24 * i, 12, tag=("P", 10 + i)) for i, text in enumerate(BODY)),
-                                            *(TextLine(text, 520, 660 - step * i, 15, tag=("H2", i)) for i, text in enumerate(("בברכה רבה", "ובריאות טובה", "צוות המרפאה"))),
+                                            *(TextLine(text, 520, 660 - step * i, 15, tag=("H2", i)) for i, text in enumerate(("אגודה מומצאת", "ובריאות טובה", "צוות המרפאה"))),
                                             *(TextLine(text, 520, 500 - 24 * i, 12, tag=("P", 20 + i)) for i, text in enumerate(BODY))])])
         self.assertEqual(self.headings(lines(18)), [])
         self.assertEqual(len(self.headings(lines(45))), 3)
