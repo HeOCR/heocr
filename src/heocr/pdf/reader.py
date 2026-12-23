@@ -3513,6 +3513,7 @@ def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, 
     if sideways:
         turn = sideways, orientation.turned(rendered[0], sideways), None
     else:
+        progress.stage(doc, "ocr")  # whole-page readings again, after the lines were counted to their end
         turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc), components=doc.components)
     if turn is None:
         return None
