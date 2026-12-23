@@ -920,17 +920,32 @@ def _turn_unchecked(doc: Document) -> None:
         doc.flags.append("hw_page_turn_unchecked")
 
 
+def _words_run_across(doc: Document, gray) -> bool:
+    """Whether the photo detector's pieces clearly run across the page (``heocr.ocr.pieces.clearly_level``). It costs under a
+    second and also tells for a few lines of writing, which show ``orientation.lines_run_across`` too little ink. False when
+    the detector cannot run."""
+    from heocr.ocr import pieces
+
+    detector = pieces.detector_for(doc)
+    if detector is None:
+        return False
+    try:
+        return pieces.clearly_level(detector.find(gray.convert("RGB")))
+    except Exception:  # the full check then decides
+        return False
+
+
 def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
     """The counter-clockwise quarter turn (0, 90 or 270) a page is read in when print has not chosen one: print
-    abstained, or did not read the page (force mode). A page whose ink runs across it (``orientation.lines_run_across``)
-    stays as it is and is not segmented: segmenting it can cost more than all the rest of its reading. So does a page
-    whose segmentation as it stands finds ``TURN_MIN_LONG`` long lines. Otherwise a quarter or three-quarter turn is
-    taken only when its segmentation finds at least that many long lines and more than twice as many as the page as it
-    stands; the two turns segment alike, so the line reader's mean confidence on their longest lines decides between
-    them. Half turns are left to print."""
+    abstained, or did not read the page (force mode). A page whose ink runs across it (``orientation.lines_run_across``),
+    or else whose words do (``_words_run_across``), stays as it is and is not segmented: segmenting it can cost more than
+    all the rest of its reading. So does a page whose segmentation as it stands finds ``TURN_MIN_LONG`` long lines.
+    Otherwise a quarter or three-quarter turn is taken only when its segmentation finds at least that many long lines and
+    more than twice as many as the page as it stands; the two turns segment alike, so the line reader's mean confidence on
+    their longest lines decides between them. Half turns are left to print."""
     from heocr.ocr.orientation import lines_run_across, turned
 
-    if lines_run_across(gray):
+    if lines_run_across(gray) or _words_run_across(doc, gray):
         return 0
     reader._load(doc)
     if reader.segmenter is None:

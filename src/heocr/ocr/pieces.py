@@ -308,11 +308,22 @@ def upright(pieces) -> bool:
     """Whether the text runs level rather than standing on its side: most of the pieces' length lies along the rows. A figure
     alone in its cell is taller than wide on a page that stands, so a table of them can be about even. There the text is as
     high as its sizes are alike: words differ in length, not in height."""
-    level = sum(p.width for p in pieces if p.width > 1.5 * p.height)
-    standing = sum(p.height for p in pieces if p.height > 1.5 * p.width)
+    level, standing = _lengths(pieces)
     if max(level, standing) >= CLEARLY * min(level, standing):
         return level >= standing
     return _spread([p.height for p in pieces]) <= _spread([p.width for p in pieces])
+
+
+def _lengths(pieces) -> tuple[float, float]:
+    """How much length lies along the rows, and how much along the columns: a piece that is about as high as long says neither."""
+    return (sum(p.width for p in pieces if p.width > 1.5 * p.height), sum(p.height for p in pieces if p.height > 1.5 * p.width))
+
+
+def clearly_level(pieces) -> bool:
+    """Whether the text clearly runs level: ``CLEARLY`` times as much length along the rows as along the columns. False also
+    for no pieces, and wherever ``upright`` would have to go by the pieces' sizes."""
+    level, standing = _lengths(pieces)
+    return level > 0 and level >= CLEARLY * standing
 
 
 def _spread(sizes) -> float:
