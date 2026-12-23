@@ -10,7 +10,7 @@ and how v1 may change is in [contract-v1.md](contract-v1.md).
 | Field | What it holds |
 |---|---|
 | `schema` | `"heocr_document.v1"` |
-| `producer` | `name` (`heocr`), `version`, and `components`: every external tool and model used, with its version or hash |
+| `producer` | `name` (`heocr`), `version`, and `components`: every external tool and model used, with its version or hash. `missing_readers`, present only when a reader of table cells or of pointed print was needed and is not installed, gives each one's `name` and the command that installs it (`install`) |
 | `document` | `sha256`, `bytes`, `format` (decided from the content), `format_evidence`, and `page_count` when known. **Never a file name or path.** |
 | `options` | The options the record was made with: `repairs`, `ocr`, `convert`, `max_pages`, `check_numbers`, `reading_order` (`by`: `network` with the order network's `model_sha256`, or `rules`), `time_limit` when one is set, `pdf_tagged_headings` (`true`) when `--pdf-tagged-headings` marked headings in a PDF, and `text_form` (`nfc` or `unicode`) when the text was respelled (`--text-form`) |
 | `pages` | One entry per page, slide or image frame, in order (below) |
@@ -362,6 +362,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `number_possibly_missed` (experimental `ocr_flag_numbers`: on a scanned table cell where a second reading finds more numbers than the text holds; the cell's `readings` keep both, and its text is unchanged), `number_flags_capped` (a page had more regions of unread ink than are asked about), `number_flags_unavailable` (the document: no usable second model);
   - `line_reader_unavailable` (document flag: a scan was read by Tesseract alone, because the file of the line reader is not installed)
   - `print_line_reader_unavailable` (document flag: the line reader of old, literary and pointed print, a download, is not installed; literary and pointed print were read by Tesseract alone)
+  - `table_line_reader_unavailable` (document flag: a scanned table was found, and the reader of table cells, `heocr-reader-table`, a download, is not installed and could not be downloaded: offline mode, a time limit or a failed download. The page's line reader read the cells; `producer.missing_readers` has the command that installs it)
   - `modern_line_reader_for_print` (document flag: without that reader, old print was read by the bundled modern line reader in its place)
   - `pointed_line_reader_unavailable` (document flag: the line reader of pointed print, `heocr-reader-pointed`, a download, is not installed; pointed print was read by the print line reader in its place)
   - `pointed_line_reader_outdated` (document flag: only an earlier release's `heocr-reader-pointed` is installed, and the current one could not be downloaded: offline mode, a time limit or a failed download. Pages read by OCR were not probed for vowel marks; `heocr --download-model pointed` updates it)
