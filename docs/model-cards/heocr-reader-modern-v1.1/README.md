@@ -25,11 +25,11 @@ v1.0 had been trained on 500 of the 1,087 line images of Rivok Labs' benchmark. 
 
 ## What it is
 
-- **File:** `heocr-reader-modern-v1.1.onnx`, PENDING-SIZE bytes, `sha256:PENDING-SHA256`.
+- **File:** `heocr-reader-modern-v1.1.onnx`, 16,933,302 bytes, `sha256:e046c16fda0c3e34742eb8c97c26761621a1771e260a321ff3771068a0fe0a87`.
 - **Network:** convolutions and a transformer encoder of 6 layers with a CTC output, 8.4 million parameters, stored in 16 bits. Trained from scratch; it continues no other model.
 - **Input:** one line of print in grey, 48 pixels high, with pixel values `1 - pixel/255`, any width, one line or a batch.
 - **Output:** characters in the order they stand on the page, from left to right. heocr puts them into reading order.
-- **In the file's metadata:** the alphabet (`heocr.crnn.alphabet`) and the confidence limit (`heocr.crnn.min_confidence`, PENDING-LIMIT). heocr keeps Tesseract's text for a line below the limit.
+- **In the file's metadata:** the alphabet (`heocr.crnn.alphabet`) and the confidence limit (`heocr.crnn.min_confidence`, 0.932). heocr keeps Tesseract's text for a line below the limit.
 - It runs on an ordinary processor with ONNX Runtime.
 
 ## What it is for

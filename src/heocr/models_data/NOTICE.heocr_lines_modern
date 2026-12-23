@@ -1,5 +1,5 @@
 heocr_lines_modern.onnx, HeOCR's line reader for scans of modern documents (v1.1), bundled in the heocr wheel.
-sha256 PENDING-SHA256, PENDING-SIZE bytes.
+sha256 e046c16fda0c3e34742eb8c97c26761621a1771e260a321ff3771068a0fe0a87, 16,933,302 bytes.
 
 A neural network of 8.4 million parameters, stored in 16 bits, that reads one printed line of Hebrew, with
 numbers and English in it. HeOCR trained it from scratch in December 2026, and it continues no other model. The
