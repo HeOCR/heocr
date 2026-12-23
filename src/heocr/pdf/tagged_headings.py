@@ -20,7 +20,8 @@ the page bears it out:
   reaches. One page alone shows no repeat, so its tag counts;
 - it does not read as something else: a statement that ends in a full stop, a call with an exclamation mark in letters of
   about the text's size, a remark in brackets, a web address, a numbered caption, a line of a table of contents or a form's
-  blank, a letter's greeting, or words that lead in what follows ("as follows:");
+  blank, a letter's address or greeting, a term defined in brackets ("hereinafter"), a deadline, a form's signature line or
+  instruction, or words that lead in what follows ("as follows:");
 - it stands where a heading does: no other text lies under it; other text follows it on the page, unless it is in the page's largest letters; it is not
   the last line of a paragraph that looks the same, nor one of three or more tags right under one another (a greeting);
 - it is not the name of a public body on the first two pages, a date, or smaller print on a cover page;
@@ -67,7 +68,11 @@ _ASIDE = re.compile(r"[()][^()]*[()]")  # a remark in brackets, also where the f
 _ADDRESS = re.compile(r"https?:|www\.|\w@\w")
 _CAPTION = re.compile(r"(?:תרשים|לוח|טבלה|איור|תמונה|גרף|figure|fig\.|table|chart)\s+(?:מס['\u05f3]\s*)?[\d\ufffd]|(?:תרשים|טבלה|איור|תמונה|גרף|figure|table|chart)\s*:", re.I)
 _LEADERS = re.compile(r"\.{4}|\u2026{2}|(?:[.\u00b7] ){4}|_{4}")  # a line of a table of contents, or a blank to fill in
-_FORMULA = re.compile(r"(?:לכבוד|אל|שלום רב|בברכה|בברכה רבה|בכבוד רב|תודה|תודה רבה|dear sirs?|sincerely|regards)\W*", re.I)  # of a letter
+_FORMULA = re.compile(r"(?:לכבוד|אל|א\.?ג\.?נ|ג\.?א\.?נ|(?:אדון|גברת|אדונים|לקוחות|תושבים) נכבד(?:ים|ה)?|שלום רב|בברכה|בברכה רבה|בכבוד רב|תודה|תודה רבה|dear sirs?|sincerely|regards)\W*", re.I)  # of a letter
+_TO = re.compile(r"(?:לכבוד|dear|to)\W*", re.I)  # the line above an address
+_DEFINES = re.compile(r"\W(?:להלן|hereinafter|hereafter)\W", re.I)  # a term defined in brackets: running text
+_UNTIL = re.compile(r"\A(?!.*\d[./-]\d{1,2}[./-]\d{2,4}\W.*\d[./-]\d{1,2}[./-]).*(?<!\w)(?:עד|until|by)\W*(?:ל|יום|לתאריך|ליום)?\W*\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\W*\Z", re.I)  # a deadline, not a period
+_SIGNED = re.compile(r"(?:ולראיה\W|(?:חתימה|חתימת ה?\w+|signature)\W*\Z|(?:חובה|יש|נא) (?:למלא|לצרף|לחתום|לסמן)\W)", re.I)  # a form's signature line or instruction
 _FOLLOWS = re.compile(r"(?:כדלקמן|כדלהלן|כלהלן|להלן|הבא|הבאה|הבאים|הבאות)\W*[:;]\W*\Z")  # leads in what follows
 _NAMED = re.compile(  # a public body, by how its name starts: on a cover or a letterhead it says whose document this is
     r"(?:מדינת ישראל|ה?משרד|ה?רשות|ה?מועצה (?:ה?מקומית|ה?אזורית|ה?דתית)|עיריית|ה?עירייה|ה?אוניברסיטה|אוניברסיטת|ה?מכללה|מכללת|ה?מוסד|"
@@ -342,9 +347,17 @@ def _unlike(doc: Document, found: dict[int, tuple]) -> dict[tuple[int, int], str
             before = items[at[0] - 1] if at[0] else (None, None)
             gap = box[1] - before[0].bbox[3] if before[0] is not None else math.inf
             if (_STATEMENT.search(text) or _ASIDE.fullmatch(text) or _ADDRESS.search(text) or _CAPTION.match(text)
-                    or _LEADERS.search(text) or _FORMULA.fullmatch(text) or _FOLLOWS.search(text)
+                    or _LEADERS.search(text) or _FORMULA.fullmatch(text) or _FOLLOWS.search(text) or _DEFINES.search(text) or _UNTIL.search(text)
+                    or _SIGNED.match(text)
                     or _CALL.search(text) and look[1] < _TITLE * usual):
                 out[key] = "not a heading's words"
+            # The lines right under "to:" are an address.
+            start = at[0]
+            while start and items[start - 1][0] is not None and -height < items[start][0].bbox[1] - items[start - 1][0].bbox[3] <= _NEXT * height:
+                start -= 1
+                if _TO.fullmatch(items[start][0].text.strip()):
+                    out.setdefault(key, "address")
+                    break
             if _DATE.fullmatch(text):
                 out.setdefault(key, "date")
             size = sum(c.isalnum() for c in text)

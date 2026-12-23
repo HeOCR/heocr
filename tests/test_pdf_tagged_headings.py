@@ -117,13 +117,23 @@ class TaggedHeadings(unittest.TestCase):
 
     def test_words_that_are_no_heading(self):
         for text in ("זה משפט מומצא קצר.", "בואו אלינו היום!", "(נכון ליום מומצא)", "פרטים באתר www.example.org", "תרשים 3: נתונים מומצאים",
-                     "מבוא מומצא ........ 7", "שם הממלא ______", "לכבוד", "בברכה,", "מאי 2031", "ה' באייר תשצ\"א", "הצדדים המומצאים הסכימו כדלקמן:",
+                     "מבוא מומצא ........ 7", "שם הממלא ______", "לכבוד", "בברכה,", "א.ג.נ.,", "חתימת המצהיר", "חובה למלא טופס זה",
+                     "ולראיה באו הצדדים על החתום:", "חברה מומצאת (להלן: \"החברה\")",
+                     "הערות יתקבלו עד ל-06/12/2031", "מאי 2031", "ה' באייר תשצ\"א", "הצדדים המומצאים הסכימו כדלקמן:",
                      "רשימת הפריטים המומצאים מתעדכנת מדי שנה לפי שלושה מרכיבים:"):
             with self.subTest(text):
                 self.assertEqual(self.headings(page(*BODY, (text, ("H2", 0), 14), *BODY)), [])
 
+    def test_address_of_a_letter(self):
+        def letter(gap):
+            lines = [TextLine("לכבוד", 520, 700, 12, tag=("P", 0)), TextLine("דנה כהן", 520, 683, 14, tag=("H2", 1)), TextLine("מנהלת הספרייה", 520, 683 - gap, 14, tag=("H2", 2)),
+                     *(TextLine(text, 520, 600 - 24 * i, 12, tag=("P", 10 + i)) for i, text in enumerate(BODY))]
+            return self.headings(make_pdf([PdfPage(lines=lines)]))
+        self.assertEqual(letter(17), [])
+        self.assertEqual(letter(45), [(2, "מנהלת הספרייה")])
+
     def test_words_that_start_like_a_date_or_a_body(self):
-        for text in ("תשתיות", "תשבץ", "משרדים להשכרה", "אבני דרך 2031"):
+        for text in ("תשתיות", "תשבץ", "משרדים להשכרה", "חתימה על ההסכם", "אבני דרך 2031", "תעריפים מיום 01.01.2031 עד 31.12.2031"):
             with self.subTest(text):
                 self.assertEqual(self.headings(page(*BODY, (text, ("H2", 0), 14), *BODY)), [(2, text)])
 

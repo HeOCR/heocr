@@ -502,7 +502,8 @@ one counts only where the page agrees:
 - it does not read as something else: a statement that ends in a full stop, a call with an
   exclamation mark in letters of about the text's size, a remark in brackets, a web
   address, a numbered caption such as "Table 3", a line of a table of contents, a blank
-  to fill in, a letter's greeting, or words such as "as follows:";
+  to fill in, a letter's address or greeting, a term defined in brackets, a deadline, a
+  form's signature line or instruction, or words such as "as follows:";
 - other text follows it on the page, unless it is in the page's largest letters;
 - it is not the last line of a paragraph that looks the same, one of three or more tags
   right under one another, a name that stands under most titles of the file, or a
