@@ -4215,8 +4215,9 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     running = {id(line) for line in found.running_columns([[*line.bbox, line] for line in lines], doc._rtl, level.lean)} if OCR_TABLE_ROWS else set()
     place(level.rows())
     columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
+    head = []
     if OCR_TABLE_ROWS and len(columns) == 1:
-        columns = verse_columns(lines, scale, doc._rtl, rules)
+        columns = verse_columns(lines, scale, doc._rtl, rules, head)
     found_tables = [with_header_lines(table_rows([line for line in column if id(line) not in running], scale, doc._rtl, cell_lines=True,
                                                  rulings=rules),
                                       column, doc._rtl) if OCR_TABLE_ROWS else []
@@ -4231,10 +4232,12 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                 sidebars[id(tables[i])] = sidebar
     place(level.boxes)
     found_tables[0] += closed
-    parts = []  # a table splits its page column: what is above it, the table, what is below
+    in_tables = {id(line) for tables in found_tables for table in tables for line in table.lines}
+    head = [line for line in head if id(line) not in in_tables]  # a running head over two columns is read before both
+    parts = [[[*line.bbox, line] for line in head]] if head else []  # a table splits its page column: what is above it, the table, what is below
     for column, tables in zip(columns, found_tables):
         tables.sort(key=lambda t: t.bbox[1])
-        held = {id(line) for table in tables
+        held = {id(line) for line in head} | {id(line) for table in tables
                 for line in (*(panels[id(table)].lines if id(table) in panels else table.lines), *sidebars.get(id(table), ()))}
         rest = [[*line.bbox, line] for line in column if id(line) not in held]
         for table in tables:
