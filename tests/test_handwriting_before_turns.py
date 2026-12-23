@@ -34,7 +34,8 @@ class HandwritingBeforeTurnsTest(unittest.TestCase):
             doc.pages.append(Page(index, w, h, kind, "ocr", signals, {"status": "ocr"}, flags + taken))
             if turn:
                 signals["ocr_page_turn_degrees"] = turn[0]
-            doc.blocks.append(Block("text", "קשקוש שנקרא כדפוס", page=index, ocr={"words": 9, "mean_confidence": 30.0}))
+            doc.blocks.append(Block("text", "קשקוש שנקרא כדפוס", page=index, ocr={"status": "unverified", "words": 9,
+                                    "mean_confidence": 30.0}))
 
         def gate(doc, image, signals):
             signals["hw_page_auto"] = {"gate": 3.0, "threshold": 2.0, "handwritten": True, "routed": False}
