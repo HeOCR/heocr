@@ -19,7 +19,7 @@ import statistics
 import unicodedata
 from dataclasses import dataclass, field, replace
 
-from heocr import repairs
+from heocr import progress, repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, _now, page_limit, pages_left_unread, time_left, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
@@ -1246,6 +1246,7 @@ def _read_pdf(body: bytes, doc: Document) -> None:
             if time_up(doc):
                 pages_left_unread(doc, index, pages)
                 break
+            progress.page(doc, index, pages)
             failed = call_failures(doc)
             first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
             first_field = len(doc.form_fields)
@@ -3097,6 +3098,7 @@ def _confident(result) -> bool:
 def _kept_photo_reading(doc: Document, engine, image, dpi: int):
     """The reading of a straightened photo, when it is confident enough to keep: ``(result, retried)``, or None.
     With ``retry_empty``, a reading with no word is tried again with the local threshold, as an upright page is."""
+    progress.stage(doc, "ocr")
     try:
         result = engine.recognize(image, dpi=dpi)
         if _confident(result):
@@ -3472,17 +3474,20 @@ def _hw_page_turn(doc: Document, first, image, abstained: bool, automatic: bool,
     """The quarter or half turn a page's handwriting hypotheses are judged in: print's, when print turned the page,
     with a quarter turn checked against the opposite one (``handwriting_page.quarter_check``); when print tried the
     turns and none read far better (it abstained), the handwriting segmenter's (``handwriting_page.segmenter_turn``);
-    else 0, the page as it stands."""
+    else 0, the page as it stands. The page is not segmented when the print reading alone settles that it stays print
+    (``handwriting_page.print_settles``)."""
     if not (automatic or manuscript is not None) or len(doc.pages) != first[2] + 1 or doc.pages[-1].route != "ocr" or time_up(doc):
         return 0
     printed = doc.pages[-1]
     reader = manuscript if manuscript is not None else doc._hw_page_auto if automatic else None
     from heocr import handwriting_page
 
+    routes = [route for route in (manuscript, doc._hw_page_auto if automatic else None) if route is not None]
+    settled = all(handwriting_page.print_settles(printed, doc.blocks[first[0]:], route) for route in routes)
     if "ocr_page_turned" in printed.flags:
         degrees = int(printed.signals.get("ocr_page_turn_degrees") or 0)
-        return degrees if reader is None else handwriting_page.quarter_check(doc, reader, image.convert("L"), degrees)
-    if not abstained or reader is None:
+        return degrees if reader is None or settled else handwriting_page.quarter_check(doc, reader, image.convert("L"), degrees)
+    if not abstained or reader is None or settled:
         return 0
     return handwriting_page.segmenter_turn(doc, reader, image.convert("L"))
 
@@ -3888,6 +3893,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         return None, turn
     dpi = round(scale * 72)
     engine.hebrew_page = True
+    progress.stage(doc, "ocr")
     try:
         if turn is None and (doc._ocr_settings or {}).get("try_turns"):
             degrees, image, pieces = found.stand(
@@ -4522,7 +4528,8 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     if settings.get("numeric_headers", True):
         from heocr.pdf.numeric_headers import recover
 
-        headers = recover(table, gray, rtl, lambda: time_up(doc))
+        held = {id(line) for line in table.lines}
+        headers = recover(table, gray, rtl, lambda: time_up(doc), [line for line in result.lines if id(line) not in held])
         if time_up(doc):
             return False
         if headers is not None:
@@ -4733,9 +4740,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         if scantables.available():
             scan_boxes = scantables.page_boxes(image, as_scanned, scanned_turn)
-            scan_boxes = scantables.compatible_boxes(scan_boxes, [grid.bbox for grid in grids], scale)
+            rowless = {id(grid) for grid in scantables.without_rows(grids, scan_boxes, image, scale)}
+            scan_boxes = scantables.compatible_boxes(scan_boxes, [grid.bbox for grid in grids if id(grid) not in rowless], scale)
             # An open frame with full inner rules leaves a closed grid of its inner cells only: the box's table takes it.
-            kept_grids = [grid for grid in grids if not scantables.part_of(grid.bbox, scan_boxes, scale)]
+            # So it does a grid that shows none of the table's rows, unless another grid has turned the box down.
+            kept_grids = [grid for grid in grids if not scantables.part_of(grid.bbox, scan_boxes, scale)
+                          and not (id(grid) in rowless and scantables.around(grid.bbox, scan_boxes, scale))]
             if len(kept_grids) < len(grids):
                 signals["scan_tables_grids_widened"] = len(grids) - len(kept_grids)
                 grids = kept_grids
@@ -4765,6 +4775,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     dpi = round(scale * 72)
     probe = None
     probed = not route_probed and bool(rectified) and routes.pending(doc)
+    progress.stage(doc, "ocr")
     if probed:
         # The unmasked reading can choose the model and serve as fallback.
         try:
@@ -5312,6 +5323,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         elif record_lines and _order_ocr_gaps(doc.blocks, first, index, engine, scale, line_records, places=points):
             flags = flags + ["reading_order_ocr_disjoint_gaps_unverified"]
     if unruled:
+        progress.stage(doc, "tables")
         row_blocks, in_rows = _ocr_row_tables(doc, index, engine, unruled, scale, page_image)
         if verify_gutters:
             from heocr.pdf.verified_gutters import locate_table, split_table
@@ -5352,6 +5364,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 if bands:
                     flags = flags + ["ocr_scan_table_stroke_gaps_bridged"]
                     signals["ocr_scan_table_dropout_bands"] = bands
+            progress.stage(doc, "tables")
             t_blocks, in_cells = _ocr_tables(doc, index, engine, table_image, scale, grids,
                                             None if numbers is engine else numbers,
                                             **({"form_probe": form_probe} if form_probe else {}),
@@ -6019,13 +6032,22 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 # Keep checking isolated amounts and any digits the readers disagree on.
                 corroborated = (cell_crnn and _prose_cell(text) and _line_fold(text) == _line_fold(tesseract_text))
                 checked = not corroborated and numbers is not None and any(ch.isdigit() for ch in text)
+                # The line reader misreads far fewer figures than the number model: another reading can put its
+                # figure in doubt, but does not take its place.
+                line_reader_figure = cell_crnn and any(ch.isdigit() for ch in text)
                 if checked:
                     text, readings, second = _second_number_reading(numbers, crop, dpi, psm, first, cell_flags, checks)
-                    if readings:
+                    if readings and line_reader_figure:
+                        text = first["text"]
+                        checks["read_by_number_model"] -= 1
+                        checks["disagreed"] += 1
+                        cell_flags[:] = [f for f in cell_flags if f != "number_read_by_number_model"] + ["number_disagreement"]
+                    elif readings:
                         text = _with_marks(result, text)
                 if half is not None:
                     half_text = checked_reading(text, half["text"])
-                    taken = half_text != text and _take_half_reading(half, text, second, numbers, crop, dpi)
+                    taken = (not line_reader_figure and half_text != text
+                             and _take_half_reading(half, text, second, numbers, crop, dpi))
                     if taken:
                         checks["read_by_number_model"] += 1
                         cell_flags[:] = [f for f in cell_flags if f not in ("number_disagreement", "ocr_empty_with_ink")] + ["number_read_at_half_resolution"]

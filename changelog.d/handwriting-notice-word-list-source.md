@@ -1,0 +1,1 @@
+- **The handwriting reader's notice links to the current text dataset.** Its word list was counted from `HeOCR/htext-cc0` v1.2, which v1.3 replaced. The notice says so and links to the dataset's main page instead of one old revision. The word list itself is unchanged.

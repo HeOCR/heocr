@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from itertools import islice
 
+from heocr import progress
 from heocr.contract import time_up
 from heocr.ocr.crnn import line_box
 from heocr.ocr.tesseract import OcrResult, OcrUnavailable, Tesseract
@@ -109,14 +110,18 @@ def read_page_lines(doc, blocks, image, scale: float, rivok: Tesseract) -> int:
         doc._ocr_settings.get("line_batch") and doc._time_limit is None
     ) else {}
     difference = 0
+    tell, done = progress.lines(doc, sum(len(block.lines) for block in prose)), 0
     for block_index, block in enumerate(prose):
         original = block.text
         changes = []
         fallback = False
         for index, line in enumerate(block.lines, start=1):
+            if tell is not None:
+                tell(done)  # the lines before this one
             if time_up(doc):
                 fallback = True
                 break
+            done += 1
             pair = batched.get((block_index, index))
             if pair is None:
                 x0, y0, x1, y1 = line_box(image, line.bbox, scale)
@@ -145,4 +150,6 @@ def read_page_lines(doc, blocks, image, scale: float, rivok: Tesseract) -> int:
             block.checks = None
         if fallback:
             block.flags.append("ocr_line_router_fallback")
+    if tell is not None:
+        tell(done)
     return difference

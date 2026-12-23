@@ -481,6 +481,43 @@ them and tables of contents with dot leaders. The words, their order and the pla
 text stay as they are. `--no-pdf-wide-lists` (Python `pdf_wide_lists=False`) goes
 back to the older rule: numbered lists only, on a page where all the numbers count on.
 
+### Headings in a PDF
+
+Word, LibreOffice and other programs can write tags into a PDF that name its headings.
+With `--pdf-tagged-headings` (Python `pdf_tagged_headings=True`), heocr turns a tagged
+heading on a page with a text layer into a `heading` block with the tag's `level`. It is
+off by default: the tags themselves are often wrong, so a few marks are wrong too, and
+most headings are missed. Large or bold text without such a tag stays text. Tags can be wrong, so
+one counts only where the page agrees:
+
+- the heading fills whole lines, three at most, that follow each other in one text block;
+- its letters stand out from the page's other text: larger, or bold or of another colour
+  where that text is not;
+- it is not a long sentence: at most 120 letters and digits, or 40 if it ends with a
+  colon or semicolon (60 if it starts with a number);
+- a reader can see it: white letters on white paper do not count;
+- it is not a running header or footer. That is nearly the same text at the same height
+  near the edge of three pages or more (both pages, in a file of two), or different
+  tagged texts at the very edge of three pages or more, where the document's other text
+  seldom reaches. On pages wider than tall, such as slides, only repeated text counts. A
+  file of one page shows no repeat, so its tag counts;
+- it does not read as something else: a statement that ends in a full stop, a call with an
+  exclamation mark in letters of about the text's size, a remark in brackets, a web
+  address, a numbered caption such as "Table 3", a line of a table of contents, a blank
+  to fill in, a letter's address or greeting, a term defined in brackets, a deadline, a
+  form's signature line or instruction, or words such as "as follows:";
+- other text follows it on the page, unless it is in the page's largest letters;
+- it is not the last line of a paragraph that looks the same, one of three or more tags
+  right under one another, a name that stands under most titles of the file, or a
+  section's name in a banner above larger titles on three pages or more;
+- it is not the name of a public body on the first two pages, a date, smaller print on a
+  cover page, or the label of one field with a drawn blank beside it.
+
+A level is the tag's own, also where the levels skip one. Empty tags give nothing, and
+a list item stays a list item. A heading that looks like the text around it is missed,
+and so is a bold one on a page that is mostly bold.
+The words, their order and the plain text stay as they are.
+
 ### Geometric OCR layout
 
 ```sh
@@ -941,6 +978,31 @@ parallel, use processes.
 Each worker runs Tesseract on one thread. Time limits still apply per input, and
 running jobs concurrently can change when an explicit deadline is reached.
 
+`progress` tells a program how far a reading is, for a progress bar:
+
+```python
+def show(now):
+    if now.lines:
+        print(f"page {now.page + 1}: line {now.line} of {now.lines}")
+    else:
+        print(f"page {now.page + 1}: {now.stage}")
+
+doc = heocr.extract("scan.pdf", progress=show)
+```
+
+| `heocr.Progress` | |
+|---|---|
+| `stage` | `open`, `layout`, `ocr` (Tesseract reads the page), `lines` (a line model reads its lines), `tables`, `finish`. Later versions can add stages: show one you do not know as plain "reading". |
+| `page`, `pages` | The page, counted from 0, and the pages that are read (`None` until known). |
+| `line`, `lines` | The lines read so far and how many there are. `lines` is `None` in a stage that has no count. |
+| `step` | The page's stages, counted from 0. The lines of a page can be read more than once, for instance again for vowel marks. Each time is a step of its own. Within a step `line` never goes down. |
+
+The counts are of finished work, not an estimate. The line model reads up to 16 lines at a time, so `line` can move in
+such steps. `progress` is called on the thread that called `extract`, and the reading waits for it. It gets no text and no
+file name, and the record is the same with and without it. An error raised in it ends the reading. When it returns `False`
+(not `None` or `0`), `extract` raises `heocr.Cancelled` at that point. `Cancelled` is a `BaseException`, so
+`except Exception` does not catch it. With `extract_images`, each image reports its own pages, from its worker's thread.
+
 The options, all keyword-only:
 
 | Option | Default | |
@@ -956,6 +1018,7 @@ The options, all keyword-only:
 | `convert`, `soffice`, `convert_timeout` | `True`, found, 180 s | LibreOffice for the older office formats |
 | `max_pages` | 2,000 | Pages or image frames read at most (below) |
 | `time_limit` | none | Seconds for the whole document (below) |
+| `progress` | none | Called as the reading moves on (above) |
 
 ### Wrapping local Tesseract calls
 
@@ -1037,7 +1100,7 @@ It reads eligible full-page OCR on image files and PDFs with the default modern 
 
 Set `HF_HUB_OFFLINE=1` to prevent automatic model downloads. A document time limit also prevents the automatic request. If no verified local file is available and the download fails or is disabled, HeOCR keeps the usual table reading. A custom line model or `ocr_line_reader=False` bypasses the specialist. Text outside tables keeps its page reader.
 
-**Pointed print** uses a line reader that distinguishes modern, biblical and liturgical print. It infers the convention from accent marks when none is specified. `heocr --download-model pointed` fetches `heocr-reader-pointed-v1.1` (18.7 MB) together with the pointed Tesseract model. On first use the pointed route also fetches v1.1 from Hugging Face if its verified file is missing, even if v1.0 is installed. Only the model request leaves the machine. Set `HF_HUB_OFFLINE=1` or use a document time limit to prevent automatic downloads. The engine checks the SHA-256 before using the reader. If v1.1 is missing or unusable, a verified v1.0 in the cache still works offline. If neither reader is available, the engine uses `heocr-reader-print` and records `pointed_line_reader_unavailable`.
+**Pointed print** uses a line reader that distinguishes modern, biblical and liturgical print. It infers the convention from accent marks when none is specified. `heocr --download-model pointed` fetches `heocr-reader-pointed-v2.0` (18.3 MB) together with the pointed Tesseract model. On first use the pointed route also fetches v2.0 from Hugging Face if its verified file is missing, even if v1.0 or v1.1 is installed. Only the model request leaves the machine. Set `HF_HUB_OFFLINE=1` or use a document time limit to prevent automatic downloads. The engine checks the SHA-256 before using the reader. The older v1.0 and v1.1 are no longer used, also offline. Without v2.0 the engine uses `heocr-reader-print` and records `pointed_line_reader_unavailable`.
 
 **Pointed print with the default model.** No model needs naming. A scan whose sampled pages (up to three) show sustained vowel marks is read with the pointed model, letters and marks. That sample misses most phone photos, and pages that point only some words. So in every other document, once the pointed line reader is installed, each page read by OCR is probed with five of its lines, and where vowel marks appear every line of the page gets its marks from the pointed reader: its frames of each line are aligned to the line as first read, and each Hebrew letter gets the marks the model sees just before it, where it sees that letter well. Letters stay as first read, except on a line where the pointed reader's own reading is at least 0.9 sure, surer than the first reading by more than 0.05, and has as many Hebrew letters, give or take one: that line is taken from it whole. It is never taken where that would change a figure (document flag `pointed_lines_reread`, page signal `ocr_pointed_lines`; see [the record](record.md)). Pages where marks do not appear read exactly as without the reader. `--ocr-model pointed` reads every page with the pointed model, as before.
 
@@ -1089,11 +1152,11 @@ or absent. HeOCR keeps the first-pass reading when it found a cantillation mark
 or meteg outside the local model's alphabet.
 
 **Automatic local pointing.** With `heocr[nakdan]` and the verified FP32 export installed,
-the standard pointed v1.1 reader uses Dicta on already pointed lines. Liturgical
+the standard pointed v2.0 reader uses Dicta on already pointed lines. Liturgical
 print uses a per-letter vote. An alternative must have at least 90% probability
 from Dicta and beat the original reading's share of the plausible image readings.
-Modern print keeps the word-level image check. Biblical print, jobs with a time
-limit and the older reader skip automatic use. No text is sent to a service.
+Modern print keeps the word-level image check. Biblical print and jobs with a time
+limit skip automatic use. No text is sent to a service.
 The model is about 1.2 GB and can add substantial CPU time. HeOCR never fetches
 it during OCR. Without it, the normal pointed reader runs alone.
 

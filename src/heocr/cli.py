@@ -60,6 +60,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--footnote-zones", action=argparse.BooleanOptionalAction, default=True,
                         help="find PDF footnotes below their separator, a block per note (on by default, with the document roles; "
                              "--no-footnote-zones turns it off)")
+    parser.add_argument("--pdf-tagged-headings", action="store_true",
+                        help="mark the headings that a PDF names in its own structure tags (off by default: a few marks are wrong and most headings are missed)")
     parser.add_argument("--pdf-wide-lists", action=argparse.BooleanOptionalAction, default=True,
                         help="mark bulleted lists in a PDF's text layer, and each numbered or lettered list by itself (on by default; "
                              "--no-pdf-wide-lists marks only a page whose numbers all count on)")
@@ -585,6 +587,7 @@ def _main(argv: list[str] | None = None) -> int:
                 document_roles=args.document_roles,
                 footnote_zones=args.footnote_zones,
                 pdf_wide_lists=args.pdf_wide_lists,
+                pdf_tagged_headings=args.pdf_tagged_headings,
                 docx_fields=args.docx_fields,
                 phone_model=args.phone_model,
                 phone_model_sha256=args.phone_model_sha256,
@@ -687,7 +690,7 @@ def _main(argv: list[str] | None = None) -> int:
             status = 1
         if "pointed_line_reader_unavailable" in doc.flags:
             print("heocr: pointed print is read better with its own line reader, which is not installed, so the print line reader "
-                  "read it. Run heocr --download-model pointed once (18.7 MB).", file=sys.stderr)
+                  "read it. Run heocr --download-model pointed once (18.3 MB).", file=sys.stderr)
         if "ocr_old_print_model_unavailable" in doc.flags:
             print("heocr: warning: the local P-hist v2 model is missing or failed its pin. Using router v2.", file=sys.stderr)
         if "ocr_hybrid_local_fallback" in doc.flags:

@@ -109,9 +109,9 @@ the pointed model, which is in the release wheel. heocr samples up to three page
 reading (first, middle and last) and needs five marked lines, at least a third
 of those checked. `options.ocr.model_route` then says `sustained_vowel_marks`
 and names the requested default model. On first use, pointed print fetches its
-own v1.1 line reader (18.7 MB) from Hugging Face and checks its SHA-256.
+own v2.0 line reader (18.3 MB) from Hugging Face and checks its SHA-256.
 Offline or under a time limit,
-HeOCR uses local files only, preferring v1.1, then v1.0, then the bundled print reader. Use `--no-ocr-pointed` or `ocr_pointed=False`
+HeOCR uses local files only: v2.0 if it is there, otherwise the bundled print reader. The older v1.0 and v1.1 files are no longer used. Use `--no-ocr-pointed` or `ocr_pointed=False`
 to keep the default model and skip both.
 
 The sample misses most phone photos and pages that point only some words. So when it

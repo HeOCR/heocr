@@ -51,6 +51,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Literal, Protocol, Sequence
 
+from heocr import progress
 from heocr.contract import Block, Document, Line, Page, Unread, time_up
 
 SEGMENTERS = ("kraken-blla", "kraken-own", "heocr", "ruled")
@@ -676,12 +677,14 @@ def _notify(done: int, total: int, text: str) -> None:
             pass
 
 
-def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> PageReading:
-    """Segment one page image and read each line with ``reader`` (``read(image) -> (text, confidence)``)."""
+def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count=lambda total: None) -> PageReading:
+    """Segment one page image and read each line with ``reader`` (``read(image) -> (text, confidence)``). ``count(total)`` gives
+    what to call with the number of lines handled so far, or None (``heocr.progress.lines``)."""
     started = time.perf_counter()
     lines = segmenter.segment(image)
     page = PageReading(lines_detected=len(lines), seconds_segment=time.perf_counter() - started)
     _notify(0, len(lines), "")
+    tell = count(len(lines))
     gray = image.convert("L")
     started = time.perf_counter()
     # A guided segmenter can sample along a curved baseline instead of masking a box.
@@ -690,6 +693,8 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> Pa
     if getattr(segmenter, "name", None) == "kraken-own" and hasattr(type(reader), "read_manuscript"):
         read = reader.read_manuscript
     for index, line in enumerate(lines):
+        if tell is not None:
+            tell(index)
         if stop():
             page.lines_unread_time.extend(lines[index:])
             break
@@ -710,6 +715,9 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> Pa
             continue
         page.lines.append(LineReading(line, " ".join(text.split()), confidence))
         _notify(index + 1, len(lines), page.lines[-1].text)
+    else:
+        if tell is not None:
+            tell(len(lines))
     page.seconds_read = time.perf_counter() - started
     return page
 
@@ -762,7 +770,8 @@ class HandwritingPageReader:
             return None
         if time_up(doc) or (sheet.image.width > sheet.image.height and sheet.image.width ** 2 > MAX_RENDER_PIXELS):
             return None
-        reading = read_lines(sheet.image, self.segmenter, self.reader, stop=lambda: time_up(doc))
+        reading = read_lines(sheet.image, self.segmenter, self.reader, stop=lambda: time_up(doc),
+                             count=lambda total: progress.lines(doc, total))
         if not reading.read:
             return None
         boxes = []
@@ -835,7 +844,8 @@ class HandwritingPageReader:
                 memo, self.memo = self.memo, None
                 segmenter = (_Segmented(self.segmenter, memo[1]) if memo is not None and memo[0] == _image_key(image)
                              else self.segmenter)
-                reading = read_lines(image, segmenter, self.reader, stop=lambda: time_up(doc))
+                reading = read_lines(image, segmenter, self.reader, stop=lambda: time_up(doc),
+                                     count=lambda total: progress.lines(doc, total))
                 boxes = [_bbox(r.line, image.size) for r in reading.read]
             else:
                 reading, boxes = flat
@@ -903,25 +913,40 @@ def _probe_confidence(reader: "HandwritingPageReader", image, lines) -> float:
     return sum(scores) / len(scores) if scores else 0.0
 
 
+def _turn_unchecked(doc: Document) -> None:
+    """Say in the output that a page's turn could not be checked, for want of the segmenter or because it failed: a page
+    of handwriting lying on its side may have been read as it stands."""
+    if "hw_page_turn_unchecked" not in doc.flags:
+        doc.flags.append("hw_page_turn_unchecked")
+
+
 def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
     """The counter-clockwise quarter turn (0, 90 or 270) a page is read in when print has not chosen one: print
-    abstained, or did not read the page (force mode). A page whose segmentation as it stands finds ``TURN_MIN_LONG``
-    long lines stays as it is. Otherwise a quarter or three-quarter turn is taken only when its segmentation finds at
-    least that many long lines and more than twice as many as the page as it stands; the two turns segment alike, so
-    the line reader's mean confidence on their longest lines decides between them. Half turns are left to print."""
+    abstained, or did not read the page (force mode). A page whose ink runs across it (``orientation.lines_run_across``)
+    stays as it is and is not segmented: segmenting it can cost more than all the rest of its reading. So does a page
+    whose segmentation as it stands finds ``TURN_MIN_LONG`` long lines. Otherwise a quarter or three-quarter turn is
+    taken only when its segmentation finds at least that many long lines and more than twice as many as the page as it
+    stands; the two turns segment alike, so the line reader's mean confidence on their longest lines decides between
+    them. Half turns are left to print."""
+    from heocr.ocr.orientation import lines_run_across, turned
+
+    if lines_run_across(gray):
+        return 0
     reader._load(doc)
-    if reader.segmenter is None or time_up(doc):
+    if reader.segmenter is None:
+        _turn_unchecked(doc)
+        return 0
+    if time_up(doc):
         return 0
     try:
         here = reader.segmenter.segment(gray)
     except Exception:
+        _turn_unchecked(doc)
         return 0
     reader.memo = (_image_key(gray), here)
     standing = _long_lines(here, gray.size)
     if standing >= TURN_MIN_LONG:
         return 0
-    from heocr.ocr.orientation import turned
-
     found = {}
     for degrees in (90, 270):
         if time_up(doc):
@@ -930,6 +955,7 @@ def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
         try:
             lines = reader.segmenter.segment(image)
         except Exception:
+            _turn_unchecked(doc)
             continue
         if _long_lines(lines, image.size) >= max(TURN_MIN_LONG, 2 * standing + 1):
             found[degrees] = image, lines
@@ -949,7 +975,10 @@ def quarter_check(doc: Document, reader: "HandwritingPageReader", gray, degrees:
     if degrees not in (90, 270):
         return degrees
     reader._load(doc)
-    if reader.segmenter is None or time_up(doc):
+    if reader.segmenter is None:
+        _turn_unchecked(doc)
+        return degrees
+    if time_up(doc):
         return degrees
     from heocr.ocr.orientation import turned
 
@@ -961,6 +990,7 @@ def quarter_check(doc: Document, reader: "HandwritingPageReader", gray, degrees:
         try:
             found[turn] = image, reader.segmenter.segment(image)
         except Exception:
+            _turn_unchecked(doc)
             return degrees
     other = 360 - degrees
     chosen = other if _probe_confidence(reader, *found[other]) > _probe_confidence(reader, *found[degrees]) else degrees
@@ -1249,6 +1279,21 @@ def read_notebook(doc: Document, image, page: Page, scale: float, reader: Handwr
     page.signals["handwriting_page"] = {"segmenter": "notebook", **trial.last.counts()}
     _append(doc, page, gray, scale, trial, readings)
     return True
+
+
+def print_settles(page: Page, blocks, reader: "HandwritingPageReader") -> bool:
+    """Whether ``reconsider`` keeps the print reading of ``page`` whatever ``reader`` would find on it: its tests that
+    look at the print reading only, asked before the page is segmented to find its turn (``segmenter_turn``,
+    ``quarter_check``), which costs far more than an ordinary page's reading."""
+    mode = reader.config.mode
+    if mode == "confident":
+        return False
+    weak, confidence = print_weak(page, blocks)
+    if mode == "competing":
+        from heocr.handwriting_compete import print_stands
+
+        return print_stands(page, blocks, confidence)
+    return not weak or mode == "guarded" and _guarded_print(blocks, ruled=reader.config.segmenter == "ruled")
 
 
 def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], before: tuple[dict, list],

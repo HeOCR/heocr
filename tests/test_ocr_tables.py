@@ -5,6 +5,7 @@ and a cell that holds ink but cannot be read can be made on purpose.
 """
 
 import io
+import importlib.util
 import json
 import os
 import shutil
@@ -784,7 +785,7 @@ class OcrTableTest(unittest.TestCase):
         (table,) = [b for b in doc.blocks if b.kind == "table"]
         return doc, table.cells[1][2]
 
-    def half_case(self, heb: str, eng: str | None, half: str, half_conf: str = "60.0", eng_conf: str = "40.0"):
+    def half_case(self, heb: str, eng: str | None, half: str, half_conf: str = "60.0", eng_conf: str = "40.0", **options):
         """Cell 70 read by heb as ``heb``, by the number model as ``eng`` at full resolution and ``half`` at half."""
         texts = {**TEXTS, 70: heb}
         cells = Path(self.tmp.name) / "cells.json"
@@ -794,7 +795,7 @@ class OcrTableTest(unittest.TestCase):
         halves.write_text(json.dumps({"70": half, "100": "200"}), encoding="utf-8")
         env = {"FAKE_CELLS_ENG_HALF": str(halves), "FAKE_CELLS_CONF": eng_conf, "FAKE_CELLS_CONF_HALF": half_conf, "FAKE_CELLS_CONF_HEB": "60.0"}
         with mock.patch.dict(os.environ, env):
-            doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, check_numbers="suspect")
+            doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, check_numbers="suspect", **options)
         (table,) = [b for b in doc.blocks if b.kind == "table"]
         return doc, table.cells[1][2]
 
@@ -811,6 +812,27 @@ class OcrTableTest(unittest.TestCase):
         self.assertEqual(cell.text, "52")
         doc, cell = self.half_case("92", "32", "52", half_conf="90.0")
         self.assertEqual(cell.text, "52")
+
+    @unittest.skipUnless(importlib.util.find_spec("onnxruntime"), "needs the optional heocr[crnn] runtime")
+    def test_the_line_readers_figure_is_doubted_but_not_replaced(self) -> None:
+        # A lone "1" in a tall cell: the line reader read it, and the number model said "4", surely, at half size or at both.
+        from tests.test_crnn_cells import many_from_one
+
+        def cell(eng, line="1"):
+            with mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:
+                reader = many_from_one(constructor.return_value)
+                reader.recognize.return_value, reader.version, reader.sha256 = line, "onnxruntime test", "0" * 64
+                return self.half_case("7", eng, "4", half_conf="95.0", eng_conf="95.0",
+                                      crnn_model="local.onnx", crnn_sha256="0" * 64)[1]
+
+        agreed = cell("1")
+        self.assertEqual(agreed.text, "1")
+        self.assertNotIn("number_read_at_half_resolution", agreed.flags)
+        doubted = cell("4")
+        self.assertEqual(doubted.text, "1")
+        self.assertIn("number_disagreement", doubted.flags)
+        self.assertEqual([reading["text"] for reading in doubted.readings][:2], ["1", "4"])
+        self.assertEqual(cell("4", line="ו").text, "4")  # with no figure of its own, it is still helped
 
     def test_an_unsupported_half_resolution_reading_is_not_taken(self) -> None:
         doc, cell = self.half_case("92", "32", "52", half_conf="60.0")

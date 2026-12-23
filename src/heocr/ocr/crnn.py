@@ -16,10 +16,12 @@ from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
 from heocr.ocr.settle import SURE, digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
+from heocr.progress import counted
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
 HEIGHTS = (32, 48)   # input heights a model may declare (its ONNX input shape)
+RESAMPLES = ("bilinear", "lanczos")   # filters a model may declare for scaling a crop to its height (metadata ``heocr.crnn.resample``)
 STRIDE = 4
 MAX_WIDTH = 2048
 CROP_MARGIN_X = 0.15  # of the line's height, added at both ends of Tesseract's tight box (it can clip end glyphs)
@@ -338,6 +340,7 @@ class CrnnReader:
     canonical_marks = False
     convention_aware = False
     pointing_prior = None
+    resample = RESAMPLES[0]
 
     def __init__(
         self, model, sha256: str, *, canonical_marks: bool = False, convention: str | None = None,
@@ -405,6 +408,10 @@ class CrnnReader:
         if declared is not None and declared != str(image.shape[2]):
             raise ValueError("CRNN ONNX model metadata height differs from its input height")
         self.height = image.shape[2]
+        # The filter the model's training lines were scaled with. Without the metadata it is the first models' BILINEAR.
+        self.resample = metadata.get("heocr.crnn.resample", RESAMPLES[0])
+        if self.resample not in RESAMPLES:
+            raise ValueError("CRNN ONNX model has an unknown resample filter in its metadata")
         self.batchable = dynamic
         # A model may declare the lowest mean confidence at which it trusts a line: the optional metadata
         # ``heocr.crnn.min_confidence``, a number in (0, 1]. Without it nothing is gated.
@@ -432,7 +439,7 @@ class CrnnReader:
         from PIL import Image
 
         width = input_width(*crop.size, self.height)
-        image = crop.convert("L").resize((width, self.height), Image.Resampling.BILINEAR)
+        image = crop.convert("L").resize((width, self.height), Image.Resampling[self.resample.upper()])
         return width, (1.0 - self._np.asarray(image, dtype=self._np.float32) / 255.0)
 
     def _read(self, frames, *, word_confidence=False, alternatives=True) -> LineReading | None:
@@ -509,14 +516,16 @@ class CrnnReader:
         readings = self.read_many(crops, word_confidence=word_confidence, alternatives=alternatives)
         return readings if word_confidence else [None if reading is None else reading.text for reading in readings]
 
-    def read_many(self, crops, *, word_confidence=False, alternatives=True, convention_evidence=None) -> list[LineReading | None]:
+    def read_many(self, crops, *, word_confidence=False, alternatives=True, convention_evidence=None,
+                  progress=None) -> list[LineReading | None]:
         """Read many line crops: each line's text and figures, or None below the model's minimum confidence.
 
         Dynamic batches group at most BATCH_LINES crops of similar widths and
-        keep scores inside each crop's unpadded frames.
+        keep scores inside each crop's unpadded frames. ``progress`` is called with the number of lines read after each batch.
         """
         crops = list(crops)
         results: list[LineReading | None] = [None] * len(crops)
+        read = 0
         for group, frames, tags in self._run_many(crops, convention_evidence):
             readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives)
                         for line in frames]
@@ -524,18 +533,25 @@ class CrnnReader:
                 readings = self.pointing_prior.reread(self, frames, readings, tags)
             for i, reading in zip(group, readings, strict=True):
                 results[i] = reading
+            read += len(group)
+            if progress is not None:
+                progress(read)
         return results
 
-    def frames_many(self, crops, *, convention_evidence=None) -> list:
+    def frames_many(self, crops, *, convention_evidence=None, progress=None) -> list:
         """Each line's frames as log-probabilities over the model's classes (blank first), left to right as the image runs:
-        what ``read_many`` reads, with no minimum confidence and no pointing prior."""
+        what ``read_many`` reads, with no minimum confidence and no pointing prior. ``progress`` as there."""
         np = self._np
         crops = list(crops)
         results: list = [None] * len(crops)
+        read = 0
         for group, frames, _ in self._run_many(crops, convention_evidence):
             for i, line in zip(group, frames, strict=True):
                 line = line.astype(np.float64)
                 results[i] = line - np.logaddexp.reduce(line, axis=-1, keepdims=True)
+            read += len(group)
+            if progress is not None:
+                progress(read)
         return results
 
     def _run_many(self, crops, convention_evidence=None):
@@ -634,18 +650,16 @@ def table_document(doc, engine):
 
 
 def _load_line_reader(doc, model) -> CrnnReader:
-    """Use the current pin first and keep older pointed installations working offline."""
+    """The pinned reader; the pointed one is downloaded on its first use. An older pointed reader never stands in for it."""
     from http.client import HTTPException
 
-    from heocr.models import POINTED_LINE_READER, POINTED_LINE_READER_V10, ModelError, locate
+    from heocr.models import POINTED_LINE_READER, ModelError, locate
 
     try:
         path = _specialist_path(doc, model) if model is POINTED_LINE_READER else locate(model)
-        return CrnnReader(path, model.sha256)
-    except (ModelError, HTTPException, OSError, ValueError):
-        if model is not POINTED_LINE_READER:
-            raise
-        return CrnnReader(locate(POINTED_LINE_READER_V10), POINTED_LINE_READER_V10.sha256)
+    except HTTPException as exc:
+        raise ModelError(f"the download of {model.public_id} failed") from exc
+    return CrnnReader(path, model.sha256)
 
 
 def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
@@ -659,8 +673,7 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
     if key not in doc._ocr_engines:
         try:
             reader = _load_line_reader(doc, model)
-            if (model is POINTED_LINE_READER and reader.sha256 == model.sha256
-                    and getattr(doc, "_deadline", None) is None):
+            if model is POINTED_LINE_READER and getattr(doc, "_deadline", None) is None:
                 from heocr.ocr.nakdan import installed_prior
 
                 prior = installed_prior()
@@ -868,12 +881,13 @@ def union_dagesh(text: str, modern: str | None) -> tuple[str, int]:
     return (out, len(add)) if _strip_marks(out) == _strip_marks(text) else (text, 0)
 
 
-def marks_onto(pointed, crops, texts, sure=None, *, arbitrate=False, modern=None) -> tuple[list[str], dict]:
+def marks_onto(pointed, crops, texts, sure=None, *, arbitrate=False, modern=None, count=lambda total: {}) -> tuple[list[str], dict]:
     """``constrained_marks`` for each line: its text (the first reading where nothing was taken), and the counts. With
     ``arbitrate``, the pointed reader's own reading where ``arbitrated`` against ``sure``, each line's first confidence.
-    With ``modern``, each line's modern line reader's reading (or None), its dagesh too (``union_dagesh``)."""
+    With ``modern``, each line's modern line reader's reading (or None), its dagesh too (``union_dagesh``). ``count(total)`` is
+    ``heocr.progress.counted`` of the document: each time the lines are read is told of."""
     crops, texts = list(crops), list(texts)
-    frames = pointed.frames_many(crops, convention_evidence=texts) if texts else []
+    frames = pointed.frames_many(crops, convention_evidence=texts, **count(len(crops))) if texts else []
     decoded = [constrained_marks(text, line, pointed.alphabet) for text, line in zip(texts, frames, strict=True)]
     scores = [d.score for d in decoded if d.score is not None]
     taken = sum(d.taken for d in decoded)
@@ -881,7 +895,7 @@ def marks_onto(pointed, crops, texts, sure=None, *, arbitrate=False, modern=None
     counts = {"lines_constrained": taken, "lines_left": len(decoded) - taken, "marks_added": sum(d.marks for d in decoded),
               "mean_align": round(sum(scores) / len(scores), 4) if scores else None}
     if arbitrate and texts:
-        seconds = pointed.read_many(crops, alternatives=False, convention_evidence=texts)
+        seconds = pointed.read_many(crops, alternatives=False, convention_evidence=texts, **count(len(crops)))
         chosen = [i for i, (text, first, second) in enumerate(zip(texts, sure or [None] * len(texts), seconds, strict=True))
                   if arbitrated(pointed, text, first, second)]
         for i in chosen:
@@ -1014,7 +1028,7 @@ def _modern_readings(doc, crops, texts) -> list[str | None]:
     reader = line_reader_for(doc, "heocr_modern_measured")
     if reader is None:
         return [None] * len(texts)
-    return [None if reading is None else reading.text for reading in reader.read_many(crops, alternatives=False)]
+    return [None if reading is None else reading.text for reading in reader.read_many(crops, alternatives=False, **counted(doc, len(crops)))]
 
 
 def pointed_page(doc, crop, texts, sure=None) -> tuple[list[str], dict | None]:
@@ -1028,7 +1042,8 @@ def pointed_page(doc, crop, texts, sure=None) -> tuple[list[str], dict | None]:
     pointed, signal = probed
     mode, crops = pointed_letters(doc), [crop(i) for i in range(len(texts))]
     modern = _modern_readings(doc, crops, texts) if mode == "union" else None
-    out, counts = marks_onto(pointed, crops, texts, sure, arbitrate=mode == "arbitrate", modern=modern)
+    out, counts = marks_onto(pointed, crops, texts, sure, arbitrate=mode == "arbitrate", modern=modern,
+                             count=lambda total: counted(doc, total))
     signal.update(lines=len(texts), **counts)
     _reread_flag(doc, texts, out)
     return out, signal
@@ -1116,7 +1131,8 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
     options = {"word_confidence": True} if doc.options.get("crnn", {}).get("word_confidence") else {}
     if getattr(reader, "convention_aware", False) is True:
         options["convention_evidence"] = [line.text for block, _ in work for line in block.lines]
-    everything = reader.read_many([image.crop(box) for _, boxes in work for box in boxes], **options)  # one pass over the page's lines
+    everything = reader.read_many([image.crop(box) for _, boxes in work for box in boxes], **options,
+                                  **counted(doc, sum(len(boxes) for _, boxes in work)))  # one pass over the page's lines
     flat = [box for _, boxes in work for box in boxes]
     doc._pointed_probe = None
     marks = _pointed_plan(doc, reader, image, flat, [line for block, _ in work for line in block.lines], everything)
@@ -1234,7 +1250,8 @@ def _mark_page_lines(doc, plan, lines, image, boxes) -> int:
         out, counts = texts, {"lines_constrained": 0, "lines_left": len(texts), "marks_added": 0, "mean_align": None}
     else:
         out, counts = marks_onto(pointed, [image.crop(boxes[i]) for i in chosen], texts, sure, arbitrate=mode == "arbitrate",
-                                 modern=[modern[i] for i in chosen] if mode == "union" else None)
+                                 modern=[modern[i] for i in chosen] if mode == "union" else None,
+                                 count=lambda total: counted(doc, total))
     if signal is not None:
         signal.update(lines=len(lines), **counts)
         doc._pointed_probe = signal
@@ -1266,7 +1283,8 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
     options = {}
     if getattr(reader, "convention_aware", False) is True:
         options["convention_evidence"] = [first[i].text if i in first else "" for i in range(len(pieces))]
-    readings = reader.read_many([found.cut(gray, piece, found._near(pieces, i), paper)[0] for i, piece in enumerate(pieces)], **options)
+    readings = reader.read_many([found.cut(gray, piece, found._near(pieces, i), paper)[0] for i, piece in enumerate(pieces)], **options,
+                                **counted(doc, len(pieces)))
     out = []
     for i, (piece, reading) in enumerate(zip(pieces, readings)):
         line = first.get(i)
