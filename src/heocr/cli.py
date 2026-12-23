@@ -509,7 +509,7 @@ def _main(argv: list[str] | None = None) -> int:
     for _, output in outputs:
         if output is not None and any(_same_file(output, path) for path in inputs):
             parser.error(f"the output {output} is one of the input files; write it elsewhere")
-    status = 0
+    status, pointed_hint_shown = 0, False
     csv_written: dict[str, str] = {}  # table file (one file on a case-blind disk) -> the input it came from
     for name, output in outputs:
         try:
@@ -691,6 +691,10 @@ def _main(argv: list[str] | None = None) -> int:
         if "pointed_line_reader_unavailable" in doc.flags:
             print("heocr: pointed print is read better with its own line reader, which is not installed, so the print line reader "
                   "read it. Run heocr --download-model pointed once (18.3 MB).", file=sys.stderr)
+        if "pointed_line_reader_outdated" in doc.flags and not pointed_hint_shown:
+            pointed_hint_shown = True  # once, however many files
+            print("heocr: the installed pointed print reader is from an earlier release and is no longer used. "
+                  "Run heocr --download-model pointed once (18.3 MB).", file=sys.stderr)
         if "ocr_old_print_model_unavailable" in doc.flags:
             print("heocr: warning: the local P-hist v2 model is missing or failed its pin. Using router v2.", file=sys.stderr)
         if "ocr_hybrid_local_fallback" in doc.flags:
