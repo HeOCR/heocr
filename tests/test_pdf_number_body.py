@@ -68,5 +68,69 @@ class NumberBody(unittest.TestCase):
         self.assert_kept(table([[row[0], "", "", row[3]] for row in BODY]))
 
 
+def open_rows(body, *, drop=(), head=HEAD, extra=()):
+    """The same table with whole column lines and no line between the body's rows. ``drop``: columns with no line in the body."""
+    bottom = TOP - STEP * (len(body) + 1)
+    rules = [(XS[0], y, XS[-1], y) for y in (TOP, TOP - STEP, bottom)]
+    rules += [(x, TOP, x, TOP - STEP if c in drop else bottom) for c, x in enumerate(XS)]
+    lines = []
+    for r, row in enumerate([head, *body]):
+        for c, text in enumerate(row):
+            if text:
+                hebrew = c == len(row) - 1 or not any(ch.isdigit() for ch in text) and text != "-"
+                lines.append(TextLine(text, XS[c + 1] - 8 if hebrew else XS[c] + 30, TOP - STEP * r - 16, size=10, rtl=hebrew))
+    return make_pdf([PdfPage(lines=lines + list(extra), rules=rules)])
+
+
+SIX = [*BODY, ["8", "9", "10", "דפוס"], ["21", "22", "23", "רקמה"]]
+
+
+class OpenRows(unittest.TestCase):
+    """A body with column lines and no row lines: one row per text line."""
+
+    read = NumberBody.read
+
+    @staticmethod
+    def rows(block):
+        return [[c.text for c in row] for row in block.cells]
+
+    def test_each_line_is_a_row(self):
+        block = self.read(open_rows(SIX))
+        self.assertEqual(self.rows(block), [list(reversed(row)) for row in [HEAD, *SIX]])
+        self.assertIn("table_rows_unruled", block.flags)
+        self.assertIsNotNone(block.cells[0][0].bbox)
+        self.assertIsNone(block.cells[1][0].bbox)  # the page draws no line there
+
+    def test_rows_go_on_after_a_line_with_a_label_only(self):
+        body = [*SIX[:3], ["", "", "", "מלאכות אחרות"], *SIX[3:]]
+        self.assertEqual(self.rows(self.read(open_rows(body))), [list(reversed(row)) for row in [HEAD, *body]])
+
+    def test_columns_drawn_in_the_header_only(self):
+        self.assertEqual(self.rows(self.read(open_rows(SIX, drop=(1, 2)))), [list(reversed(row)) for row in [HEAD, *SIX]])
+
+    def test_a_number_over_a_header_column_line_keeps_those_columns_together(self):
+        wide = TextLine("123,456,789", XS[1] - 20, TOP - STEP * 4 - 16, size=10, rtl=False)
+        body = [*SIX[:3], ["", "", "15", "צורפות"], *SIX[4:]]
+        block = self.read(open_rows(body, drop=(1,), extra=[wide]))
+        self.assertEqual([c.text for c in block.cells[4]], ["צורפות", "15", "123,456,789"])
+        self.assertEqual(block.cells[4][2].colspan, 2)
+
+    def test_a_heading_over_a_header_column_line_is_one_cell_of_its_own_row(self):
+        heading = TextLine("באלפי שקלים מומצאים", XS[2] + 30, TOP - STEP * 4 - 16, size=10)
+        body = [*SIX[:3], ["", "", "", ""], *SIX[3:]]
+        block = self.read(open_rows(body, drop=(1, 2), extra=[heading]))
+        self.assertEqual([(c.text, c.colspan) for c in block.cells[4]], [("", 1), ("באלפי שקלים מומצאים", 3)])
+        self.assertEqual(self.rows(block)[5:], [list(reversed(row)) for row in SIX[3:]])
+
+    def test_wrapped_text_in_one_ruled_row_stays_one_row(self):
+        text = ["מילים", "ארוכות", "שנשברו", "לכמה", "שורות", "בתא"]
+        block = self.read(open_rows([["", w, w, w] for w in text]))
+        self.assertNotIn("table_rows_unruled", block.flags)
+
+    def test_a_short_body_is_left_as_it_is(self):
+        block = self.read(open_rows(SIX[:3]))
+        self.assertNotIn("table_rows_unruled", block.flags)
+
+
 if __name__ == "__main__":
     unittest.main()

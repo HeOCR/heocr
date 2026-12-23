@@ -50,6 +50,7 @@ COVER = 0.6  # a boundary exists when a ruling covers this share of the cell edg
 MIN_GAP = 6.0  # pt: grid lines closer than this are one line (cells drawn as separate boxes double each border)
 FULL_ROW = 0.8  # row by row: a band boundary is a ruling across this share of the table's width
 UNRULED_BODY_LINES = 5  # a ruled row holding this many text rows in a column has no row rulings: its rows are unruled
+RUN_GAP = 0.6  # of a letter box's height: words closer than this on a line are one phrase
 _BARE_NUMBER = re.compile(r"^[(+−-]?\d[\d,.:/]*%?\)?$|^[-–−.]{1,3}$")
 INSIDE = 1.0  # pt: a character belongs to a cell when its centre is this far inside or more
 THIN_FILL = 4.0  # pt: a filled, unstroked subpath at most this thick is a border; a thicker one is shading
@@ -592,6 +593,78 @@ def _release_unruled_body(table: Table, inside: list[Atom]) -> Table:
     return Table([table.bbox[0], table.bbox[1], table.bbox[2], top], table.rows[:-1], [*table.flags, "table_body_unruled"], table.xs, table.ink)
 
 
+def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
+    """Statistics tables rule their columns and their header but not their body's rows: the body closes as one tall row. Its
+    frame says where it ends and its columns are known, so each of its text lines is a row. Only for a body of numbers: at
+    least ``UNRULED_BODY_LINES`` text lines, half of them with bare numbers in two columns or more. A cell that spans columns
+    of the header is cut at them unless a number crosses one; a heading that crosses one stays whole in its own row."""
+    if table.ink is not None or not table.xs or "tableformer_proposed" in table.flags:
+        return table
+    out, cut = [], False
+    for row in table.rows:
+        lines = _body_lines(table, row, inside)
+        if not lines:
+            out.append(row)
+            continue
+        cut = True
+        middles = [sum(a.y0 + a.y1 for w in line for a in w) / (2 * sum(map(len, line))) for line in lines]
+        edges = [row[0]["box"][1], *((a + b) / 2 for a, b in zip(middles, middles[1:])), row[0]["box"][3]]
+        made: list[list[dict]] = [[] for _ in lines]
+        for cell in row:
+            first, last = cell["col"], cell["col"] + cell["colspan"]
+            columns = list(zip(range(first, last), table.xs[first:], table.xs[first + 1:]))
+
+            def fits(words):
+                return any(x0 - INSIDE <= words[0][0].x0 and words[-1][-1].x1 <= x1 + INSIDE for _, x0, x1 in columns)
+
+            mine = [_runs([w for w in line if cell["box"][0] <= _middle(w) < cell["box"][2]]) for line in lines]
+            numbers = all(fits(run) for runs in mine for run in runs if len(run) == 1 and _bare(run[0]))
+            for (y0, y1), runs, cells in zip(zip(edges, edges[1:]), mine, made):
+                whole = not numbers or not all(map(fits, runs))
+                cells += [{"box": [x0, y0, x1, y1], "colspan": span, "rowspan": 1, "placeholder": False, "col": c, "unruled": True}
+                          for c, span, x0, x1 in ([(first, cell["colspan"], cell["box"][0], cell["box"][2])] if whole else [(c, 1, x0, x1) for c, x0, x1 in columns])]
+        out += made
+    return Table(table.bbox, out, [*table.flags, "table_body_unruled", "table_rows_unruled"], table.xs, table.ink) if cut else table
+
+
+def _bare(word: list[Atom]) -> bool:
+    return bool(_BARE_NUMBER.match("".join(a.text for a in word)))
+
+
+def _runs(words: list[list[Atom]]) -> list[list[list[Atom]]]:
+    """A row's words, left to right, as numbers that stand alone and phrases: words a space apart, at least one of them text."""
+    runs: list[list[list[Atom]]] = []
+    for word in words:
+        near = runs and word[0].x0 - runs[-1][-1][-1].x1 < RUN_GAP * (word[0].y1 - word[0].y0)
+        if near and not (_bare(word) and _bare(runs[-1][-1])):
+            runs[-1].append(word)
+        else:
+            runs.append([word])
+    return runs
+
+
+def _middle(word: list[Atom]) -> float:
+    return (min(a.x0 for a in word) + max(a.x1 for a in word)) / 2
+
+
+def _body_lines(table: Table, row: list[dict], inside: list[Atom]) -> list[list[list[Atom]]]:
+    """The text lines, top to bottom and each as its words, of a row that is a whole body of numbers; else nothing."""
+    if len(row) < 2 or any(cell["placeholder"] or cell["rowspan"] != 1 or not cell["box"] for cell in row):
+        return []
+    ink = [a for a in inside if not a.is_space and row[0]["box"][1] <= (a.y0 + a.y1) / 2 < row[0]["box"][3]]
+    if not ink:
+        return []
+    heights = sorted(a.y1 - a.y0 for a in ink)
+    lines = [visual_words(line) for line in _text_rows(ink, heights[len(heights) // 2])]
+    if len(lines) < UNRULED_BODY_LINES:
+        return []
+    columns = [{next((c for c in range(len(table.xs) - 1) if table.xs[c] <= _middle(w) < table.xs[c + 1]), None)
+                for w in line if _bare(w) and any(a.text.isdigit() for a in w)} for line in lines]
+    if 2 * sum(len(c - {None}) >= 2 for c in columns) < len(lines):
+        return []
+    return sorted(lines, key=lambda line: sum(a.y0 + a.y1 for w in line for a in w) / sum(map(len, line)))
+
+
 def _split_number_body(table: Table, inside: list[Atom]) -> Table:
     """A statistics table can draw its column lines in the header only and its row lines beside the row labels only. Its body
     then closes as one merged cell that holds every number. Where such a cell holds nothing but numbers, at least two rows and
@@ -614,7 +687,7 @@ def _split_number_body(table: Table, inside: list[Atom]) -> Table:
                 middle = sum(a.y0 + a.y1 for a in word) / (2 * len(word))
                 at = (next((i for i, (y0, y1) in enumerate(ys) if y0 <= middle < y1), None),
                       next((c for c in range(first, last) if table.xs[c] - INSIDE <= x0 and x1 <= table.xs[c + 1] + INSIDE), None))
-                if None in at or at in held or not _BARE_NUMBER.match("".join(a.text for a in word)):
+                if None in at or at in held or not _bare(word):
                     held = set()
                     break
                 held.add(at)
@@ -641,7 +714,7 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
         inside = [a for a in remaining if _within(a, table.bbox, 0.0)]
         if not any(not a.is_space for a in inside):
             continue  # a frame or a drawing, not a table of this layer's text
-        table = _split_number_body(_release_unruled_body(table, inside), inside)
+        table = _release_unruled_body(_split_number_body(_rows_from_text(table, inside), inside), inside)
         inside = [a for a in inside if _within(a, table.bbox, 0.0)]
         proposed = "tableformer_proposed" in table.flags
         if not proposed and _crosses_text(table, inside):
@@ -681,7 +754,8 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                 taken.update(originals.get(id(a), id(a)) for a in mine)
                 placed += sum(1 for a in mine if not a.is_space)
                 narrow = cell["box"][2] - cell["box"][0] < NARROW_CELL and cell["rowspan"] == 1 and not mine
-                box = None if proposed else list(cell["box"])  # a learned grid's boxes are not lines the page draws
+                # A learned grid's boxes, and the rows of an unruled body, are not lines the page draws.
+                box = None if proposed or cell.get("unruled") else list(cell["box"])
                 if narrow and out_row and "merged_above" not in out_row[-1].flags:
                     # An empty sliver between doubled borders: folded into its neighbour's span.
                     out_row[-1].colspan += cell["colspan"]
