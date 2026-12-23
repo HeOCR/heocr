@@ -599,13 +599,14 @@ def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
     frame says where it ends and its columns are known, so each of its text lines is a row. Only for a body of numbers: at
     least ``UNRULED_BODY_LINES`` text lines, half of them with bare numbers in two columns or more. A cell that spans columns
     of the header is cut at them; a heading that crosses one, a year alone on its line too, stays whole in its own row. A
-    row of numbers that crosses one says the columns are not those of the header: the table stays as it was."""
+    row of numbers that crosses one says the columns are not those of the header: the table stays as it was. A row with more
+    ruled rows below it is cut only if it has no label of its own: a timetable's row holds many lines and is one row."""
     if table.ink is not None or not table.xs or "tableformer_proposed" in table.flags:
         return table
     out, cut = [], False
     for row in table.rows:
         lines = _body_lines(table, row, inside)
-        if not lines:
+        if not lines or row is not table.rows[-1] and _one_label(table, lines):
             out.append(row)
             continue
         cut = True
@@ -631,6 +632,15 @@ def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
                           for c, span, x0, x1 in ([(first, cell["colspan"], cell["box"][0], cell["box"][2])] if whole else [(c, 1, x0, x1) for c, x0, x1 in columns])]
         out += made
     return Table(table.bbox, out, [*table.flags, "table_body_unruled", "table_rows_unruled"], table.xs, table.ink) if cut else table
+
+
+def _one_label(table: Table, lines: list[list[list[Atom]]]) -> bool:
+    """Whether the first or the last column holds text on a few of the lines only: the label of the whole row."""
+    for x0, x1 in (table.xs[:2], table.xs[-2:]):
+        held = sum(any(x0 <= _middle(w) < x1 for w in line) for line in lines)
+        if 0 < 3 * held < len(lines):
+            return True
+    return False
 
 
 def _row_heads(table: Table, lines: list[list[list[Atom]]]) -> list[bool]:

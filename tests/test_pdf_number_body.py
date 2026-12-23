@@ -153,6 +153,27 @@ class OpenRows(unittest.TestCase):
         self.assertEqual(self.rows(block)[0], ["1", "\n".join(text), "\n".join(text)])
         self.assertNotIn("table_rows_unruled", block.flags)
 
+    def test_a_ruled_row_of_many_lines_with_one_label_stays_one_row(self):
+        # A timetable: each ruled row is a part of the day and holds a list of hours in each column.
+        rules, lines, y = [(XS[0], TOP, XS[-1], TOP)], [], TOP
+        for label in ("בוקר", "ערב"):
+            lines.append(TextLine(label, XS[-1] - 8, y - 16, size=10))
+            lines += [TextLine(f"{6 + k}:{10 * c}5", XS[c] + 30, y - 16 - 14 * k, size=10, rtl=False) for k in range(5) for c in range(3)]
+            y -= 84
+            rules.append((XS[0], y, XS[-1], y))
+        block = self.read(make_pdf([PdfPage(lines=lines, rules=rules + [(x, TOP, x, y) for x in XS])]))
+        self.assertEqual(self.rows(block)[0], ["בוקר", *("\n".join(f"{6 + k}:{10 * c}5" for k in range(5)) for c in (2, 1, 0))])
+
+    def test_two_ruled_groups_of_figures_are_read_line_by_line(self):
+        rules, lines, y = [(XS[0], TOP, XS[-1], TOP)], [], TOP
+        for group in (SIX, SIX[::-1]):
+            for k, row in enumerate(group):
+                lines += [TextLine(t, XS[c + 1] - 8 if c == 3 else XS[c] + 30, y - 16 - 14 * k, size=10, rtl=c == 3) for c, t in enumerate(row)]
+            y -= 98
+            rules.append((XS[0], y, XS[-1], y))
+        block = self.read(make_pdf([PdfPage(lines=lines, rules=rules + [(x, TOP, x, y) for x in XS])]))
+        self.assertEqual(self.rows(block), [list(reversed(row)) for row in [*SIX, *SIX[::-1]]])
+
     def test_a_short_body_is_left_as_it_is(self):
         block = self.read(open_rows(SIX[:3]))
         self.assertNotIn("table_rows_unruled", block.flags)
