@@ -708,53 +708,60 @@ def _phrases_whole(xs: list[float], cells: list[dict], lines: list[list[list[Ato
             return True
         return len(over) > 1 or bool(between) and abs(over[0] - sorted(between)[len(between) // 2]) > 0.1 * height
 
-    phrases = []
-    for line in lines:
-        runs = _runs(line)
-        heading = not any(len(run) == 1 and _bare(run[0]) for run in runs)  # no figures on the line
-        figures = {column(_middle(word)) for word in line if _bare(word) and not crosses(word)}
-        for run in runs:
-            if heading and crosses([a for word in run for a in word]) and not apart(run):
-                phrases.append(run)
-                continue
-            if len(line) > 1 and not any(a.text.isalpha() for word in run for a in word):
-                continue
-            pieces: list[list[list[Atom]]] = [[]]  # the run without the figures that stand in one column
-            for word in run:
-                if _bare(word) and any(a.text.isdigit() for a in word) and not crosses(word):
-                    pieces.append([])
-                else:
-                    pieces[-1].append(word)
-            for piece in filter(None, pieces):
-                # Cut inside a word, or running into a column that has a figure of its own on this line.
-                if any(map(crosses, piece)) or crosses([a for word in piece for a in word]) and {column(a.cx) for word in piece for a in word} & figures:
-                    phrases.append(piece)
+    def crossing():
+        phrases = []
+        for line in lines:
+            runs = _runs(line)
+            heading = not any(len(run) == 1 and _bare(run[0]) for run in runs)  # no figures on the line
+            figures = {column(_middle(word)) for word in line if _bare(word) and not crosses(word)}
+            for run in runs:
+                if heading and crosses([a for word in run for a in word]) and not apart(run):
+                    phrases.append(run)
+                    continue
+                if len(line) > 1 and not any(a.text.isalpha() for word in run for a in word):
+                    continue
+                pieces: list[list[list[Atom]]] = [[]]  # the run without the figures that stand in one column
+                for word in run:
+                    if _bare(word) and any(a.text.isdigit() for a in word) and not crosses(word):
+                        pieces.append([])
+                    else:
+                        pieces[-1].append(word)
+                for piece in filter(None, pieces):
+                    # Cut inside a word, or running into a column that has a figure of its own on this line.
+                    if any(map(crosses, piece)) or crosses([a for word in piece for a in word]) and {column(a.cx) for word in piece for a in word} & figures:
+                        phrases.append(piece)
+        return phrases
+
     homes: list[tuple[list[list[Atom]], int]] = []  # each phrase, and the column that is surely its own
-    for phrase in phrases:
-        inside = {id(word) for word in phrase}
-        others = {column(_middle(word)) for line in lines for word in line if id(word) not in inside}
-        held = Counter(c for word in phrase for a in word if (c := column(a.cx)) is not None)
-        if not held:
-            continue
-        home = max(held, key=held.get)
-        first = last = home
-        while first - 1 in held and first - 1 not in others:
-            first -= 1
-        while last + 1 in held and last + 1 not in others:
-            last += 1
-        target = next((cell for cell in cells if cell["col"] <= first and last < cell["col"] + cell["colspan"]), None)
-        if target is None:
-            y0, y1 = cells[0]["box"][1], cells[0]["box"][3]
-            target = {"box": [xs[first], y0, xs[last + 1], y1], "colspan": last - first + 1, "rowspan": 1, "placeholder": False, "col": first, "unruled": True}
-            rest = []
-            for cell in cells:
-                columns = range(cell["col"], cell["col"] + cell["colspan"])
-                if columns[-1] < first or columns[0] > last:
-                    rest.append(cell)
-                else:
-                    rest += [{**cell, "box": [xs[c], y0, xs[c + 1], y1], "colspan": 1, "col": c} for c in columns if not first <= c <= last]
-            cells = sorted([*rest, target], key=lambda cell: cell["col"])
-        homes.append((phrase, home))
+    placed: set[int] = set()
+    # A phrase can take columns out of a merged cell: the other text of that cell is then looked at again.
+    while phrases := [phrase for phrase in crossing() if not any(id(word) in placed for word in phrase)]:
+        placed.update(id(word) for phrase in phrases for word in phrase)
+        for phrase in phrases:
+            inside = {id(word) for word in phrase}
+            others = {column(_middle(word)) for line in lines for word in line if id(word) not in inside}
+            held = Counter(c for word in phrase for a in word if (c := column(a.cx)) is not None)
+            if not held:
+                continue
+            home = max(held, key=held.get)
+            first = last = home
+            while first - 1 in held and first - 1 not in others:
+                first -= 1
+            while last + 1 in held and last + 1 not in others:
+                last += 1
+            target = next((cell for cell in cells if cell["col"] <= first and last < cell["col"] + cell["colspan"]), None)
+            if target is None:
+                y0, y1 = cells[0]["box"][1], cells[0]["box"][3]
+                target = {"box": [xs[first], y0, xs[last + 1], y1], "colspan": last - first + 1, "rowspan": 1, "placeholder": False, "col": first, "unruled": True}
+                rest = []
+                for cell in cells:
+                    columns = range(cell["col"], cell["col"] + cell["colspan"])
+                    if columns[-1] < first or columns[0] > last:
+                        rest.append(cell)
+                    else:
+                        rest += [{**cell, "box": [xs[c], y0, xs[c + 1], y1], "colspan": 1, "col": c} for c in columns if not first <= c <= last]
+                cells = sorted([*rest, target], key=lambda cell: cell["col"])
+            homes.append((phrase, home))
     for phrase, home in homes:  # when all cells are set: a later phrase can take a column of an earlier one's cell
         box = next(cell["box"] for cell in cells if cell["col"] <= home < cell["col"] + cell["colspan"])
         points.update((id(a), ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)) for word in phrase for a in word)

@@ -341,6 +341,21 @@ class OpenRows(unittest.TestCase):
         self.assertEqual(words(drawn("clay", 0, 1), drawn("34", 20, 5)), ["clay34"])
         self.assertEqual(words(drawn("clay", 0, 1), drawn("34", 20, 5), xs=[20]), ["clay", "34"])
 
+    def test_text_of_a_merged_cell_that_another_phrase_takes_columns_from_stays_whole(self):
+        low = TOP - 40
+        rows = [*SIX[:3], [""] * 4, *SIX[3:]]
+        bottom = low - 14 * len(rows) - 14
+        rules = [(XS[0], y, XS[-1], y) for y in (TOP, low, bottom)]
+        rules += [(x, TOP, x, bottom) for x in (XS[0], XS[3], XS[-1])] + [(x, TOP, x, low) for x in XS[1:3]]
+        lines = [TextLine(t, XS[c] + 6, TOP - 20, size=10, rtl=False) for c, t in enumerate(("2021", "2022", "2023"))]
+        lines.append(TextLine("ענף", XS[-1] - 8, TOP - 20, size=10))
+        for k, row in enumerate(rows):
+            lines += [TextLine(t, XS[c + 1] - 8 if c == 3 else XS[c] + 6, low - 12 - 14 * k, size=10, rtl=c == 3) for c, t in enumerate(row) if t]
+        y = low - 12 - 14 * 3
+        lines += [TextLine("Invented thousands of units", XS[0] + 40, y, size=10, rtl=False), TextLine("אלפי יחידות שהומצאו", XS[3] + 50, y, size=10)]
+        block = self.read(make_pdf([PdfPage(lines=lines, rules=rules)]))
+        self.assertEqual([c.text for c in block.cells[4] if c.text], ["אלפי יחידות שהומצאו", "Invented thousands of units"])
+
     def test_a_header_heading_with_a_line_under_it_is_one_cell_over_its_columns(self):
         # The line under the heading spans two columns only, and a row of the body has its own columns: read row by row.
         low = TOP - 60
