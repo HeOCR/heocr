@@ -317,7 +317,9 @@ def _filled_border(shades, horizontal: list[Rule], vertical: list[Rule]) -> tupl
     """The outer lines of a grid whose border is a filled shape and not a line: a ring, a box behind the table, or its
     shadow, as browsers draw rounded and mixed borders. The shape alone says nothing, since cards, charts and highlights
     are filled too. It is a border where the grid fills it: a row line runs across all of it, and a column line runs to
-    its top or bottom. Only an end that a column line reaches is closed."""
+    its top or bottom. Only an end that a column line reaches is closed. The column lines must also run on from one end to
+    the other, except over a merged row between two row lines: where they break off, the shape is a background behind
+    several tables, and closing it would join them."""
     ends: list[Rule] = []
     sides: list[Rule] = []
     for x0, y0, x1, y1 in {tuple(round(v, 1) for v in shade) for shade in shades}:
@@ -328,6 +330,8 @@ def _filled_border(shades, horizontal: list[Rule], vertical: list[Rule]) -> tupl
             continue
         columns = [v for v in vertical if x0 + MIN_GAP < v.pos < x1 - MIN_GAP and v.start >= y0 - THIN_FILL and v.end <= y1 + THIN_FILL]
         top, bottom = min((v.start for v in columns), default=y1), max((v.end for v in columns), default=y0)
+        if _broken(columns, [h.pos for h in rows]):
+            continue
         left, right = min(h.start for h in rows), max(h.end for h in rows)
         closed = [Rule(end, left, right) for end, edge in ((top, y0), (bottom, y1)) if abs(end - edge) <= THIN_FILL]
         if closed:
@@ -335,6 +339,17 @@ def _filled_border(shades, horizontal: list[Rule], vertical: list[Rule]) -> tupl
             reach = [h.pos for h in rows] + [rule.pos for rule in closed]
             sides += [Rule(x, min(reach), max(reach)) for x in (left, right)]
     return ends, sides
+
+
+def _broken(columns: list[Rule], rows: list[float]) -> bool:
+    """Whether column lines, taken together, stop and start again anywhere but around a merged row."""
+    reached = None
+    for rule in sorted(columns, key=lambda v: v.start):
+        if reached is not None and rule.start - reached > THIN_FILL and not all(
+                any(abs(end - row) <= THIN_FILL for row in rows) for end in (reached, rule.start)):
+            return True
+        reached = rule.end if reached is None else max(reached, rule.end)
+    return False
 
 
 def _filled(points, height, horizontal, vertical, shades=None) -> None:

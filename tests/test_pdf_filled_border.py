@@ -72,6 +72,14 @@ class NoBorder(unittest.TestCase):
         self.assertEqual([r.pos for r in ends], [190])
         self.assertEqual([(r.start, r.end) for r in sides], [(130, 190), (130, 190)])
 
+    def test_background_behind_two_tables(self):
+        rows = [Rule(130, 100, 500), Rule(160, 100, 500)]
+        self.assertEqual(self.border((99, 99, 501, 301), rows=rows, columns=[Rule(250, 100, 190), Rule(250, 215, 300)]), ([], []))
+
+    def test_merged_row_between_two_row_lines(self):
+        ends, _ = self.border((99, 99, 501, 191), columns=[Rule(250, 100, 130), Rule(250, 160, 190)])
+        self.assertEqual([r.pos for r in ends], [100, 190])
+
 
 if __name__ == "__main__":
     unittest.main()
