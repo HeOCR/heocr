@@ -76,6 +76,10 @@ UNSURE_LETTER = 0.90  # a word whose least sure letter is under this may give wa
 SURE_WORD = 70.0  # Tesseract's confidence from which its word is taken there
 _LATIN_WORD = re.compile(r"[0-9A-Za-z][0-9A-Za-z.,:/\-]*")
 EMPTY_LINE_SURE = 60.0  # Tesseract's confidence in a line the model saw nothing in: of 777 such words on open scans 20 were printed
+# A modern reader just under its own limit, on a line Tesseract is unsure of too: its text stands there instead of Tesseract's. Chosen on
+# 5,492 lines of printed and scanned TRAIN pages that the reader had not seen: from 0.87 on its text was the nearer one on 13 such lines, Tesseract's on 1.
+NEAR_LIMIT = 0.87
+UNSURE_LINE = 70.0
 NIQQUD_LINE = 3  # marks in Tesseract's line: fewer are specks, and the line counts as printed without niqqud
 
 
@@ -247,6 +251,27 @@ def _settled_by(reader, reading: LineReading, words) -> str:
     if _settles_words(reader):
         return settle_unsure_words(reading.text, reading.unsure, words)
     return quotes_as_seen(pointed_words(reading.text, words), words)
+
+
+def _near_limit(reader) -> dict:
+    """The option of ``read_many`` that also returns readings just under the limit: for HeOCR's readers of modern print alone."""
+    from heocr.models import LINE_READER, TABLE_LINE_READER
+
+    ours = getattr(reader, "sha256", None) in (LINE_READER.sha256, TABLE_LINE_READER.sha256)
+    limit = getattr(reader, "min_confidence", None)
+    return {"near": NEAR_LIMIT} if ours and isinstance(limit, float) and limit > NEAR_LIMIT else {}
+
+
+def _under_limit(reader, reading) -> bool:
+    limit = getattr(reader, "min_confidence", None)
+    return bool(reading and isinstance(limit, float) and reading.confidence is not None and reading.confidence < limit)
+
+
+def _where_both_are_unsure(reader, readings, words) -> list:
+    """The readings without those under the reader's limit where Tesseract is sure of the line. ``words``: of each line, Tesseract's
+    words with their confidences. Without any there is nothing to weigh, and Tesseract's line stays."""
+    return [None if _under_limit(reader, reading) and (not line or sum(sure for _, sure in line) / len(line) >= UNSURE_LINE) else reading
+            for reading, line in zip(readings, words, strict=True)]
 
 
 def _sureness(line) -> float:
@@ -442,8 +467,8 @@ class CrnnReader:
         image = crop.convert("L").resize((width, self.height), Image.Resampling[self.resample.upper()])
         return width, (1.0 - self._np.asarray(image, dtype=self._np.float32) / 255.0)
 
-    def _read(self, frames, *, word_confidence=False, alternatives=True) -> LineReading | None:
-        """One line's reading from its frames; None below the model's minimum confidence."""
+    def _read(self, frames, *, word_confidence=False, alternatives=True, near: float | None = None) -> LineReading | None:
+        """One line's reading from its frames; None below the model's minimum confidence, or below ``near`` where that is lower."""
         np = self._np
         tokens = frames.argmax(axis=-1)
         probabilities = np.exp(frames - frames.max(axis=-1, keepdims=True))
@@ -451,7 +476,7 @@ class CrnnReader:
         best = probabilities.max(axis=-1)
         # The mean over the frames that emit a character; a line that emits none is empty.
         confidence = float(best[tokens != 0].mean()) if (tokens != 0).any() else None
-        if self.min_confidence is not None and confidence is not None and confidence < self.min_confidence:
+        if self.min_confidence is not None and confidence is not None and confidence < min(self.min_confidence, near or self.min_confidence):
             return None
         characters, sure = ctc_characters(tokens, self.alphabet, best, WIDE_GAP * self.height / STRIDE)
         characters = round_letters(characters)
@@ -517,17 +542,18 @@ class CrnnReader:
         return readings if word_confidence else [None if reading is None else reading.text for reading in readings]
 
     def read_many(self, crops, *, word_confidence=False, alternatives=True, convention_evidence=None,
-                  progress=None) -> list[LineReading | None]:
+                  progress=None, near: float | None = None) -> list[LineReading | None]:
         """Read many line crops: each line's text and figures, or None below the model's minimum confidence.
 
         Dynamic batches group at most BATCH_LINES crops of similar widths and
         keep scores inside each crop's unpadded frames. ``progress`` is called with the number of lines read after each batch.
+        With ``near``, lines from that confidence up to the minimum come back too, for the caller to weigh by their ``confidence``.
         """
         crops = list(crops)
         results: list[LineReading | None] = [None] * len(crops)
         read = 0
         for group, frames, tags in self._run_many(crops, convention_evidence):
-            readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives)
+            readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives, near=near)
                         for line in frames]
             if self.pointing_prior is not None:
                 readings = self.pointing_prior.reread(self, frames, readings, tags)
@@ -1131,8 +1157,9 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
     options = {"word_confidence": True} if doc.options.get("crnn", {}).get("word_confidence") else {}
     if getattr(reader, "convention_aware", False) is True:
         options["convention_evidence"] = [line.text for block, _ in work for line in block.lines]
-    everything = reader.read_many([image.crop(box) for _, boxes in work for box in boxes], **options,
+    everything = reader.read_many([image.crop(box) for _, boxes in work for box in boxes], **options, **_near_limit(reader),
                                   **counted(doc, sum(len(boxes) for _, boxes in work)))  # one pass over the page's lines
+    everything = _where_both_are_unsure(reader, everything, [line._words for block, _ in work for line in block.lines])
     flat = [box for _, boxes in work for box in boxes]
     doc._pointed_probe = None
     marks = _pointed_plan(doc, reader, image, flat, [line for block, _ in work for line in block.lines], everything)
@@ -1154,7 +1181,7 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
         kept = [reading is not None and (line._inserted or _unwritable_for(reader, line.text)
                                            or comparison_lost(line.text, reading.text))
                 for line, reading in zip(block.lines, readings, strict=True)]
-        doubtful = any(reading is None and not line for line, reading in zip(latin, readings, strict=True))
+        doubtful = any((reading is None or _under_limit(reader, reading)) and not line for line, reading in zip(latin, readings, strict=True))
         if any(kept):  # Tesseract's line stays: the model has no character for what is printed there, or cannot see it
             block.flags.append("crnn_characters_missing")
             readings = [None if keep else reading for keep, reading in zip(kept, readings, strict=True)]
@@ -1382,8 +1409,8 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineRea
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
     Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
-    invents text for rules and specks). A line below the model's minimum confidence, with print the model has no
-    character for, or where the model saw nothing keeps Tesseract's text,
+    invents text for rules and specks). A line below the model's minimum confidence (but for ``NEAR_LIMIT``), with print the
+    model has no character for, or where the model saw nothing keeps Tesseract's text,
     and a group where the CRNN read no line, a line whose box is empty, or an expired time limit leaves the
     whole group to Tesseract.
     """
@@ -1398,7 +1425,9 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineRea
         boxes.append(box)
     to_read = [k for k, line in enumerate(lines) if line.text.strip()]
     options = {"convention_evidence": [lines[k].text for k in to_read]} if getattr(reader, "convention_aware", False) is True else {}
-    found = dict(zip(to_read, reader.read_many([image.crop(boxes[k]) for k in to_read], **options)))
+    found = _where_both_are_unsure(reader, reader.read_many([image.crop(boxes[k]) for k in to_read], **options, **_near_limit(reader)),
+                                   [[(word.text, word.confidence) for word in lines[k].words] for k in to_read])
+    found = dict(zip(to_read, found))
     readings = []
     read_any = False
     for k, line in enumerate(lines):
