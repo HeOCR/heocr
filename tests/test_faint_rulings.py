@@ -13,6 +13,7 @@ from unittest import mock
 
 import heocr
 from heocr.pdf.ocrtables import image_rulings, tables_in
+from tests.synth.ink import word
 from tests.test_ocr_tables import DPI, FAKE, px, scanned_pdf
 
 FAINT = 222  # the form's rulings: 0.87 grey
@@ -43,7 +44,7 @@ def form(*, ruling: int = FAINT, paper: int = 255, shade: bool = False, frame: i
         for c, grey in enumerate(row):  # c = 0 is the rightmost column
             if grey is not None:
                 right = XS[3 - c]
-                draw.rectangle([px(right - 42), px(TOP + r * ROW + 14), px(right - 12), px(TOP + r * ROW + 34)], fill=grey)
+                word(draw, [px(right - 42), px(TOP + r * ROW + 14), px(right - 12), px(TOP + r * ROW + 34)], grey, DPI / 72)
     return image
 
 

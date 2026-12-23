@@ -5844,6 +5844,9 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
 
     if grids:
         doc = table_document(doc, engine)
+    if redactions := regiontext.redacted_cells(image, scale, grids):
+        # OCR reads a blacked-out box as a symbol or two: no reader sees it.
+        image = regiontext.blank_boxes(image, redactions, max(2, round(regiontext.REDACTION_PAD_PT * scale)))
     ox, oy = offset
     layout = (doc._ocr_settings or {}).get("layout") == "v1"
     locate_numbers = _number_flags_enabled(doc)
@@ -5877,7 +5880,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 if crop is None:
                     signs = tickboxes.in_cell("", None, in_cell, dpi)
                     out_row.append(Cell(signs, colspan=cell["colspan"], rowspan=cell["rowspan"], bbox=cell_bbox,
-                                        **({"flags": ["ocr_checkbox"]} if in_cell else {})))
+                                        flags=[*(["ocr_checkbox"] if in_cell else []), *(["redaction_box"] if cell.get("redacted") else [])]))
                     read += len(signs.replace(" ", ""))
                     continue
                 inked += 1
@@ -6063,6 +6066,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 if in_cell:
                     text = tickboxes.in_cell(text, result, in_cell, dpi)
                     cell_flags.append("ocr_checkbox")
+                if cell.get("redacted"):
+                    cell_flags.append("redaction_box")
                 read += sum(1 for ch in text if not ch.isspace())
                 boxes = None
                 if locate_numbers and not cell_crnn:
@@ -6083,6 +6088,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
         flags = ([] if PROPOSED in grid.flags else ["ruled_table"]) + ["ocr_unverified", *grid.flags]
         if unread_cells:
             flags.append("table_cells_ink_unread")
+        if any("redaction_box" in cell.flags for row in rows for cell in row):
+            flags.append("table_cell_redacted")
         if preserved:
             flags.append("table_native_lines_preserved")
         if checks["disagreed"]:
@@ -6592,7 +6599,6 @@ BOX_COVERED_SHARE = .6  # of a row's area under text read later: the row was rea
 
 SCAN_SEEN_SHARE = .95  # of a scan's area inside scans already read around the layer: the same pixels, not read again
 REPEAT_BOX_PT = 1.0  # two blocks with the same text whose box edges are this close are one reading repeated
-REDACTION_PAD_PT = .75  # a blacked-out box is blanked this far beyond its fill, past its soft edge
 
 
 def _box_covered(box, boxes, share: float = BOX_COVERED_SHARE) -> bool:
@@ -6648,7 +6654,7 @@ def _read_layer_scan_rest(doc, index, engine, gray, scale, scans, layer_lines, p
     # look like a blacked-out box. One under the layer's lines or recovered rows is theirs, not the rest's.
     redactions = [box for box in regiontext.solid_dark_boxes(gray, scale) if not _box_covered([v / scale for v in box], done)]
     if redactions:
-        isolated = regiontext.blank_boxes(isolated, redactions, max(2, round(REDACTION_PAD_PT * scale)))
+        isolated = regiontext.blank_boxes(isolated, redactions, max(2, round(regiontext.REDACTION_PAD_PT * scale)))
         out["redactions"] = [[v / scale for v in box] for box in redactions]
     seen: list[list[float]] = []
     for number, box in enumerate(scans):
