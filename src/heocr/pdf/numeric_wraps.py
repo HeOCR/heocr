@@ -73,6 +73,10 @@ def join(table: TableRows) -> TableRows | None:
     record = [n >= max(1, usual / 2) for n in holds]
     if sum(record) < MIN_RECORDS:
         return None
+    edge = [_words([row[name]]) for row in rows]
+    named = sum(any(c.isalpha() for w in words for c in w.text) for words in edge)
+    if 2 * named < sum(map(bool, edge)):
+        return None  # a column of years or codes: there are no names to go on
     first = record.index(True)
     # One entry for each line of a name, from the first record on.
     lines = [(_middle(line), r) for r in range(first, len(rows)) for line in _name_lines(rows[r][name], height)]

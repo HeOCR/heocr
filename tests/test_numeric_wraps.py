@@ -57,6 +57,11 @@ class WrappedNamesTest(unittest.TestCase):
                     self.assertTrue(all(a[0][3] <= b[0][1] + 4 for a, b in zip(out.cell_boxes, out.cell_boxes[1:])))
                     self.assertEqual([[text(c) for c in r] for r in table.rows], before)  # the table given is left as it was
 
+    def test_a_column_of_years_is_not_names(self):
+        years = [["1998"], ["1999"], ["2000"], ["2001"], ["2002", "old series"], ["2003"], ["2004"]]
+        self.assertIsNone(join(sheet(years)))
+        self.assertIsNotNone(join(sheet([[f"Shop {n[0]}", *n[1:]] for n in years])))  # the same lines, with names
+
     def test_evenly_spaced_lines_stay_rows(self):
         self.assertIsNone(join(sheet([["Bakeries"], ["Toys"], ["Shops"], ["Glass"], ["Boats"]])))
         self.assertIsNone(join(sheet(step=30, gap=34)))
