@@ -206,6 +206,13 @@ def _dense_columns(grid, lefts, rights):
     return True
 
 
+def _row_place(top: float, bottom: float, low: float, box) -> tuple[float, float]:
+    """A row's upper and lower edge, inside the table's box. Words a little outside the box are the table's too
+    (``MARGIN``): a row that stands wholly there keeps its own edges, down to ``low``, the foot of its words."""
+    inner = max(box[1], top)
+    return (inner, bottom) if inner < bottom else (top, max(bottom, low))
+
+
 def build(lines, box, scale: float, rtl: bool, rulings=((), ())) -> TableRows | None:
     """The table in ``box`` (pixels) made of the OCR ``lines`` in it, or None."""
     words = [w for line in lines for w in line.words]
@@ -269,7 +276,8 @@ def build(lines, box, scale: float, rtl: bool, rulings=((), ())) -> TableRows | 
     boxes = []
     row_edges = [min(p.bbox[1] for cell in row for p in cell) for row in grid] + [box[3]]
     for r, row in enumerate(grid):
-        top, bottom = max(box[1], row_edges[r] - margin / 2), row_edges[r + 1] - margin / 2 if r + 1 < len(grid) else box[3]
+        low = max(p.bbox[3] for cell in row for p in cell)
+        top, bottom = _row_place(row_edges[r] - margin / 2, row_edges[r + 1] - margin / 2 if r + 1 < len(grid) else box[3], low, box)
         boxes.append([[lefts[c], top, rights[c], bottom] for c in range(len(row))])
     if rtl:
         grid = [row[::-1] for row in grid]
@@ -400,10 +408,12 @@ def _split(table: TableRows, box, rtl: bool) -> None:
     boxes = []
     for r, row in enumerate(rows):
         at, places = 0, []
+        low = max(word.bbox[3] for cell in row for piece in cell for word in piece.words)
+        top, bottom = _row_place(rows_top[r], max(rows_top[r], rows_top[r + 1]), low, box)
         for c in range(len(row)):
             k = spans.get((r, c), 1)
             left, right = (width - at - k, width - at) if rtl else (at, at + k)
-            places.append([edges[left], max(box[1], rows_top[r]), edges[right], max(rows_top[r], rows_top[r + 1])])
+            places.append([edges[left], top, edges[right], bottom])
             at += k
         boxes.append(places)
     table.rows, table.spans, table.cell_boxes = rows, spans, boxes
