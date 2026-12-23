@@ -148,7 +148,12 @@ class CellRepairs:
                 brackets: dict[int, str] = {}
                 ltr = line.direction == "ltr"
                 lead = not ltr and n > 0 and repairs.continues_latin(built[n - 1].text)
-                if logical_text(line.atoms, True, lead, punctuation=seen, brackets=brackets, ltr=ltr)[0] == text:
+                rebuilt = logical_text(line.atoms, True, lead, punctuation=seen, brackets=brackets, ltr=ltr)[0]
+                if rebuilt != text and ltr:  # a right-to-left list of Latin references
+                    seen.clear()
+                    brackets.clear()
+                    rebuilt = logical_text(line.atoms, True, punctuation=seen, brackets=brackets)[0]
+                if rebuilt == text:
                     text, changes = repairs.pdf_bidi_punctuation(text, {i: ch for i, ch in seen.items() if ch in repairs.PDF_SIGN_PAIRS})
                     self.punctuation.update(changes)
                     text, changes = repairs.pdf_bidi_brackets(text, brackets)
@@ -610,8 +615,12 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                 result = ledger.cell(mine, rtl, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=flags, bbox=box)
                 if "ink" in cell and not result.text.strip():
                     # A grid found in the page image under an OCR layer: an empty cell is blank paper, or ink the layer
-                    # has no text for (a mark, a stamp, handwriting, or text its OCR missed). Never the same thing.
-                    flags.append("layer_empty_with_ink" if cell["ink"] else "empty_no_ink")
+                    # has no text for (a mark, a stamp, handwriting, or text its OCR missed), or a blacked-out box. Never
+                    # the same thing.
+                    if cell["ink"] or not cell.get("redacted"):
+                        flags.append("layer_empty_with_ink" if cell["ink"] else "empty_no_ink")
+                if cell.get("redacted"):
+                    flags.append("redaction_box")
                 out_row.append(result)
             # A leading sliver joins the cell after it.
             while len(out_row) > 1 and "narrow" in out_row[0].flags:
@@ -634,7 +643,8 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                 tool=TOOL,
                 direction="rtl" if rtl else "ltr",
                 flags=[*([] if "tableformer_proposed" in table.flags else ["ruled_table"]), *table.flags,
-                       *(["table_cell_ink_unread"] if any("layer_empty_with_ink" in c.flags for r in cells_out for c in r) else [])],
+                       *(["table_cell_ink_unread"] if any("layer_empty_with_ink" in c.flags for r in cells_out for c in r) else []),
+                       *(["table_cell_redacted"] if any("redaction_box" in c.flags for r in cells_out for c in r) else [])],
                 _cell_repairs=ledger,
             )
         )

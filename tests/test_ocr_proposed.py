@@ -12,6 +12,7 @@ from heocr.cli import _parser, main
 from heocr.ocr.tesseract import OcrLine, OcrResult, Tesseract
 from heocr.pdf.proposed import image_spans
 from tests import test_ocr_tables as d3e  # its OcrTableTest is not imported by name: it would run here again
+from tests.synth.ink import word
 from tests.test_ocr_tables import DPI, FAKE, LEVELS, XS, YS, px, scan, scanned_pdf
 
 SCALE = DPI / 72
@@ -25,7 +26,7 @@ def borderless(cells=LEVELS):
     draw = ImageDraw.Draw(image)
     for r, row in enumerate(cells):
         for c, grey in enumerate(row):
-            draw.rectangle([px(XS[c] + 30), px(YS[r] + 12), px(XS[c] + 100), px(YS[r] + 28)], fill=grey)
+            word(draw, [px(XS[c] + 30), px(YS[r] + 12), px(XS[c] + 100), px(YS[r] + 28)], grey, DPI / 72)
     return image
 
 

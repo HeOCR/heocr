@@ -896,6 +896,71 @@ def _hebrew_segments(texts: list[str], types: list[str]) -> list[bool]:
     return out
 
 
+def _between_references(texts: list[str], types: list[str], k: int) -> bool:
+    """Whether the space and the comma or semicolon at ``k`` part two Latin references of a right-to-left list: "Elm v.
+    Oak; Ash v. Fir" is shown as "Ash v. Fir ;Elm v. Oak", the mark touching the reference on its right with its space
+    on the left. Not in a formula (its letters are spaced otherwise), nor inside a bracket pair ("(Paper 109 ,2019)"), nor
+    after a bracket opened in the Hebrew text ("Elm) ;Ash :להלן)"): a right-to-left list has it on the other side of "Elm"."""
+    n = len(texts)
+    if not (0 < k < n - 2 and texts[k] == " " and texts[k + 1] in (",", ";") and texts[k + 2] != " "):
+        return False
+    start, end = k, k + 2
+    while start > 0 and types[start - 1] not in ("R", "S"):
+        start -= 1
+    while end < n and types[end] not in ("R", "S"):
+        end += 1
+    left, right = "".join(texts[start:k]), "".join(texts[k + 2:end])
+    if not (re.search(r"\w", left) and re.search(r"\w", right)) or re.search("[\U0001d400-\U0001d7ff]", left + right):
+        return False
+    if left[-1] in "()[]":
+        pair = "()" if left[-1] in "()" else "[]"
+        if sum(ch in pair for ch in left) % 2:
+            return False
+    if right[0] in _BRACKETS:
+        return True
+    return not any(_open_at_end(left, *pair) and _open_at_end(right[::-1], *pair[::-1]) for pair in ("()", "[]"))
+
+
+def _open_at_end(text: str, opening: str, closing: str) -> bool:
+    """Whether a bracket of ``text`` is still open where it ends."""
+    depth = 0
+    for ch in reversed(text):
+        depth += (ch == opening) - (ch == closing)
+        if depth > 0:
+            return True
+    return False
+
+
+def _wraps_line(texts: list[str], types: list[str], start: int, end: int) -> bool:
+    """Whether the mark at the left end of a Latin run is the Hebrew text's: the quotes round all of the run, or a
+    bracket with no partner in it ("(להלן: Elm); Ash" is shown as "Ash ;(Elm :להלן)")."""
+    mark, rest = texts[start], texts[start + 1:end]
+    if mark in _QUOTES:
+        last = max(x for x in range(start, end) if types[x] in ("L", "EN"))
+        return any(text in _QUOTES for text in texts[last + 1:end]) and not any(text in _QUOTES for text in texts[start + 1:last])
+    pair = next((pair for pair in ("()", "[]") if mark in pair), None)
+    return pair is not None and not any(text in pair for text in rest)
+
+
+def _references_in_order(texts: list[str], types: list[str]) -> list[int]:
+    """The units of a line with no Hebrew in the order they are read, when it is a right-to-left list of references
+    (``_between_references``). Each reference is read as it is shown; only their order changes."""
+    n = len(texts)
+    order: list[int] = []
+    end = n
+    for k in range(n - 3, 0, -1):
+        if "L" in types and not {"R", "S"} & set(types) and _between_references(texts, types, k):
+            # "Elm);" that ends a bracket opened in the line before is shown as ";(Elm".
+            closed = texts[k + 2] in "()[]" and _wraps_line(texts, types, k + 2, end)
+            order += [*range(k + 2 + closed, end), *range(k + 2, k + 2 + closed), k + 1, k]
+            end = k
+    if not order:
+        return list(range(n))
+    # The full stop or semicolon at the left end is the list's last mark.
+    first = 1 if texts[0] in (".", ";", ",") and n > 1 and texts[1] != " " else 0
+    return order + [*range(first, end), *range(first)]
+
+
 def _split_at_commas(texts: list[str], types: list[str], lead: bool) -> set[int]:
     """Part what comes before a comma in a right-to-left line from what comes after it: "14:30, USB-C" is shown as
     "USB-C ,14:30", the comma touching the number on its right with its space on the left. No left-to-right text is
@@ -905,7 +970,9 @@ def _split_at_commas(texts: list[str], types: list[str], lead: bool) -> set[int]
     ``lead``: the line goes on with a Latin reference from the line before it, which then ends at such a comma."""
     n = len(texts)
     marks: set[int] = set()
-    for k in range(1, n - 2):
+    references = {k for k in range(1, n - 2) if _between_references(texts, types, k)}
+    parted: list[tuple[int, int, int, int, bool]] = []
+    for k in range(n - 3, 0, -1):  # from the line's start, so that a run ends where the next one begins
         if not (texts[k] == " " and texts[k + 1] in (",", ";") and types[k + 1] == "N"):
             continue
         a, b = k - 1, k + 2
@@ -914,7 +981,7 @@ def _split_at_commas(texts: list[str], types: list[str], lead: bool) -> set[int]
         while b < n and types[b] == "N" and (texts[b] in _BRACKETS or texts[b] in _QUOTES or unicodedata.category(texts[b][:1]) == "Sc"
                                              or (texts[b] == " " and b > k + 2)):
             b += 1
-        if a < 0 or b == n or types[a] in ("R", "S") or not (types[b] == "EN" or texts[b] == "§"):
+        if a < 0 or b == n or types[a] in ("R", "S") or not (types[b] == "EN" or texts[b] == "§" or (types[b] == "L" and k in references)):
             continue
         end = b
         while end < n and types[end] not in ("R", "S"):
@@ -922,11 +989,15 @@ def _split_at_commas(texts: list[str], types: list[str], lead: bool) -> set[int]
         # A page and its year at the line's start ("975 (1933)") end a Latin reference too.
         latin = "L" in types[b:end] or (end == n and (lead or bool(_PAGE_AND_YEAR.fullmatch("".join(texts[b:n]).strip()))))
         between = texts[a + 1:k]
-        if types[a] == "EN" and (latin or ("".join(texts[a - 1:a] + between[:1]) in ("()", ")(") and types[a - 2:a - 1] == ["EN"])):
+        if types[a] == "EN" and types[b] != "L" and (
+                latin or ("".join(texts[a - 1:a] + between[:1]) in ("()", ")(") and types[a - 2:a - 1] == ["EN"])):
             continue  # "Family, 1(2) ,259": one reference with a space out of its place
         if texts[b] == "§":
             types[b] = "L"  # "§ 951" is read as it is shown
         types[k] = types[k + 1] = "R"
+        parted.append((k, a, b, end, latin))
+    for k, a, b, end, latin in reversed(parted):
+        between = texts[a + 1:k]
         start = a
         while start >= 0 and types[start] not in ("R", "S"):
             start -= 1
@@ -945,9 +1016,9 @@ def _split_at_commas(texts: list[str], types: list[str], lead: bool) -> set[int]
             if len(pair) == 2 and _SUB_LEVEL_PAIRS[texts[pair[0]]] == _SUB_LEVEL_PAIRS[texts[pair[1]]]:
                 texts[pair[0]], texts[pair[1]] = _SUB_LEVEL_PAIRS[texts[pair[0]]]
             types[k + 2:n] = ["L" if kind == "N" else kind for kind in types[k + 2:n]]
-        elif latin:
+        elif latin and not _wraps_line(texts, types, k + 2, end):
             marks.add(k + 2)
-        else:
+        elif not latin:
             for dash in range(b + 1, end - 1):
                 if texts[dash] in _NEUTRAL_DASHES and types[dash - 1] == types[dash + 1] == "EN":
                     first = re.search(r"\d+$", "".join(texts[b:dash]))
@@ -1044,7 +1115,7 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
     flags: list[str] = []
     if rtl and inline_brackets and _inline_latin_brackets(units, types, texts, resolved):
         flags.append("pdf_inline_brackets_witnessed")
-    order = list(range(n))
+    order = _references_in_order(texts, types) if page_rtl and not rtl and not ltr else list(range(n))
     run_type = "L" if rtl else "R"
     if rtl:
         order.reverse()

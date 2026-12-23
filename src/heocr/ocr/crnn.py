@@ -1319,6 +1319,47 @@ def mark_blocks(doc, blocks) -> None:
         block.tool = doc._crnn.version
 
 
+BOX_DARK = 60  # a solid box over a name is darker than this ...
+BOX_FILL, BOX_WIDTH = 0.9, 0.35  # ... over this share of the line's height, for this many line heights along the line
+
+
+def _solid_boxes(image, bbox) -> list[tuple[float, float]]:
+    """The stretches along a line, in pixels of ``image``, that a solid dark box covers from the line's top to its foot."""
+    x0, y0, x1, y1 = (int(v) for v in bbox)
+    if x1 <= x0 or y1 <= y0:
+        return []
+    band = image.crop((x0, y0, x1, y1)).convert("L").point(lambda v: 1 if v < BOX_DARK else 0)
+    width, height = band.size
+    data = band.tobytes()
+    found, start = [], None
+    for x in range(width + 1):
+        full = x < width and sum(data[x::width]) >= BOX_FILL * height
+        if full and start is None:
+            start = x
+        elif not full and start is not None:
+            if x - start >= BOX_WIDTH * height:
+                found.append((x0 + start, x0 + x))
+            start = None
+    return found
+
+
+def _apart_at_boxes(image, line, text: str) -> str:
+    """The model's text with the space back where it joined two of Tesseract's words that a solid box stands between: the model
+    reads a box over a name as nothing."""
+    joined = {}
+    for first, second in zip(line.words, line.words[1:]):
+        if first.text + second.text in text.split():
+            joined[first.text + second.text] = first, second
+    boxes = _solid_boxes(image, line.bbox) if joined else []
+    for word, (first, second) in joined.items():
+        low, high = sorted((w.bbox[0] + w.bbox[2]) / 2 for w in (first, second))
+        if any(low < (a + b) / 2 < high for a, b in boxes):
+            words = text.split(" ")
+            words[words.index(word)] = f"{first.text} {second.text}"
+            text = " ".join(words)
+    return text
+
+
 def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineReading] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
@@ -1348,6 +1389,8 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineRea
         reading = reading and ordered_as(reading, line.text, seen, restore_slashes=_settles_words(reader))
         if reading and (whole_rows or not _settles_words(reader)):
             reading = reading._replace(text=_settled_by(reader, reading, seen))
+        if reading is not None and len(line.words) > 1:
+            reading = reading._replace(text=_apart_at_boxes(image, line, reading.text))
         if reading is not None and line.text.strip() and (latin := _left_to_tesseract(line.text, reading)):
             readings.append(latin)
             read_any = read_any or latin.text != line.text or any(latin.signs)

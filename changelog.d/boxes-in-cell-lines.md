@@ -1,0 +1,1 @@
+- **Scanned tables: a solid box over a name no longer empties its cell or joins the words around it.** Boxes that touch two lines made the cell look like one line, and Tesseract then found no text in it. Such a cell is now read again as a block. Where the line reader joins two words that a box stands between, the space is put back.

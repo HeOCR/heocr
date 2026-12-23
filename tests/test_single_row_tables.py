@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import heocr
+from tests.synth.ink import word
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
 from tests.test_ocr_tables import FAKE, px
 
@@ -45,7 +46,7 @@ def page_image(rows=(), *, top: float = 60, row: float = ROW, ruling: int = 0, l
             for c, grey in enumerate(cells_grey):  # c = 0 is the rightmost column
                 if grey is not None:
                     right, y = XS[3 - c], top + r * row + row / 2
-                    draw.rectangle([px(right - 60), px(y - 5), px(right - 12), px(y + 5)], fill=grey)
+                    word(draw, [px(right - 60), px(y - 5), px(right - 12), px(y + 5)], grey, px(72) / 72)
     for x0, y0, x1, grey in lines:
         draw.rectangle([px(x0), px(y0), px(x1), px(y0 + 10)], fill=grey)
     for box in boxes:
