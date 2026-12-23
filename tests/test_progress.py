@@ -17,6 +17,7 @@ from heocr import progress as told
 from heocr.contract import Block, Line
 from heocr.ocr import crnn
 from heocr.ocr.line_models import read_page_lines as route_page_lines
+from heocr.pdf import reader
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 from tests.test_crnn_cells import RUNTIME, FakeSession, reader_with
 from tests.test_images import FAKE, encoded, page_image
@@ -107,6 +108,23 @@ class ExtractTest(unittest.TestCase):
                     heocr.extract(self.scan, tesseract=FAKE, progress=show)
                 self.assertEqual(heard[-1].stage, stage)  # it is not called again
         self.assertFalse(issubclass(heocr.Cancelled, Exception))
+
+    def test_other_turns_of_a_page_are_a_step_of_their_own(self) -> None:
+        """A badly read page is tried at other turns after its lines: it must not stay at "line 3 of 3" meanwhile."""
+        heard, at_the_turns = Heard(), []
+        read = reader._ocr_page_kept
+
+        def read_and_count(doc, *args, **options):
+            read(doc, *args, **options)
+            told.lines(doc, 3)(3)
+
+        with mock.patch.object(reader, "_ocr_page_kept", read_and_count), \
+                mock.patch.object(reader.orientation, "page_stands", return_value=False), \
+                mock.patch.object(reader.orientation, "best_turn", side_effect=lambda *_, **__: at_the_turns.append(heard[-1])):
+            heocr.extract(self.scan, tesseract=FAKE, progress=heard)
+        self.assertEqual([(now.stage, now.lines) for now in at_the_turns], [("ocr", None)])
+        self.assertIn(("lines", 3, 3), [(now.stage, now.line, now.lines) for now in heard])
+        steps_in_order(self, heard)
 
     def test_an_error_in_it_is_the_callers(self) -> None:
         def show(now):
