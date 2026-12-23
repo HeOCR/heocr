@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-STAGES = ("open", "layout", "ocr", "lines", "tables", "finish")
+STAGES = ("open", "layout", "ocr", "lines", "tables", "order", "finish")
 
 
 class Cancelled(BaseException):
