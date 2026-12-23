@@ -11,6 +11,7 @@ from heocr.pdf.ocrrows import TableRows
 
 CLOSE = 1.6  # figure heights: lines of one header are no further apart than this
 NEAR = 0.7  # figure heights: words this near are one phrase
+ASIDE = 1.5  # figure heights: a name's lines share their middle, a heading over several columns stands further aside
 OTHER = 0.25  # of the letters above a table are in its second language, at least
 
 
@@ -54,6 +55,19 @@ def _half(names, above) -> bool:
     all_hebrew, all_latin = count([w for words in above for w in words])
     total = OTHER * (all_hebrew + all_latin)
     return hebrew > 9 * latin and all_latin > total or latin > 9 * hebrew and all_hebrew > total
+
+
+def _aside(row, taken, h) -> bool:
+    """Whether the phrases above a one-line header stand beside the middle of its names: they are headings of several columns."""
+    def middle(words):
+        return (min(w.bbox[0] for w in words) + max(w.bbox[2] for w in words)) / 2
+
+    steps = []
+    for k, cell in enumerate(row):
+        name, phrase = [w for piece in cell for w in piece.words], [w for _, cells in taken for w in cells[k]]
+        if name and phrase:
+            steps.append(abs(middle(name) - middle(phrase)))
+    return len(steps) >= 2 and median(steps) > ASIDE * h
 
 
 def with_lines_above(table: TableRows, others, rtl: bool) -> TableRows | None:
@@ -112,7 +126,7 @@ def with_lines_above(table: TableRows, others, rtl: bool) -> TableRows | None:
             for piece in cell:
                 names[n - 1 - k if rtl else k].extend(piece.words)
                 sources.update((id(w), piece.line) for w in piece.words)
-    if _half(names, above):
+    if _half(names, above) or cut == 1 and _aside(table.rows[0][::-1] if rtl else table.rows[0], taken, h):
         return None
     top, low = min(w.bbox[1] for words, _ in taken for w in words), places[cut][0][1]
     order = range(n - 1, -1, -1) if rtl else range(n)

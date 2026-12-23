@@ -92,6 +92,21 @@ class HeadersAboveTest(unittest.TestCase):
         table, others = sheet([hebrew, *english])
         self.assertIsNone(with_lines_above(table, others, False))
 
+    def test_headings_of_several_columns_are_not_the_names_first_lines(self):
+        names = [(60, "Place"), (170, "New"), (270, "Old"), (370, "New"), (470, "Old")]
+        for rtl in (False, True):
+            for step, joined in ((0, True), (40, False)):
+                table, others = sheet([([(170 + step, "Homes"), (370 + step, "Flats"), (60 + step, "Area")], 126)], rtl=rtl)
+                first = line(names, 146)
+                row = [[Piece(first, [w])] for w in first.words]
+                place = [[a, 142, b, 162] for a, b in zip(EDGES, EDGES[1:])]
+                table = TableRows([row[::-1] if rtl else row, *table.rows], [first, *table.lines],
+                                  cell_boxes=[place[::-1] if rtl else place, *table.cell_boxes])
+                out = with_lines_above(table, others, rtl)
+                self.assertEqual(out is not None, joined)
+                if joined:
+                    self.assertEqual([text(c) for c in out.rows[0]][:: -1 if rtl else 1], ["Area/Place", "Homes/New", "Old", "Flats/New", "Old"])
+
 
 if __name__ == "__main__":
     unittest.main()
