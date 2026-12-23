@@ -1823,15 +1823,19 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     table_flags = sorted({f for t in tables if not t.rows for f in t.flags if f == "table_grid_unresolved"})
     if not tables and "text_layer_is_ocr" in flags and not layer.sideways and not page.get_rotation():
         # Someone's OCR over a scan: the rulings are in the image (an outside retest's light-ruled forms).
-        from heocr.pdf.ocrlayertables import image_tables
+        from heocr.pdf.ocrlayertables import image_tables, mark_ink, text_grids
         from heocr.pdf.table_edges import faint_forms, recover
 
         image, scale = _render(page)
         tables, image_flags = image_tables(page, lambda _: (image, scale))
         if not tables and (extra := faint_forms(image, scale, doc, index, width, height)):
-            from heocr.pdf.ocrlayertables import mark_ink
-
             tables, image_flags = mark_ink(image.convert("L"), scale, extra)
+        light, left_out = text_grids(image.convert("L"), scale, tables, text.atoms)
+        if light:
+            light, image_flags = mark_ink(image.convert("L"), scale, light)
+            tables = tables + light
+        if left_out:
+            table_flags = table_flags + ["table_grid_unresolved"]
         tables.extend(recover(image.convert("L"), scale, tables, built.lines, doc, index, width, height))
         table_flags = table_flags + image_flags
     if doc._table_proposer is not None:
