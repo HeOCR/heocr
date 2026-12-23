@@ -1,0 +1,90 @@
+"""Row names of a scanned number table that go on in a second line, on invented sheets. No OCR executable or weights."""
+import unittest
+
+from heocr.ocr.tesseract import OcrLine, OcrWord
+from heocr.pdf.numeric_wraps import join
+from heocr.pdf.ocrrows import Piece, TableRows
+
+NAMES = [["Bakeries"], ["Repair of", "bicycles"], ["Toys and", "games"], ["Shops"], ["Paper", "and wooden", "boxes"], ["Glass"], ["Boats"]]
+
+
+def cell(text, x, y):
+    if not text:
+        return []
+    words = [OcrWord(t, [x + 60 * k, y, x + 60 * k + 7 * len(t), y + 14], 94) for k, t in enumerate(text.split())]
+    return [Piece(OcrLine(text, [words[0].bbox[0], y, words[-1].bbox[2], y + 14], [94] * len(words), ("1", str(y)), words), words)]
+
+
+def sheet(names=NAMES, *, step=18, gap=34, rtl=False, middle=False, header=True):
+    """A row for each printed line, as the fitted grid gives it. Figures stand beside a name's last line, or ``middle``: at the
+    height of its middle, in a row of their own when that lies between two lines."""
+    rows, tops = [], []
+    if header:
+        rows.append([cell("Branch", 10, 20), cell("Homes", 300, 20), cell("Rent", 400, 20)])
+        tops.append(20)
+    y = 70
+    for i, lines in enumerate(names):
+        at = y + step * (len(lines) - 1) / (2 if middle else 1)
+        for top in sorted({at, *(y + step * k for k in range(len(lines)))}):
+            k = (top - y) / step
+            rows.append([cell(lines[int(k)] if k == int(k) else "", 10, top),
+                         *(cell(f"{1200 + 10 * i + c}" if top == at else "", 300 + 100 * c, top) for c in range(2))])
+            tops.append(top)
+        y += step * (len(lines) - 1) + gap
+    edges = [0, 280, 380, 480]
+    places = [[[a, t - 2, b, t + 16] for a, b in zip(edges, edges[1:])] for t in tops]
+    if rtl:
+        rows, places = [r[::-1] for r in rows], [r[::-1] for r in places]
+    return TableRows(rows, [p.line for r in rows for c in r for p in c], cell_boxes=places)
+
+
+def text(cell):
+    return " ".join(piece.text for piece in cell)
+
+
+class WrappedNamesTest(unittest.TestCase):
+    def test_the_lines_of_a_name_and_its_figures_are_one_row(self):
+        for rtl in (False, True):
+            for middle in (False, True):
+                with self.subTest(rtl=rtl, middle=middle):
+                    table = sheet(rtl=rtl, middle=middle)
+                    before = [[text(c) for c in r] for r in table.rows]
+                    out = join(table)
+                    self.assertEqual([[text(c) for c in r][:: -1 if rtl else 1] for r in out.rows],
+                                     [["Branch", "Homes", "Rent"]]
+                                     + [[" ".join(n), f"{1200 + 10 * i}", f"{1201 + 10 * i}"] for i, n in enumerate(NAMES)])
+                    self.assertTrue(all(b < d for row in out.cell_boxes for _, b, _, d in row))
+                    self.assertTrue(all(a[0][3] <= b[0][1] + 4 for a, b in zip(out.cell_boxes, out.cell_boxes[1:])))
+                    self.assertEqual([[text(c) for c in r] for r in table.rows], before)  # the table given is left as it was
+
+    def test_evenly_spaced_lines_stay_rows(self):
+        self.assertIsNone(join(sheet([["Bakeries"], ["Toys"], ["Shops"], ["Glass"], ["Boats"]])))
+        self.assertIsNone(join(sheet(step=30, gap=34)))
+
+    def test_two_records_close_together_stay_two_rows(self):
+        table = sheet([["Bakeries"], ["Toys"], ["Shops"], ["Glass"], ["Boats"], ["Paper"]])
+        for row, places in zip(table.rows[2:3], table.cell_boxes[2:3]):  # its own figures, just below the row above
+            for c in row:
+                for piece in c:
+                    for word in piece.words:
+                        word.bbox = [word.bbox[0], word.bbox[1] - 16, word.bbox[2], word.bbox[3] - 16]
+        out = join(table)
+        self.assertEqual(len((out or table).rows), len(table.rows))
+
+    def test_a_heading_without_figures_stays_a_row(self):
+        table = sheet()
+        heading = [cell("Factories", 10, 384), [], []]
+        table.rows.append(heading)
+        table.cell_boxes.append([[a, 382, b, 400] for a, b in ((0, 280), (280, 380), (380, 480))])
+        self.assertEqual([text(c) for c in join(table).rows[-1]], ["Factories", "", ""])
+
+    def test_a_table_with_merged_cells_or_without_names_is_left_alone(self):
+        table = sheet()
+        table.spans[0, 0] = 2
+        self.assertIsNone(join(table))
+        self.assertIsNone(join(TableRows([[cell("12", 10, 20 * i), cell("34", 90, 20 * i)] for i in range(9)], [],
+                                         cell_boxes=[[[0, 20 * i, 80, 20 * i + 18], [80, 20 * i, 160, 20 * i + 18]] for i in range(9)])))
+
+
+if __name__ == "__main__":
+    unittest.main()

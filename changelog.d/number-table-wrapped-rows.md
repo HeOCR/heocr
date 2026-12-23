@@ -1,0 +1,1 @@
+- **Names that go on in a second line no longer split a row of a scanned number table.** Where the lines of one name stand closer together than the names do, its lines and its figures are now one row. Before, each printed line was a row, and the figures stood in one of them or in a row of their own.
