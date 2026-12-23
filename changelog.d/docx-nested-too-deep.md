@@ -1,1 +1,0 @@
-- **A DOCX nested too deep is reported as unreadable.** Tables or content controls several hundred levels deep raised `RecursionError`; `extract` now returns a record with `docx_unreadable`, as for other broken files. Files that could be read before are read the same.

@@ -1,1 +1,0 @@
-- **A scanned page whose table has a row just outside the table finder's box can be saved again.** When a table's first or last row stood wholly outside the box, its cells got a place that was upside down, and saving the document failed. Such a row now gets a place of its own around its words.

@@ -1,1 +1,0 @@
-- **A section label split off a proposed table's first cell keeps that cell's span.** When `split_section_rows` puts a section label on a row of its own, the label cell now spans the columns the first cell spanned, so the new row is as wide as the table.
