@@ -238,6 +238,21 @@ class HeightTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "metadata height differs"):
                 reader_with(FakeSession(48, metadata={"heocr.crnn.height": "32"}), directory)
 
+    def test_a_model_may_declare_the_filter_its_lines_are_scaled_with(self) -> None:
+        import numpy as np
+
+        crop = Image.new("L", (200, 160), 255)
+        crop.paste(0, (40, 30, 43, 130))   # a thin stroke: the two filters differ on it
+        with tempfile.TemporaryDirectory() as directory:
+            for declared, used in ((None, "BILINEAR"), ("bilinear", "BILINEAR"), ("lanczos", "LANCZOS")):
+                with self.subTest(declared=declared):
+                    metadata = {} if declared is None else {"heocr.crnn.resample": declared}
+                    width, tensor = reader_with(FakeSession(48, metadata=metadata), directory)._tensor(crop)
+                    scaled = crop.resize((width, 48), Image.Resampling[used])
+                    np.testing.assert_array_equal(tensor, 1.0 - np.asarray(scaled, dtype=np.float32) / 255.0)
+            with self.assertRaisesRegex(ValueError, "unknown resample filter"):
+                reader_with(FakeSession(48, metadata={"heocr.crnn.resample": "nearest"}), directory)
+
     def test_input_width_scales_to_the_target_height(self) -> None:
         self.assertEqual(crnn.input_width(300, 40), crnn.input_width(300, 40, 32))
         self.assertEqual(crnn.input_width(300, 40, 48), 360)

@@ -358,7 +358,7 @@ def extract(
     source without ``scripts/fetch_models.py``) the
     bundled modern reader stands in for old print (``modern_line_reader_for_print``), Tesseract reads literary and pointed print
     alone, and the document is flagged ``print_line_reader_unavailable``.
-    Pointed print has a reader of its own (heocr-reader-pointed v1.1, included in ``files_for("pointed")``).
+    Pointed print has a reader of its own (heocr-reader-pointed v2.0, included in ``files_for("pointed")``).
     Its first use can download the pinned reader unless offline or under a time limit. A verified local v1.0
     serves as fallback. With neither version available the print reader reads pointed print and the document is flagged ``pointed_line_reader_unavailable``.
     ``ocr_line_reader=False`` leaves the reading to Tesseract.
@@ -428,7 +428,7 @@ def extract(
     page geometry, weak print and multiple confident lines. Missing checks preserve ordinary OCR.
     With ``mode="competing"`` the same extra protects codes while alternative readings compete on line
     quality and ink coverage. A winning ruled hypothesis only returns responses.
-    On modern and liturgical lines the pointed v1.1 reader uses a locally installed,
+    On modern and liturgical lines the pointed v2.0 reader uses a locally installed,
     verified Dicta export unless a document time limit applies. It never downloads Dicta.
     A local ``nakdan_model`` with its ``nakdan_sha256`` supplies a pointing prior. The
     line reader scores proposed points against the same crop and keeps the base letters.

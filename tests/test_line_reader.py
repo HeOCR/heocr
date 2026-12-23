@@ -5,6 +5,7 @@ import io
 import os
 import tempfile
 import unittest
+from http.client import IncompleteRead
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -83,9 +84,9 @@ class LoadTest(unittest.TestCase):
     def test_first_pointed_page_upgrades_an_old_cache_once(self):
         current = models.POINTED_LINE_READER
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
-        old = self.cache / "heocr-reader-pointed-v1.0.onnx"
+        old = self.cache / "heocr-reader-pointed-v1.1.onnx"
         old.write_bytes(b"old")
-        path = self.cache / "heocr-reader-pointed-v1.1.onnx"
+        path = self.cache / "heocr-reader-pointed-v2.0.onnx"
         with mock.patch.dict(os.environ, HF_HUB_OFFLINE="0"), \
                 mock.patch.object(models, "download", return_value=path) as download, \
                 mock.patch("heocr.ocr.crnn.CrnnReader", return_value=SimpleNamespace(sha256=current.sha256)) as load:
@@ -95,28 +96,30 @@ class LoadTest(unittest.TestCase):
             load.assert_called_once_with(path, current.sha256)
         self.assertEqual(old.read_bytes(), b"old")
 
-    def test_pointed_respects_offline_and_deadline_and_falls_back_on_failure(self):
-        previous = models.POINTED_LINE_READER_V10
-        path = self.cache / "heocr-reader-pointed-v1.0.onnx"
-        path.write_bytes(b"previous")
-        for offline, deadline, attempts in [("YES", None, 0), ("0", 1, 0), ("0", None, 1)]:
-            doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
-            doc._deadline = deadline
-            with mock.patch.dict(os.environ, HF_HUB_OFFLINE=offline), \
-                    mock.patch.object(models, "sha256_of", return_value=previous.sha256), \
-                    mock.patch.object(models, "download", side_effect=TimeoutError) as download, \
-                    mock.patch("heocr.ocr.crnn.CrnnReader", return_value=SimpleNamespace(sha256=previous.sha256)) as load:
-                self.assertIsNotNone(line_reader_for(doc, "heocr_pointed"))
+    def test_an_older_pointed_reader_never_stands_in(self):
+        for name in ("heocr-reader-pointed-v1.0.onnx", "heocr-reader-pointed-v1.1.onnx", "heocr_lines_pointed.onnx"):
+            (self.cache / name).write_bytes(b"older")
+        failures = [("YES", None, None, 0), ("0", 1, None, 0), ("0", None, TimeoutError(), 1), ("0", None, IncompleteRead(b""), 1)]
+        for offline, deadline, failure, attempts in failures:
+            with self.subTest(offline=offline, deadline=deadline, failure=failure):
+                doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
+                doc._deadline = deadline
+                with mock.patch.dict(os.environ, HF_HUB_OFFLINE=offline), \
+                        mock.patch.object(models, "download", side_effect=failure) as download, \
+                        mock.patch("heocr.ocr.crnn._print_reader_for_pointed", return_value="print reader"), \
+                        mock.patch("heocr.ocr.crnn.CrnnReader") as load:
+                    self.assertEqual(line_reader_for(doc, "heocr_pointed"), "print reader")
                 self.assertEqual(download.call_count, attempts)
-                load.assert_called_once_with(path, previous.sha256)
+                load.assert_not_called()
+                self.assertEqual(doc.flags, ["pointed_line_reader_unavailable"])
 
     def test_pointed_prefers_pinned_local_reader_and_records_its_version(self):
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
         current = models.POINTED_LINE_READER
-        path = self.cache / "heocr-reader-pointed-v1.1.onnx"
+        path = self.cache / "heocr-reader-pointed-v2.0.onnx"
         path.write_bytes(b"fixture")
-        (self.cache / "heocr-reader-pointed-v1.0.onnx").write_bytes(b"old")
-        with mock.patch.object(models, "sha256_of", side_effect=lambda p: current.sha256 if p == path else models.POINTED_LINE_READER_V10.sha256), \
+        (self.cache / "heocr-reader-pointed-v1.1.onnx").write_bytes(b"old")
+        with mock.patch.object(models, "sha256_of", side_effect=lambda p: current.sha256 if p == path else "0" * 64), \
                 mock.patch("heocr.ocr.crnn.CrnnReader", return_value=SimpleNamespace(sha256=current.sha256)) as load:
             pointed = line_reader_for(doc, "heocr_pointed")
             self.assertIs(line_reader_for(doc, "heocr_pointed"), pointed)
@@ -124,17 +127,16 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(pointed.min_confidence, 0.80)
         self.assertFalse(pointed.settles_words)
         components = models.component_aliases(doc.components)
-        for name in ("heocr_lines_pointed", "heocr-reader-pointed-v1.1"):
+        for name in ("heocr_lines_pointed", "heocr-reader-pointed-v2.0"):
             self.assertEqual(components["line_reader:" + name], "sha256:" + current.sha256)
-        self.assertNotIn("line_reader:heocr-reader-pointed-v1.0", components)
+        self.assertNotIn("line_reader:heocr-reader-pointed-v1.1", components)
 
-    def test_automatic_pointing_prior_is_scoped_to_current_reader_without_deadline(self):
+    def test_automatic_pointing_prior_is_loaded_only_without_deadline(self):
         current = models.POINTED_LINE_READER
-        for sha, deadline, enabled in [(current.sha256, None, True), (current.sha256, 1, False),
-                                       (models.POINTED_LINE_READER_V10.sha256, None, False)]:
+        for deadline, enabled in [(None, True), (1, False)]:
             doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
             doc._deadline = deadline
-            reader = SimpleNamespace(sha256=sha, pointing_prior=None)
+            reader = SimpleNamespace(sha256=current.sha256, pointing_prior=None)
             prior = SimpleNamespace(sha256="a" * 64)
             with mock.patch("heocr.ocr.crnn._load_line_reader", return_value=reader), \
                     mock.patch("heocr.ocr.nakdan.installed_prior", return_value=prior) as load:
@@ -153,42 +155,22 @@ class LoadTest(unittest.TestCase):
         self.assertIsNone(reader.pointing_prior)
         self.assertEqual(doc.flags, [])
 
-    def test_invalid_current_pin_keeps_both_previous_cache_names_usable(self):
-        previous = models.POINTED_LINE_READER_V10
-        (self.cache / "heocr-reader-pointed-v1.1.onnx").write_bytes(b"wrong")
-        for filename in ("heocr-reader-pointed-v1.0.onnx", "heocr_lines_pointed.onnx"):
-            with self.subTest(filename=filename):
-                doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
-                path = self.cache / filename
-                path.write_bytes(b"previous")
-                with mock.patch.object(models, "sha256_of", side_effect=lambda p: previous.sha256 if p == path else "0" * 64), \
-                        mock.patch("heocr.ocr.crnn.CrnnReader", return_value=SimpleNamespace(sha256=previous.sha256)) as load:
-                    reader = line_reader_for(doc, "heocr_pointed")
-                    load.assert_called_once_with(path, previous.sha256)
-                path.unlink()
-                self.assertEqual(reader.min_confidence, 0.80)
-                components = models.component_aliases(doc.components)
-                self.assertIn("line_reader:heocr-reader-pointed-v1.0", components)
-                self.assertNotIn("line_reader:heocr-reader-pointed-v1.1", components)
-                self.assertEqual(doc.flags, [])
-
-    def test_pointed_download_pins_the_published_revision_and_retains_explicit_v10(self):
+    def test_pointed_download_pins_the_published_revision(self):
         current = models.POINTED_LINE_READER
-        previous = models.POINTED_LINE_READER_V10
         self.assertEqual(models.files_for("pointed"), ("heocr_pointed", current.name))
-        self.assertEqual(models.internal_model_name("heocr-reader-pointed-v1.1"), current.name)
-        self.assertNotIn(previous.name, models.other_files())
-        self.assertEqual(current.sha256, "e80bfd1813f6b68f61608d7b924d84c2c7d4839edbeffffaee7d571632f4e319")
-        self.assertEqual(current.size, 18_741_709)
-        self.assertEqual(current.hf_revision, "6cf2a095ac2d5bc63f3211d823b96d5c2d7a3432")
-        for model in (current, previous):
-            expected = f"https://huggingface.co/HeOCR/heocr-reader-pointed/resolve/{model.hf_revision}/{model.public_id}.onnx"
-            with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b"wrong")) as get:
-                with self.assertRaisesRegex(models.ModelError, "pinned sha256"):
-                    models.download(model.name)
-                request = get.call_args.args[0]
-                self.assertEqual(request.full_url if model is current else request, expected)
-            self.assertEqual(list(self.cache.iterdir()), [])
+        self.assertEqual(models.internal_model_name("heocr-reader-pointed-v2.0"), current.name)
+        self.assertEqual(current.sha256, "03d83ac70f09017ae4d05502a6a24add2699e4ef7ee5d394edae01dd8113bfc1")
+        self.assertEqual(current.size, 18_319_243)
+        self.assertRegex(current.hf_revision, r"^[0-9a-f]{40}$")
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b"wrong")) as get:
+            with self.assertRaisesRegex(models.ModelError, "pinned sha256"):
+                models.download(current.name)
+        self.assertEqual(get.call_args.args[0].full_url,
+                         f"https://huggingface.co/HeOCR/heocr-reader-pointed/resolve/{current.hf_revision}/heocr-reader-pointed-v2.0.onnx")
+        self.assertEqual(list(self.cache.iterdir()), [])
+        for retired in ("heocr-reader-pointed-v1.0", "heocr-reader-pointed-v1.1"):
+            with self.assertRaisesRegex(models.ModelError, "unknown model"):
+                models.download(retired)
 
     def test_without_the_file_the_document_says_so_once(self):
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
@@ -204,7 +186,7 @@ class LoadTest(unittest.TestCase):
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
 
         def locate(model):
-            if model in (models.PRINT_LINE_READER, models.POINTED_LINE_READER, models.POINTED_LINE_READER_V10):
+            if model in (models.PRINT_LINE_READER, models.POINTED_LINE_READER):
                 raise models.ModelError("not downloaded")
             return "file"
 
@@ -222,7 +204,7 @@ class LoadTest(unittest.TestCase):
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="")
 
         def locate(model):
-            if model in (models.POINTED_LINE_READER, models.POINTED_LINE_READER_V10):
+            if model is models.POINTED_LINE_READER:
                 raise models.ModelError("not downloaded")
             return "file"
 
@@ -261,7 +243,7 @@ class LoadTest(unittest.TestCase):
         self.assertIs(models.other_files()[models.PRINT_LINE_READER.name], models.PRINT_LINE_READER)
         self.assertFalse(models.POINTED_LINE_READER.bundled)  # a download; pointed print falls back to the print reader
         self.assertIs(models.other_files()[models.POINTED_LINE_READER.name], models.POINTED_LINE_READER)
-        self.assertEqual(models.public_model_id(models.POINTED_LINE_READER.name), "heocr-reader-pointed-v1.1")
+        self.assertEqual(models.public_model_id(models.POINTED_LINE_READER.name), "heocr-reader-pointed-v2.0")
 
 
 if __name__ == "__main__":
