@@ -27,12 +27,12 @@ def page(rows, *, banner=True, xs=XS, shift=0.0, shade=None):
     if banner:  # a sixth of the page
         draw.rectangle([0, 0, image.width, image.height // 6], fill=150)
     bottom = TOP + ROW * len(rows)
-    if shade:
-        draw.rectangle([px(xs[0]), px(TOP), px(xs[-1]), px(bottom)], fill=shade)
     for r in range(len(rows) + 1):
         draw.line([px(xs[0]), px(TOP + r * ROW), px(xs[-1]), px(TOP + r * ROW)], fill=FAINT, width=1)
     for x in xs:
         draw.line([px(x), px(TOP), px(x), px(bottom)], fill=FAINT, width=1)
+    if shade:  # a text box, without the lines
+        draw.rectangle([px(xs[0]), px(TOP), px(xs[-1]), px(bottom)], fill=shade)
     lines = [TextLine("רשימת הציוד במחסן המרכזי לשנה הבאה", 540, 842 - 200, size=12)]
     for r, row in enumerate(rows):
         for c, text in enumerate(row):
