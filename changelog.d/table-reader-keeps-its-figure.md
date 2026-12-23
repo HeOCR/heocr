@@ -1,1 +1,0 @@
-- **A figure our table reader read in a scanned table is no longer replaced by the older number model.** A second pass by the number model could overrule it, so a lone "1" in a tall cell became "4". When the two disagree, the cell now keeps the table reader's figure and is flagged `number_disagreement`, with both readings kept.

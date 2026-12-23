@@ -105,6 +105,43 @@ class CompetingTest(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(decision["hypothesis"], "default")
 
+    def test_a_turned_page_scores_print_as_the_same_page_upright(self):
+        """The hypotheses see the page turned the way print read it, while print's boxes are those of the page as stored."""
+        from heocr.handwriting_compete import compete
+        from heocr.ocr.orientation import box_before_turn, turned
+
+        upright, upright_boxes = invented_page(), [[45, y, 375, y + 25] for y in (15, 55, 95)]
+        reader = SimpleNamespace(config=SimpleNamespace(segmenter="ruled"))
+        scores = {}
+        for degrees in (0, 90, 180, 270):
+            stored = turned(upright, 360 - degrees) if degrees else upright
+            boxes = [box_before_turn(b, degrees, stored.size) if degrees else b for b in upright_boxes]
+            block = SimpleNamespace(kind="text", cells=None, text="כותרת", lines=[SimpleNamespace(bbox=b) for b in boxes])
+            page = SimpleNamespace(width=stored.width, height=stored.height, flags=["ocr_page_turned"] if degrees else [])
+            decision = dict(gate=.4, print_confidence=41)
+            with patch("heocr.handwriting_compete.hypotheses", return_value=[]):
+                compete(SimpleNamespace(_deadline=None), upright, reader, page, [block], decision, degrees)
+            scores[degrees] = decision["scores"]["default"]
+        self.assertGreater(scores[0], .35)  # with no ink in the boxes it is .30
+        self.assertEqual(set(scores.values()), {scores[0]}, scores)
+
+    def test_what_still_keeps_a_turned_page_print(self):
+        from heocr.handwriting_compete import print_confidence, print_stands
+
+        def stands(confidence, ocr=None, turned=90, **block):
+            blocks = [SimpleNamespace(**{"kind": "text", "cells": None, "text": "כותרת", "ocr": ocr, **block})]
+            page = SimpleNamespace(flags=["ocr_page_turned"])
+            return print_stands(page, blocks, print_confidence(blocks, confidence, turned), turned)
+
+        self.assertFalse(stands(41))
+        self.assertTrue(stands(41, turned=0))  # judged as stored: on its side
+        self.assertTrue(stands(78))
+        self.assertTrue(stands(41, kind="table"))
+        self.assertTrue(stands(None))  # nothing says how sure print is
+        self.assertFalse(stands(None, {"layout_confidence": 41.0}))  # lines the print line reader read
+        self.assertTrue(stands(None, {"layout_confidence": 90.0}))
+        self.assertTrue(stands(None, {"layout_confidence": 41.0}, turned=0))
+
     def test_entropy_and_box_penalties(self):
         e = Evidence(None)
         e.observe(np.log([[.5, .5]]))

@@ -41,8 +41,8 @@ jobs:
         run: |
           export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           python -m build
-      - name: Each file stays under 98 MB, below PyPI's 100 MiB upload limit
-        # The bundled models make the wheel and the sdist about 97 MB. Fail here, before any upload, so that the next
+      - name: Each file stays under 99 MB, below PyPI's 100 MiB upload limit
+        # The bundled models make the wheel and the sdist about 98 MB. Fail here, before any upload, so that the next
         # model is a decision (fetch on first need, or a limit raise) and not a release PyPI refuses.
         shell: bash
         run: python scripts/check_dist_size.py dist/*.whl dist/*.tar.gz

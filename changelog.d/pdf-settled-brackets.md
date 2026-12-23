@@ -1,1 +1,0 @@
-- **PDF text layers: a bracket pair is no longer turned twice.** A Hebrew parenthesis after Latin words, as in `ABC Ltd. (להלן: "החברה")`, came out with its brackets reversed when the PDF names both brackets the same. Output changes only for lines with such a pair in PDFs whose brackets are mirrored.

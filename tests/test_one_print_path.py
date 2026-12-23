@@ -349,6 +349,7 @@ class RoutingTest(unittest.TestCase):
         from heocr.ocr import pointed_hint
 
         with (patch("heocr.ocr.routes.pointed_line_reader_here", return_value=False),
+              patch("heocr.models.older_pointed_reader_here", return_value=False),
               patch.object(pointed_hint, "sample", return_value=(0, 0)) as sample):
             doc = self._extract()
         sample.assert_called()

@@ -1,0 +1,1 @@
+- **A handwritten page's lines are read up to four at a time.** Each line is read on one processor core, and up to half the computer's cores work side by side, so the text is the same as when the lines are read one by one.

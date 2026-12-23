@@ -1,1 +1,0 @@
-- **Two adjacent tables stay apart in Word output.** Word joins two tables with nothing between them, so an empty paragraph now separates them. DOCX output changes only for documents with adjacent tables.

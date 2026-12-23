@@ -43,11 +43,15 @@ Ordinary Hebrew OCR compares ruled responses by default. Other page segmenters a
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import math
 import re
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Callable, Literal, Protocol, Sequence
 
@@ -679,7 +683,8 @@ def _notify(done: int, total: int, text: str) -> None:
 
 def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count=lambda total: None) -> PageReading:
     """Segment one page image and read each line with ``reader`` (``read(image) -> (text, confidence)``). ``count(total)`` gives
-    what to call with the number of lines handled so far, or None (``heocr.progress.lines``)."""
+    what to call with the number of lines handled so far, or None (``heocr.progress.lines``). A reader whose
+    ``lines_at_once`` is above 1 is called from that many threads; the lines are still taken, and reported, in order."""
     started = time.perf_counter()
     lines = segmenter.segment(image)
     page = PageReading(lines_detected=len(lines), seconds_segment=time.perf_counter() - started)
@@ -692,32 +697,45 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count
     read = reader.read
     if getattr(segmenter, "name", None) == "kraken-own" and hasattr(type(reader), "read_manuscript"):
         read = reader.read_manuscript
-    for index, line in enumerate(lines):
-        if tell is not None:
-            tell(index)
-        if stop():
-            page.lines_unread_time.extend(lines[index:])
-            break
+
+    def reading(line: TextLine):
+        """What reads the line's crop, or None when it has no usable polygon."""
         if len(line.boundary) < 3:
-            page.lines_skipped.append(line)
-            _notify(index + 1, len(lines), "")
-            continue
+            return None
         crop = custom_crop(gray, line) if custom_crop else crop_line(gray, line.boundary)
-        if crop is None:
-            page.lines_skipped.append(line)
-            _notify(index + 1, len(lines), "")
-            continue
-        try:
-            text, confidence = read(crop)
-        except Exception:
-            page.lines_failed.append(line)
-            _notify(index + 1, len(lines), "")
-            continue
-        page.lines.append(LineReading(line, " ".join(text.split()), confidence))
-        _notify(index + 1, len(lines), page.lines[-1].text)
-    else:
-        if tell is not None:
-            tell(len(lines))
+        return None if crop is None else pool.submit(read, crop) if pool else partial(read, crop)
+
+    ahead = min(getattr(type(reader), "lines_at_once", 1), len(lines))
+    pool = ThreadPoolExecutor(ahead, "heocr-line") if ahead > 1 else None
+    waiting = deque()  # the readings of the lines from ``index`` on: the one taken next and those read meanwhile
+    try:
+        for index, line in enumerate(lines):
+            if tell is not None:
+                tell(index)
+            if stop():
+                page.lines_unread_time.extend(lines[index:])
+                break
+            while len(waiting) < max(ahead, 1) and index + len(waiting) < len(lines):
+                waiting.append(reading(lines[index + len(waiting)]))
+            found = waiting.popleft()
+            if found is None:
+                page.lines_skipped.append(line)
+                _notify(index + 1, len(lines), "")
+                continue
+            try:
+                text, confidence = found.result() if pool else found()
+            except Exception:
+                page.lines_failed.append(line)
+                _notify(index + 1, len(lines), "")
+                continue
+            page.lines.append(LineReading(line, " ".join(text.split()), confidence))
+            _notify(index + 1, len(lines), page.lines[-1].text)
+        else:
+            if tell is not None:
+                tell(len(lines))
+    finally:
+        if pool:
+            pool.shutdown(cancel_futures=True)
     page.seconds_read = time.perf_counter() - started
     return page
 
@@ -815,6 +833,26 @@ class HandwritingPageReader:
                 self.segmenter, self.reader, self.load_failed = None, None, True
 
     def read(self, doc, image, *, mapped_only=False) -> tuple[str, list]:
+        """Read a page. While ``doc._hw_kept`` holds a dictionary, a finished reading is kept there, and the same image asked
+        for again with the same settings is answered from it."""
+        kept = getattr(doc, "_hw_kept", None)
+        if kept is None:
+            return self._read(doc, image, mapped_only=mapped_only)
+        page = _image_key(image)
+        noted = getattr(self.reader, "entropy", None)  # what a competing reading notes of each line (``handwriting_compete``)
+        found = kept.get((page, self.config, mapped_only))
+        if found is not None and not time_up(doc):
+            status, readings, self.last, self.lines_unread, self.rectification, self.segmenter, notes = found
+            if noted is not None:
+                noted.extend(notes)
+            return status, copy.deepcopy(readings)
+        status, readings = self._read(doc, image, mapped_only=mapped_only)
+        if not time_up(doc):  # loading the models can have changed ``config``
+            kept[page, self.config, mapped_only] = (status, copy.deepcopy(readings), self.last, self.lines_unread,
+                                                    self.rectification, self.segmenter, list(noted or ()))
+        return status, readings
+
+    def _read(self, doc, image, *, mapped_only=False) -> tuple[str, list]:
         from heocr.ocr.regions import MAX_RENDER_PIXELS
         from heocr.ocr.tesseract import OcrLine
 
@@ -1308,9 +1346,10 @@ def print_settles(page: Page, blocks, reader: "HandwritingPageReader") -> bool:
         return False
     weak, confidence = print_weak(page, blocks)
     if mode == "competing":
-        from heocr.handwriting_compete import print_stands
+        from heocr.handwriting_compete import print_confidence, print_stands
 
-        return print_stands(page, blocks, confidence)
+        turned = "ocr_page_turned" in page.flags  # then it is judged in a turned view (``reader._hw_page_turn``)
+        return print_stands(page, blocks, print_confidence(blocks, confidence, turned), turned)
     return not weak or mode == "guarded" and _guarded_print(blocks, ruled=reader.config.segmenter == "ruled")
 
 
@@ -1345,7 +1384,7 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
         from heocr.handwriting_compete import compete
 
         try:
-            winner = compete(doc, gray, reader, printed, doc.blocks[first_block:], decision)
+            winner = compete(doc, gray, reader, printed, doc.blocks[first_block:], decision, turned)
         except Exception:
             decision["veto"] = "competition_unavailable"
             winner = None
