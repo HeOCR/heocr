@@ -123,7 +123,7 @@ class TurnUncheckedTest(unittest.TestCase):
 
 
 class LinesRunAcrossTest(unittest.TestCase):
-    def page(self, tilt=0, columns=1, shade=False, last=1150):
+    def page(self, tilt=0, columns=1, shade=False, last=1150, drawn=None):
         """An invented page of written-looking lines, 900 by 1200."""
         image = Image.new("L", (900, 1200), 255)
         draw = ImageDraw.Draw(image)
@@ -132,13 +132,20 @@ class LinesRunAcrossTest(unittest.TestCase):
                 left, right = 60 + column * 800 // columns, 20 + (column + 1) * 800 // columns
                 for x in range(left, right - (row % 3) * 60 // columns, 17):
                     draw.line([(x, y + 14), (x + 6, y + (x + row) % 9), (x + 11, y + 17)], fill=30, width=3)
+        for x in range(60, 880, 100) if drawn == "table" else range(30, 900, 38) if drawn in ("across", "squares") else ():
+            draw.line([(x, 40), (x + 12, 1160)], fill=60, width=4)
+        for y in range(40, 1200, 38) if drawn == "squares" else (60, 1155) if drawn == "table" else ():
+            draw.line([(40, y), (860, y + 8)], fill=60, width=4)
+        if drawn == "border":
+            draw.rectangle([0, 0, 22, 1200], fill=0)
         image = image.rotate(tilt, fillcolor=255)
         if shade:  # one side of a photographed sheet lies in shadow
             image = Image.composite(image, image.point(lambda v: v // 2), Image.linear_gradient("L").rotate(90).resize(image.size))
         return image
 
     def test_upright_pages_pass_and_the_same_pages_on_their_side_do_not(self):
-        for case in ({}, {"tilt": 6}, {"tilt": -9}, {"columns": 2}, {"shade": True}, {"last": 260}):
+        for case in ({}, {"tilt": 6}, {"tilt": -9}, {"columns": 2}, {"shade": True}, {"last": 260},
+                     {"drawn": "table"}, {"drawn": "across"}, {"drawn": "squares"}, {"drawn": "border"}):
             page = self.page(**case)
             self.assertTrue(orientation.lines_run_across(page), case)
             for degrees in (90, 270):

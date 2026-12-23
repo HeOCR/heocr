@@ -27,6 +27,9 @@ LOOK_TILES = 6  # ... in this many tiles by as many, ...
 LOOK_INK = 0.02  # ... leaving out the tiles with less ink than this, ...
 LOOK_TILTS = range(-15, 16, 3)  # ... at these tilts, in degrees: a photo is seldom taken straight
 LOOK_GAP, LOOK_RUN = 12, 60  # ink closer together than the first, in pixels, is one run; one this long is a line's
+LOOK_MARGIN = 30  # the outer 1/30 of each side is left out: scanner borders and book edges
+LOOK_RULE = 30  # ink unbroken for this many pixels, along or across, is a drawn line (ruling, table, form), not writing
+LOOK_SURE = 1.0  # the two signs, added as logarithms, have to pass this; anything less is left to the full check
 
 
 def _on_end(line) -> bool:
@@ -76,15 +79,49 @@ def turned(image, degrees: int):
                             270: Image.Transpose.ROTATE_270}[degrees])
 
 
+def _spread(ink, axis: int):
+    """The ink and the pixels next to it along one axis."""
+    import numpy as np
+
+    out = np.array(ink)
+    rows, wide = (out, ink) if axis == 0 else (out.T, ink.T)
+    rows[1:] |= wide[:-1]
+    rows[:-1] |= wide[1:]
+    return out
+
+
+def _unbroken(ink):
+    """The pixels of the runs along the rows that are ``LOOK_RULE`` long or longer without a gap."""
+    import numpy as np
+
+    height, width = ink.shape
+    edges = np.zeros((height, width + 1), dtype=np.int8)
+    edges[:, :-1] = ink
+    edges[:, 1:] -= ink.astype(np.int8)
+    (row, start), (_, end) = np.nonzero(edges == 1), np.nonzero(edges == -1)
+    long = end - start >= LOOK_RULE
+    held = np.zeros((height, width + 1), dtype=np.int32)
+    held[row[long], start[long]] = 1
+    held[row[long], end[long]] -= 1
+    return np.cumsum(held, axis=1)[:, :-1] > 0
+
+
 def _look(gray):
-    """The page's ink at ``LOOK_EDGE``, by its contrast with the paper around it, so that shade counts for nothing."""
+    """The page's writing at ``LOOK_EDGE``: ink by its contrast with the paper around it, so that shade counts for nothing,
+    without the outer margin and without drawn lines. On a page on its side the borders between a table's columns, or the
+    ruling a note was written across, run across it and would outweigh the writing."""
     import numpy as np
     from PIL import Image, ImageFilter
 
     scale = min(1, LOOK_EDGE / max(gray.size))
     view = gray.resize(tuple(max(1, round(side * scale)) for side in gray.size), Image.Resampling.BOX)
     paper = np.asarray(view.filter(ImageFilter.MaxFilter(7)), dtype=np.int16)
-    return paper - np.asarray(view) >= LOOK_CONTRAST
+    ink = paper - np.asarray(view) >= LOOK_CONTRAST
+    top, left = (side // LOOK_MARGIN + 1 for side in ink.shape)
+    ink[:top] = ink[-top:] = ink[:, :left] = ink[:, -left:] = False
+    # A drawn line is seldom quite level: it may step to the next row, which the spreading bridges.
+    level, upright = _unbroken(_spread(ink, 0)), _unbroken(_spread(ink, 1).T).T
+    return ink & ~_spread(level, 0) & ~_spread(upright, 1)
 
 
 def _sharpest(along, across, length: int, width: int, slopes) -> float:
@@ -110,10 +147,11 @@ def _in_runs(ink) -> float:
 
 
 def lines_run_across(gray) -> bool:
-    """Whether the page's lines, written or printed, run across it rather than up and down it, by a cheap look at its ink
-    (about a tenth of a second). Two signs are weighed together: how much sharper its rows of ink are than its columns, and
-    how much more of its ink lies in long runs along the rows than along the columns. A page and the same page on its side
-    never both pass. False when it cannot tell. It does not tell a page from one on its head."""
+    """Whether the page's lines, written or printed, clearly run across it rather than up and down it, by a cheap look at
+    its ink (about a tenth of a second). Two signs are weighed together: how much sharper its rows of ink are than its
+    columns, and how much more of its ink lies in long runs along the rows than along the columns. False when it cannot tell.
+    A page and the same page on its side never both pass. It does not tell a page from one on its head, nor one quarter turn
+    from the other."""
     import numpy as np
 
     ink = _look(gray)
@@ -128,7 +166,7 @@ def lines_run_across(gray) -> bool:
                 seen.append(np.log((_sharpest(ys, xs, height, width, slopes) + 1e-9)
                                    / (_sharpest(xs, ys, width, height, slopes) + 1e-9)))
     runs = np.log((_in_runs(ink) + .01) / (_in_runs(ink.T) + .01))
-    return bool((np.median(seen) if seen else 0) + runs > 0)
+    return bool((np.median(seen) if seen else 0) + runs > LOOK_SURE)
 
 
 def _seen_to_stand(image, result, components: dict[str, str] | None) -> bool:
