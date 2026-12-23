@@ -603,17 +603,22 @@ class CrnnReader:
 MODERN_STANDS_IN = frozenset({"heocr_phist_measured"})
 
 
-def _specialist_path(doc, model):
-    """Resolve a first-use specialist locally before allowing a bounded download."""
+def downloads_off(doc) -> bool:
+    """Whether automatic model downloads are off for this document: offline mode, or a time limit."""
     import os
 
+    offline = os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "YES", "TRUE", "ON"}
+    return offline or getattr(doc, "_deadline", None) is not None
+
+
+def _specialist_path(doc, model):
+    """Resolve a first-use specialist locally before allowing a bounded download."""
     from heocr import models
 
     try:
         return models.locate(model)
     except models.ModelError:
-        offline = os.environ.get("HF_HUB_OFFLINE", "").upper() in {"1", "YES", "TRUE", "ON"}
-        if offline or getattr(doc, "_deadline", None) is not None:
+        if downloads_off(doc):
             raise
         return models.download(model.public_id, timeout=10)
 
@@ -728,14 +733,46 @@ POINTED_LINE_MARKS = 1  # a line whose first reading holds this many niqqud mark
 POINTED_PAGE_LINES = 3  # with this many such lines the page is partly pointed: all its lines are read again (lone marks the first reading lost)
 
 
+POINTED_UPDATE_RETRY = 3600.0  # seconds: a failed download is not tried again on every document of a batch
+_pointed_update_failed: float | None = None  # when it last failed (``time.monotonic``)
+
+
+def _pointed_reader_path(doc):
+    """The pinned pointed reader's file. Where only an earlier release's is installed, its successor is downloaded, by the rules
+    of the other automatic downloads: not offline, not under a time limit. Where that is not possible the document is flagged
+    ``pointed_line_reader_outdated``. Without any pointed reader nothing is downloaded and nothing flagged."""
+    import time
+    from http.client import HTTPException
+
+    from heocr import models
+
+    global _pointed_update_failed
+    model = models.POINTED_LINE_READER
+    try:
+        return models.locate(model)
+    except models.ModelError:
+        if not models.older_pointed_reader_here():
+            raise
+    recent = _pointed_update_failed is not None and time.monotonic() - _pointed_update_failed < POINTED_UPDATE_RETRY
+    if not recent and not downloads_off(doc):
+        try:
+            return models.download(model.public_id, timeout=10)
+        except (models.ModelError, HTTPException, OSError, ValueError):
+            _pointed_update_failed = time.monotonic()
+    if "pointed_line_reader_outdated" not in doc.flags:
+        doc.flags.append("pointed_line_reader_outdated")
+    raise models.ModelError(f"model {model.public_id} is not downloaded; run: heocr --download-model pointed")
+
+
 def _local_pointed_reader(doc):
-    """The pointed line reader when its model is already here (no download), loaded once for the document; else None."""
-    from heocr.models import POINTED_LINE_READER, ModelError, locate
+    """The pointed line reader when it is installed (or an earlier one is, ``_pointed_reader_path``), loaded once for the
+    document; else None."""
+    from heocr.models import POINTED_LINE_READER, ModelError
 
     key = ("pointed_lines", POINTED_LINE_READER.name)
     if key not in doc._ocr_engines:
         try:
-            reader = CrnnReader(locate(POINTED_LINE_READER), POINTED_LINE_READER.sha256)
+            reader = CrnnReader(_pointed_reader_path(doc), POINTED_LINE_READER.sha256)
         except (ModelError, OSError, ValueError):
             reader = None
         if reader is not None and getattr(doc, "_deadline", None) is None:
