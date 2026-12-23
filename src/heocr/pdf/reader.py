@@ -3483,12 +3483,19 @@ def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, 
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     asked = (doc._ocr_settings or {}).get("try_turns")
     route = copy.deepcopy(doc._route)
+    doc._sheet_turn = 0
     _ocr_page_kept(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+    # A table on its side can read as sure words that say nothing, so the turn its numbers showed goes before ``page_stands``.
+    sideways = 0 if doc._photo else doc._sheet_turn
+    if sideways:
+        from heocr.ocr.table_turns import numbers_stand
+
+        sideways = 0 if numbers_stand(doc.blocks[first_block:]) else sideways
     if (not asked or len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr"
             or asked == "default" and not _ordinary_reading(doc)
             or {"ocr_photo_straightened", "ocr_page_turned", "ocr_numeric_grid"} & set(doc.pages[-1].flags)  # settled already
             or "few_text_marks" in signals  # a page number and nothing more: there is too little to tell its other turns by
-            or orientation.page_stands(doc.blocks[first_block:], _mostly_unread(doc.pages[-1], doc.unread[first_unread:]))
+            or not sideways and orientation.page_stands(doc.blocks[first_block:], _mostly_unread(doc.pages[-1], doc.unread[first_unread:]))
             or time_up(doc)):
         return None
     engine = engine_for(doc)
@@ -3498,7 +3505,10 @@ def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, 
         rendered = _render(page)
         if rendered[1] * 72 < RENDER_DPI:
             flags = flags + ["render_dpi_reduced"]
-    turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc), components=doc.components)
+    if sideways:
+        turn = sideways, orientation.turned(rendered[0], sideways), None
+    else:
+        turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc), components=doc.components)
     if turn is None:
         return None
     if not turn[0]:
@@ -4429,7 +4439,9 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
         return False
     signals = dict(signals)
     if not quarter_turn and not (doc._ocr_settings or {}).get("table_turns"):
-        quarter_turn = numeric_turn(engine, image, round(72 * scale), lambda: time_up(doc))
+        sure: list[int] = []
+        quarter_turn = numeric_turn(engine, image, round(72 * scale), lambda: time_up(doc), sure)
+        doc._sheet_turn = sure[0] if sure else 0  # read by ``_ocr_page_print`` when no sheet comes of it
         if quarter_turn is None:
             return False
         if quarter_turn:
@@ -5982,13 +5994,22 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 # Keep checking isolated amounts and any digits the readers disagree on.
                 corroborated = (cell_crnn and _prose_cell(text) and _line_fold(text) == _line_fold(tesseract_text))
                 checked = not corroborated and numbers is not None and any(ch.isdigit() for ch in text)
+                # The line reader misreads far fewer figures than the number model: another reading can put its
+                # figure in doubt, but does not take its place.
+                line_reader_figure = cell_crnn and any(ch.isdigit() for ch in text)
                 if checked:
                     text, readings, second = _second_number_reading(numbers, crop, dpi, psm, first, cell_flags, checks)
-                    if readings:
+                    if readings and line_reader_figure:
+                        text = first["text"]
+                        checks["read_by_number_model"] -= 1
+                        checks["disagreed"] += 1
+                        cell_flags[:] = [f for f in cell_flags if f != "number_read_by_number_model"] + ["number_disagreement"]
+                    elif readings:
                         text = _with_marks(result, text)
                 if half is not None:
                     half_text = checked_reading(text, half["text"])
-                    taken = half_text != text and _take_half_reading(half, text, second, numbers, crop, dpi)
+                    taken = (not line_reader_figure and half_text != text
+                             and _take_half_reading(half, text, second, numbers, crop, dpi))
                     if taken:
                         checks["read_by_number_model"] += 1
                         cell_flags[:] = [f for f in cell_flags if f not in ("number_disagreement", "ocr_empty_with_ink")] + ["number_read_at_half_resolution"]

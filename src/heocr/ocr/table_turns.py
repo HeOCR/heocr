@@ -7,6 +7,11 @@ import re
 from heocr.ocr.orientation import turned
 from heocr.ocr.tesseract import OcrUnavailable
 
+SURE_TIMES = 1.7  # a sideways turn that reads this many times better than the next best is sure, however few its numbers ...
+SURE_SCORE = 300.0  # ... when it reads at least this well ...
+STANDING_NUMBERS = 8  # ... and the page as it stands has fewer cells than this that are numbers ...
+STANDING_SHARE = 1 / 3  # ... and less than this share of its filled cells
+
 
 def projection(image):
     """Return the small deskew angle and the strength of horizontal and vertical glyph bands."""
@@ -76,13 +81,21 @@ def _quality(result):
     return score, numbers
 
 
+def numbers_stand(blocks) -> bool:
+    """Whether the tables of a page's reading hold numbers already. A table read on its side gives next to none."""
+    cells = [text for block in blocks if block.kind == "table" for row in block.cells for cell in row if (text := cell.text.strip())]
+    numbers = sum(bool(re.fullmatch(r"[+−-]?[0-9][0-9,.%()+−/-]*", text)) for text in cells)
+    return numbers >= STANDING_NUMBERS or numbers > STANDING_SHARE * len(cells)
+
+
 def table_turn(engine, image, dpi, stop):
     """Explicit orientation check. Preserve the original page when unsure."""
     return numeric_turn(engine, image, dpi, stop) or 0
 
 
-def numeric_turn(engine, image, dpi, stop) -> int | None:
-    """Distinguish supported upright numbers from a page with no numeric evidence."""
+def numeric_turn(engine, image, dpi, stop, sure: list[int] | None = None) -> int | None:
+    """Distinguish supported upright numbers from a page with no numeric evidence. ``sure`` takes a quarter turn that
+    reads far better than every other, with or without enough numbers for a sheet."""
     if min(image.size) < 160 or stop():
         return None
     bands = projection(image)
@@ -109,4 +122,6 @@ def numeric_turn(engine, image, dpi, stop) -> int | None:
         engine.hebrew_page = previous
     scores.sort(reverse=True)
     score, count, degrees = scores[0]
+    if sure is not None and degrees % 180 and score >= max(SURE_SCORE, SURE_TIMES * scores[1][0]):
+        sure.append(degrees)
     return degrees if count >= 8 and score > 1.15 * scores[1][0] and not stop() else None

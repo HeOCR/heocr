@@ -27,7 +27,9 @@ def _header(block: Block) -> tuple[str, ...] | None:
 
 def _running_line(block: Block, page: Page, opposite: list[Block], other: Page, bottom: bool) -> bool:
     """A running title or folio still labelled as body text on both pages."""
-    if block.kind != "text" or not block.text or block.bbox[3] - block.bbox[1] > .035 * page.height:
+    # A footer of a few lines (an address under the page number) is as much a running line as one of a single line.
+    lines = min(2, 1 + block.text.strip().count("\n")) if block.text else 1
+    if block.kind != "text" or not block.text or block.bbox[3] - block.bbox[1] > .035 * lines * page.height:
         return False
     in_margin = block.bbox[1] >= .86 * page.height if bottom else block.bbox[3] <= .14 * page.height
     if not in_margin:
@@ -55,7 +57,20 @@ def _running_line(block: Block, page: Page, opposite: list[Block], other: Page, 
                 x, y = changes[0]
                 if max(len(x), len(y)) <= 6 and int(y) - int(x) == other.index - page.index:
                     return True
+        # A long line in the same place on two scans, read with a letter or a sign of difference.
+        if block.source == peer.source == "ocr" and _nearly_same("".join(a[::2]), "".join(b[::2])):
+            return True
     return False
+
+
+RUNNING_LETTERS, RUNNING_SIMILAR = 25, .93  # of a long running line: its letters, at least, and how alike two readings are
+
+
+def _nearly_same(first: str, second: str) -> bool:
+    from difflib import SequenceMatcher
+
+    return (min(sum(ch.isalpha() for ch in text) for text in (first, second)) >= RUNNING_LETTERS
+            and SequenceMatcher(None, first, second, autojunk=False).ratio() >= RUNNING_SIMILAR)
 
 
 def _open_pair(index, pages, blocks):
@@ -151,6 +166,7 @@ def _edge(blocks: list[Block], page: Page, *, bottom: bool, opposite: tuple[list
     return table
 
 
+RUN_ON_COLUMNS = 4  # a table past a running line, with no header repeated, has at least this many
 COLUMN_SLACK = .025  # of the page width: a column edge of one part lies this close to the other's
 # Two tables the scan-table detector found (``scan_table_detected``): each page is scanned at its own offset, and the
 # detector's edges vary a little, so their edges may lie farther apart, and a repeated header may differ by a few
@@ -174,12 +190,30 @@ def _same_header(first: tuple[str, ...] | None, second: tuple[str, ...] | None, 
         a == b or (a and b and SequenceMatcher(None, a, b).ratio() >= SCAN_HEADER_SIMILAR) for a, b in zip(first, second))
 
 
+SAME_EDGE = .006  # of the page width: on a scan, two neighbouring cells' boxes meet this close to one another
+
+
 def _edges(row: list, width: float) -> list[float] | None:
-    """A row's column edges as shares of the page width, when every cell is one column wide and has a box."""
+    """A row's column edges as shares of the page width, when every cell is one column wide and has a box.
+
+    On a page scanned a little askew each cell has its own box, so the edge two neighbours share is written twice, a
+    hair apart. It counts once, or the same table would seem to have more columns on one page than on the next."""
     if not row or any(cell.colspan != 1 or cell.bbox is None for cell in row):
         return None
-    xs = sorted({round(v, 1) for cell in row for v in (cell.bbox[0], cell.bbox[2])})
-    return [x / width for x in xs]
+    boxes = sorted((cell.bbox for cell in row), key=lambda box: (box[0], box[2]))
+    if any(abs(a[2] - b[0]) > SAME_EDGE * width for a, b in zip(boxes, boxes[1:])):
+        return [x / width for x in sorted({round(v, 1) for box in boxes for v in (box[0], box[2])})]
+    shared = [(a[2] + b[0]) / 2 for a, b in zip(boxes, boxes[1:])]
+    return [round(x, 1) / width for x in (boxes[0][0], *shared, boxes[-1][2])]
+
+
+def _side_edges(table: Block, width: float, *, bottom: bool) -> list[float] | None:
+    """The column edges at the table's last row, or its first. A row holding the rest of a cell that began above it has
+    no box there, so the nearest row with as many cells and all their boxes speaks for it."""
+    rows = table.cells[::-1] if bottom else table.cells
+    if any("merged_above" in cell.flags for cell in rows[0]):
+        return next((edges for row in rows if len(row) == len(rows[0]) and (edges := _edges(row, width))), None)
+    return _edges(rows[0], width)
 
 
 def _header_like(row: list) -> bool:
@@ -219,7 +253,7 @@ def _same_columns(earlier: Block, later: Block, left: Page, right: Page) -> str 
 
     A first row of labels alone (no number, no empty cell) reads as a new header, unless the earlier part runs into the
     bottom margin and that row repeats a value of the earlier part's column: "page_bottom"."""
-    last, first = _edges(earlier.cells[-1], left.width), _edges(later.cells[0], right.width)
+    last, first = _side_edges(earlier, left.width, bottom=True), _side_edges(later, right.width, bottom=False)
     if not (last is not None and first is not None and len(last) == len(first)
             and all(abs(a - b) <= (SCAN_SLACK if _scanned(earlier, later) else COLUMN_SLACK) for a, b in zip(last, first))):
         return None
@@ -418,6 +452,10 @@ def mark(doc: Document) -> None:
                 xs, ys = _edges(a.cells[0], left.width), _edges(b.cells[0], right.width)
                 if xs and ys and len(xs) == len(ys) and all(abs(x - y) <= COLUMN_SLACK for x, y in zip(xs, ys)):
                     earlier, later, basis = a, b, "header"
+            elif (a and b and min(len(a.cells or ()), len(b.cells or ())) >= 3 and _compatible(a, b, left, right) == "columns"
+                    and len(_side_edges(a, left.width, bottom=True)) > RUN_ON_COLUMNS):
+                # With no header to repeat, that many columns at the same places say it.
+                earlier, later, basis = a, b, "columns"
         links.append((index, earlier, later, basis))
     links = _scan_links(pages, blocks, links)
     groups = {}

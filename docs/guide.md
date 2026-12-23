@@ -481,6 +481,43 @@ them and tables of contents with dot leaders. The words, their order and the pla
 text stay as they are. `--no-pdf-wide-lists` (Python `pdf_wide_lists=False`) goes
 back to the older rule: numbered lists only, on a page where all the numbers count on.
 
+### Headings in a PDF
+
+Word, LibreOffice and other programs can write tags into a PDF that name its headings.
+With `--pdf-tagged-headings` (Python `pdf_tagged_headings=True`), heocr turns a tagged
+heading on a page with a text layer into a `heading` block with the tag's `level`. It is
+off by default: the tags themselves are often wrong, so a few marks are wrong too, and
+most headings are missed. Large or bold text without such a tag stays text. Tags can be wrong, so
+one counts only where the page agrees:
+
+- the heading fills whole lines, three at most, that follow each other in one text block;
+- its letters stand out from the page's other text: larger, or bold or of another colour
+  where that text is not;
+- it is not a long sentence: at most 120 letters and digits, or 40 if it ends with a
+  colon or semicolon (60 if it starts with a number);
+- a reader can see it: white letters on white paper do not count;
+- it is not a running header or footer. That is nearly the same text at the same height
+  near the edge of three pages or more (both pages, in a file of two), or different
+  tagged texts at the very edge of three pages or more, where the document's other text
+  seldom reaches. On pages wider than tall, such as slides, only repeated text counts. A
+  file of one page shows no repeat, so its tag counts;
+- it does not read as something else: a statement that ends in a full stop, a call with an
+  exclamation mark in letters of about the text's size, a remark in brackets, a web
+  address, a numbered caption such as "Table 3", a line of a table of contents, a blank
+  to fill in, a letter's address or greeting, a term defined in brackets, a deadline, a
+  form's signature line or instruction, or words such as "as follows:";
+- other text follows it on the page, unless it is in the page's largest letters;
+- it is not the last line of a paragraph that looks the same, one of three or more tags
+  right under one another, a name that stands under most titles of the file, or a
+  section's name in a banner above larger titles on three pages or more;
+- it is not the name of a public body on the first two pages, a date, smaller print on a
+  cover page, or the label of one field with a drawn blank beside it.
+
+A level is the tag's own, also where the levels skip one. Empty tags give nothing, and
+a list item stays a list item. A heading that looks like the text around it is missed,
+and so is a bold one on a page that is mostly bold.
+The words, their order and the plain text stay as they are.
+
 ### Geometric OCR layout
 
 ```sh
