@@ -5082,7 +5082,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         result = ocrfound.recover_found_lines(engine, lambda image: _found_on_scan(doc, image), page_image, result, dpi,
                                               stop=lambda: time_up(doc), line_reader=doc._crnn if _line_model_reads(doc) else None)
         if result is not before_found:
-            skipped_lines = len(result.lines) - len(before_found.lines)
+            known = {id(line) for line in before_found.lines}
+            skipped_lines = sum(id(line) not in known for line in result.lines)
             short, outside_share = short_for_ink(gray, result)
             flags = flags + ["ocr_skipped_lines_read"]
     spots_read, letters_added, spots_unread = 0, 0, []

@@ -85,6 +85,34 @@ class FoundLinesTest(unittest.TestCase):
         self.assertEqual([one.text for one in result.lines].index(TEXT), 14)
         self.assertEqual(result.lines[14].paragraph, ("2", "1"))
 
+    def test_the_short_last_line_of_a_paragraph(self):
+        short = (RIGHT - 60, self.all[5].bbox[1], RIGHT, self.all[5].bbox[3])
+        found = [piece(short) if i == 5 else one for i, one in enumerate(self.pieces)]
+        result = self.run_pass(Engine("סוף"), found=found)
+        self.assertEqual([one.text for one in result.lines].index("סוף"), 5)
+        self.assertEqual(len(result.lines), 12)
+
+    def test_a_short_piece_elsewhere_is_left_alone(self):
+        top, bottom = self.all[5].bbox[1], self.all[5].bbox[3]
+        for name, box in (("in the middle", (280, top, 340, bottom)), ("at the line's end", (LEFT, top, LEFT + 60, bottom)),
+                          ("far below", (RIGHT - 60, 700, RIGHT, 724)), ("a dot", (RIGHT - 20, top, RIGHT, bottom))):
+            with self.subTest(name):
+                engine = Engine("סוף")
+                found = [piece(box) if i == 5 else one for i, one in enumerate(self.pieces)]
+                self.assertIs(self.run_pass(engine, found=found), self.original)
+                self.assertEqual(engine.cuts, 0)
+
+    def test_a_line_read_only_in_part_makes_way_for_the_whole_line(self):
+        half = line("המעבר מסומן", (RIGHT - 200, *self.all[5].bbox[1:2], RIGHT, self.all[5].bbox[3]))
+        native = self.all[:5] + [half] + self.all[6:]
+        result = self.run_pass(native=native)
+        self.assertEqual([one.text for one in result.lines], [one.text for one in self.all[:5]] + [TEXT] + [one.text for one in self.all[6:]])
+
+    def test_a_part_that_says_something_else_keeps_its_place(self):
+        other = line("גינה קטנה", (RIGHT - 200, *self.all[5].bbox[1:2], RIGHT, self.all[5].bbox[3]))
+        native = self.all[:5] + [other] + self.all[6:]
+        self.assertIs(self.run_pass(native=native), self.original)
+
     def test_an_unsure_reading_needs_the_line_reader(self):
         def reader(confidence, text=TEXT):
             return SimpleNamespace(read_many=lambda images: [SimpleNamespace(text=text, confidence=confidence) for _ in images])

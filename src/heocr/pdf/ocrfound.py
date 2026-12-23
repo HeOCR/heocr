@@ -1,12 +1,14 @@
 """Read whole lines of a scan that Tesseract's layout skipped, where the text detector sees them.
 
 On pointed print above all, Tesseract's layout can pass over a line in the middle of a paragraph. The detector that reads photographs
-piece by piece (``heocr.ocr.pieces``) finds such lines on a scan as well. A long piece that no line already read runs through is read
-by itself and put between its neighbours. No line already read is changed."""
+piece by piece (``heocr.ocr.pieces``) finds such lines on a scan as well. A piece that no line already read runs through is read by
+itself and put between its neighbours: a long one anywhere, a short one only as the last line of a paragraph, which starts where the
+lines above it start. A line already read changes in one case: it is a part of a skipped line, which then stands in its place."""
 
 from __future__ import annotations
 
 from dataclasses import replace
+from difflib import SequenceMatcher
 import re
 from statistics import mean, median
 
@@ -14,7 +16,10 @@ from heocr.ocr import pieces
 from heocr.ocr.tesseract import OcrResult, OcrUnavailable
 
 LEAST_LINES = 8  # lines read on the page: with fewer there is no column to put a line into
-LEAST_WIDTH = 0.15  # of the page's width: a shorter piece is a page number, a stamp or a mark in the margin
+LEAST_WIDTH = 0.15  # of the page's width: a shorter piece may be a page number, a stamp or a mark in the margin
+SHORT_WIDTH = 1.5  # of its height, at least, for a shorter piece to be the last line of a paragraph
+SAME_START = 1.5  # of its height, at most, between where it starts and where the lines above it do
+CLOSE_ABOVE = 2.2  # of its height, at most, between its middle and the middle of the line above it
 COVERED = 0.5  # of a piece's length runs through lines already read, at most, for it to be a skipped line
 INSIDE = 0.15  # of a line's height at its top and bottom does not count: boxes of pointed lines reach into their neighbours'
 LIKE_LINES = (0.5, 2.0)  # a piece is this high against the lines read, by the detector's own heights
@@ -22,6 +27,9 @@ LEVEL = 0.05  # radians: the pieces of a scan's lines lean this much, at most
 SAME_COLUMN = 0.5  # of the narrower of two lines is over the other, in one column
 MAX_FOUND = 40  # skipped lines on a page
 MIN_LETTERS = 6
+SHORT_LETTERS = 2  # for the last line of a paragraph
+PART = 0.1  # of a skipped line's length, from which a line already read may be a part of it
+SAME_PART = 0.75  # of that line's letters stand in the skipped line's reading in the same order
 MIN_CONFIDENCE = 77  # Tesseract's mean for the line, or ...
 READER_SURE = 0.80  # ... the line reader's
 _HEBREW = re.compile(r"[\u05d0-\u05ea]")
@@ -43,16 +51,47 @@ def covered(box, lines) -> float:
     return total / max(1.0, box[2] - box[0])
 
 
+def _ends_paragraph(box, lines) -> bool:
+    """Whether a short ``box`` starts, on the right, where the line close above it starts, and that line is the longer one."""
+    height, middle = box[3] - box[1], (box[1] + box[3]) / 2
+    above = [b for b in lines if min(box[2], b[2]) > max(box[0], b[0]) and 0 < middle - (b[1] + b[3]) / 2 <= CLOSE_ABOVE * height]
+    if not above:
+        return False
+    nearest = max(above, key=lambda b: b[1] + b[3])
+    return abs(nearest[2] - box[2]) <= SAME_START * height and nearest[2] - nearest[0] > box[2] - box[0]
+
+
 def skipped(found, lines, width) -> list:
-    """The detector's pieces that are whole lines no box of ``lines`` runs through."""
-    long = [p for p in found if p.width >= LEAST_WIDTH * width and abs(p.angle) <= LEVEL]
-    boxed = [(p, covered(p.bbox(), lines)) for p in long]
+    """The detector's pieces that are whole lines no box of ``lines`` runs through, the short last lines of paragraphs among them."""
+    level = [p for p in found if abs(p.angle) <= LEVEL]
+    boxed = [(p, covered(p.bbox(), lines)) for p in level if p.width >= LEAST_WIDTH * width]
     read = [p.height for p, share in boxed if share > COVERED]
     if len(read) < LEAST_LINES:
         return []
     height = median(read)
-    out = [p for p, share in boxed if share <= COVERED and LIKE_LINES[0] * height <= p.height <= LIKE_LINES[1] * height]
+
+    def like(p):
+        return LIKE_LINES[0] * height <= p.height <= LIKE_LINES[1] * height
+
+    out = [p for p, share in boxed if share <= COVERED and like(p)]
+    around = [*lines, *(p.bbox() for p in out)]
+    out += [p for p in level if SHORT_WIDTH * p.height <= p.width < LEAST_WIDTH * width and like(p)
+            and not covered(p.bbox(), lines) and _ends_paragraph(p.bbox(), around)]
     return out if len(out) <= min(MAX_FOUND, len(read)) else []
+
+
+def _parts(line, native) -> list | None:
+    """The indices of the lines already read that are parts of ``line``; None when one runs through it and is something else."""
+    letters, out = "".join(_HEBREW.findall(line.text)), []
+    for i, old in enumerate(native):
+        if covered(line.bbox, [old.bbox]) < PART:
+            continue
+        part = "".join(_HEBREW.findall(old.text))
+        same = sum(m.size for m in SequenceMatcher(None, part, letters, autojunk=False).get_matching_blocks())
+        if not part or len(part) >= len(letters) or same < SAME_PART * len(part):
+            return None
+        out.append(i)
+    return out
 
 
 def slot(box, lines) -> int | None:
@@ -74,7 +113,8 @@ def slot(box, lines) -> int | None:
 def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, line_reader=None):
     """``result`` with the skipped lines ``find(image)`` shows, each read by itself; ``result`` itself when there are none.
 
-    A line stands when Tesseract is sure of it, or ``line_reader`` is, which reads every line of the page afterwards."""
+    A line stands when Tesseract is sure of it, or ``line_reader`` is, which reads every line of the page afterwards. The lines
+    already read that are only parts of it make way for it."""
     native = result.lines
     if engine.psm != 3 or len(native) < LEAST_LINES or stop():
         return result
@@ -86,6 +126,7 @@ def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, li
         read = pieces.read(engine, image, missing, dpi, around=found)
     except OcrUnavailable:
         return result
+    least = [MIN_LETTERS if p.width >= LEAST_WIDTH * image.width else SHORT_LETTERS for p in missing]
     unsure = {i for line, i in read if not line.confidences or mean(line.confidences) < MIN_CONFIDENCE}
     vouched = set()
     if unsure and line_reader is not None:
@@ -95,14 +136,16 @@ def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, li
         except Exception:  # a reader failure leaves Tesseract's own measure
             readings = []
         vouched = {i for i, r in zip(order, readings) if r is not None and r.confidence is not None
-                   and r.confidence >= READER_SURE and len(_HEBREW.findall(r.text)) >= MIN_LETTERS}
-    insertions = {}
+                   and r.confidence >= READER_SURE and len(_HEBREW.findall(r.text)) >= least[i]}
+    insertions, gone = {}, set()
     for line, i in read:
-        if len(_HEBREW.findall(line.text)) < MIN_LETTERS or i in unsure and i not in vouched:
+        if len(_HEBREW.findall(line.text)) < least[i] or i in unsure and i not in vouched:
             continue
-        at = slot(line.bbox, native)
+        parts = _parts(line, native)
+        at = None if parts is None else parts[0] if parts else slot(line.bbox, native)
         if at is None:
             continue
+        gone.update(parts)
         near = native[at - 1] if at and _follows(line, native[at - 1]) else native[min(at, len(native) - 1)]
         insertions.setdefault(at, []).append(replace(line, paragraph=near.paragraph))
     if not insertions:
@@ -110,7 +153,7 @@ def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, li
     lines = []
     for i in range(len(native) + 1):
         lines += sorted(insertions.get(i, ()), key=lambda extra: extra.bbox[1])
-        lines += native[i:i + 1]
+        lines += [] if i in gone else native[i:i + 1]
     return OcrResult(lines, result.line_model_sha256)
 
 
