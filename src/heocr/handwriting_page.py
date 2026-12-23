@@ -696,6 +696,7 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count
     read = reader.read
     if getattr(segmenter, "name", None) == "kraken-own" and hasattr(type(reader), "read_manuscript"):
         read = reader.read_manuscript
+
     def reading(line: TextLine):
         """What reads the line's crop, or None when it has no usable polygon."""
         if len(line.boundary) < 3:
