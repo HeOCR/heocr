@@ -78,7 +78,7 @@ MODEL_IDENTITIES = {
     "orient-v1.onnx": ("heocr-orient", "v1.0", "orient-v1.onnx"),
     "scan_tables.onnx": ("heocr-scan-table-detector", "v1.3", "scan_tables.onnx"),
     "heocr_lines_handwriting": ("heocr-reader-handwriting", "v1.2", "heocr_lines_handwriting"),
-    "heocr_lines_pointed": ("heocr-reader-pointed", "v1.1", "heocr-lines-pointed"),
+    "heocr_lines_pointed": ("heocr-reader-pointed", "v2.0", "heocr-lines-pointed"),
     "heocr_seg_handwriting": ("heocr-seg-handwriting", "v1", "heocr_seg_handwriting"),
     "heocr_seg_handwriting_onnx": ("heocr-seg-handwriting-onnx", "v1", "heocr_seg_handwriting_onnx"),
 }
@@ -124,8 +124,6 @@ def component_aliases(components: dict[str, str]) -> dict[str, str]:
             ending = ""
         if name in MODEL_IDENTITIES:
             public_id = public_model_id(name)
-            if family == "line_reader" and name == POINTED_LINE_READER.name and value == f"sha256:{POINTED_LINE_READER_V10.sha256}":
-                public_id = POINTED_LINE_READER_V10.public_id
             out[f"{family}:{public_id}{ending}"] = value
     return out
 
@@ -174,18 +172,13 @@ PRINT_LINE_READER = ReleasedModel(
     url="https://huggingface.co/HeOCR/heocr-reader-print/resolve/b273382ed4cdfe4c8939ed9f3192dbf9f1c366af/heocr-reader-print-v1.1.onnx",
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="b273382ed4cdfe4c8939ed9f3192dbf9f1c366af", suffix=".onnx")
 
-# The line reader of pointed print (heocr.ocr.crnn): heocr-reader-print v1.1 continued on pointed lines, with the print
-# convention (modern, biblical, liturgical) as a second input. A download; without it pointed print is read by the print reader.
+# The line reader of pointed print (heocr.ocr.crnn), with the print convention (modern, biblical, liturgical) as a second
+# input. v2.0 replaces v1.0 and v1.1, which never stand in for it. A download; without it pointed print is read by the
+# print reader.
 POINTED_LINE_READER = ReleasedModel(
-    name="heocr_lines_pointed", sha256="e80bfd1813f6b68f61608d7b924d84c2c7d4839edbeffffaee7d571632f4e319", size=18_741_709,
-    url="https://huggingface.co/HeOCR/heocr-reader-pointed/resolve/6cf2a095ac2d5bc63f3211d823b96d5c2d7a3432/heocr-reader-pointed-v1.1.onnx",
-    doi=None, licence="Apache-2.0", bundled=False, hf_revision="6cf2a095ac2d5bc63f3211d823b96d5c2d7a3432", suffix=".onnx")
-
-# Keep the previous version available by its exact name and for offline caches, outside the auto download list.
-POINTED_LINE_READER_V10 = ReleasedModel(
-    name="heocr-reader-pointed-v1.0", sha256="6c9e37bdc6703603ff6ba27cd9e6a1ca09298f36574bbf8ae870611d38d0bc69", size=17_897_531,
-    url="https://huggingface.co/HeOCR/heocr-reader-pointed/resolve/d3434bc477926c51e1901ecef1af48beb744ba66/heocr-reader-pointed-v1.0.onnx",
-    doi=None, licence="Apache-2.0", bundled=False, hf_revision="d3434bc477926c51e1901ecef1af48beb744ba66", suffix=".onnx")
+    name="heocr_lines_pointed", sha256="03d83ac70f09017ae4d05502a6a24add2699e4ef7ee5d394edae01dd8113bfc1", size=18_319_243,
+    url="https://huggingface.co/HeOCR/heocr-reader-pointed/resolve/b99dfddcf22816d9bbdd36ebac5519787ac2864e/heocr-reader-pointed-v2.0.onnx",
+    doi=None, licence="Apache-2.0", bundled=False, hf_revision="b99dfddcf22816d9bbdd36ebac5519787ac2864e", suffix=".onnx")
 
 # The reader of handwritten lines (heocr.ocr.handwriting_lines): HeOCR's own. A one-line image that the print readers
 # read badly is read by it as well, and the reading that looks like Hebrew is kept. Bundled in the release wheel.
@@ -403,8 +396,6 @@ def locate(model: ReleasedModel) -> Path:
     canonical = f"{model.public_id}{model.suffix}"
     cache = cache_dir()
     places = [cache / filename for filename in dict.fromkeys((canonical, name))]
-    if model is POINTED_LINE_READER_V10:
-        places.append(cache / "heocr_lines_pointed.onnx")
     if model.bundled:
         places.extend(bundled_dir() / filename for filename in dict.fromkeys((canonical, name)))
     present = [place for place in places if place.is_file()]
@@ -447,8 +438,6 @@ def download(name: str, *, timeout: float = 120.0) -> Path:
     """Download a released model on purpose, check it against its pin, and keep it in the cache."""
     key = internal_model_name(name)
     model = other_files().get(key) or MODELS.get(key) or {m.name: m for m in HANDWRITING_NC_FILES.values()}.get(key)
-    if key == POINTED_LINE_READER_V10.public_id:
-        model = POINTED_LINE_READER_V10
     if model is None:
         raise ModelError(f"unknown model {name!r}; known: {', '.join(sorted(map(public_model_id, [*MODELS, *other_files()])))}")
     cache = cache_dir()

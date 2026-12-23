@@ -1074,7 +1074,7 @@ It reads eligible full-page OCR on image files and PDFs with the default modern 
 
 Set `HF_HUB_OFFLINE=1` to prevent automatic model downloads. A document time limit also prevents the automatic request. If no verified local file is available and the download fails or is disabled, HeOCR keeps the usual table reading. A custom line model or `ocr_line_reader=False` bypasses the specialist. Text outside tables keeps its page reader.
 
-**Pointed print** uses a line reader that distinguishes modern, biblical and liturgical print. It infers the convention from accent marks when none is specified. `heocr --download-model pointed` fetches `heocr-reader-pointed-v1.1` (18.7 MB) together with the pointed Tesseract model. On first use the pointed route also fetches v1.1 from Hugging Face if its verified file is missing, even if v1.0 is installed. Only the model request leaves the machine. Set `HF_HUB_OFFLINE=1` or use a document time limit to prevent automatic downloads. The engine checks the SHA-256 before using the reader. If v1.1 is missing or unusable, a verified v1.0 in the cache still works offline. If neither reader is available, the engine uses `heocr-reader-print` and records `pointed_line_reader_unavailable`.
+**Pointed print** uses a line reader that distinguishes modern, biblical and liturgical print. It infers the convention from accent marks when none is specified. `heocr --download-model pointed` fetches `heocr-reader-pointed-v2.0` (18.3 MB) together with the pointed Tesseract model. On first use the pointed route also fetches v2.0 from Hugging Face if its verified file is missing, even if v1.0 or v1.1 is installed. Only the model request leaves the machine. Set `HF_HUB_OFFLINE=1` or use a document time limit to prevent automatic downloads. The engine checks the SHA-256 before using the reader. The older v1.0 and v1.1 are no longer used, also offline. Without v2.0 the engine uses `heocr-reader-print` and records `pointed_line_reader_unavailable`.
 
 **Pointed print with the default model.** No model needs naming. A scan whose sampled pages (up to three) show sustained vowel marks is read with the pointed model, letters and marks. That sample misses most phone photos, and pages that point only some words. So in every other document, once the pointed line reader is installed, each page read by OCR is probed with five of its lines, and where vowel marks appear every line of the page gets its marks from the pointed reader: its frames of each line are aligned to the line as first read, and each Hebrew letter gets the marks the model sees just before it, where it sees that letter well. Letters stay as first read, except on a line where the pointed reader's own reading is at least 0.9 sure, surer than the first reading by more than 0.05, and has as many Hebrew letters, give or take one: that line is taken from it whole. It is never taken where that would change a figure (document flag `pointed_lines_reread`, page signal `ocr_pointed_lines`; see [the record](record.md)). Pages where marks do not appear read exactly as without the reader. `--ocr-model pointed` reads every page with the pointed model, as before.
 
@@ -1126,11 +1126,11 @@ or absent. HeOCR keeps the first-pass reading when it found a cantillation mark
 or meteg outside the local model's alphabet.
 
 **Automatic local pointing.** With `heocr[nakdan]` and the verified FP32 export installed,
-the standard pointed v1.1 reader uses Dicta on already pointed lines. Liturgical
+the standard pointed v2.0 reader uses Dicta on already pointed lines. Liturgical
 print uses a per-letter vote. An alternative must have at least 90% probability
 from Dicta and beat the original reading's share of the plausible image readings.
-Modern print keeps the word-level image check. Biblical print, jobs with a time
-limit and the older reader skip automatic use. No text is sent to a service.
+Modern print keeps the word-level image check. Biblical print and jobs with a time
+limit skip automatic use. No text is sent to a service.
 The model is about 1.2 GB and can add substantial CPU time. HeOCR never fetches
 it during OCR. Without it, the normal pointed reader runs alone.
 
