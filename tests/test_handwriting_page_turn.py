@@ -117,7 +117,9 @@ class FewLinesTest(unittest.TestCase):
 
     def test_anything_less_clear_is_segmented(self):
         standing, level = Piece((50, 100), 20, 150, 0.0), Piece((200, 20), 300, 20, 0.0)
-        for found in ([standing] * 3, [standing, level], [Piece((50, 50), 30, 28, 0.0)], []):
+        scraps = [Piece((90, 200), 60, 30, 0.0), Piece((200, 500), 110, 50, 0.0)]  # all that dark ruled lines leave to be found
+        short = [Piece((90, 200), 100, 20, 0.0)]  # one long piece, on less than half the width
+        for found in ([standing] * 3, [standing, level], [Piece((50, 50), 30, 28, 0.0)], scraps, scraps * 4, short, []):
             self.assertEqual(self.turn(found, sideways_page())[0], 270)
         self.assertEqual(self.turn([], sideways_page(), RuntimeError)[0], 270)
 

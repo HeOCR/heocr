@@ -930,7 +930,7 @@ def _words_run_across(doc: Document, gray) -> bool:
     if detector is None:
         return False
     try:
-        return pieces.clearly_level(detector.find(gray.convert("RGB")))
+        return pieces.clearly_level(detector.find(gray.convert("RGB")), gray.width)
     except Exception:  # the full check then decides
         return False
 

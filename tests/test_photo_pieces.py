@@ -54,7 +54,7 @@ class FindTest(unittest.TestCase):
         """A digit alone in its cell is taller than wide, and there can be more of them than words."""
         page = [(40, 88), (38, 90), (44, 86), (42, 91)] * 6 + [(130, 94), (105, 90), (140, 92), (118, 95)] * 4 + [(450, 100), (172, 93)]
         self.assertTrue(pieces.upright([Piece((0, 0), w, h, 0.0) for w, h in page]))
-        self.assertFalse(pieces.clearly_level([Piece((0, 0), w, h, 0.0) for w, h in page]))  # only its sizes tell
+        self.assertFalse(pieces.clearly_level([Piece((0, 0), w, h, 0.0) for w, h in page], 1000))  # only its sizes tell
         self.assertFalse(pieces.upright([Piece((0, 0), h, w, 0.0) for w, h in page]))
 
 

@@ -39,6 +39,8 @@ WAY_PLAIN = 0.7  # of the letters sure as the page stands: it is the right way u
 WAY_TIMES = 1.5  # the other way up needs this many times the sure letters ...
 WAY_LETTERS = 20  # ... and this many
 CLEARLY = 3.0  # times as much length one way as the other says which way the lines run; else the pieces' sizes do
+LONG_PIECE = 4.0  # times as long as high is a long piece, and to be clear that lines run across a page, its long pieces ...
+LONG_ACROSS = 0.5  # ... reach over this share of its width, together
 COLUMNS_ROWS = 8  # rows of several columns side by side: fewer, and they may be the cells of a wide table
 COLUMN_ROWS = 3  # rows a column of running text has at least
 COLUMN_WIDTH = 8.0  # line heights: a narrower column is table cells or list numbers, read row by row
@@ -319,11 +321,13 @@ def _lengths(pieces) -> tuple[float, float]:
     return (sum(p.width for p in pieces if p.width > 1.5 * p.height), sum(p.height for p in pieces if p.height > 1.5 * p.width))
 
 
-def clearly_level(pieces) -> bool:
-    """Whether the text clearly runs level: ``CLEARLY`` times as much length along the rows as along the columns. False also
-    for no pieces, and wherever ``upright`` would have to go by the pieces' sizes."""
+def clearly_level(pieces, page_width: float) -> bool:
+    """Whether the text clearly runs level: ``CLEARLY`` times as much length along the rows as along the columns, and enough
+    of it in long pieces. Where dark ruled lines hide the writing only scraps are found, and scraps of a page on its side
+    can be a little wider than high."""
     level, standing = _lengths(pieces)
-    return level > 0 and level >= CLEARLY * standing
+    long = sum(p.width for p in pieces if p.width >= LONG_PIECE * p.height)
+    return level >= CLEARLY * standing and long >= LONG_ACROSS * page_width
 
 
 def _spread(sizes) -> float:
