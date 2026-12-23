@@ -56,7 +56,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     text_rows,
     unrotate_box,
 )
-from heocr.pdf import numberflags, ocrretryfigures, ocrspots, regiontext
+from heocr.pdf import numberflags, ocrfound, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.pdfium_lock import PDFIUM
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.clip import hidden
@@ -3375,6 +3375,20 @@ def _own_line_reader(doc: Document, page_class, signals):
         doc._crnn = original
 
 
+def _found_on_scan(doc: Document, image) -> list:
+    """The text detector's pieces of a scanned page. Where the detector cannot run, none, and no flag: a scan is read without it."""
+    from heocr.ocr import pieces
+
+    flags = list(doc.flags)
+    detector = pieces.detector_for(doc)
+    if detector is None:
+        if len(doc.flags) > len(flags):  # tried just now: a photo further on tries again, and says so
+            doc.flags[:] = flags
+            doc._ocr_engines.pop(("photo_detector",), None)
+        return []
+    return detector.find(image)
+
+
 def _line_model_reads(doc: Document) -> bool:
     """Whether a line model, HeOCR's own or one the caller gave (``crnn_model``), reads the page's lines. A step that takes its text from
     Tesseract alone has to read its lines with that model too, or leave the page to the ordinary way."""
@@ -5139,12 +5153,25 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             pixel_gap_lines += len(result.lines) - len(before_pixels.lines)
             short, outside_share = short_for_ink(gray, result)
             flags = flags + ["ocr_pixel_lines_recovered"]
+    skipped_lines = 0
+    by_camera = extend_recovery and doc._rtl and engine.psm == 3 and (
+        _taken_by_camera(gray, signals, flags, width, height) if page is None else is_photo(gray) and not in_flat_tones(gray))
+    if (recovery_eligible and extend_recovery and not doc._photo and not by_camera and engine.psm == 3
+            and _ordinary_reading(doc) and not page_failed and not time_up(doc)):
+        # Whole lines Tesseract's layout passed over, pointed print's above all, where the photo reader's detector sees them.
+        before_found = result
+        result = ocrfound.recover_found_lines(engine, lambda image: _found_on_scan(doc, image), page_image, result, dpi,
+                                              stop=lambda: time_up(doc), line_reader=doc._crnn if _line_model_reads(doc) else None)
+        if result is not before_found:
+            known = {id(line) for line in before_found.lines}
+            skipped_lines = sum(id(line) not in known for line in result.lines)
+            short, outside_share = short_for_ink(gray, result)
+            flags = flags + ["ocr_skipped_lines_read"]
     spots_read, letters_added, spots_unread = 0, 0, []
     # Whether the page is read once more, plainly, and which reading stays, goes by its own reading, not by what is found beside it.
     mostly_unread = not result.lines or short and round(outside_share, 2) >= PLAIN_REREAD_INK
     if (extend_recovery and doc._rtl and engine.psm == 3 and _ordinary_reading(doc) and not page_failed
-            and not (_taken_by_camera(gray, signals, flags, width, height) if page is None
-                     else is_photo(gray) and not in_flat_tones(gray))):
+            and not by_camera):
         spot_tables = [[v * scale for v in t.bbox] for t in grids]
         spot_tables += [[f(p[k] for p in c.mask) for f in (min, max) for k in (0, 1)] for c in rectified]
         recovered = ocrspots.recover(engine, lambda: _second_model(doc), gray, result, spot_tables, stop=lambda: time_up(doc), whole=taken, places=places)
@@ -5691,6 +5718,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
               **({"ocr_short_text_recovered": spots_read} if spots_read else {}),
               **({"ocr_short_text_unread": len(spots_unread)} if spots_unread else {}),
               **({"ocr_pixel_lines_recovered": pixel_gap_lines} if pixel_gap_lines else {}),
+              **({"ocr_skipped_lines_read": skipped_lines} if skipped_lines else {}),
               **({"ocr_contained_fragments_removed": fragments_removed} if fragments_removed else {}),
               **({"ocr_camera_line_fragments_joined": joined_camera_lines} if joined_camera_lines else {}),
               **({"number_words_reread": number_words[0], "number_words_replaced": number_words[1]} if number_words else {}),
