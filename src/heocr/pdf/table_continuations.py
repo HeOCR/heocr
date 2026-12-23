@@ -27,7 +27,9 @@ def _header(block: Block) -> tuple[str, ...] | None:
 
 def _running_line(block: Block, page: Page, opposite: list[Block], other: Page, bottom: bool) -> bool:
     """A running title or folio still labelled as body text on both pages."""
-    if block.kind != "text" or not block.text or block.bbox[3] - block.bbox[1] > .035 * page.height:
+    # A footer of a few lines (an address under the page number) is as much a running line as one of a single line.
+    lines = min(2, 1 + block.text.strip().count("\n")) if block.text else 1
+    if block.kind != "text" or not block.text or block.bbox[3] - block.bbox[1] > .035 * lines * page.height:
         return False
     in_margin = block.bbox[1] >= .86 * page.height if bottom else block.bbox[3] <= .14 * page.height
     if not in_margin:
@@ -174,12 +176,21 @@ def _same_header(first: tuple[str, ...] | None, second: tuple[str, ...] | None, 
         a == b or (a and b and SequenceMatcher(None, a, b).ratio() >= SCAN_HEADER_SIMILAR) for a, b in zip(first, second))
 
 
+SAME_EDGE = .006  # of the page width: on a scan, two neighbouring cells' boxes meet this close to one another
+
+
 def _edges(row: list, width: float) -> list[float] | None:
-    """A row's column edges as shares of the page width, when every cell is one column wide and has a box."""
+    """A row's column edges as shares of the page width, when every cell is one column wide and has a box.
+
+    On a page scanned a little askew each cell has its own box, so the edge two neighbours share is written twice, a
+    hair apart. It counts once, or the same table would seem to have more columns on one page than on the next."""
     if not row or any(cell.colspan != 1 or cell.bbox is None for cell in row):
         return None
-    xs = sorted({round(v, 1) for cell in row for v in (cell.bbox[0], cell.bbox[2])})
-    return [x / width for x in xs]
+    boxes = sorted((cell.bbox for cell in row), key=lambda box: (box[0], box[2]))
+    if any(abs(a[2] - b[0]) > SAME_EDGE * width for a, b in zip(boxes, boxes[1:])):
+        return [x / width for x in sorted({round(v, 1) for box in boxes for v in (box[0], box[2])})]
+    shared = [(a[2] + b[0]) / 2 for a, b in zip(boxes, boxes[1:])]
+    return [round(x, 1) / width for x in (boxes[0][0], *shared, boxes[-1][2])]
 
 
 def _header_like(row: list) -> bool:

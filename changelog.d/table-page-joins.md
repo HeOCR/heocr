@@ -1,0 +1,1 @@
+- **More tables that run over a page break on scans are joined (`join_tables`).** On a page scanned a little askew, the edge shared by two neighbouring cells was counted twice, so the same table seemed to have more columns on one page than on the next. A footer of several lines, such as an address under the page number, also stopped the join. Both are fixed.

@@ -1,6 +1,7 @@
 import io
 import unittest
 import zipfile
+from dataclasses import replace
 
 import heocr
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
@@ -359,6 +360,42 @@ class ScanTablePartsTest(unittest.TestCase):
         self.assertIsNone(self.compatible(self.part(40, header), self.part(62, header, scanned=False, page=1)))
         # Too far apart even for scans.
         self.assertIsNone(self.compatible(self.part(40, header), self.part(80, header, page=1)))
+
+    def test_an_edge_two_cells_share_counts_once(self):
+        """On an askew page each cell has a box of its own, so neighbours' edges lie a hair apart."""
+        numbers = ("5", "כן", "")
+        earlier, later = self.part(40, numbers, scanned=False), self.part(40, numbers, scanned=False, page=1)
+        for row in later.cells:
+            for col, cell in enumerate(row[1:], 1):
+                cell.bbox[0] += .4 * col
+        self.assertEqual(self.compatible(earlier, later), "columns")
+        # A real gap between the cells is not one shared edge.
+        for row in later.cells:
+            row[1].bbox[0] += 12
+        self.assertIsNone(self.compatible(earlier, later))
+
+    def test_a_footer_of_several_lines_on_both_pages_does_not_stop_the_join(self):
+        from types import SimpleNamespace
+
+        from heocr.contract import Block, Page
+        from heocr.pdf.table_continuations import mark
+
+        def linked(second_footer):
+            header, pages, blocks = ("שאלה", "תשובה", "הערה"), [], []
+            for n, footer in enumerate(("עמוד 1 מתוך 2\nרחוב הדוגמה 5\nטלפון 000", second_footer)):
+                part = self.part(40, header, scanned=False, page=n)
+                part.cells.append([replace(cell, bbox=[*cell.bbox[:1], 160, cell.bbox[2], 190]) for cell in part.cells[1]])
+                if n == 0:  # the first part ends at the foot of its page
+                    for cell in (c for row in part.cells for c in row):
+                        cell.bbox = [cell.bbox[0], cell.bbox[1] + 560, cell.bbox[2], cell.bbox[3] + 560]
+                part.bbox = [40, part.cells[0][0].bbox[1], 550, part.cells[-1][0].bbox[3]]
+                pages.append(Page(n, **self.PAGE))
+                blocks += [part, Block("text", source="ocr", page=n, bbox=[95, 780, 492, 818], text=footer)]
+            mark(SimpleNamespace(pages=pages, blocks=blocks))
+            return [b for b in blocks if "table_continuation" in b.flags]
+
+        self.assertEqual(len(linked("עמוד 2 מתוך 2\nרחוב הדוגמה 5\nטלפון 000")), 2)
+        self.assertEqual(linked("הערה חדשה\nשאינה\nכותרת תחתונה"), [])
 
     def test_a_header_read_a_little_differently(self):
         self.assertEqual(self.compatible(self.part(40, ("שאלה", "תשובה", "הערה")),
