@@ -54,6 +54,7 @@ import gzip
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 from typing import Callable
 
@@ -441,6 +442,9 @@ class HandwritingLineReader:
         if result.shape[1] != pixels.shape[-1] // STRIDE:
             raise ValueError('ONNX CTC frame count differs from the CNN stride')
         return result[0, :frames]
+
+    lines_at_once = min(4, max(1, (os.cpu_count() or 1) // 2))  # a page's lines read side by side, each on one thread: more
+    # threads on one line would change its scores
 
     scales = SCALES  # the width scales read per line; a phone's page reader may set (1.0,) to cost a third of the time
 
