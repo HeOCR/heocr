@@ -107,6 +107,46 @@ class HeadersAboveTest(unittest.TestCase):
                 if joined:
                     self.assertEqual([text(c) for c in out.rows[0]][:: -1 if rtl else 1], ["Area/Place", "Homes/New", "Old", "Flats/New", "Old"])
 
+    def test_headings_over_names_that_both_stand_above_a_table_stay_in_the_text(self):
+        names = [(60, "Place"), (170, "New"), (270, "Old"), (370, "New"), (470, "Old")]
+        for rtl in (False, True):
+            for headings in ([(220, "Homes"), (420, "Flats")], [(60, "Area"), (220, "Homes"), (420, "Flats")],
+                             [(60, "Area"), (170, "Homes"), (270, "Flats"), (420, "Income")]):
+                with self.subTest(rtl=rtl, headings=headings):
+                    table, others = sheet([(headings, 116), (names, 136)], rtl=rtl)
+                    out = with_lines_above(table, others, rtl)
+                    self.assertEqual([text(c) for c in out.rows[0]][:: -1 if rtl else 1], ["Place", "New", "Old", "New", "Old"])
+                    self.assertEqual(lines_left(others, out), others[:1])
+
+    def test_a_heading_over_names_in_two_languages_has_its_own_row(self):
+        header = [([(60, "Area"), (220, "Homes"), (420, "Flats")], 96), ([(170, "New"), (270, "Old"), (370, "New"), (470, "Old")], 116),
+                  ([(170, "חדש"), (270, "ישן"), (370, "חדש"), (470, "ישן")], 134)]
+        for rtl in (False, True):
+            table, others = sheet(header, rtl=rtl)
+            out = with_lines_above(table, others, rtl)
+            rows = [[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[:3]]
+            self.assertEqual(rows[1:], [["", "New", "Old", "New", "Old"], ["", "חדש", "ישן", "חדש", "ישן"]])
+            self.assertEqual([t for t in rows[0] if t], ["Area", "Homes", "Flats"])
+            self.assertEqual(out.rows[3:], table.rows)
+
+    def test_a_row_of_figures_above_the_names_is_not_theirs(self):
+        names = [(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")]
+        total = [(60, "Total"), *((170 + 100 * k, f"9,00{k}") for k in range(4))]
+        table, others = sheet([(total, 116), (names, 136)])
+        out = with_lines_above(table, others, False)
+        self.assertEqual([text(c) for c in out.rows[0]], ["", "Homes", "Flats", "Rent", "Price"])
+        self.assertEqual(lines_left(others, out), others[:1])
+        table, others = sheet([(names, 116), (total, 136)])  # the table's own first row, left out: its figures are no names
+        self.assertIsNone(with_lines_above(table, others, False))
+        table, others = sheet([([(170 + 100 * k, str(1931 + k)) for k in range(4)], 136)])
+        self.assertIsNotNone(with_lines_above(table, others, False))  # years are names
+
+    def test_a_page_number_just_outside_the_table_is_no_name(self):
+        table, others = sheet([([(-20, "7"), (170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 136)])
+        out = with_lines_above(table, others, False)
+        self.assertEqual([text(c) for c in out.rows[0]], ["", "Homes", "Flats", "Rent", "Price"])
+        self.assertEqual([line.text for line in lines_left(others, out)], ["7"])
+
 
 if __name__ == "__main__":
     unittest.main()
