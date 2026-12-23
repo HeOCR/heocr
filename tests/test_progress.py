@@ -200,9 +200,10 @@ class LineTest(unittest.TestCase):
         found = [Piece((700, 40 + 40 * k), 600, 30, 0.0) for k in range(20)]
         doc, heard = self.doc()
         hardphoto.read(Scripted(lambda call, number: 30.0 + 10 * call), Image.new("L", (1400, 900), 230), found, 300,
-                       count=lambda total: told.lines(doc, total))
-        self.assertTrue(heard)
-        self.assertTrue(all(now.lines is None or now.lines > hardphoto.TRIED for now in heard))
+                       count=reader._photo_count(doc))
+        steps = [(now.stage, now.lines) for now in heard if not now.line]
+        self.assertEqual(steps[1:3], [("lines", 20), ("ocr", None)])  # the page, then the trials, which do not stay at "20 of 20"
+        self.assertTrue(all(lines is None or lines > hardphoto.TRIED for _, lines in steps))
         steps_in_order(self, heard)
 
     def test_handwritten_lines_are_counted_whatever_becomes_of_them(self) -> None:

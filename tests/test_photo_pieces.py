@@ -713,6 +713,7 @@ class ReaderTest(unittest.TestCase):
         texts, heard = [f"מילה{k}" for k in range(18)], []
         told = self.extract(cells, Reader(texts), progress=heard.append)
         self.assertEqual([(now.line, now.lines) for now in heard if now.stage == "lines"], [(0, 18), (16, 18), (18, 18)])
+        self.assertEqual([now.stage for now in heard][-3:], ["ocr", "order", "finish"])
         self.assertEqual(told.to_dict(), self.extract(cells, Reader(texts)).to_dict())
 
     def test_rows_of_cells_that_are_not_a_table_are_a_block_of_their_own(self):
