@@ -21,6 +21,12 @@ TIMES = 3  # ... and at least this many times as many as the page had as it stoo
 SEEN_LINES = 15  # the longest lines of a reading are looked at, this many at most ...
 SEEN_HEIGHT = 8  # ... and none lower than this, in pixels
 UPRIGHT_LINE = 1.5  # a line of two words or more this many times taller than wide is standing on end
+LOOK_EDGE = 800  # ``lines_run_across`` looks at the page scaled down to this long edge ...
+LOOK_CONTRAST = 32  # ... where a pixel this much darker than the paper around it is ink, ...
+LOOK_TILES = 6  # ... in this many tiles by as many, ...
+LOOK_INK = 0.02  # ... leaving out the tiles with less ink than this, ...
+LOOK_TILTS = range(-15, 16, 3)  # ... at these tilts, in degrees: a photo is seldom taken straight
+LOOK_GAP, LOOK_RUN = 12, 60  # ink closer together than the first, in pixels, is one run; one this long is a line's
 
 
 def _on_end(line) -> bool:
@@ -68,6 +74,61 @@ def turned(image, degrees: int):
 
     return image.transpose({90: Image.Transpose.ROTATE_90, 180: Image.Transpose.ROTATE_180,
                             270: Image.Transpose.ROTATE_270}[degrees])
+
+
+def _look(gray):
+    """The page's ink at ``LOOK_EDGE``, by its contrast with the paper around it, so that shade counts for nothing."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    scale = min(1, LOOK_EDGE / max(gray.size))
+    view = gray.resize(tuple(max(1, round(side * scale)) for side in gray.size), Image.Resampling.BOX)
+    paper = np.asarray(view.filter(ImageFilter.MaxFilter(7)), dtype=np.int16)
+    return paper - np.asarray(view) >= LOOK_CONTRAST
+
+
+def _sharpest(along, across, length: int, width: int, slopes) -> float:
+    """How sharply a tile's ink rises and falls from line to line, at the tilt where it does so most."""
+    import numpy as np
+
+    return max(float(np.square(np.diff(np.bincount(np.rint(along + (across - width / 2) * slope).astype(int) + width,
+                                                   minlength=length + 2 * width) / width)).sum()) for slope in slopes) / length
+
+
+def _in_runs(ink) -> float:
+    """The share of the ink that lies in long runs along the rows, its short gaps closed."""
+    import numpy as np
+
+    held = 0
+    for row in ink:
+        at = np.flatnonzero(row)
+        if at.size:
+            cuts = np.flatnonzero(np.diff(at) > LOOK_GAP)
+            first, last = np.r_[0, cuts + 1], np.r_[cuts, at.size - 1]
+            held += int((last - first + 1)[at[last] - at[first] >= LOOK_RUN - 1].sum())
+    return held / max(int(ink.sum()), 1)
+
+
+def lines_run_across(gray) -> bool:
+    """Whether the page's lines, written or printed, run across it rather than up and down it, by a cheap look at its ink
+    (about a tenth of a second). Two signs are weighed together: how much sharper its rows of ink are than its columns, and
+    how much more of its ink lies in long runs along the rows than along the columns. A page and the same page on its side
+    never both pass. False when it cannot tell. It does not tell a page from one on its head."""
+    import numpy as np
+
+    ink = _look(gray)
+    if not ink.any():
+        return False
+    height, width = ink.shape[0] // LOOK_TILES, ink.shape[1] // LOOK_TILES
+    slopes, seen = np.tan(np.radians(LOOK_TILTS)), []
+    for top in range(0, LOOK_TILES * height, max(height, 1)):
+        for left in range(0, LOOK_TILES * width, max(width, 1)):
+            ys, xs = np.nonzero(ink[top:top + height, left:left + width])
+            if ys.size and ys.size >= LOOK_INK * height * width:
+                seen.append(np.log((_sharpest(ys, xs, height, width, slopes) + 1e-9)
+                                   / (_sharpest(xs, ys, width, height, slopes) + 1e-9)))
+    runs = np.log((_in_runs(ink) + .01) / (_in_runs(ink.T) + .01))
+    return bool((np.median(seen) if seen else 0) + runs > 0)
 
 
 def _seen_to_stand(image, result, components: dict[str, str] | None) -> bool:

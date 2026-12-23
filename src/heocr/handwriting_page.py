@@ -903,25 +903,40 @@ def _probe_confidence(reader: "HandwritingPageReader", image, lines) -> float:
     return sum(scores) / len(scores) if scores else 0.0
 
 
+def _turn_unchecked(doc: Document) -> None:
+    """Say in the output that a page's turn could not be checked, for want of the segmenter or because it failed: a page
+    of handwriting lying on its side may have been read as it stands."""
+    if "hw_page_turn_unchecked" not in doc.flags:
+        doc.flags.append("hw_page_turn_unchecked")
+
+
 def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
     """The counter-clockwise quarter turn (0, 90 or 270) a page is read in when print has not chosen one: print
-    abstained, or did not read the page (force mode). A page whose segmentation as it stands finds ``TURN_MIN_LONG``
-    long lines stays as it is. Otherwise a quarter or three-quarter turn is taken only when its segmentation finds at
-    least that many long lines and more than twice as many as the page as it stands; the two turns segment alike, so
-    the line reader's mean confidence on their longest lines decides between them. Half turns are left to print."""
+    abstained, or did not read the page (force mode). A page whose ink runs across it (``orientation.lines_run_across``)
+    stays as it is and is not segmented: segmenting it can cost more than all the rest of its reading. So does a page
+    whose segmentation as it stands finds ``TURN_MIN_LONG`` long lines. Otherwise a quarter or three-quarter turn is
+    taken only when its segmentation finds at least that many long lines and more than twice as many as the page as it
+    stands; the two turns segment alike, so the line reader's mean confidence on their longest lines decides between
+    them. Half turns are left to print."""
+    from heocr.ocr.orientation import lines_run_across, turned
+
+    if lines_run_across(gray):
+        return 0
     reader._load(doc)
-    if reader.segmenter is None or time_up(doc):
+    if reader.segmenter is None:
+        _turn_unchecked(doc)
+        return 0
+    if time_up(doc):
         return 0
     try:
         here = reader.segmenter.segment(gray)
     except Exception:
+        _turn_unchecked(doc)
         return 0
     reader.memo = (_image_key(gray), here)
     standing = _long_lines(here, gray.size)
     if standing >= TURN_MIN_LONG:
         return 0
-    from heocr.ocr.orientation import turned
-
     found = {}
     for degrees in (90, 270):
         if time_up(doc):
@@ -930,6 +945,7 @@ def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
         try:
             lines = reader.segmenter.segment(image)
         except Exception:
+            _turn_unchecked(doc)
             continue
         if _long_lines(lines, image.size) >= max(TURN_MIN_LONG, 2 * standing + 1):
             found[degrees] = image, lines
@@ -949,7 +965,10 @@ def quarter_check(doc: Document, reader: "HandwritingPageReader", gray, degrees:
     if degrees not in (90, 270):
         return degrees
     reader._load(doc)
-    if reader.segmenter is None or time_up(doc):
+    if reader.segmenter is None:
+        _turn_unchecked(doc)
+        return degrees
+    if time_up(doc):
         return degrees
     from heocr.ocr.orientation import turned
 
@@ -961,6 +980,7 @@ def quarter_check(doc: Document, reader: "HandwritingPageReader", gray, degrees:
         try:
             found[turn] = image, reader.segmenter.segment(image)
         except Exception:
+            _turn_unchecked(doc)
             return degrees
     other = 360 - degrees
     chosen = other if _probe_confidence(reader, *found[other]) > _probe_confidence(reader, *found[degrees]) else degrees

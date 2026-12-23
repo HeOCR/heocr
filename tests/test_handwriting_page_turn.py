@@ -1,7 +1,10 @@
 """A page stored on its side is read by the handwriting route in the turn print read it in, or, when print chose none,
 the turn the handwriting segmenter finds long lines in. Offline: invented ink, invented segmentations and readings."""
 
+import os
+import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image, ImageDraw
@@ -10,17 +13,18 @@ import heocr
 from heocr import handwriting_page as hp
 from heocr.contract import Block, Page
 from heocr.handwriting_page import HandwritingPageConfig, HandwritingPageReader, TextLine
+from heocr.ocr import orientation
 from heocr.pdf.reader import _hw_page_turn
 from tests.test_handwriting_page import AUTO, FakeSegmenter, box_line, invented_page, png
 
-WIDTH, HEIGHT = 220, 420  # stored portrait: the writing runs down the left half
+WIDTH, HEIGHT = 440, 840  # stored portrait: the writing runs down the left half
 
 
 def sideways_page():
     image = Image.new("L", (WIDTH, HEIGHT), 255)
     draw = ImageDraw.Draw(image)
-    for x in range(20, 100, 14):
-        for y in range(40, 380, 13):
+    for x in range(20, 200, 30):
+        for y in range(40, 780, 13):
             draw.line([(x + 8, y), (x, y + 5), (x + 12, y + 9)], fill=0, width=3)
     return image
 
@@ -61,9 +65,18 @@ class SegmenterTurnTest(unittest.TestCase):
     def doc(self):
         return heocr.Document("", 0, "png", "invented")
 
-    def test_an_upright_page_stays_and_is_segmented_once(self):
+    def test_a_page_whose_ink_runs_across_it_is_not_segmented(self):
+        for upright in (invented_page(400, 220), sideways_page().transpose(Image.Transpose.ROTATE_270)):
+            segmenter = TurnSegmenter()
+            self.assertEqual(hp.segmenter_turn(self.doc(), page_reader(segmenter, InkReader()), upright), 0)
+            self.assertEqual(segmenter.calls, 0)
+
+    def test_an_upright_page_the_ink_does_not_settle_stays_and_is_segmented_once(self):
         lines = [box_line(20, y, 380, y + 20) for y in range(10, 200, 30)]
         segmenter, page = FakeSegmenter(lines), invented_page(400, 220)
+        unsettled = patch("heocr.ocr.orientation.lines_run_across", return_value=False)
+        unsettled.start()
+        self.addCleanup(unsettled.stop)
         counting = patch.object(FakeSegmenter, "segment", autospec=True, side_effect=lambda self, image: list(self.lines))
         reader = page_reader(segmenter, InkReader())
         with counting as segment:
@@ -83,6 +96,102 @@ class SegmenterTurnTest(unittest.TestCase):
             def segment(self, image):
                 return super().segment(image)[:3]
         self.assertEqual(hp.segmenter_turn(self.doc(), page_reader(Few(), InkReader()), sideways_page()), 0)
+
+
+class TurnUncheckedTest(unittest.TestCase):
+    """A turn that could not be checked shows in the output, once; one that needed no segmenter does not."""
+
+    def flags(self, reader, image, *degrees):
+        doc = heocr.Document("", 0, "png", "invented")
+        check = hp.quarter_check if degrees else hp.segmenter_turn
+        with patch("heocr.handwriting_page.load_segmenter", side_effect=FileNotFoundError):
+            for _ in range(2):
+                self.assertEqual(check(doc, reader, image, *degrees), degrees[0] if degrees else 0)
+        return doc.flags
+
+    def test_a_missing_or_failing_segmenter_is_reported(self):
+        class Failing(TurnSegmenter):
+            def segment(self, image):
+                raise RuntimeError
+        for degrees in ((), (90,)):
+            for reader in (page_reader(None, None), page_reader(Failing(), InkReader())):
+                self.assertEqual(self.flags(reader, sideways_page(), *degrees), ["hw_page_turn_unchecked"])
+
+    def test_a_page_that_needs_no_check_reports_nothing(self):
+        self.assertEqual(self.flags(page_reader(None, None), invented_page(400, 220)), [])
+        self.assertEqual(self.flags(page_reader(None, None), sideways_page(), 180), [])
+
+
+class LinesRunAcrossTest(unittest.TestCase):
+    def page(self, tilt=0, columns=1, shade=False, last=1150):
+        """An invented page of written-looking lines, 900 by 1200."""
+        image = Image.new("L", (900, 1200), 255)
+        draw = ImageDraw.Draw(image)
+        for row, y in enumerate(range(90, last, 42)):
+            for column in range(columns):
+                left, right = 60 + column * 800 // columns, 20 + (column + 1) * 800 // columns
+                for x in range(left, right - (row % 3) * 60 // columns, 17):
+                    draw.line([(x, y + 14), (x + 6, y + (x + row) % 9), (x + 11, y + 17)], fill=30, width=3)
+        image = image.rotate(tilt, fillcolor=255)
+        if shade:  # one side of a photographed sheet lies in shadow
+            image = Image.composite(image, image.point(lambda v: v // 2), Image.linear_gradient("L").rotate(90).resize(image.size))
+        return image
+
+    def test_upright_pages_pass_and_the_same_pages_on_their_side_do_not(self):
+        for case in ({}, {"tilt": 6}, {"tilt": -9}, {"columns": 2}, {"shade": True}, {"last": 260}):
+            page = self.page(**case)
+            self.assertTrue(orientation.lines_run_across(page), case)
+            for degrees in (90, 270):
+                self.assertFalse(orientation.lines_run_across(orientation.turned(page, degrees)), (case, degrees))
+
+    def test_nothing_to_go_by_is_not_a_pass(self):
+        for size in ((900, 1200), (3, 2), (1, 1)):
+            self.assertFalse(orientation.lines_run_across(Image.new("L", size, 255)))
+        dot = Image.new("L", (900, 1200), 255)
+        dot.putpixel((450, 600), 0)
+        self.assertFalse(orientation.lines_run_across(dot))
+
+    def test_the_look_is_cheap(self):
+        page = self.page().resize((2700, 3600))
+        started = time.process_time()
+        orientation.lines_run_across(page)
+        self.assertLess(time.process_time() - started, 1.5)  # about 0.1 s; one segmentation takes several
+
+
+@unittest.skipUnless(os.environ.get("HEOCR_TURN_PHOTOS"), "HEOCR_TURN_PHOTOS names no folder of photos")
+class PhotoTimeLimitTest(unittest.TestCase):
+    """The turn checks may add a tenth to a page's processor time. Measured on real photos and scans of printed pages on which
+    the checks run (the release gate's set, kept off the repository): in 0.4.23's candidate they took up to three times as long
+    as all the rest of the page's reading. Both are timed in the same run, so other work on the computer matters little."""
+    LIMIT = .10
+
+    def test_the_turn_checks_add_at_most_a_tenth(self):
+        from heocr.pdf import reader
+
+        spent, over, ran = [0.0], [], 0
+        real = reader._hw_page_turn
+
+        def timed(*args):
+            started = time.process_time()
+            try:
+                return real(*args)
+            finally:
+                spent[0] += time.process_time() - started
+
+        photos = sorted(path for path in Path(os.environ["HEOCR_TURN_PHOTOS"]).iterdir()
+                        if path.suffix.lower() in (".jpg", ".jpeg", ".png", ".pdf", ".tif", ".tiff"))
+        self.assertTrue(photos)
+        with patch("heocr.pdf.reader._hw_page_turn", side_effect=timed):
+            for photo in photos:
+                spent[0], started = 0.0, time.process_time()
+                with patch("heocr.handwriting_page.segmenter_turn", side_effect=hp.segmenter_turn) as checked:
+                    heocr.extract(photo)
+                rest = time.process_time() - started - spent[0]
+                ran += checked.call_count
+                if spent[0] > self.LIMIT * rest:
+                    over.append(f"{photo.name}: {spent[0]:.1f} s on {rest:.1f} s")
+        self.assertGreater(ran, 0, "the check ran on none of these photos, so they show nothing")
+        self.assertEqual(over, [])
 
 
 class QuarterCheckTest(unittest.TestCase):
