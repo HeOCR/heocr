@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from math import log
+import re
 from statistics import median
 
 from heocr.pdf.numeric_grid import _number
@@ -13,6 +14,7 @@ SPREAD = 1.35  # the steps between records are this many times those between a n
 LEADING = 2.0  # figure heights: a step between two lines of one name is at most this
 LINES = 5  # a name goes on over at most this many lines
 MIN_RECORDS = 4  # rows with figures, at least
+MIN_WRAPPED = 2  # names that go on, at least: a single one can be a heading, or a note under the table
 
 
 def _middle(words) -> float:
@@ -52,6 +54,17 @@ def _name_lines(cell, height: float) -> list[list]:
     return lines
 
 
+def _two_languages(rows) -> bool:
+    """Whether the names stand at one edge in Hebrew and at the other in Latin letters. Such tables are made with a row for
+    each printed line."""
+    def main(column):
+        text = " ".join(w.text for row in rows for w in _words([row[column]]))
+        hebrew, latin = len(re.findall("[א-ת]", text)), len(re.findall("[A-Za-z]", text))
+        return 0 if hebrew + latin < 3 * MIN_RECORDS else 1 if hebrew > latin else -1
+
+    return main(0) * main(-1) < 0
+
+
 def join(table: TableRows) -> TableRows | None:
     """The sheet with each record in one row, or None. The lines of the names say which rows belong together: within a
     name they are close, between records apart. A group with the figures of two records is left alone."""
@@ -65,7 +78,7 @@ def join(table: TableRows) -> TableRows | None:
     width = len(rows[0])
     names = [sum(any(c.isalpha() for c in w.text) for row in rows for w in _words([row[c]])) for c in range(width)]
     name = max(range(width), key=names.__getitem__)
-    if name not in (0, width - 1):
+    if name not in (0, width - 1) or _two_languages(rows):
         return None  # names stand at the table's edge
     others = [[cell for c, cell in enumerate(row) if c != name] for row in rows]
     holds = [sum(any(_number(w.text) for w in _words([cell])) for cell in rest) for rest in others]
@@ -102,7 +115,7 @@ def join(table: TableRows) -> TableRows | None:
             return None
         for r in span:
             owner[r] = span[0]
-    if owner == list(range(len(rows))):
+    if len({o for r, o in enumerate(owner) if o != r}) < MIN_WRAPPED:
         return None
     out, places = [], []
     for r in range(len(rows)):

@@ -58,9 +58,22 @@ class WrappedNamesTest(unittest.TestCase):
                     self.assertEqual([[text(c) for c in r] for r in table.rows], before)  # the table given is left as it was
 
     def test_a_column_of_years_is_not_names(self):
-        years = [["1998"], ["1999"], ["2000"], ["2001"], ["2002", "old series"], ["2003"], ["2004"]]
+        years = [["1998"], ["1999"], ["2000"], ["2001"], ["2002", "old series"], ["2003"], ["2004", "new series"]]
         self.assertIsNone(join(sheet(years)))
         self.assertIsNotNone(join(sheet([[f"Shop {n[0]}", *n[1:]] for n in years])))  # the same lines, with names
+
+    def test_one_wrapped_name_is_too_little_to_go_by(self):
+        one = [[f"Shop {c}"] for c in "ABCDEF"] + [["Shop G", "see the note"]]
+        self.assertIsNone(join(sheet(one)))
+        self.assertIsNotNone(join(sheet([["Shop X"], ["Shop Y", "and stall"], *one])))
+
+    def test_names_in_two_languages_keep_a_row_for_each_line(self):
+        table = sheet()
+        for row, box in zip(table.rows, table.cell_boxes):
+            name = " ".join("חנות" for _ in text(row[0]).split())
+            row.append(cell(name, 500, box[0][1] + 2))
+            box.append([480, box[0][1], 700, box[0][3]])
+        self.assertIsNone(join(table))
 
     def test_evenly_spaced_lines_stay_rows(self):
         self.assertIsNone(join(sheet([["Bakeries"], ["Toys"], ["Shops"], ["Glass"], ["Boats"]])))
