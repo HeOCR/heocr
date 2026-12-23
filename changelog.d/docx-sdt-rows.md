@@ -1,1 +1,0 @@
-- **DOCX table rows and cells wrapped in content controls or `customXml` are read.** A row inside a row-level content control (a repeating section, `w:sdt`) or `w:customXml`, and a cell inside `w:customXml`, was silently dropped; they are now read in place, in document order.

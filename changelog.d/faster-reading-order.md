@@ -1,1 +1,0 @@
-- **Newspaper pages are read faster.** Putting several hundred lines in columns and in order took up to minutes, and now takes seconds. The order is the same.

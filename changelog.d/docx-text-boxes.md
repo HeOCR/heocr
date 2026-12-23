@@ -1,1 +1,0 @@
-- **DOCX text boxes are read once, and with their own fill.** A text box or image in a paragraph whose own text was all hidden was lost; it is now read (a drawing in a hidden run stays hidden). White text in a text box with a dark fill of its own was dropped as white text; the fill now counts as shading. A text box nested in another was read twice; it is now read once.

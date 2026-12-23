@@ -1,1 +1,0 @@
-- **`--join-tables` in Markdown and Word.** A table that goes on over the next page is now one table in the Markdown and Word views too, not only in CSV and XLSX, and a row that the page's end cut in two is one row. Without the option nothing changes, and JSON and plain text stay as they were.

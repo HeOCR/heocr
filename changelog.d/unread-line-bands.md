@@ -1,1 +1,0 @@
-- **A line band that no reader reads is reported.** When an image that first read as empty is read again band by band, a band that neither the print nor the handwriting line reader read now gets a line `ocr_found_no_text` unread entry with its box. Before, it was dropped without a trace once any other band read.
