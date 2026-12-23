@@ -5994,13 +5994,22 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 # Keep checking isolated amounts and any digits the readers disagree on.
                 corroborated = (cell_crnn and _prose_cell(text) and _line_fold(text) == _line_fold(tesseract_text))
                 checked = not corroborated and numbers is not None and any(ch.isdigit() for ch in text)
+                # The line reader misreads far fewer figures than the number model: another reading can put its
+                # figure in doubt, but does not take its place.
+                line_reader_figure = cell_crnn and any(ch.isdigit() for ch in text)
                 if checked:
                     text, readings, second = _second_number_reading(numbers, crop, dpi, psm, first, cell_flags, checks)
-                    if readings:
+                    if readings and line_reader_figure:
+                        text = first["text"]
+                        checks["read_by_number_model"] -= 1
+                        checks["disagreed"] += 1
+                        cell_flags[:] = [f for f in cell_flags if f != "number_read_by_number_model"] + ["number_disagreement"]
+                    elif readings:
                         text = _with_marks(result, text)
                 if half is not None:
                     half_text = checked_reading(text, half["text"])
-                    taken = half_text != text and _take_half_reading(half, text, second, numbers, crop, dpi)
+                    taken = (not line_reader_figure and half_text != text
+                             and _take_half_reading(half, text, second, numbers, crop, dpi))
                     if taken:
                         checks["read_by_number_model"] += 1
                         cell_flags[:] = [f for f in cell_flags if f not in ("number_disagreement", "ocr_empty_with_ink")] + ["number_read_at_half_resolution"]
