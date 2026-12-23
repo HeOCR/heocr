@@ -257,6 +257,27 @@ class ForcedPageTurnTest(unittest.TestCase):
                 self.assertLess(x1, page.width / 2 + 1e-6)  # in its left half, where the ink is
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    def test_lines_past_the_short_side_of_a_page_read_on_its_side_keep_their_boxes(self):
+        class Halves(TurnSegmenter):
+            def segment(self, image):
+                w, h = image.size
+                if w < h:
+                    return super().segment(image)
+                return [box_line(x, y, x + w // 2 - 20, y + 12) for y in range(8, h // 2 - 12, 16) for x in (10, w // 2 + 10)]
+
+        for degrees, page in ((270, sideways_page()), (90, sideways_page().transpose(Image.Transpose.FLIP_LEFT_RIGHT))):
+            with patch("heocr.handwriting_page.load_segmenter", return_value=Halves()), \
+                    patch("heocr.handwriting_page.load_line_reader", return_value=InkReader()):
+                doc = heocr.extract(png(page), handwriting=HandwritingPageConfig("kraken-blla"))
+            self.assertEqual(doc.pages[0].signals["hw_page_turn_degrees"], degrees)
+            sheet = doc.pages[0]
+            boxes = [block.bbox for block in doc.blocks if block.source == "ocr"]
+            self.assertGreater(len(boxes), 12)
+            for x0, y0, x1, y1 in boxes:
+                self.assertTrue(0 <= x0 < x1 <= sheet.width and 0 <= y0 < y1 <= sheet.height, (x0, y0, x1, y1))
+                self.assertGreater((y1 - y0) / sheet.height, .4)  # each line runs along half of the long side
+            self.assertEqual(heocr.validate(doc.to_dict()), [])
+
     def test_force_on_an_upright_page_is_unchanged(self):
         from tests.test_handwriting_page import FakeReader
 

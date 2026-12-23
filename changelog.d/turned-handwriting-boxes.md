@@ -1,0 +1,1 @@
+- **A handwritten page lying on its side can be saved again.** Lines past the length of the page's short side got a box cut to nothing or back to front, and writing the result failed. Their boxes now cover the lines.
