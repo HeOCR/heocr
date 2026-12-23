@@ -408,7 +408,9 @@ class PrintSettlesTest(unittest.TestCase):
                               list(flags)))
         doc.blocks.append(Block("paragraph", "שורה מודפסת לדוגמה", page=0, ocr={"mean_confidence": confidence}))
         if competing:
-            doc._hw_page_auto = HandwritingPageReader(HandwritingPageConfig("ruled", mode="competing", rectify=True))
+            self.ruled = TurnSegmenter()
+            doc._hw_page_auto = HandwritingPageReader(HandwritingPageConfig("ruled", mode="competing", rectify=True),
+                                                      segmenter=self.ruled, reader=InkReader())
         degrees = _hw_page_turn(doc, (0, 0, 0), sideways_page(), abstained, competing, guarded(segmenter, InkReader()))
         return degrees, segmenter.calls
 
@@ -425,7 +427,8 @@ class PrintSettlesTest(unittest.TestCase):
         # Too sure for the manuscript route, not sure enough to keep the ruled one out.
         self.assertEqual(self.turn(60.0, [], True), (270, 3))
         self.assertEqual(self.turn(60.0, [], True, competing=False), (0, 0))
-        self.assertEqual(self.turn(60.0, ["ocr_page_turned"], False), (270, 2))
+        self.assertEqual(self.turn(60.0, ["ocr_page_turned"], False), (270, 0))  # the ruled route checks print's turn itself,
+        self.assertEqual(self.ruled.calls, 2)  # without the manuscript route's far slower segmenter
         self.assertEqual(self.turn(60.0, ["ocr_page_turned"], False, competing=False), (90, 0))
 
     def test_a_sideways_handwritten_page_is_still_turned_and_read(self):

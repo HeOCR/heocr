@@ -3471,11 +3471,12 @@ def _hw_page_turn(doc: Document, first, image, abstained: bool, automatic: bool,
     from heocr import handwriting_page
 
     routes = [route for route in (manuscript, doc._hw_page_auto if automatic else None) if route is not None]
-    settled = all(handwriting_page.print_settles(printed, doc.blocks[first[0]:], route) for route in routes)
+    open_routes = [route for route in routes if not handwriting_page.print_settles(printed, doc.blocks[first[0]:], route)]
     if "ocr_page_turned" in printed.flags:
         degrees = int(printed.signals.get("ocr_page_turn_degrees") or 0)
-        return degrees if reader is None or settled else handwriting_page.quarter_check(doc, reader, image.convert("L"), degrees)
-    if not abstained or reader is None or settled:
+        # A route that is still open checks with its own line finder: the ruled one's costs far less than the manuscript one's.
+        return handwriting_page.quarter_check(doc, open_routes[0], image.convert("L"), degrees) if open_routes else degrees
+    if not abstained or reader is None or not open_routes:
         return 0
     return handwriting_page.segmenter_turn(doc, reader, image.convert("L"))
 
