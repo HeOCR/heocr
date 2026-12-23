@@ -704,7 +704,7 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count
         crop = custom_crop(gray, line) if custom_crop else crop_line(gray, line.boundary)
         return None if crop is None else pool.submit(read, crop) if pool else partial(read, crop)
 
-    ahead = min(getattr(reader, "lines_at_once", 1), len(lines))
+    ahead = min(getattr(type(reader), "lines_at_once", 1), len(lines))
     pool = ThreadPoolExecutor(ahead, "heocr-line") if ahead > 1 else None
     waiting = deque()  # the readings of the lines from ``index`` on: the one taken next and those read meanwhile
     try:

@@ -19,8 +19,8 @@ SHAPELESS = TextLine(baseline=[(0, 0), (1, 1)], boundary=[(0, 0), (1, 1)])
 class Reader:
     """Names each line by its crop's width; the first of every four takes the longest."""
 
-    def __init__(self, at_once, broken=()):
-        self.lines_at_once, self.broken = at_once, broken
+    def __init__(self, broken=()):
+        self.broken = broken
         self.lock, self.busy, self.most, self.calls = threading.Lock(), 0, 0, []
 
     def read(self, image):
@@ -36,6 +36,10 @@ class Reader:
         return f"שורה {image.width}", image.width / 1000
 
 
+class FourReader(Reader):
+    lines_at_once = 4
+
+
 class LinesAtOnceTest(unittest.TestCase):
     def read(self, reader, lines=LINES, **options):
         heard = []
@@ -49,10 +53,10 @@ class LinesAtOnceTest(unittest.TestCase):
 
     def test_same_lines_in_the_same_order_as_one_by_one(self):
         lines = LINES[:3] + [SHAPELESS] + LINES[3:]
-        width = Reader(1)
+        width = Reader()
         self.read(width, lines)
         broken = {width.calls[5]}
-        one, four = Reader(1, broken), Reader(4, broken)
+        one, four = Reader(broken), FourReader(broken)
         (first, first_heard), (second, second_heard) = self.read(one, lines), self.read(four, lines)
         self.assertEqual(self.outcome(first), self.outcome(second))
         self.assertEqual(first_heard, second_heard)
@@ -61,7 +65,7 @@ class LinesAtOnceTest(unittest.TestCase):
         self.assertTrue(1 < four.most <= 4)
 
     def test_the_time_limit_leaves_the_rest_unread(self):
-        reader, asked = Reader(4), []
+        reader, asked = FourReader(), []
 
         def stop():
             asked.append(1)
@@ -73,14 +77,13 @@ class LinesAtOnceTest(unittest.TestCase):
         self.assertEqual(reader.busy, 0)  # nothing goes on reading after the page is given back
 
     def test_a_reader_that_says_nothing_reads_one_line_at_a_time(self):
-        reader = Reader(1)
-        del reader.lines_at_once
+        reader = Reader()
         with patch.object(hp, "ThreadPoolExecutor", side_effect=AssertionError("no threads")):
             page, _ = self.read(reader)
         self.assertEqual((len(page.lines), reader.most), (len(LINES), 1))
 
     def test_a_page_without_lines(self):
-        page, heard = self.read(Reader(4), [])
+        page, heard = self.read(FourReader(), [])
         self.assertEqual((page.lines, page.lines_detected, heard), ([], 0, [(0, 0, "")]))
 
 

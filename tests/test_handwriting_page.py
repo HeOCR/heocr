@@ -152,7 +152,7 @@ class ManuscriptOrderTest(unittest.TestCase):
             draw.rectangle(line.bbox, fill=index)
         detector = Mock(spec=["segment"])
         detector.segment.return_value = self.segment([self.left, self.right, *self.body])
-        reader = Mock(spec=["read"])
+        reader = Mock()
         reader.read.side_effect = lambda crop: (labels[crop.getextrema()[0]], .95)
         result = read_lines(page, detector, reader)
         self.assertEqual(result.text.splitlines(), labels)
@@ -258,7 +258,7 @@ class KrakenAdapterTest(unittest.TestCase):
     def test_short_margin_word_recovers_ink_above_collapsed_boundary(self):
         word = self._row(260, 50, 56, above=2)
         page, segmenter = self._page(word)
-        reader = Mock(spec=["read"])
+        reader = Mock()
         reader.read.side_effect = lambda crop: ("מילה" if crop.height >= 16 else "", .95)
         reading = read_lines(page, segmenter, reader)
         self.assertEqual(reading.lines_detected, 4)
