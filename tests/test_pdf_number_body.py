@@ -108,12 +108,18 @@ class OpenRows(unittest.TestCase):
     def test_columns_drawn_in_the_header_only(self):
         self.assertEqual(self.rows(self.read(open_rows(SIX, drop=(1, 2)))), [list(reversed(row)) for row in [HEAD, *SIX]])
 
-    def test_a_number_over_a_header_column_line_keeps_those_columns_together(self):
+    def test_a_number_over_a_header_column_line_is_one_cell_over_both_columns(self):
         wide = TextLine("123,456,789", XS[1] - 20, TOP - STEP * 4 - 16, size=10, rtl=False)
         body = [*SIX[:3], ["", "", "15", "צורפות"], *SIX[4:]]
         block = self.read(open_rows(body, drop=(1,), extra=[wide]))
-        self.assertEqual([c.text for c in block.cells[4]], ["צורפות", "15", "123,456,789"])
-        self.assertEqual(block.cells[4][2].colspan, 2)
+        self.assertEqual([(c.text, c.colspan) for c in block.cells[4]], [("צורפות", 1), ("15", 1), ("123,456,789", 2)])
+        self.assertEqual(self.rows(block)[5:], [list(reversed(row)) for row in SIX[4:]])
+
+    def test_a_year_alone_over_a_header_column_line_is_a_heading(self):
+        year = TextLine("2019", XS[1] - 10, TOP - STEP * 4 - 16, size=10, rtl=False)
+        block = self.read(open_rows([*SIX[:3], ["", "", "", ""], *SIX[3:]], drop=(1, 2), extra=[year]))
+        self.assertEqual([(c.text, c.colspan) for c in block.cells[4]], [("", 1), ("2019", 3)])
+        self.assertEqual(self.rows(block)[5:], [list(reversed(row)) for row in SIX[3:]])
 
     def test_a_heading_over_a_header_column_line_is_one_cell_of_its_own_row(self):
         heading = TextLine("באלפי שקלים מומצאים", XS[2] + 30, TOP - STEP * 4 - 16, size=10)

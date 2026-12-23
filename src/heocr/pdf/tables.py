@@ -597,7 +597,8 @@ def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
     """Statistics tables rule their columns and their header but not their body's rows: the body closes as one tall row. Its
     frame says where it ends and its columns are known, so each of its text lines is a row. Only for a body of numbers: at
     least ``UNRULED_BODY_LINES`` text lines, half of them with bare numbers in two columns or more. A cell that spans columns
-    of the header is cut at them unless a number crosses one; a heading that crosses one stays whole in its own row."""
+    of the header is cut at them; a heading that crosses one, a year alone on its line too, stays whole in its own row. A
+    row of numbers that crosses one says the columns are not those of the header: the table stays as it was."""
     if table.ink is not None or not table.xs or "tableformer_proposed" in table.flags:
         return table
     out, cut = [], False
@@ -618,9 +619,10 @@ def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
                 return any(x0 - INSIDE <= words[0][0].x0 and words[-1][-1].x1 <= x1 + INSIDE for _, x0, x1 in columns)
 
             mine = [_runs([w for w in line if cell["box"][0] <= _middle(w) < cell["box"][2]]) for line in lines]
-            numbers = all(fits(run) for runs in mine for run in runs if len(run) == 1 and _bare(run[0]))
+            if not all(fits(run) for line, runs in zip(lines, mine) if len(line) > 1 for run in runs if len(run) == 1 and _bare(run[0])):
+                return table
             for (y0, y1), runs, cells in zip(zip(edges, edges[1:]), mine, made):
-                whole = not numbers or not all(map(fits, runs))
+                whole = not all(map(fits, runs))
                 cells += [{"box": [x0, y0, x1, y1], "colspan": span, "rowspan": 1, "placeholder": False, "col": c, "unruled": True}
                           for c, span, x0, x1 in ([(first, cell["colspan"], cell["box"][0], cell["box"][2])] if whole else [(c, 1, x0, x1) for c, x0, x1 in columns])]
         out += made
