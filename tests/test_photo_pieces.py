@@ -54,6 +54,7 @@ class FindTest(unittest.TestCase):
         """A digit alone in its cell is taller than wide, and there can be more of them than words."""
         page = [(40, 88), (38, 90), (44, 86), (42, 91)] * 6 + [(130, 94), (105, 90), (140, 92), (118, 95)] * 4 + [(450, 100), (172, 93)]
         self.assertTrue(pieces.upright([Piece((0, 0), w, h, 0.0) for w, h in page]))
+        self.assertFalse(pieces.clearly_level([Piece((0, 0), w, h, 0.0) for w, h in page], 1000))  # only its sizes tell
         self.assertFalse(pieces.upright([Piece((0, 0), h, w, 0.0) for w, h in page]))
 
 
@@ -311,6 +312,27 @@ class RuleTest(unittest.TestCase):
 
 
 class OrderTest(unittest.TestCase):
+    def test_the_place_where_most_lines_end(self):
+        for ends, reach, place in (([1], 0, 1), ([1, 5, 6, 7, 20], 1, 6), ([1, 2, 8, 9], 1, 1), ([3, 3, 3, 4, 9, 10, 10.5, 11], 1, 3), ([0, 4, 4, 4], 0, 4)):
+            with self.subTest(ends=ends):
+                self.assertEqual(pieces._most_near(ends, reach), place)
+                self.assertEqual(place, max(ends, key=lambda x: sum(abs(x - other) <= reach for other in ends)))
+
+    def test_a_place_to_cut_at_does_not_look_at_the_same_lines_again(self):
+        """A newspaper page has hundreds of places to cut at, and took minutes."""
+        boxes = [[1000 * (1 - c), 40 * k, 1000 * (1 - c) + 900 + k % 3, 40 * k + 30, (c, k)] for c in range(2) for k in range(30)]
+        seen, running = [], pieces._running
+
+        def looked(side, height, depth=0):
+            if not depth:
+                seen.append(tuple(box[4] for box in side))
+            return running(side, height, depth)
+
+        with mock.patch.object(pieces, "_running", looked):
+            (block, other) = pieces._blocks(boxes, 30, 12 - 1)
+        self.assertEqual([len(block), len(other)], [30, 30])
+        self.assertEqual(len(seen), len(set(seen)))
+
     def names(self, found, rtl=True):
         return ["".join(str(item) + " " for row in block for item in row).strip() for block in pieces.in_order(found, rtl)]
 
@@ -707,6 +729,14 @@ class ReaderTest(unittest.TestCase):
         (table,) = [block for block in doc.blocks if block.kind == "table"]
         self.assertEqual([[cell.text for cell in row] for row in table.cells], [[f"שם{k}", f"עיר{k}", f"סכום{k}"] for k in range(5)])
         self.assertIn("ocr_photo_pieces", table.flags)
+
+    def test_a_program_is_told_how_many_pieces_are_read(self):
+        cells = [Piece((x, 200 + 60 * row), 160, 30, 0.0) for row in range(6) for x in (1000, 600, 200)]
+        texts, heard = [f"מילה{k}" for k in range(18)], []
+        told = self.extract(cells, Reader(texts), progress=heard.append)
+        self.assertEqual([(now.line, now.lines) for now in heard if now.stage == "lines"], [(0, 18), (16, 18), (18, 18)])
+        self.assertEqual([now.stage for now in heard][-3:], ["ocr", "order", "finish"])
+        self.assertEqual(told.to_dict(), self.extract(cells, Reader(texts)).to_dict())
 
     def test_rows_of_cells_that_are_not_a_table_are_a_block_of_their_own(self):
         far = [Piece((x, 300 + 60 * row), 300, 30, 0.0) for row in range(2) for x in (900, 300)]

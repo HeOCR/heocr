@@ -19,7 +19,7 @@ import statistics
 import unicodedata
 from dataclasses import dataclass, field, replace
 
-from heocr import repairs
+from heocr import progress, repairs
 from heocr.contract import Block, Cell, Document, Line, Page, Unread, _now, page_limit, pages_left_unread, time_left, time_up
 from heocr.ocr import OcrUnavailable, block_ocr, call_failures, engine_for, latin_reviewer_for, number_engine_for, number_model_for, routes, unavailable_reason
 from heocr.ocr import layout as ocr_layout
@@ -1246,6 +1246,7 @@ def _read_pdf(body: bytes, doc: Document) -> None:
             if time_up(doc):
                 pages_left_unread(doc, index, pages)
                 break
+            progress.page(doc, index, pages)
             failed = call_failures(doc)
             first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
             first_field = len(doc.form_fields)
@@ -3097,6 +3098,7 @@ def _confident(result) -> bool:
 def _kept_photo_reading(doc: Document, engine, image, dpi: int):
     """The reading of a straightened photo, when it is confident enough to keep: ``(result, retried)``, or None.
     With ``retry_empty``, a reading with no word is tried again with the local threshold, as an upright page is."""
+    progress.stage(doc, "ocr")
     try:
         result = engine.recognize(image, dpi=dpi)
         if _confident(result):
@@ -3547,6 +3549,7 @@ def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, 
     elif handwriting_first is not None and handwriting_first():
         return None
     else:
+        progress.stage(doc, "ocr")  # whole-page readings again, after the lines were counted to their end
         turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc), components=doc.components)
     if turn is None:
         return None
@@ -3893,6 +3896,13 @@ def _letters_by_sureness(blocks) -> float:
                * min(1.0, max(0.0, ((_judged_by(block) or 0) - PIECES_HALF_SURE + 10) / 20)) for block in blocks)
 
 
+def _photo_count(doc: Document):
+    """What ``hardphoto.read`` asks before it reads. The few lines it reads on trial are a look at the page, not its lines."""
+    from heocr.ocr.hardphoto import TRIED
+
+    return lambda total: progress.lines(doc, total) if total > TRIED else progress.stage(doc, "ocr")
+
+
 def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn,
                       *, confirm: bool = False, drop: bool = False, select_line_reader=None) -> tuple:
     """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so, and the turn the
@@ -3915,6 +3925,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         return None, turn
     dpi = round(scale * 72)
     engine.hebrew_page = True
+    progress.stage(doc, "ocr")
     try:
         if turn is None and (doc._ocr_settings or {}).get("try_turns"):
             degrees, image, pieces = found.stand(
@@ -3925,6 +3936,8 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 flags = flags + ["ocr_page_turned"]
         if not pieces or not found.upright(pieces):
             return None, turn
+        count = _photo_count(doc)
+
         def reading(image, pieces):
             ruled = ruledcells.find(image.convert("L"), pieces) if OCR_TABLE_ROWS else None
             if ruled is not None and not doc._photo:
@@ -3934,7 +3947,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
             if ruled is not None:
                 pieces = ruledcells.cut_at_lines(ruled, pieces)
             pieces = found.cut_apart(image, pieces)
-            return ruled, pieces, hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc))
+            return ruled, pieces, hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count)
 
         ruled, pieces, read = reading(image, pieces)
         sheet = None
@@ -3963,12 +3976,13 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 return None, turn
             engine.hebrew_page = True
             try:
-                read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc))
+                read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count)
             except OcrUnavailable:
                 return None, turn
             result = OcrResult([line for line, _ in read])
             if not result.words:
                 return None, turn
+    progress.stage(doc, "ocr")  # its brackets and figures once more
     gray = image.convert("L")
     boxes = _bracket_boxes(gray, read, pieces)
     numbers = _ocr_number_engine(doc)
@@ -3998,6 +4012,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         if pointed_probe is not None:
             result = OcrResult([line for line, _ in read])
     first_block, first_unread = len(doc.blocks), len(doc.unread)
+    progress.stage(doc, "order")  # minutes, on a newspaper page
     characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width, ruled, image=image)
     if _line_model_reads(doc):
         crnn.mark_blocks(doc, doc.blocks[first_block:])
@@ -4398,6 +4413,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     had = sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
               for block in doc.blocks[first_block:]) - record.letters_added
     record.signals["ocr_plain_reread"] = "rejected"
+    progress.stage(doc, "ocr")
     try:
         result = engine.recognize(image, dpi=PLAIN_REREAD_DPI)
     except OcrUnavailable:
@@ -4796,6 +4812,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     dpi = round(scale * 72)
     probe = None
     probed = not route_probed and bool(rectified) and routes.pending(doc)
+    progress.stage(doc, "ocr")
     if probed:
         # The unmasked reading can choose the model and serve as fallback.
         try:
@@ -5331,6 +5348,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         elif record_lines and _order_ocr_gaps(doc.blocks, first, index, engine, scale, line_records, places=points):
             flags = flags + ["reading_order_ocr_disjoint_gaps_unverified"]
     if unruled:
+        progress.stage(doc, "tables")
         row_blocks, in_rows = _ocr_row_tables(doc, index, engine, unruled, scale, page_image)
         if verify_gutters:
             from heocr.pdf.verified_gutters import locate_table, split_table
@@ -5371,6 +5389,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 if bands:
                     flags = flags + ["ocr_scan_table_stroke_gaps_bridged"]
                     signals["ocr_scan_table_dropout_bands"] = bands
+            progress.stage(doc, "tables")
             t_blocks, in_cells = _ocr_tables(doc, index, engine, table_image, scale, grids,
                                             None if numbers is engine else numbers,
                                             **({"form_probe": form_probe} if form_probe else {}),

@@ -16,6 +16,7 @@ from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
 from heocr.ocr.settle import SURE, digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
+from heocr.progress import counted
 
 SCHEMA = "heocr.crnn.line.v1"
 HEIGHT = 32          # the default and the first models' input height
@@ -515,14 +516,16 @@ class CrnnReader:
         readings = self.read_many(crops, word_confidence=word_confidence, alternatives=alternatives)
         return readings if word_confidence else [None if reading is None else reading.text for reading in readings]
 
-    def read_many(self, crops, *, word_confidence=False, alternatives=True, convention_evidence=None) -> list[LineReading | None]:
+    def read_many(self, crops, *, word_confidence=False, alternatives=True, convention_evidence=None,
+                  progress=None) -> list[LineReading | None]:
         """Read many line crops: each line's text and figures, or None below the model's minimum confidence.
 
         Dynamic batches group at most BATCH_LINES crops of similar widths and
-        keep scores inside each crop's unpadded frames.
+        keep scores inside each crop's unpadded frames. ``progress`` is called with the number of lines read after each batch.
         """
         crops = list(crops)
         results: list[LineReading | None] = [None] * len(crops)
+        read = 0
         for group, frames, tags in self._run_many(crops, convention_evidence):
             readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives)
                         for line in frames]
@@ -530,18 +533,25 @@ class CrnnReader:
                 readings = self.pointing_prior.reread(self, frames, readings, tags)
             for i, reading in zip(group, readings, strict=True):
                 results[i] = reading
+            read += len(group)
+            if progress is not None:
+                progress(read)
         return results
 
-    def frames_many(self, crops, *, convention_evidence=None) -> list:
+    def frames_many(self, crops, *, convention_evidence=None, progress=None) -> list:
         """Each line's frames as log-probabilities over the model's classes (blank first), left to right as the image runs:
-        what ``read_many`` reads, with no minimum confidence and no pointing prior."""
+        what ``read_many`` reads, with no minimum confidence and no pointing prior. ``progress`` as there."""
         np = self._np
         crops = list(crops)
         results: list = [None] * len(crops)
+        read = 0
         for group, frames, _ in self._run_many(crops, convention_evidence):
             for i, line in zip(group, frames, strict=True):
                 line = line.astype(np.float64)
                 results[i] = line - np.logaddexp.reduce(line, axis=-1, keepdims=True)
+            read += len(group)
+            if progress is not None:
+                progress(read)
         return results
 
     def _run_many(self, crops, convention_evidence=None):
@@ -871,12 +881,13 @@ def union_dagesh(text: str, modern: str | None) -> tuple[str, int]:
     return (out, len(add)) if _strip_marks(out) == _strip_marks(text) else (text, 0)
 
 
-def marks_onto(pointed, crops, texts, sure=None, *, arbitrate=False, modern=None) -> tuple[list[str], dict]:
+def marks_onto(pointed, crops, texts, sure=None, *, arbitrate=False, modern=None, count=lambda total: {}) -> tuple[list[str], dict]:
     """``constrained_marks`` for each line: its text (the first reading where nothing was taken), and the counts. With
     ``arbitrate``, the pointed reader's own reading where ``arbitrated`` against ``sure``, each line's first confidence.
-    With ``modern``, each line's modern line reader's reading (or None), its dagesh too (``union_dagesh``)."""
+    With ``modern``, each line's modern line reader's reading (or None), its dagesh too (``union_dagesh``). ``count(total)`` is
+    ``heocr.progress.counted`` of the document: each time the lines are read is told of."""
     crops, texts = list(crops), list(texts)
-    frames = pointed.frames_many(crops, convention_evidence=texts) if texts else []
+    frames = pointed.frames_many(crops, convention_evidence=texts, **count(len(crops))) if texts else []
     decoded = [constrained_marks(text, line, pointed.alphabet) for text, line in zip(texts, frames, strict=True)]
     scores = [d.score for d in decoded if d.score is not None]
     taken = sum(d.taken for d in decoded)
@@ -884,7 +895,7 @@ def marks_onto(pointed, crops, texts, sure=None, *, arbitrate=False, modern=None
     counts = {"lines_constrained": taken, "lines_left": len(decoded) - taken, "marks_added": sum(d.marks for d in decoded),
               "mean_align": round(sum(scores) / len(scores), 4) if scores else None}
     if arbitrate and texts:
-        seconds = pointed.read_many(crops, alternatives=False, convention_evidence=texts)
+        seconds = pointed.read_many(crops, alternatives=False, convention_evidence=texts, **count(len(crops)))
         chosen = [i for i, (text, first, second) in enumerate(zip(texts, sure or [None] * len(texts), seconds, strict=True))
                   if arbitrated(pointed, text, first, second)]
         for i in chosen:
@@ -1017,7 +1028,7 @@ def _modern_readings(doc, crops, texts) -> list[str | None]:
     reader = line_reader_for(doc, "heocr_modern_measured")
     if reader is None:
         return [None] * len(texts)
-    return [None if reading is None else reading.text for reading in reader.read_many(crops, alternatives=False)]
+    return [None if reading is None else reading.text for reading in reader.read_many(crops, alternatives=False, **counted(doc, len(crops)))]
 
 
 def pointed_page(doc, crop, texts, sure=None) -> tuple[list[str], dict | None]:
@@ -1031,7 +1042,8 @@ def pointed_page(doc, crop, texts, sure=None) -> tuple[list[str], dict | None]:
     pointed, signal = probed
     mode, crops = pointed_letters(doc), [crop(i) for i in range(len(texts))]
     modern = _modern_readings(doc, crops, texts) if mode == "union" else None
-    out, counts = marks_onto(pointed, crops, texts, sure, arbitrate=mode == "arbitrate", modern=modern)
+    out, counts = marks_onto(pointed, crops, texts, sure, arbitrate=mode == "arbitrate", modern=modern,
+                             count=lambda total: counted(doc, total))
     signal.update(lines=len(texts), **counts)
     _reread_flag(doc, texts, out)
     return out, signal
@@ -1119,7 +1131,8 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
     options = {"word_confidence": True} if doc.options.get("crnn", {}).get("word_confidence") else {}
     if getattr(reader, "convention_aware", False) is True:
         options["convention_evidence"] = [line.text for block, _ in work for line in block.lines]
-    everything = reader.read_many([image.crop(box) for _, boxes in work for box in boxes], **options)  # one pass over the page's lines
+    everything = reader.read_many([image.crop(box) for _, boxes in work for box in boxes], **options,
+                                  **counted(doc, sum(len(boxes) for _, boxes in work)))  # one pass over the page's lines
     flat = [box for _, boxes in work for box in boxes]
     doc._pointed_probe = None
     marks = _pointed_plan(doc, reader, image, flat, [line for block, _ in work for line in block.lines], everything)
@@ -1237,7 +1250,8 @@ def _mark_page_lines(doc, plan, lines, image, boxes) -> int:
         out, counts = texts, {"lines_constrained": 0, "lines_left": len(texts), "marks_added": 0, "mean_align": None}
     else:
         out, counts = marks_onto(pointed, [image.crop(boxes[i]) for i in chosen], texts, sure, arbitrate=mode == "arbitrate",
-                                 modern=[modern[i] for i in chosen] if mode == "union" else None)
+                                 modern=[modern[i] for i in chosen] if mode == "union" else None,
+                                 count=lambda total: counted(doc, total))
     if signal is not None:
         signal.update(lines=len(lines), **counts)
         doc._pointed_probe = signal
@@ -1269,7 +1283,8 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
     options = {}
     if getattr(reader, "convention_aware", False) is True:
         options["convention_evidence"] = [first[i].text if i in first else "" for i in range(len(pieces))]
-    readings = reader.read_many([found.cut(gray, piece, found._near(pieces, i), paper)[0] for i, piece in enumerate(pieces)], **options)
+    readings = reader.read_many([found.cut(gray, piece, found._near(pieces, i), paper)[0] for i, piece in enumerate(pieces)], **options,
+                                **counted(doc, len(pieces)))
     out = []
     for i, (piece, reading) in enumerate(zip(pieces, readings)):
         line = first.get(i)

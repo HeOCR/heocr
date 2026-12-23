@@ -14,7 +14,7 @@ from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from heocr import contract
+from heocr import contract, progress as _progress
 from heocr.contract import MAX_PAGES, Document, Unread
 from heocr.convert import CONVERSIONS, CONVERT_TIMEOUT
 from heocr.handwriting import HandwritingConfig, HandwritingReader
@@ -24,6 +24,7 @@ from heocr.ocr import routes
 from heocr.ocr.routes import FAST_MIX_DOC_V1, FAST_MIX_PROFILES, FAST_MIX_TABLE_PROFILES, FAST_MIX_V2
 from heocr.ocr.tesseract import DEFAULT_LANG, DEFAULT_PSM, _temporary_models, check_settings
 from heocr.ocr.vlm import ARMS as VLM_ARMS, VlmConfig
+from heocr.progress import Progress, Reporter
 from heocr.tableformer import TableFormerSession
 
 if TYPE_CHECKING:
@@ -189,6 +190,7 @@ def extract(
     xlsx_merge_spans: bool = False,
     xlsx_split_tables: bool = False,
     text_form: str = "as_read",
+    progress: Callable[[Progress], object] | None = None,
     _ocr_fallback_to_stock: bool = False,
 ) -> Document:
     """Read a document and return its ``heocr_document.v1`` record.
@@ -467,6 +469,9 @@ def extract(
     step under way finishes (each Tesseract and LibreOffice call has its own timeout), and what
     is left is recorded as unread (``time_limit``), never dropped, with the document flagged
     ``time_limit_reached``. Numbers left unchecked flag ``numbers_not_checked``.
+    ``progress`` is called with a ``heocr.Progress`` as the reading moves on: the page, the stage and, while lines are read,
+    how many of how many. It is called on the thread that called ``extract``, and the reading waits for it. It carries no
+    text, and the record is the same with and without it. When it returns False the reading stops with ``heocr.Cancelled``.
     """
     from heocr import _updates
 
@@ -1075,9 +1080,13 @@ def extract(
     doc._pptx_hidden_slides = pptx_hidden_slides and read_as == "pptx"
     doc._xlsx_merge_spans = xlsx_merge_spans and read_as == "xlsx"
     doc._xlsx_split_tables = xlsx_split_tables and read_as == "xlsx"
+    if progress is not None:
+        doc._progress = Reporter(progress)
+        _progress.stage(doc, "open")
     try:
         with _temporary_models():  # only a temporary model copy (the cache unusable) needs it
             reader(body, doc)
+        _progress.stage(doc, "finish")
         routes.finish(doc)
     finally:
         doc._hybrid = None

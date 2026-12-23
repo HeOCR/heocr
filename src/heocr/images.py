@@ -27,6 +27,7 @@ from __future__ import annotations
 import copy
 import io
 
+from heocr import progress
 from heocr.contract import Document, Page, Unread, page_limit, pages_left_unread, time_up
 from heocr.ocr import handwriting_lines, line_crop
 from heocr.ocr.regions import MAX_RENDER_PIXELS, RENDER_DPI, faded_print, has_ink, text_marks
@@ -125,6 +126,7 @@ def read_image(body: bytes, doc: Document) -> None:
         if time_up(doc):
             pages_left_unread(doc, index, pages)
             break
+        progress.page(doc, index, pages)
         try:
             image.seek(index)
             copied = image.copy()

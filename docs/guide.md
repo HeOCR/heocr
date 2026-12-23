@@ -978,6 +978,33 @@ parallel, use processes.
 Each worker runs Tesseract on one thread. Time limits still apply per input, and
 running jobs concurrently can change when an explicit deadline is reached.
 
+`progress` tells a program how far a reading is, for a progress bar:
+
+```python
+def show(now):
+    if now.lines:
+        print(f"page {now.page + 1}: line {now.line} of {now.lines}")
+    else:
+        print(f"page {now.page + 1}: {now.stage}")
+
+doc = heocr.extract("scan.pdf", progress=show)
+```
+
+| `heocr.Progress` | |
+|---|---|
+| `stage` | `open`, `layout`, `ocr` (Tesseract looks at the page), `lines` (its lines are read, by a line model or, on photos and old paper, by Tesseract), `tables`, `order` (the lines are put in columns and in order, which can take minutes on a newspaper page), `finish`. Later versions can add stages: show one you do not know as plain "reading". |
+| `page`, `pages` | The page, counted from 0, and the pages that are read (`None` until known). |
+| `line`, `lines` | The lines read so far and how many there are. `lines` is `None` in a stage that has no count. |
+| `step` | The page's stages, counted from 0. The lines of a page can be read more than once, for instance first by Tesseract and then by the line model, or once more for vowel marks. Each time is a step of its own. Within a step `line` never goes down. |
+
+The counts are of finished work, not an estimate. Up to 16 lines are read at a time, so `line` can move in such steps. A
+line of a photo that gave no text is read once more, and is counted only then. `progress` is called on the thread that
+called `extract`, and the reading waits for it. It gets no text and no file name, and the record is the same with and
+without it. An error raised in it ends the reading. When it returns `False` (not `None` or `0`), `extract` raises
+`heocr.Cancelled` at that point. `Cancelled` is a `BaseException`, so `except Exception` does not catch it. With
+`extract_images`, each image reports its own pages, from its worker's thread. With `progress`, a photo's lines go to
+Tesseract 16 at a time and not 40, which takes a little longer.
+
 The options, all keyword-only:
 
 | Option | Default | |
@@ -993,6 +1020,7 @@ The options, all keyword-only:
 | `convert`, `soffice`, `convert_timeout` | `True`, found, 180 s | LibreOffice for the older office formats |
 | `max_pages` | 2,000 | Pages or image frames read at most (below) |
 | `time_limit` | none | Seconds for the whole document (below) |
+| `progress` | none | Called as the reading moves on (above) |
 
 ### Wrapping local Tesseract calls
 

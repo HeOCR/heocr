@@ -411,6 +411,7 @@ class Document:
     _max_pages: int = field(default=MAX_PAGES, repr=False, compare=False)  # pages read at most
     _time_limit: float | None = field(default=None, repr=False, compare=False)  # seconds for the whole document
     _deadline: float | None = field(default=None, repr=False, compare=False)  # _now() value when it runs out
+    _progress: Any = field(default=None, repr=False, compare=False)  # heocr.progress.Reporter, when the caller wants to know
     _number_engine: Any = field(default=None, repr=False, compare=False)  # the second reading of numbers (eng)
     _number_error: str | None = field(default=None, repr=False, compare=False)
     _font_codes: dict = field(default_factory=dict, repr=False, compare=False)  # (font, letter) -> code
