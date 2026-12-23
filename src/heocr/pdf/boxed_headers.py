@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 import re
 from statistics import median
 
+from heocr.pdf.headers_above import CLOSE, _lines, _two_languages, _y
 from heocr.pdf.numeric_headers import _body, _number, _pieces, _x
 from heocr.pdf.ocrrows import TableRows
 
@@ -22,7 +23,6 @@ SOLID = 0.8  # of its frame: how much of it a box fills
 COLUMNS = 0.6  # of the number columns have a box of their own over them, at least
 GAPS = 0.3  # of the places over those columns lie in no box, at most: a broken ruling lets a box run out
 HIGHEST = 40.0  # figure heights: a header is no higher than this
-CLOSE = 1.6  # figure heights: lines of one header are no further apart than this
 PHRASES = 2.0  # figure heights: words of a title line further apart than this are two titles
 NEAR = 0.7  # figure heights: edges this near are one line
 
@@ -36,10 +36,6 @@ class _Box:
     first: int = 0  # the columns it stands over
     end: int = 0  # exclusive
     words: list = field(default_factory=list)
-
-
-def _y(word):
-    return (word.bbox[1] + word.bbox[3]) / 2
 
 
 def _boxes(gray, h, bottom, wider=1) -> list[_Box]:
@@ -79,31 +75,6 @@ def _value(text):
     """A figure of the table's body, surely: three digits or more, or a decimal, and no year and no share."""
     return (_number(text) and "%" not in text and not re.fullmatch(r"\D*(19|20)\d\d\D*((19|20)?\d\d\D*)?", text)
             and (len(re.sub(r"\D", "", text)) >= 3 or bool(re.search(r"\d[.,]\d", text))))
-
-
-def _lines(words, h):
-    """A cell's words as text lines, from the top."""
-    lines = []
-    for word in sorted(words, key=_y):
-        if lines and _y(word) - _y(lines[-1][-1]) <= 0.5 * h:
-            lines[-1].append(word)
-        else:
-            lines.append([word])
-    return lines
-
-
-def _two_languages(names, h) -> bool:
-    """Whether column names are given in Hebrew and again in English, on lines of their own. ``names``: the words of each."""
-    def languages(words):
-        found = set()
-        for one in _lines(words, h):
-            text = " ".join(w.text for w in one)
-            hebrew, latin = bool(re.search("[א-ת]", text)), bool(re.search("[A-Za-z]{2}", text))
-            if hebrew != latin:
-                found.add(hebrew)
-        return len(found) == 2
-
-    return sum(map(languages, names)) >= 2
 
 
 def _printed_lines(boxes, h):
@@ -157,77 +128,6 @@ def _title(words, edges, h):
 def recover(table: TableRows, gray, rtl: bool, others=()) -> TableRows | None:
     """The table with the header its printed boxes give, or None. Fine rulings can have gaps: a second look makes them wider."""
     return next((found for wider in (1, 2) if (found := _recover(table, gray, rtl, others, wider)) is not None), None)
-
-
-def with_lines_above(table: TableRows, others, rtl: bool) -> TableRows | None:
-    """The table with the lines of its header that were left above it, where no box says so: lines close above one another,
-    each phrase over one column only, and names for most columns between them. A title runs over several columns."""
-    places = table.cell_boxes
-    n = len(places[0])
-    bounds = sorted(places[0])
-    edges = [b[0] for b in bounds] + [bounds[-1][2]]
-    cut = _body(table.rows)
-    figures: list[list] = [[] for _ in range(n)]
-    for row in table.rows[cut:]:
-        for k, cell in enumerate(row):
-            figures[n - 1 - k if rtl else k].extend(w for piece in cell for w in piece.words if _number(w.text))
-    if cut > 3 or sum(len(column) >= 3 for column in figures) < 3:
-        return None
-    h = median(w.bbox[3] - w.bbox[1] for column in figures for w in column)
-    centres = [median(map(_x, f)) if len(f) >= 3 else (a + b) / 2 for f, a, b in zip(figures, edges, edges[1:])]
-    inside = [w for row in table.rows[: cut + 1] for cell in row for piece in cell for w in piece.words]
-    top = min(w.bbox[1] for w in inside)
-    sources = {id(w): line for line in others for w in line.words}
-    above = _lines([w for line in others for w in line.words if _y(w) < top and edges[0] - 2 * h <= _x(w) <= edges[-1] + 2 * h], h)
-    taken = []
-    for words in reversed(above):
-        if top - max(w.bbox[3] for w in words) > CLOSE * h:
-            break
-        phrases: list[list] = []
-        for w in sorted(words, key=lambda w: w.bbox[0]):
-            if phrases and w.bbox[0] - max(x.bbox[2] for x in phrases[-1]) <= NEAR * h:
-                phrases[-1].append(w)
-            else:
-                phrases.append([w])
-        cells: list[list] = [[] for _ in range(n)]
-        for phrase in phrases:
-            left, right = phrase[0].bbox[0], max(w.bbox[2] for w in phrase)
-            if sum(left < x < right for x in centres) > 1:
-                break
-            k = min(range(n), key=lambda i: abs(centres[i] - (left + right) / 2))
-            cells[k].extend(phrase)
-        else:
-            top = min(w.bbox[1] for w in words)
-            taken.append((words, cells))
-            continue
-        break
-    while taken and sum(map(bool, taken[-1][1])) < 2:  # one phrase on top can be a short title
-        taken.pop()
-    if not taken or len({k for _, cells in taken for k in range(n) if cells[k]}) < max(3, n / 2):
-        return None
-    # The names are wrapped, each at its own heights: one cell for each column, down to the first figures.
-    names: list[list] = [[] for _ in range(n)]
-    for _, cells in taken:
-        for k, words in enumerate(cells):
-            names[k].extend(words)
-    for row in table.rows[:cut]:
-        for k, cell in enumerate(row):
-            for piece in cell:
-                names[n - 1 - k if rtl else k].extend(piece.words)
-                sources.update((id(w), piece.line) for w in piece.words)
-    top, low = min(w.bbox[1] for words, _ in taken for w in words), places[cut][0][1]
-    order = range(n - 1, -1, -1) if rtl else range(n)
-    if _two_languages(names, h):  # each printed line is a row, as in ``_printed_lines``
-        tops = [min(w.bbox[1] for w in words) for words, _ in reversed(taken)] + [places[0][0][1]]
-        rows = [[_pieces([cells[k]] if cells[k] else [], sources) for k in order] for _, cells in reversed(taken)] + table.rows
-        boxes = [[[edges[k], a, edges[k + 1], b] for k in order] for a, b in zip(tops, tops[1:])] + places
-    else:
-        rows = [[_pieces(_lines(names[k], h), sources) for k in order], *table.rows[cut:]]
-        boxes = [[[edges[k], top, edges[k + 1], low] for k in order], *places[cut:]]
-    placed = {id(w) for words, _ in taken for w in words}
-    # A line that also holds a note beside the table is not the table's: the reader keeps the rest of it (``ocrrows.lines_left``).
-    used = {id(line) for line in others if line.words and all(id(w) in placed for w in line.words)}
-    return replace(table, rows=rows, cell_boxes=boxes, lines=[*(line for line in others if id(line) in used), *table.lines])
 
 
 def _first_figures(rows):

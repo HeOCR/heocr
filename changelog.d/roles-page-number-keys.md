@@ -1,1 +1,0 @@
-- **Footers like "- 3 -" or "עמוד 3 מתוך 8" keep their role on scanned pages.** Page roles need a margin line to repeat from page to page, and a page number counted as the same on every page only when it stood alone at either end of the line. Now a number in dashes, and a "3 מתוך 8", "3 of 8" or "3/8" count, is the same on every page too.

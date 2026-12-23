@@ -1823,15 +1823,19 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     table_flags = sorted({f for t in tables if not t.rows for f in t.flags if f == "table_grid_unresolved"})
     if not tables and "text_layer_is_ocr" in flags and not layer.sideways and not page.get_rotation():
         # Someone's OCR over a scan: the rulings are in the image (an outside retest's light-ruled forms).
-        from heocr.pdf.ocrlayertables import image_tables
+        from heocr.pdf.ocrlayertables import image_tables, mark_ink, text_grids
         from heocr.pdf.table_edges import faint_forms, recover
 
         image, scale = _render(page)
         tables, image_flags = image_tables(page, lambda _: (image, scale))
         if not tables and (extra := faint_forms(image, scale, doc, index, width, height)):
-            from heocr.pdf.ocrlayertables import mark_ink
-
             tables, image_flags = mark_ink(image.convert("L"), scale, extra)
+        light, left_out = text_grids(image.convert("L"), scale, tables, text.atoms)
+        if light:
+            light, image_flags = mark_ink(image.convert("L"), scale, light)
+            tables = tables + light
+        if left_out:
+            table_flags = table_flags + ["table_grid_unresolved"]
         tables.extend(recover(image.convert("L"), scale, tables, built.lines, doc, index, width, height))
         table_flags = table_flags + image_flags
     if doc._table_proposer is not None:
@@ -3435,7 +3439,30 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         if handwriting_page.read_notebook(doc, image, record, scale, notebook):
             return
     before = copy.deepcopy(signals), list(flags)
-    abstained = _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options) == 0
+    tried = {}  # what the handwriting routes said of the page before print tried its other turns
+
+    def handwriting_first() -> bool:
+        """Whether the handwriting routes take the page as it stands, asked before print reads it in three more turns: the
+        page would be read as handwriting after them too, and they cost more than the handwriting reading itself. Only for
+        a page the manuscript gate accepted and whose ink runs across it; what the routes say when they leave the page to
+        print is kept for the end, so they are not asked twice."""
+        if not judged_manuscript or not orientation.lines_run_across(image.convert("L")):
+            return False
+        printed = doc.pages[-1]
+        found = copy.deepcopy(printed.signals), list(printed.flags)
+        if judged:
+            handwriting_page.reconsider(doc, image, scale, first, before, text.chars_total)
+        handwriting_page.reconsider_manuscript(doc, image, scale, first, before, text.chars_total, dict(gated["hw_page_auto"]))
+        tried["page"], tried["routed"] = printed, len(doc.pages) == first[2] + 1 and doc.pages[-1] is not printed
+        if not tried["routed"]:
+            tried["said"] = copy.deepcopy(printed.signals), list(printed.flags)
+            _put_back(printed, found)
+        return tried["routed"]
+
+    abstained = _ocr_page_print(doc, index, page, width, height, page_class, signals, text, flags, rendered,
+                                handwriting_first=handwriting_first, **options) == 0
+    if tried.get("routed"):
+        return
     degrees = _hw_page_turn(doc, first, image, abstained, automatic, manuscript)
     hw_image = orientation.turned(image, degrees) if degrees else image
     turned = {"turned": degrees} if degrees else {}  # an upright page is reconsidered exactly as before
@@ -3447,6 +3474,9 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         gated = {}
         judged_manuscript = (manuscript is not None and "form_registration" not in signals
                              and handwriting_page.with_page_reader(doc, manuscript, handwriting_page.gate, hw_image, gated))
+    if tried and not degrees and doc.pages[-1] is tried["page"]:  # the page stands as it did when they were asked
+        _put_back(tried["page"], tried["said"])
+        return
     if judged:
         handwriting_page.reconsider(doc, hw_image, scale, first, before, text.chars_total, **turned)
     if judged_manuscript:
@@ -3456,6 +3486,13 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
         _unquarter_records(doc, first[0], first[1], index, degrees, (image.width / scale, image.height / scale))
         doc.pages[-1].signals["hw_page_turn_degrees"] = degrees
         doc.pages[-1].flags.append("hw_page_turned")
+
+
+def _put_back(page: Page, said: tuple[dict, list]) -> None:
+    """Give a page the signals and flags in ``said``, in the objects it has."""
+    page.signals.clear()
+    page.signals.update(said[0])
+    page.flags[:] = said[1]
 
 
 def _hw_page_turn(doc: Document, first, image, abstained: bool, automatic: bool, manuscript) -> int:
@@ -3481,10 +3518,11 @@ def _hw_page_turn(doc: Document, first, image, abstained: bool, automatic: bool,
 
 
 def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-                    rendered=None, **options) -> int | None:
+                    rendered=None, *, handwriting_first=None, **options) -> int | None:
     """Read a page by OCR; when it does not read well as it stands, try it on its side and on its head, and read it
     again the way one of those turns reads far better (``heocr.ocr.orientation``). Returns the turn taken, 0 when the
-    turns were tried and none read far better, None when they were not tried."""
+    turns were tried and none read far better, None when they were not tried. ``handwriting_first`` is asked before the turns
+    are tried; when it has taken the page, they are not."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     asked = (doc._ocr_settings or {}).get("try_turns")
     route = copy.deepcopy(doc._route)
@@ -3512,6 +3550,8 @@ def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, 
             flags = flags + ["render_dpi_reduced"]
     if sideways:
         turn = sideways, orientation.turned(rendered[0], sideways), None
+    elif handwriting_first is not None and handwriting_first():
+        return None
     else:
         progress.stage(doc, "ocr")  # whole-page readings again, after the lines were counted to their end
         turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc), components=doc.components)
@@ -3578,6 +3618,7 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
     least, against = _pieces_gate(doc)
     if pieces is not None and (sure >= least
                                and _letters_by_sureness(pieces[0]) * against >= _letters_by_sureness(doc.blocks[first_block:])
+                               or _pointed_pieces_fuller(doc, pieces, doc.blocks[first_block:])
                                or _on_end(doc.blocks[first_block:]) >= ON_END > _on_end(pieces[0])):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
     elif (pieces is not None and sure >= least and turn is None and not late_rows
@@ -3606,6 +3647,28 @@ def _pieces_gate(doc: Document) -> tuple[float, float]:
     if (doc._ocr_settings or {}).get("model") == "heocr_pointed":
         return POINTED_PIECES_MIN_CONFIDENCE, POINTED_PIECES_AGAINST
     return PIECES_MIN_CONFIDENCE, PIECES_AGAINST
+
+
+def _pointed_pieces_fuller(doc: Document, pieces, ordinary) -> bool:
+    """Whether a photo of pointed print keeps its reading by pieces, whatever confidence Tesseract gave it: niqqud makes Tesseract
+    unsure of words it reads right, and a blurred page read right by pieces counted no sure letter at all. Where the pointed line
+    reader found marks in the pieces, or the pointed model read them with marks, all letters are compared, sure or not. A table
+    only the ordinary reading has keeps that one, and so do as many letters it is sure of as the pieces hold at all."""
+    from heocr.ocr.routes import POINTED_MIN_DENSITY, point_density
+
+    blocks, _, pages = pieces
+    if not pages or not ("ocr_pointed_lines" in pages[-1].signals or (doc._ocr_settings or {}).get("model") == "heocr_pointed"
+                         and point_density("\n".join(block.text for block in blocks))[1] >= POINTED_MIN_DENSITY):
+        return False
+    if sum(block.kind == "table" for block in blocks) < sum(block.kind == "table" for block in ordinary):
+        return False
+    letters = _all_letters(blocks)
+    return letters * PIECES_AGAINST >= _all_letters(ordinary) and letters > _letters_by_sureness(ordinary)
+
+
+def _all_letters(blocks) -> int:
+    return sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
+               for block in blocks)
 
 
 def _photo_unsure(doc: Document, index: int, first_block: int, first_page: int) -> None:
@@ -4215,8 +4278,9 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     running = {id(line) for line in found.running_columns([[*line.bbox, line] for line in lines], doc._rtl, level.lean)} if OCR_TABLE_ROWS else set()
     place(level.rows())
     columns = page_columns(lines, scale, doc._rtl) if OCR_TABLE_ROWS and not doc._photo else [lines]
+    head = []
     if OCR_TABLE_ROWS and len(columns) == 1:
-        columns = verse_columns(lines, scale, doc._rtl, rules)
+        columns = verse_columns(lines, scale, doc._rtl, rules, head)
     found_tables = [with_header_lines(table_rows([line for line in column if id(line) not in running], scale, doc._rtl, cell_lines=True,
                                                  rulings=rules),
                                       column, doc._rtl) if OCR_TABLE_ROWS else []
@@ -4231,10 +4295,12 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                 sidebars[id(tables[i])] = sidebar
     place(level.boxes)
     found_tables[0] += closed
-    parts = []  # a table splits its page column: what is above it, the table, what is below
+    in_tables = {id(line) for tables in found_tables for table in tables for line in table.lines}
+    head = [line for line in head if id(line) not in in_tables]  # a running head over two columns is read before both
+    parts = [[[*line.bbox, line] for line in head]] if head else []  # a table splits its page column: what is above it, the table, what is below
     for column, tables in zip(columns, found_tables):
         tables.sort(key=lambda t: t.bbox[1])
-        held = {id(line) for table in tables
+        held = {id(line) for line in head} | {id(line) for table in tables
                 for line in (*(panels[id(table)].lines if id(table) in panels else table.lines), *sidebars.get(id(table), ()))}
         rest = [[*line.bbox, line] for line in column if id(line) not in held]
         for table in tables:
@@ -4475,7 +4541,7 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
 def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
                    quarter_turn, route_probed):
     """Take one supported full-page numeric grid, otherwise leave ordinary table detection in charge."""
-    from heocr.pdf import numeric_grid
+    from heocr.pdf import numeric_grid, numeric_wraps
 
     dpi = round(scale * 72)
     gray, stripped, angle = numeric_grid.prepare(image, dpi)
@@ -4525,6 +4591,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         if time_up(doc):
             return False
     table, rtl = refined or found
+    table = numeric_wraps.join(table) or table
     headers = None
     if settings.get("numeric_headers", True):
         from heocr.pdf.numeric_headers import recover

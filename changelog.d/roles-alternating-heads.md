@@ -1,1 +1,0 @@
-- **Running heads that alternate between facing pages are headers on both sides.** On scanned pages a margin line must repeat on half the pages to be a header. A book's title on even pages and the chapter's on odd ones each fall just short of that, so one or both stayed body. A line found on one side only is now measured against that side's pages.

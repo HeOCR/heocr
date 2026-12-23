@@ -4,8 +4,7 @@ import unittest
 from PIL import Image, ImageDraw
 
 from heocr.ocr.tesseract import OcrLine, OcrWord
-from heocr.pdf.boxed_headers import recover, with_lines_above
-from heocr.pdf.numeric_headers import _in_order
+from heocr.pdf.boxed_headers import recover
 from heocr.pdf.ocrrows import Piece, TableRows, lines_left
 
 EDGES = [0, 120, 220, 320, 420, 520]  # a column of row names, then four of figures
@@ -86,15 +85,6 @@ class BoxedHeadersTest(unittest.TestCase):
                 table, page, _ = sheet([([(170, "Homes"), (270, "sold")], 78), *HEADER[1:]], rtl=rtl, group=False)
                 self.assertNotIn("Homes sold", [text(c) for c in recover(table, page, rtl).rows[0]])  # two names, a gap apart
 
-    def test_a_line_in_two_languages_keeps_the_order_of_each(self):
-        def read(*items):  # from left to right on the page
-            return " ".join(w.text for w in _in_order(line([(60 * k, text) for k, text in enumerate(items, 1)], 0).words))
-
-        self.assertEqual(read("Start", "of", "month(1)", "חודש(1)", "תחילת"), "Start of month(1) תחילת חודש(1)")
-        self.assertEqual(read("List", "of", "חנויות", "קטנות", "בעיר"), "בעיר קטנות חנויות List of")
-        self.assertEqual(read("Over", "5", "km", 'ק"מ', "5", "מעל"), 'Over 5 km מעל 5 ק"מ')
-        self.assertEqual(read("1990", "2000"), "1990 2000")
-
     def test_header_lines_left_outside_the_table_come_in(self):
         table, page, others = sheet(HEADER, inside=False)
         title = line([(250, "Title")], 20)
@@ -160,52 +150,9 @@ class BoxedHeadersTest(unittest.TestCase):
             self.assertEqual([text(c) for c in out.rows[1]][:: -1 if rtl else 1], ["Place", "חדש", "ישן", "Rent", "Price"])
             self.assertEqual({sum(out.spans.get((r, k), 1) for k in range(len(row))) for r, row in enumerate(out.rows)}, {5})
 
-    def test_names_in_two_languages_above_a_table_without_boxes_keep_their_lines(self):
-        header = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 116),
-                  ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 134)]
-        for rtl in (False, True):
-            table, _, others = sheet(header, inside=False, rtl=rtl, boxes=False)
-            out = with_lines_above(table, others, rtl)
-            self.assertEqual([[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[:2]],
-                             [["", "בתים", "דירות", "שכירות", "מחיר"], ["", "Homes", "Flats", "Rent", "Price"]])
-            self.assertEqual(out.rows[2:], table.rows)
-            self.assertTrue(all(b < d for row in out.cell_boxes for _, b, _, d in row))
-
     def test_without_boxes_nothing_changes(self):
         table, page, _ = sheet(HEADER, boxes=False)
         self.assertIsNone(recover(table, page, False))
-
-    def test_wrapped_names_above_a_table_without_boxes_come_in(self):
-        # Each name is centred at its own height, so lines of neighbours stand half a line apart.
-        header = [([(170, "Homes"), (370, "Rent")], 100), ([(60, "Place"), (270, "Old")], 108), ([(170, "sold"), (370, "paid")], 118),
-                  ([(270, "homes")], 126), ([(170, "new")], 136)]
-        for rtl in (False, True):
-            table, page, others = sheet(header, inside=False, rtl=rtl, boxes=False)
-            out = with_lines_above(table, [line([(180, "Homes"), (212, "by"), (244, "place"), (290, "today")], 78), *others], rtl)
-            self.assertEqual([text(c) for c in out.rows[0]][:: -1 if rtl else 1], ["Place", "Homes/sold/new", "Old/homes", "Rent/paid", ""])
-            self.assertIs(out.rows[1], table.rows[0])
-            self.assertEqual(len(out.lines), len(table.lines) + len(others))
-
-    def test_a_note_beside_the_column_names_stays_in_the_text(self):
-        for rtl in (False, True):
-            header = [([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price"), (600, "Sheet"), (650, "12")], 116),
-                      ([(170, "new"), (270, "new"), (370, "paid"), (470, "asked")], 134)]
-            table, _, others = sheet(header, inside=False, rtl=rtl, boxes=False)
-            out = with_lines_above(table, others, rtl)
-            self.assertEqual([text(c) for c in out.rows[0]][:: -1 if rtl else 1], ["", "Homes/new", "Flats/new", "Rent/paid", "Price/asked"])
-            note, = lines_left([*others, *table.lines], out)
-            self.assertEqual((note.text, len(note.confidences), note.words), ("Sheet 12", 2, others[0].words[-2:]))
-            self.assertEqual(note.bbox, [note.words[0].bbox[0], note.words[0].bbox[1], note.words[1].bbox[2], note.words[1].bbox[3]])
-            self.assertEqual(len(others[0].words), 6)
-            self.assertEqual(lines_left(others, table), others)
-
-    def test_a_title_or_text_above_a_table_is_no_header(self):
-        table, page, _ = sheet(HEADER, inside=False, boxes=False)
-        title = line([(180, "Homes"), (222, "sold"), (252, "by"), (286, "place")], 140)
-        self.assertIsNone(with_lines_above(table, [title], False))
-        self.assertIsNone(with_lines_above(table, [line([(270, "2024")], 140)], False))
-        far = line([(60, "Place"), (170, "New"), (270, "Old"), (370, "Rent")], 60)
-        self.assertIsNone(with_lines_above(table, [far], False))
 
 
 if __name__ == "__main__":

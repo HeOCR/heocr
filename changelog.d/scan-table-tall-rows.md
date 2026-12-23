@@ -1,1 +1,0 @@
-- **Scans: tables whose only full rules are around the header.** When the ruled part of a table is just its header, or its whole body stands in one ruled row, the detected table now takes its place and the body's lines become rows, its figures columns. Such tables came out as a few huge cells, or as a header with loose text below it.

@@ -1,1 +1,0 @@
-- **PDFs read from several threads are read correctly.** PDFium is not thread-safe, so `extract` called from several threads could return an empty or wrong document without an error. PDFs in one process are now read one at a time, OCR included, and the wait is not part of `time_limit`; use processes to read PDFs in parallel. Single-threaded output is the same.
