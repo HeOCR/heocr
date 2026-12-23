@@ -73,7 +73,7 @@ from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
 from heocr.pdf.ocrmargins import attach_margin_numbers
 from heocr.pdf.ocrorder import order_across_disjoint_gaps
 from heocr.pdf.ocrpanels import TextPanels, headed_panels
-from heocr.pdf.ocrrows import (TableRows, page_columns, place_column_lists, split_table_sidebar, table_rows, verse_columns,
+from heocr.pdf.ocrrows import (TableRows, lines_left, page_columns, place_column_lists, split_table_sidebar, table_rows, verse_columns,
                                with_header_lines)
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
 from heocr.pdf.ocrpixel import recover_pixel_lines
@@ -4529,14 +4529,14 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     if settings.get("numeric_headers", True):
         from heocr.pdf.numeric_headers import recover
 
-        headers = recover(table, gray, rtl, lambda: time_up(doc))
+        held = {id(line) for line in table.lines}
+        headers = recover(table, gray, rtl, lambda: time_up(doc), [line for line in result.lines if id(line) not in held])
         if time_up(doc):
             return False
         if headers is not None:
             table = headers
-    taken = {id(line) for line in table.lines}
     top = min(line.bbox[1] for line in table.lines)
-    other = [line for line in result.lines if id(line) not in taken]
+    other = lines_left(result.lines, table)
     before = [line for line in other if line.bbox[1] < top]
     after = [line for line in other if line.bbox[1] >= top]
     read = _ocr_blocks(doc, index, engine, OcrResult(before), scale)
