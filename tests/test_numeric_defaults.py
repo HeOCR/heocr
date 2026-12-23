@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw
 import heocr
 from heocr import models
 from heocr.cli import _parser
+from heocr.contract import Page
 from heocr.pdf import numeric_grid, numeric_lattice
 from tests.synth.numeric_scan import header_sheet, numeric_sheet
 from tests.test_numeric_lattice import linear
@@ -100,6 +101,32 @@ class DefaultGridTest(unittest.TestCase):
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         self.assertIn("ocr_numeric_lattice", doc.pages[0].flags)
         self.assertNotIn("ocr_photo_pieces", doc.pages[0].flags)
+
+    def test_painted_bands_and_few_numbers_make_a_sheet_of_a_scan_only(self):
+        page, result = header_sheet()
+        stream = BytesIO()
+        page.convert("RGB").save(stream, "PDF", resolution=300)
+        engine = Mock(lang="heb", psm=3, version="invented", route=None, failures=0)
+        engine.recognize.return_value = result
+
+        def by_camera(doc, index, page, width, height, page_class, *rest, **options):
+            doc.pages.append(Page(index, width, height, page_class, "ocr", {}, {}, []))
+
+        for photo in (False, True):
+            with (
+                patch("heocr.pdf.reader.engine_for", return_value=engine),
+                patch("heocr.pdf.reader._photo_in_pdf", return_value=(page, 300 / 72) if photo else None),
+                patch("heocr.pdf.reader._taken_by_camera", return_value=photo),
+                patch("heocr.pdf.reader._ruled_straight", return_value=False),
+                patch("heocr.pdf.reader._ocr_page_as_found", side_effect=by_camera) if photo
+                else patch("heocr.pdf.scantables.page_boxes", return_value=[]),
+                patch("heocr.ocr.table_turns.numeric_turn", return_value=0) as probe,
+                patch("heocr.pdf.reader.short_for_ink", return_value=(True, .5)),
+                patch("heocr.pdf.reader.unread_ink_beside_bands", return_value=(False, .01)),
+            ):
+                doc = heocr.extract(stream.getvalue(), check_numbers=False)
+            self.assertEqual([call.kwargs["sparse"] for call in probe.call_args_list], [not photo])
+            self.assertEqual([b.kind for b in doc.blocks if "ocr_numeric_grid" in b.flags], [] if photo else ["table"])
 
     def test_disable_grammar_alone(self):
         doc, _ = self.read(ocr_numeric_headers=False)

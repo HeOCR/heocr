@@ -53,9 +53,11 @@ class TableTurnTest(unittest.TestCase):
         weak = [result(count=5, confidence=60)] * 3
         for first, expected in ((result(count=4), 0), (result(count=3), None)):
             engine.recognize.side_effect = [first] + [result(count=1, confidence=46)] * 3
-            self.assertEqual(table_turns.numeric_turn(engine, image, 300, lambda: False), expected)
+            self.assertEqual(table_turns.numeric_turn(engine, image, 300, lambda: False, sparse=True), expected)
         engine.recognize.side_effect = [result(count=5)] + weak  # better, but not twice as good
-        self.assertIsNone(table_turns.numeric_turn(engine, image, 300, lambda: False))
+        self.assertIsNone(table_turns.numeric_turn(engine, image, 300, lambda: False, sparse=True))
+        engine.recognize.side_effect = [result(count=4)] + [result(count=1, confidence=46)] * 3
+        self.assertIsNone(table_turns.numeric_turn(engine, image, 300, lambda: False))  # not asked to
 
     def test_the_sample_is_taken_beside_a_painted_band(self):
         image = Image.new("L", (1600, 1600), 255)
@@ -121,7 +123,7 @@ class TableTurnTest(unittest.TestCase):
         self.assertFalse(table_turns.numbers_stand([Mock(kind="text", cells=[])]))
 
     def test_a_sure_turn_is_read_again_unless_the_page_stands(self):
-        def probe(engine, image, dpi, stop, sure=None):
+        def probe(engine, image, dpi, stop, sure=None, sparse=False):
             sure.append(270)
 
         body = BytesIO()

@@ -3589,7 +3589,7 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
             sheet_flags = flags + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
             doc._photo = False
             if _automatic_sheet(doc, index, engine, image, scale, width, height, page_class,
-                                {**signals, "render_dpi": round(scale * 72, 1)}, text, sheet_flags):
+                                {**signals, "render_dpi": round(scale * 72, 1)}, text, sheet_flags, scan=False):
                 return
             doc._photo = True
     with _own_line_reader(doc, page_class, signals) as select_line_reader:
@@ -4516,8 +4516,9 @@ def _flag_blocks_at(doc: Document, first: int, box, flag: str) -> None:
 
 
 def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
-                     quarter_turn=0, route_probed=False):
-    """Try a single dense sheet without committing its turn to the ordinary fallback."""
+                     quarter_turn=0, route_probed=False, scan=True):
+    """Try a single dense sheet without committing its turn to the ordinary fallback. ``scan``: not a page that the photo reader
+    takes otherwise. That one reads the tables of such pages well, so there a sheet needs all the evidence."""
     from heocr.pdf.numeric_grid import candidate
     from heocr.ocr.table_turns import numeric_turn
 
@@ -4526,7 +4527,7 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
     signals = dict(signals)
     if not quarter_turn and not (doc._ocr_settings or {}).get("table_turns"):
         sure: list[int] = []
-        quarter_turn = numeric_turn(engine, image, round(72 * scale), lambda: time_up(doc), sure)
+        quarter_turn = numeric_turn(engine, image, round(72 * scale), lambda: time_up(doc), sure, sparse=scan)
         doc._sheet_turn = sure[0] if sure else 0  # read by ``_ocr_page_print`` when no sheet comes of it
         if quarter_turn is None:
             return False
@@ -4536,11 +4537,11 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
             signals["ocr_page_turn_degrees"] = quarter_turn
     return not time_up(doc) and _numeric_sheet(
         doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
-        quarter_turn, route_probed)
+        quarter_turn, route_probed, scan)
 
 
 def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
-                   quarter_turn, route_probed):
+                   quarter_turn, route_probed, scan=True):
     """Take one supported full-page numeric grid, otherwise leave ordinary table detection in charge."""
     from heocr.pdf import numeric_grid, numeric_wraps
 
@@ -4568,7 +4569,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
 
     # Use the original ink for coverage. A ruling removed in the probe must not hide missing text.
     short, outside = short_for_ink(gray, result)
-    if short:
+    if short and scan:
         short, outside = unread_ink_beside_bands(gray, result, dpi)
     if short:
         return False
