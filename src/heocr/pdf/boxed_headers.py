@@ -125,7 +125,12 @@ def _printed_lines(boxes, h):
         cells = [(box, [w for w in words if owner[id(w)] is box]) for box in boxes]
         if any(len(_lines(ws, h)) > 1 for _, ws in cells) or out and y - out[-1][0] < NEAR * h:
             return None
-        out.append((y, [(box, ws) for box, ws in cells if ws or box.top < y < box.bottom]))
+        named = [k for box, ws in cells if ws for k in range(box.first, box.end)]
+        if len(named) != len(set(named)):
+            return None  # words of one line in two boxes of one column, one above the other
+        # Beside a ruling the line's middle can lie in the box above the words: the box that holds them has the column.
+        out.append((y, [(box, ws) for box, ws in cells
+                        if ws or box.top < y < box.bottom and not set(named) & set(range(box.first, box.end))]))
     return out
 
 

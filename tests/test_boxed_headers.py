@@ -150,6 +150,16 @@ class BoxedHeadersTest(unittest.TestCase):
                 self.assertTrue(all(a < c and b < d for row in out.cell_boxes for a, b, c, d in row))
                 self.assertEqual(lines_left([*others, *table.lines], out), [])
 
+    def test_a_printed_line_beside_a_ruling_has_one_cell_for_each_column(self):
+        # The ruling under the group's title is at 100: "New" and "Old" stand just under it, the names beside them just above.
+        header = [([(60, "יישוב"), (180, "בתים"), (380, "שכירות"), (470, "מחיר")], 76), ([(180, "חדש"), (280, "ישן")], 96),
+                  ([(60, "Place"), (380, "Rent"), (470, "Price")], 91), ([(180, "New"), (280, "Old")], 122)]
+        for rtl in (False, True):
+            table, page, _ = sheet(header, rtl=rtl)
+            out = recover(table, page, rtl)
+            self.assertEqual([text(c) for c in out.rows[1]][:: -1 if rtl else 1], ["Place", "חדש", "ישן", "Rent", "Price"])
+            self.assertEqual({sum(out.spans.get((r, k), 1) for k in range(len(row))) for r, row in enumerate(out.rows)}, {5})
+
     def test_names_in_two_languages_above_a_table_without_boxes_keep_their_lines(self):
         header = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 116),
                   ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 134)]
