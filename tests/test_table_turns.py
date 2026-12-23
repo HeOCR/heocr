@@ -4,7 +4,7 @@ from io import BytesIO
 import unittest
 from unittest.mock import Mock, patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 import heocr
 from heocr.cli import _parser
@@ -46,6 +46,27 @@ class TableTurnTest(unittest.TestCase):
                          [result(confidence=10)] * 3 + [result("words")], [OcrUnavailable("offline")]):
             engine.recognize.side_effect = readings
             self.assertEqual(table_turns.table_turn(engine, image, 300, lambda: False), 0)
+
+    def test_few_numbers_keep_a_page_that_reads_far_better_as_it_stands(self):
+        engine = Mock(hebrew_page=None)
+        image = numeric_sheet()
+        weak = [result(count=5, confidence=60)] * 3
+        for first, expected in ((result(count=4), 0), (result(count=3), None)):
+            engine.recognize.side_effect = [first] + [result(count=1, confidence=46)] * 3
+            self.assertEqual(table_turns.numeric_turn(engine, image, 300, lambda: False), expected)
+        engine.recognize.side_effect = [result(count=5)] + weak  # better, but not twice as good
+        self.assertIsNone(table_turns.numeric_turn(engine, image, 300, lambda: False))
+
+    def test_the_sample_is_taken_beside_a_painted_band(self):
+        image = Image.new("L", (1600, 1600), 255)
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((100, 100, 1500, 400), fill=20)
+        for y in range(900, 1400, 50):
+            for x in range(200, 1400, 60):
+                draw.rectangle((x, y, x + 24, y + 26), outline=0, width=4)
+        patch_image = table_turns._patch(image, 0, 200)
+        self.assertLess(sum(patch_image.histogram()[:128]), .3 * patch_image.width * patch_image.height)
+        self.assertGreater(sum(patch_image.histogram()[:128]), 0)
 
     def test_automatic_probe_distinguishes_upright_from_abstention(self):
         engine = Mock(hebrew_page=None)

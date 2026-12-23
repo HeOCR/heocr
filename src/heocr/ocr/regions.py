@@ -176,6 +176,51 @@ def short_for_ink(image, result) -> tuple[bool, float]:
     return outside >= SHORT_INK_MIN_PX and share >= SHORT_INK_SHARE, round(share, 4)
 
 
+SOLID_PT = 5.0  # points: ink this thick both ways is a painted band or box, not a letter's stroke
+SOLID_LETTERS_PT = 16.0  # points: light letters this wide at most, set in a painted band, are still in the band
+
+
+def painted_bands(gray, dpi: float):
+    """The solid dark areas of a grey page image (a table's dark title row), the light letters in them included: white on
+    black, on a small copy of the page. None when it has none."""
+    from PIL import Image, ImageFilter
+
+    step = max(1, round(dpi / 75))
+    small = gray.resize((max(1, gray.width // step), max(1, gray.height // step)), Image.Resampling.BOX)
+    per_pt = small.width / gray.width * dpi / 72
+
+    def odd(points):
+        return max(3, 2 * round(points * per_pt / 2) + 1)
+
+    thick, letters = odd(SOLID_PT), odd(SOLID_LETTERS_PT)
+    solid = small.point(lambda v: 255 if v < INK_LEVEL else 0).filter(ImageFilter.MinFilter(thick))
+    if not solid.getbbox():
+        return None
+    return (solid.filter(ImageFilter.MaxFilter(thick))
+            .filter(ImageFilter.MaxFilter(letters)).filter(ImageFilter.MinFilter(letters)))
+
+
+def unread_ink_beside_bands(image, result, dpi: float) -> tuple[bool, float]:
+    """``short_for_ink`` for a page with painted bands: the paint is not text that was missed. Inside a band the light
+    letters are the ink, so a title that no line covers still counts."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    gray = image.convert("L")
+    bands = painted_bands(gray, dpi)
+    if bands is None:
+        return short_for_ink(gray, result)
+
+    def whole(mask):
+        return np.asarray(mask.resize(gray.size, Image.Resampling.NEAREST)) > 0
+
+    dark = np.asarray(gray) < INK_LEVEL
+    # A band's own ragged edge is neither: just outside it dark, just inside it light.
+    marks = np.where(whole(bands), whole(bands.filter(ImageFilter.MinFilter(3))) & ~dark,
+                     dark & ~whole(bands.filter(ImageFilter.MaxFilter(3))))
+    return short_for_ink(Image.fromarray(np.where(marks, 0, 255).astype(np.uint8)), result)
+
+
 SKEW_MAX_DEG = 3.0  # skew searched within this many degrees either way
 SKEW_STEP_DEG = 0.1
 SKEW_MIN_DEG = 0.3  # a smaller skew is left alone: OCR and ruling detection cope with it

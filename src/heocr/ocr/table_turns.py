@@ -5,8 +5,11 @@ from __future__ import annotations
 import re
 
 from heocr.ocr.orientation import turned
+from heocr.ocr.regions import painted_bands
 from heocr.ocr.tesseract import OcrUnavailable
 
+NUMBERS = 8  # in the sample of a page: enough to say which way it stands ...
+UPRIGHT_NUMBERS, UPRIGHT_TIMES = 4, 2.0  # ... and so are these few of a sparse table, when the page reads this many times better as it stands
 SURE_TIMES = 1.7  # a sideways turn that reads this many times better than the next best is sure, however few its numbers ...
 SURE_SCORE = 300.0  # ... when it reads at least this well ...
 STANDING_NUMBERS = 8  # ... and the page as it stands has fewer cells than this that are numbers ...
@@ -53,13 +56,18 @@ def projection(image):
     return max(horizontal, vertical)[1], horizontal[0], vertical[0]
 
 
-def _patch(image, angle):
+def _patch(image, angle, dpi=300):
+    """The densest part of the page. A painted band is no text: next to it the numbers would never be looked at."""
     import numpy as np
-    from PIL import Image
+    from PIL import Image, ImageFilter
 
     gray = image.convert("L")
     size = 16
-    density = np.asarray(gray.point(lambda v: 255 if v < 150 else 0).resize((size, size), Image.Resampling.BOX)).copy()
+    letters = gray
+    if (bands := painted_bands(gray, dpi)) is not None:
+        letters = gray.copy()
+        letters.paste(255, mask=bands.filter(ImageFilter.MaxFilter(3)).resize(gray.size))
+    density = np.asarray(letters.point(lambda v: 255 if v < 150 else 0).resize((size, size), Image.Resampling.BOX)).copy()
     density[[0, -1]] = 0
     density[:, [0, -1]] = 0
     windows = np.lib.stride_tricks.sliding_window_view(density, (5, 7)).sum(axis=(2, 3))
@@ -102,7 +110,7 @@ def numeric_turn(engine, image, dpi, stop, sure: list[int] | None = None) -> int
     if not bands:
         return None
     angle, horizontal, vertical = bands
-    patch = _patch(image, angle)
+    patch = _patch(image, angle, dpi)
     scores = []
     previous = engine.hebrew_page
     try:
@@ -124,4 +132,6 @@ def numeric_turn(engine, image, dpi, stop, sure: list[int] | None = None) -> int
     score, count, degrees = scores[0]
     if sure is not None and degrees % 180 and score >= max(SURE_SCORE, SURE_TIMES * scores[1][0]):
         sure.append(degrees)
-    return degrees if count >= 8 and score > 1.15 * scores[1][0] and not stop() else None
+    supported = (count >= NUMBERS and score > 1.15 * scores[1][0]
+                 or not degrees and count >= UPRIGHT_NUMBERS and score > UPRIGHT_TIMES * scores[1][0])
+    return degrees if supported and not stop() else None

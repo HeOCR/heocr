@@ -51,6 +51,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     paper_level,
     photo_skew_angle,
     short_for_ink,
+    unread_ink_beside_bands,
     skew_angle,
     text_marks,
     text_rows,
@@ -4489,6 +4490,8 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
 
     # Use the original ink for coverage. A ruling removed in the probe must not hide missing text.
     short, outside = short_for_ink(gray, result)
+    if short:
+        short, outside = unread_ink_beside_bands(gray, result, dpi)
     if short:
         return False
     first, first_unread = len(doc.blocks), len(doc.unread)
