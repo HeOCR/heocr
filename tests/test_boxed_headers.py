@@ -116,7 +116,7 @@ class BoxedHeadersTest(unittest.TestCase):
     def test_a_title_in_two_languages_keeps_each_to_its_own_edge(self):
         two = [(130, "Homes"), (180, "sold"), (430, "בתים"), (480, "שנמכרו")]
         for words, expected, spans in ((two, ["Homes sold", "", "", "", "בתים שנמכרו"], {}),
-                                       ([*two, (300, "2024")], ["Homes sold", "2024", "בתים שנמכרו"], {(0, 1): 3}),
+                                       ([*two, (300, "2024")], ["Homes sold", "", "2024", "", "בתים שנמכרו"], {}),
                                        ([(230, "Homes"), (280, "sold")], ["Homes sold"], {(0, 0): 5})):
             table, page, _ = sheet([(words, 20), *HEADER])
             out = recover(table, page, False)

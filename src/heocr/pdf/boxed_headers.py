@@ -124,7 +124,7 @@ def _language(words) -> int:
 def _title(words, edges, h, both):
     """A line above the header, as (first, end, words). One phrase is the table's title and stands over all its columns;
     where the titles are given in two languages (``both``), it is one of a pair and keeps to the cell it stands at. Of several, the outer two are captions at the table's edges (the title in each of two languages), each in the cell it
-    stands at; what is printed between them stands over the columns in between."""
+    stands at; what is printed between them does so too where they are in two languages, or else stands over the columns in between."""
     n = len(edges) - 1
     phrases = _phrases(words, h)
     if len(phrases) == 1 and both:
@@ -134,7 +134,12 @@ def _title(words, edges, h, both):
     if len(phrases) == 1:
         return [(0, n, words)]
     inner = [w for phrase in phrases[1:-1] for w in phrase]
-    between = [(1, n - 1, inner)] if inner else [(k, k + 1, []) for k in range(1, n - 1)]
+    if inner and n > 2 and both:  # a number or a word between the two titles: the cell it stands at has it
+        middle = (min(w.bbox[0] for w in inner) + max(w.bbox[2] for w in inner)) / 2
+        at = min(n - 2, max(1, bisect_right(edges, middle) - 1))
+        between = [(k, k + 1, inner if k == at else []) for k in range(1, n - 1)]
+    else:
+        between = [(1, n - 1, inner)] if inner else [(k, k + 1, []) for k in range(1, n - 1)]
     return [(0, 1, phrases[0]), *between, (n - 1, n, phrases[-1])]
 
 
