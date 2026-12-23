@@ -7,7 +7,8 @@ along its centre, and a wide one is **shading**, never a ruling. Word shades eac
 each line of text inside it, with its own rectangle, so shading edges taken as rulings split
 a cell of two text lines into two rows and gave columns that were not there. A grid drawn as
 one path, as thin filled rectangles, or as stroked cell boxes all yield the same lines, and
-collinear pieces are merged.
+collinear pieces are merged. A border drawn as a filled shape around the grid, as browsers draw
+rounded ones, closes the grid where its own lines run to that shape.
 
 **The grid.** Intersecting horizontal and vertical lines form a table. Its distinct line
 positions give rows and columns. A cell boundary exists where a ruling covers most of that
@@ -276,7 +277,9 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
                                   if (part := (max(s[0], x0), max(s[1], y0), min(s[2], x1), min(s[3], y1))) and part[0] < part[2] and part[1] < part[3]]
     vertical = _merge(vertical)
     horizontal.extend(_cut_edges(cut, _merge(horizontal), vertical))
-    return _merge(horizontal + _shaded_rows(shades, vertical)), vertical
+    horizontal = _merge(horizontal + _shaded_rows(shades, vertical))
+    ends, sides = _filled_border(shades, horizontal, vertical)
+    return (_merge(horizontal + ends), _merge(vertical + sides)) if ends else (horizontal, vertical)
 
 
 def _shown(rules: list[Rule], low: float, high: float, start: float, end: float) -> list[Rule]:
@@ -308,6 +311,43 @@ def _shaded_rows(shades, vertical: list[Rule]) -> list[Rule]:
 
     return [Rule(y, x0, x1) for x0, y0, x1, y1 in shades
             if on_column(x0, y0, y1) and on_column(x1, y0, y1) for y in (y0, y1)]
+
+
+def _filled_border(shades, horizontal: list[Rule], vertical: list[Rule]) -> tuple[list[Rule], list[Rule]]:
+    """The outer lines of a grid whose border is a filled shape and not a line: a ring, a box behind the table, or its
+    shadow, as browsers draw rounded and mixed borders. The shape alone says nothing, since cards, charts and highlights
+    are filled too. It is a border where the grid fills it: column lines run from its top to its bottom, and a row line
+    runs across it, or stops short of it by the same small space on both sides. The column lines may break off only over
+    a merged row between two row lines: elsewhere the shape is a background behind several tables, and closing it would
+    join them."""
+    ends: list[Rule] = []
+    sides: list[Rule] = []
+    for x0, y0, x1, y1 in {tuple(round(v, 1) for v in shade) for shade in shades}:
+        if x1 - x0 <= 2 * MIN_GAP or y1 - y0 <= 2 * MIN_GAP:
+            continue
+        rows = [h for h in horizontal if y0 + MIN_GAP < h.pos < y1 - MIN_GAP and abs((h.start - x0) - (x1 - h.end)) <= THIN_FILL
+                and -THIN_FILL <= h.start - x0 <= 2 * MIN_GAP]
+        columns = [v for v in vertical if x0 + MIN_GAP < v.pos < x1 - MIN_GAP and v.start >= y0 - THIN_FILL and v.end <= y1 + THIN_FILL]
+        if not rows or not columns:
+            continue
+        top, bottom = min(v.start for v in columns), max(v.end for v in columns)
+        if top - y0 > THIN_FILL or y1 - bottom > THIN_FILL or _broken(columns, [h.pos for h in rows]):
+            continue
+        left, right = min(h.start for h in rows), max(h.end for h in rows)
+        ends += [Rule(top, left, right), Rule(bottom, left, right)]
+        sides += [Rule(left, top, bottom), Rule(right, top, bottom)]
+    return ends, sides
+
+
+def _broken(columns: list[Rule], rows: list[float]) -> bool:
+    """Whether column lines, taken together, stop and start again anywhere but around a merged row."""
+    reached = None
+    for rule in sorted(columns, key=lambda v: v.start):
+        if reached is not None and rule.start - reached > THIN_FILL and not all(
+                any(abs(end - row) <= THIN_FILL for row in rows) for end in (reached, rule.start)):
+            return True
+        reached = rule.end if reached is None else max(reached, rule.end)
+    return False
 
 
 def _filled(points, height, horizontal, vertical, shades=None) -> None:
