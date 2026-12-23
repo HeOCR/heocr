@@ -129,6 +129,15 @@ class HeadersAboveTest(unittest.TestCase):
             self.assertEqual([t for t in rows[0] if t], ["Area", "Homes", "Flats"])
             self.assertEqual(out.rows[3:], table.rows)
 
+    def test_a_title_in_another_language_does_not_make_the_names_two(self):
+        header = [([(420, "דירות")], 96), ([(220, "בתים"), (420, "Flats")], 116),
+                  ([(60, "Place"), (170, "Newest"), (270, "Oldest"), (370, "Newest"), (470, "Oldest")], 136)]
+        for rtl in (False, True):
+            table, others = sheet(header, rtl=rtl)
+            out = with_lines_above(table, others, rtl)
+            self.assertEqual([text(c) for c in out.rows[0]][:: -1 if rtl else 1], ["Place", "Newest", "Oldest", "Newest", "Oldest"])
+            self.assertEqual(lines_left(others, out), others[:2])
+
     def test_a_row_of_figures_above_the_names_is_not_theirs(self):
         names = [(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")]
         total = [(60, "Total"), *((170 + 100 * k, f"9,00{k}") for k in range(4))]

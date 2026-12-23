@@ -149,6 +149,10 @@ def with_lines_above(table: TableRows, others, rtl: bool) -> TableRows | None:
             continue
         break
 
+    def drop_title():
+        while taken and sum(map(bool, taken[-1][1])) < 2:  # one phrase on top can be a short title
+            taken.pop()
+
     def joined():
         names: list[list] = [[] for _ in range(n)]
         for _, cells in taken:
@@ -161,10 +165,10 @@ def with_lines_above(table: TableRows, others, rtl: bool) -> TableRows | None:
                     sources.update((id(w), piece.line) for w in piece.words)
         return names
 
+    drop_title()  # first: a title is no sign of names in two languages
     if heading is not None and not _two_languages(joined(), h):  # with a row for each printed line a heading joins no name
         taken = taken[:heading]
-    while taken and sum(map(bool, taken[-1][1])) < 2:  # one phrase on top can be a short title
-        taken.pop()
+    drop_title()
     if not taken or len({k for _, cells in taken for k in range(n) if cells[k]}) < max(3, n / 2):
         return None
     # The names are wrapped, each at its own heights: one cell for each column, down to the first figures.
