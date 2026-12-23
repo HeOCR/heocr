@@ -128,6 +128,15 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 
 The release wheel bundles the four Tesseract recognizers of the routes (`heocr_modern_measured`, the default; `heocr_phist_measured`, old print; `heocr_literature`; `heocr_pointed`), the photo text detector (`ppocrv5_mobile_det`), the flattener of photographed sheets (`uvdoc_flat_int8`), the line reader of scans (`heocr_lines_modern`, off with `--no-ocr-line-reader`), the line reader of old, pointed and literary print (`heocr_lines_print`) and the handwriting line reader (`heocr_lines_handwriting`); nothing else is bundled. The GitHub install has none of them: with Tesseract and Hebrew language data installed, the default OCR (the same model in Python and on the command line) falls back to stock `heb`, the CLI warns, and the record includes `routed_model_unavailable` (`bundled_model_unavailable` for a model asked for by name); photos get `photo_detector_unavailable` (or `sheet_flattener_unavailable` when only the flattener is missing), and scans read with the default recognizer but without the line reader `line_reader_unavailable`. Old, literary and pointed print (`old-print`, `modern-literature`, `pointed`) needs its model and a line reader of its own; both are in the release wheel (pointed print's own line reader is a download, `heocr --download-model pointed`); without the reader the record has `print_line_reader_unavailable`. Use `ocr_model="heb"` or `--ocr-model heb` to select stock explicitly. Verify any niqqud against the source. These settings affect OCR only.
 
+Two readers are downloads, not part of the wheel. **Before you work offline (`HF_HUB_OFFLINE=1`) or set a time limit, and again after each upgrade,** run these once with a network connection:
+
+```bash
+heocr --download-model heocr-reader-table-v1.2   # cells of scanned tables (16.9 MB)
+heocr --download-model pointed                   # print with vowel marks (18.3 MB)
+```
+
+When a document needed one and it is missing, `producer.missing_readers` in the record names it and gives its command. Install it and read the document again before you judge the result.
+
 TXT (`doc.text`, `-f text`, `.txt`), Markdown (`doc.markdown`, `-f markdown`, `.md`), DOCX (`heocr.write_docx`, `-f docx`, `.docx`), and the tables alone as XLSX (`heocr.write_xlsx`, `-f xlsx`, `.xlsx`) or CSV (`doc.tables_csv()`, `-f csv`, `.csv`) work with the GitHub install. DOCX creates an editable Word view. Keep JSON for the full record.
 
 ## Copy-paste recipes

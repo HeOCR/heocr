@@ -512,7 +512,7 @@ class CellReadingTest(unittest.TestCase):
 class TableReaderScope(unittest.TestCase):
     def setUp(self):
         self.engine = SimpleNamespace(lang="heocr_modern_measured")
-        self.doc = SimpleNamespace(_ocr_settings={"line_reader": True}, _ocr_engines={}, _crnn=None, components={})
+        self.doc = SimpleNamespace(_ocr_settings={"line_reader": True}, _ocr_engines={}, _crnn=None, components={}, flags=[])
 
     def test_scoped_and_cached(self):
         original = self.doc._crnn = SimpleNamespace(sha256=models.LINE_READER.sha256)

@@ -319,6 +319,20 @@ def other_files() -> dict[str, ReleasedModel]:
                                                  HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX)}
 
 
+# Readers that are downloads of their own, by the document flag that says one was needed and is not here.
+_READERS_BY_FLAG = {
+    "table_line_reader_unavailable": (TABLE_LINE_READER, TABLE_LINE_READER.public_id),
+    "pointed_line_reader_unavailable": (POINTED_LINE_READER, "pointed"),
+    "pointed_line_reader_outdated": (POINTED_LINE_READER, "pointed"),
+}
+
+
+def missing_readers(flags) -> list[dict[str, str]]:
+    """The readers a document needed and did not find, by its flags: each one's name and the command that installs it."""
+    found = {reader.public_id: f"heocr --download-model {name}" for flag, (reader, name) in _READERS_BY_FLAG.items() if flag in flags}
+    return [{"name": name, "install": command} for name, command in found.items()]
+
+
 def files_for(name: str) -> tuple[str, ...]:
     """The files to download for a model or a kind of print (``old-print``, ``modern-literature``, ``pointed``): the Tesseract model, and
     the line reader that goes with it unless the wheel has it. In Python: ``for name in files_for("old-print"): download(name)``."""
