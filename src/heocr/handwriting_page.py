@@ -51,6 +51,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Literal, Protocol, Sequence
 
+from heocr import progress
 from heocr.contract import Block, Document, Line, Page, Unread, time_up
 
 SEGMENTERS = ("kraken-blla", "kraken-own", "heocr", "ruled")
@@ -676,12 +677,14 @@ def _notify(done: int, total: int, text: str) -> None:
             pass
 
 
-def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> PageReading:
-    """Segment one page image and read each line with ``reader`` (``read(image) -> (text, confidence)``)."""
+def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count=lambda total: None) -> PageReading:
+    """Segment one page image and read each line with ``reader`` (``read(image) -> (text, confidence)``). ``count(total)`` gives
+    what to call with the number of lines handled so far, or None (``heocr.progress.lines``)."""
     started = time.perf_counter()
     lines = segmenter.segment(image)
     page = PageReading(lines_detected=len(lines), seconds_segment=time.perf_counter() - started)
     _notify(0, len(lines), "")
+    tell = count(len(lines))
     gray = image.convert("L")
     started = time.perf_counter()
     # A guided segmenter can sample along a curved baseline instead of masking a box.
@@ -690,6 +693,8 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> Pa
     if getattr(segmenter, "name", None) == "kraken-own" and hasattr(type(reader), "read_manuscript"):
         read = reader.read_manuscript
     for index, line in enumerate(lines):
+        if tell is not None:
+            tell(index)
         if stop():
             page.lines_unread_time.extend(lines[index:])
             break
@@ -710,6 +715,9 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False) -> Pa
             continue
         page.lines.append(LineReading(line, " ".join(text.split()), confidence))
         _notify(index + 1, len(lines), page.lines[-1].text)
+    else:
+        if tell is not None:
+            tell(len(lines))
     page.seconds_read = time.perf_counter() - started
     return page
 
@@ -762,7 +770,8 @@ class HandwritingPageReader:
             return None
         if time_up(doc) or (sheet.image.width > sheet.image.height and sheet.image.width ** 2 > MAX_RENDER_PIXELS):
             return None
-        reading = read_lines(sheet.image, self.segmenter, self.reader, stop=lambda: time_up(doc))
+        reading = read_lines(sheet.image, self.segmenter, self.reader, stop=lambda: time_up(doc),
+                             count=lambda total: progress.lines(doc, total))
         if not reading.read:
             return None
         boxes = []
@@ -835,7 +844,8 @@ class HandwritingPageReader:
                 memo, self.memo = self.memo, None
                 segmenter = (_Segmented(self.segmenter, memo[1]) if memo is not None and memo[0] == _image_key(image)
                              else self.segmenter)
-                reading = read_lines(image, segmenter, self.reader, stop=lambda: time_up(doc))
+                reading = read_lines(image, segmenter, self.reader, stop=lambda: time_up(doc),
+                                     count=lambda total: progress.lines(doc, total))
                 boxes = [_bbox(r.line, image.size) for r in reading.read]
             else:
                 reading, boxes = flat
