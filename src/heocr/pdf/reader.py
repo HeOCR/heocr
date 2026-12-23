@@ -1087,6 +1087,10 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
                 rtl = line.direction == "rtl"
                 lead = rtl and bool(lines) and repairs.continues_latin(lines[-1].text)
                 rebuilt, _, _ = logical_text(line.atoms, rtl, lead, punctuation=punctuation, brackets=brackets, ltr=not rtl)
+                if rebuilt != text and not rtl:  # a right-to-left list of Latin references
+                    punctuation.clear()
+                    brackets.clear()
+                    rebuilt, _, _ = logical_text(line.atoms, True, punctuation=punctuation, brackets=brackets)
                 if rebuilt != text:
                     punctuation.clear()
                     brackets.clear()

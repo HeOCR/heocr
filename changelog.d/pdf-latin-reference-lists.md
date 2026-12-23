@@ -1,0 +1,1 @@
+- **PDF text layers: a list of English references in a Hebrew paragraph is read in its order.** `Elm v. Oak; Ash v. Fir` was read as `Ash v. Fir ;Elm v. Oak`, and `באתר ynet, 14 במאי` as `באתר 14, ynet במאי`. Output changes only where a comma or semicolon touches the text on its right and has its space on the left; formulas and marks inside a bracket pair stay as they were.

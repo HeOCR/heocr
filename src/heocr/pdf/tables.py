@@ -148,7 +148,12 @@ class CellRepairs:
                 brackets: dict[int, str] = {}
                 ltr = line.direction == "ltr"
                 lead = not ltr and n > 0 and repairs.continues_latin(built[n - 1].text)
-                if logical_text(line.atoms, True, lead, punctuation=seen, brackets=brackets, ltr=ltr)[0] == text:
+                rebuilt = logical_text(line.atoms, True, lead, punctuation=seen, brackets=brackets, ltr=ltr)[0]
+                if rebuilt != text and ltr:  # a right-to-left list of Latin references
+                    seen.clear()
+                    brackets.clear()
+                    rebuilt = logical_text(line.atoms, True, punctuation=seen, brackets=brackets)[0]
+                if rebuilt == text:
                     text, changes = repairs.pdf_bidi_punctuation(text, {i: ch for i, ch in seen.items() if ch in repairs.PDF_SIGN_PAIRS})
                     self.punctuation.update(changes)
                     text, changes = repairs.pdf_bidi_brackets(text, brackets)
