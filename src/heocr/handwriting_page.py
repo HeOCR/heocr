@@ -43,6 +43,7 @@ Ordinary Hebrew OCR compares ruled responses by default. Other page segmenters a
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import math
 import re
@@ -832,6 +833,26 @@ class HandwritingPageReader:
                 self.segmenter, self.reader, self.load_failed = None, None, True
 
     def read(self, doc, image, *, mapped_only=False) -> tuple[str, list]:
+        """Read a page. While ``doc._hw_kept`` holds a dictionary, a finished reading is kept there, and the same image asked
+        for again with the same settings is answered from it."""
+        kept = getattr(doc, "_hw_kept", None)
+        if kept is None:
+            return self._read(doc, image, mapped_only=mapped_only)
+        page = _image_key(image)
+        noted = getattr(self.reader, "entropy", None)  # what a competing reading notes of each line (``handwriting_compete``)
+        found = kept.get((page, self.config, mapped_only))
+        if found is not None and not time_up(doc):
+            status, readings, self.last, self.lines_unread, self.rectification, self.segmenter, notes = found
+            if noted is not None:
+                noted.extend(notes)
+            return status, copy.deepcopy(readings)
+        status, readings = self._read(doc, image, mapped_only=mapped_only)
+        if not time_up(doc):  # loading the models can have changed ``config``
+            kept[page, self.config, mapped_only] = (status, copy.deepcopy(readings), self.last, self.lines_unread,
+                                                    self.rectification, self.segmenter, list(noted or ()))
+        return status, readings
+
+    def _read(self, doc, image, *, mapped_only=False) -> tuple[str, list]:
         from heocr.ocr.regions import MAX_RENDER_PIXELS
         from heocr.ocr.tesseract import OcrLine
 

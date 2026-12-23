@@ -349,6 +349,19 @@ def cache_dir() -> Path:
     return user_cache_dir() / "models"
 
 
+def older_pointed_reader_here() -> bool:
+    """Whether an earlier release's pointed line reader is in the download cache. It is never used: it tells that this user
+    chose to install the pointed reader, so its successor is fetched when a page needs it."""
+    current = f"{POINTED_LINE_READER.public_id}{POINTED_LINE_READER.suffix}"
+    family = POINTED_LINE_READER.public_id.rpartition("-v")[0]
+    try:
+        return any(path.name != current and path.is_file()
+                   for pattern in (f"{family}-v*{POINTED_LINE_READER.suffix}", f"{POINTED_LINE_READER.name}{POINTED_LINE_READER.suffix}")
+                   for path in cache_dir().glob(pattern))
+    except OSError:
+        return False
+
+
 def sha256_of(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:

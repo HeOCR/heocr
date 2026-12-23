@@ -50,6 +50,7 @@ class HandwritingBeforeTurnsTest(unittest.TestCase):
               patch("heocr.handwriting_page.load_segmenter", return_value=FakeSegmenter(LINES)),
               patch("heocr.handwriting_page.load_line_reader", return_value=reader),
               patch("heocr.handwriting_compete.compete", return_value=None),
+              patch("heocr.pdf.reader._print_look", return_value=None),  # tests/test_handwriting_look.py
               patch("heocr.pdf.reader._ocr_page_kept", side_effect=kept),
               patch("heocr.pdf.reader.engine_for", return_value=Mock(psm=3)),
               patch("heocr.ocr.orientation.best_turn", side_effect=lambda engine, image, *args, **kwargs: (
