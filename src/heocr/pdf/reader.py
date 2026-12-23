@@ -4541,7 +4541,7 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
 def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
                    quarter_turn, route_probed):
     """Take one supported full-page numeric grid, otherwise leave ordinary table detection in charge."""
-    from heocr.pdf import numeric_grid
+    from heocr.pdf import numeric_grid, numeric_wraps
 
     dpi = round(scale * 72)
     gray, stripped, angle = numeric_grid.prepare(image, dpi)
@@ -4591,6 +4591,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         if time_up(doc):
             return False
     table, rtl = refined or found
+    table = numeric_wraps.join(table) or table
     headers = None
     if settings.get("numeric_headers", True):
         from heocr.pdf.numeric_headers import recover
