@@ -67,10 +67,15 @@ class NoBorder(unittest.TestCase):
     def test_column_lines_without_a_row_line_across(self):
         self.assertEqual(self.border((99, 99, 501, 191), rows=[Rule(130, 100, 350)]), ([], []))
 
-    def test_only_an_end_that_a_column_line_reaches(self):
-        ends, sides = self.border((99, 69, 501, 191))  # a title band above the columns stays outside
-        self.assertEqual([r.pos for r in ends], [190])
-        self.assertEqual([(r.start, r.end) for r in sides], [(130, 190), (130, 190)])
+    def test_column_lines_that_stop_short_of_an_end(self):
+        self.assertEqual(self.border((99, 69, 501, 191)), ([], []))
+        self.assertEqual(self.border((99, 99, 501, 700)), ([], []))  # a menu bar on top of a page-size background
+
+    def test_row_lines_that_stop_short_of_both_sides(self):
+        ends, sides = self.border((94, 99, 506, 191))
+        self.assertEqual([(r.pos, r.start, r.end) for r in ends], [(100, 100, 500), (190, 100, 500)])
+        self.assertEqual([r.pos for r in sides], [100, 500])
+        self.assertEqual(self.border((94, 99, 501, 191)), ([], []))  # short of one side only
 
     def test_background_behind_two_tables(self):
         rows = [Rule(130, 100, 500), Rule(160, 100, 500)]

@@ -316,28 +316,26 @@ def _shaded_rows(shades, vertical: list[Rule]) -> list[Rule]:
 def _filled_border(shades, horizontal: list[Rule], vertical: list[Rule]) -> tuple[list[Rule], list[Rule]]:
     """The outer lines of a grid whose border is a filled shape and not a line: a ring, a box behind the table, or its
     shadow, as browsers draw rounded and mixed borders. The shape alone says nothing, since cards, charts and highlights
-    are filled too. It is a border where the grid fills it: a row line runs across all of it, and a column line runs to
-    its top or bottom. Only an end that a column line reaches is closed. The column lines must also run on from one end to
-    the other, except over a merged row between two row lines: where they break off, the shape is a background behind
-    several tables, and closing it would join them."""
+    are filled too. It is a border where the grid fills it: column lines run from its top to its bottom, and a row line
+    runs across it, or stops short of it by the same small space on both sides. The column lines may break off only over
+    a merged row between two row lines: elsewhere the shape is a background behind several tables, and closing it would
+    join them."""
     ends: list[Rule] = []
     sides: list[Rule] = []
     for x0, y0, x1, y1 in {tuple(round(v, 1) for v in shade) for shade in shades}:
         if x1 - x0 <= 2 * MIN_GAP or y1 - y0 <= 2 * MIN_GAP:
             continue
-        rows = [h for h in horizontal if y0 + MIN_GAP < h.pos < y1 - MIN_GAP and abs(h.start - x0) <= THIN_FILL and abs(h.end - x1) <= THIN_FILL]
-        if not rows:
-            continue
+        rows = [h for h in horizontal if y0 + MIN_GAP < h.pos < y1 - MIN_GAP and abs((h.start - x0) - (x1 - h.end)) <= THIN_FILL
+                and -THIN_FILL <= h.start - x0 <= 2 * MIN_GAP]
         columns = [v for v in vertical if x0 + MIN_GAP < v.pos < x1 - MIN_GAP and v.start >= y0 - THIN_FILL and v.end <= y1 + THIN_FILL]
-        top, bottom = min((v.start for v in columns), default=y1), max((v.end for v in columns), default=y0)
-        if _broken(columns, [h.pos for h in rows]):
+        if not rows or not columns:
+            continue
+        top, bottom = min(v.start for v in columns), max(v.end for v in columns)
+        if top - y0 > THIN_FILL or y1 - bottom > THIN_FILL or _broken(columns, [h.pos for h in rows]):
             continue
         left, right = min(h.start for h in rows), max(h.end for h in rows)
-        closed = [Rule(end, left, right) for end, edge in ((top, y0), (bottom, y1)) if abs(end - edge) <= THIN_FILL]
-        if closed:
-            ends += closed
-            reach = [h.pos for h in rows] + [rule.pos for rule in closed]
-            sides += [Rule(x, min(reach), max(reach)) for x in (left, right)]
+        ends += [Rule(top, left, right), Rule(bottom, left, right)]
+        sides += [Rule(left, top, bottom), Rule(right, top, bottom)]
     return ends, sides
 
 
