@@ -4828,6 +4828,8 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
             table = headers
     top = min(line.bbox[1] for line in table.lines)
     other = lines_left(result.lines, table)
+    # Last, so that the words left out change no row, column or heading, and do not come back as text.
+    table, thin = numeric_grid.without_thin_words(table, gray)
     before = [line for line in other if line.bbox[1] < top]
     after = [line for line in other if line.bbox[1] >= top]
     read = _ocr_blocks(doc, index, engine, OcrResult(before), scale)
@@ -4838,6 +4840,8 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     block, = blocks
     block.direction = "rtl" if rtl else "ltr"
     block.flags.append("ocr_numeric_grid")
+    if thin:
+        block.ocr["thin_words_dropped"] = thin
     doc.blocks.append(block)
     read += chars + _ocr_blocks(doc, index, engine, OcrResult(after), scale)
     flags = flags + ["ocr_tables", "ocr_numeric_grid"]
