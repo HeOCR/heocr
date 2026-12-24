@@ -5,6 +5,8 @@ PDF page: ruled tables cell by cell (D3e), ink accounting, the number model for 
 
 - **Pages:** every frame of a TIFF is a page, in file order. An animated GIF is read as its
   first frame only, and says so (``image_frames_skipped``): its frames are animation, not pages.
+  A phone photo can hold a second picture of the same view, such as the brightness map of an HDR
+  photo (Pillow's "MPO"). Only its main picture is a page.
 - **Orientation:** EXIF orientation is applied before reading, as a viewer shows the image.
 - **Resolution:** the file's own DPI when it gives one; otherwise the page is flagged ``dpi_assumed``
   (Tesseract's results depend on it) and 300 is assumed, except for a picture with the shape of an
@@ -50,8 +52,13 @@ def _oriented(frame):
     return frame
 
 
+def frame_count(image) -> int:
+    """The frames of an image file, without the extra pictures of the same view that a phone stores in a photo (MPO)."""
+    return 1 if (image.format or "").upper() == "MPO" else getattr(image, "n_frames", 1)
+
+
 def frame_page_count(image) -> int:
-    return getattr(image, "n_frames", 1) if (image.format or "").upper() in ("TIFF", "MPO") else 1
+    return frame_count(image) if (image.format or "").upper() == "TIFF" else 1
 
 
 def _dpi(frame) -> tuple[float, bool]:
@@ -105,7 +112,7 @@ def read_image(body: bytes, doc: Document) -> None:
         doc.unread.append(Unread(scope="document", reason="image_unreadable", detail=f"{type(exc).__name__}: {exc}"[:300]))
         doc.flags.append("not_read")
         return
-    total = getattr(image, "n_frames", 1)
+    total = frame_count(image)
     if doc._handwriting_nc_line and total != 1:
         raise ValueError("handwriting_nc_line needs a single-frame image")
     frames = frame_page_count(image)

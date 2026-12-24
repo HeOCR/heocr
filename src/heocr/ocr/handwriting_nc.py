@@ -768,7 +768,9 @@ class NCLineReader:
         return self.read(image, manuscript=True)
 
     def read(self, image: Image.Image, *, observe_ctc=None, manuscript=False) -> tuple[str, float]:
-        if getattr(image, "n_frames", 1) != 1:
+        from heocr.images import frame_count
+
+        if frame_count(image) != 1:
             raise ValueError("Expected one frame per image")
         image = ImageOps.exif_transpose(image)
         if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):

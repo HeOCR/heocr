@@ -460,7 +460,9 @@ class HandwritingLineReader:
         return out
 
     def read(self, image: Image.Image, *, observe_ctc=None) -> tuple[str, float]:
-        if getattr(image, 'n_frames', 1) != 1:
+        from heocr.images import frame_count
+
+        if frame_count(image) != 1:
             raise ValueError('Expected one frame per image')
         best_score = -1.0
         best = ''
