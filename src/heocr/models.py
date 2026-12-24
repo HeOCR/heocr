@@ -152,8 +152,7 @@ SHEET_FLATTENER = ReleasedModel(
 
 # The line reader of scans of modern documents (heocr.ocr.crnn): HeOCR's own. Tesseract finds the lines, this model reads them.
 # Bundled in the release wheel, like the default recognizer. v1.1 is trained without any image of Rivok Labs' benchmark; v1.0 had seen some.
-# PLACEHOLDER until v1.1 is uploaded: the revision.
-LINE_READER_REVISION = "0" * 40
+LINE_READER_REVISION = "7ca65fcb8852730958cdcaa22084f0a135b40292"
 LINE_READER = ReleasedModel(
     name="heocr_lines_modern", sha256="e046c16fda0c3e34742eb8c97c26761621a1771e260a321ff3771068a0fe0a87", size=16_933_302,
     url=f"https://huggingface.co/HeOCR/heocr-reader-modern/resolve/{LINE_READER_REVISION}/heocr-reader-modern-v1.1.onnx",
