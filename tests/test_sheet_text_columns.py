@@ -1,4 +1,4 @@
-"""Text with many figures on a scan is not taken for a number table, nor into one: a scripted engine, invented text only."""
+"""Two columns of text with many figures on a scan are not taken for a number table: a scripted engine, invented text only."""
 from io import BytesIO
 import unittest
 from unittest.mock import Mock, patch
@@ -36,24 +36,7 @@ def page(kinds):
     return OcrResult(lines)
 
 
-class SheetParagraphsTest(unittest.TestCase):
-    def own(self, kinds):
-        result = page(kinds)
-        table, _ = numeric_grid.reconstruct(result, 960, default_rtl=False)
-        kept = numeric_grid.without_prose(result, table)
-        return None if kept is None else "".join(kinds[int(line.paragraph[1])] for line in kept.lines)
-
-    def test_a_paragraph_below_or_above_leaves_the_table(self):
-        for kinds in ("r" * 12 + "sse", "sse" + "r" * 12, "r" * 12 + "ses", "sess" + "r" * 12 + "ses"):
-            with self.subTest(kinds=kinds):
-                self.assertEqual(self.own(kinds).strip("e"), "r" * 12)
-
-    def test_the_sheet_stays_as_it_is(self):
-        for name, kinds in (("no sentence", "r" * 12), ("a title", "s" + "r" * 12), ("a title and a note", "s" + "r" * 12 + "s"),
-                            ("a crowded row", "r" * 6 + "s" + "r" * 6), ("two tables", "r" * 8 + "sse" + "r" * 8)):
-            with self.subTest(name):
-                self.assertIsNone(self.own(kinds))
-
+class SheetTextColumnsTest(unittest.TestCase):
     def test_two_columns_of_text_are_told_from_a_table(self):
         for name, kinds, expected in (("two columns", "c" * 14, True), ("with titles across them", "s" + "c" * 7 + "s" + "c" * 7, True),
                                       ("a table", "r" * 14, False), ("a table and notes", "r" * 14 + "sse", False),
@@ -88,21 +71,6 @@ class SheetParagraphsTest(unittest.TestCase):
             doc = heocr.extract(stream.getvalue(), check_numbers=False, ocr_try_turns=False)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         return doc
-
-    def test_the_paragraph_is_written_as_text_after_the_table(self):
-        doc = self.read("r" * 12 + "sse")
-        self.assertEqual([block.kind for block in doc.blocks][:2], ["table", "text"])
-        table = doc.blocks[0]
-        self.assertEqual((len(table.cells), len(table.cells[0])), (12, 6))
-        self.assertNotIn("plan", " ".join(cell.text for row in table.cells for cell in row))
-        text = " ".join(block.text for block in doc.blocks if block.kind == "text")
-        self.assertEqual(text.split(), SENTENCE * 2 + SENTENCE[1:3])
-        self.assertIn("ocr_sheet_without_paragraphs", doc.pages[0].flags)
-
-    def test_a_sheet_without_a_paragraph_has_no_such_flag(self):
-        doc = self.read("s" + "r" * 12)
-        self.assertEqual([block.kind for block in doc.blocks], ["table"])
-        self.assertNotIn("ocr_sheet_without_paragraphs", doc.pages[0].flags)
 
 
 if __name__ == "__main__":

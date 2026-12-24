@@ -186,11 +186,10 @@ def direction_features(tokens, numbers, h, width, height):
 _YEAR = re.compile(r"\W*(?:1[89]|20)\d\d(?:\W+\d\d)?\W*")
 
 
-def hebrew_from_the_right(grid, page) -> bool:
+def hebrew_from_the_right(grid, result) -> bool:
     """Whether a page is in Hebrew, but for a stray Latin letter: its table starts at the right then, whatever the model makes
-    of it, unless the years of its rows stand on the left. ``grid``: rows of cells in page order, left to right. ``page``: all
-    that was read, for the table's own words can be few."""
-    words = " ".join(word.text for line in page.lines for word in line.words)
+    of it, unless the years of its rows stand on the left. ``grid``: rows of cells in page order, left to right."""
+    words = " ".join(word.text for line in result.lines for word in line.words)
     hebrew, latin = len(re.findall("[א-ת]", words)), len(re.findall("[A-Za-z]", words))
     if hebrew < HEBREW_LETTERS or latin > LATIN_SHARE * hebrew:
         return False
@@ -439,8 +438,8 @@ def _whole_phrases(items, tokens, row, col, figure, h):
     return col
 
 
-def refine(result, gray, model, stop, page=None):
-    """Return a fitted table or abstain. ``page``: the whole reading, where ``result`` has the table's lines only. The caller retains the existing numeric grid on abstention."""
+def refine(result, gray, model, stop):
+    """Return a fitted table or abstain. The caller retains the existing numeric grid on abstention."""
     width, height = gray.size
     if stop():
         return None
@@ -523,7 +522,7 @@ def refine(result, gray, model, stop, page=None):
         return None
     xx, yy = [left, *map(float, xc), right], [top, *map(float, yc), bottom]
     boxes = [[[a, b, c, d] for a, c in zip(xx, xx[1:])] for b, d in zip(yy, yy[1:])]
-    rtl = rtl or hebrew_from_the_right(grid, page or result)
+    rtl = rtl or hebrew_from_the_right(grid, result)
     if rtl:
         for row, box in zip(grid, boxes):
             row.reverse()

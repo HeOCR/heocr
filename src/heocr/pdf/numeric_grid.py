@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from statistics import median
 
 from heocr.pdf.ocrrows import Piece, TableRows
@@ -180,8 +179,10 @@ WIDE_GAP = 1.5  # figure heights between two words: wider than a space in a sent
 TEXT_SHARE = .5  # of such lines with one wide gap at most: two columns of text, not a table
 
 
-def _wide_lines(table):
-    """The printed lines that lie across a table's columns, by id, with the number of wide gaps in each."""
+def text_columns(table):
+    """Whether a grid was laid over two columns of text with many figures in them, such as lists of parcels.
+
+    Each printed line has one wide gap there, between the columns. A row of a table has more."""
     lines, columns = {}, {}
     for row in table.rows:
         for j, cell in enumerate(row):
@@ -190,55 +191,19 @@ def _wide_lines(table):
                 columns.setdefault(id(piece.line), set()).add(j)
     heights = [word.bbox[3] - word.bbox[1] for line in lines.values() for word in line.words if _number(word.text)]
     if not heights:
-        return {}
-    wide, gap = {}, WIDE_GAP * median(heights)
+        return False
+    gap, wide, text = WIDE_GAP * median(heights), 0, 0
     for key, line in lines.items():
         if len(columns[key]) < WIDE_COLUMNS:
             continue
-        if len(line.words) < WIDE_WORDS:
-            wide[key] = WIDE_COLUMNS - 1  # a row of a narrow table
-            continue
+        wide += 1
         words = sorted(line.words, key=lambda word: word.bbox[0])
         end, gaps = words[0].bbox[2], 0
         for word in words[1:]:
             gaps += word.bbox[0] - end >= gap
             end = max(end, word.bbox[2])
-        wide[key] = gaps
-    return wide
-
-
-def text_columns(table):
-    """Whether a grid was laid over two columns of text with many figures in them, such as lists of parcels.
-
-    Each printed line has one wide gap there, between the columns. A row of a table has more."""
-    gaps = list(_wide_lines(table).values())
-    return len(gaps) >= MIN_ROWS and sum(n <= 1 for n in gaps) >= TEXT_SHARE * len(gaps)
-
-
-def without_prose(result, table):
-    """The OCR lines of a sheet's table alone, when a paragraph above or below it was taken into its grid, or None.
-
-    A row of figures has a wide gap between its columns. A sentence has none, however many columns it lies across.
-    One such line alone can be the table's title or note, so a paragraph takes two of them together."""
-    columns = {}
-    for row in table.rows:
-        for j, cell in enumerate(row):
-            for piece in cell:
-                columns.setdefault(id(piece.line), set()).add(j)
-    gaps = _wide_lines(table)
-    parts, rows = [[]], [0]
-    paragraph = False
-    for line in sorted(result.lines, key=lambda line: line.bbox[1] + line.bbox[3]):
-        if gaps.get(id(line)) == 0:
-            paragraph |= len(parts) > 1 and not rows[-1] and len(parts[-1]) <= 1
-            parts.append([])
-            rows.append(0)
-        else:
-            parts[-1].append(line)
-            rows[-1] += len(columns.get(id(line), ())) >= WIDE_COLUMNS
-    if not paragraph or sorted(rows)[-2] >= MIN_ROWS:  # two tables, or one table with a crowded row
-        return None
-    return replace(result, lines=parts[rows.index(max(rows))])
+        text += len(words) >= WIDE_WORDS and gaps <= 1
+    return wide >= MIN_ROWS and text >= TEXT_SHARE * wide
 
 
 def candidate(image):
