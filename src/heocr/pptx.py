@@ -9,7 +9,8 @@
 - **Reading order by position:** a slide's shapes are grouped into rows (shapes whose vertical
   extents overlap by half the smaller one), rows top to bottom, and within a row right to left
   in an RTL deck (left to right otherwise); a slide whose letters all run one way is read that
-  way in any deck. The title comes first. Groups are ordered the same way
+  way in any deck, boxes numbered 1 to n follow their numbers, and an arrow between two boxes
+  of a row gives that row its direction. The title comes first. Groups are ordered the same way
   inside, with their child coordinates mapped to the slide. A placeholder without its own
   position takes its layout's, then its master's.
 - **Text:** a block per paragraph, with line breaks and fields (slide number, date) kept. The
@@ -67,6 +68,7 @@ FOOTER_TYPES = ("ftr", "dt", "sldNum")
 _STRONG = re.compile(r"[A-Za-zÀ-ɏ֐-ࣿיִ-﷿ﹰ-ﻼ]")
 _RTL_CHAR = re.compile(r"[֐-ࣿיִ-﷿ﹰ-ﻼ]")
 _HEBREW = re.compile(r"[֐-׿]")
+_STEP = re.compile(r"\s*(?:0?(\d{1,2})\s*[.):]?\s*$|0?(\d{1,2})[.)]\s+\S|(?:שלב|step)\s+0?(\d{1,2})\b)", re.IGNORECASE)
 
 # a:buAutoNum schemes: (number renderer, before, after).
 _AUTONUM = {
@@ -369,7 +371,10 @@ def _group_transform(group, outer: Affine | None) -> Affine | None:
 
 
 def reading_order(items: list[_Item], rtl: bool) -> list[_Item]:
-    """Titles first; then rows top to bottom, each right to left in an RTL deck."""
+    """Titles first; then rows top to bottom, each right to left in an RTL deck.
+
+    Numbers and arrows on the slide itself come before the deck: see ``_numbered_rtl`` and ``_arrow_rtl``.
+    """
     titles = [i for i in items if i.placeholder in TITLE_TYPES]
     placed = [i for i in items if i.box is not None and i not in titles]
     unplaced = [i for i in items if i.box is None and i not in titles]
@@ -385,10 +390,85 @@ def reading_order(items: list[_Item], rtl: bool) -> list[_Item]:
                 row.append(item)
                 continue
         rows.append([item])
+    numbered = _numbered_rtl(rows)
+    rtl = rtl if numbered is None else numbered
+    arrows = [(item.box, right) for item in placed if (right := _points_right(item.element)) is not None] if numbered is None else []
     ordered = list(titles)
     for row in rows:
-        ordered += sorted(row, key=lambda i: -i.box[2] if rtl else i.box[0])
+        by_arrow = _arrow_rtl(row, arrows)
+        row_rtl = rtl if by_arrow is None else by_arrow
+        ordered += sorted(row, key=lambda i: -i.box[2] if row_rtl else i.box[0])
     return ordered + unplaced
+
+
+def _step(item: _Item) -> int | None:
+    """The step number a box carries: one line that is a number, or starts with ``2.``, ``2)``, ``Step 2`` or ``שלב 2``."""
+    if item.element is None:
+        return None
+    lines = ("".join(t.text or "" for t in p.iter(A + "t")) for p in item.element.iter(A + "p"))
+    found = [m for line in lines if (m := _STEP.match(line))]
+    return int(next(g for g in found[0].groups() if g)) if len(found) == 1 else None
+
+
+def _numbered_rtl(rows: list[list[_Item]]) -> bool | None:
+    """The direction of the slide's own numbers: boxes numbered exactly 1 to n, three or more, every row running one way."""
+    steps = [[(item.box[0], item.box[2], n) for item in row if (n := _step(item)) is not None] for row in rows]
+    numbers = sorted(n for row in steps for _, _, n in row)
+    if len(numbers) < 3 or numbers != list(range(1, len(numbers) + 1)):
+        return None
+    ways = set()
+    for row in steps:
+        row.sort()
+        for (_, left_end, a), (right_start, _, b) in zip(row, row[1:]):
+            if right_start < left_end:
+                return None  # numbers standing over one another do not say left or right
+            ways.add(a > b)
+    return ways.pop() if len(ways) == 1 else None
+
+
+def _points_right(element) -> bool | None:
+    """Whether an arrow shape, or a line with one arrowhead, points right (True) or left (False); None for anything else."""
+    transform = element.find(P + "spPr/" + A + "xfrm") if element is not None else None
+    if transform is None:
+        return None
+    geometry = element.find(P + "spPr/" + A + "prstGeom")
+    shape = geometry.get("prst") if geometry is not None else None
+    if shape in ("rightArrow", "leftArrow"):
+        across, down = (1.0 if shape == "rightArrow" else -1.0), 0.0
+    elif element.tag == P + "cxnSp" or shape == "line":
+        line = element.find(P + "spPr/" + A + "ln")
+        head, tail = ((end := line.find(A + name)) is not None and end.get("type", "none") != "none" for name in ("headEnd", "tailEnd")) if line is not None else (False, False)
+        extent = transform.find(A + "ext")
+        if head == tail or extent is None:
+            return None
+        across, down = (_num(extent.get(name)) * (1 if tail else -1) for name in ("cx", "cy"))
+    else:
+        return None
+    if transform.get("flipH") in ("1", "true"):
+        across = -across
+    if transform.get("flipV") in ("1", "true"):
+        down = -down
+    turn = math.radians(_num(transform.get("rot")) / 60000)
+    if not math.isfinite(across + down + turn):
+        return None
+    x, y = across * math.cos(turn) - down * math.sin(turn), across * math.sin(turn) + down * math.cos(turn)
+    return x > 0 if abs(x) > 2 * abs(y) else None
+
+
+def _arrow_rtl(row: list[_Item], arrows: list[tuple[tuple[float, float, float, float], bool]]) -> bool | None:
+    """The direction of the arrows standing between neighbouring text boxes of one row, when they all point one way.
+
+    An arrow at a picture, or a time line above or below the boxes, says nothing about the row.
+    """
+    if not arrows:
+        return None
+    texts = sorted((i.box for i in row if any(_STRONG.search(t.text or "") for t in i.element.iter(A + "t"))), key=lambda b: b[0])
+    ways = set()
+    for left, right in zip(texts, texts[1:]):
+        for (x0, y0, x1, y1), points_right in arrows:
+            if left[2] <= (x0 + x1) / 2 <= right[0] and max(left[1], right[1]) <= (y0 + y1) / 2 <= min(left[3], right[3]):
+                ways.add(not points_right)
+    return ways.pop() if len(ways) == 1 else None
 
 
 def _positive_box(item: _Item) -> bool:
