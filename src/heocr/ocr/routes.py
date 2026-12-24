@@ -279,24 +279,26 @@ def detect_print_kind(doc, page_count, read_page) -> None:
     settings = doc._ocr_settings
     if not settings or settings["model"] != model_for(DEFAULT_DOMAIN) or doc.options["ocr"].get("model_route", {}).get("suggestion"):
         return
-    sampled, pages = [], []
     try:
-        for index in pointed_hint.page_indexes(page_count):
-            try:
-                image = read_page(index, print_kind.EDGE)
-                if image is not None:
-                    with image:
-                        found = print_kind.scores(image)
-                    sampled.append(index)
-                    pages.append(found)
-            except (ValueError, EOFError, Image.DecompressionBombError):
-                continue  # the regular reader accounts for unreadable pages
+        print_kind.load()
     except (ImportError, OSError):
         return  # without numpy or the classifier's file the default stands
+    sampled, pages = [], []
+    for index in pointed_hint.page_indexes(page_count):
+        try:
+            image = read_page(index, print_kind.EDGE)
+            if image is not None:
+                with image:
+                    found = print_kind.scores(image)
+                sampled.append(index)
+                pages.append(found)
+        except (OSError, ValueError, EOFError, Image.DecompressionBombError):
+            continue  # the regular reader accounts for unreadable pages
     domain = print_kind.choose(pages)
     if domain is None or _released_model_missing(model_for(domain), include_downloads=True):
         return
     settings["model"] = model_for(domain)
+    doc.components["print_kind:heocr_print_kind.npz"] = f"sha256:{print_kind.SHA256}"
     doc._print_evidence = {"model": model_for(domain), "sampled_pages": sampled,
                            "book_pages": sum(print_kind.page_kind(found) == "book" for found in pages)}
 

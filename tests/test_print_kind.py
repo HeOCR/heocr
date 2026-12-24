@@ -75,6 +75,7 @@ class RouteTest(TestCase):
             self.assertEqual(doc._ocr_settings['model'], model)
             record = routes.fixed_record(doc, model)
             self.assertEqual((record['reason'], record['requested']), ('book_print', 'heocr_modern_measured'))
+            self.assertEqual(doc.components['print_kind:heocr_print_kind.npz'], f'sha256:{print_kind.SHA256}')
             self.assertEqual((record['sampled_pages'], record['book_pages']), ([0], 1))
 
     def test_three_pages_at_most_are_looked_at(self):
@@ -97,8 +98,15 @@ class RouteTest(TestCase):
             doc, _ = self.read([OLD])
         self.assertTrue(doc._pointed_pass)
 
+    def test_an_unreadable_page_does_not_stop_the_choice(self):
+        doc, _ = self.read([OSError('broken page'), OLD, OLD], pages=3)
+        self.assertEqual(doc._ocr_settings['model'], 'heocr_phist_measured')
+        self.assertEqual(doc._print_evidence['sampled_pages'], [1, 2])
+
     def test_without_the_classifier_the_default_stands(self):
-        doc, _ = self.read(OSError('no file'))
+        with patch('heocr.ocr.print_kind.load', side_effect=OSError('no file')):
+            doc, looked = self.read([OLD])
+        looked.assert_not_called()
         self.assertEqual(doc._ocr_settings['model'], 'heocr_modern_measured')
 
     def test_without_the_book_model_the_default_stands(self):

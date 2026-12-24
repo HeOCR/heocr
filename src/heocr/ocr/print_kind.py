@@ -62,7 +62,8 @@ def pieces(image, most: int = PIECES) -> list:
 
 
 @lru_cache(maxsize=1)
-def _weights() -> dict:
+def load() -> dict:
+    """The classifier's weights; OSError where its file is missing or is not the released one."""
     from io import BytesIO
 
     import numpy as np
@@ -118,11 +119,14 @@ def scores(image) -> list[tuple[float, float]]:
     found = pieces(image)
     if len(found) < MIN_PIECES:
         return []
-    weights = _weights()
-    out = []
+    weights = load()
+    out, against = [], 0
     for piece in found:
         modern, literature, old = _forward(_shown(piece), weights)
         out.append((float(np.logaddexp(literature, old) - modern), float(old - literature)))
+        against += out[-1][0] <= 0
+        if len(found) - against < BOOK_SHARE * len(found):  # no book any more, whatever the other pieces say: they count as modern
+            return out + [(-CLIP, 0.0)] * (len(found) - len(out))
     return out
 
 
