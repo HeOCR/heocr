@@ -4732,22 +4732,25 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     from heocr.ocr.crnn import table_document
 
     table_doc = table_document(doc, engine)
-    blocks, chars = _ocr_row_tables(table_doc, index, engine, [table], scale, gray if table_doc is not doc else None)
-    block, = blocks
-    block.direction = "rtl" if rtl else "ltr"
-    block.flags.append("ocr_numeric_grid")
-    doc.blocks.append(block)
+    tables = numeric_grid.two_lists(table)
+    blocks, chars = _ocr_row_tables(table_doc, index, engine, tables, scale, gray if table_doc is not doc else None)
+    for block in blocks:
+        block.direction = "rtl" if rtl else "ltr"
+        block.flags.append("ocr_numeric_grid")
+    doc.blocks.extend(blocks)
     read += chars + _ocr_blocks(doc, index, engine, OcrResult(after), scale)
-    flags = flags + ["ocr_tables", "ocr_numeric_grid"]
+    flags = flags + ["ocr_tables", "ocr_numeric_grid"] + ["ocr_two_lists"] * (len(tables) > 1)
     doc.options["ocr"]["numeric_grid"] = True
     doc.options["ocr"]["numeric_headers"] = settings.get("numeric_headers", True)
     if refined is not None:
         if "numeric_lattice" not in settings:
             doc.options["ocr"]["numeric_lattice_sha256"] = numeric_lattice.SHA256
-        block.flags.append("ocr_numeric_lattice")
+        for block in blocks:
+            block.flags.append("ocr_numeric_lattice")
         flags.append("ocr_numeric_lattice")
     if headers is not None:
-        block.flags.append("ocr_numeric_headers")
+        for block in blocks:
+            block.flags.append("ocr_numeric_headers")
         flags.append("ocr_numeric_headers")
     if page_class == "T4":
         flags.append("text_layer_ignored")
