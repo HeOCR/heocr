@@ -3968,13 +3968,15 @@ def _photo_in_pdf(page, signals) -> tuple | None:
     The page is rendered as displayed, so ``/Rotate`` and the crop box are applied."""
     import pypdfium2.raw as raw
 
+    from heocr.pdf.forms import page_bounds
+
     if signals.get("images") != 1 or signals.get("image_coverage", 0.0) < PAGE_IMAGE:
         return None
     size = None
     for obj in page.get_objects(max_depth=8):
         if obj.type == raw.FPDF_PAGEOBJ_IMAGE:
             try:
-                (pixels, (x0, y0, x1, y1)) = obj.get_px_size(), obj.get_bounds()
+                (pixels, (x0, y0, x1, y1)) = obj.get_px_size(), page_bounds(obj)
             except Exception:  # an image pdfium cannot describe
                 return None
             if (x1 - x0) * (y1 - y0) > 0:
