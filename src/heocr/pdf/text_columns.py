@@ -27,6 +27,8 @@ ALIGNED = 0.8  # share of a column's lines that do
 WRAPPED = 0.7  # share of a column's line breaks where the next word had no room
 MIN_BREAKS = 3  # line breaks that show a column to be running text
 GUTTER = 3.0  # line heights: the widest usual space between columns; a line with more room than that beside it was not full
+LETTERS = 0.5  # share of a column's words that have a letter: rows of figures are a table's
+NARROW = 5.0  # line heights: the narrowest column of running text (letters one under the other are a turned word)
 MIN_COLUMNS = 2  # columns that show it by themselves
 LARGER = 1.2  # a row this much larger than the one above it opens the next group of columns (a figure over its text)
 APART = 0.5  # line heights over the usual gap: a line alone this far below the columns is not theirs
@@ -153,8 +155,13 @@ def _running(columns, strips, rtl) -> bool:
             return False
         left, right = min(p.left for p in pieces), max(p.right for p in pieces)
         widths.append(right - left)
+        words = [word for p in pieces for word in p.words]
+        if sum(any(ch.isalpha() for a in word for ch in a.text) for word in words) < LETTERS * len(words):
+            return False
         edge = statistics.median(p.right if rtl else p.left for p in pieces)
         height = statistics.median(p.height for p in pieces)
+        if right - left < NARROW * height:
+            return False
         if sum(abs((p.right if rtl else p.left) - edge) <= EDGE * height for p in pieces) < ALIGNED * len(pieces):
             return False
         # A column can be a little wider than its longest line, up to the usual space before the next column.

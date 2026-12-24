@@ -176,6 +176,8 @@ def arrange(
             i += 1
             continue
         segment = _decide(rows, run, consumed, median_height, gap_limit, rtl, page_index, repairs_on)
+        if flows and segment.kind in ("table", "flow") and not decided.issuperset(run):
+            segment = Segment("lines", segment.atoms)  # what is left of rows beside the columns: no table was found there before
         if segment.kind == "lines":
             pending.extend(segment.atoms)
         else:

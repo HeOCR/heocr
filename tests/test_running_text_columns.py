@@ -1,8 +1,12 @@
 """Narrow columns of running text beside each other are read one at a time. All text is invented."""
 
 import unittest
+from types import SimpleNamespace
 
 import heocr
+from heocr.pdf.columns import _Row
+from heocr.pdf.lines import Atom
+from heocr.pdf.text_columns import find
 from tests.synth.pdf import ADVANCE, DEFAULT_ADVANCE, PdfPage, TextLine, make_pdf
 
 WORDS = ("הנחל זורם לאט ליד הגשר הישן והילדים אוספים אבנים חלקות בצבעים שונים כדי לבנות מגדל גבוה לפני הערב "
@@ -77,6 +81,57 @@ class RunningTextColumns(unittest.TestCase):
     def test_a_paragraph_across_the_page_is_not_split(self):
         lines = [TextLine(t, 545, 640 - 14 * n, size=10) for n, t in enumerate(wrap(WORDS * 6, 480))]
         self.assertEqual(told(read(lines)), " ".join(WORDS * 6))
+
+
+def rows(columns, step=110, height=10.0, right=545.0, pitch=14.0, shift=None):
+    """The rule's own input: line n of every column on row n. A letter is half the height wide, a space a quarter."""
+    out = []
+    for n in range(max(map(len, columns))):
+        atoms = []
+        for k, column in enumerate(columns):
+            x = right - k * step - (shift(k, n) if shift else 0)
+            for ch in column[n] if n < len(column) else "":
+                w = height * (0.25 if ch == " " else 0.5)
+                atoms.append(Atom(ch, x - w, n * pitch, x, n * pitch + height, height, len(atoms)))
+                x -= w
+        out.append(_Row([SimpleNamespace(atoms=atoms, bbox=[min(a.x0 for a in atoms), n * pitch, max(a.x1 for a in atoms), n * pitch + height])]))
+    return out
+
+
+class TheRule(unittest.TestCase):
+    """Each case differs from the first in one thing."""
+
+    texts = [wrap(shifted(k, 24), 90) for k in range(3)]
+
+    def count(self, *args, **more):
+        return [len(bands) for _, _, bands in find(rows(*args, **more), set(), True)]
+
+    def test_full_lines_from_one_edge_are_columns(self):
+        self.assertEqual(self.count(self.texts), [3])
+
+    def test_short_lines_are_not(self):
+        # Every second line stops early, as a list's items do.
+        short = [[line if n % 2 else "גן" for n, line in enumerate(text)] for text in self.texts]
+        self.assertEqual(self.count(short), [])
+
+    def test_lines_far_from_the_next_column_are_not(self):
+        names = [["דנה לוי", "אורי כץ", "מיכל בר", "נועם שקד", "יעל רון", "גיל אדר"], ["ראש צוות המחקר", "חבר ועד מנהל", "חברת ועד מנהל", "יועץ ועד מנהל", "ראש אגף תכנון", "חבר ועד מנהל"]]
+        names[0] = [name + " כהן" for name in names[0]]
+        self.assertEqual(self.count(names), [])
+
+    def test_lines_that_start_anywhere_are_not(self):
+        self.assertEqual(self.count(self.texts, step=130, shift=lambda k, n: 7 * (n % 4)), [])
+
+    def test_figures_are_not(self):
+        figures = [["".join(str((ord(ch) + n) % 10) if ch != " " else ch for ch in line) for n, line in enumerate(text)] for text in self.texts]
+        self.assertEqual(self.count(figures), [])
+
+    def test_letters_one_under_the_other_are_not(self):
+        self.assertEqual(self.count([list("מגדלור"), list("ספריות"), list("שבילים")], step=25), [])
+
+    def test_notes_in_a_margin_are_not(self):
+        body = wrap(shifted(0, 24) * 3, 300)
+        self.assertEqual(self.count([wrap(shifted(1, 24), 75)[: len(body)], body]), [])
 
 
 if __name__ == "__main__":
