@@ -348,6 +348,28 @@ class CrnnTest(unittest.TestCase):
                 if reader.frames_many.called:
                     self.assertEqual({crop.height for crop in reader.frames_many.call_args.args[0]}, {48 + round(40 * POINTED_BELOW)})
 
+    def test_the_pointed_reader_reads_again_only_the_lines_that_are_cut_through(self):
+        from unittest.mock import patch
+
+        from heocr.ocr import crnn
+        from heocr.ocr.pieces import POINTED_BELOW
+
+        pieces = [Piece((50.0, 80.0 * i + 30), 100.0, 40.0, 0.0) for i in range(3)]
+        for bar, expected in (((40, 120, 44, 140), ["נִחָם", "נְחָם", "נִחָם"]), (None, ["נִחָם"] * 3)):
+            image = Image.new("RGB", (120, 260), "white")
+            if bar:
+                image.paste("black", bar)  # goes on past the lower edge of the second line's cut
+            reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("נחם\u05b0\u05b4\u05b8 "), convention_aware=True, pointing_prior=None)
+            reader.read_many.return_value = [LineReading("נִחָם", (), None, 0.9)] * 3
+            reader.frames_many.return_value = ["good"]
+            doc = SimpleNamespace(_crnn=reader, _deadline=None, options={"crnn": {"pointed_room": "cut"}})
+            with self.subTest(bar=bar), patch.object(crnn, "constrained_marks", lambda *a: crnn.MarkDecoding("נְחָם", 0.0, 2, True)):
+                out = read_pieces(doc, image, pieces, [], 1.0)
+                self.assertEqual([line.text for line, _ in out], expected)
+                self.assertEqual(reader.frames_many.called, bar is not None)
+                if bar:
+                    self.assertEqual([crop.height for crop in reader.frames_many.call_args.args[0]], [48 + round(40 * POINTED_BELOW)])
+
     def test_a_line_with_a_word_another_step_put_in_keeps_its_text(self):
         block, doc = self.read_lines([("☐ כן ☑ לא", "כן לא"), ("שורה", "שורת")], inserted=(0,))
         self.assertEqual(block.text, "☐ כן ☑ לא\nשורת")
