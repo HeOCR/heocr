@@ -1,4 +1,4 @@
-"""A paragraph above or below a scanned number table stays out of its grid: a scripted engine, invented text only."""
+"""Text with many figures on a scan is not taken for a number table, nor into one: a scripted engine, invented text only."""
 from io import BytesIO
 import unittest
 from unittest.mock import Mock, patch
@@ -18,12 +18,17 @@ def line(number, words):
 
 
 def page(kinds):
-    """One printed line for each letter: r a table row, s a sentence across the page, e the short end of a paragraph."""
+    """One printed line for each letter: r a table row, n a row of four columns, s a sentence across the page,
+    e the short end of a paragraph, c a line of two columns of text."""
     lines = []
     for n, kind in enumerate(kinds):
         y = 20 + 30 * n
-        if kind == "r":
-            words = [OcrWord(str(1234 + 13 * n + c), [25 + 160 * c, y, 65 + 160 * c, y + 12], 96) for c in range(6)]
+        if kind in "rn":
+            columns, step = (6, 160) if kind == "r" else (4, 240)
+            words = [OcrWord(str(1234 + 13 * n + c), [25 + step * c, y, 65 + step * c, y + 12], 96) for c in range(columns)]
+        elif kind == "c":
+            words = [OcrWord(str(1960 + i) if i % 3 == n % 2 else "plan", [x, y, x + 32, y + 12], 96)
+                     for i in range(23) for x in [25 + 38 * i + 60 * (i > 11)]]
         else:
             words = [OcrWord(t, [25 + 38 * i, y, 57 + 38 * i, y + 12], 96)
                      for i, t in enumerate(SENTENCE if kind == "s" else SENTENCE[1:3])]
@@ -49,10 +54,25 @@ class SheetParagraphsTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertIsNone(self.own(kinds))
 
+    def test_two_columns_of_text_are_told_from_a_table(self):
+        for name, kinds, expected in (("two columns", "c" * 14, True), ("with titles across them", "s" + "c" * 7 + "s" + "c" * 7, True),
+                                      ("a table", "r" * 14, False), ("a table and notes", "r" * 14 + "sse", False),
+                                      ("a table under some text", "c" * 6 + "r" * 8, False),
+                                      ("a narrow table with long notes", "n" * 12 + "s" * 8, False)):
+            with self.subTest(name):
+                table, _ = numeric_grid.reconstruct(page(kinds), 1000, default_rtl=False)
+                self.assertEqual(numeric_grid.text_columns(table), expected)
+
+    def test_two_columns_of_text_are_read_the_ordinary_way(self):
+        doc = self.read("c" * 14)
+        self.assertNotIn("ocr_numeric_grid", doc.pages[0].flags)
+        self.assertEqual([block.kind for block in doc.blocks if block.kind == "table"], [])
+        self.assertIn("ocr_numeric_grid", self.read("r" * 14).pages[0].flags)
+
     def read(self, kinds):
         result = page(kinds)
         stream = BytesIO()
-        image = Image.new("L", (960, 40 + 30 * len(kinds)), 255)
+        image = Image.new("L", (1000, 40 + 30 * len(kinds)), 255)
         for word in (word for printed in result.lines for word in printed.words):
             ImageDraw.Draw(image).text(word.bbox[:2], word.text, fill=0)
         image.save(stream, "PNG", dpi=(300, 300))

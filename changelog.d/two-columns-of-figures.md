@@ -1,0 +1,1 @@
+- **A scanned page of text in two columns with many figures is no longer read as one number table.** On pages such as lists of parcels and plans, heocr could lay one table over both columns, so their lines came out mixed. It now tells such lines, which have one wide gap, from the rows of a table and reads the page as text.
