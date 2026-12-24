@@ -20,6 +20,7 @@ and every character ends up in a line or a cell:
   that fill their band, as prose does. Each band is read as its own flow, the right band first
   in an RTL document. The order is still geometric, so the page says
   ``reading_order_column_major_unverified``.
+- **Narrow columns of running text** in rows that no rule here explains are found by ``text_columns``.
 - **Not a table, but text in columns:** prose beside text or a list, or two lists side by side
   (``PROSE_WORDS``), and a "table" whose cells are mostly empty (``SPARSE``: labels scattered over a
   chart). Their order is not known: the run stays flagged.

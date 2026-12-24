@@ -19,7 +19,6 @@ from dataclasses import dataclass
 
 from heocr.pdf.lines import Atom, visual_words
 
-MIN_ROWS = 4
 STRIP = 0.8  # line heights: the least width of a strip between two columns
 WIDTHS = 0.5  # the narrowest column is at least this share of the widest
 EDGE = 0.4  # line heights: a line starts at its column's edge when it is this close
@@ -95,7 +94,7 @@ def _group(lines, start, blocked, rtl):
         end, strips = extents[count]
         if len(strips) != count:
             continue
-        while end - start + 1 >= MIN_ROWS:
+        while end - start >= MIN_BREAKS:
             columns = _columns(lines[start:end + 1], strips)
             if _running(columns, strips, rtl):
                 order = range(count, -1, -1) if rtl else range(count + 1)

@@ -2,6 +2,7 @@
 
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import heocr
 from heocr.pdf.columns import _Row
@@ -87,14 +88,16 @@ def rows(columns, step=110, height=10.0, right=545.0, pitch=14.0, shift=None):
     """The rule's own input: line n of every column on row n. A letter is half the height wide, a space a quarter."""
     out = []
     for n in range(max(map(len, columns))):
-        atoms = []
+        lines = []
         for k, column in enumerate(columns):
-            x = right - k * step - (shift(k, n) if shift else 0)
+            x, atoms = right - k * step - (shift(k, n) if shift else 0), []
             for ch in column[n] if n < len(column) else "":
                 w = height * (0.25 if ch == " " else 0.5)
                 atoms.append(Atom(ch, x - w, n * pitch, x, n * pitch + height, height, len(atoms)))
                 x -= w
-        out.append(_Row([SimpleNamespace(atoms=atoms, bbox=[min(a.x0 for a in atoms), n * pitch, max(a.x1 for a in atoms), n * pitch + height])]))
+            if atoms:
+                lines.append(SimpleNamespace(atoms=atoms, bbox=[x, n * pitch, atoms[0].x1, n * pitch + height]))
+        out.append(_Row(lines))
     return out
 
 
@@ -108,6 +111,37 @@ class TheRule(unittest.TestCase):
 
     def test_full_lines_from_one_edge_are_columns(self):
         self.assertEqual(self.count(self.texts), [3])
+
+    def test_groups_far_apart_are_read_one_after_the_other(self):
+        upper, lower = rows(self.texts), rows(self.texts)
+        for row in lower:
+            for line in row.lines:
+                line.bbox[1], line.bbox[3] = line.bbox[1] + 14 * len(upper) + 30, line.bbox[3] + 14 * len(upper) + 30
+                for atom in line.atoms:
+                    atom.y0, atom.y1 = atom.y0 + 14 * len(upper) + 30, atom.y1 + 14 * len(upper) + 30
+        self.assertEqual([(a, b) for a, b, _ in find(upper + lower, set(), True)], [(0, len(upper) - 1), (len(upper), 2 * len(upper) - 1)])
+
+    def test_a_lone_line_apart_below_the_columns_is_not_theirs(self):
+        texts = [text[:5] for text in self.texts]
+        below = rows([["הערה קצרה כאן"]])[0]
+        for line in below.lines:
+            line.bbox[1], line.bbox[3] = 5 * 14 + 10, 5 * 14 + 20
+            for atom in line.atoms:
+                atom.y0, atom.y1 = 5 * 14 + 10, 5 * 14 + 20
+        self.assertEqual([(a, b) for a, b, _ in find([*rows(texts), below], set(), True)], [(0, 4)])
+
+    def test_rows_left_beside_columns_do_not_become_a_table(self):
+        # Names beside their roles under a line that could belong to them: undecided, so no table. When columns take that line
+        # and the first name, the rows below must not turn into one.
+        names, roles = ("דנה לוי", "אורי כץ", "מיכל בר", "נועם שקד", "יעל רון", "גיל אדר"), ("יושבת ראש", "גזבר", "חברה", "חבר", "מזכירה", "חבר")
+        lines = [TextLine(t, x, 600 - 16 * n, size=10) for n, pair in enumerate(zip(names, roles)) for t, x in zip(pair, (545, 400))]
+        lines.append(TextLine("נכחו", 545, 616, size=10))
+        with mock.patch("heocr.pdf.text_columns.find", lambda rows, blocked, rtl: [(0, 1, [rows[0].atoms + rows[1].atoms])]):
+            doc = read(lines)
+        self.assertNotIn("table", [b.kind for b in doc.blocks])
+
+    def test_one_column_beside_a_few_lines_is_not(self):
+        self.assertEqual(self.count([self.texts[0], self.texts[1][:3]]), [])
 
     def test_short_lines_are_not(self):
         # Every second line stops early, as a list's items do.
