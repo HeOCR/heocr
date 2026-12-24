@@ -19,9 +19,14 @@ def columns(count=10, top=600, right=(520, 960), left=(40, 480), words=None, **m
     return [line(*side, top + 30 * k, words or 5 + k % 4, **more) for k in range(count) for side in (right, left)]
 
 
+def rows_of(pairs):
+    """A table with one line in each cell, and its lines, as the finders give them."""
+    return TableRows([[[Piece(x, x.words)] for x in pair] for pair in pairs], lines=[x for pair in pairs for x in pair])
+
+
 def table(right=(700, 960), left=(100, 300), rows=4):
     """Rows of one short piece in each column."""
-    return TableRows([[[Piece(x, x.words)] for x in (line(*right, 100 + 40 * r, 2), line(*left, 100 + 40 * r, 2))] for r in range(rows)])
+    return rows_of([(line(*right, 100 + 40 * r, 2), line(*left, 100 + 40 * r, 2)) for r in range(rows)])
 
 
 class LiesAcrossTests(unittest.TestCase):
@@ -49,7 +54,7 @@ class LiesAcrossTests(unittest.TestCase):
 
     def test_a_table_alone_on_its_page_is_kept(self):
         self.assertFalse(self.across([]))
-        wordy = TableRows([[[Piece(x, x.words)] for x in pair] for pair in zip(*[iter(columns(12))] * 2)])
+        wordy = rows_of(list(zip(*[iter(columns(12))] * 2)))
         self.assertFalse(self.across([], wordy))  # its own rows are not the text around it
 
     def test_few_lines_beside_each_other_are_not_enough(self):
@@ -65,7 +70,7 @@ class LiesAcrossTests(unittest.TestCase):
 
     def test_a_table_with_one_column_has_no_strip(self):
         only = line(400, 600, 100, 2)
-        self.assertFalse(self.across(columns(), TableRows([[[Piece(only, only.words)]]])))
+        self.assertFalse(self.across(columns(), rows_of([(only,)])))
 
 
 if __name__ == "__main__":
