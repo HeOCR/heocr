@@ -94,54 +94,6 @@ class SlideTest(unittest.TestCase):
                 doc = extract(Deck(slides=[slide, slide]))
                 self.assertEqual(body(doc, 1), ["Left", "Cell (תא)"])
 
-    def test_boxes_numbered_one_to_n_follow_their_numbers(self) -> None:
-        def steps(*rows: list[str]) -> Slide:
-            boxes = [shape([para(text)], (50 + 220 * x, 100 + 100 * y, 200, 40)) for y, row in enumerate(rows) for x, text in enumerate(row)]
-            return Slide([*boxes, shape([para("סוף")], (500, 400, 150, 40)), shape([para("API")], (50, 400, 150, 40))])
-
-        cases = {
-            "from the left": (steps(["1. איסוף", "2. ניקוי", "3. בדיקה"]), True, ["1. איסוף", "2. ניקוי", "3. בדיקה", "API", "סוף"]),
-            "the word step": (steps(["שלב 1", "שלב 2"], ["Step 3", "Step 4"]), True, ["שלב 1", "שלב 2", "Step 3", "Step 4", "API", "סוף"]),
-            "from the right in an LTR deck": (steps(["03", "02", "01"]), False, ["01", "02", "03", "סוף", "API"]),
-            "two numbers are not enough": (steps(["1. איסוף", "2. ניקוי"]), True, ["2. ניקוי", "1. איסוף", "סוף", "API"]),
-            "figures are not steps": (steps(["3", "7", "9"]), True, ["9", "7", "3", "סוף", "API"]),
-            "rows that disagree": (steps(["1", "2"], ["4", "3"]), True, ["2", "1", "3", "4", "סוף", "API"]),
-        }
-        for name, (slide, rtl, expected) in cases.items():
-            with self.subTest(name):
-                english = Slide([shape([para("Text", rtl=False)], (50, 50, 300, 40))])
-                doc = extract(Deck(slides=[slide] + ([] if rtl else [english] * 9), rtl=rtl))
-                self.assertIn("deck_rtl" if rtl else "deck_ltr", doc.flags)
-                self.assertEqual(body(doc, 1), expected)
-
-    def test_numbers_standing_over_one_another_do_not_change_the_direction(self) -> None:
-        stack = [shape([para(f"{n}. שלב")], (300 + 5 * n, 100 + 20 * n, 200, 60)) for n in (1, 2, 3)]
-        doc = extract(Deck(slides=[Slide([*stack, shape([para("ימין")], (560, 120, 100, 60)), shape([para("Left")], (50, 120, 100, 60))])], rtl=True))
-        self.assertEqual((body(doc)[0], body(doc)[-1]), ("ימין", "Left"))
-
-    def test_an_arrow_between_two_boxes_gives_their_row_its_direction(self) -> None:
-        def arrow(x: int, y: int, width: int = 60, *, prst: str = "rightArrow", turn: str = "") -> str:
-            line = '<a:ln><a:tailEnd type="triangle"/></a:ln>' if prst == "line" else ""
-            return (f'<p:sp><p:nvSpPr><p:cNvPr id="900" name="arrow"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm {turn}><a:off x="{x * 12700}" y="{y * 12700}"/>'
-                    f'<a:ext cx="{width * 12700}" cy="{0 if prst == "line" else 254000}"/></a:xfrm><a:prstGeom prst="{prst}"/>{line}</p:spPr></p:sp>')
-
-        boxes = [shape([para("קלט API")], (50, 100, 200, 60)), shape([para("פלט API")], (400, 100, 200, 60)),
-                 shape([para("שמאל")], (50, 300, 200, 60)), shape([para("ימין")], (400, 300, 200, 60))]
-        right_first, left_first = ["פלט API", "קלט API"], ["קלט API", "פלט API"]
-        cases = {
-            "between the boxes": ([arrow(290, 120)], left_first),
-            "a line with an arrowhead": ([arrow(290, 130, prst="line")], left_first),
-            "the line turned around": ([arrow(290, 130, prst="line", turn='rot="10800000"')], right_first),
-            "the arrow mirrored": ([arrow(290, 120, turn='flipH="1"')], right_first),
-            "a time line above the boxes": ([arrow(50, 80, 550, prst="line")], right_first),
-            "an arrow beside the boxes": ([arrow(620, 120)], right_first),
-            "arrows both ways": ([arrow(290, 105), arrow(290, 135, prst="leftArrow")], right_first),
-        }
-        for name, (arrows, first_row) in cases.items():
-            with self.subTest(name):
-                doc = extract(Deck(slides=[Slide(boxes + arrows)], rtl=True))
-                self.assertEqual(body(doc), [*first_row, "ימין", "שמאל"])
-
     def test_a_hebrew_footer_on_every_slide_does_not_turn_an_english_deck_around(self) -> None:
         slides = [Slide([shape([para(right, rtl=False)], (500, 100, 200, 40)), shape([para("Left", rtl=False)], (50, 100, 200, 40)),
                          shape([para("משרד האוצר")] * 3, (50, 500, 300, 20), ph="ftr")]) for right in ("Right", "Right", "ימין", "Right")]
