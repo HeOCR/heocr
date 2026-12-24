@@ -110,7 +110,7 @@ def _existing(image, line):
 
 def recognize(data, size, lines):
     with Image.open(BytesIO(data)) as source:
-        if source.width * source.height > 80_000_000 or getattr(source, "n_frames", 1) != 1:
+        if source.width * source.height > 80_000_000 or (source.format != "MPO" and getattr(source, "n_frames", 1) != 1):
             raise BridgeError("Expected a single page of at most 80 megapixels.")
         if size and tuple(size) != source.size:
             raise BridgeError("Stored page dimensions differ from the image.")
