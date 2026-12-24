@@ -1,0 +1,1 @@
+- **PowerPoint: Hebrew lessons with code on the slides stay right to left.** When Hebrew stands on at least half of a deck's slides, only the paragraphs with Hebrew decide its direction, so lines of code or English cannot turn it around. The footer, date and slide number no longer count either.

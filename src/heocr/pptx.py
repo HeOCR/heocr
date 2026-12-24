@@ -734,23 +734,40 @@ def _deck_is_rtl(deck: _Deck) -> bool:
     """The presentation's rtl attribute, else most paragraphs with letters: their rtl setting, or their first letter without one.
 
     A paragraph without letters has no say: slide templates fill a Hebrew deck with empty paragraphs marked rtl="0".
+    Neither has the footer, date or slide number: they repeat one line on every slide.
+    When half the slides with letters or more hold Hebrew (or Arabic), only the paragraphs that hold it count:
+    the lines of code in a Hebrew programming lesson do not make it an English deck.
     """
     if deck.rtl_attr:
         return True
-    votes = Counter()
+    votes, rtl_votes = Counter(), Counter()
+    slides = rtl_slides = 0
     for part in deck.slides[:50]:
         root = deck.xml(part)
         if root is None:
             continue
+        lettered = has_rtl = False
+        footers = {p for sp in root.iter(P + "sp") if (ph := sp.find(P + "nvSpPr/" + P + "nvPr/" + P + "ph")) is not None
+                   and ph.get("type") in FOOTER_TYPES for p in sp.iter(A + "p")}
         for p in root.iter(A + "p"):
-            strong = _STRONG.search("".join(t.text or "" for t in p.iter(A + "t")))
+            text = "" if p in footers else "".join(t.text or "" for t in p.iter(A + "t"))
+            strong = _STRONG.search(text)
             if not strong:
                 continue
+            lettered = True
             ppr = p.find(A + "pPr")
             if ppr is not None and ppr.get("rtl") is not None:
-                votes[ppr.get("rtl").lower() in ("1", "true")] += 1
+                vote = ppr.get("rtl").lower() in ("1", "true")
             else:
-                votes[bool(_RTL_CHAR.match(strong.group()))] += 1
+                vote = bool(_RTL_CHAR.match(strong.group()))
+            votes[vote] += 1
+            if _RTL_CHAR.search(text):
+                has_rtl = True
+                rtl_votes[vote] += 1
+        slides += lettered
+        rtl_slides += has_rtl
+    if rtl_slides and 2 * rtl_slides >= slides:
+        votes = rtl_votes
     return votes[True] > votes[False]
 
 

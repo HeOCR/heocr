@@ -74,6 +74,26 @@ class SlideTest(unittest.TestCase):
                 self.assertEqual(body(doc)[:2], ["ימין", "שמאל"])
                 self.assertIn("deck_rtl", doc.flags)
 
+    def test_lines_of_code_do_not_turn_a_hebrew_deck_around(self) -> None:
+        def lesson(hebrew: bool) -> Slide:
+            code = shape([para(line, rtl=False) for line in ("def total(items):", "count = 0", "for item in items:", "return count")], (50, 100, 250, 200))
+            return Slide([code, shape([para("הפונקציה סופרת פריטים" if hebrew else "Counting items")], (400, 100, 250, 200))])
+
+        hebrew = extract(Deck(slides=[lesson(True), lesson(True), lesson(False)]))
+        self.assertIn("deck_rtl", hebrew.flags)
+        self.assertEqual(body(hebrew, 1)[0], "הפונקציה סופרת פריטים")
+        # Hebrew on one slide of three does not make an English deck a Hebrew one.
+        english = extract(Deck(slides=[lesson(True), lesson(False), lesson(False)]))
+        self.assertIn("deck_ltr", english.flags)
+        self.assertEqual(body(english, 1)[0], "def total(items):")
+
+    def test_a_hebrew_footer_on_every_slide_does_not_turn_an_english_deck_around(self) -> None:
+        slides = [Slide([shape([para(right, rtl=False)], (500, 100, 200, 40)), shape([para("Left", rtl=False)], (50, 100, 200, 40)),
+                         shape([para("משרד האוצר")] * 3, (50, 500, 300, 20), ph="ftr")]) for right in ("Right", "Right", "ימין")]
+        doc = extract(Deck(slides=slides))
+        self.assertIn("deck_ltr", doc.flags)
+        self.assertEqual(body(doc, 3), ["Left", "ימין"])
+
     def test_a_slide_in_one_direction_reads_that_way_and_a_mixed_one_follows_the_deck(self) -> None:
         def row(left: str, right: str, footer: str) -> Slide:
             return Slide([shape([para(left, rtl=None)], (50, 100, 200, 40)), shape([para(right, rtl=None)], (500, 100, 200, 40)),
