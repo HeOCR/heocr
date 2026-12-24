@@ -190,6 +190,39 @@ def reconstruct(result, width, *, default_rtl, wordy=False):
     return TableRows(grid, lines, cell_boxes=cell_boxes), rtl
 
 
+WIDE_COLUMNS = 3  # a printed line in this many columns is a row of the table, or a sentence that crosses them ...
+WIDE_WORDS = 6  # ... which has this many words at least
+WIDE_GAP = 1.5  # figure heights between two words: wider than a space in a sentence
+TEXT_SHARE = .5  # of such lines with one wide gap at most: two columns of text, not a table
+
+
+def text_columns(table):
+    """Whether a grid was laid over two columns of text with many figures in them, such as lists of parcels.
+
+    Each printed line has one wide gap there, between the columns. A row of a table has more."""
+    lines, columns = {}, {}
+    for row in table.rows:
+        for j, cell in enumerate(row):
+            for piece in cell:
+                lines[id(piece.line)] = piece.line
+                columns.setdefault(id(piece.line), set()).add(j)
+    heights = [word.bbox[3] - word.bbox[1] for line in lines.values() for word in line.words if _number(word.text)]
+    if not heights:
+        return False
+    gap, wide, text = WIDE_GAP * median(heights), 0, 0
+    for key, line in lines.items():
+        if len(columns[key]) < WIDE_COLUMNS:
+            continue
+        wide += 1
+        words = sorted(line.words, key=lambda word: word.bbox[0])
+        end, gaps = words[0].bbox[2], 0
+        for word in words[1:]:
+            gaps += word.bbox[0] - end >= gap
+            end = max(end, word.bbox[2])
+        text += len(words) >= WIDE_WORDS and gaps <= 1
+    return wide >= MIN_ROWS and text >= TEXT_SHARE * wide
+
+
 def candidate(image):
     """Look for repeated, separated ink tracks before spending OCR calls on a scan.
 

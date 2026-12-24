@@ -4744,7 +4744,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     try:
         result = engine.recognize(stripped, dpi=dpi, psm=6)
         found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl, wordy=stacked is not None)
-        if not found or time_up(doc):
+        if not found or numeric_grid.text_columns(found[0]) or time_up(doc):
             return False
         if not route_probed and routes.pending(doc):
             last = index + 1 >= min(doc.page_count or index + 1, doc._max_pages)

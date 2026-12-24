@@ -84,17 +84,19 @@ class LatticeTest(unittest.TestCase):
                 [id(word) for row in table.rows for cell in row for piece in cell for word in piece.words],
             )
 
-    def test_a_hebrew_table_starts_at_its_row_names_or_years(self):
+    def test_the_table_of_a_hebrew_page_starts_at_the_right(self):
         # The model says left to right each time.
         model = lattice.load(self.path, self.write(linear(-1)))
         title = OcrLine("לוח מספרים לדוגמה בעברית", [20, 0, 900, 12], words=[OcrWord("לוח מספרים לדוגמה בעברית", [20, 0, 900, 12], 94)])
         for name, side, other, page, expected in (
             ("year", -1, None, [title], True), ("שורה", -1, None, [title], True),
             ("year", 0, None, [title], False),  # its years on the left
+            ("שורה", 0, None, [title], True),  # words in its last column
+            ("שורה", -1, "שורה", [title], True),
             ("שורה", -1, "Row", [title], False),  # names in both languages
-            ("שורה", -1, "שורה", [title], False),  # names on both sides
             ("year", -1, None, [], False),  # nothing says the page is in Hebrew
-            (None, -1, None, [title], False),
+            (None, -1, None, [title], True),
+            (None, -1, None, [], False),
         ):
             with self.subTest(name=name, side=side, other=other, title=bool(page)):
                 result = rows()
@@ -110,7 +112,7 @@ class LatticeTest(unittest.TestCase):
                 if expected:
                     self.assertEqual(table.rows[5][0][0].words[0].text, result.lines[5].words[-1].text)
 
-    def test_notes_and_titles_do_not_hide_where_the_row_names_stand(self):
+    def test_notes_and_titles_do_not_hide_years_on_the_left(self):
         def cell(text):
             words = [OcrWord(text, [0, 0, 10, 10], 94)] if text else []
             line = OcrLine(text, [0, 0, 10, 10], words=words)
@@ -118,7 +120,7 @@ class LatticeTest(unittest.TestCase):
 
         figures = [["12.5", "340", str(year)] for year in range(2001, 2005)]
         notes = [["הערה ארוכה מתחת ללוח", "", ""]] * 6
-        for grid, expected in ((figures + notes, True), (notes, False), (figures[:2] + notes, False),
+        for grid, expected in ((figures + notes, True), (notes, True), ([row[::-1] for row in figures[:2]] + notes, True),
                                ([row[::-1] for row in figures] + notes, False)):
             cells = [[cell(text) for text in row] for row in grid]
             page = OcrResult([piece.line for row in cells for c in row for piece in c])
