@@ -8,8 +8,7 @@
   and its blocks are flagged ``hidden_slide``.
 - **Reading order by position:** a slide's shapes are grouped into rows (shapes whose vertical
   extents overlap by half the smaller one), rows top to bottom, and within a row right to left
-  in an RTL deck (left to right otherwise); a slide whose letters all run one way is read that
-  way in any deck. The title comes first. Groups are ordered the same way
+  in an RTL deck (left to right otherwise). The title comes first. Groups are ordered the same way
   inside, with their child coordinates mapped to the slide. A placeholder without its own
   position takes its layout's, then its master's.
 - **Text:** a block per paragraph, with line breaks and fields (slide number, date) kept. The
@@ -573,7 +572,6 @@ class _SlideReader:
             return []
         tree = root.find(P + "cSld/" + P + "spTree")
         items = self.deck.items(self.part, tree) if tree is not None else []
-        self.rtl = _slide_is_rtl(items, self.rtl)
         blocks = self.items(items, detect_text_boxes=self.doc._pptx_text_boxes)
         blocks += self.notes()
         for block in blocks:
@@ -731,10 +729,7 @@ class _SlideReader:
 
 
 def _deck_is_rtl(deck: _Deck) -> bool:
-    """The presentation's rtl attribute, else most paragraphs with letters: their rtl setting, or their first letter without one.
-
-    A paragraph without letters has no say: slide templates fill a Hebrew deck with empty paragraphs marked rtl="0".
-    """
+    """The presentation's rtl attribute, else most paragraphs: rtl="1", or Hebrew without a setting."""
     if deck.rtl_attr:
         return True
     votes = Counter()
@@ -743,25 +738,15 @@ def _deck_is_rtl(deck: _Deck) -> bool:
         if root is None:
             continue
         for p in root.iter(A + "p"):
-            strong = _STRONG.search("".join(t.text or "" for t in p.iter(A + "t")))
-            if not strong:
-                continue
             ppr = p.find(A + "pPr")
+            text = "".join(t.text or "" for t in p.iter(A + "t"))
             if ppr is not None and ppr.get("rtl") is not None:
                 votes[ppr.get("rtl").lower() in ("1", "true")] += 1
-            else:
-                votes[bool(_RTL_CHAR.match(strong.group()))] += 1
+            elif text.strip():
+                strong = _STRONG.search(text)
+                if strong:
+                    votes[bool(_RTL_CHAR.match(strong.group()))] += 1
     return votes[True] > votes[False]
-
-
-def _slide_is_rtl(items: list[_Item], deck_rtl: bool) -> bool:
-    """A slide written in one direction only reads that way: an English road map in a Hebrew deck runs left to right.
-
-    A slide with letters of both directions, or none, follows the deck. The footer, date and slide number have no say.
-    """
-    text = "".join(t.text or "" for item in items if item.placeholder not in FOOTER_TYPES for t in item.element.iter(A + "t"))
-    found = {bool(_RTL_CHAR.match(letter)) for letter in _STRONG.findall(text)}
-    return found.pop() if len(found) == 1 else deck_rtl
 
 
 def _slide_page(deck: _Deck, index: int, reader: _SlideReader, blocks: list[Block]) -> Page:
