@@ -4699,6 +4699,13 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl)
         if not found:
             return False
+    sheet = result
+    own = numeric_grid.without_prose(result, found[0])
+    if own is not None:
+        again = numeric_grid.reconstruct(own, image.width, default_rtl=doc._rtl)
+        if again:
+            found, sheet = again, own
+            flags = flags + ["ocr_sheet_without_paragraphs"]
     from heocr.pdf import numeric_lattice
 
     settings = doc._ocr_settings or {}
@@ -4709,7 +4716,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
             flags = flags + ["ocr_numeric_lattice_unavailable"]
     refined = None
     if lattice is not None:
-        refined = numeric_lattice.refine(result, gray, lattice, lambda: time_up(doc))
+        refined = numeric_lattice.refine(sheet, gray, lattice, lambda: time_up(doc))
         if time_up(doc):
             return False
     table, rtl = refined or found

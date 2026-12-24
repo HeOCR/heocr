@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from statistics import median
 
 from heocr.pdf.ocrrows import Piece, TableRows
@@ -171,6 +172,47 @@ def reconstruct(result, width, *, default_rtl):
             row.reverse()
             bounds.reverse()
     return TableRows(grid, lines, cell_boxes=cell_boxes), rtl
+
+
+PROSE_WORDS = 6  # a printed line with this many words, ...
+PROSE_GAP = 1.5  # ... none further from the next than this many figure heights, is a sentence, not a row of a table
+
+
+def without_prose(result, table):
+    """The OCR lines of a sheet's table alone, when sentences above or below it were taken into its grid, or None.
+
+    A row of figures has a wide gap between its columns. A sentence has none, however many columns it lies across."""
+    columns = {}
+    for row in table.rows:
+        for j, cell in enumerate(row):
+            for piece in cell:
+                columns.setdefault(id(piece.line), set()).add(j)
+    heights = [word.bbox[3] - word.bbox[1] for line in table.lines for word in line.words if _number(word.text)]
+    if not heights:
+        return None
+    gap = PROSE_GAP * median(heights)
+
+    def prose(line):
+        words = sorted(line.words, key=lambda word: word.bbox[0])
+        end = float("inf")
+        for word in words:
+            if word.bbox[0] - end >= gap:
+                return False
+            end = word.bbox[2] if end == float("inf") else max(end, word.bbox[2])
+        return len(words) >= PROSE_WORDS
+
+    parts, rows = [[]], [0]
+    for line in sorted(result.lines, key=lambda line: line.bbox[1] + line.bbox[3]):
+        wide = len(columns.get(id(line), ())) >= 3
+        if wide and prose(line):
+            parts.append([])
+            rows.append(0)
+        else:
+            parts[-1].append(line)
+            rows[-1] += wide
+    if len(parts) == 1 or sorted(rows)[-2] >= MIN_ROWS:  # two tables, or one table with a crowded row
+        return None
+    return replace(result, lines=parts[rows.index(max(rows))])
 
 
 def candidate(image):
