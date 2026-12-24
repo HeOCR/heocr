@@ -126,6 +126,8 @@ class NumericGridTest(unittest.TestCase):
         draw.line([(325, 0), (325, 640)], 40)
         draw.point((130, 200), 40)
         draw.line([(640, 319), (648, 319), (648, 330)], 20, 2)
+        draw.line([(824, 504), (829, 504)], 40)  # a black dash and a faint one
+        draw.line([(824, 564), (829, 564)], 190)
         table, _ = numeric_grid.reconstruct(rows(), 960, default_rtl=False)
 
         def add(row, column, *words):
@@ -142,6 +144,8 @@ class NumericGridTest(unittest.TestCase):
         add(10, 5, number, ("|", [470, 318, 470.5, 334]))  # beside a real word
         add(10, 6, ("ו", [646, 320, 646.5, 329]))  # on real print
         add(12, 4, (".", [400, 380, 401, 381]))  # a dot
+        add(16, 8, ("₪", [824, 504, 829, 504.5]))  # dashes that OCR took for other signs
+        add(18, 8, (":", [824, 564, 829, 564.5]))
         add(14, 5, ("₪", [515, 440, 523, 450]))  # a sign of ordinary size
         add(16, 6, ("total", [580, 499, 610, 499.5]))  # a word whose box is wrong
 

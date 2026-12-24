@@ -194,7 +194,7 @@ def reconstruct(result, width, *, default_rtl, wordy=False):
 
 THIN = 0.06  # figure heights: print that is read as a sign is never this thin (a dash can come near it)
 NEAR = 0.25  # figure heights around a thin box where the ink is looked at
-LETTER = 0.2, 0.45, 2.5  # figure heights: a letter's short side at least, its long side at least and at most
+STROKE = 0.1, 2.5  # figure heights: a dot, a dash or a letter is longer than the first and not the second; a ruling line is longer
 
 
 def _ruling(text):
@@ -204,7 +204,8 @@ def _ruling(text):
 
 
 def _on_print(gray, box, height):
-    """Whether ink of a letter's size lies at a thin ``box`` in ``gray``: OCR can give a real word such a box."""
+    """Whether a stroke of its own, such as a dash or a letter, lies at a thin ``box`` in ``gray``. What OCR read there does
+    not tell: it can take a dash for another sign, and give a real word such a box."""
     import numpy as np
 
     from heocr.handwriting_geometry import _label8
@@ -212,16 +213,18 @@ def _on_print(gray, box, height):
     left, top, right, bottom = floor(box[0]), floor(box[1]), ceil(box[2]), ceil(box[3])
     around, reach = round(3 * height), round(NEAR * height)
     x, y = max(0, left - around), max(0, top - around)
-    patch = np.asarray(gray.crop((x, y, min(gray.width, right + around), min(gray.height, bottom + around))))
-    if not patch.size:
-        return False
-    labels, _ = _label8(patch < .7 * np.median(patch))
-    near = labels[max(0, top - reach - y):bottom + reach - y, max(0, left - reach - x):right + reach - x]
-    for label in np.unique(near[near > 0]):
-        ys, xs = np.nonzero(labels == label)
-        short, long = sorted((np.ptp(xs) + 1, np.ptp(ys) + 1))
-        if short >= LETTER[0] * height and LETTER[1] * height <= long <= LETTER[2] * height:
-            return True
+    patch = np.asarray(gray.crop((x, y, min(gray.width, right + around), min(gray.height, bottom + around)))).astype(float)
+    at = slice(max(0, top - reach - y), bottom + reach - y), slice(max(0, left - reach - x), right + reach - x)
+    if not patch[at].size:
+        return True
+    paper = np.median(patch)
+    for limit in (.7 * paper, (paper + patch[at].min()) / 2):  # the second one for faint print
+        labels, _ = _label8(patch < limit)
+        near = labels[at]
+        for label in np.unique(near[near > 0]):
+            ys, xs = np.nonzero(labels == label)
+            if STROKE[0] * height < max(np.ptp(xs), np.ptp(ys)) + 1 <= STROKE[1] * height:
+                return True
     return False
 
 
