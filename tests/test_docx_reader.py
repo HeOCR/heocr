@@ -401,6 +401,21 @@ class DocxRobustnessTest(unittest.TestCase):
         self.assertTrue(xml.rstrip().endswith("</w:tbl><w:p><w:pPr><w:bidi/></w:pPr></w:p><w:sectPr></w:sectPr></w:body></w:document>"))
         self.assertEqual(heocr.extract(body).blocks[0].kind, "table")
 
+    def test_grey_written_as_a_shade_of_the_theme_white_is_kept(self) -> None:
+        def coloured(text: str, attributes: str) -> str:
+            return f'<w:r><w:rPr><w:color {attributes}/></w:rPr><w:t>{text}</w:t></w:r>'
+
+        grey = coloured("מספר נוהל", 'w:val="A6A6A6" w:themeColor="background1" w:themeShade="A6"')
+        cell = f"<w:tc>{para(grey)}</w:tc>"
+        white = [
+            coloured("לבן", 'w:val="FFFFFF" w:themeColor="background1"'),
+            coloured("בהיר", 'w:val="FFFFFF" w:themeColor="light1" w:themeShade="FF"'),
+        ]
+        doc = heocr.extract(Docx(body=[para(grey), f"<w:tbl><w:tr>{cell}</w:tr></w:tbl>", *map(para, white)]).build())
+        self.assertEqual([b.text for b in doc.blocks if b.kind == "text"], ["מספר נוהל"])
+        self.assertEqual([c.text for b in doc.blocks if b.kind == "table" for row in b.cells for c in row], ["מספר נוהל"])
+        self.assertEqual(doc.flags.count("white_paragraph_dropped"), 2)
+
     def test_white_text_on_a_shaded_paragraph_is_kept(self) -> None:
         shaded = para(WHITE).replace("<w:pPr>", '<w:pPr><w:shd w:val="clear" w:fill="1F3864"/>', 1)
         doc = heocr.extract(Docx(body=[shaded]).build())

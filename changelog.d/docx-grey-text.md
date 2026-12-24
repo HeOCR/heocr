@@ -1,0 +1,1 @@
+- **Word: light grey text is no longer dropped.** Word writes its standard light greys as a shade of the page's white, and heocr took them for white text, which it leaves out. Grey text is now kept, in paragraphs and in table cells; white text without a background is still left out.
