@@ -207,6 +207,20 @@ def _slash_between_words(text: str, first: str, words) -> str:
     return text
 
 
+def _lone_quote(text: str) -> bool:
+    """Does a quotation mark (a gershayim or a geresh too, but none of an abbreviation) stand without its partner?"""
+    opened = False
+    for match in re.finditer("[\"'“”„‟‘’‚‛״׳]", text):
+        before, after = text[:match.start()][-1:], text[match.end():][:1]
+        if before.isalnum() and after.isalnum() or not opened and match[0] in "'׳" and "א" <= before <= "ת":  # צה״ל, עמ׳
+            continue
+        opens = (not before or before.isspace() or before in "([{") and bool(after.strip())
+        if opens == opened:
+            return True
+        opened = opens
+    return opened
+
+
 def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True) -> LineReading:
     """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction, and
     with its look-alikes settled by it."""
@@ -217,7 +231,7 @@ def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: b
     def near(text):
         return SequenceMatcher(None, first, text, autojunk=False).ratio()
 
-    if reading.quoted and near(quoted := settle_look_alikes(reading.quoted, first)) > near(reading.text):
+    if reading.quoted and _lone_quote(reading.text) and near(quoted := settle_look_alikes(reading.quoted, first)) > near(reading.text):
         reading = reading._replace(text=quoted)
     if reading.left is not None and reading.left != reading.text:
         english = re.search("[A-Za-z]{2}", reading.left) and not re.search("[א-ת]", reading.left + first)

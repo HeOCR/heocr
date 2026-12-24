@@ -16,7 +16,7 @@ from heocr.ocr.orientation import page_stands
 from heocr.ocr.pieces import Piece
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, read_row_tables, samekh_in_words, settle_look_alikes, settle_unsure_words, unwritable
+from heocr.ocr.crnn import _lone_quote, CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, read_row_tables, samekh_in_words, settle_look_alikes, settle_unsure_words, unwritable
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -100,10 +100,21 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(ordered_as(names, "").text, names.text)
         numbered = reading("שדח Dell״ (Latitude) [7] ונינק")
         self.assertEqual(ordered_as(numbered, 'קנינו Dell" (Latitude) [7] חדש').text, "קנינו Dell״ (Latitude) [7] חדש")
-        typed = reading("״Lenovo״ Dell ונינק")  # a gershayim that was typed: the line stands so on the page
-        self.assertEqual(ordered_as(typed, "קנינו Dell ״Lenovo״").text, "קנינו Dell ״Lenovo״")
+        lost = reading("שדח Dell״ (Latitude) [7]ב םישמתשמ")  # and the opening one was not read
+        self.assertEqual(ordered_as(lost, 'משתמשים ב[7] Dell" (Latitude) חדש').text, lost.quoted)
+        typed = reading("שדח ״Lenovo״ Dell ונינק")  # typed as gershayim, as Hebrew keyboards do: both have their partner
+        self.assertEqual(typed.text, "קנינו Dell ״Lenovo״ חדש")
+        self.assertEqual(ordered_as(typed, 'קנינו "Lenovo" Dell חדש').text, typed.text)  # Tesseract can't tell a typed gershayim
         sequence = LineReading("קוד: ATA-ACC-CGG")  # Tesseract's own order is not taken over
         self.assertEqual(ordered_as(sequence, "קוד: CGG-ACC-ATA").text, "קוד: ATA-ACC-CGG")
+
+    def test_quotation_marks_without_a_partner(self):
+        for text in ("קנינו (Latitude) ״Dell חדש", "Dell״ (Latitude)", '"(Latitude) ״Dell', "'Dell", "ר׳ יהודה (Dell) ״Lenovo"):
+            with self.subTest(text=text):
+                self.assertTrue(_lone_quote(text))
+        for text in ("קנינו Dell ״Lenovo״ חדש", "“Dell” (Latitude)", "צה״ל וארה״ב", 'בע"מ (Dell)', "", "Dell's (Latitude)", "(״Dell״)", "עמ׳ 5, Dell ״Lenovo״", "ס' 7 'שלום'"):
+            with self.subTest(text=text):
+                self.assertFalse(_lone_quote(text))
 
     def test_an_english_line_keeps_its_order(self):
         reading = LineReading("גינת הנחל Our partner group", (), "Our partner group גינת הנחל")
