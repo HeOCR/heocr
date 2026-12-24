@@ -296,6 +296,27 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(block.ocr, {"engine": "crnn", "layout_engine": "tesseract", "model_sha256": "0" * 64, "layout_words": 7,
                                      "layout_confidence": 91.0, "dpi": 300.0, "status": "unverified"})
 
+    def test_the_pointed_reader_gets_room_for_the_vowel_marks_of_a_photo(self):
+        from unittest.mock import patch
+
+        from heocr.ocr import crnn
+        from heocr.ocr.pieces import POINTED_BELOW
+
+        pieces = [Piece((50.0, 80.0 * i + 30), 100.0, 40.0, 0.0) for i in range(4)]
+        texts = ["נִחָם", "נִחָם", "נחם", None]  # marks read again, frames that do not carry the letters, no marks, nothing read
+        marks = lambda text, frames, alphabet: crnn.MarkDecoding("נְחָם", 0.0, 2, True) if frames == "good" else crnn.MarkDecoding(text)  # noqa: E731
+        for aware, prior, expected in ((True, None, ["נְחָם", "נִחָם", "נחם"]), (True, object(), ["נִחָם", "נִחָם", "נחם"]), (False, None, ["נִחָם", "נִחָם", "נחם"])):
+            reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("נחם\u05b0\u05b4\u05b8 "), convention_aware=aware, pointing_prior=prior)
+            reader.read_many.return_value = [text and LineReading(text, (), None, 0.9) for text in texts]
+            reader.frames_many.return_value = ["good", "bad", "good", "good"]
+            with self.subTest(aware=aware, prior=prior), patch.object(crnn, "constrained_marks", marks):
+                out = read_pieces(SimpleNamespace(_crnn=reader, _deadline=None), Image.new("RGB", (120, 340), "white"), pieces, [], 1.0)
+                self.assertEqual([line.text for line, _ in out], expected)
+                self.assertEqual({crop.height for crop in reader.read_many.call_args.args[0]}, {48})  # the letters: as before
+                self.assertEqual(reader.frames_many.called, aware and prior is None)
+                if reader.frames_many.called:
+                    self.assertEqual({crop.height for crop in reader.frames_many.call_args.args[0]}, {48 + round(40 * POINTED_BELOW)})
+
     def test_a_line_with_a_word_another_step_put_in_keeps_its_text(self):
         block, doc = self.read_lines([("☐ כן ☑ לא", "כן לא"), ("שורה", "שורת")], inserted=(0,))
         self.assertEqual(block.text, "☐ כן ☑ לא\nשורת")

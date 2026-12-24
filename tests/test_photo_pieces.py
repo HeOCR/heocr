@@ -83,6 +83,19 @@ class CutTest(unittest.TestCase):
         image, _ = pieces.cut(Image.new("L", (100, 100), 10), Piece((5, 5), 60, 20, 0.0), paper=200)
         self.assertEqual(image.getpixel((0, 0)), 200)
 
+    def test_room_below_shows_what_hangs_under_the_letters(self):
+        page = Image.new("L", (400, 200), 255)
+        ImageDraw.Draw(page).rectangle((150, 116, 250, 119), fill=0)  # vowel marks under a line whose box ends at 110
+        for name, piece in (("level", Piece((200, 90), 200, 40, 0.0)), ("bent", Piece((200, 90), 200, 40, 0.0, (0.0, 0.0, 0.0)))):
+            with self.subTest(name):
+                plain, back = pieces.cut(page, piece)
+                roomy, back_roomy = pieces.cut(page, piece, below=0.3)
+                self.assertEqual(roomy.size, (plain.width, plain.height + 12))
+                self.assertEqual(roomy.crop((0, 0, *plain.size)).tobytes(), plain.tobytes())  # the rest stays as it was
+                self.assertEqual(back(5, 7), back_roomy(5, 7))
+                self.assertGreater(np.asarray(plain).min(), 128)
+                self.assertLess(np.asarray(roomy).min(), 128)
+
 
 def boxes(*rows):
     return [[x0, y, x1, y + 20, name] for y, row in rows for x0, x1, name in row]
