@@ -254,10 +254,7 @@ def _half(table, first, last):
                 number_readings=readings, numbers_replaced=min(line.numbers_replaced, sum(r.get("used") is not False for r in readings)))
     keep = [r for r, row in enumerate(table.rows) if any(row[first:last])]
     rows = [[[replace(piece, line=lines.get(id(piece.line), piece.line)) for piece in cell] for cell in table.rows[r][first:last]] for r in keep]
-    spans = {(keep.index(r), c - first): min(n, last - c) for (r, c), n in table.spans.items() if r in keep and first <= c < last}
-    return replace(table, rows=rows, lines=list(lines.values()), header_rows=sum(r < table.header_rows for r in keep),
-                   spans={place: n for place, n in spans.items() if n > 1},
-                   cell_boxes=table.cell_boxes and [table.cell_boxes[r][first:last] for r in keep])
+    return replace(table, rows=rows, lines=list(lines.values()), cell_boxes=table.cell_boxes and [table.cell_boxes[r][first:last] for r in keep])
 
 
 def two_lists(table):
@@ -265,8 +262,10 @@ def two_lists(table):
 
     The items of each list are counted (1, 2, 3 ...) in a column of their own. A table can count its rows once, or twice
     with the same numbers."""
+    if table.spans or table.rowspans or len({len(row) for row in table.rows}) != 1:
+        return [table]  # not a plain grid
     counted = {c: items for c in range(len(table.rows[0])) if (items := _item_numbers(table, c))}
-    if len(counted) != 2 or table.rowspans:
+    if len(counted) != 2:
         return [table]
     (first, one), (second, other) = sorted(counted.items())
     both = one.keys() & other.keys()

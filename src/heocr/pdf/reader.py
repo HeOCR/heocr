@@ -4789,8 +4789,9 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
         rtl = not rtl
     table = numeric_wraps.join(table) or table
+    tables = numeric_grid.two_lists(table) if stacked is None else [table]  # there one table takes the place of one
     headers = None
-    if settings.get("numeric_headers", True):
+    if len(tables) == 1 and settings.get("numeric_headers", True):  # lists have no column names
         from heocr.pdf.numeric_headers import recover
 
         held = {id(line) for line in table.lines}
@@ -4799,6 +4800,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
             return False
         if headers is not None:
             table = headers
+            tables = [table]
     top = min(line.bbox[1] for line in table.lines)
     other = lines_left(result.lines, table)
     before = [line for line in other if line.bbox[1] < top]
@@ -4807,7 +4809,6 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     from heocr.ocr.crnn import table_document
 
     table_doc = table_document(doc, engine)
-    tables = numeric_grid.two_lists(table) if stacked is None else [table]  # there one table takes the place of one
     blocks, chars = _ocr_row_tables(table_doc, index, engine, tables, scale, gray if table_doc is not doc else None)
     for block in blocks:
         block.direction = "rtl" if rtl else "ltr"

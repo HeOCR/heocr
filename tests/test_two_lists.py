@@ -1,4 +1,5 @@
 """Two numbered lists side by side in one number grid are given one after the other: a scripted engine, invented text only."""
+from dataclasses import replace
 from io import BytesIO
 import unittest
 from unittest.mock import Mock, patch
@@ -40,6 +41,12 @@ def texts(table):
     return [" ".join(piece.text for cell in row for piece in cell) for row in table.rows]
 
 
+def titled(table):
+    """What the heading step makes of a sheet: its first row is one cell over all columns."""
+    return replace(table, rows=[[[piece for cell in table.rows[0] for piece in cell]]] + table.rows[1:], cell_boxes=None,
+                   spans={(0, 0): len(table.rows[0])}, header_rows=1)
+
+
 class TwoListsTest(unittest.TestCase):
     def test_the_first_list_comes_first(self):
         halves = numeric_grid.two_lists(grid(FIRST, SECOND))
@@ -53,9 +60,15 @@ class TwoListsTest(unittest.TestCase):
                             ("small figures", grid(up(1, 2, 9, 9, 3, 4, 9, 9, 5, 6, 9, 9, 7, 8, 9, 9, 1, 2, 9, 9, 3, 4), FIRST + FIRST + FIRST[:2])),
                             ("a short list", grid(FIRST, up(5, 6, 7, 8, 9, 10) + [None] * 4)),
                             ("a cell over two rows", grid(FIRST, SECOND, rowspans={(0, 1): 2})),
+                            ("a cell over two columns", grid(FIRST, SECOND, spans={(0, 1): 2})),
+                            ("a title in one cell", self.titled(grid(FIRST, SECOND))),
                             ("three lists", self.beside(grid(FIRST, SECOND), up(*range(3, 13))))):
             with self.subTest(name):
                 self.assertEqual([id(t) for t in numeric_grid.two_lists(table)], [id(table)])
+
+    def titled(self, table):
+        table.rows[0] = table.rows[0][1:2]
+        return table
 
     def beside(self, table, numbers):
         for r, number in enumerate(numbers):
@@ -69,14 +82,12 @@ class TwoListsTest(unittest.TestCase):
         self.assertEqual([len(numeric_grid.two_lists(t)) for t in (table, led, near)], [2, 1, 1])
 
     def test_each_half_keeps_its_own_lines_and_places(self):
-        table = grid(FIRST[:8] + [None, None], [None, None] + SECOND[2:], header_rows=1, spans={(0, 0): 4, (3, 2): 2})
+        table = grid(FIRST[:8] + [None, None], [None, None] + SECOND[2:])
         table.cell_boxes = [[[c, r, c + 1, r + 1] for c in range(4)] for r in range(10)]
         table.lines[3].numbers_replaced = 2
         table.lines[3].number_readings = [{"first": "1981", "second": "1931"}, {"first": "1951", "second": "1957"}]
         one, other = numeric_grid.two_lists(table)
         self.assertEqual((len(one.rows), len(other.rows)), (8, 8))
-        self.assertEqual((one.header_rows, other.header_rows), (1, 0))
-        self.assertEqual((one.spans, other.spans), ({(0, 0): 2}, {(1, 0): 2}))
         self.assertEqual((one.cell_boxes[7][1], other.cell_boxes[0][0]), ([1, 7, 2, 8], [2, 2, 3, 3]))
         for half, kept in ((one, "1931"), (other, "1957")):
             self.assertEqual([line.text for line in half.lines], texts(half))
@@ -108,7 +119,7 @@ class TwoListsTest(unittest.TestCase):
             patch.object(numeric_grid, "candidate", return_value=True),
             patch.object(numeric_grid, "reconstruct", return_value=(table, False)),
             patch("heocr.pdf.numeric_wraps.join", return_value=None),
-            patch("heocr.pdf.numeric_headers.recover", return_value=None),
+            patch("heocr.pdf.numeric_headers.recover", side_effect=lambda table, *rest: titled(table)),
             patch("heocr.ocr.table_turns.numeric_turn", return_value=0),
             patch("heocr.pdf.numeric_lattice.bundled", return_value=None),
         ):
