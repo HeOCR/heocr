@@ -206,6 +206,26 @@ def _dense_columns(grid, lefts, rights):
     return True
 
 
+SIDE_BY_SIDE = 3.0  # lines that stand beside other lines in a row without rules, on average: this many are text in columns ...
+SIDE_LINES = 12  # ... when the box holds at least this many of them
+
+
+def _line_count(cell) -> int:
+    """How many printed lines a cell holds: pieces at one height are one line."""
+    middles = sorted(((p.bbox[1] + p.bbox[3]) / 2, p.bbox[3] - p.bbox[1]) for p in cell)
+    return sum(i == 0 or y - middles[i - 1][0] > 0.5 * high for i, (y, high) in enumerate(middles))
+
+
+def _text_columns(grid) -> bool:
+    """Columns of text side by side, whatever the length of their lines: the rows hold many lines in two cells at once.
+
+    A row of a table without rules has one line in each cell, or a name of a few lines beside one figure. So the
+    second fullest cell of each row counts.
+    """
+    beside = [sorted(map(_line_count, row))[-2] for row in grid]
+    return sum(beside) >= max(SIDE_LINES, SIDE_BY_SIDE * len(beside))
+
+
 def _row_place(top: float, bottom: float, low: float, box) -> tuple[float, float]:
     """A row's upper and lower edge, inside the table's box. Words a little outside the box are the table's too
     (``MARGIN``): a row that stands wholly there keeps its own edges, down to ``low``, the foot of its words."""
@@ -272,6 +292,8 @@ def build(lines, box, scale: float, rtl: bool, rulings=((), ())) -> TableRows | 
     rights = seams + [box[2]]
     if len(seams) == 1 and (_prose(grid, lefts, rights)
                             or (not ruled and not rules and _dense_columns(grid, lefts, rights))):
+        return None
+    if not ruled and len(rules) < 2 and _text_columns(grid):
         return None
     boxes = []
     row_edges = [min(p.bbox[1] for cell in row for p in cell) for row in grid] + [box[3]]
