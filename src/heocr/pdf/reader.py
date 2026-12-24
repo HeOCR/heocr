@@ -4807,7 +4807,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     from heocr.ocr.crnn import table_document
 
     table_doc = table_document(doc, engine)
-    tables = numeric_grid.two_lists(table)
+    tables = numeric_grid.two_lists(table) if stacked is None else [table]  # there one table takes the place of one
     blocks, chars = _ocr_row_tables(table_doc, index, engine, tables, scale, gray if table_doc is not doc else None)
     for block in blocks:
         block.direction = "rtl" if rtl else "ltr"
