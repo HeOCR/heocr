@@ -291,6 +291,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--ocr-scan-tables", action=argparse.BooleanOptionalAction, default=None,
                         help="find tables on scanned pages with the bundled page detector, also with an open frame or partial rules; "
                              "--no-ocr-scan-tables turns it off (default: on with OCR)")
+    parser.add_argument("--ocr-table-grid", action=argparse.BooleanOptionalAction, default=None,
+                        help="let a small network (a 7.8 MB download, once) look again at the rows and columns of a scanned page's largest table; words are moved, not read again; "
+                             "--no-ocr-table-grid turns it off (default: on with OCR)")
     parser.add_argument("--ocr-phone-tables", action="store_true",
                         help="recover ruled table and form grids on angled phone images")
     parser.add_argument("--ocr-phone-max-edge", type=int, metavar="PX",
@@ -510,7 +513,7 @@ def _main(argv: list[str] | None = None) -> int:
     for _, output in outputs:
         if output is not None and any(_same_file(output, path) for path in inputs):
             parser.error(f"the output {output} is one of the input files; write it elsewhere")
-    status, pointed_hint_shown, table_hint_shown = 0, False, False
+    status, pointed_hint_shown, table_hint_shown, grid_hint_shown = 0, False, False, False
     csv_written: dict[str, str] = {}  # table file (one file on a case-blind disk) -> the input it came from
     for name, output in outputs:
         try:
@@ -553,6 +556,7 @@ def _main(argv: list[str] | None = None) -> int:
                 ocr_phone_geometry=args.ocr_phone_geometry,
                 ocr_phone_tables=args.ocr_phone_tables,
                 ocr_scan_tables=args.ocr_scan_tables,
+                ocr_table_grid=args.ocr_table_grid,
                 ocr_table_turns=args.ocr_table_turns,
                 ocr_numeric_grid=args.ocr_numeric_grid,
                 ocr_numeric_headers=args.ocr_numeric_headers,
@@ -702,6 +706,11 @@ def _main(argv: list[str] | None = None) -> int:
             print(f"heocr: table cells are read better with their own reader, {reader['name']}, which is not installed and was not "
                   "downloaded (offline mode, a time limit or a failed download), so the page's reader read them. "
                   f"Run {reader['install']} once (16.9 MB).", file=sys.stderr)
+        if "table_grid_unavailable" in doc.flags and not grid_hint_shown:
+            grid_hint_shown = True  # once, however many files
+            (network,) = missing_readers(["table_grid_unavailable"])
+            print(f"heocr: run-together rows and columns of scanned tables are told apart by a small network, {network['name']}, which is not "
+                  f"installed and was not downloaded, so they stay as they are. Run {network['install']} once (7.8 MB).", file=sys.stderr)
         if "ocr_old_print_model_unavailable" in doc.flags:
             print("heocr: warning: the local P-hist v2 model is missing or failed its pin. Using router v2.", file=sys.stderr)
         if "ocr_hybrid_local_fallback" in doc.flags:

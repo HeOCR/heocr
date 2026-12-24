@@ -798,6 +798,22 @@ The Python option is `ocr_phone_tables=True`. Combine it with
 `ocr_phone_geometry=True` to also enable line-level rereads on the ordinary
 phone path.
 
+### A second look at a table's rows and columns
+
+On by default with OCR (`--no-ocr-table-grid`, Python `ocr_table_grid=False`, turns it off), a small network looks again
+at the largest table of a scanned or photographed page, if heocr made its grid from ruling lines or found it with the
+scan-table detector. The network names the table's rows, columns and merged cells. Its grid is taken only when it has at
+least as many rows and columns as heocr's own; the table then has the flag `table_grid_second_look`. The table's words are
+moved into the new cells as they were read: none is added or lost, and words a space apart stay in one cell, so a number
+is not cut. heocr's usual checks of a table's numbers come after this and read the new cells, so a number can come out
+differently than without it. Dense number sheets and tables made from the places of words alone are left as they are, and
+a page without a table never gets one this way.
+
+The network is PaddlePaddle's SLANet_plus (Apache-2.0), a 7.8 MB download on the first table it is needed for. Only the
+pinned file is requested, and document content stays local. Run `heocr --download-model slanet_plus` to prepare the cache
+in advance. Offline (`HF_HUB_OFFLINE=1`) and under a time limit nothing is downloaded: tables keep heocr's own grid, the
+document has the flag `table_grid_unavailable`, and `producer.missing_readers` gives the command.
+
 ### Tables on scans with an open frame
 
 On by default with OCR (`--no-ocr-scan-tables`, Python `ocr_scan_tables=False`, turns it off), heocr finds tables on scanned pages with a small detector that comes

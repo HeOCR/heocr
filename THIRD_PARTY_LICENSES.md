@@ -114,6 +114,13 @@ the weight pin and upstream attribution. The distribution preserves the
 upstream [LICENSE](src/heocr/models_data/LICENSE.heb_rivok) and
 [NOTICE](src/heocr/models_data/NOTICE.heb_rivok).
 
+The network that looks again at the rows and columns of scanned tables is SLANet_plus, by the PaddleOCR
+team (PaddlePaddle), in PaddlePaddle's own ONNX release, unchanged, licensed
+under Apache-2.0. It is not in the wheel: heocr downloads it from
+[PaddlePaddle/SLANet_plus_onnx](https://huggingface.co/PaddlePaddle/SLANet_plus_onnx)
+at revision `7dbe640e127602bf506815e822c09758de73c482` on the first table it is needed for.
+Neither PaddlePaddle nor the PaddleOCR team endorses heocr.
+
 ## Optional non-commercial handwriting reader
 
 `heocr --hw-nc` (or `extract(..., handwriting_nc=True)`) reads handwriting with

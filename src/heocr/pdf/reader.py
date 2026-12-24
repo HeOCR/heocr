@@ -3298,7 +3298,8 @@ PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "re
                          "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
                          "official_order", "verified_gutters", "gutter_reread", "ink_gap_split",
-                         "flag_numbers", "scan_tables", "auto_numeric", "numeric_headers"}  # annotations only; scan tables: found on the ordinary layout
+                         "flag_numbers", "scan_tables", "table_grid", "auto_numeric",
+                         "numeric_headers"}  # annotations only; scan tables: found on the ordinary layout; table_grid: on tables already found
 BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
@@ -4562,6 +4563,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     for line in (line for part in ordered if not isinstance(part, TableRows) for row, _ in part for line in row):
         if id(line) not in on_page:  # put together anew beside its item: where its words are
             line.bbox = [f(word.bbox[k] for word in line.words) for k, f in ((0, min), (1, min), (2, max), (3, max))]
+    _second_look(doc, [part for part in ordered if isinstance(part, TableRows)], image)
     characters = 0
     for part in ordered:
         if isinstance(part, TableRows):
@@ -5620,8 +5622,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             flags = flags + ["reading_order_ocr_disjoint_gaps_unverified"]
     if unruled:
         progress.stage(doc, "tables")
+        looked_again = _second_look(doc, unruled, image)
         row_blocks, in_rows = _ocr_row_tables(doc, index, engine, unruled, scale, page_image)
-        if verify_gutters:
+        if verify_gutters and not looked_again:
             from heocr.pdf.verified_gutters import locate_table, split_table
 
             located = split_cells = 0
@@ -5952,6 +5955,19 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 OCR_TABLE_ROWS = True
 
 
+def _second_look(doc: Document, tables: list[TableRows], image) -> bool:
+    """Let a small network (``heocr.pdf.tablegrid``) name the rows and columns of the page's largest table, if its grid
+    comes from rules or the scan-table detector. ``image`` is the upright page the tables' words were found on."""
+    if not tables or image is None or not (doc._ocr_settings or {}).get("table_grid") or time_up(doc):
+        return False
+    from heocr.pdf import tablegrid
+
+    table = tablegrid.worth_a_look(tables)
+    if table is None or (network := tablegrid.network_for(doc)) is None:
+        return False
+    return tablegrid.regrid(network, table, image, doc._rtl)
+
+
 def _envelope_of(cell_boxes) -> list[float]:
     boxes = [box for row in cell_boxes for box in row]
     return [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
@@ -6036,6 +6052,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                 flags=["ruled_table" if table.closed else "table_horizontal_rules" if table.horizontal_rules else "unruled_table", "ocr_unverified"]
                 + (["scan_table_detected"] if table.detector_score is not None else [])
                 + (["ocr_row_major_table"] if table.row_major else [])
+                + (["table_grid_second_look"] if table.second_look else [])
                 + (["render_dpi_reduced"] if scale * 72 < RENDER_DPI else [])
                 + (["wrapped_table_headings"] if table.header_rows else [])
                 + (["ocr_wrapped_rule_body"] if table.wrapped_body else [])

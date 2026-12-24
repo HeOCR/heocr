@@ -132,6 +132,7 @@ class TableRows:
     detector_box: list[float] | None = None  # pixels: the detector's box of it
     link_signature: Any = None  # its ink, for the link head (heocr.pdf.scanlinks), when it is near the top or bottom of the page
     rowspans: dict[tuple[int, int], int] = field(default_factory=dict)
+    second_look: bool = False  # its rows and columns are the table network's (``heocr.pdf.tablegrid``)
 
     @property
     def bbox(self) -> list[float]:

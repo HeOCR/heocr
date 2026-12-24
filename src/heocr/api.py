@@ -122,6 +122,7 @@ def extract(
     ocr_phone_geometry: bool = False,
     ocr_phone_tables: bool = False,
     ocr_scan_tables: bool | None = None,
+    ocr_table_grid: bool | None = None,
     ocr_phone_max_edge: int | None = None,
     profile: str | None = None,
     ocr_phone_latin_edges: bool = False,
@@ -297,6 +298,9 @@ def extract(
     ``ocr_scan_tables`` (default ``None``: on whenever OCR is) finds tables on scanned pages with a small bundled
     page detector, also where their frame is open or their rules are partial, and makes their cells from the page's
     OCR words; ``False`` turns it off.
+    ``ocr_table_grid`` (default ``None``: on whenever OCR is) lets a small network (downloaded once) name the rows and
+    columns of a scanned or photographed page's largest table where it sees no fewer than heocr; it moves the table's words
+    and reads, adds and drops none, and never makes a table on a page without one. ``False`` turns it off.
     ``ocr_phone_tables=True`` uses the photographed paper plane to recover closed ruled grids
     in standalone phone images before cell OCR. It is independent of the line reread.
     ``ocr_boundary_punctuation=True`` enables an experimental repair for visibly supported
@@ -638,6 +642,10 @@ def extract(
         raise ValueError("ocr_scan_tables needs OCR")
     if ocr_scan_tables is None:
         ocr_scan_tables = bool(ocr)
+    if ocr_table_grid and not ocr:
+        raise ValueError("ocr_table_grid needs OCR")
+    if ocr_table_grid is None:
+        ocr_table_grid = bool(ocr)
     for name, enabled in (("ocr_phone_geometry", ocr_phone_geometry), ("ocr_phone_tables", ocr_phone_tables)):
         if enabled and (not ocr or ocr_psm != 3 or ocr_lang != DEFAULT_LANG or crnn_model is not None):
             raise ValueError(f"{name} needs Hebrew Tesseract OCR with page mode 3")
@@ -963,6 +971,7 @@ def extract(
                           ("rtl_number_commas", ocr_rtl_number_commas),
                           ("drop_leaders", ocr_drop_leaders),
                           ("scan_tables", ocr_scan_tables),
+                          ("table_grid", ocr_table_grid),
                           ("numeric_grid", ocr_numeric_grid),
                           ("numeric_headers", ocr_numeric_headers),
                           ("table_turns", ocr_table_turns),

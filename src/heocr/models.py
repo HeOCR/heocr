@@ -150,6 +150,13 @@ SHEET_FLATTENER = ReleasedModel(
     url="https://huggingface.co/HeOCR/heocr-flatten-uvdoc/resolve/0ba4107b4c4fbd58336e398a102c027c9e6276af/heocr-flatten-uvdoc-v1.0.onnx",
     doi=None, licence="MIT", bundled=True, hf_revision="0ba4107b4c4fbd58336e398a102c027c9e6276af", suffix=".onnx")
 
+# The network that looks again at the rows and columns of a scanned table (heocr.pdf.tablegrid): PaddlePaddle's own
+# ONNX release of SLANet_plus. A download on the first table it is needed for, like the reader of table cells: the wheel has no room for it.
+TABLE_GRID = ReleasedModel(
+    name="slanet_plus", sha256="7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da", size=7_782_138,
+    url="https://huggingface.co/PaddlePaddle/SLANet_plus_onnx/resolve/7dbe640e127602bf506815e822c09758de73c482/inference.onnx",
+    doi=None, licence="Apache-2.0", bundled=False, hf_revision="7dbe640e127602bf506815e822c09758de73c482", suffix=".onnx")
+
 # The line reader of scans of modern documents (heocr.ocr.crnn): HeOCR's own. Tesseract finds the lines, this model reads them.
 # Bundled in the release wheel, like the default recognizer. v1.1 is trained without any image of Rivok Labs' benchmark; v1.0 had seen some.
 LINE_READER_REVISION = "7ca65fcb8852730958cdcaa22084f0a135b40292"
@@ -313,7 +320,7 @@ _MAX_BYTES = 200_000_000
 
 def other_files() -> dict[str, ReleasedModel]:
     """The files that are no Tesseract models but are downloaded and bundled like them, by name."""
-    return {model.name: model for model in (PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER, POINTED_LINE_READER,
+    return {model.name: model for model in (PHOTO_DETECTOR, SHEET_FLATTENER, TABLE_GRID, LINE_READER, PRINT_LINE_READER, POINTED_LINE_READER,
                                                  HANDWRITING_READER, NUMERIC_LATTICE, TABLE_LINE_READER,
                                                  HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX)}
 
@@ -321,6 +328,7 @@ def other_files() -> dict[str, ReleasedModel]:
 # Readers that are downloads of their own, by the document flag that says one was needed and is not here.
 _READERS_BY_FLAG = {
     "table_line_reader_unavailable": (TABLE_LINE_READER, TABLE_LINE_READER.public_id),
+    "table_grid_unavailable": (TABLE_GRID, TABLE_GRID.public_id),
     "pointed_line_reader_unavailable": (POINTED_LINE_READER, "pointed"),
     "pointed_line_reader_outdated": (POINTED_LINE_READER, "pointed"),
 }
@@ -480,10 +488,10 @@ def download(name: str, *, timeout: float = 120.0) -> Path:
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{name}-", suffix=".part", delete=False) as part:
         try:
             url = model.url
-            if model in (TABLE_LINE_READER, POINTED_LINE_READER, HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX):
+            if model in (TABLE_LINE_READER, TABLE_GRID, POINTED_LINE_READER, HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX):
                 url = urllib.request.Request(url, headers={"User-Agent": "research-crawler/1.0"})
             with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310 (pinned https URL)
-                limit = model.size if model.name == "numeric_lattice" or model in (TABLE_LINE_READER, POINTED_LINE_READER, HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX) else _MAX_BYTES
+                limit = model.size if model.name == "numeric_lattice" or model in (TABLE_LINE_READER, TABLE_GRID, POINTED_LINE_READER, HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX) else _MAX_BYTES
                 for chunk in iter(lambda: response.read(min(1 << 20, limit + 1)), b""):
                     size += len(chunk)
                     if size > limit:
