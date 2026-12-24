@@ -1885,6 +1885,10 @@ wrapped labels and fit parent and child labels separated by a rule. The body kee
 column assignments. Joining wrapped labels can move the first body row. Check the
 result against the scan, especially sparse headings, missing columns and totals.
 
+OCR can read a sign or a digit, such as `₪`, `:` or `2`, in a leftover bit of a ruling line.
+The reader drops such a word from the table when its box is as thin as the line. Dashes and
+longer words stay. The table's `ocr.thin_words_dropped` gives their number.
+
 Look for `ocr_numeric_grid`, `ocr_numeric_lattice` and `ocr_numeric_headers` on the page
 and table to see which steps succeeded. The lattice digest is recorded without a file
 path. Boxes remain in the original page coordinate system.

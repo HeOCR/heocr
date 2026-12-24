@@ -115,6 +115,37 @@ class NumericGridTest(unittest.TestCase):
                     self.assertIn("ocr_numeric_grid", table.flags)
                     self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    def test_words_read_in_the_ruling_are_dropped_from_the_table(self):
+        result = rows()
+        thin = {  # row, column: what OCR made of a bit of ruling, and its box
+            (2, 3): ("₪", [325, 80, 325.5, 98]), (4, 5): ("2", [500, 139, 530, 139.5]), (6, 1): (":", [130, 200, 130.4, 200.4]),
+            (8, 2): ("...", [210, 259, 240, 259.5]),
+        }
+        kept = {  # a real dash, a dot, a sign of ordinary size, and a word whose box is wrong
+            (10, 3): ("--", [325, 324, 335, 324.5]), (12, 4): (".", [400, 380, 401, 381]), (14, 5): ("₪", [515, 440, 523, 450]),
+            (16, 6): ("total", [580, 499, 610, 499.5]),
+        }
+        for (r, _), (text, box) in {**thin, **kept}.items():
+            result.lines[r].words.append(OcrWord(text, box, 60))
+        table, _ = numeric_grid.reconstruct(result, 960, default_rtl=False)
+
+        def words(t):
+            return [[" ".join(p.text for p in cell).split() for cell in row] for row in t.rows]
+
+        before = words(table)
+        out, dropped = numeric_grid.without_thin_words(table)
+        self.assertEqual(dropped, len(thin))
+        self.assertEqual(words(table), before)  # the table given is left as it was
+        self.assertEqual((len(out.rows), len(out.rows[0]), out.cell_boxes, out.lines),
+                         (len(table.rows), len(table.rows[0]), table.cell_boxes, table.lines))
+        left = [w for row in words(out) for cell in row for w in cell]
+        for text, _ in thin.values():
+            self.assertEqual(left.count(text), sum(text == t for t, _ in kept.values()))
+        for text, _ in kept.values():
+            self.assertIn(text, left)
+        self.assertEqual(sum(w.isdigit() and len(w) == 4 for w in left), 200)
+        self.assertEqual(numeric_grid.without_thin_words(out), (out, 0))
+
     def test_requires_ocr(self):
         self.assertTrue(_parser().parse_args(["--ocr-numeric-grid", "scan.pdf"]).ocr_numeric_grid)
         with self.assertRaisesRegex(ValueError, "ocr_numeric_grid needs OCR"):

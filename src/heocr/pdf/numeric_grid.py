@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from statistics import median
 
 from heocr.pdf.ocrrows import Piece, TableRows
@@ -188,6 +189,39 @@ def reconstruct(result, width, *, default_rtl, wordy=False):
             row.reverse()
             bounds.reverse()
     return TableRows(grid, lines, cell_boxes=cell_boxes), rtl
+
+
+THIN = 0.06  # figure heights: print that is read as a sign is never this thin (a dash can come near it)
+
+
+def _ruling(text):
+    """Whether ``text`` can be what OCR makes of a bit of ruling or dirt: a character or two, or signs only. Not a dash."""
+    text = "".join(c for c in text if c.isprintable() and not c.isspace())
+    return (len(text) <= 2 or not any(c.isalnum() for c in text)) and bool(text.strip("-\u2010\u2011\u2012\u2013\u2014\u2212_"))
+
+
+def without_thin_words(table):
+    """The table without the words OCR read in what is left of its ruling lines, and how many those are. The box around such
+    a word is as thin as the line. Rows, columns and the words' lines stay as they are, so the words do not come back as text."""
+    heights = [w.bbox[3] - w.bbox[1] for row in table.rows for cell in row for piece in cell for w in piece.words if _number(w.text)]
+    if not heights:
+        return table, 0
+    limit, dropped, rows = THIN * median(heights), 0, []
+    for row in table.rows:
+        cells = []
+        for cell in row:
+            pieces = []
+            for piece in cell:
+                words = [w for w in piece.words
+                         if min(w.bbox[2] - w.bbox[0], w.bbox[3] - w.bbox[1]) >= limit or not _ruling(w.text)]
+                dropped += len(piece.words) - len(words)
+                if len(words) == len(piece.words):
+                    pieces.append(piece)
+                elif words:
+                    pieces.append(replace(piece, words=words))
+            cells.append(pieces)
+        rows.append(cells)
+    return (replace(table, rows=rows), dropped) if dropped else (table, 0)
 
 
 WIDE_COLUMNS = 3  # a printed line in this many columns is a row of the table, or a sentence that crosses them ...

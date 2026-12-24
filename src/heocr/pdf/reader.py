@@ -4788,6 +4788,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     if stacked is not None and rtl != (stacked == "rtl"):
         table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
         rtl = not rtl
+    table, thin = numeric_grid.without_thin_words(table)
     table = numeric_wraps.join(table) or table
     headers = None
     if settings.get("numeric_headers", True):
@@ -4811,6 +4812,8 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     block, = blocks
     block.direction = "rtl" if rtl else "ltr"
     block.flags.append("ocr_numeric_grid")
+    if thin:
+        block.ocr["thin_words_dropped"] = thin
     doc.blocks.append(block)
     read += chars + _ocr_blocks(doc, index, engine, OcrResult(after), scale)
     flags = flags + ["ocr_tables", "ocr_numeric_grid"]
