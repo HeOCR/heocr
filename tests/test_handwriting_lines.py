@@ -248,6 +248,32 @@ class ReconsiderTest(TestCase):
             seen = doc.pages[0].signals.get("handwriting_lines", {}).get("reason")
             self.assertEqual(seen, reason)
 
+    def test_plain_print_is_not_swapped_by_the_wider_checks(self):
+        # Old print on stained paper: a weak print score, no reading by the print line reader, an unsure handwriting reading.
+        for crop, score in ((True, 0.3), (False, None)):
+            for plain in (True, False):
+                doc = document()
+                printed(doc, "ספר טוב", line_crop=crop, score=score)
+                with patch.object(handwriting_lines.line_router, "plainly_print", return_value=plain):
+                    self.run_with(doc, StandIn("שלים ר", 0.7 if crop else 0.95))
+                self.assertEqual(doc.blocks[0].text, "ספר טוב" if plain else "שלים ר")
+
+    def test_a_much_shorter_handwriting_reading_does_not_replace_the_print_reading(self):
+        for crop, score in ((True, 0.3), (False, None)):
+            doc = document()
+            printed(doc, "ספר טוב מאוד לקריאה", line_crop=crop, score=score)
+            with patch.object(handwriting_lines.line_router, "plainly_print", return_value=False):
+                self.run_with(doc, StandIn("של", 0.8 if crop else 0.93))
+            self.assertEqual(doc.blocks[0].text, "ספר טוב מאוד לקריאה")
+            self.assertFalse(doc.pages[0].signals["handwriting_lines"]["chosen"])
+
+    def test_a_plain_print_crop_keeps_the_older_rules(self):
+        doc = document()
+        printed(doc, "ספר", line_crop=True, score=0.3)
+        with patch.object(handwriting_lines.line_router, "plainly_print", return_value=True):
+            self.run_with(doc, StandIn("שלום רב לכם", 0.8))  # richer than a weak print reading: kept since 0.4.9
+        self.assertEqual(doc.blocks[0].text, "שלום רב לכם")
+
     def test_a_one_line_page_reading_short_for_its_ink_is_kept_unless_the_handwriting_reading_is_richer_or_sure(self):
         doc = document()
         printed(doc, "ספר טוב", line_crop=False)

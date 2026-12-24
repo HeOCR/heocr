@@ -13,6 +13,7 @@ class LineRouterTest(TestCase):
             missing = Path(tmp) / "none.onnx"
             self.assertIsNone(line_router.scores(Image.new("L", (400, 50), 240), missing))
             self.assertFalse(line_router.handwritten_line(Image.new("L", (400, 50), 240), missing))
+            self.assertFalse(line_router.plainly_print(Image.new("L", (400, 50), 240), missing))
 
     def test_a_file_of_another_sha256_is_not_used(self):
         with tempfile.TemporaryDirectory() as tmp:

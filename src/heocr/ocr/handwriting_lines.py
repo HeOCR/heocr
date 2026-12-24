@@ -29,6 +29,10 @@ from the page reader. When the lines show once the paper is flattened (``line_cr
 one line instead of the whole image (0.4.10): the handwriting reader reads one line, so reading two as one loses one.
 In each band the print line reader's reading is kept when it is at least as sure as the handwriting reader's.
 
+Since 0.4.21 the handwriting reader is weighed on more lines (``LOOSE_LINE``, ``WEAK_COMPARE``). Those swaps are not made
+when the line router finds the image plainly print, or when the handwriting reading holds less than ``KEPT_LETTERS`` of
+the print reading's letters: old print on stained or noisy paper would lose its text.
+
 A page read as more than one line never goes to the handwriting reader. The limits were set on development lines only
 (printed line panels of training scans, pointed and synthetic old print, lines of Rashi script, and handwritten lines of
 training writers).
@@ -59,6 +63,7 @@ LOOSE_LINE = True  # a line-shaped image is looked at again whatever the print r
 WEAK_COMPARE = True  # a weak print reading gives way to the handwriting reading unless the print line reader is surer
 ROUTER = True  # the line router (ocr/line_router.py) names more handwritten lines; without its file it says nothing
 LINE_SHAPED = 3.0  # width over height from which an image counts as line-shaped for the checks of ``LOOSE_LINE``
+KEPT_LETTERS = 0.5  # a swap that only the wider checks (0.4.21) allow must keep this share of the print reading's letters
 SAME_LINE_OVERLAP = 0.3  # print "lines" of a line-shaped image whose vertical ranges overlap by this share of the shorter one are one line
 TOOL = "heocr-reader-handwriting v1.2"
 AUTO_LINE_ASPECT = 6.0  # require a horizontally cropped image before checking its full ink band
@@ -147,8 +152,9 @@ def _pointed(text: str) -> bool:
     return letters > 0 and len(_POINT.findall(text)) >= POINTED_SHARE * letters
 
 
-def _one_line(doc, page: Page, text: str, lines: int, image) -> dict | None:
-    """Why this frame is one line to read again with the handwriting reader, or None when it is not one line."""
+def _one_line(doc, page: Page, text: str, lines: int, image, print_only: bool = False) -> dict | None:
+    """Why this frame is one line to read again with the handwriting reader, or None when it is not one line.
+    ``print_only``: the line router finds the image plainly print, so the wider checks of ``LOOSE_LINE`` do not apply."""
     if page.signals.get("ocr_line_crop"):
         route = doc.options.get("ocr", {}).get("model_route") or {}
         score = (route.get("scores") or {}).get(route.get("domain"))
@@ -164,7 +170,7 @@ def _one_line(doc, page: Page, text: str, lines: int, image) -> dict | None:
     if lines <= 1 and image.width >= MIN_LINE_ASPECT * image.height:
         if "ocr_short_for_ink" in page.flags:
             return {"reason": "line_image", "weak": True}
-        if LOOSE_LINE and image.width >= LINE_SHAPED * image.height:
+        if LOOSE_LINE and not print_only and image.width >= LINE_SHAPED * image.height:
             # print readers read text that is not short for the ink: on a line-shaped image the handwriting reader is
             # still weighed against them (the surer reading wins; a pointed print reading is never replaced)
             return {"reason": "line_image_text", "weak": False}
@@ -314,8 +320,12 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     page = doc.pages[first_page]
     blocks = [block for block in doc.blocks[first_block:] if block.text and block.text.strip()]
     text = " ".join(block.text for block in blocks)
-    lines = _line_count(blocks, scale, image)
-    why = _one_line(doc, page, text, lines, image)
+    # Old print on stained or noisy paper scores as a weak print reading too. The checks of 0.4.21 weigh the handwriting
+    # reader on many more lines, so they need a line that is not plainly print, and a reading that does not lose the text.
+    print_only = ROUTER and image.width >= MIN_LINE_ASPECT * image.height and line_router.plainly_print(image)
+    found = sum(len(block.lines or ()) or 1 for block in blocks)
+    lines = found if print_only else _line_count(blocks, scale, image)
+    why = _one_line(doc, page, text, lines, image, print_only)
     if why is None:
         return
     reader = _reader(doc)
@@ -346,10 +356,13 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     if why["reason"] == "line_crop":
         chosen = (chosen and why.get("print_score", PRINT_SURE) < PRINT_SURE
                   and confidence >= SCORED_CROP_HANDWRITING_SURE)
-    elif why["reason"] == "line_crop_weak" and WEAK_COMPARE:
+    elif why["reason"] == "line_crop_weak" and WEAK_COMPARE and not print_only:
         # the router scores the print reading as weak: the handwriting reading is kept unless the print line reader reads
         # the line more surely; when that reader gives no reading, the handwriting reader reads a line it can read
-        chosen = letters > 0 and not _pointed(text) and (printed is None or confidence > printed.confidence + PRINT_LINE_MARGIN)
+        surer = letters > 0 and not _pointed(text) and (printed is None or confidence > printed.confidence + PRINT_LINE_MARGIN)
+        chosen = chosen or (surer and letters >= KEPT_LETTERS * print_letters)
+    elif why["reason"] in ("line_image_text", "line_image_router") or lines < found:
+        chosen = chosen and letters >= KEPT_LETTERS * print_letters
     weak = why.pop("weak")
     page.signals["handwriting_lines"] = {**why, "words": words, "print_words": print_words, "letters": letters,
                                          "print_letters": print_letters, "confidence": round(confidence, 4),
