@@ -681,6 +681,12 @@ def _notify(done: int, total: int, text: str) -> None:
             pass
 
 
+def lines_at_once(reader) -> int:
+    """How many lines ``reader`` reads side by side: what its class says, or the class of the reader it wraps
+    (``reads_with``), else one."""
+    return getattr(type(getattr(reader, "reads_with", reader)), "lines_at_once", 1)
+
+
 def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count=lambda total: None) -> PageReading:
     """Segment one page image and read each line with ``reader`` (``read(image) -> (text, confidence)``). ``count(total)`` gives
     what to call with the number of lines handled so far, or None (``heocr.progress.lines``). A reader whose
@@ -705,7 +711,7 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count
         crop = custom_crop(gray, line) if custom_crop else crop_line(gray, line.boundary)
         return None if crop is None else pool.submit(read, crop) if pool else partial(read, crop)
 
-    ahead = min(getattr(type(reader), "lines_at_once", 1), len(lines))
+    ahead = min(lines_at_once(reader), len(lines))
     pool = ThreadPoolExecutor(ahead, "heocr-line") if ahead > 1 else None
     waiting = deque()  # the readings of the lines from ``index`` on: the one taken next and those read meanwhile
     try:
@@ -933,21 +939,27 @@ def _long_lines(lines: Sequence[TextLine], size) -> int:
 
 
 def _probe_confidence(reader: "HandwritingPageReader", image, lines) -> float:
-    """Mean line-reader confidence on the longest lines of one turn of the page."""
+    """Mean line-reader confidence on the longest lines of one turn of the page, read side by side where the reader allows."""
     read = reader.reader.read
     if getattr(reader.segmenter, "name", None) == "kraken-own" and hasattr(type(reader.reader), "read_manuscript"):
         read = reader.reader.read_manuscript
     longest = sorted((line for line in lines if len(line.boundary) >= 3),
                      key=lambda line: line.bbox[0] - line.bbox[2])[:TURN_PROBE_LINES]
-    scores = []
-    for line in longest:
-        crop = crop_line(image, line.boundary)
-        if crop is None:
-            continue
+
+    def score(crop) -> float | None:
         try:
-            scores.append(float(read(crop)[1]))
+            return float(read(crop)[1])
         except Exception:
-            continue
+            return None
+
+    crops = [crop for crop in (crop_line(image, line.boundary) for line in longest) if crop is not None]
+    ahead = min(lines_at_once(reader.reader), len(crops))
+    if ahead > 1:
+        with ThreadPoolExecutor(ahead, "heocr-line") as pool:
+            scores = list(pool.map(score, crops))
+    else:
+        scores = list(map(score, crops))
+    scores = [value for value in scores if value is not None]
     return sum(scores) / len(scores) if scores else 0.0
 
 
