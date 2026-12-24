@@ -1,0 +1,1 @@
+- **Phone photos of modern print are read with HeOCR's line reader too.** Until now it read only scans; on a photo Tesseract read every line. The reader now reads the lines found on the photo, and Tesseract's text stays where the reader is unsure. Photos of pointed print are read as before. `--no-ocr-line-reader` turns it off.
