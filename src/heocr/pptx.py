@@ -735,7 +735,7 @@ def _deck_is_rtl(deck: _Deck) -> bool:
 
     A paragraph without letters has no say: slide templates fill a Hebrew deck with empty paragraphs marked rtl="0".
     Neither has the footer, date or slide number: they repeat one line on every slide.
-    When half the slides with letters or more hold Hebrew (or Arabic), only the paragraphs that hold it count:
+    When a third of the slides with letters or more hold Hebrew (or Arabic), only the paragraphs that hold it count:
     the lines of code in a Hebrew programming lesson do not make it an English deck.
     """
     if deck.rtl_attr:
@@ -766,7 +766,7 @@ def _deck_is_rtl(deck: _Deck) -> bool:
                 rtl_votes[vote] += 1
         slides += lettered
         rtl_slides += has_rtl
-    if rtl_slides and 2 * rtl_slides >= slides:
+    if rtl_slides and 3 * rtl_slides >= slides:
         votes = rtl_votes
     return votes[True] > votes[False]
 

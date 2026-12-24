@@ -79,17 +79,24 @@ class SlideTest(unittest.TestCase):
             code = shape([para(line, rtl=False) for line in ("def total(items):", "count = 0", "for item in items:", "return count")], (50, 100, 250, 200))
             return Slide([code, shape([para("הפונקציה סופרת פריטים" if hebrew else "Counting items")], (400, 100, 250, 200))])
 
-        hebrew = extract(Deck(slides=[lesson(True), lesson(True), lesson(False)]))
+        hebrew = extract(Deck(slides=[lesson(True), lesson(False), lesson(False)]))
         self.assertIn("deck_rtl", hebrew.flags)
         self.assertEqual(body(hebrew, 1)[0], "הפונקציה סופרת פריטים")
-        # Hebrew on one slide of three does not make an English deck a Hebrew one.
-        english = extract(Deck(slides=[lesson(True), lesson(False), lesson(False)]))
+        # Hebrew on one slide of four does not make an English deck a Hebrew one.
+        english = extract(Deck(slides=[lesson(True), lesson(False), lesson(False), lesson(False)]))
         self.assertIn("deck_ltr", english.flags)
         self.assertEqual(body(english, 1)[0], "def total(items):")
 
+    def test_hebrew_words_inside_english_lines_leave_the_deck_left_to_right(self) -> None:
+        for rtl in (False, None):
+            with self.subTest(rtl=rtl):
+                slide = Slide([shape([para("Left", rtl=rtl)], (50, 100, 200, 40)), shape([para("Cell (תא)", rtl=rtl)], (500, 100, 200, 40))])
+                doc = extract(Deck(slides=[slide, slide]))
+                self.assertEqual(body(doc, 1), ["Left", "Cell (תא)"])
+
     def test_a_hebrew_footer_on_every_slide_does_not_turn_an_english_deck_around(self) -> None:
         slides = [Slide([shape([para(right, rtl=False)], (500, 100, 200, 40)), shape([para("Left", rtl=False)], (50, 100, 200, 40)),
-                         shape([para("משרד האוצר")] * 3, (50, 500, 300, 20), ph="ftr")]) for right in ("Right", "Right", "ימין")]
+                         shape([para("משרד האוצר")] * 3, (50, 500, 300, 20), ph="ftr")]) for right in ("Right", "Right", "ימין", "Right")]
         doc = extract(Deck(slides=slides))
         self.assertIn("deck_ltr", doc.flags)
         self.assertEqual(body(doc, 3), ["Left", "ימין"])
@@ -102,7 +109,7 @@ class SlideTest(unittest.TestCase):
         slides = [row("Plan", "Build", "משרד"), row("שמאל", "ימין", "Office"), row("Plan", "בנייה", "משרד"), row("1", "2", "משרד")]
         for rtl in (True, False):
             with self.subTest(rtl=rtl):
-                doc = extract(Deck(slides=slides, rtl=rtl) if rtl else Deck(slides=slides + [row("One", "Two", "")] * 3))
+                doc = extract(Deck(slides=slides, rtl=rtl) if rtl else Deck(slides=slides + [row("One", "Two", "")] * 5))
                 self.assertIn("deck_rtl" if rtl else "deck_ltr", doc.flags)
                 read = [[b.text for b in doc.blocks if b.slide == n and b.role == "body"] for n in range(1, 5)]
                 mixed = [["בנייה", "Plan"], ["2", "1"]] if rtl else [["Plan", "בנייה"], ["1", "2"]]
