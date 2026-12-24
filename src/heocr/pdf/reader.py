@@ -4716,7 +4716,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
             flags = flags + ["ocr_numeric_lattice_unavailable"]
     refined = None
     if lattice is not None:
-        refined = numeric_lattice.refine(sheet, gray, lattice, lambda: time_up(doc))
+        refined = numeric_lattice.refine(sheet, gray, lattice, lambda: time_up(doc), page=result)
         if time_up(doc):
             return False
     table, rtl = refined or found

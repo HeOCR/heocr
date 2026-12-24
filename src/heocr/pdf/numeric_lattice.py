@@ -29,7 +29,7 @@ SCHEMA = "heocr.numeric_lattice.v1"
 _MAX_MODEL_BYTES = 32768
 PHRASE_GAP = 0.7  # words of one line no further apart than this many figure heights are one phrase
 HEBREW_LETTERS, LATIN_SHARE = 20, 0.05  # a page with this many Hebrew letters and, against them, this few Latin ones is in Hebrew
-NAMED_ROWS = 3  # rows with a name or a year at the table's right edge, at least, for it to start there
+YEAR_ROWS = 3  # rows with a year at the table's left edge, at least, for it to start there
 _BUNDLED = Path(__file__).resolve().parent.parent / "models_data" / "numeric_lattice.json"
 
 
@@ -186,23 +186,22 @@ def direction_features(tokens, numbers, h, width, height):
 _YEAR = re.compile(r"\W*(?:1[89]|20)\d\d(?:\W+\d\d)?\W*")
 
 
-def hebrew_from_the_right(grid, result) -> bool:
-    """Whether a page is in Hebrew, but for a stray Latin letter, and its table has the names of its rows, or their years, on
-    the right: it starts there then, whatever the model makes of it. ``grid``: rows of cells in page order, left to right."""
-    page = " ".join(word.text for line in result.lines for word in line.words)
-    hebrew, latin = len(re.findall("[א-ת]", page)), len(re.findall("[A-Za-z]", page))
+def hebrew_from_the_right(grid, page) -> bool:
+    """Whether a page is in Hebrew, but for a stray Latin letter: its table starts at the right then, whatever the model makes
+    of it, unless the years of its rows stand on the left. ``grid``: rows of cells in page order, left to right. ``page``: all
+    that was read, for the table's own words can be few."""
+    words = " ".join(word.text for line in page.lines for word in line.words)
+    hebrew, latin = len(re.findall("[א-ת]", words)), len(re.findall("[A-Za-z]", words))
     if hebrew < HEBREW_LETTERS or latin > LATIN_SHARE * hebrew:
         return False
 
     def text(cell):
         return " ".join(word.text for piece in cell for word in piece.words)
 
-    def named(cell):
-        return len(re.findall("[א-ת]", text(cell))) >= 2 or bool(_YEAR.fullmatch(text(cell)))
-
     figures = [row for row in grid if sum(_number(text(cell)) for cell in row) >= 2]  # not titles and notes
-    left, right = sum(named(row[0]) for row in figures), sum(named(row[-1]) for row in figures)
-    return right >= NAMED_ROWS and right > 2 * left
+    years = sum(bool(_YEAR.fullmatch(text(row[0]))) for row in figures)
+    named = sum(len(re.findall("[א-ת]", text(row[-1]))) >= 2 or bool(_YEAR.fullmatch(text(row[-1]))) for row in figures)
+    return years < YEAR_ROWS or years <= 2 * named
 
 
 def _positions(numbers):
@@ -440,8 +439,8 @@ def _whole_phrases(items, tokens, row, col, figure, h):
     return col
 
 
-def refine(result, gray, model, stop):
-    """Return a fitted table or abstain. The caller retains the existing numeric grid on abstention."""
+def refine(result, gray, model, stop, page=None):
+    """Return a fitted table or abstain. ``page``: the whole reading, where ``result`` has the table's lines only. The caller retains the existing numeric grid on abstention."""
     width, height = gray.size
     if stop():
         return None
@@ -524,7 +523,7 @@ def refine(result, gray, model, stop):
         return None
     xx, yy = [left, *map(float, xc), right], [top, *map(float, yc), bottom]
     boxes = [[[a, b, c, d] for a, c in zip(xx, xx[1:])] for b, d in zip(yy, yy[1:])]
-    rtl = rtl or hebrew_from_the_right(grid, result)
+    rtl = rtl or hebrew_from_the_right(grid, page or result)
     if rtl:
         for row, box in zip(grid, boxes):
             row.reverse()

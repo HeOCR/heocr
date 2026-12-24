@@ -1,0 +1,1 @@
+- **A scanned number table on a page all in Hebrew starts at the right, also when its rows have no names there.** Tables whose first column is a number, such as a list of parcels, could still be written left to right. A table with the years of its rows on the left stays as it is, and tables on pages in two languages are decided as before.
