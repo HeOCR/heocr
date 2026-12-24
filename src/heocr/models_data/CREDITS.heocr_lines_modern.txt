@@ -1,4 +1,4 @@
-CREDITS for heocr_lines_modern (h4): texts printed on HeOCR's own sheets, whose images are CC0 1.0.
+CREDITS for heocr_lines_modern (v1.1): texts printed on HeOCR's own sheets, whose images are CC0 1.0.
 The lines were cut from photos and scans of the printed pages and changed for training.
 
 Hebrew Wikinews articles, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), credit Hebrew Wikinews contributors:
