@@ -19,13 +19,15 @@ def line(number, words):
 
 def page(kinds):
     """One printed line for each letter: r a table row, n a row of four columns, s a sentence across the page,
-    e the short end of a paragraph, c a line of two columns of text."""
+    e the short end of a paragraph, l a label of four long words, c a line of two columns of text."""
     lines = []
     for n, kind in enumerate(kinds):
         y = 20 + 30 * n
         if kind in "rn":
             columns, step = (6, 160) if kind == "r" else (4, 240)
             words = [OcrWord(str(1234 + 13 * n + c), [25 + step * c, y, 65 + step * c, y + 12], 96) for c in range(columns)]
+        elif kind == "l":
+            words = [OcrWord("description", [25 + 118 * c, y, 135 + 118 * c, y + 12], 96) for c in range(4)]
         elif kind == "c":
             words = [OcrWord(str(1960 + i) if i % 3 == n % 2 else "plan", [x, y, x + 32, y + 12], 96)
                      for i in range(23) for x in [25 + 38 * i + 60 * (i > 11)]]
@@ -41,7 +43,8 @@ class SheetTextColumnsTest(unittest.TestCase):
         for name, kinds, expected in (("two columns", "c" * 14, True), ("with titles across them", "s" + "c" * 7 + "s" + "c" * 7, True),
                                       ("a table", "r" * 14, False), ("a table and notes", "r" * 14 + "sse", False),
                                       ("a table under some text", "c" * 6 + "r" * 8, False),
-                                      ("a narrow table with long notes", "n" * 12 + "s" * 8, False)):
+                                      ("a narrow table with long notes", "n" * 12 + "s" * 8, False),
+                                      ("a table with many labels", "rl" * 8 + "l", False)):
             with self.subTest(name):
                 table, _ = numeric_grid.reconstruct(page(kinds), 1000, default_rtl=False)
                 self.assertEqual(numeric_grid.text_columns(table), expected)
