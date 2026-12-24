@@ -218,6 +218,7 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
     import pypdfium2.raw as raw
 
     from heocr.pdf.clip import clip_box
+    from heocr.pdf.forms import form_matrix, placed, point
     from heocr.pdf.frame import frame_of
 
     frame = frame_of(page)
@@ -232,10 +233,11 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
         matrix = raw.FS_MATRIX()
         if not raw.FPDFPageObj_GetMatrix(obj.raw, ctypes.byref(matrix)):
             continue
+        form = form_matrix(obj)
         if (box := clip_box(raw, obj.raw)) is not None:
             if box[0] > box[2] or box[1] > box[3]:
                 continue
-            box = frame.box(*box)
+            box = frame.box(*placed(form, box))
         before = len(horizontal), len(vertical), len(shades)
         fill, stroke = ctypes.c_int(), ctypes.c_int()
         if not raw.FPDFPath_GetDrawMode(obj.raw, ctypes.byref(fill), ctypes.byref(stroke)):
@@ -250,7 +252,7 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
             segment = raw.FPDFPath_GetPathSegment(obj.raw, i)
             x, y = ctypes.c_float(), ctypes.c_float()
             raw.FPDFPathSegment_GetPoint(segment, ctypes.byref(x), ctypes.byref(y))
-            fx, fy = frame.point(a * x.value + c * y.value + e, b * x.value + d * y.value + f)
+            fx, fy = frame.point(*point(form, a * x.value + c * y.value + e, b * x.value + d * y.value + f))
             px, py = fx, height - fy
             kind = raw.FPDFPathSegment_GetType(segment)
             if kind == raw.FPDF_SEGMENT_MOVETO:

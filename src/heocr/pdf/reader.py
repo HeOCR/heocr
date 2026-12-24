@@ -3413,11 +3413,33 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
 
 LOOK_WEAK = 40.0  # one whole-page print reading averaging under this confidence is noise: well under PRINT_WEAK_CONFIDENCE, near which the full print reading can still end up
 
+SURE_PRINT = 55.0  # a strip of print averages 68 or more, a strip of handwriting 40 or less (TRAIN pages)
+STRIP_WORDS = 10
+
+
+def _surely_print(engine, image, dpi: int) -> bool:
+    """Whether print reads a narrow strip across the middle of ``image`` well, as it lies or upside down. Old print passes the
+    manuscript gate too; the strip spares it the look, and a print page upside down the handwriting reader."""
+    width, height = image.size
+    strip = image.crop((0, round(height * 11 / 24), width, round(height * 13 / 24)))
+    try:
+        for turn in (0, 180):
+            engine.hebrew_page = None
+            words = [c for line in engine.recognize(strip.rotate(turn), dpi=dpi).lines for c in line.confidences]
+            if len(words) >= STRIP_WORDS and sum(words) / len(words) >= SURE_PRINT:
+                return True
+    except OcrUnavailable:
+        pass  # the look, or the full reading, says so for itself
+    finally:
+        engine.hebrew_page = None
+    return False
+
 
 def _print_look(doc: Document, index: int, image, scale: float, width, height, page_class, signals, flags) -> tuple[Page, list[Block]] | None:
     """One whole-page print reading of a page the manuscript gate accepted, as a provisional page and its lines, when it shows
-    what the full print reading would only confirm: words Tesseract is sure of nowhere, and no table. None when it does not, or
-    when the page is not read in the ordinary way; the page is then read as ever, and this reading serves as its first."""
+    what the full print reading would only confirm: words Tesseract is sure of nowhere, and no table. None when it does not, when
+    a strip of the page is surely print, or when the page is not read in the ordinary way; the page is then read as ever, and
+    this reading, if it was made, serves as its first."""
     engine = engine_for(doc)
     settings = doc._ocr_settings or {}
     if (engine is None or engine.psm != 3 or not _ordinary_reading(doc) or routes.pending(doc) or "few_text_marks" in signals
@@ -3432,6 +3454,8 @@ def _print_look(doc: Document, index: int, image, scale: float, width, height, p
         if grids_from_phone(image):
             return None
     dpi = round(scale * 72)
+    if _surely_print(engine, image, dpi):
+        return None
     engine.hebrew_page = None
     try:
         result = engine.recognize(image, dpi=dpi)
@@ -3968,13 +3992,15 @@ def _photo_in_pdf(page, signals) -> tuple | None:
     The page is rendered as displayed, so ``/Rotate`` and the crop box are applied."""
     import pypdfium2.raw as raw
 
+    from heocr.pdf.forms import page_bounds
+
     if signals.get("images") != 1 or signals.get("image_coverage", 0.0) < PAGE_IMAGE:
         return None
     size = None
     for obj in page.get_objects(max_depth=8):
         if obj.type == raw.FPDF_PAGEOBJ_IMAGE:
             try:
-                (pixels, (x0, y0, x1, y1)) = obj.get_px_size(), obj.get_bounds()
+                (pixels, (x0, y0, x1, y1)) = obj.get_px_size(), page_bounds(obj)
             except Exception:  # an image pdfium cannot describe
                 return None
             if (x1 - x0) * (y1 - y0) > 0:
