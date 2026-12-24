@@ -6444,6 +6444,13 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             doc.unread.append(Unread(scope="block", reason="table_cell_sign_unconfirmed", page=index,
                                                      bbox=cell_bbox.copy(),
                                                      detail=f"row {len(rows)}, column {len(out_row)}: the readings disagree on the sign: {named}"))
+                if (doc._crnn is not None and not cell_crnn and "table_cell_unconfirmed" not in cell_flags and _mark_like(text)
+                        and not time_up(doc)):  # out of time, the line reader saw no cell
+                    # Of a tick, a cross or a scribble Tesseract makes a sign or two; the line reader makes nothing of it.
+                    cell_flags.append("table_cell_unconfirmed")
+                    doc.unread.append(Unread(scope="block", reason="table_cell_unconfirmed", page=index, bbox=cell_bbox.copy(),
+                                             detail=f"row {len(rows)}, column {len(out_row)}: a sign or two that the line reader "
+                                                    "does not confirm; it can be a pen mark"))
                 if (_garbled_cell(text) and number_value(text) is None
                         and not any(f.startswith("number_read_") for f in cell_flags)):
                     # Letters and marks no table cell holds (letters and commas for an amount, ₪ fused with
@@ -6560,6 +6567,13 @@ CELL_HALF_READING = True
 _GARBLED_CELL = re.compile(r"[=\]\[<>*+^~\\]|[ךםןףץ][\u05d0-\u05ea]|₪[\u05d0-\u05ea]|[\u05d0-\u05ea]₪|\d[\u05d0-\u05ea]{2,}|[\u05d0-\u05ea]{2,}\d|[\u05d0-\u05ea][.,/]+\d")
 CELL_HALF_MIN_CONFIDENCE = 85.0  # alone, without the other evidence below
 _CELL_NUMBER_SHAPE = re.compile(r"^[\d.,/%₪\-]+$")
+
+
+def _mark_like(text):
+    """One or two characters, as OCR makes of a pen mark. Not figures, which short cells mostly hold and OCR reads well, nor
+    the dash and the two dots that tables print for "none" and "not available"."""
+    seen = "".join(text.split())
+    return 0 < len(seen) <= 2 and seen not in ("-", "–", "—", "−", "..") and not any(ch.isdigit() for ch in seen)
 
 
 def _prose_cell(text):
