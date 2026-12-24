@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from heocr.ocr.bidi import display, logical_with_order
+from heocr.ocr.bidi import display, logical_with_order, logical_with_plain_quotes
 
 
 class BidiReferenceTest(unittest.TestCase):
@@ -33,6 +33,20 @@ class BidiReferenceTest(unittest.TestCase):
                 logical, order = logical_with_order(target)
                 self.assertEqual(logical, text)
                 self.assertEqual(sorted(order), list(range(len(target))))
+
+    def test_a_gershayim_read_for_a_quotation_mark(self):
+        # What is printed, with a plain quotation mark; the model reads the closing one as a gershayim.
+        for printed in ('קנינו "Dell" (Latitude) חדש', 'קנינו "Dell" (Latitude 5420) חדש', 'קנינו "Dell" Latitude, ואז "Lenovo" (X1).',
+                        'לפי "Blue River" [7], שנת 2019', 'הספר "North" (South) עלה 45 ש"ח', '"Dell" (Latitude) נמכר', "אצל 'Dell' (Latitude) היום"):
+            seen = display(printed)
+            for plain, hebrew in (('"', "״"), ("'", "׳")):
+                with self.subTest(printed=printed, mark=hebrew):
+                    self.assertEqual(logical_with_plain_quotes(seen.replace(plain, hebrew)), logical_with_order(seen)[0].replace(plain, hebrew))
+
+    def test_plain_quotes_change_nothing_inside_hebrew(self):
+        for printed in ("חברת IBM בע״מ (Israel) גדלה", "צה״ל רכש 12 IBM", "רח׳ הגפן 7, Haifa", "מסך 15״ חדש", "מחיר: 1,250 ש״ח (USD)"):
+            with self.subTest(printed=printed):
+                self.assertEqual(logical_with_plain_quotes(display(printed)), logical_with_order(display(printed))[0])
 
     def test_niqqud_stays_with_its_letter(self):
         # L3: for base-first glyph strings, the old Python backend puts the

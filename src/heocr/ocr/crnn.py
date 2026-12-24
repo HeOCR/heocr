@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from heocr.models import pin_sha256
-from heocr.ocr.bidi import logical_left_to_right, logical_with_order
+from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
 from heocr.ocr.settle import SURE, digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
 from heocr.progress import counted
@@ -191,6 +191,7 @@ class LineReading(NamedTuple):
     scored: str | None = None
     unsure: frozenset[str] = frozenset()  # its Hebrew words with a letter under ``UNSURE_LETTER``
     signs: tuple[str, str] = ("", "")  # Tesseract's numbers and the model's where only a sign or a separator differs
+    quoted: str | None = None  # ``text`` in its other order, where a gershayim or geresh beside Latin letters may be a quotation mark
 
 
 def _slash_between_words(text: str, first: str, words) -> str:
@@ -206,6 +207,20 @@ def _slash_between_words(text: str, first: str, words) -> str:
     return text
 
 
+def _lone_quote(text: str) -> bool:
+    """Does a quotation mark (a gershayim or a geresh too, but none of an abbreviation) stand without its partner?"""
+    opened = False
+    for match in re.finditer("[\"'“”„‟‘’‚‛״׳]", text):
+        before, after = text[:match.start()][-1:], text[match.end():][:1]
+        if before.isalnum() and after.isalnum() or not opened and match[0] in "'׳" and "א" <= before <= "ת":  # צה״ל, עמ׳
+            continue
+        opens = (not before or before.isspace() or before in "([{") and bool(after.strip())
+        if opens == opened:
+            return True
+        opened = opens
+    return opened
+
+
 def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True) -> LineReading:
     """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction, and
     with its look-alikes settled by it."""
@@ -216,6 +231,8 @@ def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: b
     def near(text):
         return SequenceMatcher(None, first, text, autojunk=False).ratio()
 
+    if reading.quoted and _lone_quote(reading.text) and near(quoted := settle_look_alikes(reading.quoted, first)) > near(reading.text):
+        reading = reading._replace(text=quoted)
     if reading.left is not None and reading.left != reading.text:
         english = re.search("[A-Za-z]{2}", reading.left) and not re.search("[א-ת]", reading.left + first)
         if english or near(reading.left) > near(reading.text):
@@ -463,8 +480,14 @@ class CrnnReader:
         left = logical_left_to_right(characters)
         if self.canonical_marks:
             left = _canonical_mark_order(left, list(range(len(left))))[0]
-        return LineReading(samekh_in_words(self._output_logical(characters)[0]), found,
-                           samekh_in_words(left), confidence, words, scored, unsure)
+        text = samekh_in_words(self._output_logical(characters)[0])
+        quoted = None
+        if ("״" in characters or "׳" in characters) and re.search("[A-Za-z]", characters):
+            quoted = logical_with_plain_quotes(characters)
+            if self.canonical_marks:
+                quoted = _canonical_mark_order(quoted, list(range(len(quoted))))[0]
+            quoted = samekh_in_words(quoted)
+        return LineReading(text, found, samekh_in_words(left), confidence, words, scored, unsure, quoted=None if quoted == text else quoted)
 
     def _words(self, tokens, probabilities, visual: str, alternatives: bool) -> tuple[str, list[dict]]:
         """The model's own text, before any repair, and its words with their scores."""
