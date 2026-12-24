@@ -11,6 +11,7 @@ from PIL import Image
 
 import heocr
 from heocr.contract import Block, Line
+from heocr.ocr.bidi import logical_with_order, logical_with_plain_quotes
 from heocr.ocr.orientation import page_stands
 from heocr.ocr.pieces import Piece
 from heocr.ocr.tesseract import OcrLine, OcrWord
@@ -87,6 +88,22 @@ class CrnnTest(unittest.TestCase):
                            ("קהבומ (p<0.05) לדבהה", "ההבדל (p<0.05) מובהק"), ("שדח (OECD) קוח", "חוק (OECD) חדש"),
                            ("וליק 50 > לקשמ", "משקל < 50 קילו")):
             self.assertEqual(CrnnReader._logical(seen)[0], text)
+
+    def test_quoted_english_names_keep_their_places(self):
+        def reading(visual):
+            return LineReading(logical_with_order(visual)[0], quoted=logical_with_plain_quotes(visual))
+
+        names = reading("שדח Dell״ (Latitude) ונינק")  # the closing quotation mark, read as a gershayim
+        self.assertEqual(names.text, "קנינו (Latitude) ״Dell חדש")
+        self.assertEqual(ordered_as(names, 'קנינו Dell" (Latitude) חדש').text, "קנינו Dell״ (Latitude) חדש")
+        self.assertEqual(ordered_as(names, 'קנינו (Latitude) "Dell חדש').text, names.text)  # Tesseract saw the other order
+        self.assertEqual(ordered_as(names, "").text, names.text)
+        numbered = reading("שדח Dell״ (Latitude) [7] ונינק")
+        self.assertEqual(ordered_as(numbered, 'קנינו Dell" (Latitude) [7] חדש').text, "קנינו Dell״ (Latitude) [7] חדש")
+        typed = reading("״Lenovo״ Dell ונינק")  # a gershayim that was typed: the line stands so on the page
+        self.assertEqual(ordered_as(typed, "קנינו Dell ״Lenovo״").text, "קנינו Dell ״Lenovo״")
+        sequence = LineReading("קוד: ATA-ACC-CGG")  # Tesseract's own order is not taken over
+        self.assertEqual(ordered_as(sequence, "קוד: CGG-ACC-ATA").text, "קוד: ATA-ACC-CGG")
 
     def test_an_english_line_keeps_its_order(self):
         reading = LineReading("גינת הנחל Our partner group", (), "Our partner group גינת הנחל")
