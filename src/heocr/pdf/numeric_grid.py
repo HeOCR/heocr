@@ -179,9 +179,10 @@ PROSE_GAP = 1.5  # ... none further from the next than this many figure heights,
 
 
 def without_prose(result, table):
-    """The OCR lines of a sheet's table alone, when sentences above or below it were taken into its grid, or None.
+    """The OCR lines of a sheet's table alone, when a paragraph above or below it was taken into its grid, or None.
 
-    A row of figures has a wide gap between its columns. A sentence has none, however many columns it lies across."""
+    A row of figures has a wide gap between its columns. A sentence has none, however many columns it lies across.
+    One such line alone can be the table's title or note, so a paragraph takes two of them together."""
     columns = {}
     for row in table.rows:
         for j, cell in enumerate(row):
@@ -202,15 +203,17 @@ def without_prose(result, table):
         return len(words) >= PROSE_WORDS
 
     parts, rows = [[]], [0]
+    paragraph = False
     for line in sorted(result.lines, key=lambda line: line.bbox[1] + line.bbox[3]):
         wide = len(columns.get(id(line), ())) >= 3
         if wide and prose(line):
+            paragraph |= len(parts) > 1 and not rows[-1] and len(parts[-1]) <= 1
             parts.append([])
             rows.append(0)
         else:
             parts[-1].append(line)
             rows[-1] += wide
-    if len(parts) == 1 or sorted(rows)[-2] >= MIN_ROWS:  # two tables, or one table with a crowded row
+    if not paragraph or sorted(rows)[-2] >= MIN_ROWS:  # two tables, or one table with a crowded row
         return None
     return replace(result, lines=parts[rows.index(max(rows))])
 
