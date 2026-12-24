@@ -143,6 +143,22 @@ class ArbitrateTest(unittest.TestCase):
         self.assertEqual(nfd([self._line(0.80, OTHER_LETTERS, 0.95, mode=None, env={"HEOCR_POINTED_LETTERS": "keep"})[0]]),
                          nfd([POINTED]))
 
+    def test_with_a_roomier_cut_the_letters_come_from_the_first_cut_and_the_marks_from_the_roomier_one(self):
+        doc, firsts, roomy = _doc(), [PLAIN] * 6, lambda _: Image.new("L", (40, 15), 255)
+        other = "".join(c for c in OTHER_LETTERS if not unicodedata.category(c).startswith("M"))
+        for name, seen, last in (("its letters fit", OTHER_LETTERS, OTHER_LETTERS), ("they do not", "א", other)):
+            reader = _Reader([POINTED] * 5 + [LineReading(POINTED, confidence=0.5)] * 5 + [LineReading(other, confidence=0.95)],
+                             [POINTED] * 5 + [seen])
+            with self.subTest(name), patch.object(crnn, "_local_pointed_reader", lambda d: reader):
+                texts, signal = crnn.pointed_page(doc, _crop, firsts, [0.8] * 6, roomy)
+                self.assertEqual(nfd(texts), nfd([POINTED] * 5 + [last]))
+                self.assertEqual(signal["lines_arbitrated"], 1)
+                self.assertEqual([{size[1] for size in crops} for crops in reader.crops], [{12}, {12}, {15}])  # probe, letters, marks
+
+    def test_a_letter_the_roomier_cut_writes_no_mark_on_keeps_its_own(self):
+        self.assertEqual(crnn._with_unwritten("גשׁה וּב־", "גְשָׁה וּבַ־"), "גְשׁה וּבַ־")
+        self.assertEqual(crnn._with_unwritten("אָב", "אַבג"), "אָב")  # other letters: left alone
+
     def test_each_condition_blocks(self):
         longer = OTHER_LETTERS + " שלו"
         for name, first_sure, second, second_sure in (("a: not surer by the margin", 0.92, OTHER_LETTERS, 0.95),
@@ -294,6 +310,26 @@ class PhotoTest(unittest.TestCase):
         self.assertEqual([w.bbox for w in line.words], [w.bbox for w in read[0][0].words])  # each word keeps its box
         self.assertEqual(line.confidences, [70.0] * 5)
         self.assertEqual(signal["lines_constrained"], 6)
+
+    def test_the_marks_get_room_below_only_when_asked(self):
+        pieces = [found.Piece((200.0, 40.0 + 40 * i), 300.0, 20.0, 0.0) for i in range(6)]
+        read = [(OcrLine(PLAIN, piece.bbox(), [70.0] * 5, (str(i), "0"), []), i) for i, piece in enumerate(pieces)]
+        tight = 20 + 2 * round(20 * found.MARGIN_SIDES)
+        for option, env, room in ((None, "", 0), (None, "1", 1), (True, "", 1), (False, "1", 0), (None, "0", 0)):
+            doc = _doc()
+            if option is not None:
+                doc.options["crnn"] = {"pointed_room": option}
+            reader = _Reader([POINTED] * 11, [POINTED] * 6)
+            below = []
+            real = found.cut
+            with (self.subTest(option=option, env=env), patch.dict(os.environ, {"HEOCR_POINTED_ROOM": env}),
+                  patch.object(crnn, "_local_pointed_reader", lambda d: reader),
+                  patch.object(found, "cut", lambda *a: below.append(a[4] if len(a) > 4 else 0.0) or real(*a))):
+                self.assertEqual(crnn.pointed_room(doc), bool(room))
+                crnn.pointed_pieces(doc, Image.new("L", (400, 300), 255), pieces, read)
+                self.assertEqual(sorted(set(below)), [0.0, found.POINTED_BELOW][: 1 + room])  # by default no other cut is made
+                heights = [{size[1] for size in crops} for crops in reader.crops]
+                self.assertEqual(heights, [{tight}, {tight}, {tight + room * round(20 * found.POINTED_BELOW)}])
 
     def test_unpointed_photo_and_missing_reader_leave_the_reading(self):
         piece = found.Piece((100.0, 40.0), 150.0, 20.0, 0.0)

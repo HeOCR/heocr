@@ -3379,6 +3379,20 @@ def _own_line_reader(doc: Document, page_class, signals):
         doc._crnn = original
 
 
+def _photo_line_reader(doc: Document, engine):
+    """HeOCR's line reader for the pieces of a phone photo read with the default model, or None. Only the pieces: a doubtful
+    photo is also read as a whole page, and that reading, which is weighed against the pieces, stays Tesseract's."""
+    from heocr.models import LINE_READER, LINE_READERS
+
+    model = LINE_READERS.get(getattr(engine, "lang", None))
+    if (model is None or model[0].name != LINE_READER.name or engine.psm != 3 or not doc._rtl
+            or not (doc._ocr_settings or {}).get("line_reader") or not _ordinary_reading(doc)):
+        return None
+    from heocr.ocr.crnn import line_reader_for
+
+    return line_reader_for(doc, engine.lang)
+
+
 def _found_on_scan(doc: Document, image) -> list:
     """The text detector's pieces of a scanned page. Where the detector cannot run, none, and no flag: a scan is read without it."""
     from heocr.ocr import pieces
@@ -4222,8 +4236,19 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if select_line_reader is not None:
         signals = dict(signals)
         select_line_reader(engine, signals)
-    pointed_probe = None
-    if _line_model_reads(doc):
+    pointed_probe = photo_reader = None
+    if doc._photo and doc._crnn is None:
+        if getattr(doc, "_pointed_pass", False):  # a photo of pointed print keeps the pointed reader
+            from heocr.ocr import crnn
+
+            marked, pointed_probe = crnn.pointed_pieces(doc, image, pieces, read)
+        if pointed_probe is None and (photo_reader := _photo_line_reader(doc, engine)) is not None:
+            doc._crnn = photo_reader  # for the pieces only: put away below
+            signals = {name: value for name, value in signals.items() if name != "ocr_line_reader_refused"}
+    if pointed_probe is not None:
+        read = marked
+        result = OcrResult([line for line, _ in read])
+    elif _line_model_reads(doc):
         from heocr.ocr import crnn
 
         read = crnn.read_pieces(doc, image, pieces, read, scale)
@@ -4239,6 +4264,8 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width, ruled, image=image)
     if _line_model_reads(doc):
         crnn.mark_blocks(doc, doc.blocks[first_block:])
+    if photo_reader is not None:
+        doc._crnn = None
     if confirm:
         _table_arithmetic(doc.blocks[first_block:])
     if drop:

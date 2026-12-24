@@ -15,6 +15,7 @@ import heocr
 from heocr import models
 from heocr.contract import Block
 from heocr.ocr import flatsheet, pieces, wayup
+from heocr.ocr.crnn import LineReading
 from heocr.ocr.pieces import Piece
 from heocr.ocr.regions import is_photo
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
@@ -82,6 +83,19 @@ class CutTest(unittest.TestCase):
     def test_outside_the_page_is_paper(self):
         image, _ = pieces.cut(Image.new("L", (100, 100), 10), Piece((5, 5), 60, 20, 0.0), paper=200)
         self.assertEqual(image.getpixel((0, 0)), 200)
+
+    def test_room_below_shows_what_hangs_under_the_letters(self):
+        page = Image.new("L", (400, 200), 255)
+        ImageDraw.Draw(page).rectangle((150, 116, 250, 119), fill=0)  # vowel marks under a line whose box ends at 110
+        for name, piece in (("level", Piece((200, 90), 200, 40, 0.0)), ("bent", Piece((200, 90), 200, 40, 0.0, (0.0, 0.0, 0.0)))):
+            with self.subTest(name):
+                plain, back = pieces.cut(page, piece)
+                roomy, back_roomy = pieces.cut(page, piece, below=0.3)
+                self.assertEqual(roomy.size, (plain.width, plain.height + 12))
+                self.assertEqual(roomy.crop((0, 0, *plain.size)).tobytes(), plain.tobytes())  # the rest stays as it was
+                self.assertEqual(back(5, 7), back_roomy(5, 7))
+                self.assertGreater(np.asarray(plain).min(), 128)
+                self.assertLess(np.asarray(roomy).min(), 128)
 
 
 def boxes(*rows):
@@ -618,6 +632,47 @@ class ReaderTest(unittest.TestCase):
         scale = doc.pages[0].width / 1200
         for got, want in zip(doc.blocks[0].lines[0].bbox, (150, 235, 1050, 265)):
             self.assertAlmostEqual(got, want * scale, delta=0.5)
+
+    def read_by_the_line_reader(self, engine, texts, **options):
+        """The photo with HeOCR's line reader installed, reading each piece as its text in ``texts``; and that reader."""
+        ours = mock.Mock(sha256="0" * 64, version="line reader made up", convention_aware=False,
+                         alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789 "))
+        ours.read_many.return_value = [text and LineReading(text, (), None, 0.99) for text in texts]
+        engine.lang, engine.models = "heocr_modern_measured", {"heocr_modern_measured": "0"}
+        with mock.patch("heocr.ocr.crnn.line_reader_for", return_value=ours):
+            return self.extract(self.LINES, engine, **options), ours
+
+    def test_the_line_reader_reads_the_pieces_and_tesseract_keeps_what_it_is_unsure_of(self):
+        doc, ours = self.read_by_the_line_reader(Reader(["ראשונה אחח", "שנייה שתיים", "שלישית שלוש"]), ["ראשונה אחת", None, "שלישית שלוש"])
+        self.assertEqual([line.text for block in doc.blocks for line in block.lines], ["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"])
+        self.assertIn("ocr_photo_pieces", doc.pages[0].flags)
+        self.assertEqual({block.ocr["engine"] for block in doc.blocks}, {"crnn"})
+        ours.read_many.assert_called_once()
+        self.assertIsNone(doc._crnn)
+
+    def test_the_whole_page_reading_of_a_doubtful_photo_stays_tesseracts(self):
+        with mock.patch("heocr.ocr.crnn.read_page_lines", side_effect=AssertionError("asked")):
+            doc, ours = self.read_by_the_line_reader(Reader(["ראשונה אחח", "שנייה שתיים", "שלישית שלוש"], confidence=65.0), ["ראשונה אחת", None, None])
+        ours.read_many.assert_called_once()
+        self.assertEqual([line.text for block in doc.blocks for line in block.lines], ["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"])
+
+    def test_the_line_reader_leaves_a_photo_alone_when_it_is_off_or_the_print_is_pointed(self):
+        texts = ["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"]
+        doc, ours = self.read_by_the_line_reader(Reader(texts), ["אחר"] * 3, ocr_line_reader=False)
+        ours.read_many.assert_not_called()
+        self.assertEqual([line.text for block in doc.blocks for line in block.lines], texts)
+        as_found = reader._ocr_photo_pieces
+
+        def with_the_pointed_pass(doc, *args, **kwargs):  # on by default where the default model is installed
+            doc._pointed_pass = True
+            return as_found(doc, *args, **kwargs)
+
+        with mock.patch.object(reader, "_ocr_photo_pieces", side_effect=with_the_pointed_pass), \
+                mock.patch("heocr.ocr.crnn.pointed_pieces", side_effect=lambda doc, image, pieces, read: (read, {"probe_lines": 3})) as pointed:
+            doc, ours = self.read_by_the_line_reader(Reader(texts), ["אחר"] * 3)
+        pointed.assert_called_once()
+        ours.read_many.assert_not_called()
+        self.assertEqual(doc.pages[0].signals["ocr_pointed_lines"], {"probe_lines": 3})
 
     def test_a_note_in_the_margin_stands_before_its_section_and_not_between_its_lines(self):
         found, texts = [], []
