@@ -79,12 +79,23 @@ class StackedRowsTest(unittest.TestCase):
         for name, cells, flags in (
             ("one full cell", [HEADS, [COLUMNS[0], "a note", "", ""]], ()),
             ("a figure or two in a cell", [HEADS, ["12 13", "14 15", "16 17", "18"]], ()),
+            ("a timetable", [HEADS, ["8:00-9:45 class 18+ from 8:15", "9:00-10:45 pool 16+ from 9:30", "", ""]], ()),
             ("a number sheet", [HEADS, COLUMNS], ("ocr_numeric_grid",)),
         ):
             with self.subTest(name):
                 doc, probes = self.read(first_reading(cells, flags=flags))
                 self.assertEqual(probes, 0)
                 self.assertKept(doc, 2)
+
+    def test_a_page_with_two_tables_is_not_made_one_sheet(self):
+        def two(doc, *args, **options):
+            first_reading([HEADS, COLUMNS])(doc, *args, **options)
+            doc.blocks.append(Block(kind="table", page=0, bbox=[5.0, 70.0, 90.0, 80.0], source="ocr", direction="ltr",
+                                    cells=[[Cell("a"), Cell("b")], [Cell("c"), Cell("d")]], ocr={"status": "unverified"}))
+
+        doc, probes = self.read(two)
+        self.assertEqual(probes, 0)
+        self.assertEqual([len(block.cells) for block in doc.blocks], [2, 2])
 
     def test_the_first_reading_stays_when_the_sheet_loses_text(self):
         doc, probes = self.read(first_reading([HEADS, COLUMNS], text="a long paragraph under the table " * 5))

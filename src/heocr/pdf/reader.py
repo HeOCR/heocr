@@ -3794,27 +3794,34 @@ def _misread_tables(blocks, unread) -> bool:
     return misread >= MISREAD_CELLS_MIN or 0 < misread >= MISREAD_CELLS_SHARE * filled
 
 
-STACKED_FIGURES = 3  # a cell with this many figures ...
-STACKED_CELLS = 2  # ... beside this many less one in its row: the table has several rows of print in one of its rows
+STACKED_FIGURES = 3  # a cell with this many figures, ...
+STACKED_SHARE = 0.8  # ... which are this share of its words, holds a column's figures from several rows of print, ...
+STACKED_CELLS = 2  # ... when this many cells of one row do
 STACKED_LETTERS = 0.9  # of the first reading's letters and digits, as many has the number sheet that takes its place
 
 
 def _rows_stacked(block) -> bool:
-    """Whether a table that is no number sheet has several rows of print in one of its rows. One full cell alone can be a note."""
-    def figures(cell):
-        return sum(any(char.isdigit() for char in word) for word in cell.text.split())
+    """Whether a table that is no number sheet has several rows of print in one of its rows. One full cell alone can be a
+    list, and in a timetable a cell has hours among its words."""
+    from heocr.pdf.numeric_grid import _number
+
+    def stacked(cell):
+        words = cell.text.split()
+        figures = sum(map(_number, words))
+        return figures >= max(STACKED_FIGURES, STACKED_SHARE * len(words))
 
     return block.kind == "table" and "ocr_numeric_grid" not in block.flags and any(
-        sum(figures(cell) >= STACKED_FIGURES for cell in row) >= STACKED_CELLS for row in block.cells or ())
+        sum(map(stacked, row)) >= STACKED_CELLS for row in block.cells or ())
 
 
 def _read_stacked_table_as_sheet(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                                  rendered, turn, first: tuple[int, int, int]) -> bool:
-    """A page whose table came out with several rows of print in one of its rows is read as one number sheet too. The sheet
+    """A page whose only table came out with several rows of print in one of its rows is read as one number sheet too. The sheet
     stays when it has more rows, none of them stacked, and nearly all the letters and digits. Returns whether it stayed."""
     first_block, first_unread, first_page = first
     stacked = [block for block in doc.blocks[first_block:] if _rows_stacked(block)]
-    if (not stacked or not (doc._ocr_settings or {}).get("auto_numeric") or doc._hybrid or doc._handwriting or time_up(doc)
+    if (not stacked or sum(block.kind == "table" for block in doc.blocks[first_block:]) > 1  # they would be one sheet
+            or not (doc._ocr_settings or {}).get("auto_numeric") or doc._hybrid or doc._handwriting or time_up(doc)
             or len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr"
             or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)):  # the sheet would lose the boxes
         return False
@@ -3836,16 +3843,15 @@ def _read_stacked_table_as_sheet(doc: Document, index: int, page, width, height,
         image = orientation.turned(image, degrees)
         flags.append("ocr_page_turned")
         signals["ocr_page_turn_degrees"] = degrees
-    largest = max(stacked, key=lambda block: sum(len(cell.text) for row in block.cells for cell in row))
+    table, = stacked
     ordinary = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
     options = dict(doc.options["ocr"])
     del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
     if _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags, degrees, True,
-                      stacked=largest.direction or ("rtl" if doc._rtl else "ltr")):
+                      stacked=table.direction or ("rtl" if doc._rtl else "ltr")):
         blocks = doc.blocks[first_block:]
-        tables = [block for block in blocks if block.kind == "table"]
-        if (tables and max(len(block.cells) for block in tables) > max(len(block.cells) for block in stacked)
-                and not any(_rows_stacked(replace(block, flags=[])) for block in tables)
+        sheet, = [block for block in blocks if block.kind == "table"]
+        if (len(sheet.cells) > len(table.cells) and not _rows_stacked(replace(sheet, flags=[]))
                 and _all_letters(blocks) >= STACKED_LETTERS * _all_letters(ordinary[0])):
             doc.pages[-1].flags.append("ocr_sheet_for_stacked_rows")
             return True
