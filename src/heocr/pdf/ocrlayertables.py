@@ -11,7 +11,8 @@ from dataclasses import replace
 from heocr.ocr.regions import INK_LEVEL, paper_level
 from heocr.pdf.lines import components, rows as text_rows, visual_words
 from heocr.pdf.ocrtables import (CELL_INSET_PT, FAINT_DARK_SHARE, FAINT_INK_DELTA, FAINT_INNER_DELTA, _tables_at, cell_crop,
-                                 cell_has_faint_ink, cell_has_ink, image_rulings, short_verticals, tables_in)
+                                 cell_has_faint_ink, cell_has_ink, cell_has_only_lines, image_rulings, short_verticals,
+                                 tables_in)
 from heocr.pdf.regiontext import REDACTION_PAD_PT, blank_boxes, redacted_cells
 from heocr.pdf.tables import INSIDE, MIN_GAP, SNAP, WORD_GAP, Rule, Table, _merge, find_tables
 
@@ -262,7 +263,8 @@ def mark_ink(gray, scale, found):
                 if not cell["placeholder"]:
                     # Whether the image has ink in the cell: an empty layer cell is then told from a blank one.
                     crop = cell_crop(clear, cell["box"], scale)
-                    cell["ink"] = crop is not None and (cell_has_ink(crop) or cell_has_faint_ink(crop))
+                    cell["ink"] = crop is not None and (
+                        cell_has_ink(crop) or cell_has_faint_ink(crop)) and not cell_has_only_lines(crop, scale)
     return found, (["ocr_layer_image_tables"] if found else [])
 
 

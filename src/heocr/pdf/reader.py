@@ -81,7 +81,7 @@ from heocr.pdf.ocrpixel import recover_pixel_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
 from heocr.pdf.ocrlatin import reread_latin_edges, reread_latin_runs
 from heocr.pdf.ocrtables import (
-    CELL_PSM, CELL_TEXT_PAGE_EDGE, LINE_PSM, cell_crop, cell_has_faint_ink, cell_has_ink, cell_psm, cell_window, faint_cell_image,
+    CELL_PSM, CELL_TEXT_PAGE_EDGE, LINE_PSM, cell_crop, cell_has_faint_ink, cell_has_ink, cell_has_only_lines, cell_psm, cell_window, faint_cell_image,
     image_rulings, isolated_cell_text, isolated_cell_text_geometry, tables_in,
 )
 from heocr.pdf.perspective import rectify_grid
@@ -6191,10 +6191,11 @@ def _cell_to_read(image, box, scale: float, ticks) -> tuple:
     in_cell = tickboxes.in_window(ticks, cell_window(image.size, box, scale)) if ticks else []
     if in_cell:
         crop = tickboxes.without_boxes(crop, in_cell, round(scale * 72))
-    if cell_has_ink(crop):
-        return crop, False, in_cell
-    if not cell_has_faint_ink(crop):
+    inked = cell_has_ink(crop)
+    if not inked and not cell_has_faint_ink(crop) or cell_has_only_lines(crop, scale):
         return None, False, in_cell
+    if inked:
+        return crop, False, in_cell
     # Ink too light for the ink test: read with its contrast stretched, and flagged so.
     return faint_cell_image(crop), True, in_cell
 

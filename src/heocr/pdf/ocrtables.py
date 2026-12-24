@@ -475,6 +475,14 @@ def cell_has_faint_ink(crop) -> bool:
     return dark >= max(MIN_INK_PIXELS, MIN_INK_SHARE * gray.size[0] * gray.size[1])
 
 
+def cell_has_only_lines(crop, scale: float) -> bool:
+    """Whether all the ink of a cell, faint ink too, is printed lines left inside it (``cellrules``)."""
+    from heocr.pdf.cellrules import only_lines
+
+    level = max(INK_LEVEL, paper_level(crop.convert("L")) - FAINT_INK_DELTA)
+    return only_lines(crop, scale, level, max(MIN_INK_PIXELS, MIN_INK_SHARE * crop.size[0] * crop.size[1]))
+
+
 def faint_cell_image(crop):
     """A faint cell's image with its contrast stretched, for OCR."""
     from PIL import ImageOps
