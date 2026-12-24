@@ -143,6 +143,22 @@ class ArbitrateTest(unittest.TestCase):
         self.assertEqual(nfd([self._line(0.80, OTHER_LETTERS, 0.95, mode=None, env={"HEOCR_POINTED_LETTERS": "keep"})[0]]),
                          nfd([POINTED]))
 
+    def test_with_a_roomier_cut_the_letters_come_from_the_first_cut_and_the_marks_from_the_roomier_one(self):
+        doc, firsts, roomy = _doc(), [PLAIN] * 6, lambda _: Image.new("L", (40, 15), 255)
+        other = "".join(c for c in OTHER_LETTERS if not unicodedata.category(c).startswith("M"))
+        for name, seen, last in (("its letters fit", OTHER_LETTERS, OTHER_LETTERS), ("they do not", "א", other)):
+            reader = _Reader([POINTED] * 5 + [LineReading(POINTED, confidence=0.5)] * 5 + [LineReading(other, confidence=0.95)],
+                             [POINTED] * 5 + [seen])
+            with self.subTest(name), patch.object(crnn, "_local_pointed_reader", lambda d: reader):
+                texts, signal = crnn.pointed_page(doc, _crop, firsts, [0.8] * 6, roomy)
+                self.assertEqual(nfd(texts), nfd([POINTED] * 5 + [last]))
+                self.assertEqual(signal["lines_arbitrated"], 1)
+                self.assertEqual([{size[1] for size in crops} for crops in reader.crops], [{12}, {12}, {15}])  # probe, letters, marks
+
+    def test_a_letter_the_roomier_cut_writes_no_mark_on_keeps_its_own(self):
+        self.assertEqual(crnn._with_unwritten("גשׁה וּב־", "גְשָׁה וּבַ־"), "גְשׁה וּבַ־")
+        self.assertEqual(crnn._with_unwritten("אָב", "אַבג"), "אָב")  # other letters: left alone
+
     def test_each_condition_blocks(self):
         longer = OTHER_LETTERS + " שלו"
         for name, first_sure, second, second_sure in (("a: not surer by the margin", 0.92, OTHER_LETTERS, 0.95),
@@ -279,7 +295,7 @@ class PhotoTest(unittest.TestCase):
                          [OcrWord(word, [10 * k, 0, 10 * k + 9, 9], 70.0) for k, word in enumerate(PLAIN.split())]), i)
                 for i, piece in enumerate(tilted)]
         gray = image.convert("L")
-        expected = [found.cut(gray, piece, found._near(tilted, i), 255)[0].size for i, piece in enumerate(tilted)]
+        expected = [found.cut(gray, piece, found._near(tilted, i), 255, found.POINTED_BELOW)[0].size for i, piece in enumerate(tilted)]
         reader = _Reader([POINTED] * 5, [POINTED] * 6)
         doc = _doc(letters="keep")
         with patch.object(crnn, "_local_pointed_reader", lambda d: reader):

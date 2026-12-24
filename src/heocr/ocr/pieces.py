@@ -27,6 +27,9 @@ MAX_PIECES = 3000
 MARGIN_ENDS = 0.15  # of a piece's height, added at both ends of its cut ...
 MARGIN_SIDES = 0.10  # ... and above and below it, or
 MARGIN_NEAR = 0.05  # this much where another piece is closer than that
+POINTED_BELOW = 0.15  # and this much more below it for the pointed reader: the detector's boxes hold the letters, and vowel
+# marks hang lower. On 755 lines of 61 photos of a pointed book (training pages), 5.7 wrong marks per 100 became 1.7; 0.1 to
+# 0.3 did about the same.
 THREADS = 4  # of the detector, at most: left to itself it takes one per core of the machine, in every process
 BATCH = 40  # pieces per Tesseract call
 TOLD_BATCH = 16  # the same when a caller wants to know how far the reading is
@@ -617,14 +620,17 @@ def _part(piece: Piece, start: float, end: float) -> Piece:
     return Piece((piece.centre[0] + along * c, piece.centre[1] + along * s), end - start, piece.height, piece.angle, bend)
 
 
-def frame(piece: Piece, near: bool = False):
-    """The size of a piece's level image, with its margins, and ``back(x, y)``: the page position of a position in that image."""
+def frame(piece: Piece, near: bool = False, below: float = 0.0):
+    """The size of a piece's level image, with its margins, and ``back(x, y)``: the page position of a position in that image.
+    ``below`` adds that share of the piece's height under it."""
     ends, sides = MARGIN_ENDS * piece.height, (MARGIN_NEAR if near else MARGIN_SIDES) * piece.height
     width, height = max(8, round(piece.width + 2 * ends)), max(8, round(piece.height + 2 * sides))
     c, s = math.cos(piece.angle), math.sin(piece.angle)
+    middle = height / 2
+    height += round(below * piece.height)
 
     def back(x, y):
-        along, across = x - width / 2, y - height / 2
+        along, across = x - width / 2, y - middle
         if piece.bend:
             across += piece.offset(along)
         return piece.centre[0] + c * along - s * across, piece.centre[1] + s * along + c * across
@@ -632,12 +638,12 @@ def frame(piece: Piece, near: bool = False):
     return width, height, back
 
 
-def cut(gray, piece: Piece, near: bool = False, paper: int = 255):
-    """The piece as a level image at the page's own resolution, and ``back`` (``frame``). Where the cut reaches past the page
-    it is filled with ``paper``."""
+def cut(gray, piece: Piece, near: bool = False, paper: int = 255, below: float = 0.0):
+    """The piece as a level image at the page's own resolution, and ``back`` (``frame``, also for ``below``). Where the cut
+    reaches past the page it is filled with ``paper``."""
     from PIL import Image
 
-    width, height, back = frame(piece, near)
+    width, height, back = frame(piece, near, below)
     if piece.bend:
         step = max(4, round(piece.height / 2))
         edges = [*range(0, width, step), width]

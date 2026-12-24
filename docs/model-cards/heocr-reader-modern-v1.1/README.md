@@ -77,3 +77,5 @@ Each of the four words was looked at and judged a misreading, not remembered tex
 ## Licence
 
 The weights are licensed under the Apache License 2.0: see [LICENSE](LICENSE), [NOTICE](NOTICE) and [CREDITS.heocr_lines_modern.txt](CREDITS.heocr_lines_modern.txt). The training lines keep their own licences, named above.
+
+v1.0, which stays in this repository, was trained on other sources: see [NOTICE.v1.0](NOTICE.v1.0).
