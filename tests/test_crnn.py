@@ -305,15 +305,18 @@ class CrnnTest(unittest.TestCase):
         pieces = [Piece((50.0, 80.0 * i + 30), 100.0, 40.0, 0.0) for i in range(4)]
         texts = ["נִחָם", "נִחָם", "נחם", None]  # marks read again, frames that do not carry the letters, no marks, nothing read
         marks = lambda text, frames, alphabet: crnn.MarkDecoding("נְחָם", 0.0, 2, True) if frames == "good" else crnn.MarkDecoding(text)  # noqa: E731
-        for aware, prior, expected in ((True, None, ["נְחָם", "נִחָם", "נחם"]), (True, object(), ["נִחָם", "נִחָם", "נחם"]), (False, None, ["נִחָם", "נִחָם", "נחם"])):
+        as_read = texts[:3]
+        for room, aware, prior, expected in ((True, True, None, ["נְחָם", "נִחָם", "נחם"]), (True, True, object(), as_read), (True, False, None, as_read),
+                                             (None, True, None, as_read)):  # None: the default, off
             reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("נחם\u05b0\u05b4\u05b8 "), convention_aware=aware, pointing_prior=prior)
             reader.read_many.return_value = [text and LineReading(text, (), None, 0.9) for text in texts]
             reader.frames_many.return_value = ["good", "bad", "good", "good"]
-            with self.subTest(aware=aware, prior=prior), patch.object(crnn, "constrained_marks", marks):
-                out = read_pieces(SimpleNamespace(_crnn=reader, _deadline=None), Image.new("RGB", (120, 340), "white"), pieces, [], 1.0)
+            doc = SimpleNamespace(_crnn=reader, _deadline=None, options={} if room is None else {"crnn": {"pointed_room": room}})
+            with self.subTest(room=room, aware=aware, prior=prior), patch.object(crnn, "constrained_marks", marks):
+                out = read_pieces(doc, Image.new("RGB", (120, 340), "white"), pieces, [], 1.0)
                 self.assertEqual([line.text for line, _ in out], expected)
                 self.assertEqual({crop.height for crop in reader.read_many.call_args.args[0]}, {48})  # the letters: as before
-                self.assertEqual(reader.frames_many.called, aware and prior is None)
+                self.assertEqual(reader.frames_many.called, bool(room and aware and prior is None))
                 if reader.frames_many.called:
                     self.assertEqual({crop.height for crop in reader.frames_many.call_args.args[0]}, {48 + round(40 * POINTED_BELOW)})
 
