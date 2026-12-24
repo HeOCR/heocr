@@ -1,0 +1,1 @@
+- **The check for a handwritten page needs much less memory on the phones.** Without SciPy, as in the phone apps, comparing the page's letter shapes took up to 510 MB for a moment; it now takes about 40 MB, with exactly the same score.

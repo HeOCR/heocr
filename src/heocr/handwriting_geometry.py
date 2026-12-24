@@ -263,7 +263,10 @@ def shape_novelty(label_image, glyphs):
 
         distances = cdist(shapes, shapes, metric="cityblock") / 144
     except ImportError:
-        distances = np.abs(shapes[:, None, :] - shapes[None, :, :]).sum(axis=2) / 144
+        distances = np.empty((len(shapes), len(shapes)))
+        for start in range(0, len(shapes), 32):  # all pairs at once would hold half a gigabyte
+            pairs = shapes[start:start + 32, None, :] - shapes[None, :, :]
+            distances[start:start + 32] = np.abs(pairs, out=pairs).sum(axis=2) / 144
     relation = np.abs(np.log(np.array(sizes)[:, None, :] / np.array(sizes)[None, :, :]))
     # Exclude orthographically implausible matches of very different glyph sizes.
     distances[np.any(relation > 0.30, axis=-1)] = np.inf
