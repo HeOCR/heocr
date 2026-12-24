@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from math import ceil, floor
 from statistics import median
 
 from heocr.pdf.ocrrows import Piece, TableRows
@@ -192,6 +193,8 @@ def reconstruct(result, width, *, default_rtl, wordy=False):
 
 
 THIN = 0.06  # figure heights: print that is read as a sign is never this thin (a dash can come near it)
+NEAR = 0.25  # figure heights around a thin box where the ink is looked at
+LETTER = 0.2, 0.45, 2.5  # figure heights: a letter's short side at least, its long side at least and at most
 
 
 def _ruling(text):
@@ -200,25 +203,46 @@ def _ruling(text):
     return (len(text) <= 2 or not any(c.isalnum() for c in text)) and bool(text.strip("-\u2010\u2011\u2012\u2013\u2014\u2212_"))
 
 
-def without_thin_words(table):
+def _on_print(gray, box, height):
+    """Whether ink of a letter's size lies at a thin ``box`` in ``gray``: OCR can give a real word such a box."""
+    import numpy as np
+
+    from heocr.handwriting_geometry import _label8
+
+    left, top, right, bottom = floor(box[0]), floor(box[1]), ceil(box[2]), ceil(box[3])
+    around, reach = round(3 * height), round(NEAR * height)
+    x, y = max(0, left - around), max(0, top - around)
+    patch = np.asarray(gray.crop((x, y, min(gray.width, right + around), min(gray.height, bottom + around))))
+    if not patch.size:
+        return False
+    labels, _ = _label8(patch < .7 * np.median(patch))
+    near = labels[max(0, top - reach - y):bottom + reach - y, max(0, left - reach - x):right + reach - x]
+    for label in np.unique(near[near > 0]):
+        ys, xs = np.nonzero(labels == label)
+        short, long = sorted((np.ptp(xs) + 1, np.ptp(ys) + 1))
+        if short >= LETTER[0] * height and LETTER[1] * height <= long <= LETTER[2] * height:
+            return True
+    return False
+
+
+def without_thin_words(table, gray):
     """The table without the words OCR read in what is left of its ruling lines, and how many those are. The box around such
-    a word is as thin as the line. Rows, columns and the words' lines stay as they are, so the words do not come back as text."""
+    a word is as thin as the line. A piece goes only when all its words are like that: beside a real word they stay, for the
+    line reader reads the piece as a whole. Rows, columns and lines stay as they are."""
     heights = [w.bbox[3] - w.bbox[1] for row in table.rows for cell in row for piece in cell for w in piece.words if _number(w.text)]
     if not heights:
         return table, 0
-    limit, dropped, rows = THIN * median(heights), 0, []
+    height, dropped, rows = median(heights), 0, []
+
+    def ruling(word):
+        x0, y0, x1, y1 = word.bbox
+        return min(x1 - x0, y1 - y0) < THIN * height and _ruling(word.text) and not _on_print(gray, word.bbox, height)
+
     for row in table.rows:
         cells = []
         for cell in row:
-            pieces = []
-            for piece in cell:
-                words = [w for w in piece.words
-                         if min(w.bbox[2] - w.bbox[0], w.bbox[3] - w.bbox[1]) >= limit or not _ruling(w.text)]
-                dropped += len(piece.words) - len(words)
-                if len(words) == len(piece.words):
-                    pieces.append(piece)
-                elif words:
-                    pieces.append(replace(piece, words=words))
+            pieces = [piece for piece in cell if not all(map(ruling, piece.words))]
+            dropped += sum(len(piece.words) for piece in cell) - sum(len(piece.words) for piece in pieces)
             cells.append(pieces)
         rows.append(cells)
     return (replace(table, rows=rows), dropped) if dropped else (table, 0)

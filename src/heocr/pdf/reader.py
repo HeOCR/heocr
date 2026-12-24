@@ -4788,7 +4788,6 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     if stacked is not None and rtl != (stacked == "rtl"):
         table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
         rtl = not rtl
-    table, thin = numeric_grid.without_thin_words(table)
     table = numeric_wraps.join(table) or table
     headers = None
     if settings.get("numeric_headers", True):
@@ -4802,6 +4801,8 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
             table = headers
     top = min(line.bbox[1] for line in table.lines)
     other = lines_left(result.lines, table)
+    # Last, so that the words left out change no row, column or heading, and do not come back as text.
+    table, thin = numeric_grid.without_thin_words(table, gray)
     before = [line for line in other if line.bbox[1] < top]
     after = [line for line in other if line.bbox[1] >= top]
     read = _ocr_blocks(doc, index, engine, OcrResult(before), scale)

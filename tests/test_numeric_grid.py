@@ -116,35 +116,47 @@ class NumericGridTest(unittest.TestCase):
                     self.assertEqual(heocr.validate(doc.to_dict()), [])
 
     def test_words_read_in_the_ruling_are_dropped_from_the_table(self):
-        result = rows()
-        thin = {  # row, column: what OCR made of a bit of ruling, and its box
-            (2, 3): ("₪", [325, 80, 325.5, 98]), (4, 5): ("2", [500, 139, 530, 139.5]), (6, 1): (":", [130, 200, 130.4, 200.4]),
-            (8, 2): ("...", [210, 259, 240, 259.5]),
-        }
-        kept = {  # a real dash, a dot, a sign of ordinary size, and a word whose box is wrong
-            (10, 3): ("--", [325, 324, 335, 324.5]), (12, 4): (".", [400, 380, 401, 381]), (14, 5): ("₪", [515, 440, 523, 450]),
-            (16, 6): ("total", [580, 499, 610, 499.5]),
-        }
-        for (r, _), (text, box) in {**thin, **kept}.items():
-            result.lines[r].words.append(OcrWord(text, box, 60))
-        table, _ = numeric_grid.reconstruct(result, 960, default_rtl=False)
+        from PIL import Image, ImageDraw
 
-        def words(t):
-            return [[" ".join(p.text for p in cell).split() for cell in row] for row in t.rows]
+        from heocr.pdf.ocrrows import Piece
 
-        before = words(table)
-        out, dropped = numeric_grid.without_thin_words(table)
-        self.assertEqual(dropped, len(thin))
-        self.assertEqual(words(table), before)  # the table given is left as it was
-        self.assertEqual((len(out.rows), len(out.rows[0]), out.cell_boxes, out.lines),
-                         (len(table.rows), len(table.rows[0]), table.cell_boxes, table.lines))
-        left = [w for row in words(out) for cell in row for w in cell]
-        for text, _ in thin.values():
-            self.assertEqual(left.count(text), sum(text == t for t, _ in kept.values()))
-        for text, _ in kept.values():
-            self.assertIn(text, left)
-        self.assertEqual(sum(w.isdigit() and len(w) == 4 for w in left), 200)
-        self.assertEqual(numeric_grid.without_thin_words(out), (out, 0))
+        page = Image.new("L", (960, 640), 235)
+        draw = ImageDraw.Draw(page)
+        draw.line([(0, 139), (960, 139)], 40)  # rulings, a speck and a real letter
+        draw.line([(325, 0), (325, 640)], 40)
+        draw.point((130, 200), 40)
+        draw.line([(640, 319), (648, 319), (648, 330)], 20, 2)
+        table, _ = numeric_grid.reconstruct(rows(), 960, default_rtl=False)
+
+        def add(row, column, *words):
+            words = [OcrWord(text, box, 60) for text, box in words]
+            line = OcrLine(" ".join(w.text for w in words), words[0].bbox, [60] * len(words), ("2", "1"), words)
+            table.rows[row][column].append(Piece(line, words))
+
+        number = "7,310", [480, 320, 510, 330]
+        add(2, 3, ("₪", [325, 80, 325.5, 98]))  # these four go
+        add(4, 5, ("2", [500, 139, 530, 139.5]))
+        add(6, 1, (":", [130, 200, 130.4, 200.4]))
+        add(8, 3, ("₪", [325, 250, 325.5, 262]), ("|", [325, 263, 325.5, 280]))
+        add(10, 3, ("--", [340, 324, 350, 324.5]))  # a dash
+        add(10, 5, number, ("|", [470, 318, 470.5, 334]))  # beside a real word
+        add(10, 6, ("ו", [646, 320, 646.5, 329]))  # on real print
+        add(12, 4, (".", [400, 380, 401, 381]))  # a dot
+        add(14, 5, ("₪", [515, 440, 523, 450]))  # a sign of ordinary size
+        add(16, 6, ("total", [580, 499, 610, 499.5]))  # a word whose box is wrong
+
+        def texts(t):
+            return [[[piece.text for piece in cell] for cell in row] for row in t.rows]
+
+        before = texts(table)
+        out, dropped = numeric_grid.without_thin_words(table, page)
+        self.assertEqual(dropped, 5)
+        self.assertEqual(texts(table), before)  # the table given is left as it was
+        for row, column in ((2, 3), (4, 5), (6, 1), (8, 3)):
+            before[row][column].pop()
+        self.assertEqual(texts(out), before)
+        self.assertEqual((out.cell_boxes, out.lines), (table.cell_boxes, table.lines))
+        self.assertEqual(numeric_grid.without_thin_words(out, page), (out, 0))
 
     def test_requires_ocr(self):
         self.assertTrue(_parser().parse_args(["--ocr-numeric-grid", "scan.pdf"]).ocr_numeric_grid)
