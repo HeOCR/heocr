@@ -39,7 +39,7 @@ class SheetParagraphsTest(unittest.TestCase):
         return None if kept is None else "".join(kinds[int(line.paragraph[1])] for line in kept.lines)
 
     def test_a_paragraph_below_or_above_leaves_the_table(self):
-        for kinds in ("r" * 12 + "sse", "sse" + "r" * 12, "sess" + "r" * 12 + "ses"):
+        for kinds in ("r" * 12 + "sse", "sse" + "r" * 12, "r" * 12 + "ses", "sess" + "r" * 12 + "ses"):
             with self.subTest(kinds=kinds):
                 self.assertEqual(self.own(kinds).strip("e"), "r" * 12)
 
