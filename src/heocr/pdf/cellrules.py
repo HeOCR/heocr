@@ -11,7 +11,7 @@ DRIFT_PT = 0.5  # sideways, from one band to the next ones: a line may lean
 GAP_BANDS = 3  # a line goes on over this many bands
 CROSSES = 0.9  # of the way across, at least
 FILLED = 0.7  # of those bands hold ink
-LONG_PT = 14.0  # a shorter line can be a "1" or a dash in a tight cell: it counts only against the image's edge
+LONG_PT = 14.0  # a shorter line can be a "1" or a dash in a tight cell
 EDGE_PT = 1.5
 
 
@@ -47,17 +47,19 @@ def _upright_lines(ink, scale: float) -> list[tuple[int, int, int, int]]:
             taken.add(id(line))
             line.append((band, middle, (left - 1, top, right + 1, bottom)))
     boxes, edge = [], EDGE_PT * scale
+
+    def beside(middle):
+        return middle <= edge or middle >= width - edge
+
     for line in lines:
         across = line[-1][0] - line[0][0] + 1
         if len(line) < FILLED * across:
             continue
-        beside = [m <= edge or m >= width - edge for _, m, _ in line]
-        long = across / count * height >= LONG_PT * scale
-        if across >= CROSSES * count:
-            if not long and not all(beside):
-                continue
-        elif not (long and (line[0][0] == 0 or beside[0]) and (line[-1][0] == count - 1 or beside[-1])):
-            continue  # nor does it lean out of the image at its side
+        if across / count * height < LONG_PT * scale:
+            continue
+        if across < CROSSES * count and not (  # nor does it lean out of the image at its side
+                (line[0][0] == 0 or beside(line[0][1])) and (line[-1][0] == count - 1 or beside(line[-1][1]))):
+            continue
         boxes += [box for _, _, box in line]
     return boxes
 

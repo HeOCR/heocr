@@ -56,6 +56,12 @@ class CellRules(unittest.TestCase):
         draw.line((60, 1, 60, image.height - 2), fill=20, width=4)
         self.assertFalse(self.empty(image))
 
+    def test_a_one_at_the_edge_of_a_tight_cell_with_a_rule_is_kept(self):
+        image, draw = self.cell(60, 9)
+        draw.line((1, 0, 1, image.height), fill=20, width=3)
+        draw.line((image.width - 5, 0, image.width - 5, image.height), fill=20, width=4)
+        self.assertFalse(self.empty(image))
+
     def test_a_tick_a_cross_and_a_slanted_stroke_are_kept(self):
         marks = {"tick": [(80, 50), (100, 75), (150, 20)], "stroke": [(60, 90), (190, 10)]}
         for name, points in marks.items():
