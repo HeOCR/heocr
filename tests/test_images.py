@@ -286,6 +286,19 @@ class ImageInputTest(unittest.TestCase):
         self.assertEqual(len(doc.pages), 1)
         self.assertIn("image_frames_skipped", doc.flags)
 
+    def test_the_second_picture_inside_a_phone_photo_is_no_page(self) -> None:
+        from PIL import Image
+
+        photo = page_image().convert("RGB")
+        body = encoded(photo, "MPO", save_all=True, append_images=[photo.resize((photo.width // 2, photo.height // 2))])
+        with Image.open(io.BytesIO(body)) as image:
+            self.assertEqual((image.format, image.n_frames), ("MPO", 2))
+        doc = heocr.extract(body, tesseract=FAKE)
+        self.assertEqual((doc.page_count, len(doc.pages)), (1, 1))
+        self.assertEqual({b.page for b in doc.blocks}, {0})
+        self.assertNotIn("image_frames_skipped", doc.flags)
+        self.assertEqual(doc.unread, [])
+
     def test_exif_orientation_is_applied(self) -> None:
         from PIL import Image
 
