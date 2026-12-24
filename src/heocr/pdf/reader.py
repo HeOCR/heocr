@@ -57,6 +57,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     unrotate_box,
 )
 from heocr.pdf import numberflags, ocrfound, ocrretryfigures, ocrspots, regiontext
+from heocr.pdf.across_columns import lies_across
 from heocr.pdf.pdfium_lock import PDFIUM
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.clip import hidden
@@ -5402,6 +5403,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             signals["scan_tables_found"] = [round(score, 3) for score in scores]
             # For joining a table to the next page's part (pdf.table_continuations, with the detector's link head).
             scantables.sign(image, unruled)
+    if unruled and doc._rtl and not (doc._photo or camera_jpeg):
+        across = [table for table in unruled if not table.horizontal_rules and lies_across(table, result.lines)]
+        if across:
+            unruled = [table for table in unruled if not any(table is other for other in across)]
+            taken = {id(line) for table in unruled for line in table.lines}
+            flags = flags + ["ocr_columns_no_table"]
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
