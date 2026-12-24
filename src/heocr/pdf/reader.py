@@ -3748,6 +3748,9 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
         recover(doc.blocks[first_block:], pieces[0], doc.pages[-1])
     if sure is not False:  # it was read as a photo first
         _photo_unsure(doc, index, first_block, first_page)
+    elif not by_camera and page_class in OCR_CLASSES and _read_stacked_table_as_sheet(
+            doc, index, page, width, height, page_class, signals, text, flags, rendered, turn, (first_block, first_unread, first_page)):
+        late_rows = None  # they were for the first reading
     elif not by_camera and page_class in OCR_CLASSES:
         _read_misread_tables_by_pieces(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn,
                                        (first_block, first_unread, first_page), select_line_reader=select_line_reader)
@@ -3813,6 +3816,73 @@ def _misread_tables(blocks, unread) -> bool:
     misread = sum(entry.reason in MISREAD_CELLS for entry in unread)
     filled = sum(bool(cell.text.strip()) for block in blocks if block.kind == "table" for row in block.cells or () for cell in row)
     return misread >= MISREAD_CELLS_MIN or 0 < misread >= MISREAD_CELLS_SHARE * filled
+
+
+STACKED_FIGURES = 3  # a cell with this many figures, ...
+STACKED_SHARE = 0.8  # ... which are this share of its words, holds a column's figures from several rows of print, ...
+STACKED_CELLS = 2  # ... when this many cells of one row do
+STACKED_LETTERS = 0.9  # of the first reading's letters and digits, as many has the number sheet that takes its place
+
+
+def _rows_stacked(block) -> bool:
+    """Whether a table that is no number sheet has several rows of print in one of its rows. One full cell alone can be a
+    list, and in a timetable a cell has hours among its words."""
+    from heocr.pdf.numeric_grid import _number
+
+    def stacked(cell):
+        words = cell.text.split()
+        figures = sum(map(_number, words))
+        return figures >= max(STACKED_FIGURES, STACKED_SHARE * len(words))
+
+    return block.kind == "table" and "ocr_numeric_grid" not in block.flags and any(
+        sum(map(stacked, row)) >= STACKED_CELLS for row in block.cells or ())
+
+
+def _read_stacked_table_as_sheet(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
+                                 rendered, turn, first: tuple[int, int, int]) -> bool:
+    """A page whose only table came out with several rows of print in one of its rows is read as one number sheet too. The sheet
+    stays when it has more rows, none of them stacked, and nearly all the letters and digits. Returns whether it stayed."""
+    first_block, first_unread, first_page = first
+    stacked = [block for block in doc.blocks[first_block:] if _rows_stacked(block)]
+    if (not stacked or sum(block.kind == "table" for block in doc.blocks[first_block:]) > 1  # they would be one sheet
+            or not (doc._ocr_settings or {}).get("auto_numeric") or doc._hybrid or doc._handwriting or time_up(doc)
+            or len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr"
+            or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)):  # the sheet would lose the boxes
+        return False
+    from heocr.ocr.table_turns import numeric_turn
+
+    engine = engine_for(doc)
+    if rendered is None and page is not None:
+        rendered = _render(page)
+    if engine is None or rendered is None:
+        return False
+    image, scale = rendered
+    signals, flags = dict(signals), list(flags)
+    if scale * 72 < RENDER_DPI and page is not None and "render_dpi_reduced" not in flags:
+        flags.append("render_dpi_reduced")
+    degrees = numeric_turn(engine, image, round(72 * scale), lambda: time_up(doc))
+    if degrees is None:  # the way the first reading had the page
+        degrees = int(doc.pages[-1].signals.get("ocr_page_turn_degrees") or 0)
+    if degrees:
+        image = orientation.turned(image, degrees)
+        flags.append("ocr_page_turned")
+        signals["ocr_page_turn_degrees"] = degrees
+    table, = stacked
+    ordinary = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+    options = dict(doc.options["ocr"])
+    del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+    if _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags, degrees, True,
+                      stacked=table.direction or ("rtl" if doc._rtl else "ltr")):
+        blocks = doc.blocks[first_block:]
+        sheet, = [block for block in blocks if block.kind == "table"]
+        if (len(sheet.cells) > len(table.cells) and not _rows_stacked(replace(sheet, flags=[]))
+                and _all_letters(blocks) >= STACKED_LETTERS * _all_letters(ordinary[0])):
+            doc.pages[-1].flags.append("ocr_sheet_for_stacked_rows")
+            return True
+    doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = ordinary
+    doc.options["ocr"].clear()
+    doc.options["ocr"].update(options)
+    return False
 
 
 SCAN_CELLS_WHOLE = 0.97  # of rows times columns: as many closed cells has a scan's table whose cells the pieces are put into
@@ -4661,8 +4731,10 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
 
 
 def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
-                   quarter_turn, route_probed):
-    """Take one supported full-page numeric grid, otherwise leave ordinary table detection in charge."""
+                   quarter_turn, route_probed, stacked=None):
+    """Take one supported full-page numeric grid, otherwise leave ordinary table detection in charge. ``stacked`` is the
+    direction of a table that another reading of the page found, with several rows of print in one of its rows: the page
+    holds a table then, whose names may be long, and its columns run the way they did there."""
     from heocr.pdf import numeric_grid, numeric_wraps
 
     dpi = round(scale * 72)
@@ -4671,7 +4743,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         return False
     try:
         result = engine.recognize(stripped, dpi=dpi, psm=6)
-        found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl)
+        found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl, wordy=stacked is not None)
         if not found or time_up(doc):
             return False
         if not route_probed and routes.pending(doc):
@@ -4681,7 +4753,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
                 if engine is None:
                     return False
                 result = engine.recognize(stripped, dpi=dpi, psm=6)
-                found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl)
+                found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl, wordy=stacked is not None)
                 if not found or time_up(doc):
                     return False
     except OcrUnavailable:
@@ -4689,14 +4761,14 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
 
     # Use the original ink for coverage. A ruling removed in the probe must not hide missing text.
     short, outside = short_for_ink(gray, result)
-    if short:
+    if short and stacked is None:
         return False
     first, first_unread = len(doc.blocks), len(doc.unread)
     numbers = _ocr_number_engine(doc)
     if numbers is not None and numbers is not engine:
         _reread_number_words(numbers, gray, result, dpi, batch=doc._deadline is None)
         # A number check can join several OCR words. Rebuild pieces from the checked lines.
-        found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl)
+        found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl, wordy=stacked is not None)
         if not found:
             return False
     from heocr.pdf import numeric_lattice
@@ -4713,6 +4785,9 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         if time_up(doc):
             return False
     table, rtl = refined or found
+    if stacked is not None and rtl != (stacked == "rtl"):
+        table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
+        rtl = not rtl
     table = numeric_wraps.join(table) or table
     headers = None
     if settings.get("numeric_headers", True):
@@ -4760,6 +4835,10 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         flags.append("deskewed")
     if quarter_turn:
         _unquarter_records(doc, first, first_unread, index, quarter_turn, (width, height))
+    if short:
+        flags.append("ocr_short_for_ink")
+        doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index,
+                                 detail=f"{outside:.0%} of the ink lies outside every OCR line"))
     doc.pages.append(Page(index, width, height, page_class, "ocr", signals,
                           {"chars_total": text.chars_total, "chars_read": 0, "chars_ocr": read,
                            "ink_outside_ocr_share": outside, "status": "ocr"}, flags))
