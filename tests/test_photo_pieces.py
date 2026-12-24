@@ -97,6 +97,18 @@ class CutTest(unittest.TestCase):
                 self.assertGreater(np.asarray(plain).min(), 128)
                 self.assertLess(np.asarray(roomy).min(), 128)
 
+    def test_an_edge_that_goes_through_ink_is_told_from_one_beside_it(self):
+        piece = Piece((200, 90), 200, 40, 0.0)  # its own cut ends at 114
+        for name, (top, bottom), through in (("a mark that goes on", (106, 120), True), ("one that ends at the edge", (106, 113), False),
+                                             ("one wholly below", (117, 122), False), ("nothing", (0, 0), False)):
+            page = Image.new("L", (400, 200), 255)
+            ImageDraw.Draw(page).rectangle((120, 75, 280, 100), fill=0)
+            if bottom:
+                ImageDraw.Draw(page).rectangle((150, top, 154, bottom), fill=0)
+            with self.subTest(name):
+                own, roomy = pieces.cut(page, piece)[0], pieces.cut(page, piece, below=pieces.POINTED_BELOW)[0]
+                self.assertIs(pieces.cut_through(roomy, own.height, piece), through)
+
 
 def boxes(*rows):
     return [[x0, y, x1, y + 20, name] for y, row in rows for x0, x1, name in row]
