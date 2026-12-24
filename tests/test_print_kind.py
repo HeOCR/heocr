@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 from heocr import extract
 from heocr.ocr import print_kind
 
-BOOK, MODERN, OLD = [(3.0, -1.0)] * 16, [(-3.0, 0.0)] * 16, [(3.0, 1.0)] * 16
+BOOK, MODERN = [3.0] * 16, [-3.0] * 16
 
 
 def page(columns=1, size=(1240, 1754)):
@@ -30,16 +30,16 @@ def raster(*images):
 
 
 class ChooseTest(TestCase):
-    def test_books_by_the_print_of_their_pages(self):
+    def test_a_book_by_the_print_of_its_pages(self):
         self.assertEqual(print_kind.choose([BOOK]), 'modern-literature')
-        self.assertEqual(print_kind.choose([OLD, OLD, []]), 'old-print')
+        self.assertEqual(print_kind.choose([BOOK, BOOK, []]), 'modern-literature')
 
     def test_a_book_may_open_with_one_modern_page(self):
-        self.assertEqual(print_kind.choose([MODERN, OLD, OLD]), 'old-print')
+        self.assertEqual(print_kind.choose([MODERN, BOOK, BOOK]), 'modern-literature')
 
     def test_anything_unsure_stays_a_modern_document(self):
         for pages in ([], [[]], [MODERN], [BOOK, MODERN], [MODERN, BOOK, MODERN], [BOOK[:print_kind.MIN_PIECES - 1]],
-                      [[(0.5, 0.0)] * 16], [[(4.0, 0.0)] * 10 + [(-0.1, 0.0)] * 6]):
+                      [[0.5] * 16], [[4.0] * 10 + [-0.1] * 6]):
             with self.subTest(pages=pages):
                 self.assertIsNone(print_kind.choose(pages))
 
@@ -67,19 +67,19 @@ class RouteTest(TestCase):
               patch('heocr.ocr.print_kind.scores', side_effect=scores) as looked):
             return extract(raster(*[page()] * pages), **options), looked
 
-    def test_a_book_is_read_with_the_model_of_its_print(self):
+    def test_a_book_is_read_with_the_literature_model(self):
         from heocr.ocr import routes
 
-        for scores, model in (([OLD], 'heocr_phist_measured'), ([BOOK], 'heocr_literature')):
-            doc, _ = self.read(scores)
-            self.assertEqual(doc._ocr_settings['model'], model)
-            record = routes.fixed_record(doc, model)
-            self.assertEqual((record['reason'], record['requested']), ('book_print', 'heocr_modern_measured'))
-            self.assertEqual(doc.components['print_kind:heocr_print_kind.npz'], f'sha256:{print_kind.SHA256}')
-            self.assertEqual((record['sampled_pages'], record['book_pages']), ([0], 1))
+        model = 'heocr_literature'
+        doc, _ = self.read([BOOK])
+        self.assertEqual(doc._ocr_settings['model'], model)
+        record = routes.fixed_record(doc, model)
+        self.assertEqual((record['reason'], record['requested']), ('book_print', 'heocr_modern_measured'))
+        self.assertEqual(doc.components['print_kind:heocr_print_kind.npz'], f'sha256:{print_kind.SHA256}')
+        self.assertEqual((record['sampled_pages'], record['book_pages']), ([0], 1))
 
     def test_three_pages_at_most_are_looked_at(self):
-        doc, looked = self.read([MODERN, OLD, OLD], pages=5)
+        doc, looked = self.read([MODERN, BOOK, BOOK], pages=5)
         self.assertEqual(looked.call_count, 3)
         self.assertEqual(doc._print_evidence['sampled_pages'], [0, 2, 4])
 
@@ -90,27 +90,27 @@ class RouteTest(TestCase):
 
     def test_a_named_model_is_never_replaced(self):
         for options in ({'ocr_model': 'modern-documents'}, {'ocr_model': 'old-print'}, {'ocr_pointed': False}):
-            _, looked = self.read([OLD], **options)
+            _, looked = self.read([BOOK], **options)
             looked.assert_not_called()
 
     def test_vowel_marks_are_still_looked_for_on_the_pages_of_a_book(self):
         with patch('heocr.ocr.routes.pointed_line_reader_here', return_value=True):
-            doc, _ = self.read([OLD])
+            doc, _ = self.read([BOOK])
         self.assertTrue(doc._pointed_pass)
 
     def test_an_unreadable_page_does_not_stop_the_choice(self):
-        doc, _ = self.read([OSError('broken page'), OLD, OLD], pages=3)
-        self.assertEqual(doc._ocr_settings['model'], 'heocr_phist_measured')
+        doc, _ = self.read([OSError('broken page'), BOOK, BOOK], pages=3)
+        self.assertEqual(doc._ocr_settings['model'], 'heocr_literature')
         self.assertEqual(doc._print_evidence['sampled_pages'], [1, 2])
 
     def test_without_the_classifier_the_default_stands(self):
         with patch('heocr.ocr.print_kind.load', side_effect=OSError('no file')):
-            doc, looked = self.read([OLD])
+            doc, looked = self.read([BOOK])
         looked.assert_not_called()
         self.assertEqual(doc._ocr_settings['model'], 'heocr_modern_measured')
 
     def test_without_the_book_model_the_default_stands(self):
         with (patch('heocr.pdf.reader._ocr_page'), patch('heocr.ocr._released_model_missing', return_value=True),
-              patch('heocr.ocr.print_kind.scores', return_value=OLD)):
+              patch('heocr.ocr.print_kind.scores', return_value=BOOK)):
             doc = extract(raster(page()))
         self.assertEqual(doc._ocr_settings['model'], 'heocr_modern_measured')

@@ -1,4 +1,4 @@
-"""Whether a scanned page is set as a book, old or literary, or as a modern document, from the shapes of its letters.
+"""Whether a scanned page is set as a book or as a modern document, from the shapes of its letters.
 
 A small classifier trained by HeOCR (``models_data/heocr_print_kind.npz``) looks at short pieces of text lines. It runs in numpy, so
 it needs no runtime. It answers only when the pieces of the sampled pages agree; anything else stays a modern document."""
@@ -7,16 +7,16 @@ from __future__ import annotations
 import hashlib
 from functools import lru_cache
 
-SHA256 = "dc456220f3e1885f494275340a4cff51031294dfc90cb92268007feb661253f7"
+SHA256 = "eded88fbeb6c712d57b3d366e3808dd051c08e8f87a6451e46f29df391d16a5c"
 EDGE = 1840  # pixels: the small type of a dense old page is still legible at this size
 STRIPS = 7  # the page is cut into this many upright strips, so narrow columns and side notes do not run together
 PIECES = 16  # looked at per page
 MIN_PIECES = 8  # fewer pieces on a page cannot tell
 HEIGHT, MAX_WIDTH = 32, 320  # pixels: every piece is shown to the classifier this high, and at most this wide
 CLIP = 4.0  # one piece's score counts for no more than this
-# A book page: its mean score, and the share of its pieces that say so. The score is the smallest that switched none of 540 held-out
-# modern TRAIN pages with 0.5 to spare (2026-12-24).
-BOOK_SCORE, BOOK_SHARE = 1.5, 0.75
+# A book page: its mean score, and the share of its pieces that say so. The score lies at least 1.0 above
+# every one of 645 held-out modern and pointed TRAIN pages, as they are and as three simulated phone photos each (2026-12-24).
+BOOK_SCORE, BOOK_SHARE = 3.0, 0.75
 
 
 def pieces(image, most: int = PIECES) -> list:
@@ -111,9 +111,8 @@ def _forward(shown, weights):
     return scores - np.logaddexp.reduce(scores)
 
 
-def scores(image) -> list[tuple[float, float]]:
-    """For each piece of the page: how much more it looks like book print than like a modern document, and how much more
-    like old print than like literature (log odds)."""
+def scores(image) -> list[float]:
+    """For each piece of the page: how much more it looks like book print than like a modern document (log odds)."""
     import numpy as np
 
     found = pieces(image)
@@ -123,10 +122,10 @@ def scores(image) -> list[tuple[float, float]]:
     out, against = [], 0
     for piece in found:
         modern, literature, old = _forward(_shown(piece), weights)
-        out.append((float(np.logaddexp(literature, old) - modern), float(old - literature)))
-        against += out[-1][0] <= 0
+        out.append(float(np.logaddexp(literature, old) - modern))
+        against += out[-1] <= 0
         if len(found) - against < BOOK_SHARE * len(found):  # no book any more, whatever the other pieces say: they count as modern
-            return out + [(-CLIP, 0.0)] * (len(found) - len(out))
+            return out + [-CLIP] * (len(found) - len(out))
     return out
 
 
@@ -134,15 +133,16 @@ def page_kind(found) -> str | None:
     """``book`` or ``modern`` for one page's scores; None where the page has too few pieces."""
     if len(found) < MIN_PIECES:
         return None
-    mean = sum(max(-CLIP, min(CLIP, book)) for book, _ in found) / len(found)
-    return "book" if mean >= BOOK_SCORE and sum(book > 0 for book, _ in found) >= BOOK_SHARE * len(found) else "modern"
+    mean = sum(max(-CLIP, min(CLIP, book)) for book in found) / len(found)
+    return "book" if mean >= BOOK_SCORE and sum(book > 0 for book in found) >= BOOK_SHARE * len(found) else "modern"
 
 
 def choose(pages) -> str | None:
-    """The document's kind, ``old-print`` or ``modern-literature``, from its sampled pages' scores; None: a modern document."""
+    """``modern-literature`` where the sampled pages' scores show a book; None: a modern document.
+
+    Books of every age go to the one model: on TRAIN pages the old-print model read none of them measurably better."""
     kinds = [page_kind(found) for found in pages]
     books = kinds.count("book")
     if not books or 2 * kinds.count("modern") > books:  # a book may open with a modern title or licence page
         return None
-    old = [value for found, kind in zip(pages, kinds) if kind == "book" for _, value in found]
-    return "old-print" if sum(max(-CLIP, min(CLIP, value)) for value in old) > 0 else "modern-literature"
+    return "modern-literature"

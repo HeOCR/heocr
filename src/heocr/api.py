@@ -204,7 +204,7 @@ def extract(
     ``ocr`` runs the OCR route on pages and regions that need it, through stock Tesseract
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
-    With the default model, a scanned book is read with the old-print or the literature model (the letters of up to three
+    With the default model, a scanned book is read with the literature model (the letters of up to three
     sampled pages decide; ``model_route.reason`` is ``book_print``), and a raster document with sustained vowel marks (a
     sample of up to three pages) is read with the pointed model when it is installed (``model_route.reason`` is
     ``sustained_vowel_marks``). In any other

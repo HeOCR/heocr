@@ -12,7 +12,7 @@ that are one line of handwriting (`heocr/ocr/line_router.py`, which pins its sha
 `NOTICE.heocr_line_router`. Without it nothing changes: the router has no opinion.
 
 `heocr_print_kind.npz` is in the repository and in every install as well: HeOCR's own classifier of the print of scanned pages, a
-modern document, literature or old print (`heocr/ocr/print_kind.py`, which pins its sha256), Apache-2.0 like heocr. Notice:
+modern document or a book (`heocr/ocr/print_kind.py`, which pins its sha256), Apache-2.0 like heocr. Notice:
 `NOTICE.heocr_print_kind`. Without it every document is read with the default model.
 
 The release wheel also includes `numeric_lattice.json`, HeOCR's three linear classifiers for dense

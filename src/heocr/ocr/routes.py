@@ -267,7 +267,7 @@ def detect_pointed(doc, page_count, read_page) -> None:
 
 
 def detect_print_kind(doc, page_count, read_page) -> None:
-    """Before the pages are read: read a scanned book with the model of its print, old or literary.
+    """Before the pages are read: read a scanned book with the literature model.
 
     Runs only when the caller left the default model and the pages show no sustained vowel marks. The letters of at most
     three pages decide (``print_kind``), for the whole document; where they do not clearly show a book, it stays a modern
