@@ -167,4 +167,7 @@ class Styles:
         element = self.run_property(direct_rpr, rstyle, pstyle, "color")
         if element is None:
             return False
-        return (element.get(W + "val") or "").upper() == "FFFFFF" or element.get(W + "themeColor") in ("background1", "light1")
+        if element.get(W + "themeColor") in ("background1", "light1"):
+            # Word's own light greys are the page's white with a shade (themeShade="A6" is A6A6A6): readable text, not white.
+            return element.get(W + "themeShade", "FF").upper() == "FF"
+        return (element.get(W + "val") or "").upper() == "FFFFFF"
