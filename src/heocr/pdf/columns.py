@@ -20,6 +20,7 @@ and every character ends up in a line or a cell:
   that fill their band, as prose does. Each band is read as its own flow, the right band first
   in an RTL document. The order is still geometric, so the page says
   ``reading_order_column_major_unverified``.
+- **Narrow columns of running text** in rows that no rule here explains are found by ``text_columns``.
 - **Not a table, but text in columns:** prose beside text or a list, or two lists side by side
   (``PROSE_WORDS``), and a "table" whose cells are mostly empty (``SPARSE``: labels scattered over a
   chart). Their order is not known: the run stays flagged.
@@ -51,6 +52,7 @@ from types import SimpleNamespace
 from dataclasses import dataclass, field
 
 from heocr.contract import Block, Cell
+from heocr.pdf import text_columns
 from heocr.pdf.lines import COLUMN_GAP_HEIGHTS, COLUMN_GAP_MIN, Atom, BuiltLine, build_lines, short_paired_rows, visual_words
 from heocr.pdf.tables import CellRepairs
 
@@ -145,6 +147,14 @@ def arrange(
     consumed: set[int] = set()
     tables, moved = _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height)
     runs = _runs(rows, consumed, gap_limit)
+    decided = set(consumed)
+    for run in runs:
+        found = _decide(rows, run, consumed, median_height, gap_limit, rtl, page_index, repairs_on)
+        if found.kind in ("table", "flow") or found.kind == "rows" and len(run) > 2:
+            decided.update(run)
+    flows = {first: (last, bands) for first, last, bands in text_columns.find(rows, decided, rtl)}
+    if flows:
+        runs = _runs(rows, consumed | {k for first, (last, _) in flows.items() for k in range(first, last + 1)}, gap_limit)
     segments: list[Segment] = []
     pending: list[Atom] = []
     start_of = {run[0]: run for run in runs}
@@ -153,12 +163,22 @@ def arrange(
         if i in consumed:
             i += 1
             continue
+        if i in flows:
+            if pending:
+                segments.append(Segment("lines", pending))
+                pending = []
+            last, bands = flows[i]
+            segments.append(Segment("flow", [a for band in bands for a in band], bands=bands))
+            i = last + 1
+            continue
         run = start_of.get(i)
         if run is None:
             pending.extend(rows[i].atoms)
             i += 1
             continue
         segment = _decide(rows, run, consumed, median_height, gap_limit, rtl, page_index, repairs_on)
+        if flows and segment.kind in ("table", "flow") and not decided.issuperset(run):
+            segment = Segment("lines", segment.atoms)  # what is left of rows beside the columns: no table was found there before
         if segment.kind == "lines":
             pending.extend(segment.atoms)
         else:

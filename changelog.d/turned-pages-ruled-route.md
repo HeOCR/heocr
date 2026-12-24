@@ -1,1 +1,0 @@
-- **A handwritten page that lies on its side or upside down can be read as handwriting, as the same page upright is.** Once print had turned such a page, the default route for ruled and squared paper always kept the print reading. Now it compares the two readings in the turned view. Pages with tables and pages print reads with confidence stay print.

@@ -1,1 +1,0 @@
-- **Scanned number tables in Hebrew are no longer written with their columns in reverse order.** Where a page is all in Hebrew and the names or years of the table's rows stand on its right, the table now starts there. Before, many such tables were written left to right, so the row names came last. Tables in two languages are decided as before.

@@ -90,12 +90,29 @@ def _number(text):
     return bool(text) and sum(c.isdigit() for c in text) >= .48 * len(text)
 
 
+def _entries(result) -> int:
+    """The printed entries: words of text that stand together in a line count once, so long names do not outvote the figures."""
+    heights = [word.bbox[3] - word.bbox[1] for line in result.lines for word in line.words if _number(word.text)]
+    if not heights:
+        return sum(len(line.words) for line in result.lines)
+    height, count = median(heights), 0
+    for line in result.lines:
+        end = None
+        for word in sorted(line.words, key=lambda word: word.bbox[0]):
+            text = not _number(word.text)
+            if not text or end is None or word.bbox[0] - end >= height:
+                count += 1
+            end = word.bbox[2] if text else None
+    return count
+
+
 def _edges(centers, low, high):
     return [low, *((a + b) / 2 for a, b in zip(centers, centers[1:])), high]
 
 
-def reconstruct(result, width, *, default_rtl):
-    """Return a TableRows and its reading direction. Consume only complete OCR lines."""
+def reconstruct(result, width, *, default_rtl, wordy=False):
+    """Return a TableRows and its reading direction. Consume only complete OCR lines. ``wordy`` is for a page known to hold
+    a number table: its names may have many words."""
     from bisect import bisect_right
 
     if any(line.text.strip() and not line.words for line in result.lines):
@@ -106,7 +123,7 @@ def reconstruct(result, width, *, default_rtl):
              for line in result.lines for word in line.words for a, b, c, d in [word.bbox]]
     numbers = [(x, y, h) for w, x, y, h in words if _number(w.text) and 4 < h < 80
                and w.bbox[2] - w.bbox[0] < width * .3]
-    if len(numbers) < max(MIN_NUMBERS, .25 * len(words)):
+    if len(numbers) < max(MIN_NUMBERS, .25 * (_entries(result) if wordy else len(words))):
         return None
     height = median(h for _, _, h in numbers)
     points = [(x, y) for x, y, h in numbers if .4 * height <= h <= 1.9 * height]
