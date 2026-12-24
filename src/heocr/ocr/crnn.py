@@ -890,6 +890,16 @@ def pointed_letters(doc) -> str:
     return mode if mode in POINTED_LETTERS else POINTED_LETTERS[0]
 
 
+def pointed_room(doc) -> bool:
+    """Whether the marks of a photo's lines are read from a second cut with more room below (``pieces.POINTED_BELOW``): only
+    with ``doc.options["crnn"]["pointed_room"]`` True, or else the environment variable HEOCR_POINTED_ROOM at 1 (neither is in
+    the CLI: for DEV arms). Off by default: it helped a lot on photos of one book and not on other pointed photos."""
+    import os
+
+    asked = (getattr(doc, "options", None) or {}).get("crnn") or {}
+    return asked["pointed_room"] is True if "pointed_room" in asked else os.environ.get("HEOCR_POINTED_ROOM") == "1"
+
+
 def _letters(text: str) -> str:
     """The Hebrew letters of a text (U+05D0-U+05EA, after NFD), without marks, punctuation, spaces or maqaf."""
     return "".join(_HEBREW_LETTER.findall(unicodedata.normalize("NFD", text)))
@@ -1125,8 +1135,8 @@ def pointed_page(doc, crop, texts, sure=None, roomy=None) -> tuple[list[str], di
 def pointed_pieces(doc, image, pieces, read) -> tuple[list, dict | None]:
     """``pointed_page`` on a photo read piece by piece by Tesseract alone (the default model): the first reading is
     Tesseract's line. Each cut is the one ``read_pieces`` gives the line model: the piece straightened and level as
-    photographed, since a piece's box is not a straight crop of the photo (it may lean or bend). The marks are read from
-    a second cut with more room below (``pieces.POINTED_BELOW``). Returns ``read`` with the marks added, and the page signal."""
+    photographed, since a piece's box is not a straight crop of the photo (it may lean or bend). With ``pointed_room`` the
+    marks are read from a second cut. Returns ``read`` with the marks added, and the page signal."""
     from dataclasses import replace
     from statistics import median
 
@@ -1144,7 +1154,7 @@ def pointed_pieces(doc, image, pieces, read) -> tuple[list, dict | None]:
 
     texts, signal = pointed_page(doc, crop, [line.text for line, _ in read],
                                  [sum(line.confidences) / len(line.confidences) / 100 if line.confidences else None for line, _ in read],
-                                 roomy=lambda k: crop(k, found.POINTED_BELOW))
+                                 roomy=(lambda k: crop(k, found.POINTED_BELOW)) if pointed_room(doc) else None)
     if signal is None:
         return read, None
     out = []
@@ -1362,7 +1372,7 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
         return [found.cut(gray, piece, found._near(pieces, i), paper, below)[0] for i, piece in enumerate(pieces)]
 
     readings = reader.read_many(cuts(), **options, **counted(doc, len(pieces)))
-    if pointed and getattr(reader, "pointing_prior", None) is None:  # the marks from a cut with more room below, as in ``pointed_pieces``
+    if pointed and pointed_room(doc) and getattr(reader, "pointing_prior", None) is None:  # as in ``pointed_pieces``
         frames = reader.frames_many(cuts(found.POINTED_BELOW), **options, **counted(doc, len(pieces)))
         readings = [_marks_again(reading, line, reader.alphabet) for reading, line in zip(readings, frames, strict=True)]
     out = []

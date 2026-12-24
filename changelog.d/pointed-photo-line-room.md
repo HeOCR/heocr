@@ -1,1 +1,0 @@
-- **Fewer wrong vowel marks on photos of pointed print.** Lines were cut out of a photo too close under the letters, so the lowest dots and strokes could be missing: a sheva was then read as a hiriq, and a qamats as a patah. The pointed reader now gets more room below each line. The letters are still read as before, and so are scans and photos without vowel marks.

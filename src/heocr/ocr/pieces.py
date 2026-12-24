@@ -27,8 +27,8 @@ MAX_PIECES = 3000
 MARGIN_ENDS = 0.15  # of a piece's height, added at both ends of its cut ...
 MARGIN_SIDES = 0.10  # ... and above and below it, or
 MARGIN_NEAR = 0.05  # this much where another piece is closer than that
-POINTED_BELOW = 0.15  # and this much more below it for the pointed reader: the detector's boxes hold the letters, and vowel
-# marks hang lower. On 755 lines of 61 photos of a pointed book (training pages), 5.7 wrong marks per 100 became 1.7; 0.1 to
+POINTED_BELOW = 0.15  # and this much more below it for the pointed reader's marks, where ``crnn.pointed_room`` is on (not by
+# default): the detector's boxes hold the letters, and vowel marks hang lower. On 755 lines of 61 photos of a pointed book (training pages), 5.7 wrong marks per 100 became 1.7; 0.1 to
 # 0.3 did about the same.
 THREADS = 4  # of the detector, at most: left to itself it takes one per core of the machine, in every process
 BATCH = 40  # pieces per Tesseract call
