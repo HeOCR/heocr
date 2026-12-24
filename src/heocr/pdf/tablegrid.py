@@ -3,11 +3,12 @@
 heocr takes a table's grid from its ruling lines and from the gaps between its words. Where that goes wrong, rows or
 columns are run together: a rule is missing or broken, or two lines stand close. For the page's largest table, when its
 grid comes from rules or from the scan-table detector, a small network looks at the picture and names its rows, columns
-and merged cells. Its grid is taken only if it has at least as many rows and as many columns as heocr's: with fewer it is
-the network that runs them together, as it does on large tables, which it sees much reduced. The table's own words are then
-put into that grid. This step reads no word again and adds or loses none, and words a space apart stay in one cell, so no
-number is cut. heocr's usual checks of a table's numbers come after it and read the new cells, so a number can still come
-out differently.
+and merged cells. Its grid is taken only if it has more rows or more columns than heocr's and fewer of neither: with fewer it
+is the network that runs them together, as it does on large tables, which it sees much reduced. The table's own words are
+then put into that grid. The network's cells are only roughly in place, so a printed line goes as a whole to the nearest
+row, and a run of words to the nearest column; a grid that leaves a row or a column without a word is refused. This step
+reads no word again and adds or loses none, and words a space apart stay in one cell, so no number is cut. heocr's usual
+checks of a table's numbers come after it and read the new cells, so a number can still come out differently.
 
 Two kinds of table are left alone. Dense number sheets and tables made from the places of words only have grids that the
 network does not better. And a page on which heocr found no table never gets one: the network sees a table in any picture,
@@ -21,11 +22,13 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from statistics import median
 
 from heocr.pdf.ocrrows import Piece, TableRows
 
 SIDE = 488  # the network's picture: the longer side of the table, the rest left empty
 MARGIN = 0.01  # share of the page left around the table
+SAME_LINE = 0.5  # of the words' height: middles closer than this are on one printed line
 WORD_SPACE = 0.6  # word heights: words this close are never put in two cells
 TOKENS = ("sos", "<thead>", "</thead>", "<tbody>", "</tbody>", "<tr>", "</tr>", "<td", ">", "</td>",
           *(f' colspan="{n}"' for n in range(2, 21)), *(f' rowspan="{n}"' for n in range(2, 21)), "<td></td>", "eos")
@@ -117,16 +120,32 @@ def _parts(piece: Piece) -> list[list]:
     return [sorted(run, key=lambda w: order[id(w)]) for run in runs]
 
 
-def _nearest(words, cells) -> int:
-    """The cell the middle of the words lies in, or else the closest one: every word gets a cell."""
-    x = (min(w.bbox[0] for w in words) + max(w.bbox[2] for w in words)) / 2
-    y = (min(w.bbox[1] for w in words) + max(w.bbox[3] for w in words)) / 2
+def _bands(cells, at: int, span: int, count: int, low: int) -> list[tuple[float, float]] | None:
+    """Where the rows (or columns) lie: the median edges of their unmerged cells. None if one has no such cell."""
+    bands = []
+    for n in range(count):
+        edges = [cell[4] for cell in cells if cell[at] == n and cell[span] == 1]
+        if not edges:
+            return None
+        bands.append((median(box[low] for box in edges), median(box[low + 2] for box in edges)))
+    return bands
 
-    def away(k):
-        x0, y0, x1, y1 = cells[k][4]
-        return max(x0 - x, 0, x - x1) + 2 * max(y0 - y, 0, y - y1), (x1 - x0) * (y1 - y0)
 
-    return min(range(len(cells)), key=away)
+def _closest(middle: float, bands) -> int:
+    return min(range(len(bands)), key=lambda n: (max(bands[n][0] - middle, 0, middle - bands[n][1]), abs(sum(bands[n]) / 2 - middle)))
+
+
+def _printed_lines(runs: list[list]) -> list[list[int]]:
+    """The runs that stand beside each other on one printed line, as indices, from the top."""
+    middle = [sum(w.bbox[1] + w.bbox[3] for w in run) / 2 / len(run) for run in runs]
+    height = [median(w.bbox[3] - w.bbox[1] for w in run) for run in runs]
+    lines: list[list[int]] = []
+    for k in sorted(range(len(runs)), key=middle.__getitem__):
+        if lines and middle[k] - sum(middle[n] for n in lines[-1]) / len(lines[-1]) <= SAME_LINE * median(height[n] for n in [*lines[-1], k]):
+            lines[-1].append(k)
+        else:
+            lines.append([k])
+    return lines
 
 
 def worth_a_look(tables: list[TableRows]) -> TableRows | None:
@@ -142,17 +161,36 @@ def regrid(network: TableGrid, table: TableRows, image, rtl: bool) -> bool:
     frame = [max(0, round(x0 - side)), max(0, round(y0 - top)), min(image.width, round(x1 + side)), min(image.height, round(y1 + top))]
     cells, height, width = network.cells(image.crop(frame))
     columns = max(sum(table.spans.get((r, c), 1) for c in range(len(row))) for r, row in enumerate(table.rows))
-    if height < max(2, len(table.rows)) or width < max(2, columns):
+    if height < len(table.rows) or width < columns or (height, width) == (len(table.rows), columns) or min(height, width) < 2:
         return False
-    cells = [(r, width - c - across if rtl else c, down, across, [b[0] + frame[0], b[1] + frame[1], b[2] + frame[0], b[3] + frame[1]])
-             for r, c, down, across, b in cells]
+    cells = [(r, c, down, across, [b[0] + frame[0], b[1] + frame[1], b[2] + frame[0], b[3] + frame[1]]) for r, c, down, across, b in cells]
+    row_bands, column_bands = _bands(cells, 0, 2, height, 1), _bands(cells, 1, 3, width, 0)
+    if row_bands is None or column_bands is None:
+        return False
+    owner = {(r + i, c + j): k for k, (r, c, down, across, _) in enumerate(cells) for i in range(down) for j in range(across)}
+    pieces = [piece for row in table.rows for cell in row for piece in cell]
+    runs = [(n, run) for n, piece in enumerate(pieces) for run in _parts(piece)]
+    parts: dict[tuple[int, int], list] = {}
+    used_rows, used_columns = set(), set()
+    for line in _printed_lines([run for _, run in runs]):
+        words = [word for k in line for word in runs[k][1]]
+        r = _closest(sum(w.bbox[1] + w.bbox[3] for w in words) / 2 / len(words), row_bands)
+        used_rows.add(r)
+        for k in line:
+            n, run = runs[k]
+            c = _closest((min(w.bbox[0] for w in run) + max(w.bbox[2] for w in run)) / 2, column_bands)
+            if (r, c) not in owner:
+                return False
+            _, left, _, across, _ = cells[owner[r, c]]
+            used_columns.update(range(left, left + across))
+            parts.setdefault((owner[r, c], n), []).extend(run)
+    if len(used_rows) < height or len(used_columns) < width:
+        return False
     held: list[list[Piece]] = [[] for _ in cells]
-    for piece in (piece for row in table.rows for cell in row for piece in cell):
-        parts: dict[int, list] = {}
-        for run in _parts(piece):
-            parts.setdefault(_nearest(run, cells), []).extend(run)
-        for k, words in parts.items():
-            held[k].append(Piece(piece.line, [word for word in piece.words if any(word is one for one in words)]))
+    for (k, n), words in parts.items():
+        held[k].append(Piece(pieces[n].line, [word for word in pieces[n].words if any(word is one for one in words)]))
+    if rtl:
+        cells = [(r, width - c - across, down, across, box) for r, c, down, across, box in cells]
     rows: list[list[list[Piece]]] = [[] for _ in range(height)]
     places: list[list[list[float]]] = [[] for _ in range(height)]
     spans, rowspans = {}, {}

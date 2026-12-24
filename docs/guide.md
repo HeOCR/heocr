@@ -802,8 +802,8 @@ phone path.
 
 On by default with OCR (`--no-ocr-table-grid`, Python `ocr_table_grid=False`, turns it off), a small network looks again
 at the largest table of a scanned or photographed page, if heocr made its grid from ruling lines or found it with the
-scan-table detector. The network names the table's rows, columns and merged cells. Its grid is taken only when it has at
-least as many rows and columns as heocr's own; the table then has the flag `table_grid_second_look`. The table's words are
+scan-table detector. The network names the table's rows, columns and merged cells. Its grid is taken only when it has more
+rows or more columns than heocr's own, fewer of neither, and none without a word; the table then has the flag `table_grid_second_look`. The table's words are
 moved into the new cells as they were read: none is added or lost, and words a space apart stay in one cell, so a number
 is not cut. heocr's usual checks of a table's numbers come after this and read the new cells, so a number can come out
 differently than without it. Dense number sheets and tables made from the places of words alone are left as they are, and

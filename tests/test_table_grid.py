@@ -75,10 +75,29 @@ class RegridTest(unittest.TestCase):
             self.assertEqual(texts(table), before)
             self.assertFalse(table.second_look)
 
+    def test_a_grid_of_the_same_size_is_not_taken(self):
+        self.assertFalse(tablegrid.regrid(network(2, 2), run_together(), PAGE, True))
+
+    def test_a_grid_with_an_empty_row_or_column_is_not_taken(self):
+        for rows, columns in ((9, 2), (3, 5)):
+            table = run_together()
+            before = texts(table)
+            self.assertFalse(tablegrid.regrid(network(rows, columns), table, PAGE, True), (rows, columns))
+            self.assertEqual(texts(table), before)
+
+    def test_a_printed_line_is_not_split_by_one_misplaced_cell(self):
+        net, table = network(3, 2), run_together()
+        def shifted(picture, cells=net.cells):
+            found, rows, columns = cells(picture)
+            return [(r, c, d, a, [b[0], b[1] - 30 * (r == 2 and c == 0), b[2], b[3] - 30 * (r == 2 and c == 0)]) for r, c, d, a, b in found], rows, columns
+        self.assertTrue(tablegrid.regrid(SimpleNamespace(cells=shifted), table, PAGE, True))
+        self.assertEqual(texts(table), [["שם", "סכום"], ["דנה", "12"], ["יוסי", "34"]])
+
     def test_merged_columns_of_the_old_grid_count(self):
         table = run_together(spans={(0, 1): 2})  # its first row covers three columns
         self.assertFalse(tablegrid.regrid(network(3, 2), table, PAGE, True))
-        self.assertTrue(tablegrid.regrid(network(3, 3), table, PAGE, True))
+        table.rows[0][1].append(piece(word("יחידה", 300, 100)))
+        self.assertTrue(tablegrid.regrid(network(3, 3, width=100), table, PAGE, True))
 
     def test_merged_cells(self):
         table = run_together()
@@ -88,13 +107,13 @@ class RegridTest(unittest.TestCase):
 
     def test_words_a_space_apart_stay_in_one_cell(self):
         number = piece(word("1", 380, 140, 15), word("234", 400, 140, 40))  # the columns' border runs between them
-        table = TableRows([[[piece(word("שם", 500, 100))], [piece(word("סכום", 200, 100))]], [[number], []]], closed=True)
+        table = TableRows([[[piece(word("שם", 500, 100)), piece(word("סכום", 200, 100))]], [[number]]], closed=True)
         self.assertTrue(tablegrid.regrid(network(2, 2, width=190), table, PAGE, True))
         self.assertIn("1 234", [text for row in texts(table) for text in row])
 
     def test_words_far_apart_are_told_apart(self):
         fused = piece(word("דנה", 400, 140), word("12", 200, 140))
-        table = TableRows([[[piece(word("שם", 400, 100))], [piece(word("סכום", 200, 100))]], [[fused], []]], closed=True)
+        table = TableRows([[[piece(word("שם", 400, 100)), piece(word("סכום", 200, 100))]], [[fused]]], closed=True)
         self.assertTrue(tablegrid.regrid(network(2, 2), table, PAGE, True))
         self.assertEqual(texts(table)[1], ["דנה", "12"])
 
