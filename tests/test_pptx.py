@@ -65,6 +65,29 @@ class SlideTest(unittest.TestCase):
         self.assertEqual(doc.blocks[0].kind, "heading")
         self.assertIn("deck_rtl", doc.flags)
 
+    def test_paragraphs_without_letters_have_no_say_in_the_deck_direction(self) -> None:
+        cards = [shape([para("שמאל")], (50, 100, 200, 40)), shape([para("ימין")], (500, 100, 200, 40))]
+        for text in ("", " ", "25%"):
+            filler = [shape([para(text, rtl=False)] * 5, (50, 300 + 60 * n, 600, 40)) for n in range(3)]
+            with self.subTest(text=text):
+                doc = extract(Deck(slides=[Slide(cards + filler)]))
+                self.assertEqual(body(doc)[:2], ["ימין", "שמאל"])
+                self.assertIn("deck_rtl", doc.flags)
+
+    def test_a_slide_in_one_direction_reads_that_way_and_a_mixed_one_follows_the_deck(self) -> None:
+        def row(left: str, right: str, footer: str) -> Slide:
+            return Slide([shape([para(left, rtl=None)], (50, 100, 200, 40)), shape([para(right, rtl=None)], (500, 100, 200, 40)),
+                          shape([para(footer, rtl=None)], (50, 500, 300, 20), ph="ftr")])
+
+        slides = [row("Plan", "Build", "משרד"), row("שמאל", "ימין", "Office"), row("Plan", "בנייה", "משרד"), row("1", "2", "משרד")]
+        for rtl in (True, False):
+            with self.subTest(rtl=rtl):
+                doc = extract(Deck(slides=slides, rtl=rtl) if rtl else Deck(slides=slides + [row("One", "Two", "")] * 3))
+                self.assertIn("deck_rtl" if rtl else "deck_ltr", doc.flags)
+                read = [[b.text for b in doc.blocks if b.slide == n and b.role == "body"] for n in range(1, 5)]
+                mixed = [["בנייה", "Plan"], ["2", "1"]] if rtl else [["Plan", "בנייה"], ["1", "2"]]
+                self.assertEqual(read, [["Plan", "Build"], ["ימין", "שמאל"], *mixed])
+
     def test_an_ltr_deck_reads_left_to_right(self) -> None:
         shapes = [shape([para("Right", rtl=False)], (500, 100, 200, 40)), shape([para("Left", rtl=False)], (50, 100, 200, 40))]
         doc = extract(Deck(slides=[Slide(shapes)]))
