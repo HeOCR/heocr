@@ -122,6 +122,15 @@ letters stay as first read, except on a line where the pointed reader is clearly
 surer: that line is taken from it whole. The page signal `ocr_pointed_lines` gives
 the counts.
 
+A scanned book is likewise read with the model of its print. When no model is named and
+no sustained vowel marks are found, heocr looks at the letters of up to three pages
+(first, middle and last) with a small classifier of its own, `heocr_print_kind.npz`, which is
+in every install. Where they clearly show old print or literature, the whole document is read
+as `--ocr-model old-print` or `modern-literature` would read it, and
+`options.ocr.model_route` says `book_print`. Anything less clear is read as a modern
+document. To keep the default model, name it (`--ocr-model modern-documents`) or use
+`--no-ocr-pointed`.
+
 Automatic routing is experimental. Opt in with `--ocr-model auto`, or name a
 print kind. The four measured models are in the release wheel, so neither needs
 a download:

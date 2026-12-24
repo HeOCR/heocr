@@ -11,6 +11,10 @@ page is flagged `scan_tables_unavailable`.
 that are one line of handwriting (`heocr/ocr/line_router.py`, which pins its sha256), Apache-2.0 like heocr. Notice:
 `NOTICE.heocr_line_router`. Without it nothing changes: the router has no opinion.
 
+`heocr_print_kind.npz` is in the repository and in every install as well: HeOCR's own classifier of the print of scanned pages, a
+modern document, literature or old print (`heocr/ocr/print_kind.py`, which pins its sha256), Apache-2.0 like heocr. Notice:
+`NOTICE.heocr_print_kind`. Without it every document is read with the default model.
+
 The release wheel also includes `numeric_lattice.json`, HeOCR's three linear classifiers for dense
 numeric tables (Apache-2.0, see `NOTICE.numeric_lattice`). The release build verifies its size
 and SHA-256. A checkout without a valid local copy can fetch just this file from the pinned

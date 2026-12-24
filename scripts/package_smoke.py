@@ -64,10 +64,12 @@ def check_models(require: bool) -> str:
     from heocr.ocr.ordernet import SHA256 as order_sha256
     from heocr.ocr.wayup import SHA256 as orient_sha256
     from heocr.ocr.line_router import ROUTER_SHA256 as router_sha256
+    from heocr.ocr.print_kind import SHA256 as print_kind_sha256
     from heocr.pdf.scantables import SHA256 as scan_tables_sha256
 
     own = {"orient-v1.onnx": (orient_sha256, "NOTICE.orient-v1"), "order.onnx": (order_sha256, "NOTICE.order"),  # HeOCR's own files: in every install, not fetched
            "scan_tables.onnx": (scan_tables_sha256, "NOTICE.scan_tables"),
+           "heocr_print_kind.npz": (print_kind_sha256, "NOTICE.heocr_print_kind"),
            "heocr_line_router.onnx": (router_sha256, "NOTICE.heocr_line_router"),
            "heocr_lines_handwriting.alphabet.json": (ALPHABET_SHA256, "NOTICE.heocr_lines_handwriting"),
            "heocr_lines_handwriting.priors.json.gz": (PRIORS_SHA256, "NOTICE.heocr_lines_handwriting")}

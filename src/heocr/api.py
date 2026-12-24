@@ -204,8 +204,9 @@ def extract(
     ``ocr`` runs the OCR route on pages and regions that need it, through stock Tesseract
     when it is installed (``heocr.ocr.tesseract``): ``ocr_lang`` is ``heb`` by default,
     ``ocr_psm`` is 3, and ``tesseract`` names the program when it is not on the PATH.
-    With the default model, a raster document with sustained vowel marks (a sample of up to three pages) is read
-    with the pointed model when it is installed (``model_route.reason`` is ``sustained_vowel_marks``). In any other
+    With the default model, a scanned book is read with the old-print or the literature model (the letters of up to three
+    sampled pages decide; ``model_route.reason`` is ``book_print``), and a raster document with sustained vowel marks (a
+    sample of up to three pages) is read with the pointed model when it is installed (``model_route.reason`` is ``sustained_vowel_marks``). In any other
     document, with the pointed line reader installed (``--download-model pointed``), every page read by OCR is probed:
     five of its lines are read by the pointed line reader, and where marks appear every line gets its marks from the
     pointed model's frames, aligned to the letters as first read, or the pointed reader's whole reading where that is
@@ -894,6 +895,7 @@ def extract(
             and all(option is None for option in (ocr_old_print_model, ocr_line_v6, crnn_model, handwriting, hybrid))):
         doc._ocr_settings["detect_pointed"] = True
         doc._pointed_pass = True  # every OCR page is probed for pointed print when the pointed line reader is here
+        doc._ocr_settings["detect_print_kind"] = True  # ocr_pointed=False keeps the default model, so it turns this off too
     if handwriting_nc_line:
         doc._handwriting_nc = handwriting_nc
         doc._handwriting_nc_line = True

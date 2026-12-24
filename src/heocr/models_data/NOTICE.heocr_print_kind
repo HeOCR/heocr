@@ -1,0 +1,18 @@
+HeOCR print kind v1 (modern document, literature or old print)
+Copyright (c) 2026 HeOCR maintainers
+
+This model (heocr_print_kind.npz, sha256
+dc456220f3e1885f494275340a4cff51031294dfc90cb92268007feb661253f7, 68,344 bytes)
+is licensed under the Apache License, Version 2.0. See LICENSE.
+
+The network was trained from scratch; it has no base model. It looks at pieces
+of text lines and gives three scores. It writes no text.
+
+Training data, by group: scans of public-domain books from the Internet Archive
+and Wikimedia Commons, old print and literature; Knesset documents (plenary
+protocols), official gazettes, statistical tables and other public official
+documents, used for training only; pages printed and then scanned or photographed by HeOCR; and
+handwritten pages contributed for training. No held-out test page and no partner
+document was used.
+
+Tools: PyTorch (BSD-3-Clause), NumPy (BSD-3-Clause), Pillow (HPND).

@@ -87,6 +87,7 @@ heocr = [
   "models_data/README.md",
   "models_data/specialists.json",
   "models_data/numeric_lattice.json",
+  "models_data/heocr_print_kind.npz",
   "models_data/heocr_lines_handwriting.alphabet.json",
   "models_data/heocr_lines_handwriting.priors.json.gz",
 ]

@@ -121,14 +121,18 @@ def read_image(body: bytes, doc: Document) -> None:
     doc.page_count = frames
     pages = page_limit(doc, frames)
     suggest_pointed = (doc._ocr_settings or {}).pop("detect_pointed", False)
-    if suggest_pointed:  # before the pages are read: pointed print is read with the pointed model
+    detect_print_kind = (doc._ocr_settings or {}).pop("detect_print_kind", False)
+    if suggest_pointed or detect_print_kind:  # before the pages are read: each kind of print is read with its own model
         from heocr.ocr import routes
 
-        def preview(index):
+        def preview(index, edge=None):
             image.seek(index)
             return _oriented(image)
 
-        routes.detect_pointed(doc, pages, preview)
+        if suggest_pointed:
+            routes.detect_pointed(doc, pages, preview)
+        if detect_print_kind:
+            routes.detect_print_kind(doc, pages, preview)
     for index in range(pages):
         if time_up(doc):
             pages_left_unread(doc, index, pages)

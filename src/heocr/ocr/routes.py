@@ -173,6 +173,10 @@ def manual_record(model: str) -> dict:
 
 def fixed_record(doc, model: str) -> dict:
     record = manual_record(model)
+    if doc._print_evidence and model == doc._print_evidence["model"]:
+        record.update(reason="book_print", requested=model_for(DEFAULT_DOMAIN),
+                      **{key: value for key, value in doc._print_evidence.items() if key != "model"})
+        return record
     evidence = doc._pointed_evidence
     if evidence and model == model_for("pointed"):
         record.update(reason="sustained_vowel_marks", requested=model_for(DEFAULT_DOMAIN), **evidence)
@@ -260,6 +264,41 @@ def detect_pointed(doc, page_count, read_page) -> None:
         **evidence,
     })
     doc.options["ocr"]["model_route"] = record
+
+
+def detect_print_kind(doc, page_count, read_page) -> None:
+    """Before the pages are read: read a scanned book with the model of its print, old or literary.
+
+    Runs only when the caller left the default model and the pages show no sustained vowel marks. The letters of at most
+    three pages decide (``print_kind``), for the whole document; where they do not clearly show a book, it stays a modern
+    document. ``read_page(index, edge)`` gives a page as a picture, or None for a page that is not read by OCR."""
+    from PIL import Image
+
+    from heocr.ocr import _released_model_missing, pointed_hint, print_kind
+
+    settings = doc._ocr_settings
+    if not settings or settings["model"] != model_for(DEFAULT_DOMAIN) or doc.options["ocr"].get("model_route", {}).get("suggestion"):
+        return
+    sampled, pages = [], []
+    try:
+        for index in pointed_hint.page_indexes(page_count):
+            try:
+                image = read_page(index, print_kind.EDGE)
+                if image is not None:
+                    with image:
+                        found = print_kind.scores(image)
+                    sampled.append(index)
+                    pages.append(found)
+            except (ValueError, EOFError, Image.DecompressionBombError):
+                continue  # the regular reader accounts for unreadable pages
+    except (ImportError, OSError):
+        return  # without numpy or the classifier's file the default stands
+    domain = print_kind.choose(pages)
+    if domain is None or _released_model_missing(model_for(domain), include_downloads=True):
+        return
+    settings["model"] = model_for(domain)
+    doc._print_evidence = {"model": model_for(domain), "sampled_pages": sampled,
+                           "book_pages": sum(print_kind.page_kind(found) == "book" for found in pages)}
 
 
 def model_switch(requested: str, engine) -> dict:

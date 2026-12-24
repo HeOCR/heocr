@@ -1216,6 +1216,7 @@ def _read_pdf(body: bytes, doc: Document) -> None:
         page_limit(doc, len(pdf))
         corrected = correct_sizes(pdf, pages)
         suggest_pointed = (doc._ocr_settings or {}).pop("detect_pointed", False)
+        detect_print_kind = (doc._ocr_settings or {}).pop("detect_print_kind", False)
         verdict = document_is_rtl(pdf, pages)
         doc._rtl = verdict if verdict is not None else _language_is_rtl(doc)
         eth_fonts = eth_fonts_of(pdf, pages) if doc.options.get("repairs", True) else frozenset()
@@ -1225,23 +1226,26 @@ def _read_pdf(body: bytes, doc: Document) -> None:
             doc.flags.append("font_cp1255_shifted")
         font_maps = _learn_font_maps(doc, pdf) if doc.options.get("repairs", True) else {}
         digit_fonts = DigitFonts()
-        if suggest_pointed:  # before the pages are read: pointed print is read with the pointed model
+        if suggest_pointed or detect_print_kind:  # before the pages are read: each kind of print is read with its own model
             from contextlib import closing
 
             from heocr.ocr import pointed_hint
 
-            def preview(index):
+            def preview(index, edge=pointed_hint.EDGE):
                 try:
                     with closing(pdf[index]) as page:
                         if not doc.options.get("force_ocr"):
                             with closing(page.get_textpage()) as text:
                                 if text.count_chars():
                                     return None
-                        return pointed_hint.preview_pdf(page, pointed_hint.EDGE)
+                        return pointed_hint.preview_pdf(page, edge)
                 except (pdfium.PdfiumError, MemoryError) as exc:
                     raise OSError("PDF page could not be sampled") from exc
 
-            routes.detect_pointed(doc, pages, preview)
+            if suggest_pointed:
+                routes.detect_pointed(doc, pages, preview)
+            if detect_print_kind:
+                routes.detect_print_kind(doc, pages, preview)
         for index in range(pages):
             if time_up(doc):
                 pages_left_unread(doc, index, pages)
