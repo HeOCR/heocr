@@ -21,7 +21,7 @@ from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf import reader
 from tests.synth.letterhead import scan
 
-TEXT = 22
+TEXT, CHART = 22, 3
 
 
 def line(text, x1, y, width=60, space=10):
@@ -99,15 +99,17 @@ class RegionsTest(unittest.TestCase):
 
 
 class RefusedTest(unittest.TestCase):
-    def test_only_a_table_whose_text_the_model_calls_a_table_stays(self):
+    def test_a_table_goes_only_where_the_model_sees_running_text(self):
         table = SimpleNamespace(lines=notices())
         self.assertTrue(pagelayout.refused(table, sides()))
-        self.assertTrue(pagelayout.refused(table, []))
         self.assertFalse(pagelayout.refused(table, sides(TABLE)))  # two tables beside each other in one
-        half = [Region(TABLE, 0.9, (700, 50, 1150, 900))]
-        self.assertFalse(pagelayout.refused(table, half))
-        table.lines += [line("עוד שורה", 500, 600)]
+        self.assertFalse(pagelayout.refused(table, []))  # the model saw nothing there: no reason to drop it
+        self.assertFalse(pagelayout.refused(table, sides(CHART)))
+        self.assertFalse(pagelayout.refused(table, sides() + sides(TABLE)))
+        half = [Region(TEXT, 0.9, (700, 50, 1150, 900))]
         self.assertTrue(pagelayout.refused(table, half))
+        table.lines += [line("עוד שורה", 500, 600)]
+        self.assertFalse(pagelayout.refused(table, half))
 
 
 class OrderTest(unittest.TestCase):

@@ -1,9 +1,9 @@
 """What a page's regions are, by PP-DocLayoutV4: an optional check on tables without ruling lines, and the order around them.
 
 Two columns of short notices can look like the rows of a table. Where heocr has found a table without ruling lines, the
-model looks at the whole page. If it calls less than half of the table's text a table, heocr drops that table, and the
-page's lines are read region by region in the model's order. Nothing else on the page changes, and pages without
-such a table never reach the model.
+model looks at the whole page. If it calls at least half of the table's text running text, heocr drops that table, and the
+page's lines are read region by region in the model's order. A table the model has merely missed stays, and so does one
+found in a chart. Nothing else on the page changes, and pages without such a table never reach the model.
 
 The model is a download (``heocr --download-model pp_doclayout_v4``, 137 MB); without it this module does nothing.
 ``_ranks`` follows PaddleX's decoding of the model's order (Copyright (c) 2024 PaddlePaddle Authors, Apache-2.0).
@@ -19,7 +19,9 @@ SIDE = 800  # pixels: the model's picture is a square of this side
 TABLE = 21  # the model's class "table"
 SURE = 0.5  # a region scored lower is left out
 SAME = 0.6  # regions that share more than this of their union are one
-REFUSED = 0.5  # a table with less of its text than this in the model's tables is none
+# The model's classes for print that is read line by line: abstract, aside, contents, titles, header and footer, notes, page number, references, text.
+WORDS = frozenset({0, 2, 4, 6, 7, 8, 10, 12, 16, 17, 18, 19, 22, 23, 24})
+REFUSED = 0.5  # a table with as much of its text as this in such regions, outside the model's tables, is none
 THREADS = 4
 
 
@@ -174,11 +176,14 @@ def _middle(box) -> tuple[float, float]:
 
 
 def refused(table, regions) -> bool:
-    """Whether less than half of a table's letters and digits stand where the model sees a table, all its tables together."""
-    tables = [region for region in regions if region.kind == TABLE]
+    """Whether at least half of a table's letters and digits stand where the model sees running text and no table."""
     text = [(sum(c.isalnum() for c in word.text), *_middle(word.bbox)) for line in table.lines for word in line.words]
-    inside = sum(n for n, x, y in text if any(region.holds(x, y) for region in tables))
-    return bool(text) and inside < REFUSED * sum(n for n, _, _ in text)
+    total = sum(n for n, _, _ in text)
+    running = 0
+    for n, x, y in text:
+        kinds = {region.kind for region in regions if region.holds(x, y)}
+        running += n if kinds & WORDS and TABLE not in kinds else 0
+    return total > 0 and running >= REFUSED * total
 
 
 def _region_of(box, regions) -> int:

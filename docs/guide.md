@@ -1249,8 +1249,9 @@ heocr --download-model pp_doclayout_v4
 ```
 
 The file is 137 MB, too large for the release wheel, so `--download-model auto` leaves it out as well. Once it is there, heocr
-asks it about every scanned page on which it found a table without ruling lines, and about no other page. If less than half
-of the table's text lies where the model sees a table, heocr drops the table and reads the page's lines region by region.
+asks it about every scanned page on which it found a table without ruling lines, and about no other page. If at least
+half of the table's text lies where the model sees running text, heocr drops the table and reads the page's lines region by
+region. A table the model merely misses stays.
 Such pages carry `ocr_columns_no_table` and `reading_order_page_layout`. All text still comes from heocr's own readers.
 Photos and pages with a text layer are not checked. The check takes about a second a page.
 
