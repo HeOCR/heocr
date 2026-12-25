@@ -884,7 +884,8 @@ def rtl_bracket_order(text: str, lead: bool = False, *, witnessed: dict[int, str
 
 
 # White space outside and none inside tell which way a pair stands: "סוף) מילה (התחלה" is a bracket closed and another opened.
-_TURNED_PAIR = re.compile(r"""(?<!\S)\)(?=[\w"'״׳“„§])([^()]{0,200}[^()\s])\((?=$|[\s.,;:!?"״”\]])""")
+# So are two with the end of a sentence between them.
+_TURNED_PAIR = re.compile(r"""(?<!\S)\)(?=[\w"'״׳“„§])(?![^()]*[.?!]\s+[א-ת])([^()]{0,200}[^()\s])\((?=$|[\s.,;:!?"״”\]])""")
 
 
 def turned_bracket_pair(text: str) -> tuple[str, Counter]:

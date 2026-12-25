@@ -186,7 +186,8 @@ class PdfBracketRepairTest(unittest.TestCase):
                 self.assertEqual(repairs.turned_bracket_pair(fixed), (fixed, {}))
         # One bracket closed and another opened, or no telling which way a bracket stands.
         for text in ("סוף ההערה) ראו גם (ההמשך", "גינה\") ועוד (\"עציץ\"", "( ארון ) ( שולחן )", "f)x(", "רחוב 7) בית (8",
-                     "דלת ) , חלון( ועוד", ")ב", "(א) ארון"):
+                     "דלת ) , חלון( ועוד", ")ב", "(א) ארון",
+                     ")1998. על הדלת ראו: גינה ועציץ\n2001(. ארון"):
             with self.subTest(text=text):
                 self.assertEqual(repairs.turned_bracket_pair(text), (text, {}))
 
