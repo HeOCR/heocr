@@ -134,7 +134,9 @@ Only `body` (and `textbox`) make up `doc.text`'s main flow. The other roles foll
 is linked to the paragraph that opens the next page, which it introduces. The heading is a `heading` block, or one
 short line of words that does not end as a sentence does; it is the page's lowest `body` or `textbox` block and ends in
 the page's bottom fifth. The paragraph (`text` or `list_item`) is the next page's highest such block and starts in its
-top fifth. Both blocks keep their place and text and get the flag `heading_continuation` and
+top fifth. The heading starts near the paragraph's reading edge, or is centred over it. In a PDF's own text it also looks
+like a heading beside the paragraph's first line: larger, bold where that line is not, or of another colour, and that
+line is not itself larger or bolder. Both blocks keep their place and text and get the flag `heading_continuation` and
 `checks.heading_continuation`, in the style of `checks.table_continuation`: `group` (`heading-p` and the heading's page
 number, from 1) and `part` (0 for the heading, 1 for the paragraph). It is not a table: no CSV or XLSX changes.
 

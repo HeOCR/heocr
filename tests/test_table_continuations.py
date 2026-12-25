@@ -261,7 +261,7 @@ class ConservativeHeadingContinuationTest(unittest.TestCase):
         return [(b.page, b.text.split("\n")[0]) for b in doc.blocks if b.checks and "heading_continuation" in b.checks]
 
     def test_a_heading_after_a_table_is_linked_to_the_short_answer_opening_the_next_page(self):
-        first = form_part(330, FIRST, extra=[TextLine("בדיקת מעליות", 470, 110)])
+        first = form_part(330, FIRST, extra=[TextLine("בדיקת מעליות", 470, 110, size=14)])
         second = form_part(700, SECOND, extra=[TextLine("לא נמדד היום", 460, 790), TextLine("שער ראשי", 470, 730)])
         self.assertEqual(self.links([first, second]), [(0, "בדיקת מעליות"), (1, "לא נמדד היום")])
 
@@ -297,6 +297,49 @@ class ConservativeHeadingContinuationTest(unittest.TestCase):
         for name, lines in rest.items():
             with self.subTest(name):
                 self.assertEqual(self.links([page, PdfPage(lines=lines + lowered(PARAGRAPH, 80))]), [])
+
+    def test_only_a_line_that_looks_like_a_heading_beside_the_text_it_opens_is_linked(self):
+        def pages(last, first=PARAGRAPH, bold=(False, False)):
+            names = ["Invented-Bold" if b else "Invented" for b in bold]
+            return [PdfPage(lines=BODY + [last], font_name=names[0]), PdfPage(lines=first, font_name=names[1])]
+
+        title = [TextLine("תכנית העבודה לשנה הבאה", 540, 790, size=20)] + lowered(PARAGRAPH, 40)
+        linked = [(0, "בדיקת מעליות"), (1, PARAGRAPH[0].text)]
+        plain, blue = TextLine("בדיקת מעליות", 540, 90), (0, .5, .8)
+        cases = {
+            "larger": (pages(replace(plain, size=14)), linked),
+            "of another colour": (pages(replace(plain, colour=blue)), linked),
+            "bold, in slightly smaller letters": (pages(replace(plain, size=10.5), bold=(True, False)), linked),
+            "the same print": (pages(plain), []),
+            "smaller": (pages(replace(plain, size=9, colour=blue)), []),
+            "a date before a title": (pages(TextLine("אפריל 2031", 540, 90, size=14), title), []),
+            "plain before a bold line": (pages(replace(plain, colour=blue), bold=(False, True)), []),
+        }
+        for name, (made, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.links(made), expected)
+
+    def test_a_heading_away_from_the_texts_column_is_not_linked(self):
+        first = [TextLine("הדלת נבדקה", 300, 790), TextLine("ונמצאה תקינה", 300, 774)]
+        page = PdfPage(lines=BODY + [TextLine("בדיקת מעליות", 540, 90, size=14)])
+        self.assertEqual(self.links([page, PdfPage(lines=first)]), [])
+
+    def test_a_heading_stands_at_its_texts_reading_edge_or_over_its_middle(self):
+        from heocr.contract import Block, Page
+        from heocr.pdf.table_continuations import _in_place
+
+        page = Page(index=0, width=600, height=800, page_class="text", route="text_layer")
+        for name, direction, heading, prose, expected in (
+                ("the same right edge", "rtl", (440, 540), (60, 540), True),
+                ("set in a little", "rtl", (400, 500), (60, 540), True),
+                ("centred", "rtl", (250, 350), (60, 540), True),
+                ("at the far edge", "rtl", (60, 160), (60, 540), False),
+                ("over another column", "rtl", (440, 540), (60, 200), False),
+                ("the same left edge", "ltr", (60, 160), (60, 540), True),
+                ("at the far edge, left to right", "ltr", (440, 540), (60, 540), False)):
+            with self.subTest(name):
+                a, b = (Block(kind="text", direction=direction, bbox=[x0, 10, x1, 22]) for x0, x1 in (heading, prose))
+                self.assertIs(_in_place(a, b, page, page), expected)
 
 
 class PageCrossingTableTest(unittest.TestCase):

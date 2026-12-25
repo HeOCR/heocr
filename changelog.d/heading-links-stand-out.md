@@ -1,0 +1,1 @@
+- With `--join-tables`, a page's last line is linked to the next page only where it looks like a heading. This removes most wrong links. Some right ones are lost too, for example headings in the same print as their text.
