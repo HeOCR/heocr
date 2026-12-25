@@ -1932,6 +1932,12 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         for box in headings:
             doc.unread.append(Unread(scope="line", reason="pdf_outlined_heading_unread", page=index, bbox=box,
                                      detail="Possible heading drawn as vector outlines"))
+    for block in t_blocks:
+        for r, row in enumerate(block.cells, 1):
+            for c, cell in enumerate(row, 1):
+                if "layer_empty_with_ink" in cell.flags:
+                    doc.unread.append(Unread(scope="block", reason="table_cell_ink_unread", page=index, bbox=list(cell.bbox or block.bbox),
+                                             detail=f"row {r}, cell {c}: ink the text layer has no text for"))
     incomplete = (text.unmapped or headings or regions["image_regions_unread"]
                   or regions.get("image_regions_partial") or read < text.chars_total)
     status = "partial" if incomplete else "read"

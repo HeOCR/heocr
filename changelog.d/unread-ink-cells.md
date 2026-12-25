@@ -1,0 +1,1 @@
+- **Empty table cells that have ink are now listed in `unread`.** On a scan that carries another program's text layer, a cell whose word or number that program missed came out empty, and only a flag on the cell said so. Each such cell now has an `unread` entry, `table_cell_ink_unread`, with its page, box, row and cell number. The text is unchanged.
