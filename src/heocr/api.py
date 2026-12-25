@@ -104,7 +104,7 @@ def extract(
     handwriting_nc_line: bool = False,
     handwriting_nc_half_char_lm: bool = False,
     reading_order: str = "network",
-    page_layout: bool = True,
+    page_layout: bool | None = None,
     pdf_inline_brackets: bool = True,
     ocr_router: str | None = None,
     ocr_category: str | None = None,
@@ -242,7 +242,8 @@ def extract(
     text layer keep the rules' order. ``"rules"`` leaves the order to the rules.
     ``page_layout`` lets the page layout model PP-DocLayoutV4 look at scanned Hebrew pages on which heocr found a table
     without ruling lines (``heocr.ocr.pagelayout``). A table the model sees as running text is dropped. The model is a download
-    (``heocr --download-model pp_doclayout_v4``, 137 MB); where it is missing nothing changes. ``False`` leaves it out.
+    (``heocr --download-model pp_doclayout_v4``, 137 MB). None, the default, uses it where it is downloaded. ``True`` requires it:
+    without a usable model the call stops with a ``ModelError``, and ``options`` names the model. ``False`` leaves it out.
     ``ocr_model`` requests HeOCR's modern-documents model, ``heocr_modern_measured``, by default: the command
     line's default. ``"modern"`` requests ``heocr_modern_v1`` (the earlier default), ``"oldprint"`` requests
     ``heocr_oldprint_v1``; both are downloads (``heocr --download-model NAME``), as is
@@ -828,7 +829,12 @@ def extract(
         from heocr.ocr import ordernet
 
         doc._order = ordernet.PATH if ordernet.available() else ""
-    doc._layout_check = bool(ocr and page_layout)
+    doc._layout_check = bool(ocr and page_layout is not False)
+    if doc._layout_check and page_layout:
+        from heocr.ocr import pagelayout
+
+        required = pagelayout.for_document(doc, required=True)
+        doc.options["page_layout"] = {"model": required.name, "model_sha256": required.sha256}
     doc.options["reading_order"] = {"by": "network", "model_sha256": ordernet.sha256()} if doc._order else {"by": "rules"}
     if crnn_model is not None:
         from heocr.ocr.crnn import CrnnReader
