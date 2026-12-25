@@ -42,7 +42,10 @@ class PageFootTest(unittest.TestCase):
         words = paragraph(40, 250, 440, text="סוף הטור")  # the last lines of two columns
         after = paragraph(40, 510, 480, 495, text="הטקסט נמשך גם מתחת לשורה הזאת")
         figures = paragraph(330, 380, 440, text="1,250")
-        for name, blocks in {"no white above": [right, title, near, number], "no space beside": [right, title, left, beside],
+        clauses = paragraph(100, 480, *range(100, 400, 15))
+        heading = paragraph(100, 510, 80, text="תקנון הגינה")
+        clause, its_number = paragraph(100, 480, 440, text="הכלים יוחזרו למחסן"), paragraph(500, 510, 440, text="8")
+        for name, blocks in {"a clause with its number in the margin": [its_number, heading, clauses, clause], "no white above": [right, title, near, number], "no space beside": [right, title, left, beside],
                              "no number": [right, title, left, words], "text below": [right, title, left, number, after],
                              "a row of figures": [right, figures, left, number], "a short page": [paragraph(310, 510, 100), title,
                                                                                                 paragraph(40, 250, 100), number]}.items():

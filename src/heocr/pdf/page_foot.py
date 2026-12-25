@@ -17,6 +17,10 @@ FEWEST_ABOVE = 5  # lines
 MOST_BELOW = 20  # letters and digits under the row, such as a printer's sign
 
 
+def _worded(text: str) -> bool:
+    return sum(c.isalpha() for c in text) >= 5
+
+
 def last(items) -> tuple[list[int], list[int]] | None:
     """The new order of ``items`` and the items of the row that moved. Each item is ``(box, text, lines)`` on a level page, in
     reading order, with no lines for a table. None where there is no such row or it is in its place."""
@@ -46,7 +50,7 @@ def _row(items, n: int, height: float) -> tuple[list[int], list[int]] | None:
     row = [i for i, (box, _, _) in enumerate(items) if level(box)]
     beside = [i for i in row if i != n]
     if (not 1 <= len(beside) <= MOST_BESIDE or any(items[i][2] != 1 for i in row)
-            or not any(sum(c.isalpha() for c in items[i][1]) >= 5 for i in beside)
+            or not any(_worded(items[i][1]) for i in beside)
             or not (all(items[i][0][0] - number[2] >= APART * height for i in beside)
                     or all(number[0] - items[i][0][2] >= APART * height for i in beside))):
         return None
@@ -55,6 +59,13 @@ def _row(items, n: int, height: float) -> tuple[list[int], list[int]] | None:
     below = [i for i, (box, _, _) in enumerate(items) if i not in row and box[1] >= bottom - 0.3 * height]
     if (len(row) + len(above) + len(below) != len(items) or sum(items[i][2] or FEWEST_ABOVE for i in above) < FEWEST_ABOVE
             or any(not items[i][2] for i in below) or sum(c.isalnum() for i in below for c in items[i][1]) > MOST_BELOW):
+        return None
+
+    def over(i, j):
+        return min(items[i][0][2], items[j][0][2]) > max(items[i][0][0], items[j][0][0])
+
+    # The number stands under a column that the text beside it isn't under. The number of a clause stands in the margin.
+    if not any(over(i, n) and not any(over(i, j) for j in beside) and (not items[i][2] or _worded(items[i][1])) for i in above):
         return None
     return row, above
 
