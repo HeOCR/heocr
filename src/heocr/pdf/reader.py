@@ -57,7 +57,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     unrotate_box,
 )
 from heocr.pdf import numberflags, ocrfound, ocrretryfigures, ocrspots, regiontext
-from heocr.pdf.across_columns import lies_across
+from heocr.pdf.across_columns import tables_without_columns
 from heocr.pdf.pdfium_lock import PDFIUM
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.clip import hidden
@@ -5428,24 +5428,24 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             remaining = [line for line in result.lines if id(line) not in ruled_lines]
             unruled = ruled_rows + unruled_rows(remaining)
             taken = {id(line) for table in unruled for line in table.lines}
-    text_columns: list = []  # what a finder took for a table and is columns of text side by side
-    if scan_boxes and result.lines and not (page_failed or time_up(doc)):
+    found_before = unruled
+
+    def scan_tables(refused):
+        if not scan_boxes or not result.lines or page_failed or time_up(doc):
+            return found_before, None
         with places.lines(result.lines):
-            scanned = scantables.find(image, result.lines, scale, doc._rtl, unruled, [t.bbox for t in grids], scan_boxes,
-                                      text_columns)
-        if scanned is not None:
-            unruled, scores = scanned
-            taken = {id(line) for table in unruled for line in table.lines}
-            flags = flags + ["scan_tables_found"]
-            signals["scan_tables_found"] = [round(score, 3) for score in scores]
-            # For joining a table to the next page's part (pdf.table_continuations, with the detector's link head).
-            scantables.sign(image, unruled)
-    if unruled and doc._rtl and not (doc._photo or camera_jpeg):
-        across = [table for table in unruled if not table.horizontal_rules and lies_across(table, result.lines)]
-        if across:
-            unruled = [table for table in unruled if not any(table is other for other in across)]
-            taken = {id(line) for table in unruled for line in table.lines}
-            text_columns += [table.bbox for table in across]
+            return scantables.find(image, result.lines, scale, doc._rtl, found_before, [t.bbox for t in grids], scan_boxes,
+                                   refused) or (found_before, None)
+
+    unruled, scores, text_columns = tables_without_columns(
+        scan_tables, result.lines, across=doc._rtl and not (doc._photo or camera_jpeg), others=bool(grids or rectified))
+    if scores is not None:
+        flags = flags + ["scan_tables_found"]
+        signals["scan_tables_found"] = [round(score, 3) for score in scores]
+        # For joining a table to the next page's part (pdf.table_continuations, with the detector's link head).
+        scantables.sign(image, unruled)
+    if scores is not None or text_columns:
+        taken = {id(line) for table in unruled for line in table.lines}
     if text_columns:
         flags = flags + ["ocr_columns_no_table"]
     if (page is None and settings.get("phone_geometry") and historical is None

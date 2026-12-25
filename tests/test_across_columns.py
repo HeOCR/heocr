@@ -6,7 +6,7 @@ from unittest import mock
 
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from heocr.pdf import reader
-from heocr.pdf.across_columns import lies_across
+from heocr.pdf.across_columns import lies_across, tables_without_columns
 from heocr.pdf.ocrrows import Piece, TableRows
 
 
@@ -74,6 +74,43 @@ class LiesAcrossTests(unittest.TestCase):
     def test_a_table_with_one_column_has_no_strip(self):
         only = line(400, 600, 100, 2)
         self.assertFalse(self.across(columns(), rows_of([(only,)])))
+
+
+class DroppedTablesTests(unittest.TestCase):
+    """``tables_without_columns``: which tables of a page go, and when none does."""
+
+    def setUp(self):
+        self.false, self.real = table(), table(right=(800, 960), left=(530, 640))
+        self.lines = [*self.false.lines, *columns()]
+
+    def drop(self, tables, refused_box=None, across=True, others=False):
+        def find(refused):
+            if refused_box is None:
+                return list(tables), None
+            if refused is None:
+                return [*tables, "the box as a table"], [0.9]
+            refused.append(refused_box)
+            return list(tables), None
+
+        return tables_without_columns(find, self.lines, across=across, others=others)
+
+    def test_a_table_across_the_columns_goes_when_it_is_the_only_one(self):
+        self.assertEqual(self.drop([self.false]), ([], None, [self.false.bbox]))
+        self.assertEqual(self.drop([self.false], across=False), ([self.false], None, []))
+
+    def test_it_stays_beside_another_table(self):
+        self.assertEqual(self.drop([self.false, self.real]), ([self.false, self.real], None, []))
+        self.assertEqual(self.drop([self.false], others=True), ([self.false], None, []))
+
+    def test_a_refused_box_comes_back_beside_another_table(self):
+        self.assertEqual(self.drop([], [1, 2, 3, 4]), ([], None, [[1, 2, 3, 4]]))
+        self.assertEqual(self.drop([self.real], [1, 2, 3, 4]), ([self.real, "the box as a table"], [0.9], []))
+        self.assertEqual(self.drop([self.false], [1, 2, 3, 4]), ([], None, [[1, 2, 3, 4], self.false.bbox]))
+
+    def test_a_table_with_rules_stays(self):
+        ruled = table()
+        ruled.horizontal_rules = True
+        self.assertEqual(self.drop([ruled]), ([ruled], None, []))
 
 
 class SecondReadingTests(unittest.TestCase):

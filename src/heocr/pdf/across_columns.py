@@ -16,6 +16,23 @@ CROSSING = 0.1  # share of the lines outside the table that may cross the strip 
 PLACES = 24  # places in a strip that are tried
 
 
+def tables_without_columns(find, lines, *, across: bool, others: bool):
+    """The page's tables without rules, less those that are two columns of running text: ``(tables, scores, boxes dropped)``.
+
+    ``find(refused)`` gives the tables and the detector's scores. It leaves out boxes that hold columns of text and adds
+    them to ``refused``, unless that is None. ``across`` asks for ``lies_across`` too. Where a table remains, or the page
+    has ``others``, nothing is dropped: real tables that stand side by side look like two columns of text as well."""
+    refused: list = []
+    tables, scores = find(refused)
+    if across:
+        false = [table for table in tables if not table.horizontal_rules and lies_across(table, lines)]
+        tables = [table for table in tables if not any(table is other for other in false)]
+        refused += [table.bbox for table in false]
+    if refused and (tables or others):
+        (tables, scores), refused = find(None), []
+    return tables, scores, refused
+
+
 def _strips(table):
     """The white strips between neighbouring columns of the table, as (left, right)."""
     spans: dict[int, list[float]] = {}

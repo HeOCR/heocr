@@ -27,7 +27,7 @@ def notices(rows=4, lines=6):
 
 class ScanTextColumnsTests(unittest.TestCase):
     def build(self, lines, rulings=((), ())):
-        return scantables.build(lines, BOX, 1.0, True, rulings)
+        return scantables.build(lines, BOX, 1.0, True, rulings, [])
 
     def test_two_columns_of_short_lines_are_no_table(self):
         self.assertIsNone(self.build(notices()))
@@ -40,6 +40,7 @@ class ScanTextColumnsTests(unittest.TestCase):
         self.assertIsNotNone(scantables.build(rows, BOX, 1.0, True, ((), ()), named))
         self.assertIsNone(scantables.build([], BOX, 1.0, True, ((), ()), named))
         self.assertEqual(len(named), 1)
+        self.assertIsNotNone(scantables.build(notices(), BOX, 1.0, True))  # not asked to look for columns of text
 
     def test_a_third_column_of_clause_numbers_does_not_make_it_a_table(self):
         numbers = [line(975 + 0, 978, 100 + r * 300, 1) for r in range(4)]

@@ -234,8 +234,8 @@ def _row_place(top: float, bottom: float, low: float, box) -> tuple[float, float
 
 
 def build(lines, box, scale: float, rtl: bool, rulings=((), ()), text_columns: list | None = None) -> TableRows | None:
-    """The table in ``box`` (pixels) made of the OCR ``lines`` in it, or None. A box that is refused because it holds columns
-    of text is added to ``text_columns``."""
+    """The table in ``box`` (pixels) made of the OCR ``lines`` in it, or None. A box that holds columns of text is
+    refused and added to ``text_columns``; without that list it is not looked for."""
     words = [w for line in lines for w in line.words]
     if not words:
         return None
@@ -294,9 +294,8 @@ def build(lines, box, scale: float, rtl: bool, rulings=((), ()), text_columns: l
     if len(seams) == 1 and (_prose(grid, lefts, rights)
                             or (not ruled and not rules and _dense_columns(grid, lefts, rights))):
         return None
-    if not ruled and len(rules) < 2 and _text_columns(grid):
-        if text_columns is not None:
-            text_columns.append(list(box))
+    if text_columns is not None and not ruled and len(rules) < 2 and _text_columns(grid):
+        text_columns.append(list(box))
         return None
     boxes = []
     row_edges = [min(p.bbox[1] for cell in row for p in cell) for row in grid] + [box[3]]
