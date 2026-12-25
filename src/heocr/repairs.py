@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING
@@ -888,9 +889,18 @@ def rtl_bracket_order(text: str, lead: bool = False, *, witnessed: dict[int, str
 _TURNED_PAIR = re.compile(r"""(?<!\S)\)(?=[\w"'״׳“„§])(?![^()]*[.?!]\s+[א-ת])([^()]{0,200}[^()\s])\((?=$|[\s.,;:!?"״”\]])""")
 
 
-def turned_bracket_pair(text: str) -> tuple[str, Counter]:
-    """Turn ")words(" to "(words)" (``TURNED_BRACKET_PAIR``)."""
-    text, pairs = _TURNED_PAIR.subn(r"(\1)", text)
+def turned_bracket_pair(text: str, seen: Collection[int] = ()) -> tuple[str, Counter]:
+    """Turn ")words(" to "(words)" (``TURNED_BRACKET_PAIR``), unless the glyph of one of the two was ``seen`` to be drawn so."""
+    pairs = 0
+
+    def turn(pair: re.Match) -> str:
+        nonlocal pairs
+        if pair.start() in seen or pair.end() - 1 in seen:
+            return pair[0]
+        pairs += 1
+        return f"({pair[1]})"
+
+    text = _TURNED_PAIR.sub(turn, text)
     return text, Counter({("U+0028", ")"): pairs, ("U+0029", "("): pairs} if pairs else {})
 
 

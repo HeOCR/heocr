@@ -191,6 +191,11 @@ class PdfBracketRepairTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(repairs.turned_bracket_pair(text), (text, {}))
 
+    def test_a_bracket_seen_on_the_page_stays_as_it_is_drawn(self):
+        text = "דלת )כחולה( ועציץ )ירוק( בגינה"
+        self.assertEqual(repairs.turned_bracket_pair(text, {4})[0], "דלת )כחולה( ועציץ (ירוק) בגינה")
+        self.assertEqual(repairs.turned_bracket_pair(text, {10, 18})[0], text)
+
     def test_brackets_of_two_fonts_in_one_document(self):
         lines = [f"הדלת (מספר {n}) נצבעה היום." for n in range(2, 7)]
         doc = heocr.extract(make_pdf([PdfPage(lines=lines_block([*lines, "החלון )הצפוני( נשאר פתוח."]))]), ocr=False)

@@ -1622,8 +1622,8 @@ def _repair_latin_wraps(doc: Document) -> None:
 
 
 def _repair_turned_pairs(doc: Document) -> None:
-    """``turned_bracket_pair`` in the text layer's paragraphs and table cells, last: what the document's bracket order and
-    the glyphs left turned."""
+    """``turned_bracket_pair`` in the text layer's paragraphs and table cells, last: what the document's bracket order left
+    turned. A bracket of a paragraph that was matched to its glyph stays as the page shows it."""
     for block in doc.blocks:
         if block.source != "text_layer":
             continue
@@ -1633,7 +1633,11 @@ def _repair_turned_pairs(doc: Document) -> None:
                 cell.text, changed = repairs.turned_bracket_pair(cell.text)
                 changes.update(changed)
         if block.lines:
-            text, changed = repairs.turned_bracket_pair("\n".join(line.text for line in block.lines))
+            seen, start = set(), 0
+            for line in block.lines:
+                seen.update(start + i for i in line._pdf_punctuation)
+                start += len(line.text) + 1
+            text, changed = repairs.turned_bracket_pair("\n".join(line.text for line in block.lines), seen)
             if changed:
                 for line, part in zip(block.lines, text.split("\n"), strict=True):
                     line.text = part
