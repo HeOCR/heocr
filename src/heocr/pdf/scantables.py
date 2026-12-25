@@ -233,8 +233,9 @@ def _row_place(top: float, bottom: float, low: float, box) -> tuple[float, float
     return (inner, bottom) if inner < bottom else (top, max(bottom, low))
 
 
-def build(lines, box, scale: float, rtl: bool, rulings=((), ())) -> TableRows | None:
-    """The table in ``box`` (pixels) made of the OCR ``lines`` in it, or None."""
+def build(lines, box, scale: float, rtl: bool, rulings=((), ()), text_columns: list | None = None) -> TableRows | None:
+    """The table in ``box`` (pixels) made of the OCR ``lines`` in it, or None. A box that is refused because it holds columns
+    of text is added to ``text_columns``."""
     words = [w for line in lines for w in line.words]
     if not words:
         return None
@@ -294,6 +295,8 @@ def build(lines, box, scale: float, rtl: bool, rulings=((), ())) -> TableRows | 
                             or (not ruled and not rules and _dense_columns(grid, lefts, rights))):
         return None
     if not ruled and len(rules) < 2 and _text_columns(grid):
+        if text_columns is not None:
+            text_columns.append(list(box))
         return None
     boxes = []
     row_edges = [min(p.bbox[1] for cell in row for p in cell) for row in grid] + [box[3]]
@@ -454,10 +457,12 @@ def _table_body(table: TableRows) -> bool:
     return sum(record(row) for row in table.rows) >= 2
 
 
-def find(image, lines, scale: float, rtl: bool, unruled: list[TableRows], ruled_boxes, boxes) -> tuple[list[TableRows], list[float]] | None:
+def find(image, lines, scale: float, rtl: bool, unruled: list[TableRows], ruled_boxes, boxes,
+         text_columns: list | None = None) -> tuple[list[TableRows], list[float]] | None:
     """The page's unruled tables with the detector's tables (``boxes``, from ``page_boxes``) put in: those it finds in
     place of the unruled ones they cover. ``ruled_boxes`` (points) are the ruled grids kept; a box on one is left to
-    it. Returns the tables and the scores of those found, or None when it found none."""
+    it. Returns the tables and the scores of those found, or None when it found none. ``text_columns`` gets the boxes that
+    hold columns of text (``build``)."""
     from heocr.pdf.ocrtables import image_rulings
 
     grids = [[v * scale for v in g] for g in ruled_boxes]
@@ -468,7 +473,7 @@ def find(image, lines, scale: float, rtl: bool, unruled: list[TableRows], ruled_
     kept, scores = [], []
     used: set[int] = set()
     for score, box in found:
-        table = build([line for line in lines if id(line) not in used], box, scale, rtl, rulings)
+        table = build([line for line in lines if id(line) not in used], box, scale, rtl, rulings, text_columns)
         if table is None:
             continue
         if any(_enclosed(g, box) for g in grids) and not _table_body(table):

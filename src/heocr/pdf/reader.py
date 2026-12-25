@@ -3922,7 +3922,11 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc)
             or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)):  # the other reading would lose them
         return
-    misread = _misread_tables(doc.blocks[first_block:], doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:])
+    # Short lists that stand beside each other in two columns of text look like a table read column by column. Where the page
+    # was just found to have such columns, they are no reason to read it another way.
+    in_columns = "ocr_columns_no_table" in doc.pages[-1].flags
+    misread = (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:])
+               or not in_columns and columns_apart(doc.blocks[first_block:]))
     whole_page = signals.get("images") == 1 and signals.get("image_coverage", 0.0) >= PAGE_IMAGE  # _photo_in_pdf has judged it
     unread = page is not None and not whole_page and _left_unread(doc.pages[-1]) and "few_text_marks" not in signals
     if not (misread or unread) or time_up(doc):
@@ -5393,9 +5397,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             remaining = [line for line in result.lines if id(line) not in ruled_lines]
             unruled = ruled_rows + unruled_rows(remaining)
             taken = {id(line) for table in unruled for line in table.lines}
+    text_columns: list = []  # what a finder took for a table and is columns of text side by side
     if scan_boxes and result.lines and not (page_failed or time_up(doc)):
         with places.lines(result.lines):
-            scanned = scantables.find(image, result.lines, scale, doc._rtl, unruled, [t.bbox for t in grids], scan_boxes)
+            scanned = scantables.find(image, result.lines, scale, doc._rtl, unruled, [t.bbox for t in grids], scan_boxes,
+                                      text_columns)
         if scanned is not None:
             unruled, scores = scanned
             taken = {id(line) for table in unruled for line in table.lines}
@@ -5408,7 +5414,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if across:
             unruled = [table for table in unruled if not any(table is other for other in across)]
             taken = {id(line) for table in unruled for line in table.lines}
-            flags = flags + ["ocr_columns_no_table"]
+            text_columns += [table.bbox for table in across]
+    if text_columns:
+        flags = flags + ["ocr_columns_no_table"]
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines

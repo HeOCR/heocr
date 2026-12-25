@@ -32,6 +32,15 @@ class ScanTextColumnsTests(unittest.TestCase):
     def test_two_columns_of_short_lines_are_no_table(self):
         self.assertIsNone(self.build(notices()))
 
+    def test_the_refused_box_is_named_and_only_it(self):
+        named = []
+        self.assertIsNone(scantables.build(notices(), BOX, 1.0, True, ((), ()), named))
+        self.assertEqual(named, [BOX])
+        rows = [x for r in range(20) for x in (line(600, 960, 100 + 60 * r), line(100, 300, 100 + 60 * r))]
+        self.assertIsNotNone(scantables.build(rows, BOX, 1.0, True, ((), ()), named))
+        self.assertIsNone(scantables.build([], BOX, 1.0, True, ((), ()), named))
+        self.assertEqual(len(named), 1)
+
     def test_a_third_column_of_clause_numbers_does_not_make_it_a_table(self):
         numbers = [line(975 + 0, 978, 100 + r * 300, 1) for r in range(4)]
         shifted = [line(x.bbox[0] - 60, x.bbox[2] - 60, x.bbox[1]) if x.bbox[2] > 900 else x for x in notices()]

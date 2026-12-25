@@ -1,8 +1,11 @@
 """A table without rules that lies across the gap between two text columns is no table (heocr.pdf.across_columns)."""
 
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 from heocr.ocr.tesseract import OcrLine, OcrWord
+from heocr.pdf import reader
 from heocr.pdf.across_columns import lies_across
 from heocr.pdf.ocrrows import Piece, TableRows
 
@@ -71,6 +74,31 @@ class LiesAcrossTests(unittest.TestCase):
     def test_a_table_with_one_column_has_no_strip(self):
         only = line(400, 600, 100, 2)
         self.assertFalse(self.across(columns(), rows_of([(only,)])))
+
+
+class SecondReadingTests(unittest.TestCase):
+    """A page with two text columns is not read again by pieces because short lists stand beside each other in them."""
+
+    def asked(self, flags, misread=False):
+        page = SimpleNamespace(route="ocr", signals={}, flags=list(flags))
+        doc = SimpleNamespace(blocks=[], unread=[], pages=[page])
+        with (mock.patch.object(reader, "_reads_photos", return_value=True), mock.patch.object(reader, "time_up", return_value=False),
+              mock.patch.object(reader, "columns_apart", return_value=True), mock.patch.object(reader, "_misread_tables", return_value=misread),
+              mock.patch.object(reader, "_ocr_photo_pieces", side_effect=Asked)):
+            try:
+                reader._read_misread_tables_by_pieces(doc, 0, None, 595, 842, "T5", {}, None, [], (None, 300 / 72), None, (0, 0, 0))
+            except Asked:
+                return True
+        return False
+
+    def test_only_misread_cells_send_a_page_with_text_columns_there(self):
+        self.assertTrue(self.asked([]))
+        self.assertFalse(self.asked(["ocr_columns_no_table"]))
+        self.assertTrue(self.asked(["ocr_columns_no_table"], misread=True))
+
+
+class Asked(Exception):
+    pass
 
 
 if __name__ == "__main__":
