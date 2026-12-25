@@ -1,0 +1,1 @@
+- **Scans: two columns of short text lines are no longer boxed as one table.** The scan-table detector sometimes takes a page of notices in two columns for a table. heocr then mixed the two columns' lines. It now drops such a box when its rows hold many lines side by side and no rules divide them, and reads the columns one after the other.
