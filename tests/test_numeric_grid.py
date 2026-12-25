@@ -120,7 +120,7 @@ class NumericGridTest(unittest.TestCase):
                 page = doc.pages[0]
                 self.assertIn("ocr_numeric_grid", page.flags)
                 self.assertEqual("ocr_under_stamps_read" in page.flags, bool(option))
-                ring = seen[0].convert("L").crop((440, 196, 480, 212))
+                ring = seen[1 if option else 0].convert("L").crop((440, 196, 480, 212))
                 self.assertEqual(ring.getextrema()[0] > 200, bool(option))
                 if option:
                     (left, top, right, bottom), = page.signals["ocr_under_stamps"]["places"]
@@ -128,6 +128,30 @@ class NumericGridTest(unittest.TestCase):
                     for found, wanted in zip((left, top, right, bottom), expected):
                         self.assertAlmostEqual(found, wanted * .24, delta=5)  # a patch has a margin
                 self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_a_page_has_to_be_a_sheet_with_its_stamps_and_without_them(self):
+        from PIL import Image, ImageChops, ImageDraw
+
+        ink = Image.new("RGB", numeric_sheet().size, "white")
+        ImageDraw.Draw(ink).ellipse((300, 200, 620, 420), outline=(60, 80, 200), width=9)
+        stream = BytesIO()
+        ImageChops.multiply(numeric_sheet().convert("RGB"), ink).save(stream, "PNG", dpi=(300, 300))
+        for stamped, clean, expected in ((2, 20, False), (20, 2, False), (20, 20, True)):  # rows found
+            with self.subTest(stamped=stamped, clean=clean):
+                engine = Mock(lang="heb", psm=3, version="invented", route=None, failures=0)
+
+                def recognize(image, dpi, psm=3):
+                    ring = image.convert("L").crop((440, 196, 480, 212))
+                    return rows(stamped if ring.getextrema()[0] < 200 else clean)
+
+                engine.recognize.side_effect = recognize
+                with patch("heocr.pdf.reader.engine_for", return_value=engine), \
+                     patch("heocr.pdf.numeric_grid.candidate", return_value=True), \
+                     patch("heocr.pdf.scantables.page_boxes", return_value=[]), \
+                     patch("heocr.ocr.table_turns.numeric_turn", return_value=0):
+                    doc = heocr.extract(stream.getvalue(), ocr_under_stamps="colour", ocr_photo_pieces=False,
+                                        ocr_line_reader=False, check_numbers=False)
+                self.assertEqual("ocr_numeric_grid" in doc.pages[0].flags, expected)
 
     def test_strong_grid_skips_proposals_and_weak_or_disabled_uses_them(self):
         stream = BytesIO()

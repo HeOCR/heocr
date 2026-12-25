@@ -4769,40 +4769,46 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     """Take one supported full-page numeric grid, otherwise leave ordinary table detection in charge. ``stacked`` is the
     direction of a table that another reading of the page found, with several rows of print in one of its rows: the page
     holds a table then, whose names may be long, and its columns run the way they did there. ``inked`` is the page in its
-    colours, to take stamps out of: their rings and strokes can hide a sheet's columns, or make text look like a sheet."""
+    colours, to take stamps out of: their rings and strokes can hide figures, or make text look like a sheet."""
     from heocr.pdf import numeric_grid, numeric_wraps
 
     dpi = round(scale * 72)
     stamps, under = [], (doc._ocr_settings or {}).get("under_stamps")
-    if inked is not None and under:
-        cleaned, stamps = overprint.take_out(inked, scale * 72, grey=under is True)
-        if stamps:
+    # The page as it was scanned has to be a sheet first: a page of text and a table can look like one only without its stamps.
+    for without_stamps in (False, True):
+        if without_stamps:
+            if inked is None or not under:
+                break
+            cleaned, stamps = overprint.take_out(inked, scale * 72, grey=under is True)
+            if not stamps:
+                break
             image = cleaned
-    gray, stripped, angle = numeric_grid.prepare(image, dpi)
-    if time_up(doc):
-        return False
-    try:
-        result = engine.recognize(stripped, dpi=dpi, psm=6)
-        found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl, wordy=stacked is not None)
-        if not found or numeric_grid.text_columns(found[0]) or time_up(doc):
+        gray, stripped, angle = numeric_grid.prepare(image, dpi)
+        if time_up(doc):
             return False
-        if not route_probed and routes.pending(doc):
-            last = index + 1 >= min(doc.page_count or index + 1, doc._max_pages)
-            if routes.observe(doc, stripped, result, dpi, last_page=last):
-                engine = engine_for(doc)
-                if engine is None:
-                    return False
-                result = engine.recognize(stripped, dpi=dpi, psm=6)
-                found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl, wordy=stacked is not None)
-                if not found or time_up(doc):
-                    return False
-    except OcrUnavailable:
-        return False
+        try:
+            result = engine.recognize(stripped, dpi=dpi, psm=6)
+            found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl, wordy=stacked is not None)
+            if not found or numeric_grid.text_columns(found[0]) or time_up(doc):
+                return False
+            if not route_probed and routes.pending(doc):
+                route_probed = True
+                last = index + 1 >= min(doc.page_count or index + 1, doc._max_pages)
+                if routes.observe(doc, stripped, result, dpi, last_page=last):
+                    engine = engine_for(doc)
+                    if engine is None:
+                        return False
+                    result = engine.recognize(stripped, dpi=dpi, psm=6)
+                    found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl, wordy=stacked is not None)
+                    if not found or time_up(doc):
+                        return False
+        except OcrUnavailable:
+            return False
 
-    # Use the original ink for coverage. A ruling removed in the probe must not hide missing text.
-    short, outside = short_for_ink(gray, result)
-    if short and stacked is None:
-        return False
+        # Use the original ink for coverage. A ruling removed in the probe must not hide missing text.
+        short, outside = short_for_ink(gray, result)
+        if short and stacked is None:
+            return False
     first, first_unread = len(doc.blocks), len(doc.unread)
     numbers = _ocr_number_engine(doc)
     if numbers is not None and numbers is not engine:
