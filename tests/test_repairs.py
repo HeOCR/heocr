@@ -4,11 +4,12 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import heocr
 from heocr import repairs
 from heocr.cli import main
-from heocr.contract import Block, Document, Line
+from heocr.contract import Block, Cell, Document, Line
 from tests.synth.docx import Docx, abstract_num, lvl, num, para
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
@@ -146,6 +147,33 @@ class RuleListTest(unittest.TestCase):
                 self.assertEqual(repair(before, evidence)[0], after)
             else:
                 self.assertEqual(repair(before)[0], after)
+
+    def test_a_letter_code_and_a_range_drawn_from_the_right(self) -> None:
+        for text, fixed in {"14-11 A": "A 11–14", "14–11 A": "A 11–14", "A 14-11": "A 11–14", "A\u200f 14-11": "A 11–14",
+                            "38-26 C-D": "C-D 26–38"}.items():
+            with self.subTest(text):
+                self.assertEqual(repairs.ocr_range_order(text), (fixed, {(text, fixed): 1}))
+                self.assertEqual(repairs.ocr_range_order(fixed), (fixed, {}))
+        for text in ("A 11–14", "11-14 A", "1234-5 B", "B 1234-5", "11-11 A", "71 P", "14-11 kg", "14-11", "A-14-11", "דגם A 14-11", "A 14-11 ס\"מ", ""):
+            with self.subTest(text):
+                self.assertEqual(repairs.ocr_range_order(text), (text, {}))
+
+    def test_a_range_is_turned_only_in_cells_of_an_rtl_table_read_by_ocr(self) -> None:
+        def table(source="ocr", direction="rtl"):
+            whole = [{"start": 0, "end": 5, "text": "14-11", "bbox": [10, 10, 40, 20]}]
+            apart = [{"start": 0, "end": 2, "text": "38", "bbox": [10, 30, 20, 40]}, {"start": 3, "end": 5, "text": "26", "bbox": [22, 30, 32, 40]}]
+            cells = [[Cell("14-11 A", number_boxes=whole), Cell("ענף דמיוני")], [Cell("38-26 C-D", number_boxes=apart), Cell("ענף אחר")]]
+            return Block("table", "", cells=cells, source=source, direction=direction)
+
+        doc = SimpleNamespace(blocks=[table(), table(source="text_layer"), table(direction="ltr")])
+        repairs.repair_ocr_range_order(doc)
+        first, *others = doc.blocks
+        self.assertEqual([row[0].text for row in first.cells], ["A 11–14", "C-D 26–38"])
+        self.assertEqual([(b["start"], b["end"], b["text"]) for b in first.cells[0][0].number_boxes], [(2, 7, "11–14")])
+        self.assertEqual([(b["start"], b["end"], b["text"], b["bbox"][0]) for b in first.cells[1][0].number_boxes], [(4, 6, "26", 22), (7, 9, "38", 10)])
+        self.assertEqual({(r["from"], r["to"]) for r in first.repairs}, {("14-11 A", "A 11–14"), ("38-26 C-D", "C-D 26–38")})
+        for block in others:
+            self.assertEqual((block.cells[0][0].text, block.repairs), ("14-11 A", []))
 
     def test_bullet_rule_needs_its_evidence(self) -> None:
         self.assertEqual(repairs.symbol_font_bullet("ש")[0], "ש")  # not at line start
