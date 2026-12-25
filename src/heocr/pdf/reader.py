@@ -58,6 +58,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
 )
 from heocr.pdf import numberflags, ocrfound, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.across_columns import tables_without_columns
+from heocr.pdf.column_lists import lists_in_columns, places_in_text, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.clip import hidden
@@ -5495,8 +5496,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         scantables.sign(image, unruled)
     if scores is not None or text_columns:
         taken = {id(line) for table in unruled for line in table.lines}
+    small_lists = []
     if text_columns:
         flags = flags + ["ocr_columns_no_table"]
+        if doc._rtl and not (doc._photo or camera_jpeg or page_failed):
+            with places.lines(result.lines):
+                small_lists = lists_in_columns(result.lines, page_image.width)
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
@@ -5943,6 +5948,17 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if counts:
             flags = flags + ["ocr_printed_dot_leaders"]
             signals["ocr_printed_dot_leaders"] = counts
+    if small_lists and not time_up(doc):  # last, when the text is read and in order: it stays as it is around them
+        put = 0
+        for table in small_lists:
+            if (where := places_in_text(doc.blocks, first, table, scale)) is not None:
+                list_blocks, chars = _ocr_row_tables(doc, index, engine, [table], scale, page_image)
+                lost = sum(not ch.isspace() for b, k in where for ch in doc.blocks[b].lines[k].text)
+                put_list(doc.blocks, where, list_blocks[0])
+                read += chars - lost
+                put += 1
+        if put:
+            flags = flags + ["unruled_tables", "ocr_lists_in_columns"]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
         _unrotate_records(doc, first_block, first_unread, index, deskew, center)

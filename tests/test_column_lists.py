@@ -1,0 +1,148 @@
+"""Small lists inside a column of text become tables where they stand (heocr.pdf.column_lists)."""
+
+import unittest
+
+from heocr.contract import Block, Line
+from heocr.ocr.tesseract import OcrLine, OcrWord
+from heocr.pdf.column_lists import lists_in_columns, places_in_text, put_list
+
+WIDTH = 1000
+RIGHT, LEFT = 960, 480  # where the two text columns begin
+
+
+def row(y, *cells):
+    """One printed line of cells ``(right edge, text)``; each word is 11 pixels a letter, with 8 between two words."""
+    words = []
+    for x, text in cells:
+        for word in text.split():
+            words.append(OcrWord(word, [x - 11 * len(word), y, x, y + 20], 95.0))
+            x -= 11 * len(word) + 8
+    left = min(w.bbox[0] for w in words)
+    return OcrLine(" ".join(w.text for w in words), [left, y, max(w.bbox[2] for w in words), y + 20], words=words)
+
+
+def text(right, top, count=6):
+    """Running text of one column: the spaces of one line are not under those of the next."""
+    lines = ["מילים קצרות בתוך שורה של טקסט רגיל", "עוד שורה ארוכה עם כמה מילים אחרות", "שורות כאלה ממלאות את הטור כולו כאן"]
+    return [row(top + 30 * k, (right, lines[k % 3])) for k in range(count)]
+
+
+def rows(found):
+    return [[" ".join(piece.text for piece in cell) for cell in r] for r in found.rows]
+
+
+PLANS = [("סוג", "מספר"), ("שינוי", "ק/ 12"), ("כפיפות", "ק/ 305"), ("החלפה", "ק/ 7")]
+
+
+def plans(right=RIGHT, top=400, pairs=PLANS, second=110):
+    return [row(top + 30 * k, (right, a), (right - second, b)) for k, (a, b) in enumerate(pairs)]
+
+
+class FindTests(unittest.TestCase):
+    def found(self, *parts):
+        return lists_in_columns([line for part in parts for line in part], WIDTH)
+
+    def page(self, *parts):
+        return self.found(text(RIGHT, 100), text(LEFT, 100, 20), *parts)
+
+    def test_a_list_in_one_column_is_found_with_its_rows(self):
+        found = self.page(plans())
+        self.assertEqual([rows(table) for table in found], [[list(pair) for pair in PLANS]])
+
+    def test_each_text_column_is_looked_at_alone(self):
+        found = self.found(text(RIGHT, 100), text(LEFT, 100), plans(), plans(LEFT), text(RIGHT, 600), text(LEFT, 600))
+        self.assertEqual([[len(r) for r in table.rows] for table in found], [[2] * 4] * 2)
+
+    def test_two_pairs_of_columns_with_a_short_last_row(self):
+        lines = [row(400 + 30 * k, (RIGHT, "שינוי"), (850, f"ק/ {k + 1}2"), (710, "כפיפות"), (600, f"ק/ {k}4")) for k in range(3)]
+        found = self.page([*lines, row(490, (RIGHT, "החלפה"), (850, "ק/ 88"))])
+        self.assertEqual([[len([c for c in r if c]) for r in table.rows] for table in found], [[4, 4, 4, 2]])
+
+    def test_a_long_cell_that_leaves_a_narrow_gap_stays_in_the_list(self):
+        found = self.page(plans(pairs=[*PLANS, ("ללא שינויי", "ק/ 9")], second=125))
+        self.assertEqual(rows(found[0])[-1], ["ללא שינויי", "ק/ 9"])
+
+    def test_a_line_below_the_list_with_a_narrow_gap_is_not_its_last_row(self):
+        near = row(520, (RIGHT, "השטחים"), (882, "הכלולים כאן"))  # as near as a row, but its second word begins elsewhere
+        far = row(530, (RIGHT, "ללא שינויי"), (835, "ק/ 9"))  # its words begin where the cells do, but it stands further off
+        for below in (near, far):
+            with self.subTest(below=below.text):
+                self.assertEqual(len(self.page(plans(second=125), [below])[0].rows), 4)
+
+    def test_two_rows_are_no_list(self):
+        self.assertEqual(len(self.page(plans(pairs=PLANS[:2]))), 0)
+
+    def test_numbered_and_lettered_lines_are_no_table(self):
+        for marks in (["1.", "2.", "3.", "4."], ["א.", "ב.", "ג.", "ד."], ["(1)", "(2)", "(3)", "(4)"], ["7", "8", "9", "10"]):
+            with self.subTest(marks=marks):
+                self.assertEqual(len(self.page(plans(pairs=[(mark, "סעיף ארוך של טקסט") for mark in marks], second=70))), 0)
+
+    def test_a_first_column_of_figures_is_a_table(self):
+        found = self.page(plans(pairs=[("גוש", "שטח"), ("2033", "24"), ("2036", "1,750"), ("4893", "6")]))
+        self.assertEqual(len(found), 1)
+
+    def test_justified_text_is_no_table(self):
+        lines = []
+        for k, cells in enumerate((["מילה", "ארוכות", "עוד", "שורה"], ["מילה", "של", "טקסטים", "אחר"], ["מילה", "רגיל", "בה", "כתובים"])):
+            x, placed = RIGHT, []
+            for cell in cells:
+                placed.append((x, cell))
+                x -= 11 * len(cell) + (26 if placed[1:] else 28)  # wide spaces, much alike; those after the first word are under each other
+            lines.append(row(400 + 30 * k, *placed))
+        self.assertEqual(len(self.page(lines)), 0)
+
+    def test_lines_with_dot_leaders_are_no_table(self):
+        lines = [row(400 + 30 * k, (RIGHT, "פרק ............"), (640, str(20 + 7 * k))) for k in range(4)]
+        self.assertEqual(len(self.page(lines)), 0)
+
+    def test_a_page_with_one_column_of_text_is_left_alone(self):
+        across = [row(100 + 30 * k, (RIGHT - 9 * (k % 5), "שורה אחת ארוכה של טקסט רגיל שעוברת לכל רוחב הדף בלי שום רווח באמצע שלה כלל")) for k in range(20)]
+        self.assertEqual(len(self.found(across, plans(top=800))), 0)
+        self.assertEqual(self.found(), [])
+
+
+def block(lines, **more):
+    held = [Line(line.text, [v / 2 for v in line.bbox]) for line in lines]
+    return Block(kind="text", text="\n".join(line.text for line in held), page=0, source="ocr", lines=held, bbox=[0, 0, 500, 500], **more)
+
+
+class PlaceTests(unittest.TestCase):
+    def setUp(self):
+        self.before, self.list, self.after = text(RIGHT, 300, 3), plans(), text(RIGHT, 600, 2)
+        self.table = lists_in_columns([*self.before, *text(LEFT, 100, 20), *self.list, *self.after], WIDTH)[0]
+        self.new = Block(kind="table", cells=[])
+
+    def test_the_table_takes_the_place_of_its_lines(self):
+        blocks = [block([*self.before, *self.list, *self.after])]
+        put_list(blocks, places_in_text(blocks, 0, self.table, 2), self.new)
+        self.assertEqual([b.kind for b in blocks], ["text", "table", "text"])
+        self.assertEqual(blocks[0].text, "\n".join(line.text for line in self.before))
+        self.assertEqual(blocks[2].text, "\n".join(line.text for line in self.after))
+        self.assertEqual(blocks[2].bbox[1], 300)
+
+    def test_a_list_in_blocks_of_its_own_leaves_the_others_as_they_are(self):
+        first, last = block(self.before), block(self.after)
+        blocks = [first, block(self.list[:2]), block(self.list[2:]), last]
+        put_list(blocks, places_in_text(blocks, 0, self.table, 2), self.new)
+        self.assertEqual([id(b) for b in blocks], [id(first), id(self.new), id(last)])
+
+    def test_a_list_with_other_text_between_its_lines_stays_text(self):
+        blocks = [block([*self.list[:2], *self.before, *self.list[2:]])]
+        self.assertIsNone(places_in_text(blocks, 0, self.table, 2))
+        blocks = [block(self.list[:2]), Block(kind="table", cells=[]), block(self.list[2:])]
+        self.assertIsNone(places_in_text(blocks, 0, self.table, 2))
+
+    def test_blocks_before_the_page_are_not_looked_at(self):
+        blocks = [block(self.list)]
+        self.assertIsNone(places_in_text(blocks, 1, self.table, 2))
+
+    def test_second_readings_stay_with_their_lines(self):
+        near = {"first": "1", "second": "7", "bbox": [400, 305, 410, 312]}
+        blocks = [block([*self.before, *self.list, *self.after], checks={"number_readings": [near]})]
+        put_list(blocks, places_in_text(blocks, 0, self.table, 2), self.new)
+        self.assertIsNone(blocks[0].checks)
+        self.assertEqual(blocks[2].checks, {"number_readings": [near]})
+
+
+if __name__ == "__main__":
+    unittest.main()
