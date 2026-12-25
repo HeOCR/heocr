@@ -9,6 +9,7 @@ import re
 import unicodedata
 from collections import Counter
 from difflib import SequenceMatcher
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
@@ -245,9 +246,24 @@ def _right_to_left_list(seen: str, first: str) -> bool:
     return commas > 1 or not re.search(r"\d,\d{3}(?!\d)", first)
 
 
-def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True) -> LineReading:
+def _goes_on_from_english(k: int, texts, boxes, cells=None) -> bool:
+    """Whether line ``k`` stands right under an English line, or under numbers that do: a list of numbers there goes on from the
+    left, however its commas stand. ``cells`` says which cell each line is in; only lines of one cell count."""
+    while True:
+        x0, y0, x1, y1 = boxes[k]
+        above = [j for j, (left, top, right, bottom) in enumerate(boxes)
+                 if j != k and (cells is None or cells[j] == cells[k]) and texts[j].strip() and top < y0
+                 and bottom <= (y0 + y1) / 2 and y0 - bottom < y1 - y0 and left < x1 and x0 < right]
+        if not above:
+            return False
+        k = max(above, key=lambda j: boxes[j][3])
+        if not _NUMBER_LIST.fullmatch(texts[k]):
+            return bool(re.search("[A-Za-z]{2}", texts[k])) and not re.search("[א-ת]", texts[k])
+
+
+def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True, english_above=None) -> LineReading:
     """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction, and
-    with its look-alikes settled by it."""
+    with its look-alikes settled by it. ``english_above`` is called to ask whether the line goes on from an English one."""
     if not first.strip():
         return reading
     reading = reading._replace(text=settle_look_alikes(reading.text, first), left=reading.left and settle_look_alikes(reading.left, first))
@@ -259,7 +275,8 @@ def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: b
         reading = reading._replace(text=quoted)
     if reading.left is not None and reading.left != reading.text:
         english = re.search("[A-Za-z]{2}", reading.left) and not re.search("[א-ת]", reading.left + first)
-        if english or near(reading.left) > near(reading.text) and not _right_to_left_list(reading.left, first):
+        if english or near(reading.left) > near(reading.text) and not (
+                _right_to_left_list(reading.left, first) and not (english_above and english_above())):
             reading = reading._replace(text=reading.left)
     signs = signed(first), signed(reading.text)
     if sorted(signs[0]) == sorted(signs[1]):
@@ -1283,8 +1300,9 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
         readings = everything[position:position + len(boxes)]
         position += len(boxes)
         original = block.text
-        readings = [reading and ordered_as(reading, line.text, line._words, restore_slashes=_settles_words(reader))
-                    for line, reading in zip(block.lines, readings, strict=True)]
+        above = partial(_goes_on_from_english, texts=[line.text for line in block.lines], boxes=[line.bbox for line in block.lines])
+        readings = [reading and ordered_as(reading, line.text, line._words, restore_slashes=_settles_words(reader), english_above=partial(above, k))
+                    for k, (line, reading) in enumerate(zip(block.lines, readings, strict=True))]
         readings = [reading and reading._replace(text=_settled_by(reader, reading, line._words)) for line, reading in zip(block.lines, readings, strict=True)]
         latin = [reading and _left_to_tesseract(line.text, reading) for line, reading in zip(block.lines, readings, strict=True)]
         readings = [entry if entry and entry.text != line.text else reading for entry, line, reading in zip(latin, block.lines, readings, strict=True)]
@@ -1440,12 +1458,15 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
         for i, line in zip(again, frames, strict=True):
             readings[i] = _marks_again(readings[i], line, reader.alphabet)
     out = []
+    places = {i: place for place, (_, i) in enumerate(read)}
+    above = partial(_goes_on_from_english, texts=[line.text for line, _ in read], boxes=[line.bbox for line, _ in read])
     for i, (piece, reading) in enumerate(zip(pieces, readings)):
         line = first.get(i)
         before = line.text if line is not None else ""
         if reading is not None:
             seen = [(word.text, word.confidence) for word in line.words] if line is not None else ()
-            reading = ordered_as(reading, before, seen, restore_slashes=_settles_words(reader))
+            reading = ordered_as(reading, before, seen, restore_slashes=_settles_words(reader),
+                                 english_above=partial(above, places[i]) if line is not None else None)
             reading = reading._replace(text=_settled_by(reader, reading, seen)) if not _settles_words(reader) else reading
         latin = _left_to_tesseract(before, reading) if line is not None and reading is not None else None
         if latin and latin.text != before:
@@ -1532,14 +1553,14 @@ def _apart_at_boxes(image, line, text: str) -> str:
     return text
 
 
-def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineReading] | None:
+def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> list[LineReading] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
     Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
     invents text for rules and specks). A line below the model's minimum confidence, with print the model has no
     character for, or where the model saw nothing keeps Tesseract's text,
     and a group where the CRNN read no line, a line whose box is empty, or an expired time limit leaves the
-    whole group to Tesseract.
+    whole group to Tesseract. ``cells`` says which cell each line is in, when they are not all of one.
     """
     from heocr.contract import time_up
 
@@ -1555,10 +1576,12 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineRea
     found = dict(zip(to_read, reader.read_many([image.crop(boxes[k]) for k in to_read], **options)))
     readings = []
     read_any = False
+    above = partial(_goes_on_from_english, texts=[line.text for line in lines], boxes=[line.bbox for line in lines],
+                    cells=range(len(lines)) if whole_rows else cells)
     for k, line in enumerate(lines):
         reading = found[k] if k in found else LineReading("")
         seen = [(word.text, word.confidence) for word in line.words]
-        reading = reading and ordered_as(reading, line.text, seen, restore_slashes=_settles_words(reader))
+        reading = reading and ordered_as(reading, line.text, seen, restore_slashes=_settles_words(reader), english_above=partial(above, k))
         if reading and (whole_rows or not _settles_words(reader)):
             reading = reading._replace(text=_settled_by(reader, reading, seen))
         if reading is not None and len(line.words) > 1:
@@ -1586,11 +1609,13 @@ def read_row_tables(doc, image, tables) -> dict[int, tuple[str | None, dict | No
     The last entry holds the figures the model saw before settling its text against Tesseract."""
     from heocr.ocr.tesseract import OcrLine
 
-    pieces = [piece for table in tables if not table.row_major
-              for row in table.rows for cell in row for piece in cell if piece.text.strip()]
+    pieces, cells = [], []
+    for cell in (cell for table in tables if not table.row_major for row in table.rows for cell in row):
+        pieces += (inside := [piece for piece in cell if piece.text.strip()])
+        cells += [id(cell)] * len(inside)
     lines = [OcrLine(piece.text, piece.bbox, [word.confidence for word in piece.words], words=list(piece.words)) for piece in pieces]
     seen = [k for k, line in enumerate(lines) if (box := line_box(image, line.bbox, 1.0, CROP_MARGIN_X, CROP_MARGIN_Y))[0] < box[2] and box[1] < box[3]]
-    readings = reread_lines(doc, image, [lines[k] for k in seen]) if seen else None
+    readings = reread_lines(doc, image, [lines[k] for k in seen], cells=[cells[k] for k in seen]) if seen else None
     out = {}
     for k, reading in zip(seen, readings or ()):
         line = lines[k]

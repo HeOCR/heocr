@@ -16,7 +16,7 @@ from heocr.ocr.orientation import page_stands
 from heocr.ocr.pieces import Piece
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import _lone_quote, CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, samekh_in_words, settle_look_alikes, settle_unsure_words, unwritable
+from heocr.ocr.crnn import _lone_quote, CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, reread_lines, samekh_in_words, settle_look_alikes, settle_unsure_words, unwritable
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -138,6 +138,28 @@ class CrnnTest(unittest.TestCase):
         ):
             with self.subTest(visual=visual, first=first):
                 self.assertEqual(read(visual, first), text)
+
+    def test_a_list_of_numbers_that_goes_on_from_an_english_line(self):
+        reader = Mock(alphabet=tuple("0123456789 ,."), convention_aware=False)
+        reader.read_many.side_effect = lambda crops, **options: [
+            LineReading(logical_with_order(text)[0], (), logical_left_to_right(text), confidence=0.99) for text in self.seen]
+        doc = SimpleNamespace(_crnn=reader, _deadline=None)
+
+        def last(*lines, cells=None, gap=6):
+            self.seen = lines
+            found = [OcrLine(text, [20.0, 10.0 + k * (20 + gap), 300.0, 30.0 + k * (20 + gap)], words=[OcrWord(w, [20.0, 10.0, 40.0, 30.0], 90.0) for w in text.split()])
+                     for k, text in enumerate(lines)]
+            return reread_lines(doc, Image.new("L", (400, 400), 255), found, cells=cells)[-1].text
+
+        english, numbers = "as set out in sections", "3 ,8 ,17 ,40"
+        self.assertEqual(last(numbers), "40, 17, 8, 3")
+        self.assertEqual(last(english, numbers), numbers)
+        self.assertEqual(last(english, "1 ,2 ,5", numbers), numbers)  # numbers all the way up to the English line
+        self.assertEqual(last("לפי סעיפים", numbers), "40, 17, 8, 3")
+        self.assertEqual(last("לפי Act", numbers), "40, 17, 8, 3")
+        self.assertEqual(last(english, "לפי סעיפים", numbers), "40, 17, 8, 3")
+        self.assertEqual(last(english, numbers, cells=[1, 2]), "40, 17, 8, 3")  # another cell
+        self.assertEqual(last(english, numbers, gap=60), "40, 17, 8, 3")  # far above
 
     def test_figures_are_compared_as_a_set(self):
         self.assertTrue(figures_differ("סעיף 9197", "סעיף 919"))
