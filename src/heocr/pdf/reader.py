@@ -81,7 +81,8 @@ from heocr.pdf.ocrpixel import recover_pixel_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
 from heocr.pdf.ocrlatin import reread_latin_edges, reread_latin_runs
 from heocr.pdf.ocrtables import (
-    CELL_PSM, CELL_TEXT_PAGE_EDGE, LINE_PSM, cell_crop, cell_has_faint_ink, cell_has_ink, cell_has_only_lines, cell_psm, cell_window, faint_cell_image,
+    CELL_PSM, CELL_TEXT_PAGE_EDGE, LINE_PSM, cell_crop, cell_has_faint_ink, cell_has_ink, cell_has_only_lines, cell_psm, cell_window,
+    cells_with_a_line_of_their_own, faint_cell_image,
     image_rulings, isolated_cell_text, isolated_cell_text_geometry, tables_in,
 )
 from heocr.pdf.perspective import rectify_grid
@@ -6185,14 +6186,15 @@ def _cell_number_boxes(text, result, geometry, window, scale, offset):
     return found
 
 
-def _cell_to_read(image, box, scale: float, ticks) -> tuple:
-    """(a cell's image for OCR, or None without ink; whether its ink is faint; the tick boxes in it, painted out)."""
+def _cell_to_read(image, box, scale: float, ticks, own_line: bool) -> tuple:
+    """(a cell's image for OCR, or None without ink; whether its ink is faint; the tick boxes in it, painted out). With
+    ``own_line`` a line along the cell's side is ink too: it can be a pen's (``cells_with_a_line_of_their_own``)."""
     crop = cell_crop(image, box, scale)
     in_cell = tickboxes.in_window(ticks, cell_window(image.size, box, scale)) if ticks else []
     if in_cell:
         crop = tickboxes.without_boxes(crop, in_cell, round(scale * 72))
     inked = cell_has_ink(crop)
-    if not inked and not cell_has_faint_ink(crop) or cell_has_only_lines(crop, scale, at_side=True):
+    if not inked and not cell_has_faint_ink(crop) or not own_line and cell_has_only_lines(crop, scale, at_side=True):
         return None, False, in_cell
     if inked:
         return crop, False, in_cell
@@ -6208,8 +6210,9 @@ def _cells_ahead(engine, numbers, image, scale: float, grids, text_scale, ticks)
     dpi = round(scale * 72)
     cells = []
     for grid in grids:
+        own_line = cells_with_a_line_of_their_own(grid)
         for cell in (cell for row in grid.rows for cell in row if not cell["placeholder"]):
-            crop = _cell_to_read(image, cell["box"], scale, ticks)[0]
+            crop = _cell_to_read(image, cell["box"], scale, ticks, id(cell) in own_line)[0]
             if crop is not None:
                 if text_scale is not None:
                     crop = isolated_cell_text(crop, text_scale)
@@ -6275,6 +6278,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
         final_nuns = Counter()
         checks = {"numbers": 0, "agreed": 0, "disagreed": 0, "read_by_number_model": 0}
         cell_numbers: list[dict] = []  # cells whose figures Tesseract and the line model read differently
+        own_line = cells_with_a_line_of_their_own(grid)
         for row in grid.rows:
             ordered = sorted(row, key=lambda cell: -cell["col"] if doc._rtl else cell["col"])
             out_row: list[Cell] = []
@@ -6285,7 +6289,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     continue
                 x0, y0, x1, y1 = cell["box"]
                 cell_bbox = [x0 + ox, y0 + oy, x1 + ox, y1 + oy]
-                crop, faint, in_cell = _cell_to_read(image, cell["box"], scale, ticks)
+                crop, faint, in_cell = _cell_to_read(image, cell["box"], scale, ticks, id(cell) in own_line)
                 if crop is None:
                     signs = tickboxes.in_cell("", None, in_cell, dpi)
                     out_row.append(Cell(signs, colspan=cell["colspan"], rowspan=cell["rowspan"], bbox=cell_bbox,
@@ -6580,7 +6584,7 @@ _GARBLED_CELL = re.compile(r"[=\]\[<>*+^~\\]|[ךםןףץ][\u05d0-\u05ea]|₪[\u0
 CELL_HALF_MIN_CONFIDENCE = 85.0  # alone, without the other evidence below
 # What thin straight lines can truly be in a cell: a 1 or a dash, and with a doubt flag a thin letter or a bar.
 _LINE_FIGURE = re.compile(r"[\d\s\-–—−]+$")
-_LINE_SIGN = re.compile(r"[\d\s\-–—−וןיIl|/\\]+$")
+_LINE_SIGN = re.compile(r"[\d\s\-–—−_וןיIl|/\\]+$")
 _CELL_NUMBER_SHAPE = re.compile(r"^[\d.,/%₪\-]+$")
 
 

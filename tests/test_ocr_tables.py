@@ -469,6 +469,35 @@ class OcrTableTest(unittest.TestCase):
                     self.assertEqual([u.reason for u in doc.unread], ["table_cell_unconfirmed"] * doubt)
                     self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    def test_a_stroke_from_rule_to_rule_is_never_silent(self) -> None:
+        # It is taken for a column line and splits its cell. It leans, so part of it stays in a half: ink, unlike a printed rule's edge.
+        from PIL import ImageDraw
+
+        from heocr.pdf.ocrtables import cells_with_a_line_of_their_own
+        from heocr.pdf.tables import Table
+
+        def table(xs, extra=None):
+            rows = []
+            for r in range(3):
+                here = sorted([*xs, *([extra] if extra and r == 1 else [])])
+                rows.append([{"box": [a, 40 * r, b, 40 * r + 40], "placeholder": False} for a, b in zip(here, here[1:])])
+            return Table([xs[0], 0, xs[-1], 120], rows)
+
+        self.assertEqual(cells_with_a_line_of_their_own(table([0, 100, 200])), set())
+        split = table([0, 100, 200], extra=150)
+        self.assertEqual(cells_with_a_line_of_their_own(split), {id(split.rows[1][1]), id(split.rows[1][2])})
+        self.assertEqual(cells_with_a_line_of_their_own(Table([0, 0, 1, 1], [])), set())
+
+        levels = [list(row) for row in LEVELS]
+        levels[1][1] = None
+        image = scan(levels)
+        middle = (XS[1] + XS[2]) / 2
+        ImageDraw.Draw(image).line((px(middle), px(YS[1]), px(middle + 2.5), px(YS[2])), fill=80, width=3)
+        doc = heocr.extract(scanned_pdf(image), tesseract=FAKE)
+        (found,) = [b for b in doc.blocks if b.kind == "table"]
+        here = [c for row in found.cells for c in row if c.bbox and c.bbox[0] < middle + 2 and c.bbox[2] > middle and abs(c.bbox[1] - YS[1]) < 3]
+        self.assertTrue(any(c.text or c.flags for c in here), [(c.text, c.flags) for c in here])
+
     def test_a_skewed_scan_is_deskewed_and_its_table_found(self) -> None:
         # set C office_scan_heavy: at a degree or more of skew a ruling leaves its pixel row before it
         # is long enough to count, and no table was found. The page is turned straight first.

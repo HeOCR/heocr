@@ -485,6 +485,35 @@ def cell_has_only_lines(crop, scale: float, at_side: bool = False) -> bool:
                       at_side)
 
 
+def cells_with_a_line_of_their_own(table) -> set[int]:
+    """The ids of the cells with a side that no other cell carries on past its ends. A stroke of a pen from rule to rule is
+    taken for such a line of the grid, and splits its cell; a printed rule goes on in the next row or column."""
+    cells = [cell for row in table.rows for cell in row if not cell["placeholder"]]
+    own: set[int] = set()
+    for across in (0, 1):  # the upright sides, then the lying ones
+        along = 1 - across
+        if not cells:
+            break
+        edges = min(c["box"][across] for c in cells), max(c["box"][across + 2] for c in cells)
+        corners: dict[tuple[bool, int, int], list[tuple[float, float]]] = {}  # (at a side's end, place) in squares of SNAP
+        for cell in cells:
+            for place in (cell["box"][across], cell["box"][across + 2]):
+                for ending, at in ((False, cell["box"][along]), (True, cell["box"][along + 2])):
+                    corners.setdefault((ending, int(place // SNAP), int(at // SNAP)), []).append((place, at))
+
+        def goes_on(place: float, at: float, ending: bool) -> bool:
+            p, q = int(place // SNAP), int(at // SNAP)
+            return any(abs(x - place) <= SNAP and abs(y - at) <= SNAP for a in (p - 1, p, p + 1) for b in (q - 1, q, q + 1)
+                       for x, y in corners.get((ending, a, b), ()))
+
+        for cell in cells:
+            start, end = cell["box"][along], cell["box"][along + 2]
+            if any(min(abs(place - edge) for edge in edges) > SNAP and not goes_on(place, start, True) and not goes_on(place, end, False)
+                   for place in (cell["box"][across], cell["box"][across + 2])):
+                own.add(id(cell))
+    return own
+
+
 def faint_cell_image(crop):
     """A faint cell's image with its contrast stretched, for OCR."""
     from PIL import ImageOps
