@@ -318,6 +318,28 @@ class RereadLinesTest(unittest.TestCase):
         with mock.patch("heocr.contract.time_up", return_value=False):
             self.assertEqual(texts(self.doc(), Image.new("L", (100, 60), 255), lines), ["☑ a", "קרא"])
 
+    def test_a_sure_end_mark_the_model_left_out_is_kept(self) -> None:
+        def read(first, text, confidence=93.0, settles=True):
+            doc = self.doc(text)
+            doc._crnn.settles_words = settles
+            words = [OcrWord(word, [45.0 - 20 * k, 5.0, 60.0 - 20 * k, 20.0], confidence) for k, word in enumerate(first.split())]
+            with mock.patch("heocr.contract.time_up", return_value=False):
+                return texts(doc, Image.new("L", (100, 60), 255), [OcrLine(first, [5.0, 5.0, 60.0, 20.0], words=words)])
+
+        self.assertEqual(read("האם נקרא?", "האם נקרא"), ["האם נקרא?"])
+        self.assertEqual(read("הספר נקרא.", "הספר נקרא"), ["הספר נקרא."])
+        self.assertEqual(read("(מה נקרא)?", "(מה נקרא)"), ["(מה נקרא)?"])
+        for first, text, *rest in (("הספר נקרא.", "הספר נקרא", 40.0),       # a speck, for all Tesseract knows
+                                   ("הספר נקרא.", "הספר נקרא", 93.0, False),  # a reader this was not measured with
+                                   ("הספר נקרא.", "הספר נקרע"),              # other letters
+                                   ("הספר נקרא.", "הספר נקרא,"),             # the model saw another mark
+                                   ("הספר נקרא...", "הספר נקרא"),            # a dot leader
+                                   ("הספר. נקרא", "הספר נקרא"),              # not the end of the line
+                                   ("ספר א.", "ספר א"),                      # one letter: a list label
+                                   ("עמוד 12.", "עמוד 12")):                 # a number
+            with self.subTest(first=first, text=text):
+                self.assertEqual(read(first, text, *rest), [text])
+
     def test_a_line_tesseract_read_as_blank_is_not_read(self) -> None:
         image = Image.new("L", (100, 60), 255)
         doc = self.doc()

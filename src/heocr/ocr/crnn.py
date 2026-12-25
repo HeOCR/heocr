@@ -207,6 +207,16 @@ def _slash_between_words(text: str, first: str, words) -> str:
     return text
 
 
+def _with_end_mark(text: str, first: str, words) -> str:
+    """The line with the full stop or question mark Tesseract is sure of at its end, where the model read that last Hebrew word
+    letter for letter and no mark after it."""
+    seen, now = first.split(), text.split()
+    if not seen or not now or seen[-1] != now[-1] + seen[-1][-1] or not re.search("[א-ת].*[^.?!…][.?]$", seen[-1] if len(seen[-1]) > 2 else ""):
+        return text
+    sure = next((confidence for word, confidence in reversed(words) if word == seen[-1]), None)
+    return text + seen[-1][-1] if sure is not None and sure >= SURE else text
+
+
 def _lone_quote(text: str) -> bool:
     """Does a quotation mark (a gershayim or a geresh too, but none of an abbreviation) stand without its partner?"""
     opened = False
@@ -1539,6 +1549,8 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineRea
             reading = reading._replace(text=_settled_by(reader, reading, seen))
         if reading is not None and len(line.words) > 1:
             reading = reading._replace(text=_apart_at_boxes(image, line, reading.text))
+        if reading and _settles_words(reader):
+            reading = reading._replace(text=_with_end_mark(reading.text, line.text, seen))
         if reading is not None and line.text.strip() and (latin := _left_to_tesseract(line.text, reading)):
             readings.append(latin)
             read_any = read_any or latin.text != line.text or any(latin.signs)
