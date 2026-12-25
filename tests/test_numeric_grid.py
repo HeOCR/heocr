@@ -115,6 +115,53 @@ class NumericGridTest(unittest.TestCase):
                     self.assertIn("ocr_numeric_grid", table.flags)
                     self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    def test_words_read_in_the_ruling_are_dropped_from_the_table(self):
+        from PIL import Image, ImageDraw
+
+        from heocr.pdf.ocrrows import Piece
+
+        page = Image.new("L", (960, 640), 235)
+        draw = ImageDraw.Draw(page)
+        draw.line([(0, 139), (960, 139)], 40)  # rulings, a speck and a real letter
+        draw.line([(325, 0), (325, 640)], 40)
+        draw.point((130, 200), 40)
+        draw.line([(640, 319), (648, 319), (648, 330)], 20, 2)
+        draw.line([(824, 504), (829, 504)], 40)  # a black dash and a faint one
+        draw.line([(824, 564), (829, 564)], 190)
+        table, _ = numeric_grid.reconstruct(rows(), 960, default_rtl=False)
+
+        def add(row, column, *words):
+            words = [OcrWord(text, box, 60) for text, box in words]
+            line = OcrLine(" ".join(w.text for w in words), words[0].bbox, [60] * len(words), ("2", "1"), words)
+            table.rows[row][column].append(Piece(line, words))
+
+        number = "7,310", [480, 320, 510, 330]
+        add(2, 3, ("₪", [325, 80, 325.5, 98]))  # these four go
+        add(4, 5, ("2", [500, 139, 530, 139.5]))
+        add(6, 1, (":", [130, 200, 130.4, 200.4]))
+        add(8, 3, ("₪", [325, 250, 325.5, 262]), ("|", [325, 263, 325.5, 280]))
+        add(10, 3, ("--", [340, 324, 350, 324.5]))  # a dash
+        add(10, 5, number, ("|", [470, 318, 470.5, 334]))  # beside a real word
+        add(10, 6, ("ו", [646, 320, 646.5, 329]))  # on real print
+        add(12, 4, (".", [400, 380, 401, 381]))  # a dot
+        add(16, 8, ("₪", [824, 504, 829, 504.5]))  # dashes that OCR took for other signs
+        add(18, 8, (":", [824, 564, 829, 564.5]))
+        add(14, 5, ("₪", [515, 440, 523, 450]))  # a sign of ordinary size
+        add(16, 6, ("total", [580, 499, 610, 499.5]))  # a word whose box is wrong
+
+        def texts(t):
+            return [[[piece.text for piece in cell] for cell in row] for row in t.rows]
+
+        before = texts(table)
+        out, dropped = numeric_grid.without_thin_words(table, page)
+        self.assertEqual(dropped, 5)
+        self.assertEqual(texts(table), before)  # the table given is left as it was
+        for row, column in ((2, 3), (4, 5), (6, 1), (8, 3)):
+            before[row][column].pop()
+        self.assertEqual(texts(out), before)
+        self.assertEqual((out.cell_boxes, out.lines), (table.cell_boxes, table.lines))
+        self.assertEqual(numeric_grid.without_thin_words(out, page), (out, 0))
+
     def test_requires_ocr(self):
         self.assertTrue(_parser().parse_args(["--ocr-numeric-grid", "scan.pdf"]).ocr_numeric_grid)
         with self.assertRaisesRegex(ValueError, "ocr_numeric_grid needs OCR"):

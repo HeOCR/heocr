@@ -295,7 +295,7 @@ class PhotoTest(unittest.TestCase):
                          [OcrWord(word, [10 * k, 0, 10 * k + 9, 9], 70.0) for k, word in enumerate(PLAIN.split())]), i)
                 for i, piece in enumerate(tilted)]
         gray = image.convert("L")
-        expected = [found.cut(gray, piece, found._near(tilted, i), 255, found.POINTED_BELOW)[0].size for i, piece in enumerate(tilted)]
+        expected = [found.cut(gray, piece, found._near(tilted, i), 255)[0].size for i, piece in enumerate(tilted)]
         reader = _Reader([POINTED] * 5, [POINTED] * 6)
         doc = _doc(letters="keep")
         with patch.object(crnn, "_local_pointed_reader", lambda d: reader):
@@ -310,6 +310,42 @@ class PhotoTest(unittest.TestCase):
         self.assertEqual([w.bbox for w in line.words], [w.bbox for w in read[0][0].words])  # each word keeps its box
         self.assertEqual(line.confidences, [70.0] * 5)
         self.assertEqual(signal["lines_constrained"], 6)
+
+    def test_the_marks_get_room_below_only_when_asked(self):
+        pieces = [found.Piece((200.0, 40.0 + 40 * i), 300.0, 20.0, 0.0) for i in range(6)]
+        read = [(OcrLine(PLAIN, piece.bbox(), [70.0] * 5, (str(i), "0"), []), i) for i, piece in enumerate(pieces)]
+        tight = 20 + 2 * round(20 * found.MARGIN_SIDES)
+        for option, env, room in ((None, "", 0), (None, "1", 1), (True, "", 1), (False, "1", 0), (None, "0", 0), (False, "cut", 0), ("all", "", 0)):
+            doc = _doc()
+            if option is not None:
+                doc.options["crnn"] = {"pointed_room": option}
+            reader = _Reader([POINTED] * 11, [POINTED] * 6)
+            below = []
+            real = found.cut
+            with (self.subTest(option=option, env=env), patch.dict(os.environ, {"HEOCR_POINTED_ROOM": env}),
+                  patch.object(crnn, "_local_pointed_reader", lambda d: reader),
+                  patch.object(found, "cut", lambda *a: below.append(a[4] if len(a) > 4 else 0.0) or real(*a))):
+                self.assertEqual(crnn.pointed_room(doc), bool(room))
+                crnn.pointed_pieces(doc, Image.new("L", (400, 300), 255), pieces, read)
+                self.assertEqual(sorted(set(below)), [0.0, found.POINTED_BELOW][: 1 + room])  # by default no other cut is made
+                heights = [{size[1] for size in crops} for crops in reader.crops]
+                self.assertEqual(heights, [{tight}, {tight}, {tight + room * round(20 * found.POINTED_BELOW)}])
+
+    def test_only_a_line_cut_through_gets_room_below(self):
+        pieces = [found.Piece((200.0, 40.0 + 40 * i), 300.0, 20.0, 0.0) for i in range(6)]
+        read = [(OcrLine(PLAIN, piece.bbox(), [70.0] * 5, (str(i), "0"), []), i) for i, piece in enumerate(pieces)]
+        image = Image.new("L", (400, 300), 255)
+        image.paste(0, (100, 112, 104, 136))  # a mark of the third line goes on past the lower edge of its cut
+        tight = 20 + 2 * round(20 * found.MARGIN_SIDES)
+        for option, env in (("cut", ""), (None, "cut"), ("cut", "1")):
+            doc, reader = _doc(), _Reader([POINTED] * 11, [POINTED] * 6)
+            if option is not None:
+                doc.options["crnn"] = {"pointed_room": option}
+            with (self.subTest(option=option, env=env), patch.dict(os.environ, {"HEOCR_POINTED_ROOM": env}),
+                  patch.object(crnn, "_local_pointed_reader", lambda d: reader)):
+                self.assertEqual(crnn.pointed_room(doc), "cut")
+                crnn.pointed_pieces(doc, image, pieces, read)
+                self.assertEqual([size[1] - tight for size in reader.crops[-1]], [0, 0, round(20 * found.POINTED_BELOW), 0, 0, 0])
 
     def test_unpointed_photo_and_missing_reader_leave_the_reading(self):
         piece = found.Piece((100.0, 40.0), 150.0, 20.0, 0.0)

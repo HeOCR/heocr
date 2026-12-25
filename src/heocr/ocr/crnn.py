@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from heocr.models import pin_sha256
-from heocr.ocr.bidi import logical_left_to_right, logical_with_order
+from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
 from heocr.ocr.settle import SURE, digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
 from heocr.progress import counted
@@ -191,6 +191,7 @@ class LineReading(NamedTuple):
     scored: str | None = None
     unsure: frozenset[str] = frozenset()  # its Hebrew words with a letter under ``UNSURE_LETTER``
     signs: tuple[str, str] = ("", "")  # Tesseract's numbers and the model's where only a sign or a separator differs
+    quoted: str | None = None  # ``text`` in its other order, where a gershayim or geresh beside Latin letters may be a quotation mark
 
 
 def _slash_between_words(text: str, first: str, words) -> str:
@@ -206,6 +207,20 @@ def _slash_between_words(text: str, first: str, words) -> str:
     return text
 
 
+def _lone_quote(text: str) -> bool:
+    """Does a quotation mark (a gershayim or a geresh too, but none of an abbreviation) stand without its partner?"""
+    opened = False
+    for match in re.finditer("[\"'“”„‟‘’‚‛״׳]", text):
+        before, after = text[:match.start()][-1:], text[match.end():][:1]
+        if before.isalnum() and after.isalnum() or not opened and match[0] in "'׳" and "א" <= before <= "ת":  # צה״ל, עמ׳
+            continue
+        opens = (not before or before.isspace() or before in "([{") and bool(after.strip())
+        if opens == opened:
+            return True
+        opened = opens
+    return opened
+
+
 def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True) -> LineReading:
     """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction, and
     with its look-alikes settled by it."""
@@ -216,6 +231,8 @@ def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: b
     def near(text):
         return SequenceMatcher(None, first, text, autojunk=False).ratio()
 
+    if reading.quoted and _lone_quote(reading.text) and near(quoted := settle_look_alikes(reading.quoted, first)) > near(reading.text):
+        reading = reading._replace(text=quoted)
     if reading.left is not None and reading.left != reading.text:
         english = re.search("[A-Za-z]{2}", reading.left) and not re.search("[א-ת]", reading.left + first)
         if english or near(reading.left) > near(reading.text):
@@ -463,8 +480,14 @@ class CrnnReader:
         left = logical_left_to_right(characters)
         if self.canonical_marks:
             left = _canonical_mark_order(left, list(range(len(left))))[0]
-        return LineReading(samekh_in_words(self._output_logical(characters)[0]), found,
-                           samekh_in_words(left), confidence, words, scored, unsure)
+        text = samekh_in_words(self._output_logical(characters)[0])
+        quoted = None
+        if ("״" in characters or "׳" in characters) and re.search("[A-Za-z]", characters):
+            quoted = logical_with_plain_quotes(characters)
+            if self.canonical_marks:
+                quoted = _canonical_mark_order(quoted, list(range(len(quoted))))[0]
+            quoted = samekh_in_words(quoted)
+        return LineReading(text, found, samekh_in_words(left), confidence, words, scored, unsure, quoted=None if quoted == text else quoted)
 
     def _words(self, tokens, probabilities, visual: str, alternatives: bool) -> tuple[str, list[dict]]:
         """The model's own text, before any repair, and its words with their scores."""
@@ -890,6 +913,19 @@ def pointed_letters(doc) -> str:
     return mode if mode in POINTED_LETTERS else POINTED_LETTERS[0]
 
 
+def pointed_room(doc) -> bool | str:
+    """Which of a photo's lines have their marks read from a second cut with more room below (``pieces.POINTED_BELOW``): none
+    (False), all (True) or only those whose own cut goes through ink ("cut", ``pieces.cut_through``). From
+    ``doc.options["crnn"]["pointed_room"]``, or else the environment variable HEOCR_POINTED_ROOM at 1 or cut (neither is in the
+    CLI: for DEV arms). None by default: both helped a lot on photos of two books. On other pointed photos "cut" changed no
+    figure, and all lines did not help."""
+    import os
+
+    asked = (getattr(doc, "options", None) or {}).get("crnn") or {}
+    mode = asked["pointed_room"] if "pointed_room" in asked else {"1": True, "cut": "cut"}.get(os.environ.get("HEOCR_POINTED_ROOM"))
+    return mode if mode is True or mode == "cut" else False
+
+
 def _letters(text: str) -> str:
     """The Hebrew letters of a text (U+05D0-U+05EA, after NFD), without marks, punctuation, spaces or maqaf."""
     return "".join(_HEBREW_LETTER.findall(unicodedata.normalize("NFD", text)))
@@ -951,18 +987,20 @@ def marks_onto(pointed, crops, texts, sure=None, *, arbitrate=False, modern=None
     ``arbitrate``, the pointed reader's own reading where ``arbitrated`` against ``sure``, each line's first confidence.
     With ``modern``, each line's modern line reader's reading (or None), its dagesh too (``union_dagesh``). With ``roomy``, the
     lines cut with more room below, every mark is read there, and the letters still from ``crops``: they are read worse where
-    they fill less of the image. ``count(total)`` is ``heocr.progress.counted`` of the document: each time the lines are read is
+    they fill less of the image. A line that is None in ``roomy`` is read as without it. ``count(total)`` is ``heocr.progress.counted`` of the document: each time the lines are read is
     told of."""
     crops, texts = list(crops), list(texts)
+    roomy = [None] * len(crops) if roomy is None else list(roomy)
     letters, seconds, chosen = list(texts), [], []
     if arbitrate and texts:
         seconds = pointed.read_many(crops, alternatives=False, convention_evidence=texts, **count(len(crops)))
         chosen = [i for i, (text, first, second) in enumerate(zip(texts, sure or [None] * len(texts), seconds, strict=True))
                   if arbitrated(pointed, text, first, second)]
-        if roomy is not None:
-            for i in chosen:
+        for i in chosen:
+            if roomy[i] is not None:
                 letters[i] = _strip_marks(seconds[i].text)
-    frames = pointed.frames_many(crops if roomy is None else list(roomy), convention_evidence=texts, **count(len(crops))) if texts else []
+    cuts = [own if more is None else more for own, more in zip(crops, roomy, strict=True)]
+    frames = pointed.frames_many(cuts, convention_evidence=texts, **count(len(crops))) if texts else []
     decoded = [constrained_marks(text, line, pointed.alphabet) for text, line in zip(letters, frames, strict=True)]
     scores = [d.score for d in decoded if d.score is not None]
     taken = sum(d.taken for d in decoded)
@@ -971,7 +1009,7 @@ def marks_onto(pointed, crops, texts, sure=None, *, arbitrate=False, modern=None
               "mean_align": round(sum(scores) / len(scores), 4) if scores else None}
     if arbitrate and texts:
         for i in chosen:
-            out[i] = _with_unwritten(out[i], seconds[i].text) if roomy is not None and decoded[i].taken else seconds[i].text
+            out[i] = _with_unwritten(out[i], seconds[i].text) if roomy[i] is not None and decoded[i].taken else seconds[i].text
         counts["lines_arbitrated"] = len(chosen)
     if modern is not None:
         added = [union_dagesh(text, other) for text, other in zip(out, modern, strict=True)]
@@ -1125,8 +1163,8 @@ def pointed_page(doc, crop, texts, sure=None, roomy=None) -> tuple[list[str], di
 def pointed_pieces(doc, image, pieces, read) -> tuple[list, dict | None]:
     """``pointed_page`` on a photo read piece by piece by Tesseract alone (the default model): the first reading is
     Tesseract's line. Each cut is the one ``read_pieces`` gives the line model: the piece straightened and level as
-    photographed, since a piece's box is not a straight crop of the photo (it may lean or bend). The marks are read from
-    a second cut with more room below (``pieces.POINTED_BELOW``). Returns ``read`` with the marks added, and the page signal."""
+    photographed, since a piece's box is not a straight crop of the photo (it may lean or bend). With ``pointed_room`` the
+    marks are read from a second cut. Returns ``read`` with the marks added, and the page signal."""
     from dataclasses import replace
     from statistics import median
 
@@ -1142,9 +1180,15 @@ def pointed_pieces(doc, image, pieces, read) -> tuple[list, dict | None]:
         i = read[k][1]
         return found.cut(gray, pieces[i], found._near(pieces, i), paper, below)[0]
 
+    wanted = pointed_room(doc)
+
+    def room(k):
+        more = crop(k, found.POINTED_BELOW)
+        return more if wanted is True or found.cut_through(more, crop(k).height, pieces[read[k][1]]) else None
+
     texts, signal = pointed_page(doc, crop, [line.text for line, _ in read],
                                  [sum(line.confidences) / len(line.confidences) / 100 if line.confidences else None for line, _ in read],
-                                 roomy=lambda k: crop(k, found.POINTED_BELOW))
+                                 roomy=room if wanted else None)
     if signal is None:
         return read, None
     out = []
@@ -1361,10 +1405,16 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
     def cuts(below=0.0):
         return [found.cut(gray, piece, found._near(pieces, i), paper, below)[0] for i, piece in enumerate(pieces)]
 
-    readings = reader.read_many(cuts(), **options, **counted(doc, len(pieces)))
-    if pointed and getattr(reader, "pointing_prior", None) is None:  # the marks from a cut with more room below, as in ``pointed_pieces``
-        frames = reader.frames_many(cuts(found.POINTED_BELOW), **options, **counted(doc, len(pieces)))
-        readings = [_marks_again(reading, line, reader.alphabet) for reading, line in zip(readings, frames, strict=True)]
+    own, room = cuts(), pointed_room(doc)
+    readings = reader.read_many(own, **options, **counted(doc, len(pieces)))
+    if pointed and room and getattr(reader, "pointing_prior", None) is None:  # as in ``pointed_pieces``
+        more = cuts(found.POINTED_BELOW)
+        again = [i for i, piece in enumerate(pieces) if room is True or found.cut_through(more[i], own[i].height, piece)]
+        evidence = [options["convention_evidence"][i] for i in again]
+        frames = reader.frames_many([more[i] for i in again], convention_evidence=evidence, **counted(doc, len(again))) if again else []
+        readings = list(readings)
+        for i, line in zip(again, frames, strict=True):
+            readings[i] = _marks_again(readings[i], line, reader.alphabet)
     out = []
     for i, (piece, reading) in enumerate(zip(pieces, readings)):
         line = first.get(i)

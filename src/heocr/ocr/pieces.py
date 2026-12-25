@@ -27,8 +27,8 @@ MAX_PIECES = 3000
 MARGIN_ENDS = 0.15  # of a piece's height, added at both ends of its cut ...
 MARGIN_SIDES = 0.10  # ... and above and below it, or
 MARGIN_NEAR = 0.05  # this much where another piece is closer than that
-POINTED_BELOW = 0.15  # and this much more below it for the pointed reader: the detector's boxes hold the letters, and vowel
-# marks hang lower. On 755 lines of 61 photos of a pointed book (training pages), 5.7 wrong marks per 100 became 1.7; 0.1 to
+POINTED_BELOW = 0.15  # and this much more below it for the pointed reader's marks, where ``crnn.pointed_room`` is on (not by
+# default): the detector's boxes hold the letters, and vowel marks hang lower. On 755 lines of 61 photos of a pointed book (training pages), 5.7 wrong marks per 100 became 1.7; 0.1 to
 # 0.3 did about the same.
 THREADS = 4  # of the detector, at most: left to itself it takes one per core of the machine, in every process
 BATCH = 40  # pieces per Tesseract call
@@ -606,6 +606,27 @@ def _gap_in(gray, piece: Piece, left: float, right: float) -> tuple[float, float
         return None
     a, b = max(joined, key=lambda gap: gap[1] - gap[0])
     return (a + b) / 2 - image.width / 2, float(b - a)
+
+
+CUT_THROUGH = 0.02  # of a piece's height (at least 2 pixels): ink that goes on this far past an edge is cut through by it
+
+
+def cut_through(roomy, height: int, piece: Piece) -> bool:
+    """Whether the lower edge of a piece's own cut (``height`` rows) goes through ink, seen in ``roomy``, the same cut with more
+    room below: then part of a vowel mark (or of a long letter) is missing from the piece's own cut."""
+    import numpy as np
+
+    gray = np.asarray(roomy.convert("L")).astype(float)
+    body = gray[max(0, height - round(piece.height)) : height]
+    ink = gray[height - 1 : height + max(2, round(CUT_THROUGH * piece.height))] < (np.median(gray) + np.percentile(body, 3)) / 2
+    ink[:, : round(MARGIN_ENDS * piece.height) // 2] = False
+    reached = ink[0]
+    for row in ink[1:]:
+        wide = reached.copy()
+        wide[1:] |= reached[:-1]
+        wide[:-1] |= reached[1:]
+        reached = row & wide
+    return bool(reached.any())
 
 
 def _part(piece: Piece, start: float, end: float) -> Piece:
