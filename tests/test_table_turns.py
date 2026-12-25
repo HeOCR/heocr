@@ -90,6 +90,15 @@ class TableTurnTest(unittest.TestCase):
             self.assertEqual(table_turns.numeric_turn(engine, image, 300, lambda: False, found), turn)
             self.assertEqual(found, sure)
 
+    def test_a_quarter_turn_that_reads_a_little_better_is_not_taken(self):
+        """The digits of an upright table, read on their side, are short numbers as well."""
+        image, engine = numeric_sheet(), Mock(hebrew_page=None)
+        weak, fair, better = result(confidence=10), result(count=12), result()
+        for readings, turn in (([fair, weak, better, weak], None), ([fair, weak, weak, better], None),
+                               ([fair, better, weak, weak], 180), ([weak, weak, better, weak], 90)):
+            engine.recognize.side_effect = readings
+            self.assertEqual(table_turns.numeric_turn(engine, image, 300, lambda: False), turn)
+
     def test_numbers_stand(self):
         def table(*texts):
             return Mock(kind="table", cells=[[Mock(text=text) for text in texts]])
