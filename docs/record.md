@@ -283,6 +283,8 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
 - **Reading order:**
   - `reading_order_unresolved_columns`, `reading_order_row_major_unverified`, `reading_order_column_major_unverified`;
   - `reading_order_network` (the order network put the page's lines or parts in order, `heocr.ocr.ordernet`; `signals.reading_order_network_sure` has how sure it was: the mean and the `least` chance it gave to one of its steps, and the number of pieces. Below a `least` of 0.3 the rules' order stays, and the flag is not set);
+  - `reading_order_page_layout` (the page's lines were put in order by the regions the page layout model found, `heocr.ocr.pagelayout`; only with `ocr_columns_no_table`);
+  - `ocr_columns_no_table` (what heocr took for a table without ruling lines is columns of text side by side, and is read as text);
   - `reading_order_ocr_adjusted_unverified` (consecutive OCR paragraphs in the same visual column were put in vertical order);
   - `reading_order_ocr_items` (short entries beside a wider column, such as margin headings or the amounts of a price list, were put with the item whose first line they are level with: before it on the side where reading begins, after it on the other side);
   - `reading_order_ocr_signatories` (two signers who stand side by side: each name was put with the office printed below it);

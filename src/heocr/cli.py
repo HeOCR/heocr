@@ -146,6 +146,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--reading-order", choices=("network", "rules"), default="network",
                         help="how the lines of a page read by OCR are put in order: by the bundled order network (default) or by heocr's rules")
+    parser.add_argument("--no-page-layout", dest="page_layout", action="store_false",
+                        help="do not ask the page layout model whether a table without ruling lines is one. It is asked where it is "
+                             "downloaded (--download-model pp_doclayout_v4, 137 MB)")
     ink_gaps = parser.add_mutually_exclusive_group()
     ink_gaps.add_argument("--ocr-ink-gap-split", action="store_true", default=None,
                         help="split scan boxes at gaps confirmed by ink and nearby rows (default)")
@@ -535,6 +538,7 @@ def _main(argv: list[str] | None = None) -> int:
                 handwriting_nc_half_char_lm=args.hw_nc_half_char_lm and (
                     args.hw_page_path is None or (args.hw_page_mode in ("auto", "confident", "guarded", "competing") and args.handwriting_lines)),
                 reading_order=args.reading_order,
+                page_layout=args.page_layout,
                 pdf_inline_brackets=args.pdf_inline_brackets,
                 ocr_router=args.ocr_router,
                 ocr_category=args.ocr_category,

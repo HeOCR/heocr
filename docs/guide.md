@@ -1239,6 +1239,24 @@ and decides which piece comes first. It works on scans. Pages with a text layer 
 joined two columns line by line. Photos keep the photo route's order. Where it is unsure, the rules' order stays. Pages it ordered carry the flag `reading_order_network`,
 and `options.reading_order` names the model's SHA-256. Its licence and training sources are in `NOTICE.order`.
 
+### The page layout model
+
+Two columns of short notices, as in official gazettes, can look like the rows of a table without ruling lines. An optional
+model, PaddlePaddle's PP-DocLayoutV4, checks this on scanned Hebrew pages:
+
+```bash
+heocr --download-model pp_doclayout_v4
+```
+
+The file is 137 MB, too large for the release wheel, so `--download-model auto` leaves it out as well. Once it is there, heocr
+asks it about every scanned page on which it found a table without ruling lines, and about no other page. If less than half
+of the table's text lies where the model sees a table, heocr drops the table and reads the page's lines region by region.
+Such pages carry `ocr_columns_no_table` and `reading_order_page_layout`. All text still comes from heocr's own readers.
+Photos and pages with a text layer are not checked. The check takes about a second a page.
+
+The model can be wrong: now and then it drops a real table, whose cells are then read as lines of text. To leave the model out, use
+`--no-page-layout`, or `page_layout=False` in Python.
+
 `--ocr-verified-gutters` (Python `ocr_verified_gutters=True`) enables experimental splitting of right-margin notes and numeric table cells on Hebrew scans. The reader uses the word boxes and text from its existing reads. It acts only where several rows corroborate a gap. The page record gives counts of affected note lines and split cells. It also locates cells where horizontal rules independently support the detected rows. The option is off by default.
 
 `--ocr-gutter-reread` (Python `ocr_gutter_reread=True`) gives a corroborated right-margin note and its body line separate crops in the existing line-model pass on Hebrew scans. A section marker with clear placement stays in the body crop. The page record reports how many lines were split. The option is off by default.

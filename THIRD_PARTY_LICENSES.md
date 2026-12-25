@@ -114,6 +114,15 @@ the weight pin and upstream attribution. The distribution preserves the
 upstream [LICENSE](src/heocr/models_data/LICENSE.heb_rivok) and
 [NOTICE](src/heocr/models_data/NOTICE.heb_rivok).
 
+## Optional page layout model
+
+The check on tables without ruling lines (`heocr.ocr.pagelayout`) uses PP-DocLayoutV4 by the PaddleOCR team (PaddlePaddle),
+in PaddlePaddle's own ONNX release, unchanged, licensed under Apache-2.0. It is not in the wheel. The user downloads it with
+`heocr --download-model pp_doclayout_v4` from
+[PaddlePaddle/PP-DocLayoutV4_onnx](https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx) at revision
+`beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c`. The code that turns the model's scores into an order follows
+[PaddleX](https://github.com/PaddlePaddle/PaddleX) (Copyright (c) 2024 PaddlePaddle Authors, Apache-2.0).
+
 ## Optional non-commercial handwriting reader
 
 `heocr --hw-nc` (or `extract(..., handwriting_nc=True)`) reads handwriting with
