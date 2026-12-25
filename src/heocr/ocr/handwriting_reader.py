@@ -11,7 +11,7 @@ text as the training-side torch reader, and the same confidence bit for bit:
 - CTC prefix beam search (beam 12, top-k 8) fused with a six-gram character LM
   (weight 0.25, length bonus 0.6, stupid backoff 0.4) and a soft word unigram
   prior (weight 0.10) looked up in logical order;
-- the winning reading is returned in logical order (`logical_left_to_right`).
+- the winning reading is returned in logical order, as a right-to-left line (`logical_with_order`).
 
 Float details that matter for exactness. Beam scores are accumulated in Python
 floats from float32 log-probabilities, as in the reference. The greedy
@@ -413,13 +413,18 @@ class HandwritingLineReader:
         import onnxruntime as ort
 
         if logical is None:
-            from heocr.ocr.bidi import logical_left_to_right as logical
-        self.logical = logical
+            from heocr.ocr.bidi import logical_left_to_right, logical_with_order
+
+            # The line is Hebrew: a mark or number at its end stays at its end. The word prior keeps the lookup order it
+            # was measured with.
+            self.logical, lookup = lambda visual: logical_with_order(visual)[0], logical_left_to_right
+        else:
+            self.logical = lookup = logical
         model_path = Path(model_path)
         _check_sha(model_path, model_sha256)
         alphabet = load_alphabet(alphabet_path, alphabet_sha256)
         self.chars = ['', *alphabet]
-        self.char_lm, self.word_prior = load_priors(priors_path, logical, priors_sha256)
+        self.char_lm, self.word_prior = load_priors(priors_path, lookup, priors_sha256)
 
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
