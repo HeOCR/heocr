@@ -76,6 +76,7 @@ UNSURE_LETTER = 0.90  # a word whose least sure letter is under this may give wa
 SURE_WORD = 70.0  # Tesseract's confidence from which its word is taken there
 _LATIN_WORD = re.compile(r"[0-9A-Za-z][0-9A-Za-z.,:/\-]*")
 EMPTY_LINE_SURE = 60.0  # Tesseract's confidence in a line the model saw nothing in: of 777 such words on open scans 20 were printed
+END_MARK_SURE = 80.0  # ... in a full stop or question mark the model left out at the end of a table cell's line
 NIQQUD_LINE = 3  # marks in Tesseract's line: fewer are specks, and the line counts as printed without niqqud
 
 
@@ -205,6 +206,16 @@ def _slash_between_words(text: str, first: str, words) -> str:
         if len(mistaken.findall(text)) == 1:
             text = mistaken.sub(lambda _: left + separator + right, text)
     return text
+
+
+def _with_end_mark(text: str, first: str, words) -> str:
+    """The line with the full stop or question mark Tesseract is sure of at its end, where the model read that last Hebrew word
+    letter for letter and no mark after it."""
+    seen, now = first.split(), text.split()
+    if not seen or not now or seen[-1] != now[-1] + seen[-1][-1] or not re.search("[א-ת].*[^.?!…][.?]$", seen[-1] if len(seen[-1]) > 2 else ""):
+        return text
+    sure = next((confidence for word, confidence in reversed(words) if word == seen[-1]), None)
+    return text + seen[-1][-1] if sure is not None and sure >= END_MARK_SURE else text
 
 
 def _lone_quote(text: str) -> bool:
@@ -1577,6 +1588,8 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineRea
             reading = reading._replace(text=_settled_by(reader, reading, seen))
         if reading is not None and len(line.words) > 1:
             reading = reading._replace(text=_apart_at_boxes(image, line, reading.text))
+        if reading and _settles_words(reader):
+            reading = reading._replace(text=_with_end_mark(reading.text, line.text, seen))
         if reading is not None and line.text.strip() and (latin := _left_to_tesseract(line.text, reading)):
             readings.append(latin)
             read_any = read_any or latin.text != line.text or any(latin.signs)

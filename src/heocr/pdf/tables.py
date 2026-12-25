@@ -325,12 +325,13 @@ def _filled_border(shades, horizontal: list[Rule], vertical: list[Rule]) -> tupl
     are filled too. It is a border where the grid fills it: column lines run from its top to its bottom, and a row line
     runs across it, or stops short of it by the same small space on both sides. The column lines may break off only over
     a merged row between two row lines: elsewhere the shape is a background behind several tables, and closing it would
-    join them."""
+    join them. A table of one row has no row line to go by: see ``_one_row``."""
     ends: list[Rule] = []
     sides: list[Rule] = []
-    for x0, y0, x1, y1 in {tuple(round(v, 1) for v in shade) for shade in shades}:
-        if x1 - x0 <= 2 * MIN_GAP or y1 - y0 <= 2 * MIN_GAP:
-            continue
+    closed = []
+    boxes = {tuple(round(v, 1) for v in shade) for shade in shades}
+    boxes = [box for box in boxes if box[2] - box[0] > 2 * MIN_GAP and box[3] - box[1] > 2 * MIN_GAP]
+    for x0, y0, x1, y1 in boxes:
         rows = [h for h in horizontal if y0 + MIN_GAP < h.pos < y1 - MIN_GAP and abs((h.start - x0) - (x1 - h.end)) <= THIN_FILL
                 and -THIN_FILL <= h.start - x0 <= 2 * MIN_GAP]
         columns = [v for v in vertical if x0 + MIN_GAP < v.pos < x1 - MIN_GAP and v.start >= y0 - THIN_FILL and v.end <= y1 + THIN_FILL]
@@ -342,7 +343,32 @@ def _filled_border(shades, horizontal: list[Rule], vertical: list[Rule]) -> tupl
         left, right = min(h.start for h in rows), max(h.end for h in rows)
         ends += [Rule(top, left, right), Rule(bottom, left, right)]
         sides += [Rule(left, top, bottom), Rule(right, top, bottom)]
+        closed.append((x0, x1, _positions([v.pos for v in columns]), left, right))
+    for box in boxes if closed else ():
+        if (found := _one_row(box, closed, horizontal, vertical)) is not None:
+            top, bottom, left, right = found
+            ends += [Rule(top, left, right), Rule(bottom, left, right)]
+            sides += [Rule(left, top, bottom), Rule(right, top, bottom)]
     return ends, sides
+
+
+def _one_row(box, closed, horizontal: list[Rule], vertical: list[Rule]) -> tuple[float, float, float, float] | None:
+    """The edges (top, bottom, left, right) of a table of one row whose border is a filled shape. No row line inside can
+    show that the shape is a border, so another table of the page must: one with a border as wide, at the same place
+    across the page, and with the same column lines (``closed``). Every column line runs from the shape's top to its
+    bottom, and no line crosses it."""
+    x0, y0, x1, y1 = box
+    if any(y0 + THIN_FILL < h.pos < y1 - THIN_FILL and min(h.end, x1) - max(h.start, x0) > MIN_PIECE for h in horizontal):
+        return None
+    columns = [v for v in vertical if x0 + MIN_GAP < v.pos < x1 - MIN_GAP and v.end > y0 + THIN_FILL and v.start < y1 - THIN_FILL]
+    if not columns or any(abs(v.start - y0) > THIN_FILL or abs(v.end - y1) > THIN_FILL for v in columns):
+        return None
+    places = _positions([v.pos for v in columns])
+    for start, end, others, left, right in closed:
+        if (abs(start - x0) <= SNAP and abs(end - x1) <= SNAP and len(others) == len(places)
+                and all(abs(a - b) <= SNAP for a, b in zip(others, places))):
+            return min(v.start for v in columns), max(v.end for v in columns), left, right
+    return None
 
 
 def _broken(columns: list[Rule], rows: list[float]) -> bool:

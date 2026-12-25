@@ -42,6 +42,15 @@ class FilledBorder(unittest.TestCase):
         drawn = INNER + [(X0, TOP, X1, TOP), (X0, BOTTOM, X1, BOTTOM), (X0, TOP, X0, BOTTOM), (X1, TOP, X1, BOTTOM)]
         self.assertEqual(self.tables(rules=drawn), self.tables(rules=INNER, vector_paths=[RING]))
 
+    def test_one_row_beside_a_table_with_the_same_columns(self):
+        top, bottom, text = 500.0, 470.0, ("מחדד מומצא", "5", "1.20")
+        ring = "0.4 g " + rounded(X0 - 1, bottom - 1, X1 + 1, top + 1) + rounded(X0, bottom, X1, top) + "f* 0 g"
+        columns = [(x, top, x, bottom) for x in (250.0, 350.0)]
+        lines = words() + [TextLine(t, x, top - 20) for t, x in zip(text, (490, 340, 240))]
+        self.assertEqual(self.tables(lines=lines, rules=INNER + columns, vector_paths=[RING, ring]), [ROWS, [text]])
+        # Alone on its page nothing shows that the shape is a border.
+        self.assertEqual(self.tables(lines=lines[-3:], rules=columns, vector_paths=[ring]), [])
+
 
 class NoBorder(unittest.TestCase):
     """Filled shapes that close nothing."""
@@ -84,6 +93,21 @@ class NoBorder(unittest.TestCase):
     def test_merged_row_between_two_row_lines(self):
         ends, _ = self.border((99, 99, 501, 191), columns=[Rule(250, 100, 130), Rule(250, 160, 190)])
         self.assertEqual([r.pos for r in ends], [100, 190])
+
+    def one_row(self, shade=(99, 299, 501, 331), rows=(), columns=((250, 300, 330), (350, 300, 330))):
+        ends, _ = _filled_border([(99, 99, 501, 191), shade], self.rows + [Rule(*r) for r in rows], self.columns + [Rule(*c) for c in columns])
+        return sorted(r.pos for r in ends if r.pos > 200)
+
+    def test_one_row_needs_the_columns_of_another_table(self):
+        self.assertEqual(self.one_row(), [300, 330])
+        self.assertEqual(self.one_row(columns=[(250, 300, 330)]), [])
+        self.assertEqual(self.one_row(columns=[(250, 300, 330), (380, 300, 330)]), [])
+        self.assertEqual(self.one_row(shade=(99, 299, 541, 331)), [])  # a wider shape
+
+    def test_one_row_has_whole_column_lines_and_no_line_across(self):
+        self.assertEqual(self.one_row(columns=[(250, 300, 330), (350, 300, 315)]), [])
+        self.assertEqual(self.one_row(columns=[(250, 200, 330), (350, 200, 330)]), [])
+        self.assertEqual(self.one_row(rows=[(315, 260, 340)]), [])
 
 
 if __name__ == "__main__":
