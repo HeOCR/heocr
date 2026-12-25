@@ -149,8 +149,8 @@ class PageLayout:
         return [kept[k][1] for k in _ranks(follows[0][at][:, at], before[0][at][:, at])]
 
 
-def for_document(doc) -> PageLayout | None:
-    """The document's model, or None where it is not downloaded or not wanted."""
+def for_document(doc, required: bool = False) -> PageLayout | None:
+    """The document's model, or None where it is not downloaded or not wanted. A required model that is missing is a ValueError."""
     from heocr.models import PAGE_LAYOUT, ModelError, locate
 
     if not doc._layout_check:
@@ -162,7 +162,9 @@ def for_document(doc) -> PageLayout | None:
             import onnxruntime  # noqa: F401
 
             doc._ocr_engines[key] = PageLayout(locate(PAGE_LAYOUT), PAGE_LAYOUT.name, PAGE_LAYOUT.sha256)
-        except (ImportError, ModelError):
+        except (ImportError, ModelError) as exc:
+            if required:
+                raise ValueError(f"the page layout model was asked for and cannot be used: {exc}") from exc
             doc._ocr_engines[key] = None
     return doc._ocr_engines[key]
 

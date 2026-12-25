@@ -198,11 +198,21 @@ class ModelTest(unittest.TestCase):
             self.assertEqual(main(["--download-model", model.name]), 0)
             self.assertEqual(models.locate(small).read_bytes(), body)
 
-    def test_the_command_line_can_leave_it_out(self):
+    def test_a_required_model_that_is_missing_stops_the_reading(self):
+        page = io.BytesIO()
+        Image.new("L", (200, 200), 255).save(page, "PNG")
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict("os.environ", {"HEOCR_MODELS": folder}):
+            with self.assertRaisesRegex(ValueError, "page layout model .* pp_doclayout_v4"):
+                heocr.extract(page.getvalue(), page_layout=True)
+            (Path(folder) / "pp_doclayout_v4.onnx").write_bytes(b"another file")
+            with self.assertRaisesRegex(ValueError, "not the released file"):
+                heocr.extract(page.getvalue(), page_layout=True)
+
+    def test_the_command_line_can_require_it_or_leave_it_out(self):
         with tempfile.TemporaryDirectory() as folder:
             page = Path(folder) / "page.png"
             Image.new("L", (200, 200), 255).save(page)
-            for given, wanted in (([], True), (["--no-page-layout"], False)):
+            for given, wanted in (([], None), (["--page-layout"], True), (["--no-page-layout"], False)):
                 with (self.subTest(given), mock.patch("heocr.cli.extract", side_effect=ValueError("stop")) as extract,
                       contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()),
                       contextlib.suppress(ValueError, SystemExit)):

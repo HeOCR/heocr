@@ -5447,9 +5447,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             taken = {id(line) for table in unruled for line in table.lines}
             text_columns += [table.bbox for table in across]
     regions = None  # the page's regions, where a table without rules was found to be none and the page layout model is here
-    if doc._layout_check and doc._rtl and not (doc._photo or camera_jpeg or page_failed or time_up(doc)):
+    if doc._layout_check and doc._rtl and not (doc._photo or camera_jpeg or page_failed):
         doubtful = [table for table in unruled if not table.horizontal_rules]
-        if (doubtful or text_columns) and (page_layout := pagelayout.for_document(doc)) is not None:
+        if (doubtful or text_columns) and not time_up(doc) and (page_layout := pagelayout.for_document(doc)) is not None:
             found = page_layout.regions(image)
             doc.components[f"page_layout:{page_layout.name}"] = f"sha256:{page_layout.sha256}"
             dropped = [table for table in doubtful if pagelayout.refused(table, found)]

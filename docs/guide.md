@@ -1255,7 +1255,8 @@ Such pages carry `ocr_columns_no_table` and `reading_order_page_layout`. All tex
 Photos and pages with a text layer are not checked. The check takes about a second a page.
 
 The model can be wrong: now and then it drops a real table, whose cells are then read as lines of text. To leave the model out, use
-`--no-page-layout`, or `page_layout=False` in Python.
+`--no-page-layout`, or `page_layout=False` in Python. `--page-layout` (`page_layout=True`) requires it: heocr then stops if the
+file is missing, and the output's `options.page_layout` names the model.
 
 `--ocr-verified-gutters` (Python `ocr_verified_gutters=True`) enables experimental splitting of right-margin notes and numeric table cells on Hebrew scans. The reader uses the word boxes and text from its existing reads. It acts only where several rows corroborate a gap. The page record gives counts of affected note lines and split cells. It also locates cells where horizontal rules independently support the detected rows. The option is off by default.
 

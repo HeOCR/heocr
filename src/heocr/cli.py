@@ -146,9 +146,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--reading-order", choices=("network", "rules"), default="network",
                         help="how the lines of a page read by OCR are put in order: by the bundled order network (default) or by heocr's rules")
-    parser.add_argument("--no-page-layout", dest="page_layout", action="store_false",
-                        help="do not ask the page layout model whether a table without ruling lines is one. It is asked where it is "
-                             "downloaded (--download-model pp_doclayout_v4, 137 MB)")
+    parser.add_argument("--page-layout", action=argparse.BooleanOptionalAction, default=None,
+                        help="ask the page layout model whether a table without ruling lines is one, and stop if the model is missing. "
+                             "By default it is asked where it is downloaded (--download-model pp_doclayout_v4, 137 MB)")
     ink_gaps = parser.add_mutually_exclusive_group()
     ink_gaps.add_argument("--ocr-ink-gap-split", action="store_true", default=None,
                         help="split scan boxes at gaps confirmed by ink and nearby rows (default)")
