@@ -3382,6 +3382,14 @@ def _own_line_reader(doc: Document, page_class, signals):
         doc._crnn = original
 
 
+def _print_sure(lines) -> float:
+    """How sure Tesseract is of a photo's lines, by their length: what tells print from handwriting (``handwriting_page``) once
+    HeOCR's line reader has read them. A photo on which it read nothing says nothing for print."""
+    scored = [(len(line.text), [c for c in line.confidences if c >= 0]) for line in lines if line.text.strip()]
+    scored = [(length, sum(found) / len(found)) for length, found in scored if found]
+    return round(sum(n * c for n, c in scored) / sum(n for n, _ in scored), 1) if scored else 0.0
+
+
 def _photo_line_reader(doc: Document, engine):
     """HeOCR's line reader for the pieces of a phone photo read with the default model, or None. Only the pieces: a doubtful
     photo is also read as a whole page, and that reading, which is weighed against the pieces, stays Tesseract's."""
@@ -4251,7 +4259,10 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
             marked, pointed_probe = crnn.pointed_pieces(doc, image, pieces, read)
         if pointed_probe is None and (photo_reader := _photo_line_reader(doc, engine)) is not None:
             doc._crnn = photo_reader  # for the pieces only: put away below
+            from heocr.handwriting_page import PRINT_SURE
+
             signals = {name: value for name, value in signals.items() if name != "ocr_line_reader_refused"}
+            signals[PRINT_SURE] = _print_sure(result.lines)
     if pointed_probe is not None:
         read = marked
         result = OcrResult([line for line, _ in read])

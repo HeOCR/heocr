@@ -1159,6 +1159,7 @@ def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPa
 
 # --- page-level routing (mode="auto") -----------------------------------------------------------------------------------
 
+PRINT_SURE = "ocr_photo_print_confidence"  # signal: Tesseract's confidence in a photo whose lines HeOCR's line reader then read
 PRINT_WEAK_CONFIDENCE = 50.0  # a print reading whose Tesseract words average under this confidence (0-100) is weak
 
 
@@ -1179,7 +1180,7 @@ def _contains_code(gray) -> bool:
     return has_finder_pattern(gray)
 
 
-def _guarded_print(blocks, *, ruled: bool) -> bool:
+def _guarded_print(page: Page, blocks, *, ruled: bool) -> bool:
     """Protect tables, unscored text and substantial print even if ink coverage is poor.
 
     Ruled response sheets can have a column of confidently read prompts.
@@ -1193,6 +1194,8 @@ def _guarded_print(blocks, *, ruled: bool) -> bool:
         if not n:
             continue
         confidence = (block.ocr or {}).get("mean_confidence")
+        if confidence is None and PRINT_SURE in page.signals:
+            confidence = (block.ocr or {}).get("layout_confidence")
         if confidence is None or not 0 <= confidence <= 100:
             return True
         total += n
@@ -1263,11 +1266,12 @@ def gate(doc: Document, image, signals: dict) -> bool:
 def print_weak(page: Page, blocks) -> tuple[bool, float | None]:
     """The second test, after the print reading: it holds no text, leaves much of the page's ink outside every line
     it read (``ocr_short_for_ink``), or its Tesseract words average under ``PRINT_WEAK_CONFIDENCE``. Blocks read by
-    the print line reader carry no Tesseract confidence and count only through the first two."""
+    the print line reader carry no Tesseract confidence and count only through the first two, but on a photo the page
+    says what it was (``PRINT_SURE``)."""
     texts = [block for block in blocks if block.text and block.text.strip()]
     scored = [(len(block.text), (block.ocr or {}).get("mean_confidence")) for block in texts]
     scored = [(n, c) for n, c in scored if c is not None]
-    confidence = sum(n * c for n, c in scored) / sum(n for n, _ in scored) if scored else None
+    confidence = sum(n * c for n, c in scored) / sum(n for n, _ in scored) if scored else page.signals.get(PRINT_SURE)
     weak = (not texts or "ocr_short_for_ink" in page.flags
             or (confidence is not None and confidence < PRINT_WEAK_CONFIDENCE))
     return weak, None if confidence is None else round(confidence, 1)
@@ -1362,7 +1366,7 @@ def print_settles(page: Page, blocks, reader: "HandwritingPageReader") -> bool:
 
         turned = "ocr_page_turned" in page.flags  # then it is judged in a turned view (``reader._hw_page_turn``)
         return print_stands(page, blocks, print_confidence(blocks, confidence, turned), turned)
-    return not weak or mode == "guarded" and _guarded_print(blocks, ruled=reader.config.segmenter == "ruled")
+    return not weak or mode == "guarded" and _guarded_print(page, blocks, ruled=reader.config.segmenter == "ruled")
 
 
 def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], before: tuple[dict, list],
@@ -1385,7 +1389,7 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
     guarded = reader.config.mode == "guarded"
     ruled = reader.config.segmenter == "ruled"
     if guarded and (not weak or "ocr_page_turned" in printed.flags and not turned
-                    or _guarded_print(doc.blocks[first_block:], ruled=ruled)):
+                    or _guarded_print(printed, doc.blocks[first_block:], ruled=ruled)):
         printed.signals["hw_page_auto"]["veto"] = "print"
         return
     competing = reader.config.mode == "competing"

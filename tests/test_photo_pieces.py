@@ -662,6 +662,32 @@ class ReaderTest(unittest.TestCase):
         ours.read_many.assert_called_once()
         self.assertIsNone(doc._crnn)
 
+    def test_print_is_judged_by_tesseracts_confidence_once_the_line_reader_has_read_the_photo(self):
+        """Without it nothing says how sure the print reading was, which the page route takes for settled print, so that a photo
+        of handwriting was never read as such."""
+        from heocr.handwriting_compete import print_confidence, print_stands
+        from heocr.handwriting_page import PRINT_SURE, _guarded_print, print_weak
+
+        texts = ["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"]
+        for sure, stands in ((95.0, True), (65.0, False)):
+            with self.subTest(sure=sure):
+                doc, _ = self.read_by_the_line_reader(Reader(texts, confidence=sure), texts, handwriting_auto_page=False)
+                page, blocks = doc.pages[0], doc.blocks
+                self.assertEqual({(b.ocr["engine"], b.ocr.get("mean_confidence")) for b in blocks}, {("crnn", None)})
+                confidence = print_weak(page, blocks)[1]
+                self.assertEqual(confidence, sure)
+                self.assertEqual(print_stands(page, blocks, print_confidence(blocks, confidence)), stands)
+        page.flags.clear()
+        for sure, weak in ((reader._print_sure([]), True), (41.0, True), (60.0, False)):  # 0: Tesseract read nothing
+            page.signals[PRINT_SURE] = sure
+            self.assertEqual(print_weak(page, blocks), (weak, sure))
+        for block in blocks:
+            block.ocr["layout_confidence"] = 41.0
+        self.assertFalse(_guarded_print(page, blocks, ruled=False))
+        del page.signals[PRINT_SURE]  # not a photo: as before
+        self.assertTrue(_guarded_print(page, blocks, ruled=False))
+        self.assertEqual(print_weak(page, blocks), (False, None))
+
     def test_the_whole_page_reading_of_a_doubtful_photo_stays_tesseracts(self):
         with mock.patch("heocr.ocr.crnn.read_page_lines", side_effect=AssertionError("asked")):
             doc, ours = self.read_by_the_line_reader(Reader(["ראשונה אחח", "שנייה שתיים", "שלישית שלוש"], confidence=65.0), ["ראשונה אחת", None, None])
