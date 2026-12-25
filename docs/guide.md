@@ -572,7 +572,9 @@ page reading.
 The same option links a heading left at the very bottom of a page to the
 paragraph that opens the next page (`checks.heading_continuation`, flag
 `heading_continuation`), so a reader of the JSON knows which heading that
-paragraph belongs to. Both blocks stay where they are; see [the record](record.md#blocks).
+paragraph belongs to. In a PDF's own text only a line that looks like a heading
+is linked: one that is larger, bold or in another colour, compared with the
+paragraph's first line. Both blocks stay where they are; see [the record](record.md#blocks).
 
 ### Learned tables extra
 

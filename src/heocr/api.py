@@ -1165,7 +1165,7 @@ def extract(
         from heocr.pdf.table_continuations import mark
 
         doc.options["join_tables"] = True
-        mark(doc)
+        mark(doc, body if kind.format == "pdf" else None)
     if crnn_word_confidence:
         for block in doc.blocks:
             for line in block.lines or []:
