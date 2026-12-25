@@ -4,7 +4,7 @@ import unittest
 
 from heocr.contract import Block, Line
 from heocr.ocr.tesseract import OcrLine, OcrWord
-from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
+from heocr.pdf.column_lists import _shares, cells_from_text, lists_in_columns, put_list
 
 WIDTH = 1000
 RIGHT, LEFT = 960, 480  # where the two text columns begin
@@ -61,6 +61,35 @@ class FindTests(unittest.TestCase):
     def test_a_long_cell_that_leaves_a_narrow_gap_stays_in_the_list(self):
         found = self.page(plans(pairs=[*PLANS, ("ללא שינויי", "ק/ 9")], second=125))
         self.assertEqual(rows(found[0])[-1], ["ללא שינויי", "ק/ 9"])
+
+    @staticmethod
+    def pairs(*lines):
+        """Two pairs of columns side by side: a kind and a number, twice on each line."""
+        return [row(400 + 30 * k, *zip((RIGHT, 850, 710, 600), cells)) for k, cells in enumerate(lines)]
+
+    PAIRS = [("שינוי", "ק/ 12", "כפיפות", "ק/ 14"), ("החלפה", "ק/ 22", "שינוי", "ק/ 24"),
+             ("כפיפות", "ק/ 32", "החלפה", "ק/ 34"), ("שינוי", "ק/ 42", "שינוי", "ק/ 44")]
+
+    def test_one_word_box_that_reaches_too_far_does_not_hide_a_column(self):
+        def widths(count):
+            lines = self.pairs(*self.PAIRS)
+            for line in lines[1:1 + count]:
+                line.words[-2].bbox[2] = 638  # 17 pixels before its own kind, 6 before the longest
+            return [len(table.rows[0]) for table in self.page(lines)]
+
+        self.assertEqual(widths(1), [4])
+        self.assertEqual(widths(2), [3])  # half the rows: no strip they share
+
+    def test_a_long_kind_that_runs_into_the_next_column_is_not_cut(self):
+        # Its second word begins where the numbers do, after a space of 12 pixels; its number stands 45 further on.
+        found = self.page([*plans(second=100), row(520, (RIGHT, "התאמותיה"), (860, "תכנית"), (760, "ק/ 5"))])
+        self.assertEqual(rows(found[0])[-1], ["התאמותיה תכנית", "ק/ 5"])
+
+    def test_the_white_after_a_short_cell_is_not_its_place_to_cut(self):
+        lines = self.pairs(*self.PAIRS)
+        lines.append(row(520, (RIGHT, "בהתאמות"), (850, "ק/ 5"), (710, "שינוי"), (600, "ק/ 54")))
+        lines[-1].words[0].bbox[0] = 865
+        self.assertEqual(rows(self.page(lines)[0])[-1], ["בהתאמות", "ק/ 5", "שינוי", "ק/ 54"])
 
     def test_a_line_below_the_list_with_a_narrow_gap_is_not_its_last_row(self):
         near = row(520, (RIGHT, "השטחים"), (882, "הכלולים כאן"))  # as near as a row, but its second word begins elsewhere
@@ -136,8 +165,18 @@ class PlaceTests(unittest.TestCase):
         self.assertTrue(self.put(blocks))
         self.assertEqual(cells(blocks[0])[1:3], [["שינוי", "ק / 72"], ["כפיפות.", "ק/305"]])
 
-    def test_a_column_read_before_the_other_still_gives_rows(self):
+    def test_a_line_through_two_pairs_is_cut_where_the_numbers_end(self):
+        # Tesseract writes a number's parts in another order than the page's text.
+        found = ["כפיפות", "נת/ 7/400", "כפיפות", "תמא/ 35"]
+        for line, want in (("כפיפות נת/ 400/ 7 כפיפות תמא/ 35", ["כפיפות", "נת/ 400/ 7", "כפיפות", "תמא/ 35"]),
+                           ("כפיפות נת/ 400/ 1 כפיפות תמא/ 55", ["כפיפות", "נת/ 400/ 1", "כפיפות", "תמא/ 55"])):  # and misread
+            with self.subTest(line=line):
+                self.assertEqual(_shares(line, found), want)
+
+    def test_a_list_read_one_column_after_the_other_stays_text(self):
         lines = [row(400 + 30 * k, (x, pair[c])) for c, x in enumerate((RIGHT, 850)) for k, pair in enumerate(PLANS)]
+        self.assertFalse(self.put([block(lines)], lines))
+        lines.sort(key=lambda line: (line.bbox[1], -line.bbox[2]))
         blocks = [block(lines)]
         self.assertTrue(self.put(blocks, lines))
         self.assertEqual(cells(blocks[0]), [list(pair) for pair in PLANS])

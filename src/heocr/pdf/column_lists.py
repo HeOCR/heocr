@@ -11,6 +11,7 @@ with the words they have, so nothing is read or ordered otherwise because of a l
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import replace
 from statistics import median
 
@@ -30,8 +31,10 @@ NEXT_ROW = 3.4  # the next row's middle is nearer than this
 MARK_WIDTH = 1.3  # a first column narrower than this holds marks, not cells
 PITCH = 1.6  # a row stands at most this many times the usual distance from the one before it ...
 CLOSE_PITCH = 1.25  # ... and at most this many times, where only its place speaks for it
+APART = 0.25  # at most this share of the rows may miss a further strip, if a gap of their own parts the same words
 EVEN = 1.5  # the strip is this many times wider than the spaces between words, or the lines are justified text
 MARKED = 0.6  # a list whose lines are numbered or lettered, at least this share of them, is no table
+JOINS = "/,-"  # a number goes on after these: no cell ends there
 _LETTER = re.compile(r"[^\w]*(?:[א-ת]{1,2}|[a-z])[^\w]*|[^\w]+")
 _NUMBER = re.compile(r"[^\w]*(\d{1,3})[^\w]*")
 _DOTTED = re.compile(r"[(\[]?\w{1,2}[.)\]]+|[.)\]]+\w{1,2}[(\[]?")
@@ -125,12 +128,25 @@ def _further_strips(run, strip, height: float) -> list[tuple[float, float]]:
     for gap in run[0].gaps:
         if _width(gap) <= NARROW * height or gap[0] < strip[1] and gap[1] > strip[0]:
             continue
-        common = gap
+        common, others = gap, []
         for row in run[1:]:
-            common = common and _shared(common, row, NARROW, height)
-        if common and median(max(_width(g) for g in row.gaps if g[0] < common[1] and g[1] > common[0]) for row in run) > WIDE * height:
+            if narrower := _shared(common, row, NARROW, height):
+                common = narrower
+            else:
+                others.append(row)  # a word's box may reach too far
+        if len(others) > APART * len(run) or any(common[0] < f[1] and common[1] > f[0] for f in found):
+            continue
+        parting = [_parting(row, sum(common) / 2) for row in run]
+        if all(width > NARROW * height for width in parting) and median(parting) > WIDE * height:
             found.append(common)
     return found
+
+
+def _parting(row: _Row, x: float) -> float:
+    """How wide the row's own gap is between its words left and right of ``x``; 0 when there is none."""
+    left = [word.bbox[2] for word in row.words if _center(word) < x]
+    right = [word.bbox[0] for word in row.words if _center(word) >= x]
+    return max(0.0, min(right) - max(left)) if left and right else 0.0
 
 
 def _last_row(run, row: _Row, strips, height: float) -> bool:
@@ -164,10 +180,24 @@ def _justified(run, strips) -> bool:
             and median(_width(gap) for row in run for gap in row.gaps if on(gap, strips[0])) < EVEN * median(spaces))
 
 
+def _cuts(row: _Row, cuts, height: float) -> list[float]:
+    """Where the row's cells part, from left to right. A long cell that runs on into the next column leaves only a space
+    at the common place; the row's own wide gap, further on, is then the cut."""
+    own = []
+    for cut, end in zip(cuts, [row.left - 1, *cuts]):
+        width = _parting(row, cut)
+        # With no word between it and the next column, a gap is the white after a short cell.
+        further = max((gap for gap in row.gaps if sum(gap) / 2 < cut and any(end < _center(word) < gap[1] for word in row.words)),
+                      key=_width, default=None)
+        moved = 0 < width <= WIDE * height and further is not None and _width(further) >= max(EVEN * width, WIDE * height)
+        own.append(sum(further) / 2 if moved else cut)
+    return own
+
+
 def _table(run, strips, height: float, owner) -> TableRows | None:
     cuts = sorted(sum(strip) / 2 for strip in strips)
-    grid = [[[word for word in row.words if sum(cut < _center(word) for cut in cuts) == c]
-             for c in reversed(range(len(cuts) + 1))] for row in run]
+    grid = [[[word for word in row.words if sum(cut < _center(word) for cut in own) == c]
+             for c in reversed(range(len(cuts) + 1))] for row in run for own in [_cuts(row, cuts, height)]]
     if _marks([row[0] for row in grid if row[0]], height) or _justified(run, strips):
         return None
     rows, lines = [], {}
@@ -257,17 +287,21 @@ def _distance(a: str, b: str) -> int:
 
 
 def _shares(text: str, pieces: list[str]) -> list[str]:
-    """The words of a line that runs through several cells, for each cell: cut where the parts are most like ``pieces``,
-    what Tesseract read in them. The line's own words are kept, whatever they are."""
+    """The words of a line that runs through several cells, for each cell: cut where the parts hold the letters and digits
+    of ``pieces``, what Tesseract read in them. The two may give a number's parts in another order ("400/ 7", "7/400"), so
+    that order only decides between equals. The line's own words are kept, whatever they are."""
     words = text.split()
-    best = {0: (0, [])}  # words given out -> (distance, where the cells end)
+    best = {0: ((0, 0), [])}  # words given out -> (how far off, where the cells end)
     for piece in map(_letters, pieces):
-        reached = {}
-        for start, (cost, ends) in best.items():
+        held, reached = Counter(piece), {}
+        for start, ((off, distance), ends) in best.items():
             for end in range(start, len(words) + 1):
-                total = cost + _distance(_letters("".join(words[start:end])), piece)
-                if end not in reached or total < reached[end][0]:
-                    reached[end] = total, [*ends, end]
+                part = _letters("".join(words[start:end]))
+                mine = Counter(part)
+                cost = (off + ((mine - held) + (held - mine)).total() + (0 < end < len(words) and words[end - 1][-1] in JOINS),
+                        distance + _distance(part, piece))
+                if end not in reached or cost < reached[end][0]:
+                    reached[end] = cost, [*ends, end]
         best = reached
     ends = best[len(words)][1]
     return [" ".join(words[start:end]) for start, end in zip([0, *ends], ends)]
@@ -293,12 +327,15 @@ def cells_from_text(blocks, first: int, table: TableRows, scale: float) -> dict[
 
 
 def put_list(blocks, first: int, table: TableRows, given: dict[int, list[tuple[int, int, str]]]) -> bool:
-    """Make the list's lines a table where they stand, when they follow each other in the page's text. What a block holds
-    before and after them stays text."""
+    """Make the list's lines a table where they stand, when they follow each other in the page's text, row by row. What a
+    block holds before and after them stays text."""
     order = [(b, k, line) for b in range(first, len(blocks)) for k, line in enumerate(blocks[b].lines or [None])]
     held = [n for n, (_, _, line) in enumerate(order) if id(line) in given]
     if len(held) != len(given) or held[-1] - held[0] != len(held) - 1:
         return False
+    cells = [(r, c) for n in held for r, c, _ in given[id(order[n][2])]]
+    if cells != sorted(cells):
+        return False  # read one column after the other: rows would change the page's order
     (start, first_line, _), (end, last_line, _) = order[held[0]], order[held[-1]]
     own = blocks[start:end + 1]
     if any(block.kind != "text" or block.text != "\n".join(line.text for line in block.lines) for block in own):
