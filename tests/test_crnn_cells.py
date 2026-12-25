@@ -329,7 +329,7 @@ class RereadLinesTest(unittest.TestCase):
         self.assertEqual(read("האם נקרא?", "האם נקרא"), ["האם נקרא?"])
         self.assertEqual(read("הספר נקרא.", "הספר נקרא"), ["הספר נקרא."])
         self.assertEqual(read("(מה נקרא)?", "(מה נקרא)"), ["(מה נקרא)?"])
-        for first, text, *rest in (("הספר נקרא.", "הספר נקרא", 40.0),       # a speck, for all Tesseract knows
+        for first, text, *rest in (("הספר נקרא.", "הספר נקרא", 70.0),       # a speck, for all Tesseract knows
                                    ("הספר נקרא.", "הספר נקרא", 93.0, False),  # a reader this was not measured with
                                    ("הספר נקרא.", "הספר נקרע"),              # other letters
                                    ("הספר נקרא.", "הספר נקרא,"),             # the model saw another mark
