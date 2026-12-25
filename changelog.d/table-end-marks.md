@@ -1,0 +1,1 @@
+- **A full stop or question mark at the end of a line in a scanned table is no longer lost.** The reader of table cells sometimes left out the last mark of a line it otherwise read well. Where Tesseract is sure of that mark and both read the same last Hebrew word, the mark is now kept.
