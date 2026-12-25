@@ -4,8 +4,8 @@ Notices in two columns often hold a short list: a kind and a number on each line
 finder that boxed both columns as one table saw such a list, but took the text around it too. Here each text column is
 looked at alone: lines that follow each other and leave the same white strip free are the rows of a list.
 
-The page is read and put in order without the lists. Only then do a list's lines become a table, where they stand, so
-the text around it and its order stay as they were.
+The page is read and put in order without the lists. Only then do a list's lines become a table, where they stand and
+with the words they have, so nothing is read or ordered otherwise because of a list.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import re
 from dataclasses import replace
 from statistics import median
 
+from heocr.contract import Cell
 from heocr.pdf.ocrrows import Piece, TableRows
 
 MIDDLE = (0.35, 0.65)  # the gap between the two text columns is looked for in this part of the page's width ...
@@ -225,40 +226,95 @@ def lists_in_columns(lines, width: float) -> list[TableRows]:
             if all(id(word) in ids for line in table.lines for word in line.words if word.text.strip())]
 
 
+def _holds(box, other) -> bool:
+    x, y = (other[0] + other[2]) / 2, (other[1] + other[3]) / 2
+    return box[0] <= x <= box[2] and box[1] <= y <= box[3]
+
+
 def _part(block, lines, first: bool):
     """The block with only these of its lines. Second readings of numbers go with the line they are of."""
     boxes = [line.bbox for line in lines]
-    bbox = [edge(box[i] for box in boxes) for i, edge in enumerate((min, min, max, max))]
     checks = dict(block.checks or {})
     if readings := checks.pop("number_readings", None):
-        readings = [r for r in readings if (bbox[1] <= (r["bbox"][1] + r["bbox"][3]) / 2 <= bbox[3] if r.get("bbox") else first)]
+        readings = [r for r in readings if (any(_holds(box, r["bbox"]) for box in boxes) if r.get("bbox") else first)]
         checks |= {"number_readings": readings} if readings else {}
-    return replace(block, lines=lines, text="\n".join(line.text for line in lines), bbox=bbox, checks=checks or None,
+    return replace(block, lines=lines, text="\n".join(line.text for line in lines), checks=checks or None,
+                   bbox=[edge(box[i] for box in boxes) for i, edge in enumerate((min, min, max, max))],
                    flags=list(block.flags), repairs=list(block.repairs) if first else [])
 
 
-def places_in_text(blocks, first: int, table: TableRows, scale: float) -> list[tuple[int, int]] | None:
-    """Where the list's lines stand, as (block, line), when they follow each other in the page's text; else None."""
-    boxes = [line.bbox for line in table.lines]
+def _letters(text: str) -> str:
+    return "".join(ch for ch in text if ch.isalnum())
+
+
+def _distance(a: str, b: str) -> int:
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        last, row[0] = row[0], i
+        for j, y in enumerate(b, 1):
+            last, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, last + (x != y))
+    return row[-1]
+
+
+def _shares(text: str, pieces: list[str]) -> list[str]:
+    """The words of a line that runs through several cells, for each cell: cut where the parts are most like ``pieces``,
+    what Tesseract read in them. The line's own words are kept, whatever they are."""
+    words = text.split()
+    best = {0: (0, [])}  # words given out -> (distance, where the cells end)
+    for piece in map(_letters, pieces):
+        reached = {}
+        for start, (cost, ends) in best.items():
+            for end in range(start, len(words) + 1):
+                total = cost + _distance(_letters("".join(words[start:end])), piece)
+                if end not in reached or total < reached[end][0]:
+                    reached[end] = total, [*ends, end]
+        best = reached
+    ends = best[len(words)][1]
+    return [" ".join(words[start:end]) for start, end in zip([0, *ends], ends)]
+
+
+def cells_from_text(blocks, first: int, table: TableRows, scale: float) -> dict[int, list[tuple[int, int, str]]] | None:
+    """What each line of the page's text (by ``id``) puts into which cells of the list; None when a cell has no line."""
+    places = [(r, c, piece) for r, row in enumerate(table.rows) for c, cell in enumerate(row) for piece in cell]
+    given, missing = {}, {id(piece) for _, _, piece in places}
+    for block in blocks[first:]:
+        for line in block.lines or () if block.kind == "text" else ():
+            x0, y0, x1, y1 = (v * scale for v in line.bbox)
+            inside = [(r, c, piece) for r, c, piece in places
+                      if x0 <= (piece.bbox[0] + piece.bbox[2]) / 2 <= x1 and y0 <= (piece.bbox[1] + piece.bbox[3]) / 2 <= y1]
+            if not inside:
+                continue
+            inside.sort(key=lambda place: place[1])
+            if len({r for r, _, _ in inside}) > 1:
+                return None
+            given[id(line)] = [(r, c, share) for (r, c, _), share in zip(inside, _shares(line.text, [piece.text for _, _, piece in inside]))]
+            missing -= {id(piece) for _, _, piece in inside}
+    return given if given and not missing else None
+
+
+def put_list(blocks, first: int, table: TableRows, given: dict[int, list[tuple[int, int, str]]]) -> bool:
+    """Make the list's lines a table where they stand, when they follow each other in the page's text. What a block holds
+    before and after them stays text."""
     order = [(b, k, line) for b in range(first, len(blocks)) for k, line in enumerate(blocks[b].lines or [None])]
-    held = []
-    for n, (_, _, line) in enumerate(order):
-        if line is None:
-            continue
-        x, y = (line.bbox[0] + line.bbox[2]) / 2 * scale, (line.bbox[1] + line.bbox[3]) / 2 * scale
-        if any(box[0] <= x <= box[2] and box[1] <= y <= box[3] for box in boxes):
-            held.append(n)
-    if not held or held[-1] - held[0] != len(held) - 1:
-        return None
-    used = {order[n][0] for n in held}
-    if any(blocks[b].kind != "text" or blocks[b].text != "\n".join(line.text for line in blocks[b].lines) for b in used):
-        return None
-    return [order[n][:2] for n in held]
-
-
-def put_list(blocks, places: list[tuple[int, int]], table_block) -> None:
-    """Put the table in the place of its lines; what a block holds before and after them stays text."""
-    (start, first_line), (end, last_line) = places[0], places[-1]
-    before, after = blocks[start].lines[:first_line], blocks[end].lines[last_line + 1:]
-    blocks[start:end + 1] = [*([_part(blocks[start], before, True)] if before else []), table_block,
-                             *([_part(blocks[end], after, not before)] if after else [])]
+    held = [n for n, (_, _, line) in enumerate(order) if id(line) in given]
+    if len(held) != len(given) or held[-1] - held[0] != len(held) - 1:
+        return False
+    (start, first_line, _), (end, last_line, _) = order[held[0]], order[held[-1]]
+    own = blocks[start:end + 1]
+    if any(block.kind != "text" or block.text != "\n".join(line.text for line in block.lines) for block in own):
+        return False
+    texts = [[[] for _ in row] for row in table.rows]
+    for n in held:
+        for r, c, share in given[id(order[n][2])]:
+            texts[r][c].append(share)
+    lines = [order[n][2] for n in held]
+    whole = _part(own[0], lines, True)
+    readings = [r for block in own for r in (block.checks or {}).get("number_readings") or ()
+                if r.get("bbox") and any(_holds(line.bbox, r["bbox"]) for line in lines)]
+    new = replace(whole, kind="table", text="", lines=None, repairs=[], checks={"number_readings": readings} if readings else None,
+                  cells=[[Cell(" ".join(filter(None, cell))) for cell in row] for row in texts],
+                  flags=["unruled_table", *dict.fromkeys(flag for block in own for flag in block.flags)])
+    before, after = own[0].lines[:first_line], own[-1].lines[last_line + 1:]
+    blocks[start:end + 1] = [*([_part(own[0], before, True)] if before else []), new,
+                             *([_part(own[-1], after, not before)] if after else [])]
+    return True

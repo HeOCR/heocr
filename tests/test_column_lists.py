@@ -4,7 +4,7 @@ import unittest
 
 from heocr.contract import Block, Line
 from heocr.ocr.tesseract import OcrLine, OcrWord
-from heocr.pdf.column_lists import lists_in_columns, places_in_text, put_list
+from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
 
 WIDTH = 1000
 RIGHT, LEFT = 960, 480  # where the two text columns begin
@@ -106,42 +106,70 @@ def block(lines, **more):
     return Block(kind="text", text="\n".join(line.text for line in held), page=0, source="ocr", lines=held, bbox=[0, 0, 500, 500], **more)
 
 
+def cells(table_block):
+    return [[cell.text for cell in r] for r in table_block.cells]
+
+
 class PlaceTests(unittest.TestCase):
     def setUp(self):
         self.before, self.list, self.after = text(RIGHT, 300, 3), plans(), text(RIGHT, 600, 2)
-        self.table = lists_in_columns([*self.before, *text(LEFT, 100, 20), *self.list, *self.after], WIDTH)[0]
-        self.new = Block(kind="table", cells=[])
+
+    def put(self, blocks, lines=None, first=0):
+        table, = lists_in_columns([*self.before, *text(LEFT, 100, 20), *(lines or self.list), *self.after], WIDTH)
+        given = cells_from_text(blocks, first, table, 2)
+        return given is not None and put_list(blocks, first, table, given)
 
     def test_the_table_takes_the_place_of_its_lines(self):
-        blocks = [block([*self.before, *self.list, *self.after])]
-        put_list(blocks, places_in_text(blocks, 0, self.table, 2), self.new)
+        blocks = [block([*self.before, *self.list, *self.after], flags=["ocr_unverified"])]
+        self.assertTrue(self.put(blocks))
         self.assertEqual([b.kind for b in blocks], ["text", "table", "text"])
         self.assertEqual(blocks[0].text, "\n".join(line.text for line in self.before))
+        self.assertEqual(cells(blocks[1]), [list(pair) for pair in PLANS])
+        self.assertEqual((blocks[1].flags, blocks[1].lines, blocks[1].text), (["unruled_table", "ocr_unverified"], None, ""))
+        self.assertEqual(blocks[1].bbox[1::2], [200, 255])
         self.assertEqual(blocks[2].text, "\n".join(line.text for line in self.after))
-        self.assertEqual(blocks[2].bbox[1], 300)
+
+    def test_the_cells_have_the_words_of_the_page_not_those_the_list_was_found_by(self):
+        blocks = [block(self.list)]
+        blocks[0].lines[1].text, blocks[0].lines[2].text = "שינוי ק / 72", "כפיפות. ק/305"  # as a second model read them
+        blocks[0].text = "\n".join(line.text for line in blocks[0].lines)
+        self.assertTrue(self.put(blocks))
+        self.assertEqual(cells(blocks[0])[1:3], [["שינוי", "ק / 72"], ["כפיפות.", "ק/305"]])
+
+    def test_a_column_read_before_the_other_still_gives_rows(self):
+        lines = [row(400 + 30 * k, (x, pair[c])) for c, x in enumerate((RIGHT, 850)) for k, pair in enumerate(PLANS)]
+        blocks = [block(lines)]
+        self.assertTrue(self.put(blocks, lines))
+        self.assertEqual(cells(blocks[0]), [list(pair) for pair in PLANS])
 
     def test_a_list_in_blocks_of_its_own_leaves_the_others_as_they_are(self):
         first, last = block(self.before), block(self.after)
         blocks = [first, block(self.list[:2]), block(self.list[2:]), last]
-        put_list(blocks, places_in_text(blocks, 0, self.table, 2), self.new)
-        self.assertEqual([id(b) for b in blocks], [id(first), id(self.new), id(last)])
+        self.assertTrue(self.put(blocks))
+        self.assertEqual([b.kind for b in blocks], ["text", "table", "text"])
+        self.assertTrue(blocks[0] is first and blocks[2] is last)
 
     def test_a_list_with_other_text_between_its_lines_stays_text(self):
-        blocks = [block([*self.list[:2], *self.before, *self.list[2:]])]
-        self.assertIsNone(places_in_text(blocks, 0, self.table, 2))
-        blocks = [block(self.list[:2]), Block(kind="table", cells=[]), block(self.list[2:])]
-        self.assertIsNone(places_in_text(blocks, 0, self.table, 2))
+        for blocks in ([block([*self.list[:2], *self.before, *self.list[2:]])],
+                       [block(self.list[:2]), Block(kind="table", cells=[]), block(self.list[2:])]):
+            kinds = [b.kind for b in blocks]
+            self.assertFalse(self.put(blocks))
+            self.assertEqual([b.kind for b in blocks], kinds)
 
-    def test_blocks_before_the_page_are_not_looked_at(self):
-        blocks = [block(self.list)]
-        self.assertIsNone(places_in_text(blocks, 1, self.table, 2))
+    def test_a_list_that_lost_a_line_or_has_a_line_over_two_rows_stays_text(self):
+        self.assertFalse(self.put([block([*self.before, *self.list[:3]])]))
+        tall = block(self.list)
+        tall.lines[1].bbox[3] = tall.lines[2].bbox[3]
+        self.assertFalse(self.put([tall]))
+
+    def test_blocks_of_earlier_pages_are_not_looked_at(self):
+        self.assertFalse(self.put([block(self.list)], first=1))
 
     def test_second_readings_stay_with_their_lines(self):
-        near = {"first": "1", "second": "7", "bbox": [400, 305, 410, 312]}
-        blocks = [block([*self.before, *self.list, *self.after], checks={"number_readings": [near]})]
-        put_list(blocks, places_in_text(blocks, 0, self.table, 2), self.new)
-        self.assertIsNone(blocks[0].checks)
-        self.assertEqual(blocks[2].checks, {"number_readings": [near]})
+        near, own = ({"first": "1", "second": "7", "bbox": [400, y, 410, y + 7]} for y in (302, 217))
+        blocks = [block([*self.before, *self.list, *self.after], checks={"number_readings": [near, own]})]
+        self.assertTrue(self.put(blocks))
+        self.assertEqual([b.checks for b in blocks], [None, {"number_readings": [own]}, {"number_readings": [near]}])
 
 
 if __name__ == "__main__":
