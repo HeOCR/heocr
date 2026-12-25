@@ -3382,6 +3382,14 @@ def _own_line_reader(doc: Document, page_class, signals):
         doc._crnn = original
 
 
+def _print_sure(blocks) -> float:
+    """How sure the print reading of a photo is once HeOCR's line reader has read it, as ``print_weak`` averages it over blocks that
+    Tesseract read: it is what tells print from handwriting. Where nothing says how sure it is, that is no sign of print."""
+    scored = [(len(b.text), (b.ocr or {}).get("layout_confidence")) for b in blocks if b.text and b.text.strip()]
+    scored = [(n, c) for n, c in scored if c is not None]
+    return round(sum(n * c for n, c in scored) / sum(n for n, _ in scored), 1) if scored else 0.0
+
+
 def _photo_line_reader(doc: Document, engine):
     """HeOCR's line reader for the pieces of a phone photo read with the default model, or None. Only the pieces: a doubtful
     photo is also read as a whole page, and that reading, which is weighed against the pieces, stays Tesseract's."""
@@ -4272,7 +4280,10 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if _line_model_reads(doc):
         crnn.mark_blocks(doc, doc.blocks[first_block:])
     if photo_reader is not None:
+        from heocr.handwriting_page import PRINT_SURE
+
         doc._crnn = None
+        signals = {**signals, PRINT_SURE: _print_sure(doc.blocks[first_block:])}
     if confirm:
         _table_arithmetic(doc.blocks[first_block:])
     if drop:
