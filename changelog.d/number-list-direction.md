@@ -1,0 +1,1 @@
+- **A list of numbers that starts at the right of a scanned line is read from the right.** Tesseract reads a line of numbers alone from the left, and its order was taken over, so `40, 17, 8, 3` came out as `3 ,8 ,17 ,40`. The side on which the commas stand now decides.

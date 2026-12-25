@@ -11,12 +11,12 @@ from PIL import Image
 
 import heocr
 from heocr.contract import Block, Line
-from heocr.ocr.bidi import logical_with_order, logical_with_plain_quotes
+from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.orientation import page_stands
 from heocr.ocr.pieces import Piece
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import _lone_quote, CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, read_row_tables, samekh_in_words, settle_look_alikes, settle_unsure_words, unwritable
+from heocr.ocr.crnn import _lone_quote, CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, samekh_in_words, settle_look_alikes, settle_unsure_words, unwritable
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -123,6 +123,21 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(ordered_as(reading, "").text, reading.text)
         self.assertEqual(ordered_as(LineReading(".inJune", (), "inJune."), "in June.").text, "inJune.")
         self.assertEqual(ordered_as(LineReading("א 1"), "1 א").text, "א 1")  # one order only
+
+    def test_a_list_of_numbers_that_starts_at_the_right(self):
+        def read(visual, first):
+            return ordered_as(LineReading(logical_with_order(visual)[0], (), logical_left_to_right(visual)), first).text
+
+        for visual, first, text in (
+            ("3 ,8 ,17 ,40", "3 ,8 ,17 ,40", "40, 17, 8, 3"), ("3 ,8 ,17 ,40", "3, 8, 17, 40", "40, 17, 8, 3"),
+            ("201 ,305 ,412", "201,305,412", "412, 305, 201"), ("6 ,14", "6 ,14", "14, 6"),
+            ("3 ,8 2 51046", "3 ,8 2 51046", "51046 2 8, 3"),  # a row of a table
+            ("3, 8, 17, 40", "3, 8, 17, 40", "3, 8, 17, 40"),  # starts at the left
+            ("12 ,500", "12,500", "12 ,500"), ("12 ,500 7", "12,500 7", "12 ,500 7"),  # an amount
+            ("1,250 3,400", "1,250 3,400", "1,250 3,400"), ("5 ,7 Item", "5 ,7 Item", "5 ,7 Item"),
+        ):
+            with self.subTest(visual=visual, first=first):
+                self.assertEqual(read(visual, first), text)
 
     def test_figures_are_compared_as_a_set(self):
         self.assertTrue(figures_differ("סעיף 9197", "סעיף 919"))

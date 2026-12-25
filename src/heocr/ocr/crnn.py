@@ -232,6 +232,19 @@ def _lone_quote(text: str) -> bool:
     return opened
 
 
+_NUMBER_LIST = re.compile(r"[\d,;. ]+")
+
+
+def _right_to_left_list(seen: str, first: str) -> bool:
+    """Whether a line of numbers, as it looks from the left, is a list that starts at the right: each comma of ``1 ,5 ,12`` stands
+    against the number at its right. Tesseract reads such a line from the left, so its order says nothing. One comma that
+    Tesseract has inside an amount (``12,500``) is no list."""
+    commas = len(re.findall(r"\d +[,;](?=\d)", seen))
+    if not commas or not _NUMBER_LIST.fullmatch(seen) or re.search(r"\d[,;] +\d", seen):
+        return False
+    return commas > 1 or not re.search(r"\d,\d{3}(?!\d)", first)
+
+
 def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True) -> LineReading:
     """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction, and
     with its look-alikes settled by it."""
@@ -246,7 +259,7 @@ def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: b
         reading = reading._replace(text=quoted)
     if reading.left is not None and reading.left != reading.text:
         english = re.search("[A-Za-z]{2}", reading.left) and not re.search("[א-ת]", reading.left + first)
-        if english or near(reading.left) > near(reading.text):
+        if english or near(reading.left) > near(reading.text) and not _right_to_left_list(reading.left, first):
             reading = reading._replace(text=reading.left)
     signs = signed(first), signed(reading.text)
     if sorted(signs[0]) == sorted(signs[1]):
