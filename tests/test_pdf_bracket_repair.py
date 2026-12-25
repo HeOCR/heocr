@@ -4,8 +4,9 @@ import unittest
 from unittest.mock import patch
 
 import heocr
+from heocr import repairs
 from heocr.contract import Block, Document, Line
-from heocr.pdf.reader import _repair_latin_wraps, _repair_rtl_brackets, _repair_witnessed_punctuation, read_t1
+from heocr.pdf.reader import _repair_latin_wraps, _repair_rtl_brackets, _repair_turned_pairs, _repair_witnessed_punctuation, read_t1
 from heocr.pdf.tables import CellRepairs
 from heocr.pdf.lines import build_lines
 from tests.synth.pdf import PdfPage, TextLine, lines_block, make_pdf
@@ -172,9 +173,34 @@ class PdfBracketRepairTest(unittest.TestCase):
         self.assertEqual(doc.text.splitlines(), expected)
         self.assertFalse(any(block.repairs for block in doc.blocks))
 
+    def test_a_pair_the_document_left_turned_is_told_by_the_space_around_it(self):
+        for turned, read in (("סך הכל )באלפי טון( בשנה", "סך הכל (באלפי טון) בשנה"), (")ב( גודל הדלת", "(ב) גודל הדלת"),
+                             ("כתב העת לגינון 12 )1998(; ראו", "כתב העת לגינון 12 (1998); ראו"),
+                             ("הסכם )להלן: \"המסמך\"(.", "הסכם (להלן: \"המסמך\")."),
+                             ("הדלת )שנצבעה\nבכחול( נסגרה", "הדלת (שנצבעה\nבכחול) נסגרה"),
+                             (")7( )להלן: ארון(", "(7) (להלן: ארון)")):
+            with self.subTest(turned=turned):
+                fixed, changes = repairs.turned_bracket_pair(turned)
+                self.assertEqual(fixed, read)
+                self.assertEqual(sum(changes.values()), 2 * turned.count("("))
+                self.assertEqual(repairs.turned_bracket_pair(fixed), (fixed, {}))
+        # One bracket closed and another opened, or no telling which way a bracket stands.
+        for text in ("סוף ההערה) ראו גם (ההמשך", "גינה\") ועוד (\"עציץ\"", "( ארון ) ( שולחן )", "f)x(", "רחוב 7) בית (8",
+                     "דלת ) , חלון( ועוד", ")ב", "(א) ארון"):
+            with self.subTest(text=text):
+                self.assertEqual(repairs.turned_bracket_pair(text), (text, {}))
+
+    def test_brackets_of_two_fonts_in_one_document(self):
+        lines = [f"הדלת (מספר {n}) נצבעה היום." for n in range(2, 7)]
+        doc = heocr.extract(make_pdf([PdfPage(lines=lines_block([*lines, "החלון )הצפוני( נשאר פתוח."]))]), ocr=False)
+        self.assertEqual(doc.text.splitlines(), [*lines, "החלון (הצפוני) נשאר פתוח."])
+        self.assertEqual([(c["rule"], c["count"]) for b in doc.blocks for c in b.repairs if c["rule"] == "turned_bracket_pair"],
+                         [("turned_bracket_pair", 1)] * 2)
+
     def _assert_idempotent(self, doc):
         before = doc.to_dict()
         _repair_rtl_brackets(doc)
         _repair_latin_wraps(doc)
         _repair_witnessed_punctuation(doc)
+        _repair_turned_pairs(doc)
         self.assertEqual(doc.to_dict(), before)

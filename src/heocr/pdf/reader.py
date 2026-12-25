@@ -1289,6 +1289,7 @@ def _read_pdf(body: bytes, doc: Document) -> None:
         _repair_rtl_brackets(doc)
         _repair_latin_wraps(doc)
         _repair_witnessed_punctuation(doc)
+        _repair_turned_pairs(doc)
     from heocr.pdf.furniture import mark_furniture, mark_ocr_running_headers
     from heocr.pdf.webprint import mark_site_footer, mark_site_menu
 
@@ -1618,6 +1619,28 @@ def _repair_latin_wraps(doc: Document) -> None:
             if changed:
                 block.text = block.lines[0].text = text
                 block.repairs += repairs.record(repairs.LATIN_WRAP_BRACKETS, changed)
+
+
+def _repair_turned_pairs(doc: Document) -> None:
+    """``turned_bracket_pair`` in the text layer's paragraphs and table cells, last: what the document's bracket order and
+    the glyphs left turned."""
+    for block in doc.blocks:
+        if block.source != "text_layer":
+            continue
+        changes: Counter = Counter()
+        for row in block.cells or ():
+            for cell in row:
+                cell.text, changed = repairs.turned_bracket_pair(cell.text)
+                changes.update(changed)
+        if block.lines:
+            text, changed = repairs.turned_bracket_pair("\n".join(line.text for line in block.lines))
+            if changed:
+                for line, part in zip(block.lines, text.split("\n"), strict=True):
+                    line.text = part
+                block.text = text
+                changes.update(changed)
+        if changes:
+            block.repairs += repairs.record(repairs.TURNED_BRACKET_PAIR, changes)
 
 
 ROTATED_SNAP_DEG = 10  # rotated characters within this of 90 or 270 degrees are read as vertical lines

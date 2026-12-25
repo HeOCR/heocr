@@ -1,0 +1,1 @@
+- **Fewer turned brackets in PDF text.** Some PDFs name the brackets of one font as they are shown and those of another as they are read, so whichever way the document was read some stayed turned: `סך הכל )באלפי טון(`. Such a pair is now told by the space around it and turned back, in paragraphs and table cells. `repairs` lists it as `turned_bracket_pair`.
