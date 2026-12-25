@@ -1102,12 +1102,13 @@ def extract(
         if index < len(doc.pages):
             doc.pages[index].flags.append(f"table_detector_{table_detector}")
     if repairs:
-        from heocr.repairs import repair_hebrew_commas, repair_ocr_date_brackets, repair_ocr_ellipses, repair_ocr_sign_order
+        from heocr.repairs import repair_hebrew_commas, repair_ocr_date_brackets, repair_ocr_ellipses, repair_ocr_range_order, repair_ocr_sign_order
 
         repair_hebrew_commas(doc)
         repair_ocr_date_brackets(doc)
         repair_ocr_ellipses(doc)
         repair_ocr_sign_order(doc)
+        repair_ocr_range_order(doc)
     from heocr.ocr import call_failures
 
     if ocr and ocr_note_order and (kind.format == "pdf" or kind.format in IMAGE_FORMATS):

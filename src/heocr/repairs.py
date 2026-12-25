@@ -343,6 +343,15 @@ OCR_SIGN_ORDER = Rule(
     evidence="an isolated decimal or unit-bearing amount in an RTL OCR line, with one sign attached after the number",
 )
 
+OCR_RANGE_ORDER = Rule(
+    rule_id="ocr_range_order",
+    reason="OCR can emit a letter code and its range as they look from the left, with the range backwards.",
+    example=("14-11 A", "A 11–14"),
+    formats=("pdf", "image"),
+    evidence="a table cell of an RTL table that holds only a capital letter (or two, A-C) and two numbers of the same length, the larger "
+             "one first, as a range drawn from the right looks. The mark between them is a dash: a hyphen does not turn numbers around",
+)
+
 PDF_CELL_SIGN_ORDER = Rule(
     rule_id="pdf_cell_sign_order",
     reason="Inverse bidi moves a sign around an isolated amount in a PDF table cell.",
@@ -476,7 +485,7 @@ RULES: dict[str, Rule] = {
                  OCR_ADMIN_MARKS, OCR_UNDERLINED_COMMA, OCR_SLANTED_QUOTES, OCR_CONTACT_FIELDS, OCR_CONTACT_SEPARATORS,
                  OCR_DETACHED_HEH, OCR_LATIN_PARENTHESES, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING, OCR_HEADING_LETTERS,
                  OCR_HEADER_GRAPHIC, OCR_STAMP_BORDER, OCR_SMALL_HEADING, OCR_CELL_FINAL_NUN,
-                 OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
+                 OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, OCR_RANGE_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
 }
 
@@ -687,6 +696,45 @@ def repair_ocr_sign_order(doc: Document) -> None:
                         model = "crnn" if "crnn_cell_read" in cell.flags else (block.ocr or {}).get("lang", "ocr")
                         cell.readings = [{"model": model, "text": raw, "confidence": None}]
         block.repairs += record(OCR_SIGN_ORDER, changes)
+
+
+_CODE = "[A-Z](?:[-–—][A-Z])?"
+_CODE_AND_RANGE = re.compile(rf"(?:(?P<code>{_CODE}) +(?P<high>\d{{1,4}})-(?P<low>\d{{1,4}})|(?P<high2>\d{{1,4}})[-–—](?P<low2>\d{{1,4}}) +(?P<code2>{_CODE}))")
+
+
+def ocr_range_order(text: str) -> tuple[str, Counter]:
+    """``14–11 A``, ``14-11 A`` and ``A 14-11`` as ``A 11–14``. Numbers of different lengths may be one number with a suffix
+    (``1234-5 B``), and stay."""
+    found = _CODE_AND_RANGE.fullmatch(re.sub("[\u200e\u200f]", "", text).strip())
+    if not found:
+        return text, Counter()
+    code, high, low = (found[name] or found[name + "2"] for name in ("code", "high", "low"))
+    if len(high) != len(low) or int(high) <= int(low):
+        return text, Counter()
+    updated = f"{code} {low}–{high}"
+    return updated, Counter({(text, updated): 1})
+
+
+def repair_ocr_range_order(doc: Document) -> None:
+    for block in doc.blocks:
+        if block.source != "ocr" or block.direction != "rtl":
+            continue
+        changes: Counter = Counter()
+        for cell in (cell for row in block.cells or () for cell in row):
+            raw = cell.text
+            cell.text, edits = ocr_range_order(raw)
+            if not edits:
+                continue
+            changes.update(edits)
+            for box in cell.number_boxes or ():
+                if raw[box["start"]:box["end"]] == box["text"]:
+                    if len(numbers := re.findall(r"\d+", box["text"])) == 2:  # the whole range is one figure
+                        box["text"] = f"{numbers[1]}–{numbers[0]}"
+                    box["start"] = cell.text.index(box["text"])
+                    box["end"] = box["start"] + len(box["text"])
+            if cell.number_boxes:
+                cell.number_boxes.sort(key=lambda box: box["start"])
+        block.repairs += record(OCR_RANGE_ORDER, changes)
 
 
 def symbol_font_bullet(text: str) -> tuple[str, Counter]:

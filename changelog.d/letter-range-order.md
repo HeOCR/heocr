@@ -1,0 +1,1 @@
+- **A letter code and its range come out in reading order from scanned tables.** `A 11–14` in a cell of a right-to-left table is printed with the letter at the right and the range running from the right, and could come out as `14–11 A`, at random from row to row. The change is recorded in the block's `repairs` as `ocr_range_order`.
