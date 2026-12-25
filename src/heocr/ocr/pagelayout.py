@@ -199,7 +199,7 @@ def in_order(lines, regions):
     places = []  # each piece's region
     parts = []
     for piece in pieces:
-        run = []
+        run, here = [], -1
         for word in piece.words:
             at = _region_of(word.bbox, regions)
             # A word that only leans out of its region is no reason to cut: a cut needs a space as wide as between columns.
