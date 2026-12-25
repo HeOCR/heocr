@@ -243,7 +243,7 @@ def extract(
     ``page_layout`` lets the page layout model PP-DocLayoutV4 look at scanned Hebrew pages on which heocr found a table
     without ruling lines (``heocr.ocr.pagelayout``). A table the model sees as running text is dropped. The model is a download
     (``heocr --download-model pp_doclayout_v4``, 137 MB). None, the default, uses it where it is downloaded. ``True`` requires it:
-    without a usable model the call stops with a ``ModelError``, and ``options`` names the model. ``False`` leaves it out.
+    without a usable model the call stops with a ``ValueError``, and ``options`` names the model. ``False`` leaves it out.
     ``ocr_model`` requests HeOCR's modern-documents model, ``heocr_modern_measured``, by default: the command
     line's default. ``"modern"`` requests ``heocr_modern_v1`` (the earlier default), ``"oldprint"`` requests
     ``heocr_oldprint_v1``; both are downloads (``heocr --download-model NAME``), as is

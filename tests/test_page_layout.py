@@ -202,10 +202,10 @@ class ModelTest(unittest.TestCase):
         page = io.BytesIO()
         Image.new("L", (200, 200), 255).save(page, "PNG")
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict("os.environ", {"HEOCR_MODELS": folder}):
-            with self.assertRaisesRegex(models.ModelError, "page layout model .* pp_doclayout_v4"):
+            with self.assertRaisesRegex(ValueError, "page layout model .* pp_doclayout_v4"):
                 heocr.extract(page.getvalue(), page_layout=True)
             (Path(folder) / "pp_doclayout_v4.onnx").write_bytes(b"another file")
-            with self.assertRaisesRegex(models.ModelError, "not the released file"):
+            with self.assertRaisesRegex(ValueError, "not the released file"):
                 heocr.extract(page.getvalue(), page_layout=True)
 
     def test_the_command_line_can_require_it_or_leave_it_out(self):
