@@ -1159,7 +1159,7 @@ def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPa
 
 # --- page-level routing (mode="auto") -----------------------------------------------------------------------------------
 
-PRINT_SURE = "ocr_photo_print_confidence"  # signal: Tesseract's confidence in a photo whose lines HeOCR's line reader then read
+PRINT_SURE = "ocr_photo_print_confidence"  # signal: how sure the print reading of a photo is that HeOCR's line reader read
 PRINT_WEAK_CONFIDENCE = 50.0  # a print reading whose Tesseract words average under this confidence (0-100) is weak
 
 

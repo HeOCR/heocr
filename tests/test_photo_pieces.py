@@ -678,7 +678,7 @@ class ReaderTest(unittest.TestCase):
                 self.assertEqual(confidence, sure)
                 self.assertEqual(print_stands(page, blocks, print_confidence(blocks, confidence)), stands)
         page.flags.clear()
-        for sure, weak in ((reader._print_sure([]), True), (41.0, True), (60.0, False)):  # 0: Tesseract read nothing
+        for sure, weak in ((reader._print_sure([]), True), (41.0, True), (60.0, False)):  # 0: nothing says how sure
             page.signals[PRINT_SURE] = sure
             self.assertEqual(print_weak(page, blocks), (weak, sure))
         for block in blocks:

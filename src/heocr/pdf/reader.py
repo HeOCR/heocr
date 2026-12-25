@@ -3382,11 +3382,11 @@ def _own_line_reader(doc: Document, page_class, signals):
         doc._crnn = original
 
 
-def _print_sure(lines) -> float:
-    """How sure Tesseract is of a photo's lines, by their length: what tells print from handwriting (``handwriting_page``) once
-    HeOCR's line reader has read them. A photo on which it read nothing says nothing for print."""
-    scored = [(len(line.text), [c for c in line.confidences if c >= 0]) for line in lines if line.text.strip()]
-    scored = [(length, sum(found) / len(found)) for length, found in scored if found]
+def _print_sure(blocks) -> float:
+    """How sure the print reading of a photo is once HeOCR's line reader has read it, as ``print_weak`` averages it over blocks that
+    Tesseract read: it is what tells print from handwriting. Where nothing says how sure it is, that is no sign of print."""
+    scored = [(len(b.text), (b.ocr or {}).get("layout_confidence")) for b in blocks if b.text and b.text.strip()]
+    scored = [(n, c) for n, c in scored if c is not None]
     return round(sum(n * c for n, c in scored) / sum(n for n, _ in scored), 1) if scored else 0.0
 
 
@@ -4259,10 +4259,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
             marked, pointed_probe = crnn.pointed_pieces(doc, image, pieces, read)
         if pointed_probe is None and (photo_reader := _photo_line_reader(doc, engine)) is not None:
             doc._crnn = photo_reader  # for the pieces only: put away below
-            from heocr.handwriting_page import PRINT_SURE
-
             signals = {name: value for name, value in signals.items() if name != "ocr_line_reader_refused"}
-            signals[PRINT_SURE] = _print_sure(result.lines)
     if pointed_probe is not None:
         read = marked
         result = OcrResult([line for line, _ in read])
@@ -4283,7 +4280,10 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if _line_model_reads(doc):
         crnn.mark_blocks(doc, doc.blocks[first_block:])
     if photo_reader is not None:
+        from heocr.handwriting_page import PRINT_SURE
+
         doc._crnn = None
+        signals = {**signals, PRINT_SURE: _print_sure(doc.blocks[first_block:])}
     if confirm:
         _table_arithmetic(doc.blocks[first_block:])
     if drop:
