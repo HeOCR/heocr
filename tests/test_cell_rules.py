@@ -16,10 +16,23 @@ class CellRules(unittest.TestCase):
         image = Image.new("L", (round(width_pt * SCALE), round(height_pt * SCALE)), paper)
         return image, ImageDraw.Draw(image)
 
-    def empty(self, image):
+    def empty(self, image, at_side=False):
         from heocr.pdf.ocrtables import cell_has_only_lines
 
-        return cell_has_only_lines(image, SCALE)
+        return cell_has_only_lines(image, SCALE, at_side)
+
+    def test_only_a_line_along_the_side_leaves_the_cell_blank(self):
+        # A pen that strikes a cell out draws the same line as a divider.
+        for x, blank in ((3, True), (120, False)):
+            image, draw = self.cell()
+            draw.line((x, 0, x, image.height), fill=30, width=3)
+            self.assertTrue(self.empty(image), x)
+            self.assertEqual(self.empty(image, at_side=True), blank, x)
+        image, draw = self.cell()
+        draw.line((0, 52, image.width, 47), fill=30, width=4)
+        self.assertFalse(self.empty(image, at_side=True))
+        draw.line((3, 0, 3, image.height), fill=30, width=3)
+        self.assertFalse(self.empty(image, at_side=True))
 
     def test_a_divider_is_no_text(self):
         for colour in (30, 150):
@@ -42,7 +55,7 @@ class CellRules(unittest.TestCase):
     def test_a_rule_that_leans_out_at_the_side_is_no_text(self):
         image, draw = self.cell(20, 120)
         draw.line((6, 0, -2, 300), fill=30, width=3)
-        self.assertTrue(self.empty(image))
+        self.assertTrue(self.empty(image, at_side=True))
 
     def test_other_ink_beside_a_line_keeps_the_cell(self):
         for colour in (30, 170):  # 170: too light for the ink test, darker than the paper

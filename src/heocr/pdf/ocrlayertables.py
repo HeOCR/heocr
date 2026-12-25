@@ -264,7 +264,7 @@ def mark_ink(gray, scale, found):
                     # Whether the image has ink in the cell: an empty layer cell is then told from a blank one.
                     crop = cell_crop(clear, cell["box"], scale)
                     cell["ink"] = crop is not None and (
-                        cell_has_ink(crop) or cell_has_faint_ink(crop)) and not cell_has_only_lines(crop, scale)
+                        cell_has_ink(crop) or cell_has_faint_ink(crop)) and not cell_has_only_lines(crop, scale, at_side=True)
     return found, (["ocr_layer_image_tables"] if found else [])
 
 

@@ -444,6 +444,31 @@ class OcrTableTest(unittest.TestCase):
         for got, want in zip(rows[0].bbox, [XS[0], YS[1], XS[-1], YS[2]]):
             self.assertAlmostEqual(got, want, delta=1.5)  # pixel rounding
 
+    def test_a_line_drawn_across_a_cell_is_ink_and_no_letters(self) -> None:
+        # A pen that strikes the cell out, or a printed divider the grid does not have. OCR reads letters in it, a 1 or a dash.
+        from PIL import ImageDraw
+
+        levels = [list(row) for row in LEVELS]
+        levels[1][1] = None
+        left, top, right, bottom = XS[1], YS[1], XS[2], YS[2]
+        middle = (left + right) / 2, (top + bottom) / 2
+        lines = {"side to side": (left + 5, middle[1], right - 5, middle[1]),
+                 "top to bottom": (middle[0], top + 4, middle[0] + 1, bottom - 4)}
+        for name, (x0, y0, x1, y1) in lines.items():
+            for text, kept, doubt in (("₪", False, False), ("| ה", False, False), ("1", True, False), ("—", True, False), ("ו", True, True)):
+                with self.subTest(name, text=text):
+                    Path(os.environ["FAKE_CELLS"]).write_text(json.dumps({**{str(k): v for k, v in TEXTS.items()}, "80": text}), encoding="utf-8")
+                    image = scan(levels)
+                    ImageDraw.Draw(image).line((px(x0), px(y0), px(x1), px(y1)), fill=80, width=2)
+                    doc = heocr.extract(scanned_pdf(image), tesseract=FAKE)
+                    (table,) = [b for b in doc.blocks if b.kind == "table"]
+                    cell = table.cells[1][1]
+                    self.assertEqual(cell.text, text if kept else "")
+                    self.assertEqual("ocr_empty_with_ink" in cell.flags, not kept)
+                    self.assertEqual("table_cell_unconfirmed" in cell.flags, doubt)
+                    self.assertEqual([u.reason for u in doc.unread], ["table_cell_unconfirmed"] * doubt)
+                    self.assertEqual(heocr.validate(doc.to_dict()), [])
+
     def test_a_skewed_scan_is_deskewed_and_its_table_found(self) -> None:
         # set C office_scan_heavy: at a degree or more of skew a ruling leaves its pixel row before it
         # is long enough to count, and no table was found. The page is turned straight first.

@@ -6192,7 +6192,7 @@ def _cell_to_read(image, box, scale: float, ticks) -> tuple:
     if in_cell:
         crop = tickboxes.without_boxes(crop, in_cell, round(scale * 72))
     inked = cell_has_ink(crop)
-    if not inked and not cell_has_faint_ink(crop) or cell_has_only_lines(crop, scale):
+    if not inked and not cell_has_faint_ink(crop) or cell_has_only_lines(crop, scale, at_side=True):
         return None, False, in_cell
     if inked:
         return crop, False, in_cell
@@ -6293,6 +6293,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     read += len(signs.replace(" ", ""))
                     continue
                 inked += 1
+                cell_image = crop
                 native_crop = crop if text_scale is not None and text_scale < 1 else None
                 geometry = ((0, 0), (1, 1))
                 if text_scale is not None:
@@ -6375,6 +6376,12 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     lines_all.extend(result.lines)
                 if faint:
                     cell_flags.append("faint_ink_read")
+                line_sign = (bool(text.strip()) and not _LINE_FIGURE.match(text.strip())
+                             and cell_has_only_lines(cell_image, scale))
+                if line_sign and not _LINE_SIGN.match(text.strip()):
+                    # A divider the grid does not have, or a cell struck out with a pen: ink, but no such text.
+                    text, cell_crnn, line_sign = "", False, False
+                    cell_flags = [flag for flag in cell_flags if flag != "crnn_cell_read"]
                 if not text.strip():
                     empty += 1
                     cell_flags.append("ocr_empty_with_ink")
@@ -6444,6 +6451,11 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             doc.unread.append(Unread(scope="block", reason="table_cell_sign_unconfirmed", page=index,
                                                      bbox=cell_bbox.copy(),
                                                      detail=f"row {len(rows)}, column {len(out_row)}: the readings disagree on the sign: {named}"))
+                if line_sign and "table_cell_unconfirmed" not in cell_flags:
+                    cell_flags.append("table_cell_unconfirmed")
+                    doc.unread.append(Unread(scope="block", reason="table_cell_unconfirmed", page=index, bbox=cell_bbox.copy(),
+                                             detail=f"row {len(rows)}, column {len(out_row)}: a straight line across the cell, read as "
+                                                    "a sign; it can be a divider or a pen stroke"))
                 if (doc._crnn is not None and not cell_crnn and "table_cell_unconfirmed" not in cell_flags and _mark_like(text)
                         and not time_up(doc)):  # out of time, the line reader saw no cell
                     # Of a tick, a cross or a scribble Tesseract makes a sign or two; the line reader makes nothing of it.
@@ -6566,6 +6578,9 @@ CELL_HALF_READING = True
 # for an amount). Cells it matches are read wrong; cells read right do not match it.
 _GARBLED_CELL = re.compile(r"[=\]\[<>*+^~\\]|[ךםןףץ][\u05d0-\u05ea]|₪[\u05d0-\u05ea]|[\u05d0-\u05ea]₪|\d[\u05d0-\u05ea]{2,}|[\u05d0-\u05ea]{2,}\d|[\u05d0-\u05ea][.,/]+\d")
 CELL_HALF_MIN_CONFIDENCE = 85.0  # alone, without the other evidence below
+# What thin straight lines can truly be in a cell: a 1 or a dash, and with a doubt flag a thin letter or a bar.
+_LINE_FIGURE = re.compile(r"[\d\s\-–—−]+$")
+_LINE_SIGN = re.compile(r"[\d\s\-–—−וןיIl|/\\]+$")
 _CELL_NUMBER_SHAPE = re.compile(r"^[\d.,/%₪\-]+$")
 
 
