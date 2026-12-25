@@ -104,6 +104,7 @@ def extract(
     handwriting_nc_line: bool = False,
     handwriting_nc_half_char_lm: bool = False,
     reading_order: str = "network",
+    page_layout: bool = True,
     pdf_inline_brackets: bool = True,
     ocr_router: str | None = None,
     ocr_category: str | None = None,
@@ -824,6 +825,7 @@ def extract(
         from heocr.ocr import ordernet
 
         doc._order = ordernet.PATH if ordernet.available() else ""
+    doc._layout_check = bool(ocr and page_layout)
     doc.options["reading_order"] = {"by": "network", "model_sha256": ordernet.sha256()} if doc._order else {"by": "rules"}
     if crnn_model is not None:
         from heocr.ocr.crnn import CrnnReader

@@ -264,7 +264,12 @@ def in_order(lines, path: str):
     if LAST.get("least", 1.0) < UNSURE:
         return None
     _spanning_headings(pieces, order, height)
-    runs: list[list] = []  # pieces of one line that follow one another are one line again
+    return rebuilt(lines, pieces, order)
+
+
+def rebuilt(lines, pieces, order):
+    """The lines made of the ``pieces`` in this ``order``: pieces of one line that follow one another are one line again."""
+    runs: list[list] = []
     for k in order:
         piece = pieces[k]
         if runs and runs[-1][-1][1].number == piece.number:

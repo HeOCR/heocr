@@ -28,7 +28,7 @@ from heocr.ocr import signs as mark_shapes
 from heocr.ocr.tesseract import AHEAD_BATCH, Asking, OcrLine, OcrResult, OcrWord, ReadLater, Tesseract, forget_ahead, read_wanted
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
 from heocr.ocr.apart import columns_apart, rows_apart
-from heocr.ocr import digitboxes, overprint, tickboxes
+from heocr.ocr import digitboxes, overprint, pagelayout, tickboxes
 from heocr.ocr.leaders import drop_leaders
 from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the PDF route)
     INK_LEVEL,
@@ -3935,7 +3935,11 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc)
             or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)):  # the other reading would lose them
         return
-    misread = _misread_tables(doc.blocks[first_block:], doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:])
+    # Short lists that stand beside each other in two columns of text look like a table read column by column. Where the page
+    # was just found to have such columns, they are no reason to read it another way.
+    in_columns = "ocr_columns_no_table" in doc.pages[-1].flags
+    misread = (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:])
+               or not in_columns and columns_apart(doc.blocks[first_block:]))
     whole_page = signals.get("images") == 1 and signals.get("image_coverage", 0.0) >= PAGE_IMAGE  # _photo_in_pdf has judged it
     unread = page is not None and not whole_page and _left_unread(doc.pages[-1]) and "few_text_marks" not in signals
     if not (misread or unread) or time_up(doc):
@@ -5433,6 +5437,18 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             signals["scan_tables_found"] = [round(score, 3) for score in scores]
             # For joining a table to the next page's part (pdf.table_continuations, with the detector's link head).
             scantables.sign(image, unruled)
+    regions = None  # the page's regions, where the page layout model found that a table without rules is none
+    if doc._layout_check and doc._rtl and not (doc._photo or camera_jpeg or page_failed or time_up(doc)):
+        doubtful = [table for table in unruled if not table.horizontal_rules]
+        if doubtful and (page_layout := pagelayout.for_document(doc)) is not None:
+            found = page_layout.regions(image)
+            doc.components[f"page_layout:{page_layout.name}"] = f"sha256:{page_layout.sha256}"
+            dropped = [table for table in doubtful if pagelayout.refused(table, found)]
+            if dropped:
+                regions = found
+                unruled = [table for table in unruled if not any(table is other for other in dropped)]
+                taken = {id(line) for table in unruled for line in table.lines}
+                flags = flags + ["ocr_columns_no_table"]
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
@@ -5570,7 +5586,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             flags = flags + ["ocr_ink_gap_split"]
             signals["ocr_ink_gap_split"] = split_count
     from heocr.ocr import ordernet
-    if doc._order and doc._rtl and not (doc._photo or camera_jpeg or page_failed or panels):
+    by_region = pagelayout.in_order(running, regions) if regions and not panels else None
+    if by_region is not None:
+        running, column_lists = by_region, []
+        columns = running
+        flags = flags + ["reading_order_page_layout"]
+    elif doc._order and doc._rtl and not (doc._photo or camera_jpeg or page_failed or panels):
         with places.lines(running):
             ordered = ordernet.in_order(running, doc._order)
         if ordered is not None:

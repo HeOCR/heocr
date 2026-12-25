@@ -150,6 +150,13 @@ SHEET_FLATTENER = ReleasedModel(
     url="https://huggingface.co/HeOCR/heocr-flatten-uvdoc/resolve/0ba4107b4c4fbd58336e398a102c027c9e6276af/heocr-flatten-uvdoc-v1.0.onnx",
     doi=None, licence="MIT", bundled=True, hf_revision="0ba4107b4c4fbd58336e398a102c027c9e6276af", suffix=".onnx")
 
+# The page layout model that checks tables without ruling lines (heocr.ocr.pagelayout): PaddlePaddle's own ONNX release.
+# Too large for the wheel, so it is a download.
+PAGE_LAYOUT = ReleasedModel(
+    name="pp_doclayout_v4", sha256="47e158c877ba082674a00463e01a52aa84917f3ba5a2c77731688c85eb4b6e75", size=136_832_715,
+    url="https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx/resolve/beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c/inference.onnx",
+    doi=None, licence="Apache-2.0", hf_revision="beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c", suffix=".onnx")
+
 # The line reader of scans of modern documents (heocr.ocr.crnn): HeOCR's own. Tesseract finds the lines, this model reads them.
 # Bundled in the release wheel, like the default recognizer. v1.1 is trained without any image of Rivok Labs' benchmark; v1.0 had seen some.
 LINE_READER_REVISION = "7ca65fcb8852730958cdcaa22084f0a135b40292"
@@ -318,6 +325,11 @@ def other_files() -> dict[str, ReleasedModel]:
                                                  HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX)}
 
 
+def optional_files() -> dict[str, ReleasedModel]:
+    """Large files that only add to a reading. They are downloaded by name, never with ``auto``."""
+    return {PAGE_LAYOUT.name: PAGE_LAYOUT}
+
+
 # Readers that are downloads of their own, by the document flag that says one was needed and is not here.
 _READERS_BY_FLAG = {
     "table_line_reader_unavailable": (TABLE_LINE_READER, TABLE_LINE_READER.public_id),
@@ -465,9 +477,9 @@ def resolve(spec: str) -> tuple[Path, str, ReleasedModel | None]:
 def download(name: str, *, timeout: float = 120.0) -> Path:
     """Download a released model on purpose, check it against its pin, and keep it in the cache."""
     key = internal_model_name(name)
-    model = other_files().get(key) or MODELS.get(key) or {m.name: m for m in HANDWRITING_NC_FILES.values()}.get(key)
+    model = other_files().get(key) or optional_files().get(key) or MODELS.get(key) or {m.name: m for m in HANDWRITING_NC_FILES.values()}.get(key)
     if model is None:
-        raise ModelError(f"unknown model {name!r}; known: {', '.join(sorted(map(public_model_id, [*MODELS, *other_files()])))}")
+        raise ModelError(f"unknown model {name!r}; known: {', '.join(sorted(map(public_model_id, [*MODELS, *other_files(), *optional_files()])))}")
     cache = cache_dir()
     target = cache / f"{model.public_id}{model.suffix}"
     # An older cache entry remains usable without a second copy of the same bytes.

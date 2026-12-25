@@ -387,6 +387,7 @@ class Document:
     _photo: bool = field(default=False, repr=False, compare=False)  # the page being read is a photo
     _sheet_turn: int = field(default=0, repr=False, compare=False)  # the sure quarter turn of a page no number sheet was made of
     _order: str = field(default="", repr=False, compare=False)  # the order network's model file; empty: the rules order the page alone
+    _layout_check: bool = field(default=False, repr=False, compare=False)  # ask the page layout model about tables without rules, where it is downloaded
     _route: Any = field(default=None, repr=False, compare=False)  # ocr_model="auto": the probe's state, then its decision
     _pointed_evidence: Any = field(default=None, repr=False, compare=False)  # default model: why pointed print was read with the pointed model
     _default_model: bool = field(default=False, repr=False, compare=False)  # the caller named no OCR model
