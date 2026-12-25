@@ -5438,9 +5438,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             # For joining a table to the next page's part (pdf.table_continuations, with the detector's link head).
             scantables.sign(image, unruled)
     regions = None  # the page's regions, where the page layout model found that a table without rules is none
-    if doc._layout_check and doc._rtl and not (doc._photo or camera_jpeg or page_failed or time_up(doc)):
+    if doc._layout_check and doc._rtl and not (doc._photo or camera_jpeg or page_failed):
         doubtful = [table for table in unruled if not table.horizontal_rules]
-        if doubtful and (page_layout := pagelayout.for_document(doc)) is not None:
+        if doubtful and not time_up(doc) and (page_layout := pagelayout.for_document(doc)) is not None:
             found = page_layout.regions(image)
             doc.components[f"page_layout:{page_layout.name}"] = f"sha256:{page_layout.sha256}"
             dropped = [table for table in doubtful if pagelayout.refused(table, found)]
