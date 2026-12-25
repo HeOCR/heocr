@@ -1813,6 +1813,7 @@ A stamp over a name joins its letters, and OCR misreads the line or drops it. On
 - A confident reading of the same complete multi-line paragraph replaces its weak first reading in place (block flag `ocr_stamp_text_reconciled`).
 - A word under such ink that was not read surely is listed in the page's signal `ocr_under_stamps`, and its block has the flag `covered_by_stamp`. Check such words and figures against the page.
 - Ink as dark as the print, such as a black pen or anything on a black-and-white scan or fax, cannot be told from it and stays.
+- A full-page sheet of numbers is read in the same way: the ink goes before heocr looks for the sheet's columns.
 - `--ocr-under-stamps off` (`ocr_under_stamps=False`) turns it off. Photographs are not covered.
 - A page in thin, light print, or whose own print is pale in places (worn toner, a faint copy), is left alone, except for coloured ink.
 

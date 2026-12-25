@@ -4740,8 +4740,8 @@ def _flag_blocks_at(doc: Document, first: int, box, flag: str) -> None:
 
 
 def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
-                     quarter_turn=0, route_probed=False):
-    """Try a single dense sheet without committing its turn to the ordinary fallback."""
+                     quarter_turn=0, route_probed=False, inked=None):
+    """Try a single dense sheet without committing its turn to the ordinary fallback. ``inked`` is as in ``_numeric_sheet``."""
     from heocr.pdf.numeric_grid import candidate
     from heocr.ocr.table_turns import numeric_turn
 
@@ -4756,21 +4756,28 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
             return False
         if quarter_turn:
             image = orientation.turned(image, quarter_turn)
+            inked = None if inked is None else orientation.turned(inked, quarter_turn)
             flags = flags + ["ocr_page_turned"]
             signals["ocr_page_turn_degrees"] = quarter_turn
     return not time_up(doc) and _numeric_sheet(
         doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
-        quarter_turn, route_probed)
+        quarter_turn, route_probed, inked=inked)
 
 
 def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
-                   quarter_turn, route_probed, stacked=None):
+                   quarter_turn, route_probed, stacked=None, inked=None):
     """Take one supported full-page numeric grid, otherwise leave ordinary table detection in charge. ``stacked`` is the
     direction of a table that another reading of the page found, with several rows of print in one of its rows: the page
-    holds a table then, whose names may be long, and its columns run the way they did there."""
+    holds a table then, whose names may be long, and its columns run the way they did there. ``inked`` is the page in its
+    colours, to take stamps out of: their rings and strokes can hide a sheet's columns, or make text look like a sheet."""
     from heocr.pdf import numeric_grid, numeric_wraps
 
     dpi = round(scale * 72)
+    stamps, under = [], (doc._ocr_settings or {}).get("under_stamps")
+    if inked is not None and under:
+        cleaned, stamps = overprint.take_out(inked, scale * 72, grey=under is True)
+        if stamps:
+            image = cleaned
     gray, stripped, angle = numeric_grid.prepare(image, dpi)
     if time_up(doc):
         return False
@@ -4865,11 +4872,29 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         flags.append("text_layer_ignored")
     elif page_class == "T3":
         flags.append("text_layer_ignored_broken_mapping")
+    center = image.width / (2 * scale), image.height / (2 * scale)
+    unsure = []
+    if stamps:  # they were found before the page was turned straight, its words after
+        middle = image.width / 2, image.height / 2
+        places = [replace(patch, bbox=unrotate_box(patch.bbox, -angle, middle)) for patch in stamps]
+        unsure = [[v / scale for v in box] for box in overprint.covered(result.lines, places)]
+        for box in unsure:
+            _flag_blocks_at(doc, first, box, "covered_by_stamp")
     if angle:
-        center = image.width / (2 * scale), image.height / (2 * scale)
         _unrotate_records(doc, first, first_unread, index, angle, center)
         signals["deskew_degrees"] = round(angle, 3)
         flags.append("deskewed")
+    if stamps:
+        own = overprint.stamp_lines(engine, inked, image, stamps, scale * 72, lambda: time_up(doc))
+        if own:
+            read += _ocr_blocks(doc, index, engine, OcrResult(own), scale, flags=["ocr_stamp_text"])
+
+        def on_page(box):
+            return [round(v, 1) for v in (orientation.box_before_turn(box, quarter_turn, (width, height)) if quarter_turn else box)]
+
+        signals["ocr_under_stamps"] = {"places": [on_page([v / scale for v in patch.bbox]) for patch in stamps],
+                                       "unsure": [on_page(unrotate_box(box, angle, center)) for box in unsure]}
+        flags.append("ocr_under_stamps_read")
     if quarter_turn:
         _unquarter_records(doc, first, first_unread, index, quarter_turn, (width, height))
     if short:
@@ -4984,13 +5009,14 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         forms = faint_forms(image, scale, doc, index, width, height)
     if ((settings.get("numeric_grid") or settings.get("auto_numeric"))
             and not (doc._photo or camera_jpeg or hybrid or doc._handwriting or photo_turn or time_up(doc))):
+        inked = colour_image if colour_image is not None and colour_image.size == image.size else image
         if settings.get("numeric_grid") and _numeric_sheet(
                 doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
-                quarter_turn, route_probed):
+                quarter_turn, route_probed, inked=inked):
             return None
         if settings.get("auto_numeric") and not sparse_form(forms, image, scale) and _automatic_sheet(
                 doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
-                quarter_turn, route_probed):
+                quarter_turn, route_probed, inked=inked):
             return None
     # A skewed scan is turned straight first: ruling detection looks for straight runs, and at a
     # degree of skew a ruling leaves its pixel row before it is long enough to count (set C's heavily
