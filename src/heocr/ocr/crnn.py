@@ -264,6 +264,32 @@ def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: b
     return reading._replace(text=text, signs=tuple(map(" ".join, signs)))
 
 
+LISTED = 3  # numbers with a comma and a space after them, at least, in a line that lists numbers
+_LISTED_NUMBER = re.compile(r"(?<![\d.])(?<!\d,)\d+(?=,\s+\d|\s+,\d)")
+_JOINED_NUMBERS = re.compile(r"(?<![\d./:-])(?<!\d,)\d+(?:,\d+)+(?![\d/:-]|[.,]\d)")
+
+
+def numbers_apart(text: str, other: str) -> str:
+    """The model's line with the numbers of a list apart. It can miss the narrow space after a comma. "11, 12" of a Hebrew line,
+    where 11 stands at the right, then comes out as one number, "12,11". Where ``other``, the table cells' model on the same
+    line, has the same numbers apart, they are written as there."""
+    if len(_LISTED_NUMBER.findall(other)) < LISTED:
+        return text
+
+    def apart(match):
+        numbers = match[0].split(",")
+        if re.search(rf"(?<![\d,]){match[0]}(?![\d,]*\d)", other):  # one number there too
+            return match[0]
+        found = []
+        for order in (numbers[::-1], numbers):
+            commas = [re.findall(rf"(?<!\d){left}(\s*,\s*){right}(?!\d)", other) for left, right in zip(order, order[1:])]
+            if all(commas) and all(comma.strip() != comma for pair in commas for comma in pair):
+                found.append(order[0] + "".join(pair[0] + number for pair, number in zip(commas, order[1:])))
+        return found[0] if len(found) == 1 else match[0]
+
+    return _JOINED_NUMBERS.sub(apart, text)
+
+
 def _settles_words(reader) -> bool:
     """Whether the model is the reader of modern scans (or the caller's own), for which ``settle_unsure_words`` was chosen."""
     return getattr(reader, "settles_words", True)
@@ -1241,8 +1267,9 @@ def pointed_blocks(doc, blocks, image, scale: float) -> tuple[int, dict | None]:
     return _set_line_texts((*lines[k], text) for k, text in zip(keep, texts, strict=True) if not lines[k][1]._inserted), signal
 
 
-def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None) -> int:
-    """Read the existing prose boxes in order. Return the change in character count."""
+def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None, lists_reader=None) -> int:
+    """Read the existing prose boxes in order. Return the change in character count. ``lists_reader``: the model that
+    knows the spaces in lists of numbers (``numbers_apart``)."""
     from heocr.contract import time_up
     from heocr.textflags import text_flags
 
@@ -1273,6 +1300,10 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
         readings = [reading and ordered_as(reading, line.text, line._words, restore_slashes=_settles_words(reader))
                     for line, reading in zip(block.lines, readings, strict=True)]
         readings = [reading and reading._replace(text=_settled_by(reader, reading, line._words)) for line, reading in zip(block.lines, readings, strict=True)]
+        joined = [k for k, reading in enumerate(readings) if lists_reader and reading and _JOINED_NUMBERS.search(reading.text)]
+        for k, other in zip(joined, lists_reader.read_many([image.crop(boxes[k]) for k in joined]) if joined else ()):
+            if other is not None:
+                readings[k] = readings[k]._replace(text=numbers_apart(readings[k].text, other.text))
         latin = [reading and _left_to_tesseract(line.text, reading) for line, reading in zip(block.lines, readings, strict=True)]
         readings = [entry if entry and entry.text != line.text else reading for entry, line, reading in zip(latin, block.lines, readings, strict=True)]
         latin = [entry and entry.text == line.text and entry for entry, line in zip(latin, block.lines, strict=True)]

@@ -57,6 +57,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     unrotate_box,
 )
 from heocr.pdf import numberflags, ocrfound, ocrretryfigures, ocrspots, regiontext
+from heocr.pdf.across_columns import tables_without_columns
 from heocr.pdf.pdfium_lock import PDFIUM
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.clip import hidden
@@ -3941,7 +3942,11 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc)
             or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)):  # the other reading would lose them
         return
-    misread = _misread_tables(doc.blocks[first_block:], doc.unread[first_unread:]) or columns_apart(doc.blocks[first_block:])
+    # Short lists that stand beside each other in two columns of text look like a table read column by column. Where the page
+    # was just found to have such columns, they are no reason to read it another way.
+    in_columns = "ocr_columns_no_table" in doc.pages[-1].flags
+    misread = (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:])
+               or not in_columns and columns_apart(doc.blocks[first_block:]))
     whole_page = signals.get("images") == 1 and signals.get("image_coverage", 0.0) >= PAGE_IMAGE  # _photo_in_pdf has judged it
     unread = page is not None and not whole_page and _left_unread(doc.pages[-1]) and "few_text_marks" not in signals
     if not (misread or unread) or time_up(doc):
@@ -5461,16 +5466,26 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             remaining = [line for line in result.lines if id(line) not in ruled_lines]
             unruled = ruled_rows + unruled_rows(remaining)
             taken = {id(line) for table in unruled for line in table.lines}
-    if scan_boxes and result.lines and not (page_failed or time_up(doc)):
+    found_before = unruled
+
+    def scan_tables(refused):
+        if not scan_boxes or not result.lines or page_failed or time_up(doc):
+            return found_before, None
         with places.lines(result.lines):
-            scanned = scantables.find(image, result.lines, scale, doc._rtl, unruled, [t.bbox for t in grids], scan_boxes)
-        if scanned is not None:
-            unruled, scores = scanned
-            taken = {id(line) for table in unruled for line in table.lines}
-            flags = flags + ["scan_tables_found"]
-            signals["scan_tables_found"] = [round(score, 3) for score in scores]
-            # For joining a table to the next page's part (pdf.table_continuations, with the detector's link head).
-            scantables.sign(image, unruled)
+            return scantables.find(image, result.lines, scale, doc._rtl, found_before, [t.bbox for t in grids], scan_boxes,
+                                   refused) or (found_before, None)
+
+    unruled, scores, text_columns = tables_without_columns(
+        scan_tables, result.lines, across=doc._rtl and not (doc._photo or camera_jpeg), others=bool(grids or rectified))
+    if scores is not None:
+        flags = flags + ["scan_tables_found"]
+        signals["scan_tables_found"] = [round(score, 3) for score in scores]
+        # For joining a table to the next page's part (pdf.table_continuations, with the detector's link head).
+        scantables.sign(image, unruled)
+    if scores is not None or text_columns:
+        taken = {id(line) for table in unruled for line in table.lines}
+    if text_columns:
+        flags = flags + ["ocr_columns_no_table"]
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
@@ -5735,6 +5750,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
             if getattr(doc._crnn, "sha256", None) == LINE_READER.sha256:
                 line_options["numeric_review"] = NumericReview(doc, engine, index)
+        if "ocr_columns_no_table" in flags:  # as table cells, its lists of numbers would have kept their spaces
+            from heocr.ocr.crnn import table_document
+
+            if (cells := table_document(doc, engine)._crnn) is not doc._crnn:
+                line_options["lists_reader"] = cells
         read += read_page_lines(doc, doc.blocks[first:], page_image, scale, **line_options)
         if getattr(doc, "_pointed_probe", None) is not None:
             signals["ocr_pointed_lines"], doc._pointed_probe = doc._pointed_probe, None
