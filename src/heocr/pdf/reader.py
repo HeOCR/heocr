@@ -5467,7 +5467,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     skipped_lines, lines_unread = 0, []
     by_camera = extend_recovery and doc._rtl and engine.psm == 3 and (
         _taken_by_camera(gray, signals, flags, width, height) if page is None else is_photo(gray) and not in_flat_tones(gray))
-    if (recovery_eligible and extend_recovery and not doc._photo and not by_camera and engine.psm == 3
+    # Paper that has yellowed unevenly looks like a photo by its light. A PDF page that is not read as a photo is searched for lost
+    # lines all the same: nothing else would look for them.
+    lines_checked = (page is not None and scanned or page is None and not by_camera) and extend_recovery and not doc._photo
+    if (recovery_eligible and lines_checked and engine.psm == 3
             and _ordinary_reading(doc) and not page_failed and not time_up(doc)):
         # Whole lines Tesseract's layout passed over, pointed print's above all, where the photo reader's detector sees them.
         before_found = result
@@ -5480,12 +5483,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             short, outside_share = short_for_ink(gray, result)
             flags = flags + ["ocr_skipped_lines_read"]
     spots_read, letters_added, spots_unread = 0, 0, []
+    spot_tables = [[v * scale for v in t.bbox] for t in grids]
+    spot_tables += [[f(p[k] for p in c.mask) for f in (min, max) for k in (0, 1)] for c in rectified]
     # Whether the page is read once more, plainly, and which reading stays, goes by its own reading, not by what is found beside it.
     mostly_unread = not result.lines or short and round(outside_share, 2) >= PLAIN_REREAD_INK
     if (extend_recovery and doc._rtl and engine.psm == 3 and _ordinary_reading(doc) and not page_failed
             and not by_camera):
-        spot_tables = [[v * scale for v in t.bbox] for t in grids]
-        spot_tables += [[f(p[k] for p in c.mask) for f in (min, max) for k in (0, 1)] for c in rectified]
         recovered = ocrspots.recover(engine, lambda: _second_model(doc), gray, result, spot_tables, stop=lambda: time_up(doc), whole=taken, places=places)
         spots_read, spots_unread = len(recovered.added), recovered.unread
         letters_added = sum(_letters_digits(text) for text in recovered.added)
@@ -5503,10 +5506,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                                      detail="ink that looks like a short piece of text, outside every line; its readings do not agree"))
         if spots_unread:
             flags = flags + ["ocr_short_text_unread"]
-        if (page is None or scanned) and not doc._photo and not time_up(doc):
-            # Rows of letters that are still outside everything read or reported: they must not be lost without a word.
-            lines_unread += uncovered_lines(engine, gray, result.lines, spot_tables + spots_unread + lines_unread, dpi,
-                                            stop=lambda: time_up(doc))
+    if lines_checked and doc._rtl and _ordinary_reading(doc) and not page_failed and not time_up(doc):
+        # Rows of letters that are still outside everything read or reported: they must not be lost without a word.
+        lines_unread += uncovered_lines(engine, gray, result.lines, spot_tables + spots_unread + lines_unread, dpi,
+                                        stop=lambda: time_up(doc))
     for box in lines_unread:
         doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=index, bbox=[v / scale for v in box],
                                  detail="a line of text that the page layout left out and that could not be read surely"))

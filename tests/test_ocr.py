@@ -203,6 +203,9 @@ class OcrRouteTest(unittest.TestCase):
 
     def test_skipped_lines_are_looked_for_on_every_scan_whatever_its_layer(self) -> None:
         # A scan with a hidden text layer that is not used is read by OCR alone, as one with no layer is.
+        from PIL import Image
+
+        from heocr.ocr.regions import in_flat_tones, is_photo
         from heocr.pdf import ocrfound
 
         def one_unread(engine, find, image, result, dpi, stop=None, line_reader=None, unread=None):
@@ -210,7 +213,10 @@ class OcrRouteTest(unittest.TestCase):
             return result
 
         garbage = lines_block(["Ylv xqw zzkp wvvr", "Qwx zzr kkpt vbnm", "Zxq wvb nmkl prtw"])
+        yellowed = Image.linear_gradient("L").resize((595, 842)).point(lambda v: 190 + v // 5)  # by its light, a photo; one of two images, as archives store a scan
+        self.assertTrue(is_photo(yellowed) and not in_flat_tones(yellowed))
         for name, page, forced, looked in (
+                ("paper that yellowed unevenly", PdfPage(lines=garbage, invisible=True, rasters=[(0, 0, 595, 842, yellowed)], images=[(0, 0, 9, 9)]), False, True),
                 ("no layer", PdfPage(images=FULL_PAGE), False, True),
                 ("foreign layer", PdfPage(lines=garbage, invisible=True, images=FULL_PAGE), False, True),
                 ("layer passed over", PdfPage(lines=lines_block(HEBREW), invisible=True, images=FULL_PAGE), True, True),
