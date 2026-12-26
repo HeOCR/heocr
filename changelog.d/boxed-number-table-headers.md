@@ -1,0 +1,1 @@
+- **Dense scanned number tables keep more of their column names.** Where the names are printed in boxes and the header came out with rows missing, the boxes now decide which words form one name and which columns it covers. A header that already has as many rows as the boxes show is left as it was.

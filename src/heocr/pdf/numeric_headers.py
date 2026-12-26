@@ -236,12 +236,25 @@ def _pieces(lines, sources):
 
 
 def recover(table: TableRows, gray, rtl: bool, stop, others=()) -> TableRows | None:
-    """Return a new grid only when the scan supports a structural change. ``others``: the page's lines outside the table."""
-    boxes = table.cell_boxes
-    if not boxes or len(boxes[0]) < 4 or table.spans or table.rowspans or stop():
+    """Return a new grid only when the scan supports a structural change. ``others``: the page's lines outside the table.
+
+    The boxes the column names are printed in decide only where they show more rows than the header has without them:
+    names were left out or run together there. A header that has its rows is not taken apart again."""
+    if not table.cell_boxes or len(table.cell_boxes[0]) < 4 or table.spans or table.rowspans or stop():
         return None
+    from heocr.pdf import boxed_headers
+
+    found = _by_spacing(table, gray, rtl, stop, others)
+    if (boxed := boxed_headers.recover(table, gray, rtl, others)) is None:
+        return found
+    return boxed if len(boxed.rows) > len((found or table).rows) else found
+
+
+def _by_spacing(table, gray, rtl, stop, others) -> TableRows | None:
+    """The header as the lines above the table and the gaps between its words give it."""
     from heocr.pdf.headers_above import with_lines_above
 
+    boxes = table.cell_boxes
     if (found := with_lines_above(table, others, rtl)) is not None or stop():
         return found
     cut = _body(table.rows)
