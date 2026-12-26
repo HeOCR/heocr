@@ -93,6 +93,9 @@ class PixelLineTest(unittest.TestCase):
                 if found:
                     self.assertTrue(found[0][0] <= 239 and found[0][2] >= 531 and 248 < found[0][1] < 268 and 275 < found[0][3] < 300)
         self.assertEqual(uncovered_lines(self.reader(self.text), self.gray, self.native, [], 300, stop=lambda: True), [])
+        short = self.reader(self.text)
+        short.recognize_batch = lambda images, dpi, psm: []  # another number of readings than of rows
+        self.assertEqual(uncovered_lines(short, self.gray, self.native, [], 300), [])
 
     def test_the_rest_of_a_line_and_titles_are_reported(self):
         draw = ImageDraw.Draw(self.gray)
