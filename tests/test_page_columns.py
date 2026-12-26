@@ -168,7 +168,7 @@ def on_its_head(image) -> bool:
 
 
 class ReadTest(unittest.TestCase):
-    def read(self, image, **options):
+    def read(self, image, short_list=(), **options):
         """What the reader makes of ``image`` with an engine that reads one line of each column wherever it sees print."""
         def recognize(page, dpi=300, **_):
             gray, lines = page.convert("L"), []
@@ -179,6 +179,8 @@ class ReadTest(unittest.TestCase):
                 for name, (x0, x1) in (("ימין", RIGHT), ("שמאל", LEFT)):
                     if gray.crop((x0, y, x1, y + 12)).getextrema()[0] < 100:
                         found = [OcrWord(text, [x0 + 105 * k, y, x0 + 105 * k + 90, y + 12], 95) for k, text in enumerate((name, "שורה", "בגינה", str(n)))]
+                        if y in short_list and name == "ימין":
+                            found = [OcrWord(text, [x, y, x + 90, y + 12], 95) for x, text in ((850, "גוש"), (700, str(3000 + n)), (550, str(40 + n)))]
                         lines.append(OcrLine(" ".join(w.text for w in found), [x0, y, x1, y + 12], [95] * 4, ("1", str(len(lines))), found))
             return OcrResult(lines)
 
@@ -197,6 +199,17 @@ class ReadTest(unittest.TestCase):
         sides = [word for block in doc.blocks for word in block.text.split() if word in ("ימין", "שמאל")]
         self.assertEqual(sides, ["ימין"] * len(ROWS) + ["שמאל"] * len(ROWS))
         self.assertFalse(doc._reading_columns)
+
+    def test_a_short_list_in_a_column_is_a_table(self):
+        listed = ROWS[12:18]
+
+        def right(draw, x0, x1, y):
+            cells(draw, (550, 700, 850), y, 90) if y in listed else words(draw, x0, x1, y)
+
+        doc = self.read(sheet(right=right, head=False), listed)
+        self.assertIn("ocr_columns_apart", doc.pages[0].flags)
+        self.assertIn("ocr_lists_in_columns", doc.pages[0].flags)
+        self.assertEqual([len(block.cells) for block in doc.blocks if block.kind == "table"], [len(listed)])
 
     def test_a_sheet_on_its_head(self):
         """The number sheet's own check turns one column: the page is then turned as a whole, so that its columns come in order."""
