@@ -3745,12 +3745,17 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
 def _print_in_turn(doc: Document, first, before, read) -> None:
     """Print reads the page again in the turn the handwriting segmenter found, when the handwriting routes left the page to it:
     print had tried that turn and not found it far better, and read the page on its side. ``read`` reads it. The first reading
-    comes back when the new one says less, or time runs out on it."""
+    comes back when the new one finds fewer letters, or time runs out on it. How sure print is of them does not count: it is
+    unsure of most writing, and often surer of the few scraps it finds on a page on its side."""
+    def letters(blocks) -> int:
+        return sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
+                   for block in blocks)
+
     kept, route = (doc.blocks[first[0]:], doc.unread[first[1]:], doc.pages[first[2]:]), copy.deepcopy(doc._route)
     del doc.blocks[first[0]:], doc.unread[first[1]:], doc.pages[first[2]:]
     read(copy.deepcopy(before[0]), list(before[1]))
     if (len(doc.pages) != first[2] + 1 or doc.pages[-1].route != "ocr" or time_up(doc)
-            or _letters_by_sureness(doc.blocks[first[0]:]) < _letters_by_sureness(kept[0])):
+            or letters(doc.blocks[first[0]:]) < letters(kept[0])):
         doc.blocks[first[0]:], doc.unread[first[1]:], doc.pages[first[2]:] = kept
         doc._route = route
         return

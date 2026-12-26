@@ -548,7 +548,7 @@ class AutoPageTurnTest(unittest.TestCase):
 class PrintInTurnTest(unittest.TestCase):
     """Print reads a page again in the turn the segmenter found, when no handwriting route takes the page (heocr#927)."""
 
-    def extract(self, first, again, *, abstained=0, turn=270, routed=False):
+    def extract(self, first, again, *, abstained=0, turn=270, routed=False, says="קריאה במצב ישר"):
         """The document, and the turns print read the page in. ``first`` and ``again`` are its confidence in the two readings."""
         turns = []
 
@@ -565,7 +565,7 @@ class PrintInTurnTest(unittest.TestCase):
             self.assertEqual(turn[1].size, (HEIGHT, WIDTH))
             doc.pages.append(Page(index, w, h, kind, "ocr", {**signals, "ocr_page_turn_degrees": turn[0]}, {"status": "ocr"},
                                   flags + ["ocr_page_turned"]))
-            doc.blocks.append(block("קריאה במצב ישר", again))
+            doc.blocks.append(block(says, again))
 
         def gate(doc, image, signals):
             signals["hw_page_auto"] = {"handwritten": True, "routed": False}
@@ -590,8 +590,13 @@ class PrintInTurnTest(unittest.TestCase):
         self.assertEqual(doc.pages[0].signals["hw_page_turn_degrees"], 270)
         self.assertFalse(doc.pages[0].signals["hw_page_auto"]["routed"])
 
-    def test_the_first_reading_comes_back_when_the_second_says_less(self):
+    def test_writing_print_is_unsure_of_is_kept(self):
+        """Print is often surer of a few scraps of a page on its side than of the writing on it."""
         doc, turns = self.extract(85.0, 40.0)
+        self.assertEqual((turns, [block.text for block in doc.blocks]), ([270], ["קריאה במצב ישר"]))
+
+    def test_the_first_reading_comes_back_when_the_second_says_less(self):
+        doc, turns = self.extract(60.0, 85.0, says="קריאה")
         self.assertEqual((turns, [block.text for block in doc.blocks], len(doc.pages)), ([270], ["קריאה על הצד"], 1))
         self.assertNotIn("ocr_page_turned", doc.pages[0].flags)
 
