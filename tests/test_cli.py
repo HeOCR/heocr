@@ -9,8 +9,26 @@ from unittest import mock
 import heocr
 from heocr import validate
 from heocr.api import DEFAULT_MODEL
-from heocr.cli import _tesseract_warning, main
+from heocr.cli import _parser, _tesseract_warning, main
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
+
+
+class HelpTest(unittest.TestCase):
+    def test_help_groups_and_common_options(self):
+        help_text = _parser().format_help()
+        headings = ['Common options', 'Document formats and conversion', 'Forms and tables', 'OCR engines and models', 'Handwriting', 'Reading order and text repairs', 'Photos and scans', 'Hybrid OCR and costs', 'Whole-page VLM (opt-in']
+        positions = [help_text.index("\n" + heading) for heading in headings]
+        self.assertEqual(positions, sorted(positions))
+        common = help_text[positions[0]:positions[1]]
+        for flag in ("-o ", "--output", "-f ", "--format", "--no-ocr", "--force-ocr", "--ocr-lang", "-q", "--quiet"):
+            self.assertIn(flag, common)
+
+    def test_ocr_switches_remain_mutually_exclusive(self):
+        parser = _parser()
+        for name in ("ink-gap-split", "numeric-alternatives", "print-dot-leaders", "wrapped-rule-tables", "official-order"):
+            with self.subTest(name=name), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                parser.parse_args(["--ocr-" + name, "--no-ocr-" + name])
+            self.assertEqual(error.exception.code, 2)
 
 
 class CliTest(unittest.TestCase):
