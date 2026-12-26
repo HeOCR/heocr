@@ -34,6 +34,8 @@ from heocr.pdf.tables import MIN_GAP, OPEN_SIDE, SNAP, Rule, Table, _merge, _pos
 
 MIN_RULE_PT = 40.0  # a ruling is at least this long (text strokes and underlined words are shorter)
 CELL_INSET_PT = 2.0  # crop this far inside the cell's rulings
+STROKE_PT = 15.0  # ink on the crop's edge that is longer than this, or than most of the edge, is a line, not a letter
+STROKE_SHARE = 0.8
 CELL_PSM = 6  # a cell of several lines is a uniform block of text
 LINE_PSM = 7  # a cell of one line
 LINE_GAP_PX = 3  # white pixel rows that separate two lines of a cell
@@ -437,25 +439,56 @@ def _grid_continues(table: Table, horizontal: list[Rule], vertical: list[Rule], 
     return extends(vertical, left, right, top, bottom) or extends(horizontal, top, bottom, left, right)
 
 
-def cell_crop(image, box, scale: float):
+def cell_crop(image, box, scale: float, whole: bool = False):
     """The cell's image inside its rulings, or None when the cell is too small to read."""
-    window = cell_window(image.size, box, scale)
+    window = cell_window(image, box, scale, whole)
     return image.crop(window) if window else None
 
 
-def cell_window(size, box, scale: float):
-    """Pixel window for the inset crop inside a cell's rulings."""
+def cell_window(image, box, scale: float, whole: bool = False):
+    """Pixel window for the inset crop inside a cell's rulings; ``whole``: widened to the end of the letters it would cut."""
     x0, y0, x1, y1 = box
     if x1 - x0 < MIN_CELL_PT or y1 - y0 < MIN_CELL_PT:
         return None
     inset = CELL_INSET_PT
     left, top = int((x0 + inset) * scale), int((y0 + inset) * scale)
     right, bottom = int((x1 - inset) * scale), int((y1 - inset) * scale)
-    w, h = size
+    w, h = image.size
     left, top, right, bottom = max(0, left), max(0, top), min(w, right), min(h, bottom)
     if right - left < 4 or bottom - top < 4:
         return None
+    if whole:
+        from PIL import Image
+
+        # Each strip from the crop's edge row out to the cell's side, turned so that its rows lead outwards.
+        flip, mirror, turn = Image.Transpose.FLIP_TOP_BOTTOM, Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.TRANSPOSE
+        up = _cut_strokes(image, (left, max(0, int(y0 * scale)), right, top + 1), (flip,), scale)
+        down = _cut_strokes(image, (left, bottom - 1, right, min(h, int(y1 * scale))), (), scale)
+        out = _cut_strokes(image, (max(0, int(x0 * scale)), top, left + 1, bottom), (mirror, turn), scale)
+        right += _cut_strokes(image, (right - 1, top, min(w, int(x1 * scale)), bottom), (turn,), scale)
+        left, top, bottom = left - out, top - up, bottom + down
     return left, top, right, bottom
+
+
+def _cut_strokes(image, box, turns, scale: float) -> int:
+    """How many pixel rows of the strip, after its first, the letters on that first row still reach: "ן" low in its cell.
+    The cell's own line ends them."""
+    if box[2] - box[0] < 1 or box[3] - box[1] < 1:
+        return 0
+    strip = image.crop(box).convert("L").point(lambda v: 0 if v < INK_LEVEL else 255)
+    for turn in turns:
+        strip = strip.transpose(turn)
+    width, data = strip.width, strip.tobytes()
+    longest = min(STROKE_PT * scale, STROKE_SHARE * width)
+    strokes = None
+    for y in range(strip.height):
+        runs = [m.span() for m in re.finditer(rb"\x00+", data[y * width:(y + 1) * width])]
+        if any(end - start > longest for start, end in runs):
+            return max(0, y - 1)
+        strokes = runs if strokes is None else [run for run in runs if any(run[0] <= end and start <= run[1] for start, end in strokes)]
+        if not strokes:
+            return max(0, y - 1)
+    return strip.height - 1
 
 
 def cell_has_ink(crop) -> bool:

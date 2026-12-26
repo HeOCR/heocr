@@ -995,6 +995,30 @@ class OcrTableTest(unittest.TestCase):
 
 
 class ImageRulingsTest(unittest.TestCase):
+    def test_a_cell_crop_keeps_letters_whole_and_the_lines_out(self) -> None:
+        from PIL import Image, ImageDraw
+
+        from heocr.pdf.ocrtables import cell_crop, cell_window
+
+        scale, box = 4.0, (10.0, 10.0, 60.0, 30.0)  # the crop is 48..232 by 48..112 pixels
+        page = Image.new("L", (280, 160), 255)
+        draw = ImageDraw.Draw(page)
+        for line in ((38, 38, 242, 42), (38, 118, 242, 122), (38, 38, 42, 122), (238, 38, 242, 122)):
+            draw.rectangle(line, fill=0)
+        self.assertEqual(cell_window(page, box, scale, whole=True), (48, 48, 232, 112))
+        draw.rectangle((100, 80, 104, 114), fill=0)  # the tail of a letter
+        self.assertEqual(cell_window(page, box, scale), (48, 48, 232, 112))
+        self.assertEqual(cell_window(page, box, scale, whole=True), (48, 48, 232, 115))
+        draw.rectangle((140, 45, 144, 70), fill=0)  # one that rises
+        draw.rectangle((200, 60, 234, 64), fill=0)  # one at the side
+        draw.rectangle((45, 90, 80, 94), fill=0)
+        self.assertEqual(cell_window(page, box, scale, whole=True), (45, 45, 235, 115))
+        draw.rectangle((160, 80, 164, 121), fill=0)  # one that touches the cell's line, which stays out
+        self.assertEqual(cell_window(page, box, scale, whole=True), (45, 45, 235, 118))
+        self.assertEqual(cell_crop(page, box, scale, whole=True).size, (190, 73))
+        draw.rectangle((48, 108, 231, 113), fill=0)  # an underline on the crop's edge is no letter
+        self.assertEqual(cell_window(page, box, scale, whole=True)[3], 112)
+
     def test_isolated_cell_crop_keeps_faint_marks_and_adds_paper_margin(self) -> None:
         from PIL import Image, ImageDraw
 

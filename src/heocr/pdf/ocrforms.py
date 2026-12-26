@@ -12,7 +12,7 @@ from PIL import ImageOps
 
 from heocr.ocr.regions import paper_level
 from heocr.ocr.tesseract import OcrResult, OcrUnavailable
-from heocr.pdf.ocrtables import CELL_INSET_PT, LINE_PSM, cell_crop, cell_has_faint_ink, cell_has_ink
+from heocr.pdf.ocrtables import LINE_PSM, cell_crop, cell_has_faint_ink, cell_has_ink, cell_window
 
 TALL_CELL_PT = 40
 MIN_CONFIDENCE = 78
@@ -56,8 +56,7 @@ def preserve_form_cell_lines(engine, image, box, scale, result, native, stop):
     if not native or box[3] - box[1] < TALL_CELL_PT:
         return result
     x0, y0, x1, y1 = (v * scale for v in box)
-    ox = max(0, int((box[0] + CELL_INSET_PT) * scale))
-    oy = max(0, int((box[1] + CELL_INSET_PT) * scale))
+    ox, oy = cell_window(image, box, scale, whole=True)[:2]  # where the cell's own reading lies
     offset = lambda b: [v - (ox, oy)[i % 2] for i, v in enumerate(b)]
     originals = result.lines
     joined = " ".join(l.text for l in originals).split()

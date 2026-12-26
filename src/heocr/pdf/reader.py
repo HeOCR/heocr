@@ -6198,8 +6198,8 @@ def _cell_number_boxes(text, result, geometry, window, scale, offset):
 
 def _cell_to_read(image, box, scale: float, ticks) -> tuple:
     """(a cell's image for OCR, or None without ink; whether its ink is faint; the tick boxes in it, painted out)."""
-    crop = cell_crop(image, box, scale)
-    in_cell = tickboxes.in_window(ticks, cell_window(image.size, box, scale)) if ticks else []
+    crop = cell_crop(image, box, scale, whole=True)
+    in_cell = tickboxes.in_window(ticks, cell_window(image, box, scale, whole=True)) if ticks else []
     if in_cell:
         crop = tickboxes.without_boxes(crop, in_cell, round(scale * 72))
     if cell_has_ink(crop):
@@ -6499,7 +6499,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 read += sum(1 for ch in text if not ch.isspace())
                 boxes = None
                 if locate_numbers and not cell_crnn:
-                    window = cell_window(image.size, cell["box"], scale)
+                    window = cell_window(image, cell["box"], scale, whole=True)
                     boxes = _cell_number_boxes(text, result, geometry, window, scale, offset)
                 output_cell = Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=cell_flags,
                                    readings=readings, bbox=cell_bbox, number_boxes=boxes)
