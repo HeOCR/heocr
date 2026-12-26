@@ -54,6 +54,7 @@ SPREAD_TOLERANCE = 0.02
 _FINALS = frozenset("ךםןףץ")
 _MATH_SIGNS = frozenset("\u00d7\u00f7")  # × and ÷ are Latin-1 but not letters
 _HEBREW_LETTER = re.compile(r"[א-ת]")
+_LATIN_LETTER = re.compile(r"[A-Za-z]")
 _WORD = re.compile(r"[א-ת֑-ׇ׳״\"']+")
 # A sign that no Hebrew word holds, between its letters: "עול%מות", or a character without Unicode. Brackets, *, \, _ and | are
 # left out: print has them inside words ("ה[ו]א", "ו\או") or right against them.
@@ -223,8 +224,9 @@ def _reads_backwards(signals: dict) -> bool:
 
 
 def damaged_words(text: str) -> int:
-    """How many Hebrew words of two letters or more hold a sign no Hebrew word has: an OCR layer's misreadings."""
-    return sum(1 for w in text.split() if len(_HEBREW_LETTER.findall(w)) >= 2 and _STRAY_SIGN.search(w))
+    """How many Hebrew words of two letters or more hold a sign no Hebrew word has: an OCR layer's misreadings. A word with
+    Latin letters is left out: a web address printed over Hebrew mixes its "%d7" into the words."""
+    return sum(1 for w in text.split() if len(_HEBREW_LETTER.findall(w)) >= 2 and _STRAY_SIGN.search(w) and not _LATIN_LETTER.search(w))
 
 
 def text_signals(chars: str, lines: list[BuiltLine], invisible: int, total: int, symbol_pua: frozenset[str] | set[str] = frozenset()) -> dict:

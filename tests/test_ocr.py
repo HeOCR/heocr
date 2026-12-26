@@ -438,6 +438,7 @@ class OcrRouteTest(unittest.TestCase):
         from heocr.pdf.classify import damaged_words
 
         self.assertEqual(damaged_words("ה[ו]א ו/או ו\\או שם_פרטי 50% מ-20% הנחה# *הערה ת\"א ג'ירפה א+ב $100"), 0)
+        self.assertEqual(damaged_words("של%d7מה%a9 הס%d7כמה ספ%d7ק"), 0)  # a coded web address over Hebrew
         self.assertEqual(damaged_words("עול%מות א\ufffdי בתם-%ב"), 3)
 
     def test_misspelt_share(self) -> None:
