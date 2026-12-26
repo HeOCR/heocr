@@ -46,7 +46,8 @@ class EmptyLineReadingTest(test_ocr_tables.OcrTableTest):
         self.assertEqual(cell.text, "")
         self.assertIn("ocr_empty_with_ink", cell.flags)
 
-    def test_a_tick_only_the_plain_crop_reads_is_kept(self) -> None:
+    def tick(self, wide, plain):
+        """A cell that reads ``wide`` from a crop made wider and ``plain`` from the plain one."""
         real_crop, real, wider = reader.cell_crop, Tesseract.recognize, set()
 
         def crop(image, box, scale, whole=False):
@@ -59,15 +60,25 @@ class EmptyLineReadingTest(test_ocr_tables.OcrTableTest):
         def recognize(engine, image, dpi=None, psm=None):
             result = real(engine, image, dpi=dpi, psm=psm)
             if any(line.text.strip() == "תפקיד" for line in result.lines):
-                return OcrResult([] if image.size in wider else [OcrLine("√", [4, 4, 20, 20], [60.0], words=[OcrWord("√", [4, 4, 20, 20], 60.0)])])
+                text = wide if image.size in wider else plain
+                return OcrResult([OcrLine(text, [4, 4, 20, 20], [60.0], words=[OcrWord(text, [4, 4, 20, 20], 60.0)])] if text else [])
             return result
 
         with (mock.patch.object(reader, "cell_crop", crop), mock.patch.object(Tesseract, "recognize", recognize),
               mock.patch.object(Tesseract, "read_ahead", lambda *a: None)):
             doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, ocr_model="heb", check_numbers=False)
-        cell = [cell for block in doc.blocks if block.kind == "table" for row in block.cells for cell in row][1]
+        return [cell for block in doc.blocks if block.kind == "table" for row in block.cells for cell in row][1]
+
+    def test_a_tick_only_the_plain_crop_reads_is_kept(self) -> None:
+        cell = self.tick("", "√")
         self.assertEqual(cell.text, "√")
         self.assertNotIn("ocr_empty_with_ink", cell.flags)
+
+    def test_signs_only_the_wider_crop_reads_are_not_taken(self) -> None:
+        self.assertEqual(self.tick(".:", "").text, "")
+
+    def test_a_letter_the_wider_crop_reads_is_taken(self) -> None:
+        self.assertEqual(self.tick("ן", "ו").text, "ן")
 
 
 # the table tests themselves are not run a second time from here

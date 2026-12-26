@@ -505,11 +505,24 @@ def _together(rows):
     return ink.to_bytes(len(row), "big")
 
 
+def _goes_on(stroke, rows, gap: int) -> int:
+    """For how many of the rows a stroke goes on in its own width; paper of at most ``gap`` rows does not end it."""
+    a, b = stroke
+    last = 0
+    for y, row in enumerate(rows, 1):
+        met = [run for run in row if run[0] <= b and a <= run[1]]
+        if met:
+            a, b, last = max(met[0][0], a - 1), min(met[-1][1], b + 1), y
+        elif y - last > gap:
+            break
+    return last
+
+
 def _cut_strokes(rows, back, inside, far: int, across: int) -> int:
     """How many rows after the first the letters on the first row still reach, with the soft edge of the last one: "ן" low
-    in its cell. A line of the table ends them: ink longer than ``far`` pixels, or than most of the row. ``inside``: where the crop's own edge lies in the rows;
-    ``back``: the rows from the first one inwards. A small
-    cell's own side is shorter: it runs ``across`` the crop, and out to the cell's line."""
+    in its cell. A line of the table ends them: ink longer than ``far`` pixels, or than most of the row. ``inside``: where
+    the crop's own edge lies in the rows; ``back``: the rows from the first one inwards. A small cell's own side is
+    shorter: it runs ``across`` the crop, and out to the cell's line."""
     rows, back = list(rows), list(back)
     if not rows:
         return 0
@@ -518,24 +531,10 @@ def _cut_strokes(rows, back, inside, far: int, across: int) -> int:
     # A rough or leaning line crosses the first row in short pieces: it shows in the rows beside it.
     if not strokes or any(end - start > longest for start, end in _dark_runs(_together(rows[:2] + back[1:3]), gap)):
         return 0
-    lines, sides, depth, breaks = strokes, [], 0, 0
-    for row in back:  # what of each stroke's own width goes on inwards; a rough line has small breaks
-        found = [(max(start, a - 1), min(end, b + 1)) for start, end in _dark_runs(row) for a, b in lines
-                 if start <= b and a <= end]
-        breaks = 0 if found else breaks + 1
-        if breaks > 2 * gap:
-            lines = []
-            break
-        lines = found or lines
-        depth += 1
-        if depth == across:
-            sides = lines
-    reach = 2 + far // 20  # a line may lean a little on its way
-    along = lambda stroke, found: any(stroke[0] - reach <= end and start <= stroke[1] + reach for start, end in found)
-    if lines and depth >= far:
-        strokes = [stroke for stroke in strokes if not along(stroke, lines)]
-    sides = [stroke for stroke in strokes if along(stroke, sides)]
-    strokes = [stroke for stroke in strokes if stroke not in sides]
+    inwards = [_dark_runs(row) for row in back]
+    deep = {stroke: _goes_on(stroke, inwards, 2 * gap) for stroke in strokes}  # a rough or dotted line has small breaks
+    sides = [stroke for stroke in strokes if across - gap <= deep[stroke] < far - gap]
+    strokes = [stroke for stroke in strokes if deep[stroke] < min(across, far) - gap]
     if not strokes and not sides:
         return 0
     follow = lambda runs, found: [run for run in runs if any(run[0] <= end and start <= run[1] for start, end in found)]

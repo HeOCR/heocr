@@ -6354,9 +6354,10 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                                 geometry = native_geometry
                             cell_flags.append("ocr_cell_native_scale_retry")
                 widened = True
-                if result is not None and not text and text_scale is None and not in_cell and not time_up(doc):
+                if (result is not None and not any(ch.isalnum() for ch in text) and text_scale is None and not in_cell
+                        and not time_up(doc)):
                     plain = cell_crop(image, cell["box"], scale)
-                    if plain.size != crop.size:  # the letters at its edge kept OCR from reading any: without them
+                    if plain.size != crop.size:  # the wider crop gave no letter and no digit: the plain one decides
                         plain = faint_cell_image(plain) if faint else plain
                         try:
                             again = engine.recognize(plain, dpi=dpi, psm=cell_psm(plain))
@@ -6364,7 +6365,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             pass
                         else:
                             again_text = "\n".join(line.text for line in again.lines if line.text.strip())
-                            if again_text:  # a tick is a mark as well
+                            if again_text != text:
                                 crop, psm, result, text, widened = plain, cell_psm(plain), again, again_text, False
                 if layout and result is not None:
                     if not time_up(doc):

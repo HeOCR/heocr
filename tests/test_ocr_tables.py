@@ -1033,6 +1033,19 @@ class ImageRulingsTest(unittest.TestCase):
         draw.rectangle((150, 290, 154, 315), fill=0)
         self.assertEqual(cell_window(page, box, 4.0, whole=True), (56, 88, 232, 317))
 
+    def test_dotted_dividers_in_a_cell_crop_are_no_letters(self) -> None:
+        from PIL import Image, ImageDraw
+
+        from heocr.pdf.ocrtables import cell_window
+
+        page = Image.new("L", (400, 400), 255)
+        draw = ImageDraw.Draw(page)
+        for x, start in ((100, 0), (180, 3)):  # the dots of the two do not stand side by side
+            for y in range(start, 400, 7):
+                draw.rectangle((x + y % 2, y, x + 2 + y % 2, y + 3), fill=0)
+        box = (12.0, 20.0, 60.0, 60.0)
+        self.assertEqual(cell_window(page, box, 4.0, whole=True), cell_window(page, box, 4.0))
+
     def test_the_sides_of_a_small_box_are_no_letters(self) -> None:
         from PIL import Image, ImageDraw
 
