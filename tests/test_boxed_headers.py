@@ -4,6 +4,7 @@ import unittest
 from PIL import Image, ImageDraw
 
 from heocr.ocr.tesseract import OcrLine, OcrWord
+from heocr.pdf import numeric_headers
 from heocr.pdf.boxed_headers import recover
 from heocr.pdf.ocrrows import Piece, TableRows, lines_left
 
@@ -166,6 +167,18 @@ class BoxedHeadersTest(unittest.TestCase):
             out = recover(table, page, rtl)
             self.assertEqual([text(c) for c in out.rows[1]][:: -1 if rtl else 1], ["Place", "חדש", "ישן", "Rent", "Price"])
             self.assertEqual({sum(out.spans.get((r, k), 1) for k in range(len(row))) for r, row in enumerate(out.rows)}, {5})
+
+    def test_boxes_decide_only_where_they_show_more_rows(self):
+        now = lambda: False
+        # The header has its two rows by the gaps between its words: the boxes, two rows as well, do not take it apart.
+        table, page, others = sheet(HEADER)
+        kept, boxed = numeric_headers.recover(table, page, False, now, others), recover(table, page, False, others)
+        self.assertEqual((len(kept.rows), kept.spans), (len(boxed.rows), {(0, 0): 2, (0, 1): 3}))
+        self.assertEqual(boxed.spans, {(0, 1): 2})
+        # The names were left outside the table: only the boxes bring them.
+        table, page, others = sheet(HEADER, inside=False)
+        found = numeric_headers.recover(table, page, False, now, others)
+        self.assertEqual((len(table.rows), len(found.rows), found.spans), (6, 8, {(0, 1): 2}))
 
     def test_without_boxes_nothing_changes(self):
         table, page, _ = sheet(HEADER, boxes=False)
