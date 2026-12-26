@@ -1019,6 +1019,20 @@ class ImageRulingsTest(unittest.TestCase):
         draw.rectangle((48, 108, 231, 113), fill=0)  # an underline on the crop's edge is no letter
         self.assertEqual(cell_window(page, box, scale, whole=True)[3], 112)
 
+    def test_a_table_line_inside_a_cell_crop_is_no_letter(self) -> None:
+        from PIL import Image, ImageDraw
+
+        from heocr.pdf.ocrtables import cell_window
+
+        page = Image.new("L", (400, 400), 255)
+        draw = ImageDraw.Draw(page)
+        draw.line((60, 10, 66, 390), fill=0, width=3)  # the cell's side, leaning into the crop
+        box, inside = (12.0, 20.0, 60.0, 80.0), (56, 88, 232, 312)
+        self.assertEqual(cell_window(page, box, 4.0), inside)
+        self.assertEqual(cell_window(page, box, 4.0, whole=True), inside)
+        draw.rectangle((150, 290, 154, 315), fill=0)
+        self.assertEqual(cell_window(page, box, 4.0, whole=True), (56, 88, 232, 316))
+
     def test_isolated_cell_crop_keeps_faint_marks_and_adds_paper_margin(self) -> None:
         from PIL import Image, ImageDraw
 

@@ -461,34 +461,64 @@ def cell_window(image, box, scale: float, whole: bool = False):
         from PIL import Image
 
         # Each strip from the crop's edge row out to the cell's side, turned so that its rows lead outwards.
+        # ``back`` is the same strip the other way: a stroke that is long there is a line the crop already holds.
         flip, mirror, turn = Image.Transpose.FLIP_TOP_BOTTOM, Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.TRANSPOSE
-        up = _cut_strokes(image, (left, max(0, int(y0 * scale)), right, top + 1), (flip,), scale)
-        down = _cut_strokes(image, (left, bottom - 1, right, min(h, int(y1 * scale))), (), scale)
-        out = _cut_strokes(image, (max(0, int(x0 * scale)), top, left + 1, bottom), (mirror, turn), scale)
-        right += _cut_strokes(image, (right - 1, top, min(w, int(x1 * scale)), bottom), (turn,), scale)
+        far = round(STROKE_PT * scale)
+        outer = max(0, int(x0 * scale)), max(0, int(y0 * scale)), min(w, int(x1 * scale)), min(h, int(y1 * scale))
+        up = _cut_strokes(_dark_rows(image, (left, outer[1], right, top + 1), flip),
+                          _dark_rows(image, (left, top, right, min(h, top + far))), far)
+        down = _cut_strokes(_dark_rows(image, (left, bottom - 1, right, outer[3])),
+                            _dark_rows(image, (left, max(0, bottom - far), right, bottom), flip), far)
+        out = _cut_strokes(_dark_rows(image, (outer[0], top, left + 1, bottom), mirror, turn),
+                           _dark_rows(image, (left, top, min(w, left + far), bottom), turn), far)
+        right += _cut_strokes(_dark_rows(image, (right - 1, top, outer[2], bottom), turn),
+                              _dark_rows(image, (max(0, right - far), top, right, bottom), mirror, turn), far)
         left, top, bottom = left - out, top - up, bottom + down
     return left, top, right, bottom
 
 
-def _cut_strokes(image, box, turns, scale: float) -> int:
-    """How many pixel rows of the strip, after its first, the letters on that first row still reach: "ן" low in its cell.
-    The cell's own line ends them."""
-    if box[2] - box[0] < 1 or box[3] - box[1] < 1:
-        return 0
+def _dark_rows(image, box, *turns):
+    """The box's rows of pixels, zero where there is ink, one at a time."""
+    if box[2] <= box[0] or box[3] <= box[1]:
+        return
     strip = image.crop(box).convert("L").point(lambda v: 0 if v < INK_LEVEL else 255)
     for turn in turns:
         strip = strip.transpose(turn)
     width, data = strip.width, strip.tobytes()
-    longest = min(STROKE_PT * scale, STROKE_SHARE * width)
-    strokes = None
-    for y in range(strip.height):
-        runs = [m.span() for m in re.finditer(rb"\x00+", data[y * width:(y + 1) * width])]
-        if any(end - start > longest for start, end in runs):
-            return max(0, y - 1)
-        strokes = runs if strokes is None else [run for run in runs if any(run[0] <= end and start <= run[1] for start, end in strokes)]
-        if not strokes:
-            return max(0, y - 1)
-    return strip.height - 1
+    for at in range(0, len(data), width):
+        yield data[at:at + width]
+
+
+def _dark_runs(row):
+    return [match.span() for match in re.finditer(rb"\x00+", row)]
+
+
+def _cut_strokes(rows, back, far: int) -> int:
+    """How many rows after the first the letters on the first row still reach: "ן" low in its cell. A line of the table
+    ends them: ink longer than ``far`` pixels, or than most of the row. ``back``: the rows from the first one inwards."""
+    rows = list(rows)
+    if not rows:
+        return 0
+    longest = min(far, STROKE_SHARE * len(rows[0]))
+    strokes = _dark_runs(rows[0])
+    if not strokes or any(end - start > longest for start, end in strokes):
+        return 0
+    lines, depth = strokes, 0
+    for row in back:  # what of each stroke's own width goes on inwards
+        lines = [(max(start, a - 1), min(end, b + 1)) for start, end in _dark_runs(row) for a, b in lines
+                 if start <= b and a <= end]
+        depth += 1
+        if not lines:
+            break
+    if lines and depth >= far:
+        reach = 2 + far // 20  # a line may lean a little on its way
+        strokes = [(a, b) for a, b in strokes if not any(a - reach <= end and start <= b + reach for start, end in lines)]
+    for y, row in enumerate(rows[1:], 1):
+        runs = _dark_runs(row)
+        strokes = [run for run in runs if any(run[0] <= end and start <= run[1] for start, end in strokes)]
+        if not strokes or any(end - start > longest for start, end in runs):
+            return y - 1
+    return len(rows) - 1
 
 
 def cell_has_ink(crop) -> bool:
