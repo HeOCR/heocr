@@ -545,6 +545,61 @@ class AutoPageTurnTest(unittest.TestCase):
             self.assertEqual(chooser.call_count, int(returned == 0))
 
 
+class PrintInTurnTest(unittest.TestCase):
+    """Print reads a page again in the turn the segmenter found, when no handwriting route takes the page (heocr#927)."""
+
+    def extract(self, first, again, *, abstained=0, turn=270, routed=False):
+        """The document, and the turns print read the page in. ``first`` and ``again`` are its confidence in the two readings."""
+        turns = []
+
+        def block(text, confidence):
+            return Block("text", text, page=0, bbox=[0, 0, 10, 10], ocr={"status": "unverified", "words": 3, "mean_confidence": confidence})
+
+        def printed(doc, index, page, w, h, kind, signals, text, flags, *args, **kwargs):
+            doc.pages.append(Page(index, w, h, kind, "ocr", signals, {"status": "ocr"}, list(flags)))
+            doc.blocks.append(block("קריאה על הצד", first))
+            return abstained
+
+        def kept(doc, index, page, w, h, kind, signals, text, flags, rendered=None, *, turn=None, **options):
+            turns.append(turn[0])
+            self.assertEqual(turn[1].size, (HEIGHT, WIDTH))
+            doc.pages.append(Page(index, w, h, kind, "ocr", {**signals, "ocr_page_turn_degrees": turn[0]}, {"status": "ocr"},
+                                  flags + ["ocr_page_turned"]))
+            doc.blocks.append(block("קריאה במצב ישר", again))
+
+        def gate(doc, image, signals):
+            signals["hw_page_auto"] = {"handwritten": True, "routed": False}
+            return True
+
+        def reconsider(doc, image, scale, first, before, chars, **kwargs):
+            doc.pages[-1].signals["hw_page_auto"] = {"handwritten": True, "routed": routed}
+
+        with (patch("heocr.handwriting_page.gate", side_effect=gate),
+              patch("heocr.handwriting_page.reconsider", side_effect=reconsider),
+              patch("heocr.handwriting_page.segmenter_turn", return_value=turn),
+              patch("heocr.pdf.reader._ocr_page_kept", side_effect=kept),
+              patch("heocr.pdf.reader._ocr_page_print", side_effect=printed)):
+            doc = heocr.extract(png(sideways_page()), handwriting=AUTO, check_numbers=False)
+        return doc, turns
+
+    def test_a_page_the_handwriting_routes_leave_is_read_again_in_the_turn(self):
+        doc, turns = self.extract(60.0, 85.0)
+        self.assertEqual((turns, [block.text for block in doc.blocks], len(doc.pages)), ([270], ["קריאה במצב ישר"], 1))
+        self.assertIn("ocr_page_turned", doc.pages[0].flags)
+        self.assertEqual(doc.pages[0].signals["hw_page_turn_degrees"], 270)
+        self.assertFalse(doc.pages[0].signals["hw_page_auto"]["routed"])
+
+    def test_the_first_reading_comes_back_when_the_second_says_less(self):
+        doc, turns = self.extract(85.0, 40.0)
+        self.assertEqual((turns, [block.text for block in doc.blocks], len(doc.pages)), ([270], ["קריאה על הצד"], 1))
+        self.assertNotIn("ocr_page_turned", doc.pages[0].flags)
+
+    def test_no_second_reading_without_a_turn_or_once_a_handwriting_route_has_the_page(self):
+        self.assertEqual(self.extract(60.0, 85.0, turn=0)[1], [])
+        self.assertEqual(self.extract(60.0, 85.0, abstained=None)[1], [])
+        self.assertEqual(self.extract(60.0, 85.0, routed=True)[1], [])
+
+
 def guarded(segmenter, reader):
     return HandwritingPageReader(HandwritingPageConfig("kraken-own", mode="guarded", segmenter_model="/local/own.safetensors",
                                                        segmenter_sha256="c" * 64), segmenter=segmenter, reader=reader)

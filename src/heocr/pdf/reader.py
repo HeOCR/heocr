@@ -3737,6 +3737,25 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
         _unquarter_records(doc, first[0], first[1], index, degrees, (image.width / scale, image.height / scale))
         doc.pages[-1].signals["hw_page_turn_degrees"] = degrees
         doc.pages[-1].flags.append("hw_page_turned")
+    elif degrees and abstained and not time_up(doc):
+        _print_in_turn(doc, first, before, lambda signals, flags: _ocr_page_kept(
+            doc, index, page, width, height, page_class, signals, text, flags, (image, scale), turn=(degrees, hw_image, None), **options))
+
+
+def _print_in_turn(doc: Document, first, before, read) -> None:
+    """Print reads the page again in the turn the handwriting segmenter found, when the handwriting routes left the page to it:
+    print had tried that turn and not found it far better, and read the page on its side. ``read`` reads it. The first reading
+    comes back when the new one says less, or time runs out on it."""
+    kept, route = (doc.blocks[first[0]:], doc.unread[first[1]:], doc.pages[first[2]:]), copy.deepcopy(doc._route)
+    del doc.blocks[first[0]:], doc.unread[first[1]:], doc.pages[first[2]:]
+    read(copy.deepcopy(before[0]), list(before[1]))
+    if (len(doc.pages) != first[2] + 1 or doc.pages[-1].route != "ocr" or time_up(doc)
+            or _letters_by_sureness(doc.blocks[first[0]:]) < _letters_by_sureness(kept[0])):
+        doc.blocks[first[0]:], doc.unread[first[1]:], doc.pages[first[2]:] = kept
+        doc._route = route
+        return
+    said = kept[2][-1].signals
+    doc.pages[-1].signals.update({name: said[name] for name in ("hw_page_auto", "hw_page_turn_degrees") if name in said})
 
 
 def _put_back(page: Page, said: tuple[dict, list]) -> None:
