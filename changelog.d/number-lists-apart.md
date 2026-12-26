@@ -1,1 +1,0 @@
-- **Scans: the numbers of a list are joined less often.** On scanned pages of modern print, heocr sometimes missed the space after a comma in a list of numbers and read two of them as one, in the wrong order ("12,11" for "11, 12"). The model that reads table cells now checks such lines too, and the numbers are written apart where it sees them apart.

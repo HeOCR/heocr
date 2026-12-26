@@ -1,1 +1,0 @@
-- **A code such as `A 11–14` in a Hebrew table is read in its order.** The page shows it from the right, as `14–11 A`, and a cell that holds only the code has no Hebrew to say so: the PDF's text came out as it is seen. The numbers tell now: the higher one stands left of the lower one. One number with a letter (`71 P`) is left as shown.
