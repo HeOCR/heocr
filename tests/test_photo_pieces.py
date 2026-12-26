@@ -2,6 +2,7 @@
 detector file, no Tesseract, invented text only."""
 
 import math
+import random
 import tempfile
 import unittest
 from io import BytesIO
@@ -358,6 +359,96 @@ class OrderTest(unittest.TestCase):
             (block, other) = pieces._blocks(boxes, 30, 12 - 1)
         self.assertEqual([len(block), len(other)], [30, 30])
         self.assertEqual(len(seen), len(set(seen)))
+
+    @staticmethod
+    def every_cut(boxes, height, depth=0):
+        """``pieces._blocks`` written plainly: at each place to cut at, every box is looked at again for each stretch between two
+        crossing lines. Slow, and the measure for the search that goes from place to place."""
+        middle, best = lambda b: (b[1] + b[3]) / 2, None
+        if len(boxes) >= 2 * pieces.COLUMN_ROWS and depth < 12:
+            usual = 1.2 * sorted(b[2] - b[0] for b in boxes)[3 * len(boxes) // 4]
+            for half, least in ((height / 2, pieces.COLUMN_ROWS), (-pieces.CLOSE_OVER * height, pieces.CLOSE_ROWS)):
+                found, best = best, None
+                for x in sorted({b[2] + half for b in boxes} | {b[0] - half for b in boxes}):
+                    touching = [b for b in boxes if b[0] < x + half - 1e-6 and b[2] > x - half + 1e-6]
+                    out = pieces.OUT if half > 0 and len(touching) <= pieces.TOUCHING * len(boxes) else 0.0 if half > 0 else pieces.CLOSE_OUT
+                    crossing = sorted(middle(b) for b in (touching if half > 0 else boxes)
+                                      if min(x - b[0], b[2] - x) > max(-half, out * (b[2] - b[0])) or half > 0 and (not out or b[2] - b[0] > usual))
+                    cuts = [-math.inf, *crossing, math.inf]
+                    for low, high in zip(cuts, cuts[1:]):
+                        between = [b for b in boxes if low < middle(b) < high]
+                        right, left = [b for b in between if b[0] + b[2] >= 2 * x], [b for b in between if b[0] + b[2] < 2 * x]
+                        size = min(len(right), len(left)), len(between)
+                        if out and half > 0 and len(crossing) < len(touching) and not (pieces._filled(right, height) and pieces._filled(left, height)):
+                            continue
+                        if (size[0] >= least and (best is None or size > best[0]) and pieces._running(right, height) and pieces._running(left, height)
+                                and not pieces._over_gap(right, left, height)
+                                and (half > 0 or size[0] >= (found[0][0] * (1 if abs(x - found[5]) <= pieces.SAME_GAP * height else pieces.CLOSE_MORE) if found else 0)
+                                     and pieces._straight(right, left, height, x))):
+                            best = size, low, high, right, left, x
+                best = best or found
+            for x in pieces._gutters(boxes, height) if best is None else ():
+                cuts = [-math.inf, *sorted(middle(b) for b in boxes if b[0] < x < b[2]), math.inf]
+                for low, high in zip(cuts, cuts[1:]):
+                    between = [b for b in boxes if low < middle(b) < high]
+                    right, left = [b for b in between if b[0] >= x], [b for b in between if b[2] <= x]
+                    size = min(len(right), len(left)), len(between)
+                    if (best is None or size > best[0]) and pieces._beside(right, left, height):
+                        best = size, low, high, right, left, x
+        if best is None:
+            return [pieces._rows(boxes)] if boxes else []
+        _, low, high, right, left, _ = best
+        parts = [b for b in boxes if middle(b) <= low], right, left, [b for b in boxes if middle(b) >= high]
+        return [block for part in parts for block in OrderTest.every_cut(part, height, depth + 1)]
+
+    @staticmethod
+    def hard_page(rnd):
+        """Columns far apart, close or overlapping, with short, missing, uneven and torn lines, and headings and strays over them."""
+        count, rows, width, gap = rnd.randint(2, 4), rnd.randint(5, 14), rnd.choice((200, 300, 420)), rnd.choice((-8, -3, 0, 6, 14, 18, 30, 60))
+        shake, missing, out = rnd.choice((0, 0, 2, 4)), rnd.choice((0, 0, 0, 0.2)), []
+
+        def add(x0, y0, x1):
+            out.append([x0 + rnd.uniform(-shake, shake), y0 + rnd.uniform(-shake, shake), x1 + rnd.uniform(-shake, shake), y0 + 30])
+
+        for column in range(count):
+            right, down = column * (width + gap) + width, rnd.choice((0, 0, 7, 15))
+            for row in range(rows):
+                if rnd.random() < missing:
+                    continue
+                left = right - width + rnd.choice((0, 0, 0, rnd.uniform(0, 0.8 * width)))
+                if rnd.random() < 0.12:  # one line that the detector found in two pieces
+                    torn = (left + right) / 2
+                    add(left, down + 40 * row, torn)
+                    add(torn + rnd.choice((2, 10, 40)), down + 40 * row, right)
+                else:
+                    add(left, down + 40 * row, right)
+        for _ in range(rnd.choice((0, 0, 0, 1, 3))):
+            left = rnd.uniform(0, 0.8 * count * width)
+            add(left, rnd.choice((40 * rnd.randrange(rows), rnd.uniform(-60, 40 * rows))), left + rnd.uniform(20, count * width))
+        rnd.shuffle(out)
+        return [[*box, name] for name, box in enumerate(out)]
+
+    def test_the_search_from_place_to_place_cuts_where_looking_at_every_box_does(self):
+        rnd, cut = random.Random(913), 0
+        for page in range(150):
+            boxes, height = self.hard_page(rnd), rnd.choice((30, 30, 24.5, 0))
+            with self.subTest(page=page):
+                names = [[[[box[4] for box in row] for row in block] for block in found]
+                         for found in (pieces._blocks(boxes, height, 0), self.every_cut(boxes, height))]
+                self.assertEqual(*names)
+                cut += len(names[0]) > 1
+        self.assertGreater(cut, 30)  # the pages are hard, and still many of them have columns
+
+    def test_the_sweep_gives_each_place_the_boxes_there(self):
+        rnd = random.Random(7)
+        for page in range(40):
+            boxes = self.hard_page(rnd)
+            down = sorted(range(len(boxes)), key=lambda i: boxes[i][1] + boxes[i][3])
+            for reach, slack in ((15, 1e-6), (0.0, 0.0)):
+                places = sorted({b[2] + reach for b in boxes} | {b[0] - reach for b in boxes})
+                for x, touching, on_left in pieces._sweep(boxes, down, places, reach, slack):
+                    self.assertEqual(touching, {i for i, b in enumerate(boxes) if b[0] < x + reach - slack and b[2] > x - reach + slack})
+                    self.assertEqual(list(on_left), [boxes[i][0] + boxes[i][2] < 2 * x for i in down])
 
     def names(self, found, rtl=True):
         return ["".join(str(item) + " " for row in block for item in row).strip() for block in pieces.in_order(found, rtl)]
