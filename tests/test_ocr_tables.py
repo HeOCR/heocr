@@ -1008,14 +1008,14 @@ class ImageRulingsTest(unittest.TestCase):
         self.assertEqual(cell_window(page, box, scale, whole=True), (48, 48, 232, 112))
         draw.rectangle((100, 80, 104, 114), fill=0)  # the tail of a letter
         self.assertEqual(cell_window(page, box, scale), (48, 48, 232, 112))
-        self.assertEqual(cell_window(page, box, scale, whole=True), (48, 48, 232, 115))
+        self.assertEqual(cell_window(page, box, scale, whole=True), (48, 48, 232, 116))
         draw.rectangle((140, 45, 144, 70), fill=0)  # one that rises
         draw.rectangle((200, 60, 234, 64), fill=0)  # one at the side
         draw.rectangle((45, 90, 80, 94), fill=0)
-        self.assertEqual(cell_window(page, box, scale, whole=True), (45, 45, 235, 115))
+        self.assertEqual(cell_window(page, box, scale, whole=True), (44, 44, 236, 116))
         draw.rectangle((160, 80, 164, 121), fill=0)  # one that touches the cell's line, which stays out
-        self.assertEqual(cell_window(page, box, scale, whole=True), (45, 45, 235, 118))
-        self.assertEqual(cell_crop(page, box, scale, whole=True).size, (190, 73))
+        self.assertEqual(cell_window(page, box, scale, whole=True), (44, 44, 236, 118))
+        self.assertEqual(cell_crop(page, box, scale, whole=True).size, (192, 74))
         draw.rectangle((48, 108, 231, 113), fill=0)  # an underline on the crop's edge is no letter
         self.assertEqual(cell_window(page, box, scale, whole=True)[3], 112)
 
@@ -1031,7 +1031,7 @@ class ImageRulingsTest(unittest.TestCase):
         self.assertEqual(cell_window(page, box, 4.0), inside)
         self.assertEqual(cell_window(page, box, 4.0, whole=True), inside)
         draw.rectangle((150, 290, 154, 315), fill=0)
-        self.assertEqual(cell_window(page, box, 4.0, whole=True), (56, 88, 232, 316))
+        self.assertEqual(cell_window(page, box, 4.0, whole=True), (56, 88, 232, 317))
 
     def test_isolated_cell_crop_keeps_faint_marks_and_adds_paper_margin(self) -> None:
         from PIL import Image, ImageDraw

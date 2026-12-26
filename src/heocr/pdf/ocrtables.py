@@ -494,8 +494,8 @@ def _dark_runs(row):
 
 
 def _cut_strokes(rows, back, far: int) -> int:
-    """How many rows after the first the letters on the first row still reach: "ן" low in its cell. A line of the table
-    ends them: ink longer than ``far`` pixels, or than most of the row. ``back``: the rows from the first one inwards."""
+    """How many rows after the first the letters on the first row still reach, with the soft edge of the last one: "ן" low
+    in its cell. A line of the table ends them: ink longer than ``far`` pixels, or than most of the row. ``back``: the rows from the first one inwards."""
     rows = list(rows)
     if not rows:
         return 0
@@ -513,11 +513,15 @@ def _cut_strokes(rows, back, far: int) -> int:
     if lines and depth >= far:
         reach = 2 + far // 20  # a line may lean a little on its way
         strokes = [(a, b) for a, b in strokes if not any(a - reach <= end and start <= b + reach for start, end in lines)]
+        if not strokes:
+            return 0
     for y, row in enumerate(rows[1:], 1):
         runs = _dark_runs(row)
         strokes = [run for run in runs if any(run[0] <= end and start <= run[1] for start, end in strokes)]
-        if not strokes or any(end - start > longest for start, end in runs):
+        if any(end - start > longest for start, end in runs):
             return y - 1
+        if not strokes:
+            return y  # with the letter's soft edge
     return len(rows) - 1
 
 
