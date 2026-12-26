@@ -72,6 +72,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `route_unavailable`, `ocr_failed`, `ocr_call_failed` | A required route or OCR call failed; inspect `unread` and retry. |
 | `ocr_short_for_ink`, `table_cells_ink_unread`, `coverage_mismatch` | Detected ink, text found on a photo, or layer characters may be missing from output; review the page and `unread`. |
 | `render_dpi_reduced`, `deskewed`, `ocr_rest_blank` | OCR render resolution was reduced, image deskewed, or the non-table remainder found blank; check image and resulting text. |
+| `ocr_list_numbers_read` | The numbers of a list stood in a column of their own on a scan. Each was read by itself and put before its item ("2. ..."). |
 | `ocr_short_text_recovered`, `ocr_short_text_unread` | Short pieces of a scan's text that the page layout had left out were read by themselves, or look like text and could not be read; look at the boxes in `unread`. |
 | `dpi_assumed`, `image_downscaled` | Image DPI was assumed or the image downscaled; check OCR and coordinates. With `dpi_from_paper_size` too, the DPI is the one at which the image is an A4 or Letter sheet. |
 | `page_size_corrected` | The PDF's stated page size could not be right; sizes and boxes are in a plausible one. Scale the boxes by `signals.page_size_corrected.stated_size` to draw them on the original. |
@@ -122,7 +123,6 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `number_not_numeric`, `number_format_unknown` | Numeric value or format could not be interpreted; verify the original. |
 | `nested_table`, `image_not_read`, `hidden_text_dropped`, `white_text_dropped` | Nested or hidden content was flattened or omitted; inspect the source. |
 | `ocr_failed`, `ocr_empty_with_ink`, `faint_ink_read` | OCR failed, found no text despite ink, or read faint ink; verify the cell. |
-| `ocr_list_numbers_read` | The numbers of a list stood in a column of their own on a scan. Each was read by itself and put before its item ("2. ..."). |
 | `layer_empty_with_ink`, `empty_no_ink` (table flag `table_cell_ink_unread`) | In a ruled grid found in the image of a page under an OCR layer, an empty cell has ink the layer has no text for (verify it; `unread` lists each such cell with its box), or is blank paper. A printed 0 is text, never empty. |
 | `redaction_box` on a cell (table flag `table_cell_redacted`) | The cell is blacked out in the image. With no text, report it as redacted, never as blank or missing; do not try to read it. With text, only part of the cell is covered. |
 | `table_cell_unconfirmed`, `table_cell_sign_unconfirmed`, `table_cell_garbled`, `table_cell_not_a_number` | OCR cell readings are uncertain, garbled, or nonnumeric in a numeric column; inspect `readings`, `unread`, and source. |
