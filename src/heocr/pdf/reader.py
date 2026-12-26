@@ -5716,7 +5716,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if split_crops:
             flags = flags + ["ocr_gutter_reread"]
             signals["ocr_gutter_reread"] = split_crops
-    if (doc._rtl and doc.options.get("repairs", True) and numbers is not None and numbers.lang == "eng" and numbers is not engine
+    if (doc._rtl and doc.options.get("repairs", True) and getattr(numbers, "lang", "") == "eng" and numbers is not engine
+            and settings.get("capture_type") not in ("phone", "iphone", "pixel")
             and not (doc._photo or camera_jpeg or doc._handwriting or page_failed or historical or _line_model_reads(doc) or time_up(doc))):
         from heocr.ocr import note_marks
 
