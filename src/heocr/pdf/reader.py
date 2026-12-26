@@ -698,7 +698,7 @@ def document_is_rtl(pdf, limit: int | None = None, reads_rtl: bool = False) -> b
 
 
 # The words that running text in Latin letters is full of, in the languages of most scans: 5% to 30% of its words of three
-# letters or more, and under 1% of what an engine without Hebrew makes of Hebrew print (19 books, archive.org, 12-26).
+# letters or more, and on most pages under 2% of what an engine without Hebrew makes of Hebrew print (83 books, archive.org, 12-26).
 COMMON_LATIN_WORDS = frozenset("""
     the and that for with was this from are which not have his but had they were been their you all
     der die und das den von ist mit nicht dem auf ein eine sich auch als des les une est que dans pour qui par sur pas
@@ -1274,7 +1274,7 @@ def _read_pdf(body: bytes, doc: Document) -> None:
                     with closing(pdf[index]) as page:
                         if not doc.options.get("force_ocr"):
                             with closing(page.get_textpage()) as text:
-                                if text.count_chars():
+                                if text.count_chars() and not _layer_of_another_script(page, text):
                                     return None
                         return pointed_hint.preview_pdf(page, pointed_hint.EDGE)
                 except (pdfium.PdfiumError, MemoryError) as exc:
@@ -3654,7 +3654,7 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
         veto = signals.get("hw_page_auto", {}).get("veto")
         diagnostics[index] = probe(image, scale)
         diagnostics[index].update(enabled=int(notebook is not None), form=int(match is not None),
-                                  scan_layer=int(scan_layer), nc=int(bool(doc._handwriting_nc)), tried=0,
+                                  scan_layer=int(scan_layer or signals.get("invisible_share", 0) >= INVISIBLE_SHARE), nc=int(bool(doc._handwriting_nc)), tried=0,
                                   code=int(veto == "code"), code_unavailable=int(veto == "code_check_unavailable"))
     # A wide space in the writing can make notebook rules look like table
     # rows. Check before a table reading vetoes all handwriting hypotheses.
