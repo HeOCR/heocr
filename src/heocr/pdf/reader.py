@@ -5470,6 +5470,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     # Paper that has yellowed unevenly looks like a photo by its light. A PDF page that is not read as a photo is searched for lost
     # lines all the same: nothing else would look for them.
     lines_checked = (page is not None and scanned or page is None and not by_camera) and extend_recovery and not doc._photo
+    typical = None  # how high the page's words are by its own reading, where lines were added to it
     if (recovery_eligible and lines_checked and engine.psm == 3
             and _ordinary_reading(doc) and not page_failed and not time_up(doc)):
         # Whole lines Tesseract's layout passed over, pointed print's above all, where the photo reader's detector sees them.
@@ -5482,6 +5483,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             result, fragments = ocrfound.without_fragments(before_found, result, lines_unread + around)
             lines_unread += fragments
         if result.lines != before_found.lines:
+            # Short pieces of text are cut out by the height of the page's words. With the added lines counted in, a piece could be cut
+            # otherwise, read as nothing and lost without a word.
+            typical = ocrspots.word_height(gray, before_found)
             known = {id(line) for line in before_found.lines}
             skipped_lines = sum(id(line) not in known for line in result.lines)
             short, outside_share = short_for_ink(gray, result)
@@ -5493,7 +5497,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     mostly_unread = not result.lines or short and round(outside_share, 2) >= PLAIN_REREAD_INK
     if (extend_recovery and doc._rtl and engine.psm == 3 and _ordinary_reading(doc) and not page_failed
             and not by_camera):
-        recovered = ocrspots.recover(engine, lambda: _second_model(doc), gray, result, spot_tables, stop=lambda: time_up(doc), whole=taken, places=places)
+        recovered = ocrspots.recover(engine, lambda: _second_model(doc), gray, result, spot_tables, stop=lambda: time_up(doc), whole=taken, places=places,
+                                     typical=typical)
         spots_read, spots_unread = len(recovered.added), recovered.unread
         letters_added = sum(_letters_digits(text) for text in recovered.added)
         if spots_read:

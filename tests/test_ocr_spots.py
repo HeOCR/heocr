@@ -71,6 +71,15 @@ class FindTest(unittest.TestCase):
             self.assertAlmostEqual(found, drawn, delta=3)
         self.assertEqual(spot.marks, 2)
 
+    def test_the_height_of_the_words_can_be_given(self) -> None:
+        image, _, result = page()
+        spot, = find(image, result).spots
+        given, = find(image, result, typical=spot.height + 3).spots
+        self.assertEqual(given.height, spot.height + 3)
+        with mock.patch("heocr.pdf.ocrspots.find", wraps=find) as looked:
+            recover(Reader(("12", 96)), lambda: None, image, result, typical=spot.height + 3)
+        self.assertEqual(looked.call_args.args[3], spot.height + 3)
+
     def test_a_page_read_whole_has_none(self) -> None:
         image, _, result = page(read=range(6))
         self.assertEqual(find(image, result).spots, [])

@@ -232,6 +232,32 @@ class OcrRouteTest(unittest.TestCase):
                     self.assertEqual((doc.pages[0].coverage["ocr_line_unread"], doc.pages[0].coverage["status"]), (1, "partial"))
                 self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    def test_short_text_is_looked_for_by_the_height_of_the_words_without_the_added_lines(self) -> None:
+        # Short pieces of text are cut out by it: with another height, a piece reported before could be lost without a word.
+        from dataclasses import replace
+
+        from heocr.pdf import ocrfound, ocrspots
+
+        seen = {}
+
+        def one_more(engine, find, image, result, dpi, stop=None, line_reader=None, unread=None):
+            seen["before"] = result
+            first = result.lines[0]
+            box = [300, 1500, 1500, 1700]
+            return replace(result, lines=[*result.lines, replace(first, bbox=box, words=[replace(w, bbox=box) for w in first.words])])
+
+        page = PdfPage(images=FULL_PAGE)
+        for added in (True, False):
+            with self.subTest(added=added), \
+                    mock.patch.object(ocrfound, "recover_found_lines", side_effect=one_more if added else lambda engine, find, image, result, dpi, **_: result), \
+                    mock.patch.object(ocrfound, "without_fragments", side_effect=lambda before, result, unread: (result, [])), \
+                    mock.patch.object(ocrspots, "word_height", return_value=17.5) as measured, \
+                    mock.patch.object(ocrspots, "recover", wraps=ocrspots.recover) as short:
+                heocr.extract(make_pdf([page, PdfPage(lines=lines_block(HEBREW))]), tesseract=FAKE)
+                self.assertEqual([call.kwargs["typical"] for call in short.call_args_list], [17.5 if added else None])
+                if added:
+                    self.assertIs(measured.call_args_list[0].args[1], seen["before"])
+
     def test_foreign_ocr_layer_is_ignored_and_reread(self) -> None:
         garbage = [TextLine(t, 50, 780 - 18 * i, rtl=False) for i, t in enumerate(["CMLL LLIL NNOI", "IJLL CMMI LLOO", "NLLI CMLL"])]
         doc = heocr.extract(make_pdf([PdfPage(lines=garbage, invisible=True, images=FULL_PAGE)]), tesseract=FAKE)
