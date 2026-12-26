@@ -7,7 +7,9 @@ from itertools import accumulate, groupby
 from math import ceil, floor
 import re
 from statistics import mean, median
+from types import SimpleNamespace
 
+import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from heocr.ocr.regions import paper_level
@@ -24,6 +26,16 @@ MAX_BANDS = 12
 THUMBNAIL = 1300
 BODY_MARGIN = 0.085
 MIN_MEAN_CONFIDENCE = 77
+MIN_LETTERS = 6  # Hebrew letters a strip of ink must read as to be a line of text
+RUN_MARKS, RUN_LETTERS = 4, 3  # marks a row of ink needs to be read, and Hebrew letters it must read as to be reported
+RAW_LINE = 13  # Tesseract's page mode for a cut that is one line
+LETTERS_TO_MARKS = .4  # Hebrew letters a row reads as, at least, for each of its marks
+MARK_PX = 32  # the height of a line on the copy of the page its rows are looked for on
+WORD = 12  # of the height of a line: the widest mark, a word whose letters touch
+RUN_GAP = 1.5  # of the height of a line: the widest space between two words of a row
+LARGE = 4  # times the height of the page's lines: the largest title that is looked for
+MAX_ROWS = 40  # rows of ink that are read on a page
+PALE = .65  # of the contrast of the page's print: paler ink shows through from the other side of the paper
 LINE_READER_SURE = 0.80  # the line reader's confidence that takes a band Tesseract is unsure of (DEV, 12-10)
 _HEBREW = re.compile(r"[\u05d0-\u05ea]")
 
@@ -33,8 +45,25 @@ def _intersects(a, b):
 
 
 def _foreground(gray, window):
-    background = gray.filter(ImageFilter.MaxFilter(window)).filter(ImageFilter.MinFilter(window))
-    return ImageChops.subtract(background, gray)
+    """How much darker each pixel is than the paper around it: the page closed by a square as wide as ``window``."""
+    background = np.asarray(gray)
+    if not background.size:
+        return gray.copy()
+    for darker in (np.maximum, np.minimum):
+        for axis in (0, 1):  # a square is a row of columns
+            background = _widest(background, window // 2, axis, darker)
+    return ImageChops.subtract(Image.fromarray(background), gray)
+
+
+def _widest(levels, reach, axis, pick):
+    """``pick`` of every pixel and its neighbours up to ``reach`` away along ``axis``. The window is doubled until it is wide enough."""
+    levels = np.moveaxis(np.pad(levels, [(reach, reach) if i == axis else (0, 0) for i in (0, 1)], mode="edge"), axis, 0)
+    wide, full = 1, 2 * reach + 1
+    while wide < full:
+        step = min(wide, full - wide)
+        levels = pick(levels[:-step], levels[step:])
+        wide += step
+    return np.ascontiguousarray(np.moveaxis(levels, 0, axis))
 
 
 def _mask(gray, native, typical, *, preview_size=THUMBNAIL):
@@ -62,14 +91,14 @@ def _mask(gray, native, typical, *, preview_size=THUMBNAIL):
     return mask, sx, sy
 
 
-def _glyphs(mask, height):
+def _glyphs(mask, height, margin=BODY_MARGIN, widest=1.5):
     boxes = []
     for outline in _outlines(mask):
         xs, ys = zip(*outline)
         x0, x1, y0, y1 = min(xs), max(xs) + 1, min(ys), max(ys) + 1
-        if not BODY_MARGIN * mask.height < y0 < y1 < (1 - BODY_MARGIN) * mask.height:
+        if not margin * mask.height <= y0 < y1 <= (1 - margin) * mask.height:
             continue
-        if .28 * height <= y1 - y0 <= 1.45 * height and 2 <= x1 - x0 <= 1.5 * height:
+        if .28 * height <= y1 - y0 <= 1.45 * height and 2 <= x1 - x0 <= widest * height:
             boxes.append((x0, y0, x1, y1))
     return boxes
 
@@ -114,7 +143,7 @@ def _read(engine, gray, box, dpi, paper, border, sure=None):
     if len(result.lines) != 1:
         return None
     line, = result.lines
-    if len(line.words) < 3 or len(_HEBREW.findall(line.text)) < 6:
+    if len(line.words) < 3 or len(_HEBREW.findall(line.text)) < MIN_LETTERS:
         return None
     if mean(word.confidence for word in line.words) < MIN_MEAN_CONFIDENCE and not (sure is not None and sure(crop)):
         return None
@@ -159,7 +188,7 @@ def recover_pixel_lines(engine, gray, result, scale, outside_share, stop=lambda:
                 except Exception:  # a reader failure leaves Tesseract's gate as it was
                     reading = None
                 vouched["band"] = (reading is not None and reading.confidence is not None
-                                   and reading.confidence >= LINE_READER_SURE and len(_HEBREW.findall(reading.text)) >= 6)
+                                   and reading.confidence >= LINE_READER_SURE and len(_HEBREW.findall(reading.text)) >= MIN_LETTERS)
             return vouched["band"]
     native = result.lines
     shaded_only = outside_share < MIN_UNCOVERED_INK
@@ -227,3 +256,122 @@ def recover_pixel_lines(engine, gray, result, scale, outside_share, stop=lambda:
         lines.append(line)
     lines.extend(sorted(insertions.get(len(native), ()), key=lambda extra: extra.bbox[1]))
     return OcrResult(lines)
+
+
+
+def ink_rows(gray, lines, boxes) -> list[tuple[list[float], int]]:
+    """The boxes, and the numbers of marks, of rows of marks as high as letters that no line of ``lines`` and none of ``boxes`` (tables, places already
+    reported) covers: whole lines, the rest of a line of which a part was read, and titles in letters up to ``LARGE`` times the
+    height of the page's lines. Ink much paler than the page's print is left out: it shows through from the other side of the paper.
+    Nothing is read here: a row may be a drawing."""
+    if len(lines) < 2:
+        return []
+    typical = median(line.bbox[3] - line.bbox[1] for line in lines)
+    if not .005 * gray.height <= typical <= .06 * gray.height:
+        return []
+    covered = [line.bbox for line in lines] + [list(box) for box in boxes]
+    rows, print_contrast = [], None
+    for size in (1, LARGE ** .5, LARGE):
+        height = typical * size
+        if height > .12 * gray.height:
+            break
+        mask, sx, sy = _mask(gray, [SimpleNamespace(bbox=box) for box in covered + [box for box, _ in rows]], height, preview_size=round(max(gray.size) * min(1, MARK_PX / height)))
+        if mask.histogram()[0] > .24 * mask.width * mask.height:
+            break
+        ink = mask
+        mask = mask.filter(ImageFilter.MinFilter(3))  # thin print falls apart into bits: they are one letter again
+        for (a, b, c, d), marks in _runs_of(_glyphs(mask, height * sy, margin=0, widest=WORD), height * sy):
+            box = [max(0, floor(a / sx) - 3), max(0, floor(b / sy - .16 * height)),
+                   min(gray.width, ceil(c / sx) + 3), min(gray.height, ceil(d / sy + .16 * height))]
+            if _share_covered(box, covered) > .5:
+                continue
+            if print_contrast is None:
+                _, print_contrast = _print_mask(gray, lines)
+            if _contrast(gray, ink, box) >= PALE * print_contrast:
+                rows.append((box, marks))
+    return rows
+
+
+def _contrast(gray, mask, box) -> float:
+    """How much darker than the paper the ink of ``mask`` is inside ``box`` (page pixels), in levels; 0 without ink."""
+    sx, sy = mask.width / gray.width, mask.height / gray.height
+    part = (max(0, floor(box[0] * sx)), max(0, floor(box[1] * sy)), min(mask.width, ceil(box[2] * sx)), min(mask.height, ceil(box[3] * sy)))
+    if part[0] >= part[2] or part[1] >= part[3]:
+        return 0
+    levels = gray.resize((part[2] - part[0], part[3] - part[1]), Image.Resampling.BOX,
+                         box=(part[0] / sx, part[1] / sy, min(gray.width, part[2] / sx), min(gray.height, part[3] / sy)))
+    ink = levels.histogram(ImageOps.invert(mask.crop(part)))
+    return _level(levels.histogram(), .8) - _level(ink, .5) if any(ink) else 0
+
+
+def _level(histogram, share) -> int:
+    """The level that ``share`` of the pixels do not exceed."""
+    need = share * sum(histogram)
+    return next(level for level, count in enumerate(accumulate(histogram)) if count >= need)
+
+
+def _print_mask(gray, lines):
+    """The ink of the whole page, and how much darker than the paper the page's own print is: the middle one of its lines."""
+    typical = median(line.bbox[3] - line.bbox[1] for line in lines)
+    mask, _, _ = _mask(gray, [], typical, preview_size=round(max(gray.size) * min(1, MARK_PX / typical)))
+    return mask, median(_contrast(gray, mask, line.bbox) for line in lines)
+
+
+def without_pale(gray, lines, boxes) -> list[list[float]]:
+    """Those of ``boxes`` whose ink is about as dark as the page's print."""
+    if not boxes or len(lines) < 2:
+        return boxes
+    mask, contrast = _print_mask(gray, lines)
+    return [box for box in boxes if _contrast(gray, mask, box) >= PALE * contrast]
+
+
+def _share_covered(box, covered) -> float:
+    """The widest part of ``box`` that one of ``covered`` runs through at its middle, as a share of its width."""
+    middle = (box[1] + box[3]) / 2
+    return max((min(right, box[2]) - max(left, box[0]) for left, top, right, bottom in covered if top <= middle <= bottom), default=0) / (box[2] - box[0])
+
+
+def _runs_of(marks, height):
+    """Marks that stand side by side, a word's space apart at most, as boxes with their number: at least ``RUN_MARKS`` of them.
+    Letters that touch are one mark, which counts for as many as its width holds."""
+    runs = []
+    for mark in sorted(marks):
+        for run in reversed(runs):
+            last = run[-1]
+            level = min(mark[3], last[3]) - max(mark[1], last[1])
+            if mark[0] - max(m[2] for m in run[-3:]) <= RUN_GAP * height and level >= .4 * min(mark[3] - mark[1], last[3] - last[1]):
+                run.append(mark)
+                break
+        else:
+            runs.append([mark])
+    for run in runs:
+        x0, y0, x1, y1 = (f(m[i] for m in run) for i, f in enumerate((min, min, max, max)))
+        count = sum(max(1, round((m[2] - m[0]) / (.6 * height))) for m in run)
+        if count >= RUN_MARKS and x1 - x0 >= height and y1 - y0 <= 1.8 * height:
+            yield (x0, y0, x1, y1), count
+
+
+def uncovered_lines(engine, gray, lines, boxes, dpi, stop=lambda: False) -> list[list[float]]:
+    """The rows of ``ink_rows`` that read as Hebrew when they are cut out: text that was lost.
+
+    The last look at a page, whatever steps came before it. A row is only reported, so one reading is enough, sure or not. It is
+    read as one line whatever is on it (``RAW_LINE``): Tesseract's own look for a line in a strip finds none in many a strip of
+    pointed print. A drawing read so gives a letter or two for all its marks, and text about one for each."""
+    if engine.psm != 3 or stop():
+        return []
+    rows = sorted(ink_rows(gray, lines, boxes), key=lambda row: row[0][0] - row[0][2])[:MAX_ROWS]
+    if not rows or stop():
+        return []
+    strips = []
+    for box, _ in rows:
+        strip = gray.crop(box)
+        strips.append(ImageOps.expand(strip, border=10, fill=_level(strip.histogram(), .8)))
+    try:
+        readings = engine.recognize_batch(strips, dpi, psm=RAW_LINE)
+    except OcrUnavailable:
+        return []
+    if len(readings) != len(rows):
+        return []  # no telling which reading is whose
+    found = [box for (box, marks), reading in zip(rows, readings, strict=True)
+             if sum(len(_HEBREW.findall(line.text)) for line in reading.lines) >= max(RUN_LETTERS, LETTERS_TO_MARKS * marks)]
+    return sorted(found, key=lambda box: (box[1], -box[2]))

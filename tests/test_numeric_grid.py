@@ -145,6 +145,7 @@ class NumericGridTest(unittest.TestCase):
                     return rows(stamped if ring.getextrema()[0] < 200 else clean)
 
                 engine.recognize.side_effect = recognize
+                engine.recognize_batch.return_value = []  # the last look for lost lines
                 with patch("heocr.pdf.reader.engine_for", return_value=engine), \
                      patch("heocr.pdf.numeric_grid.candidate", return_value=True), \
                      patch("heocr.pdf.scantables.page_boxes", return_value=[]), \
