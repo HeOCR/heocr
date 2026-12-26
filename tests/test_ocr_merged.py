@@ -2,8 +2,10 @@ import unittest
 
 from PIL import Image, ImageDraw
 
+from heocr.contract import Block, Line
+from heocr.ocr.crnn import LineReading
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
-from heocr.pdf.ocrmerged import separate
+from heocr.pdf.ocrmerged import find, separate
 
 HEIGHT = 30
 LEAN = .012  # the page leans so much, down to the right
@@ -64,36 +66,67 @@ class MergedRowsTest(unittest.TestCase):
             words.append(word("מילה", (x1 - 98, y - 2, x1 + 3, y + HEIGHT)))
         return words
 
-    def separate(self, engine, **options):
-        return separate(engine, self.page, OcrResult(self.lines), 300, **options)
+    def separate(self, engine, tail=None, **options):
+        """The page's finished lines, with ``tail`` for the merged line's text beside the run, and what the step did to them."""
+        result = OcrResult(self.lines)
+        self.finished = [Line(l.text, [v * 72 / 300 for v in l.bbox]) for l in self.lines]
+        self.finished[2].text = "גדנרא נדנה " + (tail or " ".join(w.text for w in self.kept))
+        self.block = Block("text", "\n".join(l.text for l in self.finished), source="ocr", lines=list(self.finished))
+        self.before = [l.text for l in self.finished]
+        records = {id(l): reading for l, reading in zip(self.finished, self.lines)}
+        return separate(engine, self.page, find(self.page, result), [self.block], records, 300, **options)
+
+    def texts(self):
+        self.assertEqual(self.block.text, "\n".join(l.text for l in self.block.lines))
+        return [l.text for l in self.block.lines]
 
     def test_each_row_is_read_by_itself(self):
         engine = Engine("ותשב התער נדנה", "ויהי השלום לא")
         done = self.separate(engine)
-        self.assertEqual((done.lines, done.unread, len(engine.crops)), (1, [], 2))
-        self.assertEqual(len(done.result.lines), len(self.lines) + 1)
-        self.assertEqual([l.text for l in done.result.lines[2:4]],
-                         ["ותשב התער נדנה", "ויהי השלום לא " + " ".join(["מילה"] * 6)])
-        upper, lower = done.result.lines[2:4]
-        self.assertLess(upper.bbox[3] - upper.bbox[1], 1.3 * PITCH)  # the merged words were two rows high
-        self.assertEqual(lower.words[3:], self.kept)  # what was read well is not read again
-        self.assertLess(upper.words[0].bbox[1], lower.words[0].bbox[1])
-        for i in (0, 1, 4, 5):
-            self.assertIn(self.lines[i], done.result.lines)
+        self.assertEqual((done.lines, done.unread, len(engine.crops), len(done.words)), (1, [], 2, 6))
+        self.assertEqual(self.texts(), [*self.before[:2], "ותשב התער נדנה", "ויהי השלום לא " + " ".join(["מילה"] * 6),
+                                        *self.before[3:]])
+        upper, lower = self.block.lines[2:4]
+        self.assertLess(upper.bbox[3] - upper.bbox[1], 1.3 * PITCH * 72 / 300)  # the merged words were two rows high
+        self.assertLess(upper.bbox[1], lower.bbox[1])
+        self.assertIs(lower, self.finished[2])  # the row with the words beside the run keeps what is noted on the line
+        count = [sum(len(w) for text in texts for w in text.split()) for texts in (self.before, self.texts())]
+        self.assertEqual(done.characters, count[1] - count[0])
+
+    def test_words_beside_the_run_keep_their_finished_text(self):
+        """Later steps correct a line's words. What they made of the words outside the overlap stays, letter for letter."""
+        done = self.separate(Engine("ותשב התער נדנה", "ויהי השלום לא"), tail="מילת מילה, מולה מילה 1828 מילה")
+        self.assertEqual(done.lines, 1)
+        self.assertEqual(self.texts()[3], "ויהי השלום לא מילת מילה, מולה מילה 1828 מילה")
+
+    def test_a_finished_line_that_does_not_match_is_left(self):
+        for tail in ("שונה לגמרי כאן", "ארבע אחרות שם פה כן לא"):
+            done = self.separate(Engine("ותשב התער נדנה", "ויהי השלום לא"), tail=tail)
+            self.assertEqual((self.texts(), done.lines, len(done.unread)), (self.before, 0, 1))
+
+    def test_the_line_model_gives_the_letters(self):
+        class Reader:
+            texts = ["ותשב התער נדנה.", "ויהי השלום"]
+
+            def read_many(self, crops):
+                return [LineReading(self.texts.pop(0)) for _ in crops]
+
+        self.separate(Engine("ותשב התער גדנה", "ויטי השלום לא"), reader=Reader())
+        self.assertEqual(self.texts()[2:4], ["ותשב התער נדנה.", "ויהי השלום לא " + " ".join(["מילה"] * 6)])
 
     def test_rows_not_read_surely_are_reported(self):
         rows = "ותשב התער נדנה", "ויהי השלום לא"
         for engine in (Engine(*rows, confidence=30.0), Engine(rows[0]), Engine("7 .", rows[1])):
             done = self.separate(engine)
-            self.assertEqual((done.result.lines, done.lines, len(done.unread)), (self.lines, 0, 1))
+            self.assertEqual((self.texts(), done.lines, len(done.unread)), (self.before, 0, 1))
             x0, y0, x1, y1 = done.unread[0]
             self.assertEqual((x0, x1), (self.nonsense[-1].bbox[0], self.nonsense[0].bbox[2]))
             self.assertLessEqual(y1 - y0, 2.6 * PITCH)
 
     def test_a_row_that_another_line_holds_is_not_lost(self):
-        self.lines.insert(2, line(*self.row(2, last=3)))
+        self.lines.append(line(*self.row(2, last=3)))
         done = self.separate(Engine())
-        self.assertEqual((done.result.lines, done.unread), (self.lines, []))
+        self.assertEqual((self.texts(), done.unread), (self.before, []))
 
     def test_a_run_does_not_reach_over_a_wide_gap(self):
         far = word("ם", (20, self.nonsense[0].bbox[1], 60, self.nonsense[0].bbox[3]), 9.0)
@@ -109,7 +142,7 @@ class MergedRowsTest(unittest.TestCase):
     def untouched(self):
         engine = Engine()
         done = self.separate(engine)
-        self.assertEqual((done.result.lines, done.unread, engine.crops), (self.lines, [], []))
+        self.assertEqual((self.texts(), done.unread, engine.crops), (self.before, [], []))
 
     def test_high_words_that_were_read_are_left(self):
         for w in self.nonsense:

@@ -84,10 +84,8 @@ class OcrRouteTest(unittest.TestCase):
 
         scan = make_pdf([PdfPage(images=FULL_PAGE, image_gray=0xFF)])
 
-        def separated(engine, image, result, dpi, stop):
-            return Separated(result, 2, [[300.0, 200.0, 900.0, 290.0]])
-
-        with mock.patch("heocr.pdf.reader.separate_rows", separated):
+        done = Separated(lines=2, characters=5, unread=[[300.0, 200.0, 900.0, 290.0]])
+        with mock.patch("heocr.pdf.ocrmerged.separate", return_value=done):
             doc = heocr.extract(scan, tesseract=FAKE, ocr_model="heb")
         page, (unread,) = doc.pages[0], doc.unread
         self.assertEqual((unread.scope, unread.reason, [round(v) for v in unread.bbox]), ("line", "ocr_line_unread", [72, 48, 216, 70]))
