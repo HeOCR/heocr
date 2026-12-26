@@ -26,6 +26,14 @@ THUMBNAIL = 1300
 BODY_MARGIN = 0.085
 MIN_MEAN_CONFIDENCE = 77
 MIN_LETTERS = 6  # Hebrew letters a strip of ink must read as to be a line of text
+RUN_MARKS, RUN_LETTERS = 4, 3  # marks a row of ink needs to be read, and Hebrew letters it must read as to be reported
+RAW_LINE = 13  # Tesseract's page mode for a cut that is one line
+LETTERS_TO_MARKS = .4  # Hebrew letters a row reads as, at least, for each of its marks
+MARK_PX = 32  # the height of a line on the copy of the page its rows are looked for on
+WORD = 12  # of the height of a line: the widest mark, a word whose letters touch
+RUN_GAP = 1.5  # of the height of a line: the widest space between two words of a row
+LARGE = 4  # times the height of the page's lines: the largest title that is looked for
+MAX_ROWS = 40  # rows of ink that are read on a page
 LINE_READER_SURE = 0.80  # the line reader's confidence that takes a band Tesseract is unsure of (DEV, 12-10)
 _HEBREW = re.compile(r"[\u05d0-\u05ea]")
 
@@ -35,7 +43,10 @@ def _intersects(a, b):
 
 
 def _foreground(gray, window):
-    background = gray.filter(ImageFilter.MaxFilter(window)).filter(ImageFilter.MinFilter(window))
+    background = gray
+    for smallest in (ImageFilter.MaxFilter(3), ImageFilter.MinFilter(3)):
+        for _ in range(window // 2):  # the same as one filter as wide as the window, whose time grows with its area
+            background = background.filter(smallest)
     return ImageChops.subtract(background, gray)
 
 
@@ -64,14 +75,14 @@ def _mask(gray, native, typical, *, preview_size=THUMBNAIL):
     return mask, sx, sy
 
 
-def _glyphs(mask, height):
+def _glyphs(mask, height, margin=BODY_MARGIN, widest=1.5):
     boxes = []
     for outline in _outlines(mask):
         xs, ys = zip(*outline)
         x0, x1, y0, y1 = min(xs), max(xs) + 1, min(ys), max(ys) + 1
-        if not BODY_MARGIN * mask.height < y0 < y1 < (1 - BODY_MARGIN) * mask.height:
+        if not margin * mask.height <= y0 < y1 <= (1 - margin) * mask.height:
             continue
-        if .28 * height <= y1 - y0 <= 1.45 * height and 2 <= x1 - x0 <= 1.5 * height:
+        if .28 * height <= y1 - y0 <= 1.45 * height and 2 <= x1 - x0 <= widest * height:
             boxes.append((x0, y0, x1, y1))
     return boxes
 
@@ -231,35 +242,80 @@ def recover_pixel_lines(engine, gray, result, scale, outside_share, stop=lambda:
     return OcrResult(lines)
 
 
-def uncovered_lines(engine, gray, lines, boxes, dpi, stop=lambda: False) -> list[list[float]]:
-    """The boxes of rows of letters that no line of ``lines`` and none of ``boxes`` (tables, places already reported) covers.
 
-    The last look at a page, whatever steps came before it: a row of ink as high as the page's lines, on one baseline, that reads
-    as Hebrew when it is cut out. It is only reported, so one reading is enough, sure or not; a picture or a stamp gives no words."""
-    if engine.psm != 3 or len(lines) < 2 or stop():
+def ink_rows(gray, lines, boxes) -> list[tuple[list[float], int]]:
+    """The boxes, and the numbers of marks, of rows of marks as high as letters that no line of ``lines`` and none of ``boxes`` (tables, places already
+    reported) covers: whole lines, the rest of a line of which a part was read, and titles in letters up to ``LARGE`` times the
+    height of the page's lines. Nothing is read here: a row may be a drawing."""
+    if len(lines) < 2:
         return []
     typical = median(line.bbox[3] - line.bbox[1] for line in lines)
     if not .005 * gray.height <= typical <= .06 * gray.height:
         return []
     covered = [line.bbox for line in lines] + [list(box) for box in boxes]
-    mask, sx, sy = _mask(gray, [SimpleNamespace(bbox=box) for box in covered], typical)
-    if mask.histogram()[0] > .24 * mask.width * mask.height:
-        return []
     rows = []
-    for a, b, c, d in _bands(_glyphs(mask, typical * sy), typical * sy, .15 * mask.width):
-        box = [max(0, floor(a / sx) - 3), max(0, floor(b / sy - .16 * typical)),
-               min(gray.width, ceil(c / sx) + 3), min(gray.height, ceil(d / sy + .16 * typical))]
-        middle = (box[1] + box[3]) / 2
-        if not any(top <= middle <= bottom and min(right, box[2]) > max(left, box[0]) for left, top, right, bottom in covered):
-            rows.append(box)
-    found = []
-    for box in sorted(rows, key=lambda box: box[0] - box[2])[:MAX_BANDS]:
-        if stop():
+    for size in (1, LARGE ** .5, LARGE):
+        height = typical * size
+        if height > .12 * gray.height:
             break
-        try:
-            reading = engine.recognize(ImageOps.expand(gray.crop(box), border=10, fill=255), dpi=dpi, psm=LINE_PSM)
-        except OcrUnavailable:
-            continue
-        if sum(len(_HEBREW.findall(line.text)) for line in reading.lines) >= MIN_LETTERS:
-            found.append(box)
+        mask, sx, sy = _mask(gray, [SimpleNamespace(bbox=box) for box in covered + [box for box, _ in rows]], height, preview_size=round(max(gray.size) * min(1, MARK_PX / height)))
+        if mask.histogram()[0] > .24 * mask.width * mask.height:
+            break
+        mask = mask.filter(ImageFilter.MinFilter(3))  # thin print falls apart into bits: they are one letter again
+        for (a, b, c, d), marks in _runs_of(_glyphs(mask, height * sy, margin=0, widest=WORD), height * sy):
+            box = [max(0, floor(a / sx) - 3), max(0, floor(b / sy - .16 * height)),
+                   min(gray.width, ceil(c / sx) + 3), min(gray.height, ceil(d / sy + .16 * height))]
+            if _share_covered(box, covered) <= .5:
+                rows.append((box, marks))
+    return rows
+
+
+def _share_covered(box, covered) -> float:
+    """The widest part of ``box`` that one of ``covered`` runs through at its middle, as a share of its width."""
+    middle = (box[1] + box[3]) / 2
+    return max((min(right, box[2]) - max(left, box[0]) for left, top, right, bottom in covered if top <= middle <= bottom), default=0) / (box[2] - box[0])
+
+
+def _runs_of(marks, height):
+    """Marks that stand side by side, a word's space apart at most, as boxes with their number: at least ``RUN_MARKS`` of them.
+    Letters that touch are one mark, which counts for as many as its width holds."""
+    runs = []
+    for mark in sorted(marks):
+        for run in reversed(runs):
+            last = run[-1]
+            level = min(mark[3], last[3]) - max(mark[1], last[1])
+            if mark[0] - max(m[2] for m in run[-3:]) <= RUN_GAP * height and level >= .4 * min(mark[3] - mark[1], last[3] - last[1]):
+                run.append(mark)
+                break
+        else:
+            runs.append([mark])
+    for run in runs:
+        x0, y0, x1, y1 = (f(m[i] for m in run) for i, f in enumerate((min, min, max, max)))
+        count = sum(max(1, round((m[2] - m[0]) / (.6 * height))) for m in run)
+        if count >= RUN_MARKS and x1 - x0 >= height and y1 - y0 <= 1.8 * height:
+            yield (x0, y0, x1, y1), count
+
+
+def uncovered_lines(engine, gray, lines, boxes, dpi, stop=lambda: False) -> list[list[float]]:
+    """The rows of ``ink_rows`` that read as Hebrew when they are cut out: text that was lost.
+
+    The last look at a page, whatever steps came before it. A row is only reported, so one reading is enough, sure or not. It is
+    read as one line whatever is on it (``RAW_LINE``): Tesseract's own look for a line in a strip finds none in many a strip of
+    pointed print. A drawing read so gives a letter or two for all its marks, and text about one for each."""
+    if engine.psm != 3 or stop():
+        return []
+    rows = sorted(ink_rows(gray, lines, boxes), key=lambda row: row[0][0] - row[0][2])[:MAX_ROWS]
+    if not rows or stop():
+        return []
+    strips = []
+    for box, _ in rows:
+        strip = gray.crop(box)
+        paper = next(level for level, count in enumerate(accumulate(strip.histogram())) if count >= .8 * strip.width * strip.height)
+        strips.append(ImageOps.expand(strip, border=10, fill=paper))
+    try:
+        readings = engine.recognize_batch(strips, dpi, psm=RAW_LINE)
+    except OcrUnavailable:
+        return []
+    found = [box for (box, marks), reading in zip(rows, readings, strict=True)
+             if sum(len(_HEBREW.findall(line.text)) for line in reading.lines) >= max(RUN_LETTERS, LETTERS_TO_MARKS * marks)]
     return sorted(found, key=lambda box: (box[1], -box[2]))

@@ -78,7 +78,7 @@ from heocr.pdf.ocrpanels import TextPanels, headed_panels
 from heocr.pdf.ocrrows import (TableRows, lines_left, page_columns, place_column_lists, split_table_sidebar, table_rows, verse_columns,
                                with_header_lines)
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
-from heocr.pdf.ocrpixel import recover_pixel_lines, uncovered_lines
+from heocr.pdf.ocrpixel import ink_rows, recover_pixel_lines, uncovered_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
 from heocr.pdf.ocrlatin import reread_latin_edges, reread_latin_runs
 from heocr.pdf.ocrtables import (
@@ -5478,6 +5478,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                                               stop=lambda: time_up(doc), line_reader=doc._crnn if _line_model_reads(doc) else None,
                                               unread=lines_unread)
         if result is not before_found:
+            around = [box for box, _ in ink_rows(gray, result.lines, lines_unread)]
+            result, fragments = ocrfound.without_fragments(before_found, result, lines_unread + around)
+            lines_unread += fragments
+        if result.lines != before_found.lines:
             known = {id(line) for line in before_found.lines}
             skipped_lines = sum(id(line) not in known for line in result.lines)
             short, outside_share = short_for_ink(gray, result)
@@ -5510,6 +5514,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         # Rows of letters that are still outside everything read or reported: they must not be lost without a word.
         lines_unread += uncovered_lines(engine, gray, result.lines, spot_tables + spots_unread + lines_unread, dpi,
                                         stop=lambda: time_up(doc))
+        lines_unread = ocrfound.joined(lines_unread, [line.bbox for line in result.lines])
     for box in lines_unread:
         doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=index, bbox=[v / scale for v in box],
                                  detail="a line of text that the page layout left out and that could not be read surely"))

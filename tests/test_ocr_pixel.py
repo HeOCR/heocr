@@ -67,32 +67,59 @@ class PixelLineTest(unittest.TestCase):
                 self.assertEqual(result.lines[1].text, self.text)
                 self.assertTrue(248 < result.lines[1].bbox[1] < result.lines[1].bbox[3] < 300)
 
+    def reader(self, text, confidence=20, fails=False):
+        def recognize_batch(images, dpi, psm):
+            self.assertEqual((dpi, psm), (300, 13))
+            if fails:
+                raise OcrUnavailable("no engine")
+            return [OcrResult([line(text, (22, 10, image.width - 22, 20), confidence)] if text else []) for image in images]
+        return type("Reader", (), {"psm": 3, "recognize_batch": staticmethod(recognize_batch)})()
+
     def test_a_row_of_letters_that_nothing_covers_is_reported(self):
         # One lost line of a full page is a few percent of its ink. It is reported however unsure its reading is.
         paint(ImageDraw.Draw(self.gray), 262)
-
-        def reader(text, confidence=20, fails=False):
-            def recognize(image, dpi, psm):
-                self.assertEqual((dpi, psm), (300, 7))
-                if fails:
-                    raise OcrUnavailable("no engine")
-                return OcrResult([line(text, (22, 10, image.width - 22, 20), confidence)] if text else [])
-            return type("Reader", (), {"psm": 3, "recognize": staticmethod(recognize)})()
-
         lost = (230, 260, 552, 280)
         for name, engine, lines, boxes, count in (
-                ("lost", reader(self.text), self.native, [], 1),
-                ("read", reader(self.text), self.native + [line(self.text, lost)], [], 0),
-                ("in a table or reported already", reader(self.text), self.native, [lost], 0),
-                ("no words in it", reader(""), self.native, [], 0),
-                ("no Hebrew in it", reader("12 34 56"), self.native, [], 0),
-                ("the reading failed", reader(self.text, fails=True), self.native, [], 0)):
+                ("lost", self.reader(self.text), self.native, [], 1),
+                ("read", self.reader(self.text), self.native + [line(self.text, lost)], [], 0),
+                ("in a table or reported already", self.reader(self.text), self.native, [lost], 0),
+                ("no words in it", self.reader(""), self.native, [], 0),
+                ("a few letters for many marks", self.reader("אב גד"), self.native, [], 0),
+                ("no Hebrew in it", self.reader("12 34 56"), self.native, [], 0),
+                ("the reading failed", self.reader(self.text, fails=True), self.native, [], 0)):
             with self.subTest(name):
                 found = uncovered_lines(engine, self.gray, lines, boxes, 300)
                 self.assertEqual(len(found), count)
                 if found:
                     self.assertTrue(found[0][0] <= 239 and found[0][2] >= 531 and 248 < found[0][1] < 268 and 275 < found[0][3] < 300)
-        self.assertEqual(uncovered_lines(reader(self.text), self.gray, self.native, [], 300, stop=lambda: True), [])
+        self.assertEqual(uncovered_lines(self.reader(self.text), self.gray, self.native, [], 300, stop=lambda: True), [])
+
+    def test_the_rest_of_a_line_and_titles_are_reported(self):
+        draw = ImageDraw.Draw(self.gray)
+        paint(draw, 262)
+        part = line("המעבר", (400, 260, 552, 280))  # its right half was read: the box reaches a little into the next word
+        (box,) = uncovered_lines(self.reader("מסומן היטב"), self.gray, self.native + [part], [], 300)
+        self.assertTrue(230 <= box[0] <= 240 and 380 <= box[2] <= 405, box)
+        for name, top, size in (("a title in the letters of the page, at its head", 12, 1), ("a masthead", 60, 3), ("at the foot", 770, 1)):
+            with self.subTest(name):
+                gray = self.gray.copy()
+                draw = ImageDraw.Draw(gray)
+                for i in range(6):  # six letters
+                    x, y = 300 + 17 * size * i, top
+                    draw.rectangle((x, y, x + 10 * size, y + 3 * size), fill=10)
+                    draw.rectangle((x + 7 * size, y, x + 10 * size, y + 12 * size), fill=10)
+                (box,) = uncovered_lines(self.reader("כותרת"), gray, self.native + [line(self.text, (230, 260, 552, 280))], [], 300)
+                self.assertTrue(box[1] <= top + 1 and box[3] >= top + 12 * size - 1 and box[0] <= 301 and box[2] >= x + 10 * size - 1, box)
+
+    def test_the_paper_is_the_same_as_by_one_wide_filter(self):
+        from PIL import ImageChops, ImageFilter
+
+        from heocr.pdf.ocrpixel import _foreground
+
+        image = Image.effect_noise((160, 90), 60).filter(ImageFilter.GaussianBlur(1))
+        for window in (5, 9, 25):
+            paper = image.filter(ImageFilter.MaxFilter(window)).filter(ImageFilter.MinFilter(window))
+            self.assertEqual(_foreground(image, window).tobytes(), ImageChops.subtract(paper, image).tobytes())
 
     def test_an_unsure_tesseract_line_is_taken_when_the_line_reader_reads_it_surely(self):
         # 0.4.9: a skipped line of pointed print, on plain paper, that Tesseract reads with low confidence

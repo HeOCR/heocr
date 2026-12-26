@@ -34,6 +34,7 @@ PART = 0.1  # of a skipped line's length, from which a line already read may be 
 SAME_PART = 0.75  # of that line's letters stand in the skipped line's reading in the same order
 MIN_CONFIDENCE = 77  # Tesseract's mean for the line, or ...
 READER_SURE = 0.80  # ... the line reader's
+ROW_GAP = 1.5  # of the higher box's height, at most, between two pieces of one line
 _HEBREW = re.compile(r"[\u05d0-\u05ea]")
 _NUMBER = re.compile(r"\d+|[A-Za-z]+")
 
@@ -208,3 +209,47 @@ def _over(line, below) -> bool:
 def _follows(line, before) -> bool:
     """Whether ``before`` is the line right above ``line`` in its column."""
     return _over(before, line) and line.bbox[1] - before.bbox[3] < line.bbox[3] - line.bbox[1]
+
+
+def _beside(a, b) -> bool:
+    """Whether two boxes stand in one row, side by side or on each other, not more than ``ROW_GAP`` apart."""
+    low, high = min(a[3] - a[1], b[3] - b[1]), max(a[3] - a[1], b[3] - b[1])
+    return min(a[3], b[3]) - max(a[1], b[1]) >= .5 * low and max(a[0], b[0]) - min(a[2], b[2]) <= ROW_GAP * high
+
+
+def _rows_of(boxes, lines=()) -> list[list]:
+    """Boxes in groups of one row each. A line of ``lines`` that was read between two boxes keeps them apart."""
+    groups = []
+    for box in sorted(boxes, key=tuple):
+        for group in groups:
+            last = max(group, key=lambda b: b[2])
+            if _beside(last, box) and not any(_runs_through(last, b) and last[2] <= (b[0] + b[2]) / 2 <= box[0] for b in lines):
+                group.append(box)
+                break
+        else:
+            groups.append([box])
+    return groups
+
+
+def joined(boxes, lines=()) -> list[list[float]]:
+    """The boxes of unread text with those of one line put together, unless a line of ``lines`` was read between them."""
+    return [[f(b[i] for b in group) for i, f in enumerate((min, min, max, max))] for group in _rows_of(boxes, lines)]
+
+
+def without_fragments(before, result, unread) -> tuple[OcrResult, list]:
+    """``result`` without the found lines that are only the smaller part of a line, and their boxes: a few words out of the middle
+    of a line tell the reader less than that the line is missing. ``unread`` has the boxes of what was not read of the page. A
+    found line that took the place of a part read before it stays."""
+    known, kept = {id(line) for line in before.lines}, {id(line) for line in result.lines}
+    gone = [line.bbox for line in before.lines if id(line) not in kept]
+    new = [line for line in result.lines if id(line) not in known and not any(covered(b, [line.bbox]) for b in gone)]
+    drop = set()
+    for group in _rows_of([line.bbox for line in new] + list(unread)):
+        read = [line for line in new if any(line.bbox is box for box in group)]
+        width = sum(line.bbox[2] - line.bbox[0] for line in read)
+        if sum(box[2] - box[0] for box in group) > 2 * width:
+            drop.update(map(id, read))
+    if not drop:
+        return result, []
+    return (OcrResult([line for line in result.lines if id(line) not in drop], result.line_model_sha256),
+            [line.bbox for line in new if id(line) in drop])
