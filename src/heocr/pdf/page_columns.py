@@ -28,9 +28,10 @@ FULL_LINES = 7  # of running text in the two columns
 FULL_LINES_RULED = 2  # the same where a ruling over one column stops at the gap
 LOOSE, ONE_ROW, MOST_LOOSE = 1.1, 1.8, 3  # line heights of white across both columns before a row that belongs to the page and not to a
 # column, such as its number and title; how high that row is; how many there are at the head and at the foot
-FAR, MARK = 4, 7  # line heights of white before the outermost of them, and how high it may be then: a stamp or a mark in the corner
+THIN = 0.4  # line heights: a lower row is a ruling, and goes with a row close to it
+FAR, MARK = 4, 9  # line heights of white before the outermost of them, and how high it may be then: a stamp or a mark in the corner
 RULING_REACH = 0.012  # of the page's height: a ruling this near the gap's end that goes on across it closes a table
-TILTS = (0, 8, -8, 16, -16, 24, -24)  # pixels sideways over the page's height, for a sheet not laid straight
+TILTS = (0, 8, -8, 16, -16, 24, -24, 32, -32, 40, -40)  # pixels sideways over the page's height, for a sheet not laid straight
 
 
 @dataclass(frozen=True)
@@ -78,15 +79,18 @@ def find(image) -> Columns | None:
         found, table = _straight(level)
         if table:
             break
-        if found is not None and (best is None or found[2] - found[1] > best[1] + 0.02 * height):
-            x, top, bottom = found
-            best = Columns(x / width, tilt / width, top / height, bottom / height), bottom - top
-    return best[0] if best else None
+        if found is not None and (best is None or found[2] - found[1] > best[0][2] - best[0][1] + 0.02 * height):
+            best = found, tilt, level
+    if best is None:
+        return None
+    (x, top, bottom, start, end), tilt, level = best
+    top, bottom = _without_loose_rows(level[:, start:end], round(x) - start, top, bottom)
+    return Columns(x / width, tilt / width, top / height, bottom / height)
 
 
-def _straight(ink) -> tuple[tuple[float, int, int] | None, bool]:
-    """The gap's middle, top and bottom on a page that stands straight, or None; and whether a ruling across its end says that
-    it is a table's."""
+def _straight(ink) -> tuple[tuple[float, int, int, int, int] | None, bool]:
+    """The gap's middle, top and bottom on a page that stands straight, with the columns' left and right edge, or None; and whether
+    a ruling across its end says that it is a table's."""
     height, width = ink.shape
     ink = ink.copy()
     ink[:, :round(0.02 * width)] = ink[:, round(0.98 * width):] = False  # the dark edges of a scan
@@ -126,8 +130,7 @@ def _straight(ink) -> tuple[tuple[float, int, int] | None, bool]:
     if full < FULL_LINES and not (ruled and full >= FULL_LINES_RULED):
         return None, False
     top, bottom = _between_rows(ink, top, -1), _between_rows(ink, bottom, 1)
-    top, bottom = _without_loose_rows(ink[:, start:end], top, bottom, _runs(body[:, start:left].any(1), 3) + _runs(body[:, right:end].any(1), 3))
-    return ((left + right) / 2, top, bottom), False
+    return ((left + right) / 2, top, bottom, start, end), False
 
 
 def _tallest_gap(ink, middle: float):
@@ -193,13 +196,20 @@ def _full_lines(column, tallest: float) -> tuple[int, int]:
     return full, rulings
 
 
-def _without_loose_rows(ink, top: int, bottom: int, lines) -> tuple[int, int]:
+def _without_loose_rows(ink, middle: int, top: int, bottom: int) -> tuple[int, int]:
     """The columns' top and bottom without the rows above and below them that both share: the gap runs on between a page's number at
     one side and its title at the other, and past a mark in the page's corner. The lines of two columns seldom leave white across
-    both, and little where they do."""
-    line = float(np.median([b - a for a, b in lines]))
-    rows = max((_runs(_slanted(ink, tilt).any(1), 3) for tilt in TILTS), key=len)  # along the lines of a sheet not laid straight
-    rows = [(a, b) for a, b in rows if b > top and a < bottom]
+    both, and little where they do. ``ink`` is of the two columns, parted at ``middle``."""
+    level = max((_slanted(ink, tilt) for tilt in TILTS), key=lambda ink: len(_runs(ink.any(1), 3)))  # a sheet not laid straight
+    inside = level[top:bottom]
+    line = float(np.median([b - a for side in (inside[:, :middle], inside[:, middle:]) for a, b in _runs(side.any(1), 3)]))
+    rows = []
+    for a, b in _runs(level.any(1), 2):
+        if rows and min(b - a, rows[-1][1] - rows[-1][0]) < THIN * line and a - rows[-1][1] < LOOSE * line:
+            rows[-1] = rows[-1][0], b
+        else:
+            rows.append((a, b))
+    rows = [(a, b) for a, b in rows if b > top and a < bottom and b - a >= THIN * line]  # nor is dirt a row
     for foot in (True, False):
         for step in range(MOST_LOOSE):
             if len(rows) <= ROWS:
