@@ -56,8 +56,8 @@ _MATH_SIGNS = frozenset("\u00d7\u00f7")  # × and ÷ are Latin-1 but not letters
 _HEBREW_LETTER = re.compile(r"[א-ת]")
 _LATIN_LETTER = re.compile(r"[A-Za-z]")
 _WORD = re.compile(r"[א-ת֑-ׇ׳״\"']+")
-# A sign that no Hebrew word holds, between its letters: "עול%מות", or a character without Unicode. Brackets, *, \, _ and | are
-# left out: print has them inside words ("ה[ו]א", "ו\או") or right against them.
+# A sign that no Hebrew word holds, between its letters: "עול%מות", or a character without Unicode. Brackets, *, \, _ and |
+# are left out: print has them inside words ("ה[ו]א", "ו\או") or right against them.
 _STRAY_SIGN = re.compile("\ufffd|[א-ת][֑-ׇ]*[-־]?[%#$~^@©®§¢£¥°•■□◊]+[א-ת]")
 
 
