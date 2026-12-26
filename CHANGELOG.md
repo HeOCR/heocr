@@ -32,6 +32,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **When Tesseract is missing, heocr says so.** On an image of a single line it said that HeOCR's own model was not installed, although it was. The warning now names Tesseract and how to install it on your system, and the record has the flag `tesseract_unavailable` instead of `routed_model_unavailable`. The warning is printed with `-q` too.
 
+- **A scanned page in two columns is read one column at a time, before heocr looks for tables.** On official notices printed in two columns, such as lists of parcels or numbered agreements, one table could be laid over both columns, so each of its rows held a line of each. heocr now looks for the white gap between the columns first, and takes it for one only when lines of running text fill the columns beside it. Each column is then read by itself, with its own lists and tables. Such pages have the flag `ocr_columns_apart`. This is for scans and pictures of pages in PDFs; phone photos are read as before.
+
 ## 0.4.26
 
 - **Narrow columns of running text beside each other are read one at a time.** On a page such as "key figures", with three or four short texts side by side, each line was read across all of them. Now each column is read to its end, with the figure or heading above it. A column is taken as running text only when its lines start at one edge and break because the next word had no room, so names beside roles, notes in a margin and rows of figures are read across as before. Measured mostly on State Comptroller reports; we do not claim a gain on other documents. Such pages carry `reading_order_column_major_unverified` instead of `reading_order_unresolved_columns`.
