@@ -279,6 +279,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 - **The route record no longer calls the default model a manual choice.** A document read with the default model because nobody named one now says `"reason": "default_model"` instead of `"manual_override"`. `manual_override` is kept for a model the caller named.
 
 - **`--hw-nc-bundle` also loads NC readers in HeOCR's own reader format.** A local NC bundle whose `PINS.json` says `"format": "htr-vt-ctc"` holds an HTR-VT model, its alphabet and its priors. It is read by the same line reader as the Apache model, under the NC licence. The released `--hw-nc` model and the Mishkefet-format bundles behave as before.
+- **A ruled response sheet that the line router names as handwriting can now go to the handwriting reader.** The page-level choice between the print reading and the handwriting reading dropped a ruled sheet when too few of its lines had ruling support or the arm found too few lines. A sheet whose line crops the router names as handwriting (at least 10 crops, half of them) now passes those two tests; guides, coverage, completeness and the score floor still apply, and print pages are not moved by it.
+- **Line router v2.** Same inputs and outputs as v1, trained with more lines from filled response sheets; it names more handwriting lines and fewer printed lines wrongly. The notice for the line router also corrects the writer count of v1: it said 24 writers, but it was 24 pages from 6 writers (the same notice shipped in 0.4.20 to 0.4.22).
 
 ## 0.4.22
 

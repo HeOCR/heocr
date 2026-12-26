@@ -8,7 +8,7 @@ import hashlib
 import threading
 
 ROUTER_FILE = "heocr_line_router.onnx"
-ROUTER_SHA256 = "42b37399a75233a8d4bfe89f1dbad5fd1a864047c7cdbd21e99d10bab4545095"
+ROUTER_SHA256 = "2f22bd73452b91761a0cf667e5898f90ea7e195e6ce28c1ebf9f601522d4f3f1"
 HANDWRITING_AT_LEAST = 0.9
 MULTI_LINE_BELOW = 0.5
 PRINT_BELOW = 0.05  # under this handwriting score the crop is plainly print (TRAIN lines, 12-24)

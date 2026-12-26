@@ -14,6 +14,11 @@ import numpy as np
 from heocr.contract import time_up
 
 
+# Ruled responses the line router names as handwriting need no confident readings (most of the crops, not a few).
+ROUTER_MIN_CROPS = 10
+ROUTER_MIN_SHARE = .5
+
+
 class Evidence:
     """Consume the base-scale CTC output during decoding, without storing logits. ``read`` may be called from several
     threads, as often at once as the reader itself allows (``handwriting_page.lines_at_once``)."""
@@ -84,7 +89,26 @@ def ordinary(ink, boxes, size, confidence):
     return dict(**f, score=quality(f))
 
 
-def candidate(ink, size, reader, readings, entropy):
+def handwriting_share(gray, readings):
+    """``(share, crops)``: how many of the arm's line crops the line router (ocr/line_router.py) calls handwriting.
+    ``(0, 0)`` without the router file."""
+    from heocr.ocr import line_router
+
+    found = []
+    for line in readings:
+        if line.bbox is None:
+            continue
+        box = [round(v) for v in line.bbox]
+        if box[2] - box[0] < 8 or box[3] - box[1] < 8:
+            continue
+        scored = line_router.scores(gray.crop(box))
+        if scored is None:
+            return 0., 0
+        found.append(scored[0] >= line_router.HANDWRITING_AT_LEAST)
+    return (sum(found) / len(found), len(found)) if found else (0., 0)
+
+
+def candidate(ink, size, reader, readings, entropy, gray=None):
     from heocr.handwriting_page import _confidence_votes
 
     page = reader.last
@@ -95,6 +119,9 @@ def candidate(ink, size, reader, readings, entropy):
              entropy=math.fsum(entropy) / len(entropy) if entropy else 1.,  # lines finish in any order
              support=support / max(1, total),
              count=count, ruled=ruled, complete=not (page.lines_failed or page.lines_unread_time))
+    # A hand the reader reads with little confidence fails the support test; the router can still name its lines.
+    share, crops = handwriting_share(gray, readings) if ruled and gray is not None else (0., 0)
+    f.update(router_share=share, router_crops=crops)
     return dict(**f, score=quality(f))
 
 
@@ -102,7 +129,9 @@ def choose(default, arms, geometry):
     """Prefer ordinary OCR on ties or weak evidence. Ignore stale or partial attempts."""
     best, floor = "default", max(.48, default["score"] + .025)
     for name, f in arms.items():
-        if not f["complete"] or f["coverage"] < .08 or f["count"] < 5:
+        named = (f["ruled"] and f.get("router_crops", 0) >= ROUTER_MIN_CROPS
+                 and f.get("router_share", 0) >= ROUTER_MIN_SHARE)
+        if not f["complete"] or f["coverage"] < .08 or (f["count"] < 5 and not named):
             continue
         if not all(math.isfinite(v) for v in f.values()):
             continue
@@ -113,7 +142,7 @@ def choose(default, arms, geometry):
         if f["height"] < .65 and not consistent:
             continue
         if f["ruled"]:
-            if f["guides"] < .65 or f["support"] < .70:
+            if f["guides"] < .65 or (f["support"] < .70 and not named):
                 continue
         elif geometry is None or not math.isfinite(geometry) or geometry < 2 or f["support"] < .60:
             continue
@@ -156,7 +185,7 @@ def hypotheses(doc, gray, reader, ink, geometry):
             if trial.last and trial.last.lines_detected:
                 detected = True
             if lines and not trial.last.lines_unread_time:
-                features = candidate(ink, gray.size, trial, lines, evidence.entropy)
+                features = candidate(ink, gray.size, trial, lines, evidence.entropy, gray)
                 yield "rectified" if flat else "forced", trial, status, lines, features
         if detected:
             return
