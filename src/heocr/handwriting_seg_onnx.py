@@ -13,6 +13,7 @@ HEIGHT = 1800  # the network's input height; the width follows the aspect ratio
 # Classes of the heat maps: start separator, end separator, baseline, paragraph region.
 START, END, BASELINE, REGION = 0, 1, 2, 3
 THRESHOLD_LINE = 0.17
+LOOK_EDGE = 600  # pixels of a page's long edge in ``lines_across``: a third of the network's own height
 
 
 def _sha256(path) -> str:
@@ -46,13 +47,14 @@ class OnnxBllaSegmenter:
 
     # ---- the network ------------------------------------------------------------------------------------------------
 
-    def _maps(self, image):
-        """Sigmoid heat maps of ``image`` (RGB), upsampled to the network's input size, and that size's grey image."""
+    def _maps(self, image, target: int | None = None):
+        """Sigmoid heat maps of ``image`` (RGB), upsampled to the network's input size, and that size's grey image.
+        ``target``: another input height than the network's own."""
         import numpy as np
         from PIL import Image
 
         width, height = image.size
-        target = getattr(self, "height", HEIGHT)
+        target = target or getattr(self, "height", HEIGHT)
         scaled = image.convert("RGB").resize((int(width * target / height), target), Image.LANCZOS)
         grey = np.asarray(scaled.convert("L"))
         x = np.asarray(scaled, dtype=np.float32).transpose(2, 0, 1)[None] / 255.0
@@ -73,6 +75,20 @@ class OnnxBllaSegmenter:
         return 1.0 / (1.0 + np.exp(-up)), grey
 
     # ---- lines ------------------------------------------------------------------------------------------------------
+
+    def lines_across(self, image, share: float) -> int | None:
+        """About how many lines reach over ``share`` of the page's width, by a look at the page made small: baselines only,
+        no polygons. It costs a tenth of ``segment``, or less. None where the network runs outside this process
+        (the phone apps), whose input size is set there."""
+        from heocr.handwriting_blla import vectorize_lines
+
+        if getattr(self, "_ort", None) is None:
+            return None
+        height = max(32, round(LOOK_EDGE * image.height / max(image.size)))
+        heat, _ = self._maps(image, height)
+        lines = vectorize_lines(heat[(START, END, BASELINE), :, :], text_direction="horizontal", threshold=THRESHOLD_LINE)
+        across = [[point[0] for point in line] for line in lines]
+        return sum(max(xs) - min(xs) >= share * heat.shape[2] for xs in across)
 
     def segment(self, image):
         """Lines of one page as ``TextLine``s, as ``KrakenBllaSegmenter.segment`` returns them for ``kraken-own``."""
