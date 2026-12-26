@@ -142,8 +142,10 @@ def _further_strips(run, strip, height: float) -> list[tuple[float, float]]:
         x = sum(common) / 2
         parting = [_parting(row, x) for row in run]
         missing = [row for row, width in zip(run, parting) if width <= NARROW * height]
+        covered = [row for row, width in zip(run, parting) if row.crossed(x)
+                   and (width <= NARROW * height or _parted_elsewhere(row, x, [strip, *found]))]
         if (len(missing) > APART * len(run) or median(parting) <= WIDE * height
-                or any(row.crossed(x) and not _own_gap(row, x, row.left - 1, height) for row in missing)):
+                or not all(_own_gap(row, x, row.left - 1, height) for row in covered)):
             continue
         # A space inside one cell is no strip, though the other rows are white there: no column is empty in most rows.
         cuts = sorted(sum(s) / 2 for s in [strip, *found, common])
@@ -151,6 +153,13 @@ def _further_strips(run, strip, height: float) -> list[tuple[float, float]]:
         if min(filled) >= FILLED * len(run):
             found.append(common)
     return found
+
+
+def _parted_elsewhere(row: _Row, x: float, strips) -> bool:
+    """Whether the gap between the row's words left and right of ``x`` is that of another strip."""
+    left = max(word.bbox[2] for word in row.words if _center(word) < x)
+    right = min(word.bbox[0] for word in row.words if _center(word) >= x)
+    return any(left < strip[1] and right > strip[0] for strip in strips)
 
 
 def _own_gap(row: _Row, cut: float, end: float, height: float):
