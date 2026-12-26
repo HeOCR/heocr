@@ -296,7 +296,13 @@ def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: b
 
 LISTED = 3  # numbers with a comma and a space after them, at least, in a line that lists numbers
 _LISTED_NUMBER = re.compile(r"(?<![\d.])(?<!\d,)\d+(?=,\s+\d|\s+,\d)")
+_COMMA_BETWEEN = re.compile(r"\d\s*,\s*(?=\d)")
 _JOINED_NUMBERS = re.compile(r"(?<![\d./:-])(?<!\d,)\d+(?:,\d+)+(?![\d/:-]|[.,]\d)")
+
+
+def may_join_numbers(text: str) -> bool:
+    """Whether the line lists numbers and has two or more of them without a space between. An amount, "12,345", is no list."""
+    return len(_COMMA_BETWEEN.findall(text)) >= LISTED and _JOINED_NUMBERS.search(text) is not None
 
 
 def numbers_apart(text: str, other: str) -> str:
@@ -1298,8 +1304,8 @@ def pointed_blocks(doc, blocks, image, scale: float) -> tuple[int, dict | None]:
 
 
 def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None, lists_reader=None) -> int:
-    """Read the existing prose boxes in order. Return the change in character count. ``lists_reader``: the model that
-    knows the spaces in lists of numbers (``numbers_apart``)."""
+    """Read the existing prose boxes in order. Return the change in character count. ``lists_reader`` gives the
+    model that knows the spaces in lists of numbers (``numbers_apart``); it is asked for only when a line needs it."""
     from heocr.contract import time_up
     from heocr.textflags import text_flags
 
@@ -1331,8 +1337,9 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
         readings = [reading and ordered_as(reading, line.text, line._words, restore_slashes=_settles_words(reader), english_above=partial(above, k))
                     for k, (line, reading) in enumerate(zip(block.lines, readings, strict=True))]
         readings = [reading and reading._replace(text=_settled_by(reader, reading, line._words)) for line, reading in zip(block.lines, readings, strict=True)]
-        joined = [k for k, reading in enumerate(readings) if lists_reader and reading and _JOINED_NUMBERS.search(reading.text)]
-        for k, other in zip(joined, lists_reader.read_many([image.crop(boxes[k]) for k in joined]) if joined else ()):
+        joined = [k for k, reading in enumerate(readings) if lists_reader and reading and may_join_numbers(reading.text)]
+        cells = lists_reader() if joined else reader
+        for k, other in zip(joined, cells.read_many([image.crop(boxes[k]) for k in joined]) if cells is not reader else ()):
             if other is not None:
                 readings[k] = readings[k]._replace(text=numbers_apart(readings[k].text, other.text))
         latin = [reading and _left_to_tesseract(line.text, reading) for line, reading in zip(block.lines, readings, strict=True)]

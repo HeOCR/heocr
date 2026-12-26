@@ -5782,7 +5782,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         read += route_page_lines(doc, doc.blocks[first:], page_image, scale, engine)
     if _line_model_reads(doc):
-        from heocr.ocr.crnn import read_page_lines
+        from heocr.ocr.crnn import read_page_lines, table_document
 
         line_options = {}
         if review_punctuation:
@@ -5797,11 +5797,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
             if getattr(doc._crnn, "sha256", None) == LINE_READER.sha256:
                 line_options["numeric_review"] = NumericReview(doc, engine, index)
-        if "ocr_columns_no_table" in flags:  # as table cells, its lists of numbers would have kept their spaces
-            from heocr.ocr.crnn import table_document
-
-            if (cells := table_document(doc, engine)._crnn) is not doc._crnn:
-                line_options["lists_reader"] = cells
+        line_options["lists_reader"] = lambda: table_document(doc, engine)._crnn
         read += read_page_lines(doc, doc.blocks[first:], page_image, scale, **line_options)
         if getattr(doc, "_pointed_probe", None) is not None:
             signals["ocr_pointed_lines"], doc._pointed_probe = doc._pointed_probe, None

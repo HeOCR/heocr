@@ -47,10 +47,20 @@ class NumbersApartTests(unittest.TestCase):
             reader.read_many.return_value = [LineReading(second), LineReading("5, 6, 7, 8")]
             cells.read_many.return_value = [LineReading(other)]
             read_page_lines(SimpleNamespace(_crnn=reader, _deadline=None, unread=[], options={}), [block],
-                            Image.new("L", (100, 40), 255), 1.0, lists_reader=cells if other else None)
+                            Image.new("L", (100, 40), 255), 1.0, lists_reader=(lambda: cells) if other else None)
             self.assertEqual([line.text for line in block.lines], [expected, "5, 6, 7, 8"])
             if other:
                 self.assertEqual(len(cells.read_many.call_args.args[0]), 1)
+
+    def test_the_other_model_is_not_loaded_for_nothing(self):
+        for text, asked in (("5, 6, 7, 8", 0), ("12,345 1,234", 0), ("1,234,567", 0), ("5, 6, 8,7, 9", 1)):
+            line = Line(text, [10, 0, 90, 12], _words=((text, 90.0),))
+            block = Block("text", text, page=1, bbox=[10, 0, 90, 12], source="ocr", ocr={"engine": "tesseract"}, lines=[line])
+            reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("0123456789, "))
+            reader.read_many.return_value = [LineReading(text)]
+            load = Mock(return_value=reader)  # no other model here: the page's own comes back
+            read_page_lines(SimpleNamespace(_crnn=reader, _deadline=None, unread=[], options={}), [block], Image.new("L", (100, 20), 255), 1.0, lists_reader=load)
+            self.assertEqual((load.call_count, block.text), (asked, text))
 
 
 if __name__ == "__main__":
