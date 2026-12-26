@@ -198,6 +198,33 @@ class FoundLinesTest(unittest.TestCase):
         result = self.run_pass(native=self.all[:5] + [word] + self.all[6:])
         self.assertEqual([one.text for one in result.lines[4:7]], [self.all[4].text, TEXT, self.all[6].text])
 
+    def lowered(self, text, read, **options):
+        """The sixth line was read as ``read`` in a box that ends above the letters' tails; the detector's box begins and ends lower."""
+        native = list(self.all)
+        left, top, right, bottom = native[5].bbox
+        native[5] = line(read, (left, top - 6, right, bottom - 10))
+        found = [piece(one.bbox) for one in self.all]
+        found[5] = piece((left, top + 1, right, bottom + 6))
+        self.assertEqual(covered(found[5].bbox(), [native[5].bbox]), 0)
+        return native, self.run_pass(Engine(text, **options), native=native, found=found)
+
+    def test_a_line_already_read_is_not_given_twice(self):
+        text = "המעבר מסומן היטב לאורך הדרך"
+        for read in (text, "המעבד מסומן היטכ לאורך הדרך", "המעבר מסומן היטב לאורך הדר", "המעבר מסומן היטב לאורך הדרכים"):
+            with self.subTest(read=read):
+                self.assertIs(self.lowered(text, read)[1], self.original)
+
+    def test_a_line_read_there_without_its_last_word_makes_way(self):
+        native, result = self.lowered("המעבר מסומן היטב לאורך הדרך", "המעבר מסומן היטב לאורך")
+        self.assertEqual([one.text for one in result.lines], [*(one.text for one in native[:5]), "המעבר מסומן היטב לאורך הדרך", *(one.text for one in native[6:])])
+
+    def test_a_shorter_line_with_a_number_the_new_reading_lacks_stays(self):
+        self.assertIs(self.lowered("המעבר מסומן היטב לאורך הדרך", "המעבר מסומן היטב לאורך 12")[1], self.original)
+
+    def test_a_different_line_close_under_another_is_still_added(self):
+        native, result = self.lowered("המעבר מסומן היטב לאורך הדרך", "כל אדם שפונה אלינו נענה")
+        self.assertEqual(len(result.lines), len(native) + 1)
+
     def test_a_speck_beside_a_skipped_line_does_not_hold_it_back(self):
         speck = line("|", (RIGHT - 10, self.all[5].bbox[1], RIGHT, self.all[5].bbox[3]))
         result = self.run_pass(native=self.all[:5] + [speck] + self.all[6:])

@@ -32,6 +32,8 @@ MIN_LETTERS = 6
 SHORT_LETTERS = 2  # for the last line of a paragraph
 PART = 0.1  # of a skipped line's length, from which a line already read may be a part of it
 SAME_PART = 0.75  # of that line's letters stand in the skipped line's reading in the same order
+FEW_LETTERS = 2  # more in a skipped line than in the line already read there: a reading's slip, not a lost word
+SAME_ROW = 0.4  # of the lower of two boxes is level with the other: they may be one line, by two engines' measures
 MIN_CONFIDENCE = 77  # Tesseract's mean for the line, or ...
 READER_SURE = 0.80  # ... the line reader's
 _HEBREW = re.compile(r"[\u05d0-\u05ea]")
@@ -83,6 +85,31 @@ def skipped(found, lines, width) -> list:
     return out if len(out) <= min(MAX_FOUND, len(read)) else []
 
 
+def _same_place(a, b) -> bool:
+    """Whether two boxes can be of one line. Tesseract's box can end above the tails of the letters and the detector's below
+    them, so that neither's middle lies in the other."""
+    return (min(a[3], b[3]) - max(a[1], b[1]) >= SAME_ROW * min(a[3] - a[1], b[3] - b[1])
+            and min(a[2], b[2]) - max(a[0], b[0]) >= SAME_COLUMN * min(a[2] - a[0], b[2] - b[0]))
+
+
+def _read_already(line, native) -> int | None:
+    """The index of the line of ``native`` that is ``line`` itself, or holds it: what it says in the same place has nearly all the
+    letters of ``line``, though one of the two readings may have a few of them wrong."""
+    letters = "".join(_HEBREW.findall(line.text))
+    for i, old in enumerate(native):
+        if not _same_place(line.bbox, old.bbox):
+            continue
+        there = [w.text for w in old.words if line.bbox[0] <= (w.bbox[0] + w.bbox[2]) / 2 <= line.bbox[2]] if old.words else [old.text]
+        if _shared("".join(_HEBREW.findall(" ".join(there))), letters) >= SAME_PART * len(letters):
+            return i
+    return None
+
+
+def _shared(a, b) -> int:
+    """How many letters of ``a`` stand in ``b`` in the same order."""
+    return sum(m.size for m in SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks())
+
+
 def _parts(line, native) -> list | None:
     """The indices of the lines already read that are parts of ``line``; None when one runs through it and is something else, or
     has a number or a foreign word that ``line`` has not."""
@@ -93,7 +120,7 @@ def _parts(line, native) -> list | None:
         if not large and covered(old.bbox, [line.bbox]) <= COVERED:
             continue
         part = "".join(_HEBREW.findall(old.text))
-        same = sum(m.size for m in SequenceMatcher(None, part, letters, autojunk=False).get_matching_blocks())
+        same = _shared(part, letters)
         numbers = Counter(_NUMBER.findall(old.text))
         if (part or numbers and not large) and len(part) < len(letters) and same >= SAME_PART * len(part) and numbers <= others:
             out.append(i)
@@ -174,6 +201,14 @@ def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, li
         if len(_HEBREW.findall(line.text)) < least[i] or i in unsure and i not in vouched:
             continue
         parts = _parts(line, native)
+        twin = _read_already(line, native)
+        if twin is not None:
+            if len(_HEBREW.findall(line.text)) - len(_HEBREW.findall(native[twin].text)) <= FEW_LETTERS:
+                continue  # nothing is missing here: the engines only measure the line's height differently
+            if not parts:  # words are missing from the line read there: the whole line takes its place, unless a number would go
+                if parts is None or Counter(_NUMBER.findall(native[twin].text)) - Counter(_NUMBER.findall(line.text)):
+                    continue
+                parts = [twin]
         place = None if parts is None else (parts[0], False) if parts else slot(line.bbox, native)
         if place is None:
             continue
