@@ -85,6 +85,27 @@ class FindTests(unittest.TestCase):
         found = self.page([*plans(second=100), row(520, (RIGHT, "התאמותיה"), (860, "תכנית"), (760, "ק/ 5"))])
         self.assertEqual(rows(found[0])[-1], ["התאמותיה תכנית", "ק/ 5"])
 
+    def test_a_list_may_end_in_two_short_rows_and_a_long_kind(self):
+        ends = [row(520, (RIGHT, "החלפה"), (850, "ק/ 88")),
+                row(550, (RIGHT, "אישור לפי תכנית"), (782, "12"))]  # it covers the common place, 20 pixels before its number
+        found = rows(self.page([*self.pairs(*self.PAIRS), *ends])[0])
+        self.assertEqual(found[4:], [["החלפה", "ק/ 88", "", ""], ["אישור לפי תכנית", "12", "", ""]])
+        for heading in (row(520, (RIGHT, "השטחים הכלולים כאן")), row(520, (RIGHT, "השטחים"), (876, "הכלולים"), (781, "פה"))):
+            with self.subTest(heading=heading.words[1].bbox):  # evenly spaced words are no row, wide or not
+                self.assertEqual(len(self.page([*self.pairs(*self.PAIRS), heading])[0].rows), 4)
+
+    def test_a_space_inside_some_cells_is_no_column(self):
+        lines = [row(400 + 30 * k, (RIGHT, "חלקה"), *more, (700, "דרך")) for k, more in enumerate([[(890, "מקודם")], [], [(890, "אחרת")], []])]
+        self.assertEqual([len(table.rows[0]) for table in self.page(lines)], [2])
+
+    def test_one_row_without_the_last_cell_does_not_hide_a_column(self):
+        lines = [row(400 + 30 * k, (RIGHT, "חלקה"), (800, "דרך"), *([(710, "רחוב")] if k != 3 else [])) for k in range(5)]
+        self.assertEqual([[len([c for c in r if c]) for r in table.rows] for table in self.page(lines)], [[3, 3, 3, 2, 3]])
+
+    def test_a_word_over_the_place_of_a_column_leaves_the_cells_together(self):
+        lines = [row(400 + 30 * k, (RIGHT, "חלקה"), *([(800, "דרך"), (710, "רחוב")] if k != 3 else [(800, "דרכיםורחובות")])) for k in range(5)]
+        self.assertEqual([len(table.rows[0]) for table in self.page(lines)], [2])
+
     def test_the_white_after_a_short_cell_is_not_its_place_to_cut(self):
         lines = self.pairs(*self.PAIRS)
         lines.append(row(520, (RIGHT, "בהתאמות"), (850, "ק/ 5"), (710, "שינוי"), (600, "ק/ 54")))

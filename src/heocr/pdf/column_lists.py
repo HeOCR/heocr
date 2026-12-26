@@ -27,12 +27,15 @@ WIDE = 1.0  # a strip between two cells is wider than this ...
 SHARED = 0.6  # ... and what of it is free in all rows is wider than this
 NARROW = 0.45  # a long cell may leave less, if its row stands like the others (``_in_line``)
 EDGE = 0.4  # cells that begin at one place differ by less
+LAST_ROWS = 2  # a list of several columns ends in at most this many rows that fill only the first ones
 NEXT_ROW = 3.4  # the next row's middle is nearer than this
 MARK_WIDTH = 1.3  # a first column narrower than this holds marks, not cells
 PITCH = 1.6  # a row stands at most this many times the usual distance from the one before it ...
 CLOSE_PITCH = 1.25  # ... and at most this many times, where only its place speaks for it
 APART = 0.25  # at most this share of the rows may miss a further strip, if a gap of their own parts the same words
 EVEN = 1.5  # the strip is this many times wider than the spaces between words, or the lines are justified text
+OWN = 0.8  # a row's own gap, where a long cell covers the common one, is at least this wide (and ``EVEN``)
+FILLED = 0.6  # a column is one when at least this share of the rows has words in it
 MARKED = 0.6  # a list whose lines are numbered or lettered, at least this share of them, is no table
 JOINS = "/,-"  # a number goes on after these: no cell ends there
 _LETTER = re.compile(r"[^\w]*(?:[א-ת]{1,2}|[a-z])[^\w]*|[^\w]+")
@@ -136,10 +139,29 @@ def _further_strips(run, strip, height: float) -> list[tuple[float, float]]:
                 others.append(row)  # a word's box may reach too far
         if len(others) > APART * len(run) or any(common[0] < f[1] and common[1] > f[0] for f in found):
             continue
-        parting = [_parting(row, sum(common) / 2) for row in run]
-        if all(width > NARROW * height for width in parting) and median(parting) > WIDE * height:
+        x = sum(common) / 2
+        parting = [_parting(row, x) for row in run]
+        missing = [row for row, width in zip(run, parting) if width <= NARROW * height]
+        if (len(missing) > APART * len(run) or median(parting) <= WIDE * height
+                or any(row.crossed(x) and not _own_gap(row, x, row.left - 1, height) for row in missing)):
+            continue
+        # A space inside one cell is no strip, though the other rows are white there: no column is empty in most rows.
+        cuts = sorted(sum(s) / 2 for s in [strip, *found, common])
+        filled = [sum(any(a < _center(word) < b for word in row.words) for row in run) for a, b in zip([0, *cuts], [*cuts, float("inf")])]
+        if min(filled) >= FILLED * len(run):
             found.append(common)
     return found
+
+
+def _own_gap(row: _Row, cut: float, end: float, height: float):
+    """The gap a row has of its own between ``end`` and ``cut``, where a long cell reaches over the common one: wider than
+    its other spaces, with a word beyond it. (With none, it is only the white after a short cell.)"""
+    gaps = [gap for gap in row.gaps if sum(gap) / 2 < cut and any(end < _center(word) < gap[1] for word in row.words)]
+    widest = max(gaps, key=_width, default=None)
+    spaces = [_width(gap) for gap in row.gaps if gap != widest and _width(gap) <= WIDE * height]
+    if widest is None or _width(widest) < OWN * height or spaces and _width(widest) < EVEN * median(spaces):
+        return None
+    return widest
 
 
 def _parting(row: _Row, x: float) -> float:
@@ -150,12 +172,15 @@ def _parting(row: _Row, x: float) -> float:
 
 
 def _last_row(run, row: _Row, strips, height: float) -> bool:
-    """Whether ``row`` ends a list of several columns and fills only the first ones."""
+    """Whether ``row`` goes on with a list of several columns and fills only the first ones."""
     strip, *others = strips
-    return (bool(others) and not row.leaders and row.y - run[-1].y < CLOSE_PITCH * _pitch(run) and row.left >= sum(strip) / 2
-            and abs(row.right - median(r.right for r in run)) < EDGE * height
-            and any(_shared(other, row, NARROW, height) for other in others)
-            and not any(row.crossed(sum(s) / 2) for s in strips))
+    if (not others or row.leaders or row.y - run[-1].y >= CLOSE_PITCH * _pitch(run) or row.left < sum(strip) / 2
+            or abs(row.right - median(r.right for r in run)) >= EDGE * height):
+        return False
+    first = [other for other in others if other[0] > strip[1]]
+    if any(_shared(other, row, NARROW, height) for other in first) and not any(row.crossed(sum(s) / 2) for s in first):
+        return True
+    return any(_own_gap(row, sum(other) / 2, row.left - 1, height) for other in first)
 
 
 def _marks(cells, height: float) -> bool:
@@ -186,11 +211,8 @@ def _cuts(row: _Row, cuts, height: float) -> list[float]:
     own = []
     for cut, end in zip(cuts, [row.left - 1, *cuts]):
         width = _parting(row, cut)
-        # With no word between it and the next column, a gap is the white after a short cell.
-        further = max((gap for gap in row.gaps if sum(gap) / 2 < cut and any(end < _center(word) < gap[1] for word in row.words)),
-                      key=_width, default=None)
-        moved = 0 < width <= WIDE * height and further is not None and _width(further) >= max(EVEN * width, WIDE * height)
-        own.append(sum(further) / 2 if moved else cut)
+        further = _own_gap(row, cut, end, height) if width <= WIDE * height else None
+        own.append(sum(further) / 2 if further and _width(further) >= EVEN * width else cut)
     return own
 
 
@@ -229,8 +251,9 @@ def _lists(words, owner) -> list[TableRows]:
         if end - at >= MIN_ROWS:
             run = rows[at:end]
             strips = [strip, *_further_strips(run, strip, height)]
-            if end < len(rows) and _last_row(run, rows[end], strips, height):
-                run, end = rows[at:end + 1], end + 1
+            for _ in range(LAST_ROWS):
+                if end < len(rows) and _last_row(run, rows[end], strips, height):
+                    run, end = rows[at:end + 1], end + 1
             table = _table(run, strips, height, owner)
         if table is not None:
             found.append(table)
