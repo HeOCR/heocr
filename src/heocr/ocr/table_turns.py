@@ -119,17 +119,8 @@ def table_turn(engine, image, dpi, stop):
     return numeric_turn(engine, image, dpi, stop) or 0
 
 
-def numeric_turn(engine, image, dpi, stop, sure: list[int] | None = None) -> int | None:
-    """Distinguish supported upright numbers from a page with no numeric evidence. A quarter turn is given only when it
-    reads far better than every other: digits on their side read as short numbers too. ``sure`` takes such a turn, with or
-    without enough numbers for a sheet."""
-    if min(image.size) < 160 or stop():
-        return None
-    bands = projection(image)
-    if not bands:
-        return None
-    angle, horizontal, vertical = bands
-    patch = _without_rules(_patch(image, angle), dpi)
+def _ways(engine, patch, dpi, stop, horizontal, vertical):
+    """The four ways up of a patch, best read first: (score, numbers, degrees)."""
     scores = []
     previous = engine.hebrew_page
     try:
@@ -147,11 +138,32 @@ def numeric_turn(engine, image, dpi, stop, sure: list[int] | None = None) -> int
         return None
     finally:
         engine.hebrew_page = previous
-    scores.sort(reverse=True)
+    return sorted(scores, reverse=True)
+
+
+def numeric_turn(engine, image, dpi, stop, sure: list[int] | None = None) -> int | None:
+    """Distinguish supported upright numbers from a page with no numeric evidence. A quarter turn is given only when it
+    reads far better than every other: digits on their side read as short numbers too. It must also read best without the
+    lines of the table. ``sure`` takes such a turn, with or without enough numbers for a sheet."""
+    if min(image.size) < 160 or stop():
+        return None
+    bands = projection(image)
+    if not bands:
+        return None
+    angle, horizontal, vertical = bands
+    patch = _patch(image, angle)
+    scores = _ways(engine, patch, dpi, stop, horizontal, vertical)
+    if not scores:
+        return None
     score, count, degrees = scores[0]
     if degrees % 180:
         if score < max(SURE_SCORE, SURE_TIMES * scores[1][0]):
             return None
+        plain = _without_rules(patch, dpi)
+        if plain is not patch:
+            again = _ways(engine, plain, dpi, stop, horizontal, vertical)
+            if not again or again[0][2] != degrees:
+                return None
         if sure is not None:
             sure.append(degrees)
     return degrees if count >= 8 and score > 1.15 * scores[1][0] and not stop() else None
