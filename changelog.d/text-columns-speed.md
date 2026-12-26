@@ -1,1 +1,0 @@
-- **A PDF page with many short words and wide spaces is read several times faster.** The search for text columns cut and measured the same words again and again: some long lists and statistics tables took about 20 seconds a page. The output is the same.
