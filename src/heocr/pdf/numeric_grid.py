@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from math import ceil, floor
 from statistics import median
 
 from heocr.pdf.ocrrows import Piece, TableRows
@@ -88,12 +90,29 @@ def _number(text):
     return bool(text) and sum(c.isdigit() for c in text) >= .48 * len(text)
 
 
+def _entries(result) -> int:
+    """The printed entries: words of text that stand together in a line count once, so long names do not outvote the figures."""
+    heights = [word.bbox[3] - word.bbox[1] for line in result.lines for word in line.words if _number(word.text)]
+    if not heights:
+        return sum(len(line.words) for line in result.lines)
+    height, count = median(heights), 0
+    for line in result.lines:
+        end = None
+        for word in sorted(line.words, key=lambda word: word.bbox[0]):
+            text = not _number(word.text)
+            if not text or end is None or word.bbox[0] - end >= height:
+                count += 1
+            end = word.bbox[2] if text else None
+    return count
+
+
 def _edges(centers, low, high):
     return [low, *((a + b) / 2 for a, b in zip(centers, centers[1:])), high]
 
 
-def reconstruct(result, width, *, default_rtl):
-    """Return a TableRows and its reading direction. Consume only complete OCR lines."""
+def reconstruct(result, width, *, default_rtl, wordy=False):
+    """Return a TableRows and its reading direction. Consume only complete OCR lines. ``wordy`` is for a page known to hold
+    a number table: its names may have many words."""
     from bisect import bisect_right
 
     if any(line.text.strip() and not line.words for line in result.lines):
@@ -104,7 +123,7 @@ def reconstruct(result, width, *, default_rtl):
              for line in result.lines for word in line.words for a, b, c, d in [word.bbox]]
     numbers = [(x, y, h) for w, x, y, h in words if _number(w.text) and 4 < h < 80
                and w.bbox[2] - w.bbox[0] < width * .3]
-    if len(numbers) < max(MIN_NUMBERS, .25 * len(words)):
+    if len(numbers) < max(MIN_NUMBERS, .25 * (_entries(result) if wordy else len(words))):
         return None
     height = median(h for _, _, h in numbers)
     points = [(x, y) for x, y, h in numbers if .4 * height <= h <= 1.9 * height]
@@ -171,6 +190,98 @@ def reconstruct(result, width, *, default_rtl):
             row.reverse()
             bounds.reverse()
     return TableRows(grid, lines, cell_boxes=cell_boxes), rtl
+
+
+THIN = 0.06  # figure heights: print that is read as a sign is never this thin (a dash can come near it)
+NEAR = 0.25  # figure heights around a thin box where the ink is looked at
+STROKE = 0.1, 2.5  # figure heights: a dot, a dash or a letter is longer than the first and not the second; a ruling line is longer
+
+
+def _ruling(text):
+    """Whether ``text`` can be what OCR makes of a bit of ruling or dirt: a character or two, or signs only. Not a dash."""
+    text = "".join(c for c in text if c.isprintable() and not c.isspace())
+    return (len(text) <= 2 or not any(c.isalnum() for c in text)) and bool(text.strip("-\u2010\u2011\u2012\u2013\u2014\u2212_"))
+
+
+def _on_print(gray, box, height):
+    """Whether a stroke of its own, such as a dash or a letter, lies at a thin ``box`` in ``gray``. What OCR read there does
+    not tell: it can take a dash for another sign, and give a real word such a box."""
+    import numpy as np
+
+    from heocr.handwriting_geometry import _label8
+
+    left, top, right, bottom = floor(box[0]), floor(box[1]), ceil(box[2]), ceil(box[3])
+    around, reach = round(3 * height), round(NEAR * height)
+    x, y = max(0, left - around), max(0, top - around)
+    patch = np.asarray(gray.crop((x, y, min(gray.width, right + around), min(gray.height, bottom + around)))).astype(float)
+    at = slice(max(0, top - reach - y), bottom + reach - y), slice(max(0, left - reach - x), right + reach - x)
+    if not patch[at].size:
+        return True
+    paper = np.median(patch)
+    for limit in (.7 * paper, (paper + patch[at].min()) / 2):  # the second one for faint print
+        labels, _ = _label8(patch < limit)
+        near = labels[at]
+        for label in np.unique(near[near > 0]):
+            ys, xs = np.nonzero(labels == label)
+            if STROKE[0] * height < max(np.ptp(xs), np.ptp(ys)) + 1 <= STROKE[1] * height:
+                return True
+    return False
+
+
+def without_thin_words(table, gray):
+    """The table without the words OCR read in what is left of its ruling lines, and how many those are. The box around such
+    a word is as thin as the line. A piece goes only when all its words are like that: beside a real word they stay, for the
+    line reader reads the piece as a whole. Rows, columns and lines stay as they are."""
+    heights = [w.bbox[3] - w.bbox[1] for row in table.rows for cell in row for piece in cell for w in piece.words if _number(w.text)]
+    if not heights:
+        return table, 0
+    height, dropped, rows = median(heights), 0, []
+
+    def ruling(word):
+        x0, y0, x1, y1 = word.bbox
+        return min(x1 - x0, y1 - y0) < THIN * height and _ruling(word.text) and not _on_print(gray, word.bbox, height)
+
+    for row in table.rows:
+        cells = []
+        for cell in row:
+            pieces = [piece for piece in cell if not all(map(ruling, piece.words))]
+            dropped += sum(len(piece.words) for piece in cell) - sum(len(piece.words) for piece in pieces)
+            cells.append(pieces)
+        rows.append(cells)
+    return (replace(table, rows=rows), dropped) if dropped else (table, 0)
+
+
+WIDE_COLUMNS = 3  # a printed line in this many columns is a row of the table, or a sentence that crosses them ...
+WIDE_WORDS = 6  # ... which has this many words at least
+WIDE_GAP = 1.5  # figure heights between two words: wider than a space in a sentence
+TEXT_SHARE = .5  # of such lines with one wide gap at most: two columns of text, not a table
+
+
+def text_columns(table):
+    """Whether a grid was laid over two columns of text with many figures in them, such as lists of parcels.
+
+    Each printed line has one wide gap there, between the columns. A row of a table has more."""
+    lines, columns = {}, {}
+    for row in table.rows:
+        for j, cell in enumerate(row):
+            for piece in cell:
+                lines[id(piece.line)] = piece.line
+                columns.setdefault(id(piece.line), set()).add(j)
+    heights = [word.bbox[3] - word.bbox[1] for line in lines.values() for word in line.words if _number(word.text)]
+    if not heights:
+        return False
+    gap, wide, text = WIDE_GAP * median(heights), 0, 0
+    for key, line in lines.items():
+        if len(columns[key]) < WIDE_COLUMNS:
+            continue
+        wide += 1
+        words = sorted(line.words, key=lambda word: word.bbox[0])
+        end, gaps = words[0].bbox[2], 0
+        for word in words[1:]:
+            gaps += word.bbox[0] - end >= gap
+            end = max(end, word.bbox[2])
+        text += len(words) >= WIDE_WORDS and gaps <= 1
+    return wide >= MIN_ROWS and text >= TEXT_SHARE * wide
 
 
 def candidate(image):

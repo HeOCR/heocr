@@ -150,7 +150,7 @@ class ReadingTest(unittest.TestCase):
         import pypdfium2.raw as raw
 
         width, height = 119_000, 168_000
-        photo = mock.Mock(type=raw.FPDF_PAGEOBJ_IMAGE)
+        photo = mock.Mock(type=raw.FPDF_PAGEOBJ_IMAGE, container=None)
         photo.get_bounds.return_value = (0, 0, width, height)
         photo.get_px_size.return_value = (30_000, 42_000)
         page = mock.Mock()

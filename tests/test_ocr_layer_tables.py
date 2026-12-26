@@ -74,6 +74,9 @@ class OcrLayerTablesTest(unittest.TestCase):
         self.assertEqual(table.cells[0][2].flags, ["empty_no_ink"])  # a blank comment
         self.assertIn("table_cell_ink_unread", table.flags)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
+        (entry,) = [u for u in doc.unread if u.reason == "table_cell_ink_unread"]  # the blank cells have none
+        self.assertEqual((entry.scope, entry.page, entry.bbox), ("block", 0, table.cells[2][1].bbox))
+        self.assertTrue(entry.detail.startswith("row 3, cell 2:"))
 
     def test_an_omitted_zero_is_unread_ink_with_its_cell_box(self) -> None:
         missed = [list(row) for row in ROWS]
@@ -104,6 +107,7 @@ class OcrLayerTablesTest(unittest.TestCase):
         self.assertEqual((cell.text, cell.flags), ("", ["redaction_box"]))
         self.assertIn("table_cell_redacted", table.flags)
         self.assertNotIn("table_cell_ink_unread", table.flags)
+        self.assertEqual([u for u in doc.unread if u.reason == "table_cell_ink_unread"], [])
         self.assertEqual(table.cells[3][1].flags, ["empty_no_ink"])
         self.assertEqual(doc.markdown.count("[redacted]"), 1)
         word = [b for b in heocr.extract(doc.to_docx()).blocks if b.kind == "table"][0]

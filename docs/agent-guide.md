@@ -31,6 +31,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `no_text` | Reader found no text; inspect the input before assuming it is blank. |
 | `page_limit_reached`, `time_limit_reached` | Processing stopped at a limit; inspect `unread` and rerun with an appropriate limit. |
 | `ocr_call_failed` | One or more OCR calls failed or timed out; inspect `unread` and retry. |
+| `tesseract_unavailable` | OCR was needed and Tesseract is not installed or does not start. Install it, or give its path, and rerun. |
 | `bundled_model_unavailable`, `routed_model_unavailable` | The requested or auto-selected model was unavailable. OCR falls back to stock Tesseract when installed. Inspect model provenance before comparing results. |
 | `numbers_not_checked` | Number checking could not be completed; verify numbers independently. |
 | `numbers_read_with_main_model` | The separate number model was unavailable; check numbers independently. |
@@ -65,6 +66,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `broken_font_mapping`, `font_cp1255_shifted` | Font mapping is broken or shifted; inspect repairs, `font_maps` and text. |
 | `font_digits_contradict_text_map` | A font's text map swaps digits; they were read from their glyphs or by OCR. Check `misdrawn_digits_unresolved` and U+FFFD in numbers that matter. |
 | `text_layer_visual_order`, `reversed_after_line_building` | Layer is in visual order or remained reversed after line building; check route and reading order. |
+| `foreign_ocr_layer` with `reversed_after_line_building` | The page's hidden OCR layer holds its Hebrew words backwards. It is not used: the page is read by OCR, or is in `unread` when OCR is off or missing. |
 | `ocr_forced`, `text_layer_ignored`, `text_layer_ignored_broken_mapping` | OCR was forced or a layer was ignored, including for broken mapping; review OCR output. |
 | `route_unavailable`, `ocr_failed`, `ocr_call_failed` | A required route or OCR call failed; inspect `unread` and retry. |
 | `ocr_short_for_ink`, `table_cells_ink_unread`, `coverage_mismatch` | Detected ink, text found on a photo, or layer characters may be missing from output; review the page and `unread`. |
@@ -119,7 +121,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `number_not_numeric`, `number_format_unknown` | Numeric value or format could not be interpreted; verify the original. |
 | `nested_table`, `image_not_read`, `hidden_text_dropped`, `white_text_dropped` | Nested or hidden content was flattened or omitted; inspect the source. |
 | `ocr_failed`, `ocr_empty_with_ink`, `faint_ink_read` | OCR failed, found no text despite ink, or read faint ink; verify the cell. |
-| `layer_empty_with_ink`, `empty_no_ink` (table flag `table_cell_ink_unread`) | In a ruled grid found in the image of a page under an OCR layer, an empty cell has ink the layer has no text for (verify it), or is blank paper. A printed 0 is text, never empty. |
+| `layer_empty_with_ink`, `empty_no_ink` (table flag `table_cell_ink_unread`) | In a ruled grid found in the image of a page under an OCR layer, an empty cell has ink the layer has no text for (verify it; `unread` lists each such cell with its box), or is blank paper. A printed 0 is text, never empty. |
 | `redaction_box` on a cell (table flag `table_cell_redacted`) | The cell is blacked out in the image. With no text, report it as redacted, never as blank or missing; do not try to read it. With text, only part of the cell is covered. |
 | `table_cell_unconfirmed`, `table_cell_sign_unconfirmed`, `table_cell_garbled`, `table_cell_not_a_number` | OCR cell readings are uncertain, garbled, or nonnumeric in a numeric column; inspect `readings`, `unread`, and source. |
 | `number_disagreement`, `number_read_by_number_model`, `number_read_at_half_resolution` | Number readings disagreed, or a number model or lower-resolution retry supplied the reading; inspect `readings` and verify. |
@@ -127,6 +129,15 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 ## OCR models and export formats
 
 The release wheel bundles the four Tesseract recognizers of the routes (`heocr_modern_measured`, the default; `heocr_phist_measured`, old print; `heocr_literature`; `heocr_pointed`), the photo text detector (`ppocrv5_mobile_det`), the flattener of photographed sheets (`uvdoc_flat_int8`), the line reader of scans (`heocr_lines_modern`, off with `--no-ocr-line-reader`), the line reader of old, pointed and literary print (`heocr_lines_print`) and the handwriting line reader (`heocr_lines_handwriting`); nothing else is bundled. The GitHub install has none of them: with Tesseract and Hebrew language data installed, the default OCR (the same model in Python and on the command line) falls back to stock `heb`, the CLI warns, and the record includes `routed_model_unavailable` (`bundled_model_unavailable` for a model asked for by name); photos get `photo_detector_unavailable` (or `sheet_flattener_unavailable` when only the flattener is missing), and scans read with the default recognizer but without the line reader `line_reader_unavailable`. Old, literary and pointed print (`old-print`, `modern-literature`, `pointed`) needs its model and a line reader of its own; both are in the release wheel (pointed print's own line reader is a download, `heocr --download-model pointed`); without the reader the record has `print_line_reader_unavailable`. Use `ocr_model="heb"` or `--ocr-model heb` to select stock explicitly. Verify any niqqud against the source. These settings affect OCR only.
+
+Two readers are downloads, not part of the wheel. **Before you work offline (`HF_HUB_OFFLINE=1`) or set a time limit, and again after each upgrade,** run these once with a network connection:
+
+```bash
+heocr --download-model heocr-reader-table-v1.2   # cells of scanned tables (16.9 MB)
+heocr --download-model pointed                   # print with vowel marks (18.3 MB)
+```
+
+When a document needed one and it is missing, `producer.missing_readers` in the record names it and gives its command. Install it and read the document again before you judge the result.
 
 TXT (`doc.text`, `-f text`, `.txt`), Markdown (`doc.markdown`, `-f markdown`, `.md`), DOCX (`heocr.write_docx`, `-f docx`, `.docx`), and the tables alone as XLSX (`heocr.write_xlsx`, `-f xlsx`, `.xlsx`) or CSV (`doc.tables_csv()`, `-f csv`, `.csv`) work with the GitHub install. DOCX creates an editable Word view. Keep JSON for the full record.
 

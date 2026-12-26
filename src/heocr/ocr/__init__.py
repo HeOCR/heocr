@@ -10,7 +10,7 @@ from __future__ import annotations
 import warnings
 from typing import TYPE_CHECKING
 
-from heocr.ocr.tesseract import OcrUnavailable, Tesseract
+from heocr.ocr.tesseract import OcrUnavailable, Tesseract, TesseractUnavailable
 
 if TYPE_CHECKING:  # pragma: no cover
     from heocr.contract import Document
@@ -28,12 +28,17 @@ def engine_for(doc: "Document") -> Tesseract | None:
         model, route = routes.current(doc)
         engine = engine_for_model(doc, model)
         if engine is None and model is not None:
-            # The routed model is not here (neither bundled nor downloaded): stock heb reads instead, and the
-            # document says so. Never silent.
-            if "routed_model_unavailable" not in doc.flags:
-                doc.flags.append("routed_model_unavailable")
             engine = engine_for_model(doc, None)
-            route.update(unavailable=model, **routes.model_switch("auto", engine))
+            if engine is None and "tesseract_unavailable" in doc.flags:
+                route.update(unavailable=model)  # no model reads without Tesseract, so none is called missing
+            else:
+                # The routed model is not here (neither bundled nor downloaded): stock heb reads instead, and the
+                # document says so. Never silent.
+                if engine is not None and "tesseract_unavailable" in doc.flags:
+                    doc.flags.remove("tesseract_unavailable")  # it started the second time
+                if "routed_model_unavailable" not in doc.flags:
+                    doc.flags.append("routed_model_unavailable")
+                route.update(unavailable=model, **routes.model_switch("auto", engine))
         route["model"] = engine.lang if engine is not None else None
         doc.options["ocr"]["model_route"] = route
         if engine is not None:
@@ -108,8 +113,15 @@ def engine_for(doc: "Document") -> Tesseract | None:
         except OcrUnavailable as exc:
             if phone:
                 raise ValueError(f"Phone OCR could not start: {exc}") from exc
-            doc._ocr_error = str(exc)
+            _record_unavailable(doc, exc)
     return doc._ocr_engine
+
+
+def _record_unavailable(doc: "Document", exc: OcrUnavailable) -> None:
+    """Keep the first reason OCR could not start, and flag the document when it is Tesseract itself."""
+    doc._ocr_error = doc._ocr_error or str(exc)
+    if isinstance(exc, TesseractUnavailable) and "tesseract_unavailable" not in doc.flags:
+        doc.flags.append("tesseract_unavailable")
 
 
 def _released_model_missing(model: str, *, include_downloads: bool) -> bool:
@@ -137,7 +149,7 @@ def engine_for_model(doc: "Document", model: str | None) -> Tesseract | None:
         engine.photo_gray_otsu = settings.get("photo_gray_otsu", False)
         engine.read_marks = doc.options.get("repairs", True)
     except OcrUnavailable as exc:
-        doc._ocr_error = doc._ocr_error or str(exc)
+        _record_unavailable(doc, exc)
         engine = None
     doc._ocr_engines[model] = engine
     if doc._ocr_engine is None:

@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import numpy as np
 from PIL import Image, ImageDraw
 
 import heocr
@@ -123,6 +124,112 @@ class FewLinesTest(unittest.TestCase):
         for found in ([standing] * 3, [standing, level], [Piece((50, 50), 30, 28, 0.0)], scraps, scraps * 4, short, []):
             self.assertEqual(self.turn(found, sideways_page())[0], 270)
         self.assertEqual(self.turn([], sideways_page(), RuntimeError)[0], 270)
+
+
+def short_list(size=(1652, 2338), words=10):
+    """An invented list in one narrow column at the right: a word of pen strokes to a line, a tenth of the page wide."""
+    image, drawing = Image.new("L", size, 250), random.Random(5)
+    draw = ImageDraw.Draw(image)
+    for row in range(words):
+        x, y = size[0] - 160 - drawing.randint(0, 20), 250 + 150 * row
+        for _ in range(drawing.randint(3, 6)):
+            draw.line([(x, y), (x - 12, y + drawing.randint(20, 44)), (x - 24, y + 4), (x - 28, y + 44)], fill=50, width=5)
+            x -= 40
+    return image
+
+
+class SmallLookTest(unittest.TestCase):
+    """A short list in a narrow column settles by a small look at the page on its side (heocr#841)."""
+
+    def turn(self, image, **look):
+        segmenter = TurnSegmenter()
+        segmenter.lines_across = Mock(**look)
+        with (patch("heocr.ocr.orientation.lines_run_across", return_value=False),
+              patch("heocr.ocr.pieces.detector_for", return_value=None)):
+            turn = hp.segmenter_turn(heocr.Document("", 0, "png", "invented"), page_reader(segmenter, InkReader()), image)
+        return turn, segmenter
+
+    def test_few_lines_on_its_side_settle_it_with_no_segmentation(self):
+        for found in (0, hp.TURN_LOOK_LINES - 1):
+            turn, segmenter = self.turn(short_list(), return_value=found)
+            self.assertEqual((turn, segmenter.calls), (0, 0))
+            (seen, share), _ = segmenter.lines_across.call_args
+            self.assertEqual((seen.size, share), ((2338, 1652), hp.TURN_LOOK_SHARE))
+
+    def test_lines_on_its_side_or_no_answer_leave_it_to_the_full_check(self):
+        for look in ({"return_value": hp.TURN_LOOK_LINES}, {"return_value": None}, {"side_effect": RuntimeError}):
+            turn, segmenter = self.turn(sideways_page(), **look)
+            self.assertEqual((turn, segmenter.calls), (270, 3))
+
+    def test_small_writing_is_not_left_to_the_look(self):
+        """Lines of small letters are lost to it: a page of them on its side has to come to the full check."""
+        page = Image.new("L", (1652, 2338), 250)
+        draw = ImageDraw.Draw(page)
+        for row in range(6):
+            for k in range(70):
+                x, y = 200 + 60 * row, 300 + 24 * k
+                draw.line([(x, y), (x + 15, y + 5), (x + 2, y + 11)], fill=50, width=3)
+        few = page.copy()
+        ImageDraw.Draw(few).rectangle((0, 540, 1652, 2338), fill=250)  # what is left is too little ink for five long lines
+        turn, segmenter = self.turn(page, return_value=0)
+        segmenter.lines_across.assert_not_called()
+        self.assertEqual(segmenter.calls, 3)
+        turn, segmenter = self.turn(few, return_value=9)
+        segmenter.lines_across.assert_not_called()
+        self.assertEqual((turn, segmenter.calls), (0, 0))
+        draw.line((0, 600, 1652, 600), fill=50, width=4)  # ruling joins the marks it crosses: their ink then says nothing
+        self.assertEqual(self.turn(page, return_value=0)[1].calls, 3)
+
+    def test_a_full_page_is_not_settled_by_the_look(self):
+        page = Image.new("L", (1652, 2338), 250)
+        draw = ImageDraw.Draw(page)
+        for row in range(12):
+            for k in range(40):
+                x, y = 200 + 100 * row, 300 + 46 * k
+                draw.line([(x, y), (x + 34, y + 8), (x + 4, y + 26)], fill=50, width=4)
+        turn, segmenter = self.turn(page, return_value=0)
+        self.assertEqual(segmenter.calls, 3)
+
+    def test_the_look_asks_for_less_than_a_turn_does(self):
+        self.assertLess(hp.TURN_LOOK_LINES, hp.TURN_MIN_LONG)
+        self.assertLess(hp.TURN_LOOK_SHARE, hp.TURN_LONG_SHARE)
+
+    def limit(self, segmenter, page):
+        """The turn check of ``page`` against one segmentation of it, in processor time of one run."""
+        hp._marks(page)  # the libraries it needs are loaded before anything is timed
+        started = time.process_time()
+        segmenter.segment(page)
+        once, started = time.process_time() - started, time.process_time()
+        with (patch("heocr.ocr.orientation.lines_run_across", return_value=False),
+              patch("heocr.ocr.pieces.detector_for", return_value=None)):
+            self.assertEqual(hp.segmenter_turn(heocr.Document("", 0, "png", "invented"), page_reader(segmenter, InkReader()), page), 0)
+        self.assertLess(time.process_time() - started, .6 * once)  # three times one segmentation before
+
+    def test_the_turn_check_costs_less_than_one_segmentation(self):
+        class Busy(TurnSegmenter):
+            """Finds nothing, and takes the processor's time in the shares the real one does."""
+
+            def work(self, seconds):
+                started = time.process_time()
+                while time.process_time() - started < seconds:
+                    pass
+
+            def segment(self, image):
+                self.work(1.5)
+                return []
+
+            def lines_across(self, image, share):
+                self.work(.15)
+                return 0
+
+        self.limit(Busy(), short_list())
+
+    @unittest.skipUnless(os.environ.get("HEOCR_TURN_SEGMENTER"), "HEOCR_TURN_SEGMENTER names no segmenter file")
+    def test_the_turn_check_with_the_real_segmenter_costs_less_than_one_segmentation(self):
+        from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
+        from heocr.models import HANDWRITING_SEGMENTER_ONNX
+
+        self.limit(OnnxBllaSegmenter(Path(os.environ["HEOCR_TURN_SEGMENTER"]), HANDWRITING_SEGMENTER_ONNX.sha256), short_list())
 
 
 class TurnUncheckedTest(unittest.TestCase):
@@ -407,7 +514,9 @@ class PrintSettlesTest(unittest.TestCase):
                               list(flags)))
         doc.blocks.append(Block("paragraph", "שורה מודפסת לדוגמה", page=0, ocr={"mean_confidence": confidence}))
         if competing:
-            doc._hw_page_auto = HandwritingPageReader(HandwritingPageConfig("ruled", mode="competing", rectify=True))
+            self.ruled = TurnSegmenter()
+            doc._hw_page_auto = HandwritingPageReader(HandwritingPageConfig("ruled", mode="competing", rectify=True),
+                                                      segmenter=self.ruled, reader=InkReader())
         degrees = _hw_page_turn(doc, (0, 0, 0), sideways_page(), abstained, competing, guarded(segmenter, InkReader()))
         return degrees, segmenter.calls
 
@@ -424,6 +533,9 @@ class PrintSettlesTest(unittest.TestCase):
         # Too sure for the manuscript route, not sure enough to keep the ruled one out.
         self.assertEqual(self.turn(60.0, [], True), (270, 3))
         self.assertEqual(self.turn(60.0, [], True, competing=False), (0, 0))
+        self.assertEqual(self.turn(60.0, ["ocr_page_turned"], False), (270, 0))  # the ruled route checks print's turn itself,
+        self.assertEqual(self.ruled.calls, 2)  # without the manuscript route's far slower segmenter
+        self.assertEqual(self.turn(60.0, ["ocr_page_turned"], False, competing=False), (90, 0))
 
     def test_a_sideways_handwritten_page_is_still_turned_and_read(self):
         def printed(doc, index, page, w, h, kind, sig, text, fl, *args, **kwargs):
@@ -443,6 +555,45 @@ class PrintSettlesTest(unittest.TestCase):
         self.assertTrue(page.signals["hw_page_auto"]["routed"])
         self.assertIn("hw_page_turned", page.flags)
         self.assertEqual(page.signals["hw_page_turn_degrees"], 270)  # print's turn left it upside down
+
+
+class RuledRouteTurnTest(unittest.TestCase):
+    """The default route for ruled answers, on a worksheet print turned."""
+
+    def read(self, confidence):
+        def printed(doc, index, page, w, h, kind, sig, text, fl, *args, **kwargs):
+            doc.pages.append(Page(index, w, h, kind, "ocr", {**sig, "ocr_page_turn_degrees": 180}, {"status": "ocr"},
+                                  fl + ["ocr_page_turned"]))
+            doc.blocks.append(Block("paragraph", "הטקסט הרגיל", page=index, bbox=[20, 20, 200, 40], ocr={"mean_confidence": confidence}))
+            return 180
+
+        def read(crop, *, observe_ctc):
+            observe_ctc(np.log([[.99, .01], [.01, .99]]))
+            return "מילים בכתב יד", .97
+
+        lines = [box_line(45, y, 375, y + 25) for y in (15, 55, 95, 135, 175)]
+        with (patch("heocr.api.manuscript_config", return_value=None),
+              patch("heocr.handwriting_page._contains_code", return_value=False),
+              patch("heocr.handwriting_page.load_segmenter", return_value=FakeSegmenter(lines)),
+              patch("heocr.handwriting_page.load_line_reader", return_value=Mock(read=read)),
+              patch("heocr.pdf.reader._ocr_page_print", side_effect=printed)):
+            return heocr.extract(png(orientation.turned(invented_page(), 180)), check_numbers=False,
+                                 handwriting=HandwritingPageConfig("ruled", mode="competing"))
+
+    def test_a_worksheet_print_turned_is_read_as_handwriting_and_its_boxes_are_the_stored_page_s(self):
+        doc = self.read(40)
+        (page,) = doc.pages
+        self.assertTrue(page.signals["hw_page_auto"]["routed"], page.signals)
+        self.assertIn("hw_page_turned", page.flags)
+        self.assertEqual(doc.text.count("מילים בכתב יד"), 5)
+        first = next(b for b in doc.blocks if b.lines).lines[0].bbox
+        self.assertGreater(first[1], page.height / 2)  # the first line stands at the foot of the page as stored
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_a_printed_page_print_turned_stays_print(self):
+        doc = self.read(92)
+        self.assertEqual(doc.text.strip(), "הטקסט הרגיל")
+        self.assertEqual(doc.pages[0].signals["hw_page_auto"]["veto"], "print")
 
 
 class GuardedVetoTest(unittest.TestCase):

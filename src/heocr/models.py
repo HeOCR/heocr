@@ -70,7 +70,7 @@ MODEL_IDENTITIES = {
     "heocr_literature": ("heocr-tess-literature", "v1.1", "heocr-literature-measured"),
     "heocr_pointed": ("heocr-tess-pointed", "v1.0", "heocr-pointed-measured"),
     "heocr_lines_table": ("heocr-reader-table", "v1.2", "heocr-lines-table"),
-    "heocr_lines_modern": ("heocr-reader-modern", "v1.0", "heocr-lines-modern"),
+    "heocr_lines_modern": ("heocr-reader-modern", "v1.1", "heocr-lines-modern"),
     "heocr_lines_print": ("heocr-reader-print", "v1.1", "heocr-lines-print"),
     "heocr_lines_n2": ("heocr-reader-literature", "v1.0", "heocr-lines-n2"),
     "uvdoc_flat_int8": ("heocr-flatten-uvdoc", "v1.0", "heocr-uvdoc-int8"),
@@ -151,11 +151,12 @@ SHEET_FLATTENER = ReleasedModel(
     doi=None, licence="MIT", bundled=True, hf_revision="0ba4107b4c4fbd58336e398a102c027c9e6276af", suffix=".onnx")
 
 # The line reader of scans of modern documents (heocr.ocr.crnn): HeOCR's own. Tesseract finds the lines, this model reads them.
-# Bundled in the release wheel, like the default recognizer.
+# Bundled in the release wheel, like the default recognizer. v1.1 is trained without any image of Rivok Labs' benchmark; v1.0 had seen some.
+LINE_READER_REVISION = "7ca65fcb8852730958cdcaa22084f0a135b40292"
 LINE_READER = ReleasedModel(
-    name="heocr_lines_modern", sha256="e541e4b3c271e75876200eba6d406a6c955f9ed9206d99d72632ad549f9ebd18", size=16_933_302,
-    url="https://huggingface.co/HeOCR/heocr-reader-modern/resolve/569a601b9349deb7ed743b28cb3a5d204966f0a5/heocr-reader-modern-v1.0.onnx",
-    doi=None, licence="Apache-2.0", bundled=True, hf_revision="569a601b9349deb7ed743b28cb3a5d204966f0a5", suffix=".onnx")
+    name="heocr_lines_modern", sha256="e046c16fda0c3e34742eb8c97c26761621a1771e260a321ff3771068a0fe0a87", size=16_933_302,
+    url=f"https://huggingface.co/HeOCR/heocr-reader-modern/resolve/{LINE_READER_REVISION}/heocr-reader-modern-v1.1.onnx",
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision=LINE_READER_REVISION, suffix=".onnx")
 
 # Cell-only companion for modern tables. The page reader remains the bundled scan model.
 # v1.2 is on Hugging Face at tag v1.2; this is its commit.
@@ -317,6 +318,20 @@ def other_files() -> dict[str, ReleasedModel]:
                                                  HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX)}
 
 
+# Readers that are downloads of their own, by the document flag that says one was needed and is not here.
+_READERS_BY_FLAG = {
+    "table_line_reader_unavailable": (TABLE_LINE_READER, TABLE_LINE_READER.public_id),
+    "pointed_line_reader_unavailable": (POINTED_LINE_READER, "pointed"),
+    "pointed_line_reader_outdated": (POINTED_LINE_READER, "pointed"),
+}
+
+
+def missing_readers(flags) -> list[dict[str, str]]:
+    """The readers a document needed and did not find, by its flags: each one's name and the command that installs it."""
+    found = {reader.public_id: f"heocr --download-model {name}" for flag, (reader, name) in _READERS_BY_FLAG.items() if flag in flags}
+    return [{"name": name, "install": command} for name, command in found.items()]
+
+
 def files_for(name: str) -> tuple[str, ...]:
     """The files to download for a model or a kind of print (``old-print``, ``modern-literature``, ``pointed``): the Tesseract model, and
     the line reader that goes with it unless the wheel has it. In Python: ``for name in files_for("old-print"): download(name)``."""
@@ -347,6 +362,19 @@ def cache_dir() -> Path:
     if configured:
         return Path(configured)
     return user_cache_dir() / "models"
+
+
+def older_pointed_reader_here() -> bool:
+    """Whether an earlier release's pointed line reader is in the download cache. It is never used: it tells that this user
+    chose to install the pointed reader, so its successor is fetched when a page needs it."""
+    current = f"{POINTED_LINE_READER.public_id}{POINTED_LINE_READER.suffix}"
+    family = POINTED_LINE_READER.public_id.rpartition("-v")[0]
+    try:
+        return any(path.name != current and path.is_file()
+                   for pattern in (f"{family}-v*{POINTED_LINE_READER.suffix}", f"{POINTED_LINE_READER.name}{POINTED_LINE_READER.suffix}")
+                   for path in cache_dir().glob(pattern))
+    except OSError:
+        return False
 
 
 def sha256_of(path: Path) -> str:

@@ -65,7 +65,7 @@ heocr a.png b.png c.pdf -o out/       # several files in one call: out/a.txt, ou
 
 A one-line image of handwriting is read by the bundled handwriting line reader when the print readers read it badly ([handwritten lines](docs/guide.md#handwritten-lines); `--no-handwriting-lines` turns this off). Image-only pages can also use the [experimental opt-in Kraken handwriting route](docs/guide.md#experimental-handwriting-ocr) with local pinned weights.
 
-The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with 1 if it cannot open a file, an option is invalid or a requested layout export lacks coordinates. A document read only in part, or not at all, exits with 0, and its `unread` entries say why.
+The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with 1 if it cannot open a file, an option is invalid or a requested layout export lacks coordinates. It also exits with 1 when a document needed OCR, OCR could not start (Tesseract is not installed, for example) and nothing was read. Any other document read only in part, or not at all, exits with 0, and its `unread` entries say why.
 
 ## hOCR and ALTO for digital collections
 
@@ -94,7 +94,7 @@ heocr 0.4.6 from PyPI reads page images with these parts by default.
 | **Finding the text** | PP-OCRv5 mobile detector, by PaddlePaddle (`ppocrv5_mobile_det.onnx`, in the wheel) | Tesseract's page segmentation; heocr finds the short pieces it leaves out |
 | **Bent sheets** | UVDoc (`uvdoc_flat_int8.onnx`, in the wheel) tells how a curled or steeply seen sheet lies; it is also read flat, and the surer reading stays | — |
 | **Which way up** | heocr's own classifier (`orient-v1.onnx`, in the package); the four quarter turns if the page still reads badly | The four quarter turns, when a page reads badly |
-| **Reading the letters** | `heocr-tess-modern-v1.0` (in the wheel), run by your Tesseract; heocr first levels each line and evens out the light | Tesseract lays out the scan and reads it with Modern MEASURED; `heocr-reader-modern-v1.0` rereads the lines it can handle |
+| **Reading the letters** | `heocr-tess-modern-v1.0` (in the wheel), run by your Tesseract; heocr first levels each line and evens out the light | Tesseract lays out the scan and reads it with Modern MEASURED; `heocr-reader-modern-v1.1` rereads the lines it can handle |
 | **Numbers** | Doubtful ones are cut out and read again by the same recognizer and by Tesseract's `eng` model | Read a second time with Tesseract's `eng` model |
 | **Order of the text** | heocr's rules: columns from the right, an open book's right page first | Tesseract's order and heocr's rules; heocr reads the two pages of a PDF spread one after the other. On scans a small order network (`order.onnx`, in the package) puts the lines in order, the rules where it is unsure; `--reading-order rules` leaves it to the rules |
 | **Tables** | heocr's rules: rows and columns from the places of the pieces | heocr finds ruled tables and reads them cell by cell; a small detector (`scan_tables.onnx`, in the wheel) finds tables with an open frame or only some of their lines, and `--join-tables` joins a table that goes on to the next page; a page whose tables come out misread is read again as a photo is |
@@ -294,7 +294,7 @@ Neither is bundled. heocr records the version and executable hash of each one it
 
 Apache-2.0. The core depends only on permissive libraries: pypdfium2, Pillow, defusedxml, NumPy, ONNX Runtime and ZXing-C++. Copyleft tools are never in a default route. See [NOTICE](NOTICE), and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for the audit of the dependencies and the libraries they bundle.
 
-With thanks to [Rivok Labs](https://github.com/RivoksLab): heocr's default Hebrew recognizer is a fine-tune of their Tesseract model [heb_rivok](https://huggingface.co/Rivok/tesseract-heb-rivok) ([the version used](https://huggingface.co/Rivok/tesseract-heb-rivok/tree/9253cacf097ab396a2fc36d633737c43af5c28a3), Apache-2.0), and one word-order rule is derived, with changes, from their [ocrmypdf-hebrew](https://github.com/RivoksLab/ocrmypdf-hebrew) ([the version used](https://github.com/RivoksLab/ocrmypdf-hebrew/tree/955ebbe1b646170100bbdcbbddda715773736e8b), Apache-2.0).
+With thanks to [Rivok Labs](https://rivoklabs.com): heocr's default Hebrew recognizer is a fine-tune of their Tesseract model [heb_rivok](https://huggingface.co/Rivok/tesseract-heb-rivok) ([the version used](https://huggingface.co/Rivok/tesseract-heb-rivok/tree/9253cacf097ab396a2fc36d633737c43af5c28a3), Apache-2.0), and one word-order rule is derived, with changes, from their [ocrmypdf-hebrew](https://github.com/RivoksLab/ocrmypdf-hebrew) ([the version used](https://github.com/RivoksLab/ocrmypdf-hebrew/tree/955ebbe1b646170100bbdcbbddda715773736e8b), Apache-2.0).
 
 ## Project
 

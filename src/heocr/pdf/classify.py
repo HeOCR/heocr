@@ -26,6 +26,10 @@ VECTOR_TEXT_PATHS = 100
 # of words end with one, so a reversed layer shows many.
 FINAL_START_RATE = 0.15
 MIN_HEBREW_WORDS = 5
+# A poor OCR layer loses letters, final ones too, and a reversed one can stay under that rate. There the two ends of
+# its words are compared: read backwards, final letters stand at the start of words and hardly ever at the end.
+FINAL_START_MIN_WORDS = 5
+FINAL_START_OVER_END = 4
 # Broken mapping: U+FFFD above max(2, 0.5%) of the characters counts as unmapped.
 BROKEN_MIN = 3
 BROKEN_SHARE = 0.005
@@ -135,6 +139,7 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
     """Images, paths and text objects of a page, with the text objects' text in content-stream order."""
     import pypdfium2.raw as raw
 
+    from heocr.pdf.forms import page_bounds
     from heocr.pdf.frame import frame_of
 
     stats = ObjectStats()
@@ -153,7 +158,7 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
             kind = obj.type
             if kind == raw.FPDF_PAGEOBJ_IMAGE:
                 stats.images += 1
-                x0, y0, x1, y1 = frame.box(*obj.get_bounds())  # top-left origin, in the visible box
+                x0, y0, x1, y1 = frame.box(*page_bounds(obj))  # top-left origin, in the visible box
                 x0, x1 = max(0.0, x0), min(width, x1)
                 y0, y1 = max(0.0, y0), min(height, y1)
                 if x1 > x0 and y1 > y0 and len(rects) < 500:
@@ -195,12 +200,23 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
     return stats
 
 
+def _final_letters(text: str) -> tuple[int, int, int]:
+    """How many Hebrew words of two letters or more start with a final letter, how many end with one, and how many there are."""
+    words = [letters for w in _WORD.findall(text) if len(letters := _HEBREW_LETTER.findall(w)) >= 2]
+    return sum(w[0] in _FINALS for w in words), sum(w[-1] in _FINALS for w in words), len(words)
+
+
 def _final_start_rate(text: str) -> tuple[float, int]:
-    words = [w for w in _WORD.findall(text) if len(_HEBREW_LETTER.findall(w)) >= 2]
-    if not words:
-        return 0.0, 0
-    starts = sum(1 for w in words if _HEBREW_LETTER.search(w).group(0) in _FINALS)
-    return starts / len(words), len(words)
+    starts, _, words = _final_letters(text)
+    return (starts / words if words else 0.0), words
+
+
+def _reads_backwards(signals: dict) -> bool:
+    """The built lines hold Hebrew words written from their last letter to their first."""
+    if signals["hebrew_words"] >= MIN_HEBREW_WORDS and signals["final_start_rate"] >= FINAL_START_RATE:
+        return True
+    starts = signals.get("final_start_words", 0)
+    return starts >= FINAL_START_MIN_WORDS and starts >= FINAL_START_OVER_END * signals.get("final_end_words", 0)
 
 
 def text_signals(chars: str, lines: list[BuiltLine], invisible: int, total: int, symbol_pua: frozenset[str] | set[str] = frozenset()) -> dict:
@@ -209,7 +225,7 @@ def text_signals(chars: str, lines: list[BuiltLine], invisible: int, total: int,
     letters = sum(1 for ch in chars if unicodedata.category(ch).startswith("L"))
     latin = sum(1 for ch in chars if "LATIN" in unicodedata.name(ch, "") and unicodedata.category(ch).startswith("L"))
     built = "\n".join(line.text for line in lines)
-    rate, words = _final_start_rate(built)
+    starts, ends, words = _final_letters(built)
     alnum = sum(1 for ch in built if ch.isalnum())
     latin_word_letters = sum(
         sum(1 for ch in word if "LATIN" in unicodedata.name(ch, "") and unicodedata.category(ch).startswith("L"))
@@ -236,7 +252,9 @@ def text_signals(chars: str, lines: list[BuiltLine], invisible: int, total: int,
         "latin_word_share": round(latin_word_letters / alnum, 4) if alnum else 0.0,
         "hebrew_share": round(hebrew / letters, 4) if letters else 0.0,
         "hebrew_words": words,
-        "final_start_rate": round(rate, 4),
+        "final_start_rate": round(starts / words, 4) if words else 0.0,
+        "final_start_words": starts,
+        "final_end_words": ends,
         "replacement_chars": chars.count("�"),
         "private_use_chars": sum(1 for ch in chars if is_private_use(ch)),
         "private_use_next_to_hebrew": pua_hebrew,
@@ -270,13 +288,15 @@ def classify(signals: dict) -> tuple[str, list[str]]:
         return "empty", flags
     if chars < MIN_TEXT_CHARS and (coverage >= PAGE_IMAGE or paths >= VECTOR_TEXT_PATHS):
         return "T5", flags + ["text_layer_too_small"]
-    reversed_words = signals["hebrew_words"] >= MIN_HEBREW_WORDS and signals["final_start_rate"] >= FINAL_START_RATE
+    reversed_words = _reads_backwards(signals)
     ocr_layer = signals["invisible_share"] >= INVISIBLE_SHARE and coverage >= PAGE_IMAGE
     if ocr_layer:
         low_hebrew = signals["hebrew_share"] < OCR_HEBREW_SHARE
         latin_text = (signals.get("latin_word_letters", signals["latin_letters"]) >= FOREIGN_MIN_LATIN_WORD_LETTERS
                       and signals.get("latin_word_share", 1.0) >= FOREIGN_MIN_LATIN_WORD_SHARE)
-        if (low_hebrew and latin_text) or reversed_words:
+        if reversed_words:
+            return "T4", flags + ["foreign_ocr_layer", "reversed_after_line_building"]
+        if low_hebrew and latin_text:
             return "T4", flags + ["foreign_ocr_layer"]
         if low_hebrew:
             # Neither Hebrew nor Latin text: the reader keeps the layer only when its digits agree with a

@@ -396,6 +396,8 @@ class Document:
     _crnn: Any = field(default=None, repr=False, compare=False)  # optional CPU line recognizer
     _handwriting: Any = field(default=None, repr=False, compare=False)  # optional handwriting route: Kraken, or whole-page lines (handwriting_page)
     _hw_diagnostics: dict | None = field(default=None, repr=False, compare=False)  # numeric stderr diagnostics only
+    _first_reading: tuple | None = field(default=None, repr=False, compare=False)  # one page's whole-page print reading, by its image and engine, so it is not made again before the page's other turns
+    _hw_kept: dict | None = field(default=None, repr=False, compare=False)  # one page's whole-page handwriting readings, so none is made twice
     _hw_notebook: Any = field(default=None, repr=False, compare=False)  # full ruled notebook pages only
     _hw_manuscript: Any = field(default=None, repr=False, compare=False)  # default manuscript page route (guarded)
     _hw_page_auto: Any = field(default=None, repr=False, compare=False)  # page-level routing to handwriting_page (mode auto)
@@ -475,7 +477,7 @@ class Document:
     # -- record ------------------------------------------------------------
     def to_dict(self) -> dict[str, Any]:
         from heocr import __version__
-        from heocr.models import component_aliases
+        from heocr.models import component_aliases, missing_readers
 
         components = self.components.copy()
         if any("reading_order_network" in page.flags for page in self.pages):
@@ -504,6 +506,8 @@ class Document:
             "unread": [item.to_dict() for item in self.unread],
             "flags": sorted(set(self.flags)),
         }
+        if missing := missing_readers(self.flags):
+            payload["producer"]["missing_readers"] = missing
         if self.font_maps:
             payload["font_maps"] = [dict(m) for m in self.font_maps]
         if self.form_fields:

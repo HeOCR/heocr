@@ -15,11 +15,11 @@ It was trained on:
   (https://creativecommons.org/licenses/by/4.0/). Changes: pages cropped to lines, converted to grey, labels
   normalised to Unicode NFC;
 - 43,588 lines rendered by HeOCR with open handwriting-style fonts, with simulated scan and photo wear, from
-  HeOCR/handwriting-line-pairs v1.0.0 (https://huggingface.co/datasets/HeOCR/handwriting-line-pairs, CC0 layer),
-  CC0 1.0. Their texts are from HeOCR/htext-cc0 (https://huggingface.co/datasets/HeOCR/htext-cc0), public-domain and
-  CC0 Hebrew text; per-source credits are in that dataset's NOTICE;
+  HeOCR/handwriting-line-pairs v1.0.0 (CC0 layer), CC0 1.0. The rendered lines are not public. Their texts are from
+  HeOCR/htext-cc0 (https://huggingface.co/datasets/HeOCR/htext-cc0), public-domain and CC0 Hebrew text; per-source
+  credits are in that dataset's NOTICE;
 - 557 lines of The Pinkas Dataset, by Irina Rabaev, Berat Kurar Bakarat and Jihad El-Sana
-  (https://doi.org/10.5281/zenodo.3569694), licensed CC BY 4.0. Changes: pages cropped to lines, labels normalised to
+  (https://zenodo.org/records/3569694), licensed CC BY 4.0. Changes: pages cropped to lines, labels normalised to
   Unicode NFC with collapsed whitespace, a subset of pages used. Reference: B. Kurar, I. Rabaev and J. El-Sana,
   The Pinkas Dataset, ICDAR 2019, pp. 732-737;
 - 64,000 lines drawn by HeOCR's own handwriting generator from:

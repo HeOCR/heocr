@@ -49,6 +49,7 @@ def _session(path: str):
     import onnxruntime as ort
 
     options = ort.SessionOptions()
+    options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
     options.intra_op_num_threads = 1
     options.inter_op_num_threads = 1
     return ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
@@ -206,6 +207,26 @@ def _dense_columns(grid, lefts, rights):
     return True
 
 
+SIDE_BY_SIDE = 3.0  # lines that stand beside other lines in a row without rules, on average: this many are text in columns ...
+SIDE_LINES = 12  # ... when the box holds at least this many of them
+
+
+def _line_count(cell) -> int:
+    """How many printed lines a cell holds: pieces at one height are one line."""
+    middles = sorted(((p.bbox[1] + p.bbox[3]) / 2, p.bbox[3] - p.bbox[1]) for p in cell)
+    return sum(i == 0 or y - middles[i - 1][0] > 0.5 * high for i, (y, high) in enumerate(middles))
+
+
+def _text_columns(grid) -> bool:
+    """Columns of text side by side, whatever the length of their lines: the rows hold many lines in two cells at once.
+
+    A row of a table without rules has one line in each cell, or a name of a few lines beside one figure. So the
+    second fullest cell of each row counts.
+    """
+    beside = [sorted(map(_line_count, row))[-2] for row in grid]
+    return sum(beside) >= max(SIDE_LINES, SIDE_BY_SIDE * len(beside))
+
+
 def _row_place(top: float, bottom: float, low: float, box) -> tuple[float, float]:
     """A row's upper and lower edge, inside the table's box. Words a little outside the box are the table's too
     (``MARGIN``): a row that stands wholly there keeps its own edges, down to ``low``, the foot of its words."""
@@ -213,8 +234,9 @@ def _row_place(top: float, bottom: float, low: float, box) -> tuple[float, float
     return (inner, bottom) if inner < bottom else (top, max(bottom, low))
 
 
-def build(lines, box, scale: float, rtl: bool, rulings=((), ())) -> TableRows | None:
-    """The table in ``box`` (pixels) made of the OCR ``lines`` in it, or None."""
+def build(lines, box, scale: float, rtl: bool, rulings=((), ()), text_columns: list | None = None) -> TableRows | None:
+    """The table in ``box`` (pixels) made of the OCR ``lines`` in it, or None. A box that holds columns of text is
+    refused and added to ``text_columns``; without that list it is not looked for."""
     words = [w for line in lines for w in line.words]
     if not words:
         return None
@@ -272,6 +294,9 @@ def build(lines, box, scale: float, rtl: bool, rulings=((), ())) -> TableRows | 
     rights = seams + [box[2]]
     if len(seams) == 1 and (_prose(grid, lefts, rights)
                             or (not ruled and not rules and _dense_columns(grid, lefts, rights))):
+        return None
+    if text_columns is not None and not ruled and len(rules) < 2 and _text_columns(grid):
+        text_columns.append(list(box))
         return None
     boxes = []
     row_edges = [min(p.bbox[1] for cell in row for p in cell) for row in grid] + [box[3]]
@@ -432,10 +457,12 @@ def _table_body(table: TableRows) -> bool:
     return sum(record(row) for row in table.rows) >= 2
 
 
-def find(image, lines, scale: float, rtl: bool, unruled: list[TableRows], ruled_boxes, boxes) -> tuple[list[TableRows], list[float]] | None:
+def find(image, lines, scale: float, rtl: bool, unruled: list[TableRows], ruled_boxes, boxes,
+         text_columns: list | None = None) -> tuple[list[TableRows], list[float]] | None:
     """The page's unruled tables with the detector's tables (``boxes``, from ``page_boxes``) put in: those it finds in
     place of the unruled ones they cover. ``ruled_boxes`` (points) are the ruled grids kept; a box on one is left to
-    it. Returns the tables and the scores of those found, or None when it found none."""
+    it. Returns the tables and the scores of those found, or None when it found none. ``text_columns`` gets the boxes that
+    hold columns of text (``build``)."""
     from heocr.pdf.ocrtables import image_rulings
 
     grids = [[v * scale for v in g] for g in ruled_boxes]
@@ -446,7 +473,7 @@ def find(image, lines, scale: float, rtl: bool, unruled: list[TableRows], ruled_
     kept, scores = [], []
     used: set[int] = set()
     for score, box in found:
-        table = build([line for line in lines if id(line) not in used], box, scale, rtl, rulings)
+        table = build([line for line in lines if id(line) not in used], box, scale, rtl, rulings, text_columns)
         if table is None:
             continue
         if any(_enclosed(g, box) for g in grids) and not _table_body(table):

@@ -60,6 +60,10 @@ class OcrUnavailable(RuntimeError):
     """The OCR route cannot run here; the reason is recorded, never raised to the caller."""
 
 
+class TesseractUnavailable(OcrUnavailable):
+    """Tesseract itself is not here or does not start, whatever model was asked for."""
+
+
 class ReadLater(Exception):
     """A step asked an ``Asking`` for a reading that is not there yet."""
 
@@ -421,13 +425,16 @@ class Tesseract:
         if cmd is None:
             cmd = os.environ.get("HEOCR_TESSERACT") or shutil.which("tesseract")
         if not cmd:
-            raise OcrUnavailable("tesseract not found")
+            raise TesseractUnavailable("tesseract not found")
         argv = [cmd] if isinstance(cmd, str) else list(cmd)
-        version_out = _run([*argv, "--version"], timeout)
+        try:
+            version_out = _run([*argv, "--version"], timeout)
+        except OcrUnavailable as exc:
+            raise TesseractUnavailable(str(exc)) from exc
         lines = (version_out.stdout or version_out.stderr).decode("utf-8", "replace").splitlines()
         version = lines[0].strip() if lines else ""
         if version_out.returncode != 0 or not _VERSION.fullmatch(version):
-            raise OcrUnavailable("tesseract --version gave no version")
+            raise TesseractUnavailable("tesseract --version gave no version")
         if tessdata is None:
             tessdata = os.environ.get("TESSDATA_PREFIX")
         if tessdata is None:

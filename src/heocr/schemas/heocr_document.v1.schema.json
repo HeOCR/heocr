@@ -17,6 +17,16 @@
           "description": "Every external tool and model used, with its version or hash (e.g. tesseract, tesseract:heb.traineddata, libreoffice).",
           "type": "object",
           "additionalProperties": {"type": "string"}
+        },
+        "missing_readers": {
+          "description": "HeOCR's readers of tables and pointed print that this document needed and that are not installed, with the command that installs each. Absent when none was missing.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "install"],
+            "properties": {"name": {"type": "string"}, "install": {"type": "string"}}
+          }
         }
       }
     },
