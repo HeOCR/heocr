@@ -11,6 +11,7 @@ SURE_TIMES = 1.7  # a sideways turn that reads this many times better than the n
 SURE_SCORE = 300.0  # ... when it reads at least this well ...
 STANDING_NUMBERS = 8  # ... and the page as it stands has fewer cells than this that are numbers ...
 STANDING_SHARE = 1 / 3  # ... and less than this share of its filled cells
+RULE_INCHES = 0.4  # a straight run of ink this long is a line of a table, not a letter
 
 
 def projection(image):
@@ -69,6 +70,31 @@ def _patch(image, angle):
     return patch.rotate(angle, resample=Image.Resampling.BICUBIC, fillcolor=255)
 
 
+def _without_rules(patch, dpi):
+    """The patch without the lines of a table. Tesseract can take a grid of them for a picture and read next to nothing in it
+    the right way up, while its strokes pass for letters on their side."""
+    import numpy as np
+    from PIL import Image
+
+    gray = np.asarray(patch.convert("L"))
+    dark, length = gray < 177, max(24, round(dpi * RULE_INCHES))
+    rules = np.zeros_like(dark)
+    for ink, found in ((dark, rules), (dark.T, rules.T)):
+        if ink.shape[1] < length:
+            continue
+        ends = np.pad(np.cumsum(ink, axis=1, dtype=np.int32), ((0, 0), (1, 0)))
+        starts = np.pad(ends[:, length:] - ends[:, :-length] == length, ((0, 0), (length, length - 1)))
+        reach = np.cumsum(starts, axis=1, dtype=np.int32)
+        found |= reach[:, length:] > reach[:, :-length]  # every pixel of a run that long
+    if not rules.any():
+        return patch
+    near = rules.copy()  # the grey edge of a line as well
+    for axis in (0, 1):
+        for step in (-1, 1):
+            near |= np.roll(rules, step, axis)
+    return Image.fromarray(np.where(near, np.uint8(np.percentile(gray, 90)), gray))
+
+
 def _quality(result):
     score = numbers = 0
     for line in result.lines:
@@ -93,17 +119,8 @@ def table_turn(engine, image, dpi, stop):
     return numeric_turn(engine, image, dpi, stop) or 0
 
 
-def numeric_turn(engine, image, dpi, stop, sure: list[int] | None = None) -> int | None:
-    """Distinguish supported upright numbers from a page with no numeric evidence. A quarter turn is given only when it
-    reads far better than every other: digits on their side read as short numbers too. ``sure`` takes such a turn, with or
-    without enough numbers for a sheet."""
-    if min(image.size) < 160 or stop():
-        return None
-    bands = projection(image)
-    if not bands:
-        return None
-    angle, horizontal, vertical = bands
-    patch = _patch(image, angle)
+def _ways(engine, patch, dpi, stop, horizontal, vertical):
+    """The four ways up of a patch, best read first: (score, numbers, degrees)."""
     scores = []
     previous = engine.hebrew_page
     try:
@@ -121,11 +138,32 @@ def numeric_turn(engine, image, dpi, stop, sure: list[int] | None = None) -> int
         return None
     finally:
         engine.hebrew_page = previous
-    scores.sort(reverse=True)
+    return sorted(scores, reverse=True)
+
+
+def numeric_turn(engine, image, dpi, stop, sure: list[int] | None = None) -> int | None:
+    """Distinguish supported upright numbers from a page with no numeric evidence. A quarter turn is given only when it
+    reads far better than every other: digits on their side read as short numbers too. It must also read best without the
+    lines of the table. ``sure`` takes such a turn, with or without enough numbers for a sheet."""
+    if min(image.size) < 160 or stop():
+        return None
+    bands = projection(image)
+    if not bands:
+        return None
+    angle, horizontal, vertical = bands
+    patch = _patch(image, angle)
+    scores = _ways(engine, patch, dpi, stop, horizontal, vertical)
+    if not scores:
+        return None
     score, count, degrees = scores[0]
     if degrees % 180:
         if score < max(SURE_SCORE, SURE_TIMES * scores[1][0]):
             return None
+        plain = _without_rules(patch, dpi)
+        if plain is not patch:
+            again = _ways(engine, plain, dpi, stop, horizontal, vertical)
+            if not again or again[0][2] != degrees:
+                return None
         if sure is not None:
             sure.append(degrees)
     return degrees if count >= 8 and score > 1.15 * scores[1][0] and not stop() else None
