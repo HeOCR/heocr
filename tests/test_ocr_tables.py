@@ -414,6 +414,48 @@ class OcrTableTest(unittest.TestCase):
         for actual, expected in zip(table.cells[0][1].bbox, [XS[1], YS[0], XS[2], YS[1]], strict=True):
             self.assertAlmostEqual(actual, expected, delta=1)
 
+    def test_a_drawn_shape_across_a_blank_cell_is_not_sent_to_ocr(self) -> None:
+        from PIL import ImageDraw
+
+        levels = [list(row) for row in LEVELS]
+        levels[1][1] = None
+        image = scan(levels)
+        ImageDraw.Draw(image).rectangle([px(XS[1] - 15), px(YS[1] + 8), px(XS[2] - 20), px(YS[1] + 30)], fill=130)  # over the cell's left line
+        (table,) = [b for b in heocr.extract(scanned_pdf(image), tesseract=FAKE).blocks if b.kind == "table"]
+        self.assertEqual((table.cells[1][1].text, table.cells[1][1].flags), ("", ["drawn_shape"]))
+        self.assertEqual([c.text for row in table.cells for c in row if c.text], ["שם", "תפקיד", "סכום", "ספק א", "100", "ספק ב", "עובד", "200"])
+
+    def test_what_is_no_shape_across_a_cell_stays_in_the_image(self) -> None:
+        from types import SimpleNamespace
+
+        import numpy as np
+        from PIL import Image, ImageDraw
+
+        from heocr.pdf.regiontext import without_drawn_shapes
+
+        noise = np.random.default_rng(5).normal(0, 3, (300, 600))
+        for name, box, fill, painted in (
+            ("light letters in a bar", (0, 60, 300, 102), 120, False),
+            ("a bar over the edge", (0, 60, 300, 90), 120, True),
+            ("a filled box inside", (250, 100, 290, 140), 40, False),
+            ("shading from edge to edge", (0, 0, 600, 300), 200, False),
+            ("shading near the limit", (0, 0, 600, 300), 211, False),
+            ("a thin line", (0, 60, 600, 66), 40, False),
+        ):
+            with self.subTest(name):
+                image = Image.new("L", (1200, 1200), 240)
+                part = Image.new("L", (600, 300), 240)
+                draw = ImageDraw.Draw(part)
+                draw.rectangle(box, fill=fill)
+                if name.startswith("light letters"):
+                    for x in range(60, 260, 40):
+                        draw.rectangle([x, 70, x + 16, 92], fill=240)
+                image.paste(Image.fromarray(np.clip(np.asarray(part) + noise, 0, 255).astype("uint8")), (100, 100))
+                cell = {"box": (24, 24, 168, 96)}
+                after = without_drawn_shapes(image, 300 / 72, [SimpleNamespace(rows=[[cell]])])
+                self.assertEqual(cell.get("shape", False), painted)
+                self.assertEqual(after is image, not painted)
+
     def test_a_blacked_out_cell_is_not_sent_to_ocr(self) -> None:
         from PIL import ImageDraw
 

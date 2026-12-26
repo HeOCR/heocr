@@ -123,6 +123,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `ocr_failed`, `ocr_empty_with_ink`, `faint_ink_read` | OCR failed, found no text despite ink, or read faint ink; verify the cell. |
 | `layer_empty_with_ink`, `empty_no_ink` (table flag `table_cell_ink_unread`) | In a ruled grid found in the image of a page under an OCR layer, an empty cell has ink the layer has no text for (verify it; `unread` lists each such cell with its box), or is blank paper. A printed 0 is text, never empty. |
 | `redaction_box` on a cell (table flag `table_cell_redacted`) | The cell is blacked out in the image. With no text, report it as redacted, never as blank or missing; do not try to read it. With text, only part of the cell is covered. |
+| `drawn_shape` on a cell | A drawn arrow or bar runs through the cell. The text does not include it: if it has a meaning, such as a period on a timeline, look at the page. |
 | `table_cell_unconfirmed`, `table_cell_sign_unconfirmed`, `table_cell_garbled`, `table_cell_not_a_number` | OCR cell readings are uncertain, garbled, or nonnumeric in a numeric column; inspect `readings`, `unread`, and source. |
 | `number_disagreement`, `number_read_by_number_model`, `number_read_at_half_resolution` | Number readings disagreed, or a number model or lower-resolution retry supplied the reading; inspect `readings` and verify. |
 
