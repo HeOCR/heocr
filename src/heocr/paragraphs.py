@@ -93,6 +93,11 @@ _NUMBERED = re.compile(r"\s*\(?\d{1,2}[:./]\d|\s*\d{1,3}[-\u2013. ]")  # a time,
 _NUMBER_END = re.compile(rf"\d[\d.,%]*[{_MARKS}]*\Z")
 
 
+# Words that a sentence, a heading or an entry does not end with.
+_OPEN_WORDS = frozenset("""של את על עם או אל בין כי אשר לפי אם גם רק עד מן אך אבל כדי לשם בגין לצורך באמצעות במסגרת לרבות בדבר ללא בעל בעלי
+בעלת כולל וכן וגם ואת ועל ושל שלא לבין עבור אצל כאשר מתוך בתוך תוך לגבי the of and in to a for with by or""".split())
+
+
 @dataclass
 class _Line:
     text: str
@@ -102,6 +107,7 @@ class _Line:
     bottom: float
     block: int
     page: int | None
+    typed: bool = False  # from a PDF's text layer: its letters and boxes are exact
     rows: bool = False  # in a block flagged ``ocr_rows``: rows of cells, kept one to a line
     run: int = -1  # the column run it belongs to (``_runs``)
     # Set by ``_measure``:
@@ -155,7 +161,8 @@ def _page_lines(blocks: list["Block"], index: dict[int, int], turn) -> list[_Lin
         for line, text in zip(block.lines, block.text.split("\n")):
             x0, y0, x1, y1 = line.bbox if turn is None else _turned(line.bbox, *turn)
             start, end = (-x1, -x0) if rtl else (x0, x1)
-            out.append(_Line(text, start, end, y0, y1, index[id(block)], block.page, rows="ocr_rows" in block.flags))
+            out.append(_Line(text, start, end, y0, y1, index[id(block)], block.page, typed=block.source == "text_layer",
+                             rows="ocr_rows" in block.flags))
     _straighten(out)
     return out
 
@@ -335,10 +342,11 @@ def _start_alike(lines: list[_Line], i: int) -> bool:
 def _runs_on(lines: list[_Line], i: int) -> bool:
     """Whether line ``i`` and the next one are lines of one paragraph, in one column."""
     a, b = lines[i], lines[i + 1]
-    if not a.prose or b.rows or _MARKER.match(b.text) and not _wrapped(lines, i) or _row(b.text) or _LEADER.search(b.text):
+    figures = _row(b.text)
+    if not a.prose or b.rows or _MARKER.match(b.text) and not _wrapped(lines, i) or _LEADER.search(b.text):
         return False
-    if not b.plain:
-        return False
+    if figures and not (a.typed and a.solid and not _finished(a.text)) or not b.plain and not figures:
+        return False  # a line of running text may hold three dates or section numbers; then the line above it is open
     if _FIELD.match(a.text) and _FIELD.match(b.text) or _NUMBER_END.search(a.text) and _NUMBER_END.search(b.text):
         return False  # two rows of a form; two entries of a table of contents or a price list
     if _finished(a.text) and not b.prose and (not _finished(b.text) or b.text.rstrip(_MARKS + " ").endswith(":")):
@@ -460,10 +468,25 @@ def _relations(lines: list[_Line], columns: dict[int, set[int]] | None = None) -
     return out
 
 
+def _unfinished(a: _Line, b: _Line) -> bool:
+    """Whether the words of ``a`` cannot end there: it stops at a comma or at a word that needs the next one ("של", "or"),
+    or ``b`` closes a bracket that ``a`` opened."""
+    text = a.text.rstrip(_MARKS + " ")
+    if text.endswith(",") or a.text.count("(") > a.text.count(")") and b.text.count(")") > b.text.count("("):
+        return True
+    words = text.split()
+    return bool(words) and _TOKEN_EDGE.sub("", words[-1]).lower() in _OPEN_WORDS and words[-1][-1:].isalpha()
+
+
 def _reads_on(lines: list[_Line]) -> bool:
     """Whether joined lines read as running text: a mark inside one of them with more words after it, and a sentence that
     ends inside a line or with the last one. Entries of one length (a list, an agenda, verse, the rows of a table) lie like
-    a paragraph, but don't read like one."""
+    a paragraph, but don't read like one.
+
+    Lines of a PDF's text layer need no such marks when the first one starts a list item, or when each of them is left
+    unfinished (``_unfinished``): many items and short paragraphs hold no stop at all."""
+    if all(line.typed for line in lines) and (_MARKER.match(lines[0].text) or all(map(_unfinished, lines, lines[1:]))):
+        return True
     texts = [_OPENING.sub("", _MARKER.sub("", line.text)) for line in lines]
     return any(_INSIDE.search(text) for text in texts) and (_finished(texts[-1]) or any(_STOP_INSIDE.search(text) for text in texts))
 
