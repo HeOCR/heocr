@@ -4,11 +4,12 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 import heocr
 from heocr.ocr import crnn
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord, Tesseract
+from heocr.pdf import reader
 from heocr.pdf.ocrtables import LINE_PSM
 from tests import test_ocr_tables
 from tests.test_ocr_tables import FAKE, LEVELS, scan, scanned_pdf
@@ -44,6 +45,29 @@ class EmptyLineReadingTest(test_ocr_tables.OcrTableTest):
         cell = self.read(doubtful)
         self.assertEqual(cell.text, "")
         self.assertIn("ocr_empty_with_ink", cell.flags)
+
+    def test_a_tick_only_the_plain_crop_reads_is_kept(self) -> None:
+        real_crop, real, wider = reader.cell_crop, Tesseract.recognize, set()
+
+        def crop(image, box, scale, whole=False):
+            made = real_crop(image, box, scale)
+            if whole:  # as if a letter at the edge had made every crop wider
+                made = ImageOps.expand(made, 1, fill=255)
+                wider.add(made.size)
+            return made
+
+        def recognize(engine, image, dpi=None, psm=None):
+            result = real(engine, image, dpi=dpi, psm=psm)
+            if any(line.text.strip() == "תפקיד" for line in result.lines):
+                return OcrResult([] if image.size in wider else [OcrLine("√", [4, 4, 20, 20], [60.0], words=[OcrWord("√", [4, 4, 20, 20], 60.0)])])
+            return result
+
+        with (mock.patch.object(reader, "cell_crop", crop), mock.patch.object(Tesseract, "recognize", recognize),
+              mock.patch.object(Tesseract, "read_ahead", lambda *a: None)):
+            doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, ocr_model="heb", check_numbers=False)
+        cell = [cell for block in doc.blocks if block.kind == "table" for row in block.cells for cell in row][1]
+        self.assertEqual(cell.text, "√")
+        self.assertNotIn("ocr_empty_with_ink", cell.flags)
 
 
 # the table tests themselves are not run a second time from here

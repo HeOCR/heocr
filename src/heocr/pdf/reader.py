@@ -6364,7 +6364,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             pass
                         else:
                             again_text = "\n".join(line.text for line in again.lines if line.text.strip())
-                            if any(ch.isalnum() for ch in again_text):
+                            if again_text:  # a tick is a mark as well
                                 crop, psm, result, text, widened = plain, cell_psm(plain), again, again_text, False
                 if layout and result is not None:
                     if not time_up(doc):
