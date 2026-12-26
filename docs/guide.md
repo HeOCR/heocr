@@ -74,6 +74,8 @@ curl -L -o ~/tessdata/eng.traineddata https://github.com/tesseract-ocr/tessdata_
 export TESSDATA_PREFIX=~/tessdata
 ```
 
+conda-forge's `tesseract` package also ships `tessdata_fast`'s `heb`. The opt-in tests that read scanned tables need `tessdata_best`'s, and skip without it.
+
 To check, run `tesseract --list-langs`: it should list `eng` and `heb`. heocr records the models it used, each with its sha256, in the record's `producer.components`.
 
 ### LibreOffice
