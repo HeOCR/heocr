@@ -126,6 +126,82 @@ class FewLinesTest(unittest.TestCase):
         self.assertEqual(self.turn([], sideways_page(), RuntimeError)[0], 270)
 
 
+def short_list(size=(1652, 2338), words=10):
+    """An invented list in one narrow column at the right: a word of pen strokes to a line, a tenth of the page wide."""
+    image, drawing = Image.new("L", size, 250), random.Random(5)
+    draw = ImageDraw.Draw(image)
+    for row in range(words):
+        x, y = size[0] - 160 - drawing.randint(0, 20), 250 + 150 * row
+        for _ in range(drawing.randint(3, 6)):
+            draw.line([(x, y), (x - 12, y + drawing.randint(20, 44)), (x - 24, y + 4), (x - 28, y + 44)], fill=50, width=5)
+            x -= 40
+    return image
+
+
+class SmallLookTest(unittest.TestCase):
+    """A short list in a narrow column settles by a small look at the page on its side (heocr#841)."""
+
+    def turn(self, image, **look):
+        segmenter = TurnSegmenter()
+        segmenter.lines_across = Mock(**look)
+        with (patch("heocr.ocr.orientation.lines_run_across", return_value=False),
+              patch("heocr.ocr.pieces.detector_for", return_value=None)):
+            turn = hp.segmenter_turn(heocr.Document("", 0, "png", "invented"), page_reader(segmenter, InkReader()), image)
+        return turn, segmenter
+
+    def test_few_lines_on_its_side_settle_it_with_no_segmentation(self):
+        for found in (0, hp.TURN_LOOK_LINES - 1):
+            turn, segmenter = self.turn(short_list(), return_value=found)
+            self.assertEqual((turn, segmenter.calls), (0, 0))
+            (seen, share), _ = segmenter.lines_across.call_args
+            self.assertEqual((seen.size, share), ((2338, 1652), hp.TURN_LOOK_SHARE))
+
+    def test_lines_on_its_side_or_no_answer_leave_it_to_the_full_check(self):
+        for look in ({"return_value": hp.TURN_LOOK_LINES}, {"return_value": None}, {"side_effect": RuntimeError}):
+            turn, segmenter = self.turn(sideways_page(), **look)
+            self.assertEqual((turn, segmenter.calls), (270, 3))
+
+    def test_the_look_asks_for_less_than_a_turn_does(self):
+        self.assertLess(hp.TURN_LOOK_LINES, hp.TURN_MIN_LONG)
+        self.assertLess(hp.TURN_LOOK_SHARE, hp.TURN_LONG_SHARE)
+
+    def limit(self, segmenter, page):
+        """The turn check of ``page`` against one segmentation of it, in processor time of one run."""
+        started = time.process_time()
+        segmenter.segment(page)
+        once, started = time.process_time() - started, time.process_time()
+        with (patch("heocr.ocr.orientation.lines_run_across", return_value=False),
+              patch("heocr.ocr.pieces.detector_for", return_value=None)):
+            self.assertEqual(hp.segmenter_turn(heocr.Document("", 0, "png", "invented"), page_reader(segmenter, InkReader()), page), 0)
+        self.assertLess(time.process_time() - started, .6 * once)  # three times one segmentation before
+
+    def test_the_turn_check_costs_less_than_one_segmentation(self):
+        class Busy(TurnSegmenter):
+            """Finds nothing, and takes the processor's time in the shares the real one does."""
+
+            def work(self, seconds):
+                started = time.process_time()
+                while time.process_time() - started < seconds:
+                    pass
+
+            def segment(self, image):
+                self.work(.4)
+                return []
+
+            def lines_across(self, image, share):
+                self.work(.04)
+                return 0
+
+        self.limit(Busy(), short_list())
+
+    @unittest.skipUnless(os.environ.get("HEOCR_TURN_SEGMENTER"), "HEOCR_TURN_SEGMENTER names no segmenter file")
+    def test_the_turn_check_with_the_real_segmenter_costs_less_than_one_segmentation(self):
+        from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
+        from heocr.models import HANDWRITING_SEGMENTER_ONNX
+
+        self.limit(OnnxBllaSegmenter(Path(os.environ["HEOCR_TURN_SEGMENTER"]), HANDWRITING_SEGMENTER_ONNX.sha256), short_list())
+
+
 class TurnUncheckedTest(unittest.TestCase):
     """A turn that could not be checked shows in the output, once; one that needed no segmenter does not."""
 

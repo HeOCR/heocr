@@ -908,6 +908,8 @@ class HandwritingPageReader:
 
 TURN_LONG_SHARE = .25  # a long line spans at least a quarter of the page's width, and four times its height
 TURN_MIN_LONG = 5  # a page with this many long lines as it stands is taken as upright
+TURN_LOOK_SHARE = .15  # a look at the page on its side, made small, counts the lines over this share of its width ...
+TURN_LOOK_LINES = 4  # ... and fewer than this many settle that the page stands: a turn needs ``TURN_MIN_LONG`` longer ones
 TURN_PROBE_LINES = 5  # the longest lines read to tell a quarter turn from three quarters
 
 
@@ -985,11 +987,28 @@ def _words_run_across(doc: Document, gray) -> bool:
         return False
 
 
+def _no_lines_on_its_side(segmenter, gray) -> bool:
+    """Whether a cheap look (``lines_across`` of the segmenter, where it has one) finds too few lines on the page turned on its side
+    for the full check to turn it. A short list in a narrow column says too little to the other looks. The two quarter turns
+    segment alike, so one is looked at."""
+    from heocr.ocr.orientation import turned
+
+    look = getattr(segmenter, "lines_across", None)
+    if look is None:
+        return False
+    try:
+        found = look(turned(gray, 90), TURN_LOOK_SHARE)
+    except Exception:  # the full check then decides
+        return False
+    return found is not None and found < TURN_LOOK_LINES
+
+
 def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
     """The counter-clockwise quarter turn (0, 90 or 270) a page is read in when print has not chosen one: print
     abstained, or did not read the page (force mode). A page whose ink runs across it (``orientation.lines_run_across``),
     or else whose words do (``_words_run_across``), stays as it is and is not segmented: segmenting it can cost more than
-    all the rest of its reading. So does a page whose segmentation as it stands finds ``TURN_MIN_LONG`` long lines.
+    all the rest of its reading. So does a page on which a small look finds no lines when it lies on its side
+    (``_no_lines_on_its_side``), and one whose segmentation as it stands finds ``TURN_MIN_LONG`` long lines.
     Otherwise a quarter or three-quarter turn is taken only when its segmentation finds at least that many long lines and
     more than twice as many as the page as it stands; the two turns segment alike, so the line reader's mean confidence on
     their longest lines decides between them. Half turns are left to print."""
@@ -1001,7 +1020,7 @@ def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
     if reader.segmenter is None:
         _turn_unchecked(doc)
         return 0
-    if time_up(doc):
+    if time_up(doc) or _no_lines_on_its_side(reader.segmenter, gray):
         return 0
     try:
         here = reader.segmenter.segment(gray)

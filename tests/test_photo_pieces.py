@@ -1075,6 +1075,19 @@ class DetectorFileTest(unittest.TestCase):
             self.assertIsNone(found)
             self.assertEqual(doc.flags, ["photo_detector_unavailable"])
 
+    def test_a_page_asked_about_twice_is_looked_at_once(self):
+        detector, found = pieces.Detector.__new__(pieces.Detector), np.zeros((400, 600), np.float32)
+        found[50:58, 100:400] = 0.9
+        page, other = Image.new("L", (600, 400), 255), Image.new("L", (600, 400), 254)
+        with mock.patch.object(pieces.Detector, "probabilities", return_value=(found, (1.0, 1.0))) as looked:
+            first = detector.find(page)
+            wanted = [piece.width for piece in first]
+            first.pop().width = 0  # what a caller does to its pieces is its own
+            self.assertEqual([piece.width for piece in detector.find(page.convert("RGB"))], wanted)
+            self.assertEqual(looked.call_count, 1)
+            detector.find(other)
+            self.assertEqual(looked.call_count, 2)
+
     def test_another_file_is_refused(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "model.onnx"

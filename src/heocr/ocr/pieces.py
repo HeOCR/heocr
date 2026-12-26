@@ -13,7 +13,7 @@ import hashlib
 import math
 import os
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from statistics import median
 
@@ -159,6 +159,7 @@ class Detector:
         self.sha256 = sha256
         self._session = onnxruntime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
         self._input = self._session.get_inputs()[0].name
+        self._last: tuple | None = None  # the last image looked at, as a digest, and its pieces
 
     def probabilities(self, image):
         """The text probability map of the page at the detector's size, and the page's pixels per map pixel (x, y)."""
@@ -174,8 +175,14 @@ class Detector:
         return found, (image.width / size[0], image.height / size[1])
 
     def find(self, image) -> list[Piece]:
-        found, scale = self.probabilities(image)
-        return pieces_in(found, scale)
+        """The pieces of ``image``. A page may be asked about twice in a row, for its numbers and for its turn: it is looked at once."""
+        rgb = image.convert("RGB")
+        key = rgb.size, hashlib.blake2b(rgb.tobytes(), digest_size=16).digest()
+        last = getattr(self, "_last", None)
+        if last is None or last[0] != key:
+            found, scale = self.probabilities(rgb)
+            last = self._last = key, pieces_in(found, scale)
+        return [replace(piece) for piece in last[1]]
 
 
 def _components(mask):
