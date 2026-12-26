@@ -147,6 +147,7 @@ def extract(
     ocr_under_stamps: bool | str | None = None,
     ocr_recover_lines: bool = True,
     ocr_try_turns: bool | None = None,
+    ocr_skip_side_turns: bool = False,
     ocr_table_turns: bool = False,
     ocr_numeric_grid: bool | None = None,
     ocr_numeric_headers: bool | None = None,
@@ -349,6 +350,8 @@ def extract(
     An OCR page that does not read well as it stands is also read at its three other quarter turns, and one is taken
     only when it reads far better. ``ocr_try_turns=False`` leaves every page as it stands; ``True`` tries the turns with
     the other opt-in readers and layouts too.
+    ``ocr_skip_side_turns=True`` (experimental, off by default) leaves out the two turns on the page's side when a quick look
+    at its ink shows that its lines run across it; upside down is still tried.
     A photographed page is read piece by piece: a text detector finds the text, the page's model reads each piece cut out
     straight, and their positions give the order and the tables. It needs the detector
     (``heocr --download-model ppocrv5_mobile_det``). ``ocr_photo_pieces=False`` reads photos as any other page.
@@ -556,7 +559,7 @@ def extract(
         not ocr or ocr_lang != DEFAULT_LANG or ocr_psm != DEFAULT_PSM or ocr_model != FIXED_PROFILE_MODEL
         or check_numbers != "suspect" or ocr_number_batch or ocr_line_batch or ocr_phone_geometry
         or ocr_retry_empty or ocr_straighten_photos or ocr_drop_leaders or ocr_tick_boxes
-        or ocr_digit_boxes or ocr_under_stamps or ocr_try_turns or ocr_table_turns or ocr_numeric_grid or ocr_photo_pieces or ocr_line_reader
+        or ocr_digit_boxes or ocr_under_stamps or ocr_try_turns or ocr_skip_side_turns or ocr_table_turns or ocr_numeric_grid or ocr_photo_pieces or ocr_line_reader
         or any(value is not None for value in (crnn_model, handwriting, ocr_hybrid, ocr_old_print_model,
               ocr_line_v6, photo_preprocess, phone_model, phone_model_sha256, ocr_phone_max_edge))
     ):
@@ -585,6 +588,8 @@ def extract(
         raise ValueError("ocr_table_turns needs OCR")
     if ocr_try_turns and not ocr:
         raise ValueError("ocr_try_turns needs OCR")
+    if ocr_skip_side_turns and (not ocr or ocr_try_turns is False):
+        raise ValueError("ocr_skip_side_turns needs OCR and ocr_try_turns")
     if ocr_photo_pieces and not ocr:
         raise ValueError("ocr_photo_pieces needs OCR")
     if ocr_line_reader and not ocr:
@@ -967,7 +972,8 @@ def extract(
                           ("numeric_grid", ocr_numeric_grid),
                           ("numeric_headers", ocr_numeric_headers),
                           ("table_turns", ocr_table_turns),
-                          ("try_turns", ocr_try_turns)):
+                          ("try_turns", ocr_try_turns),
+                          ("skip_side_turns", ocr_skip_side_turns)):
         if enabled and doc._ocr_settings is not None:
             doc._ocr_settings[name] = True
             doc.options["ocr"][name] = True

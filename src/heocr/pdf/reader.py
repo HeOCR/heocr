@@ -3330,7 +3330,7 @@ PLAIN_REREAD_PIECE = 4  # words: a line this short may be a table cell
 PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by side, and the reading is a scrambled table
 PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
                          "rtl_number_commas", "numeric_alternatives", "wrapped_rule_tables", "print_dot_leaders",
-                         "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
+                         "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "skip_side_turns", "photo_pieces",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
                          "official_order", "verified_gutters", "gutter_reread", "ink_gap_split",
                          "flag_numbers", "scan_tables", "auto_numeric", "numeric_headers"}  # annotations only; scan tables: found on the ordinary layout
@@ -3731,7 +3731,8 @@ def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, 
         return None
     else:
         progress.stage(doc, "ocr")  # whole-page readings again, after the lines were counted to their end
-        turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc), components=doc.components)
+        turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc), components=doc.components,
+                                     skip_sides=bool((doc._ocr_settings or {}).get("skip_side_turns")))
     if turn is None:
         return None
     if not turn[0]:

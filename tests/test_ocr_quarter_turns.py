@@ -116,6 +116,52 @@ PLAIN = ("החתול ישן על הספסל", "בגינה פרח עץ לימון
 POINTED = ("הֶחָתוּל יָשֵׁן עַל הַסַּפְסָל", "בַּגִּנָּה פָּרַח עֵץ לִימוֹן", "הַיַּלְדָּה קָרְאָה סִפּוּר קָצָר", "הָרוּחַ נָשְׁבָה מִן הַיָּם", "סַבָּא תִּקֵּן אֶת הַשָּׁעוֹן")
 
 
+def lines_page(size=(1200, 1600)):
+    """Rows of short dark bars, as words in lines."""
+    image = Image.new("L", size, 255)
+    draw = ImageDraw.Draw(image)
+    for row, top in enumerate(range(120, size[1] - 120, 48)):
+        left = 100
+        for word in range(40):
+            width = 40 + 17 * ((row * 7 + word * 5) % 5)
+            if left + width > size[0] - 100:
+                break
+            for x in range(left, left + width, 12):  # letters
+                draw.rectangle((x, top, x + 7, top + 20), fill=0)
+            left += width + 16
+    return image
+
+
+class SkipSidesTest(unittest.TestCase):
+    def tried(self, page, **options):
+        engine = mock.Mock(lang="heb", psm=3)
+        engine.recognize.side_effect = lambda *_, **__: JUNK
+        self.assertEqual(orientation.best_turn(engine, page, 300, **options)[0], 0)
+        return engine.recognize.call_count
+
+    def test_only_upside_down_is_tried_when_the_lines_run_across(self):
+        page = lines_page()
+        self.assertEqual((self.tried(page), self.tried(page, skip_sides=True)), (4, 2))
+
+    def test_a_page_on_its_side_is_tried_at_every_turn(self):
+        for degrees in (90, 270):
+            for tilt in (0, 8):
+                side = orientation.turned(lines_page(), degrees).rotate(tilt, fillcolor=255)
+                with self.subTest(degrees=degrees, tilt=tilt):
+                    self.assertEqual(self.tried(side, skip_sides=True), 4)
+
+    def test_a_narrow_strip_and_an_empty_page_are_tried_at_every_turn(self):
+        with mock.patch.object(orientation, "lines_run_across", return_value=True):
+            self.assertEqual(self.tried(Image.new("L", (1280, 98), 255), skip_sides=True), 4)
+            self.assertEqual(self.tried(Image.new("L", (98, 1280), 255), skip_sides=True), 4)
+            line = lines_page((1280, 300)).crop((0, 110, 1280, 150))  # one line, tilted on a wider background
+            for degrees in (0, 90, 270):
+                tilted = (orientation.turned(line, degrees) if degrees else line).rotate(10, expand=True, fillcolor=255)
+                self.assertGreater(min(tilted.size), orientation.STRIP * max(tilted.size))
+                self.assertEqual(self.tried(tilted, skip_sides=True), 4)
+        self.assertEqual(self.tried(Image.new("L", (1200, 1600), 255), skip_sides=True), 4)
+
+
 class LessSureTurnTest(unittest.TestCase):
     """A turn that reads far better than the page as it stands and still not surely, as pointed print does."""
 
@@ -317,6 +363,15 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual([b.to_dict(0) for b in on.blocks], [b.to_dict(0) for b in off.blocks])
         self.assertEqual([p.to_dict() for p in on.pages], [p.to_dict() for p in off.pages])
         self.assertEqual([u.to_dict() for u in on.unread], [u.to_dict() for u in off.unread])
+
+    def test_the_sides_are_skipped_only_on_request(self):
+        doc, every = self.extract(lambda image: JUNK, lines_page())
+        self.assertNotIn("skip_side_turns", doc.options["ocr"])
+        doc, fewer = self.extract(lambda image: JUNK, lines_page(), ocr_skip_side_turns=True)
+        self.assertIs(doc.options["ocr"]["skip_side_turns"], True)
+        self.assertEqual(every.recognize.call_count - fewer.recognize.call_count, 2)
+        with self.assertRaises(ValueError):
+            self.extract(lambda image: JUNK, lines_page(), ocr_skip_side_turns=True, ocr_try_turns=False)
 
     def test_by_default_an_opt_in_reader_keeps_its_page(self):
         page, answer = self.upside_down()

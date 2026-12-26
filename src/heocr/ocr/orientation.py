@@ -31,6 +31,8 @@ LOOK_MARGIN = 30  # the outer 1/30 of each side is left out: scanner borders and
 LOOK_RULE = 30  # ink unbroken for this many pixels, along or across, is a drawn line (ruling, table, form), not writing
 LOOK_SHARP = 0.3  # the sharpness of the rows, as a logarithm, has to pass this by itself, and ...
 LOOK_SURE = 1.0  # ... together with the runs this; anything less is left to the full check
+STRIP = 0.1  # an image whose short side is less than this share of its long one is a line or two cut out: too little to look at,
+STRIP_TILES = 12  # ... and so is one with ink in fewer of the LOOK_TILES x LOOK_TILES tiles than this: such a line, tilted on a wider background
 
 
 def _on_end(line) -> bool:
@@ -172,6 +174,23 @@ def lines_run_across(gray) -> bool:
     return bool(rows > LOOK_SHARP and rows + runs > LOOK_SURE)
 
 
+def sides_ruled_out(image) -> bool:
+    """Whether the page is surely not on its side, so that its two quarter turns need not be read. Never of a line or two cut out
+    of a page: on its side, the letters themselves can look like lines."""
+    if min(image.size) < STRIP * max(image.size):
+        return False
+    gray = image.convert("L")
+    return _inked_tiles(gray) >= STRIP_TILES and lines_run_across(gray)
+
+
+def _inked_tiles(gray) -> int:
+    """How many of the tiles that ``lines_run_across`` looks at have enough ink to be looked at."""
+    ink = _look(gray)
+    height, width = ink.shape[0] // LOOK_TILES, ink.shape[1] // LOOK_TILES
+    tiles = ink[:LOOK_TILES * height, :LOOK_TILES * width].reshape(LOOK_TILES, height, LOOK_TILES, width).sum(axis=(1, 3))
+    return int((tiles >= max(LOOK_INK * height * width, 1)).sum())
+
+
 def _seen_to_stand(image, result, components: dict[str, str] | None) -> bool:
     """Whether the longest flat lines of a reading stand on their feet by their shapes, whatever their words read as."""
     from heocr.ocr import wayup
@@ -182,10 +201,12 @@ def _seen_to_stand(image, result, components: dict[str, str] | None) -> bool:
     return wayup.vote([image.crop(tuple(round(v) for v in box)) for box in longest], components=components) == 1
 
 
-def best_turn(engine, image, dpi: int, stop=lambda: False, first=None, *, components: dict[str, str] | None = None):
+def best_turn(engine, image, dpi: int, stop=lambda: False, first=None, *, components: dict[str, str] | None = None,
+              skip_sides: bool = False):
     """``(degrees, image, result)``: the reading the page should be taken in. ``degrees`` is 0, with the page's own
     image and reading, unless a turn reads far better. ``first`` is the page's reading as it stands, when there is one
-    already. None when the page cannot be read as it stands. ``components`` takes the name of the classifier, when it is asked."""
+    already. None when the page cannot be read as it stands. ``components`` takes the name of the classifier, when it is asked.
+    ``skip_sides``: only the half turn is tried on a page whose lines are seen to run across it (``sides_ruled_out``)."""
     if first is None:
         engine.hebrew_page = None
         try:
@@ -195,7 +216,7 @@ def best_turn(engine, image, dpi: int, stop=lambda: False, first=None, *, compon
     if stands(first):
         return 0, image, first
     best = None
-    for degrees in TURNS:
+    for degrees in (180,) if skip_sides and sides_ruled_out(image) else TURNS:
         if stop():
             break
         candidate = turned(image, degrees)

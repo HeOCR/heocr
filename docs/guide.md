@@ -1864,6 +1864,8 @@ A half-turned scan or photo reads as noise, and one on its side reads as noise o
 
 It applies to page segmentation mode 3 (the default) and the ordinary readers. `--no-ocr-try-turns` (`ocr_try_turns=False`) disables this general retry. `--ocr-try-turns` (`ocr_try_turns=True`) adds the turns to the opt-in readers and layouts too.
 
+Most pages that read badly are not turned at all. The experimental `--ocr-skip-side-turns` (`ocr_skip_side_turns=True`, off by default) takes a quick look at the page's ink first. When its lines clearly run across the page, the two readings on its side are left out, and only the page upside down is still tried. It is never used on an image of a line or two cut out of a page.
+
 ### Dense numerical scans
 
 Starting in 0.4.16, OCR automatically tries the bundled numeric lattice and header

@@ -1,0 +1,1 @@
+- **An experimental option saves time on scanned pages that read badly.** `--ocr-skip-side-turns` (`ocr_skip_side_turns=True`) doesn't try such a page on its side when its lines are seen to run across it. It is off by default.

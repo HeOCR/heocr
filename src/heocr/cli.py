@@ -278,6 +278,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="force the four-way numeric orientation check even outside automatic table detection")
     parser.add_argument("--ocr-try-turns", action=argparse.BooleanOptionalAction, default=None,
                         help="read a page on its side or head, when it does not read well as it stands (default: on)")
+    parser.add_argument("--ocr-skip-side-turns", action="store_true",
+                        help="experimental: don't try a page on its side when its lines are seen to run across it")
     parser.add_argument("--ocr-photo-pieces", action=argparse.BooleanOptionalAction, default=None,
                         help="read a photographed page piece by piece, with the text detector (default: on)")
     parser.add_argument("--ocr-line-reader", action=argparse.BooleanOptionalAction, default=None,
@@ -584,6 +586,7 @@ def _main(argv: list[str] | None = None) -> int:
                 ocr_under_stamps={"off": False, "all": True}.get(args.ocr_under_stamps, args.ocr_under_stamps),
                 ocr_recover_lines=args.ocr_recover_lines,
                 ocr_try_turns=args.ocr_try_turns,
+                ocr_skip_side_turns=args.ocr_skip_side_turns,
                 ocr_photo_pieces=args.ocr_photo_pieces,
                 ocr_line_reader=args.ocr_line_reader,
                 document_roles=args.document_roles,
