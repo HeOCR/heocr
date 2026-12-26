@@ -22,6 +22,8 @@ TALLEST_LOST = 0.22  # of the page's height: a shorter gap says nothing
 EVEN = 0.90  # the narrower column's width against the wider one's
 ROWS = 8  # of print in each column, at least
 FILLED, SPACE = 0.80, 0.06  # of the column's width: a line of running text spans this much with no wider space than that in it
+TALLEST_LINE, CLOSE = 0.022, 0.75  # of the page's height: what is taller is two lines run together on a slanted sheet, or the words of a
+# table on its side, which leave more than a quarter of the width white between them
 FULL_LINES = 7  # of running text in the two columns
 FULL_LINES_RULED = 2  # the same where a ruling over one column stops at the gap
 RULING_REACH = 0.012  # of the page's height: a ruling this near the gap's end that goes on across it closes a table
@@ -64,18 +66,19 @@ def find(image) -> Columns | None:
     height, width = ink.shape
     if min(height, width) < 200:
         return None
-    for tilt in TILTS:
+    best = None
+    for tilt in TILTS:  # the one that shows the gap at its tallest; upright, only a part of a slanted gap is white all the way down
         level = ink
         if tilt:
             shift = np.round(np.linspace(-tilt / 2, tilt / 2, height)).astype(int)
             level = ink[np.arange(height)[:, None], np.clip(np.arange(width)[None] + shift[:, None], 0, width - 1)]
         found, table = _straight(level)
         if table:
-            return None
-        if found is not None:
+            break
+        if found is not None and (best is None or found[2] - found[1] > best[1] + 0.02 * height):
             x, top, bottom = found
-            return Columns(x / width, tilt / width, top / height, bottom / height)
-    return None
+            best = Columns(x / width, tilt / width, top / height, bottom / height), bottom - top
+    return best[0] if best else None
 
 
 def _straight(ink) -> tuple[tuple[float, int, int] | None, bool]:
@@ -115,7 +118,7 @@ def _straight(ink) -> tuple[tuple[float, int, int] | None, bool]:
     full = ruled = 0
     for a, b in ((start if edges[0] is None else edges[0], left), (right, end if edges[1] is None else edges[1])):
         if edges[a == right] is not None and b - a >= 0.2 * width:
-            lines, rulings = _full_lines(body[:, a:b])
+            lines, rulings = _full_lines(body[:, a:b], TALLEST_LINE * height)
             full, ruled = full + lines, ruled + rulings
     if full < FULL_LINES and not (ruled and full >= FULL_LINES_RULED):
         return None, False
@@ -165,13 +168,15 @@ def _ruled_across(ink, top: int, bottom: int, start: int, left: int, right: int,
     return False
 
 
-def _full_lines(column) -> tuple[int, int]:
+def _full_lines(column, tallest: float) -> tuple[int, int]:
     """How many lines of running text fill the column, and how many rulings do."""
     width, full, rulings = column.shape[1], 0, 0
     for a, b in _runs(column.any(1)):
         line = column[a:b]
         if b - a <= 6 or line.mean() > 0.55:
             rulings += any(line[k:k + 3].any(0).mean() > 0.85 for k in range(max(1, b - a - 2)))
+            continue
+        if b - a > tallest and line.any(0).mean() < CLOSE:
             continue
         start = last = longest = None
         for left, right in _runs(line.any(0)):
