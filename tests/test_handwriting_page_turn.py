@@ -234,6 +234,50 @@ class SmallLookTest(unittest.TestCase):
         self.limit(OnnxBllaSegmenter(Path(os.environ["HEOCR_TURN_SEGMENTER"]), HANDWRITING_SEGMENTER_ONNX.sha256), short_list())
 
 
+class NarrowListTest(unittest.TestCase):
+    """The lines of a list in narrow columns are never long. On its side its words stand on end, and it breaks into scraps."""
+    ON_END, LEVEL = Piece((50, 100), 20, 90, 0.0), Piece((200, 20), 90, 20, 0.0)
+
+    def turn(self, *, found=(ON_END,) * 6, scraps=20, lines=8, sure=None):
+        """The turn of a list on its side: ``scraps`` pieces of line as it stands, ``lines`` short lines at either side turn.
+        ``sure`` is the line reader's confidence at each turn."""
+        page, sure = sideways_page(), {0: .6, 90: .7, 270: .9, **(sure or {})}
+        seen = {page.tobytes(): 0, **{orientation.turned(page, degrees).tobytes(): degrees for degrees in (90, 270)}}
+
+        class Narrow(TurnSegmenter):
+            lines_across = Mock(return_value=0)  # the small look alone would settle the page as upright
+
+            def segment(self, image):
+                self.calls += 1
+                count = lines if seen[image.tobytes()] else scraps
+                return [box_line(10, 5 + 18 * i, 70, 17 + 18 * i) for i in range(count)]
+
+        segmenter = Narrow()
+        with (patch("heocr.ocr.orientation.lines_run_across", return_value=False),
+              patch("heocr.ocr.pieces.detector_for", return_value=Mock(find=Mock(return_value=list(found)))),
+              patch("heocr.handwriting_page._marks", return_value=[.03] * 20),
+              patch("heocr.handwriting_page._probe_confidence", side_effect=lambda reader, image, found: sure[seen[image.tobytes()]])):
+            turn = hp.segmenter_turn(heocr.Document("", 0, "png", "invented"), page_reader(segmenter, InkReader()), page)
+        return turn, segmenter.calls
+
+    def test_a_list_on_its_side_takes_the_turn_it_reads_best_in(self):
+        self.assertEqual(self.turn(), (270, 3))
+        self.assertEqual(self.turn(sure={90: .95}), (90, 3))
+        self.assertEqual(self.turn(found=[self.ON_END] * 2 + [self.LEVEL] * 6), (270, 3))  # many words are taken for level ones
+
+    def test_an_upright_list_is_settled_by_the_small_look_as_before(self):
+        self.assertEqual(self.turn(found=[self.LEVEL] * 6), (0, 0))
+        self.assertEqual(self.turn(found=[self.LEVEL] * 20 + [self.ON_END]), (0, 0))
+
+    def test_a_column_of_single_figures_stays(self):
+        """Its figures stand on end too, but it does not break into more pieces as it stands, and reads best so."""
+        self.assertEqual(self.turn(scraps=8, sure={0: .5})[0], 0)
+        self.assertEqual(self.turn(scraps=11, sure={0: .5})[0], 0)
+        self.assertEqual(self.turn(sure={0: .95})[0], 0)
+        self.assertEqual(self.turn(sure={0: .9})[0], 0)  # no better is not enough
+        self.assertEqual(self.turn(lines=0)[0], 0)
+
+
 class TurnUncheckedTest(unittest.TestCase):
     """A turn that could not be checked shows in the output, once; one that needed no segmenter does not."""
 
