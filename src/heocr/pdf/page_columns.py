@@ -26,6 +26,9 @@ TALLEST_LINE, CLOSE = 0.022, 0.75  # of the page's height: what is taller is two
 # table on its side, which leave more than a quarter of the width white between them
 FULL_LINES = 7  # of running text in the two columns
 FULL_LINES_RULED = 2  # the same where a ruling over one column stops at the gap
+LOOSE, ONE_ROW, MOST_LOOSE = 1.1, 1.8, 3  # line heights of white across both columns before a row that belongs to the page and not to a
+# column, such as its number and title; how high that row is; how many there are at the head and at the foot
+FAR, MARK = 4, 7  # line heights of white before the outermost of them, and how high it may be then: a stamp or a mark in the corner
 RULING_REACH = 0.012  # of the page's height: a ruling this near the gap's end that goes on across it closes a table
 TILTS = (0, 8, -8, 16, -16, 24, -24)  # pixels sideways over the page's height, for a sheet not laid straight
 
@@ -122,7 +125,9 @@ def _straight(ink) -> tuple[tuple[float, int, int] | None, bool]:
             full, ruled = full + lines, ruled + rulings
     if full < FULL_LINES and not (ruled and full >= FULL_LINES_RULED):
         return None, False
-    return ((left + right) / 2, _between_rows(ink, top, -1), _between_rows(ink, bottom, 1)), False
+    top, bottom = _between_rows(ink, top, -1), _between_rows(ink, bottom, 1)
+    top, bottom = _without_loose_rows(ink[:, start:end], top, bottom, _runs(body[:, start:left].any(1), 3) + _runs(body[:, right:end].any(1), 3))
+    return ((left + right) / 2, top, bottom), False
 
 
 def _tallest_gap(ink, middle: float):
@@ -186,6 +191,36 @@ def _full_lines(column, tallest: float) -> tuple[int, int]:
             longest = max(longest or 0, last - start)
         full += (longest or 0) >= FILLED * width
     return full, rulings
+
+
+def _without_loose_rows(ink, top: int, bottom: int, lines) -> tuple[int, int]:
+    """The columns' top and bottom without the rows above and below them that both share: the gap runs on between a page's number at
+    one side and its title at the other, and past a mark in the page's corner. The lines of two columns seldom leave white across
+    both, and little where they do."""
+    line = float(np.median([b - a for a, b in lines]))
+    rows = max((_runs(_slanted(ink, tilt).any(1), 3) for tilt in TILTS), key=len)  # along the lines of a sheet not laid straight
+    rows = [(a, b) for a, b in rows if b > top and a < bottom]
+    for foot in (True, False):
+        for step in range(MOST_LOOSE):
+            if len(rows) <= ROWS:
+                break
+            (a, b), (c, d) = rows[-2:] if foot else rows[:2]
+            high, white = (d - c if foot else b - a) / line, (c - b) / line
+            if not (high <= ONE_ROW and white >= LOOSE or not step and high <= MARK and white >= FAR):
+                break
+            cut = (b + c) // 2
+            top, bottom = (top, min(bottom, cut)) if foot else (max(top, cut), bottom)
+            rows.pop(-1 if foot else 0)
+    return top, bottom
+
+
+def _slanted(ink, tilt: int):
+    """``ink`` with its columns of pixels moved down or up, so that lines on a sheet that leans by ``tilt`` lie level."""
+    if not tilt:
+        return ink
+    height, width = ink.shape
+    shift = np.round(np.linspace(-tilt / 2, tilt / 2, width) * width / height).astype(int)
+    return ink[np.clip(np.arange(height)[:, None] + shift[None], 0, height - 1), np.arange(width)[None]]
 
 
 def _between_rows(ink, y: int, way: int) -> int:

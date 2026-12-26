@@ -6,8 +6,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 import heocr
+import numpy as np
 from PIL import Image, ImageDraw
 
+from heocr.contract import Page
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf import page_columns, reader
 
@@ -71,6 +73,28 @@ class FindTest(unittest.TestCase):
             self.assertIsNotNone(columns)
             self.assertGreater(columns.lean * degrees, 0)  # turned to the left, the gap runs to the right on its way down
 
+    def test_a_row_that_belongs_to_the_page(self):
+        """The gap runs on between a page's number at one side and its title at the other: that row is in neither column."""
+        def with_rows(*rows):
+            image = sheet(head=False)
+            draw = ImageDraw.Draw(image)
+            for y, high in rows:
+                for x0, x1 in ((60, 110), (700, 940)):
+                    if high < 20:
+                        words(draw, x0, x1, y)
+                    else:  # a mark in the corner of the sheet
+                        draw.rectangle((x0, y, x0 + 60, y + high), outline=40, width=4)
+            return image
+
+        last = ROWS[-1] + 12
+        for name, image, above, below in (("foot", with_rows((1260, 12)), 0, 1260), ("head", with_rows((130, 12)), 142, 1400),
+                                          ("a mark under the foot", with_rows((1230, 12), (1310, 60)), 0, 1230),
+                                          ("a slanted sheet", with_rows((1260, 12)).rotate(1.0, Image.Resampling.BICUBIC, fillcolor=235), 0, 1262)):
+            with self.subTest(name):
+                columns = page_columns.find(image)
+                self.assertIsNotNone(columns)
+                self.assertTrue(above <= columns.top * 1400 <= ROWS[0] and last - 4 <= columns.bottom * 1400 <= below + 4, columns)
+
     def test_what_is_no_page_of_two_columns(self):
         def across(draw, x0, x1, y):
             words(draw, 60, 940, y)
@@ -103,11 +127,21 @@ class FindTest(unittest.TestCase):
             self.assertEqual({page.size for page in pages}, {SIZE})
 
 
+def on_its_head(image) -> bool:
+    """Whether the bar over each letter that ``print_word`` draws lies under it."""
+    dark = (np.asarray(image.convert("L")) < 100).sum(1)
+    first, last = dark[1:][(dark[:-1] == 0) & (dark[1:] > 0)], dark[:-1][(dark[1:] == 0) & (dark[:-1] > 0)]
+    return first.sum() < last.sum()
+
+
 class ReadTest(unittest.TestCase):
     def read(self, image, **options):
         """What the reader makes of ``image`` with an engine that reads one line of each column wherever it sees print."""
         def recognize(page, dpi=300, **_):
             gray, lines = page.convert("L"), []
+            if on_its_head(page):
+                found = [OcrWord("סגןח", [x, y, x + 90, y + 12], 70) for y in ROWS for x in range(520, 900, 105)]
+                return OcrResult([OcrLine(w.text, w.bbox, [70], ("1", str(n)), [w]) for n, w in enumerate(found)])
             for n, y in enumerate([100, *ROWS, 1300]):
                 for name, (x0, x1) in (("ימין", RIGHT), ("שמאל", LEFT)):
                     if gray.crop((x0, y, x1, y + 12)).getextrema()[0] < 100:
@@ -131,5 +165,21 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(sides, ["ימין"] * len(ROWS) + ["שמאל"] * len(ROWS))
         self.assertFalse(doc._reading_columns)
 
-    def test_other_pages_and_the_switch(self):
+    def test_a_sheet_on_its_head(self):
+        """The number sheet's own check turns one column: the page is then turned as a whole, so that its columns come in order."""
+        def number_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags, turn=0, probed=False, inked=None):
+            if not on_its_head(image) or np.asarray(image.convert("L"))[:, :500].min() < 100:
+                return False
+            doc.pages.append(Page(index, width, height, page_class, "ocr", {**signals, "ocr_page_turn_degrees": 180}, {"chars_ocr": 0}, flags))
+            return True
+
+        with patch.object(reader, "_automatic_sheet", side_effect=number_sheet):
+            doc = self.read(sheet(head=False).rotate(180))
+        page, = doc.pages
+        self.assertEqual(page.signals["ocr_page_turn_degrees"], 180)
+        self.assertIn("ocr_columns_apart", page.flags)
+        sides = [word for block in doc.blocks for word in block.text.split() if word in ("ימין", "שמאל")]
+        self.assertEqual(sides, ["ימין"] * len(ROWS) + ["שמאל"] * len(ROWS))
+
+    def test_a_table_stays_whole(self):
         self.assertNotIn("ocr_columns_apart", self.read(sheet(table_row, table_row)).pages[0].flags)

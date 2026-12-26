@@ -3887,6 +3887,18 @@ def _ocr_columns_apart(doc: Document, index: int, page, width, height, page_clas
     if counted is not None and doc._route["pages"] > counted + 1:
         doc._route["pages"] = counted + 1
     records = doc.pages[first_page:]
+    turned = {int(record.signals.get("ocr_page_turn_degrees") or 0) for record in records} - {0} if turn is None else set()
+    if turned:  # the page does not lie as it was read: its columns are the other way round, and one of them may have been read on its head
+        read = doc.blocks[first_block:]
+        del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+        if turned != {180} or time_up(doc):
+            return False
+        _ocr_page_as_found(doc, index, page, width, height, page_class, signals, text, flags, rendered,
+                           turn=(180, orientation.turned(image, 180), None), select_line_reader=select_line_reader, **options)
+        if _letters_by_sureness(doc.blocks[first_block:]) >= _letters_by_sureness(read):
+            return True
+        del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+        return False
     if len(records) != 2 or any(record.route != "ocr" or "ocr_found_no_text" in record.flags for record in records):
         del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
         return False
