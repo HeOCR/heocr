@@ -417,6 +417,7 @@ class HeocrSegmenter:
         _check_pin(model, sha256)
         self.sha256 = sha256
         options = ort.SessionOptions()
+        options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
         self.session = ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])

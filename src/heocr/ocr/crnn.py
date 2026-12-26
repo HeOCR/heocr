@@ -450,6 +450,7 @@ class CrnnReader:
             raise ValueError("CRNN needs the optional heocr[crnn] dependencies") from exc
 
         options = ort.SessionOptions()
+        options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
         try:
