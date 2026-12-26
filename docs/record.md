@@ -325,6 +325,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
     signal group counts detected, read and unread lines. Each recognized line has an RTL text block
     in source coordinates. The optional NC reader records its licence in `producer.components`.
   - `ocr_numeric_grid` marks a page and table reconstructed from dense, repeated number positions. Cells contain unverified OCR with estimated boxes in page points.
+  - `ocr_two_lists` (page flag): two numbered lists stood side by side on a scan, and are given as two tables, one after the other, not as one.
   - `ocr_numeric_headers` marks a page and table where the header pass grouped titles or column labels. `options.ocr.numeric_headers` records the setting when explicitly supplied or when a numeric grid is accepted. Merged cells carry `colspan` or `rowspan` and a box covering their grid positions.
   - `ocr_numeric_lattice` marks a page and table refined by the bundled lattice or a caller-supplied local replacement. The model digest is in `options.ocr.numeric_lattice_sha256`. The underlying `ocr_numeric_grid` flag remains present.
   - `ocr_numeric_lattice_unavailable` marks a page where no verified classifier was available. The reader retained the simple numeric grid. A caller-supplied file must still pass its digest and schema checks.

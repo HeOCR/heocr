@@ -63,6 +63,12 @@ class StackedRowsTest(unittest.TestCase):
             self.assertIn([str(100 + 10 * i + j) for j in range(4)], rows)
         self.assertEqual(doc.unread, [])  # what the replaced reading reported goes with it
 
+    def test_one_table_takes_its_place_also_when_two_lists_would_be_told(self):
+        with patch.object(numeric_grid, "two_lists", side_effect=lambda table: [table, table]):
+            doc, _ = self.read(first_reading([HEADS, COLUMNS]))
+        self.assertIn("ocr_sheet_for_stacked_rows", doc.pages[0].flags)
+        self.assertEqual(len([block for block in doc.blocks if block.kind == "table"]), 1)
+
     def test_the_columns_run_as_in_the_first_reading(self):
         doc, _ = self.read(first_reading([HEADS[::-1], COLUMNS[::-1]], direction="rtl"))
         table, = [block for block in doc.blocks if block.kind == "table"]
