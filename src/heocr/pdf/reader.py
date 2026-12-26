@@ -5400,7 +5400,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     recovered_lines = 0
     pixel_gap_lines = 0
     fragments_removed = 0
-    recovery_eligible = page_class == "T5" and doc._rtl and not (unruled or grids or rectified)
+    # A scan is a scan whatever hidden text layer it carries: one with a broken or foreign layer is read by OCR alone too.
+    scanned = page_class == "T5" or signals.get("image_coverage", 0.0) >= PAGE_IMAGE
+    recovery_eligible = scanned and doc._rtl and not (unruled or grids or rectified)
     if page is not None and recovery_eligible and not time_up(doc):
         supplemented = recover_scan_lines(engine, gray, result, scale, outside_share)
         if supplemented is not result:
@@ -5462,7 +5464,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             pixel_gap_lines += len(result.lines) - len(before_pixels.lines)
             short, outside_share = short_for_ink(gray, result)
             flags = flags + ["ocr_pixel_lines_recovered"]
-    skipped_lines = 0
+    skipped_lines, lines_unread = 0, []
     by_camera = extend_recovery and doc._rtl and engine.psm == 3 and (
         _taken_by_camera(gray, signals, flags, width, height) if page is None else is_photo(gray) and not in_flat_tones(gray))
     if (recovery_eligible and extend_recovery and not doc._photo and not by_camera and engine.psm == 3
@@ -5470,12 +5472,18 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         # Whole lines Tesseract's layout passed over, pointed print's above all, where the photo reader's detector sees them.
         before_found = result
         result = ocrfound.recover_found_lines(engine, lambda image: _found_on_scan(doc, image), page_image, result, dpi,
-                                              stop=lambda: time_up(doc), line_reader=doc._crnn if _line_model_reads(doc) else None)
+                                              stop=lambda: time_up(doc), line_reader=doc._crnn if _line_model_reads(doc) else None,
+                                              unread=lines_unread)
         if result is not before_found:
             known = {id(line) for line in before_found.lines}
             skipped_lines = sum(id(line) not in known for line in result.lines)
             short, outside_share = short_for_ink(gray, result)
             flags = flags + ["ocr_skipped_lines_read"]
+        for box in lines_unread:
+            doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=index, bbox=[v / scale for v in box],
+                                     detail="a line of text that the page layout left out and that could not be read surely"))
+        if lines_unread:
+            flags = flags + ["ocr_line_unread"]
     spots_read, letters_added, spots_unread = 0, 0, []
     # Whether the page is read once more, plainly, and which reading stays, goes by its own reading, not by what is found beside it.
     mostly_unread = not result.lines or short and round(outside_share, 2) >= PLAIN_REREAD_INK
@@ -6051,11 +6059,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
               **({"ocr_short_text_unread": len(spots_unread)} if spots_unread else {}),
               **({"ocr_pixel_lines_recovered": pixel_gap_lines} if pixel_gap_lines else {}),
               **({"ocr_skipped_lines_read": skipped_lines} if skipped_lines else {}),
+              **({"ocr_line_unread": len(lines_unread)} if lines_unread else {}),
               **({"ocr_contained_fragments_removed": fragments_removed} if fragments_removed else {}),
               **({"ocr_camera_line_fragments_joined": joined_camera_lines} if joined_camera_lines else {}),
               **({"number_words_reread": number_words[0], "number_words_replaced": number_words[1]} if number_words else {}),
               **({"page_number_tokens": page_numbers[0], "page_number_words_replaced": page_numbers[1]} if page_numbers else {}),
-              "status": "ocr" if found and not (short or page_failed or spots_unread) else "partial" if found else "unread"}, flags,
+              "status": "ocr" if found and not (short or page_failed or spots_unread or lines_unread) else "partial" if found else "unread"}, flags,
              ink_unread=bool(spots_read and mostly_unread), letters_added=letters_added)
     )
     if late_rows:

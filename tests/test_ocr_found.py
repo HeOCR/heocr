@@ -128,6 +128,18 @@ class FoundLinesTest(unittest.TestCase):
             with self.subTest(taken=taken):
                 self.assertEqual(self.run_pass(Engine(confidence=40), line_reader=given) is not self.original, taken)
 
+    def test_a_skipped_line_that_is_not_read_surely_is_reported(self):
+        box = self.pieces[5].bbox()
+        other = line("גינה קטנה", (RIGHT - 200, self.all[5].bbox[1], RIGHT, self.all[5].bbox[3]))
+        for name, engine, native, expected in (
+                ("read", Engine(), None, []), ("unsure", Engine(confidence=40), None, [box]), ("no engine", Engine(fails=True), None, [box]),
+                ("no place", Engine(), self.all[:5] + [other] + self.all[6:], [box]), ("a mark", Engine("12 34"), None, []),
+                ("nothing skipped", Engine(), self.all, [])):
+            with self.subTest(name):
+                unread = []
+                self.run_pass(engine, native=native, unread=unread)
+                self.assertEqual(unread, expected)
+
     def test_marks_and_foreign_text_are_left(self):
         for text in ("", "12 34", "אב"):
             with self.subTest(text=text):

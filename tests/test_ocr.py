@@ -201,6 +201,31 @@ class OcrRouteTest(unittest.TestCase):
             doc = heocr.extract(make_pdf([PdfPage(images=FULL_PAGE)]), tesseract=FAKE)
         self.assertEqual(doc.unread[0].reason, "ocr_failed")
 
+    def test_skipped_lines_are_looked_for_on_every_scan_whatever_its_layer(self) -> None:
+        # A scan with a hidden text layer that is not used is read by OCR alone, as one with no layer is.
+        from heocr.pdf import ocrfound
+
+        def one_unread(engine, find, image, result, dpi, stop=None, line_reader=None, unread=None):
+            unread.append([300, 400, 1500, 460])
+            return result
+
+        garbage = lines_block(["Ylv xqw zzkp wvvr", "Qwx zzr kkpt vbnm", "Zxq wvb nmkl prtw"])
+        for name, page, forced, looked in (
+                ("no layer", PdfPage(images=FULL_PAGE), False, True),
+                ("foreign layer", PdfPage(lines=garbage, invisible=True, images=FULL_PAGE), False, True),
+                ("layer passed over", PdfPage(lines=lines_block(HEBREW), invisible=True, images=FULL_PAGE), True, True),
+                ("no scan", PdfPage(lines=lines_block(HEBREW)), True, False)):
+            with self.subTest(name), mock.patch.object(ocrfound, "recover_found_lines", side_effect=one_unread) as find:
+                doc = heocr.extract(make_pdf([page, PdfPage(lines=lines_block(HEBREW))]), tesseract=FAKE, force_ocr=forced)  # a Hebrew document
+                self.assertEqual(find.call_count, int(looked))
+                entries = [u for u in doc.unread if u.reason == "ocr_line_unread"]
+                self.assertEqual(len(entries), int(looked))
+                self.assertEqual("ocr_line_unread" in doc.pages[0].flags, looked)
+                if looked:
+                    self.assertEqual((entries[0].scope, entries[0].page, [round(v) for v in entries[0].bbox]), ("line", 0, [72, 96, 360, 110]))
+                    self.assertEqual((doc.pages[0].coverage["ocr_line_unread"], doc.pages[0].coverage["status"]), (1, "partial"))
+                self.assertEqual(heocr.validate(doc.to_dict()), [])
+
     def test_foreign_ocr_layer_is_ignored_and_reread(self) -> None:
         garbage = [TextLine(t, 50, 780 - 18 * i, rtl=False) for i, t in enumerate(["CMLL LLIL NNOI", "IJLL CMMI LLOO", "NLLI CMLL"])]
         doc = heocr.extract(make_pdf([PdfPage(lines=garbage, invisible=True, images=FULL_PAGE)]), tesseract=FAKE)

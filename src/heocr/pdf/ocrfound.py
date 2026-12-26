@@ -142,11 +142,13 @@ def _in_order(extras) -> list:
     return out
 
 
-def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, line_reader=None):
+def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, line_reader=None, unread=None):
     """``result`` with the skipped lines ``find(image)`` shows, each read by itself; ``result`` itself when there are none.
 
     A line stands when Tesseract is sure of it, or ``line_reader`` is, which reads every line of the page afterwards. The lines
-    already read that are only parts of it make way for it."""
+    already read that are only parts of it make way for it. ``unread``, a list, gets the box of every other skipped line that reads
+    as Hebrew but not surely, or has no place among the lines read, so that it is not lost without a word."""
+    lost = [] if unread is None else unread
     native = result.lines
     if engine.psm != 3 or len(native) < LEAST_LINES or stop():
         return result
@@ -157,6 +159,7 @@ def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, li
     try:
         read = pieces.read(engine, image, missing, dpi, around=found)
     except OcrUnavailable:
+        lost += [p.bbox() for p in missing]
         return result
     least = [MIN_LETTERS if p.width >= LEAST_WIDTH * image.width else SHORT_LETTERS for p in missing]
     unsure = {i for line, i in read if not line.confidences or mean(line.confidences) < MIN_CONFIDENCE}
@@ -171,11 +174,15 @@ def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, li
                    and r.confidence >= READER_SURE and len(_HEBREW.findall(r.text)) >= least[i]}
     insertions, gone = {}, set()
     for line, i in read:
-        if len(_HEBREW.findall(line.text)) < least[i] or i in unsure and i not in vouched:
+        if len(_HEBREW.findall(line.text)) < least[i]:
+            continue
+        if i in unsure and i not in vouched:
+            lost.append(missing[i].bbox())
             continue
         parts = _parts(line, native)
         place = None if parts is None else (parts[0], False) if parts else slot(line.bbox, native)
         if place is None:
+            lost.append(missing[i].bbox())
             continue
         at, begins = place
         gone.update(parts)
