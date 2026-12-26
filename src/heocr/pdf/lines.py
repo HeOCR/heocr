@@ -203,14 +203,17 @@ def rows(atoms: list[Atom], median_height: float) -> list[list[Atom]]:
     tolerance = max(1.0, median_height * ROW_TOLERANCE)
     ordered = sorted(atoms, key=lambda a: (a.cy, a.x0))
     out: list[list[Atom]] = []
-    centers: list[float] = []
+    heights: list[float] = []  # the middles of the last row's atoms
+    center = 0.0
     for atom in ordered:
-        if not out or abs(atom.cy - centers[-1]) > tolerance:
+        middle = atom.cy
+        if not out or abs(middle - center) > tolerance:
             out.append([atom])
-            centers.append(atom.cy)
+            heights, center = [middle], middle
             continue
         out[-1].append(atom)
-        centers[-1] = statistics.fmean(a.cy for a in out[-1])
+        heights.append(middle)
+        center = statistics.fmean(heights)
     return out
 
 

@@ -106,7 +106,7 @@ class _Row:
 
 def column_parts(atoms: list[Atom], tables: list[Table], rules: list[Rule], rtl: bool) -> list[Part] | None:
     """The page cut at its text columns, in reading order; None when it has none."""
-    parts = _split(atoms, tables, rules, rtl, 0)
+    parts = _split(atoms, tables, rules, rtl, 0, {})
     if parts is not None and any(p.column for p in parts):
         return parts
     # Some browser-produced Type 3 fonts report loose boxes close to each glyph's
@@ -116,7 +116,7 @@ def column_parts(atoms: list[Atom], tables: list[Table], rules: list[Rule], rtl:
     measured = atoms
     if tight >= 40 and tight * 2 >= len(letters):
         measured = [replace(atom, type_size=atom.column_em) if atom.column_em else atom for atom in atoms]
-    parts = _split(measured, tables, rules, rtl, 0, separate_flows=True)
+    parts = _split(measured, tables, rules, rtl, 0, {}, separate_flows=True)
     if not parts:
         return None
     originals = {id(view): atom for view, atom in zip(measured, atoms, strict=True) if view is not atom}
@@ -125,7 +125,7 @@ def column_parts(atoms: list[Atom], tables: list[Table], rules: list[Rule], rtl:
     return parts
 
 
-def _split(atoms, tables, rules, rtl, depth, *, separate_flows=False) -> list[Part] | None:
+def _split(atoms, tables, rules, rtl, depth, seen, *, separate_flows=False) -> list[Part] | None:
     valid = [a for a in atoms if a.x1 >= a.x0 and a.y1 >= a.y0 and a.height > 0]
     free = [a for a in valid if not a.is_space and not any(_inside(a, t) for t in tables)]
     if depth >= MAX_DEPTH or len(free) < 40:
@@ -143,7 +143,7 @@ def _split(atoms, tables, rules, rtl, depth, *, separate_flows=False) -> list[Pa
         middle = (gutter[0] + gutter[1]) / 2
         members = [a for row in table[first : last + 1] for a in row.atoms]
         page_rtl = _direction(members, rtl)
-        head, foot = _record_rows(members, middle, height, page_rtl)
+        head, foot = _record_rows(members, middle, height, page_rtl, seen)
         while head is not None and first <= last and table[first].top < head - 0.1:
             first += 1
         while foot is not None and last >= first and table[last].bottom > foot + 0.1:
@@ -155,7 +155,7 @@ def _split(atoms, tables, rules, rtl, depth, *, separate_flows=False) -> list[Pa
         right = [a for a in members if a.cx >= middle]
         if separate_flows and (last - first + 1 < MIN_RULED or not _painted_separately(left, right)):
             continue
-        if not _columns_of_text(left, right, gutter, height, page_rtl, rules, depth, separate_flows=separate_flows):
+        if not _columns_of_text(left, right, gutter, height, page_rtl, rules, depth, seen, separate_flows=separate_flows):
             continue
         # Citations can make Hebrew notes look English by letter count. Keep
         # the geometry test above, and use the note sequence for traversal.
@@ -191,7 +191,7 @@ def _split(atoms, tables, rules, rtl, depth, *, separate_flows=False) -> list[Pa
                     groups["right" if right_first else "left"].atoms.extend(part.atoms)
                 if not part.tables:
                     continue
-            inside = _split(part.atoms, part.tables, rules, rtl, depth + 1, separate_flows=separate_flows)
+            inside = _split(part.atoms, part.tables, rules, rtl, depth + 1, seen, separate_flows=separate_flows)
             for piece in inside or [part]:
                 piece.column = piece.column or part.column
                 out.append(piece)
@@ -484,13 +484,20 @@ def _in_step(a: _Side, b: _Side, height: float) -> tuple[int, int]:
     return count, possible
 
 
-def _record_rows(atoms: list[Atom], middle: float, height: float, rtl: bool) -> tuple[float | None, float | None]:
+def _side_once(atoms: list[Atom], height: float, rtl: bool, seen: dict) -> _Side:
+    key = ("side", height, rtl, *map(id, atoms))
+    if key not in seen:
+        seen[key] = _side(atoms, height, rtl)
+    return seen[key]
+
+
+def _record_rows(atoms: list[Atom], middle: float, height: float, rtl: bool, seen: dict) -> tuple[float | None, float | None]:
     """Where the text between rows of an unruled table starts and ends: two rows or more at the region's head or foot,
     each a block of its own on both sides."""
     groups = [[a for a in atoms if a.cx < middle], [a for a in atoms if a.cx >= middle]]
     if not all(groups):
         return None, None
-    a, b = (_side(g, height, rtl) for g in groups)
+    a, b = (_side_once(g, height, rtl, seen) for g in groups)
     n = min(len(a.lines), len(b.lines))
 
     def level(i: int, j: int) -> bool:
@@ -523,7 +530,9 @@ def _paired_rows(a: _Side, b: _Side, left: list[Atom], right: list[Atom], height
     return switches >= 2 * len(short) - 2
 
 
-def _columns_of_text(left, right, gutter, height, rtl, rules, depth, *, separate_flows=False) -> bool:
+def _columns_of_text(left, right, gutter, height, rtl, rules, depth, seen, *, separate_flows=False) -> bool:
+    """``seen`` keeps, for one reading of the page, how each group of atoms was cut and measured: many strips leave the
+    same groups."""
     if not left or not right:
         return False
     # A side that holds columns itself is judged by the one next to the gutter.
@@ -532,19 +541,26 @@ def _columns_of_text(left, right, gutter, height, rtl, rules, depth, *, separate
     if min(widths) < MIN_SIDE * (x1 - x0):
         return False
     share = min(widths) / (x1 - x0)
-    if any(len(rows(side, height)) < MIN_LIST for side in (left, right)):
-        return False
+    for side in (left, right):
+        key = ("rows", height, *map(id, side))
+        if key not in seen:
+            seen[key] = len(rows(side, height))
+        if seen[key] < MIN_LIST:
+            return False
     sides = []
     nested = False
     for atoms, last in ((left, True), (right, False)):
-        parts = _split(atoms, [], rules, rtl, depth + 1, separate_flows=separate_flows)
+        key = ("parts", depth + 1, rtl, *map(id, atoms))
+        if key not in seen:
+            seen[key] = _split(atoms, [], rules, rtl, depth + 1, seen, separate_flows=separate_flows)
+        parts = seen[key]
         if parts:
             nested = True
             columns = [p.atoms for p in parts if p.column]
             near = max if last else min
             atoms = near(columns, key=lambda g: sum(a.cx for a in g) / len(g))
             atoms = [a for a in atoms if not a.is_space]
-        sides.append(_side(atoms, height, rtl))
+        sides.append(_side_once(atoms, height, rtl, seen))
     a, b = sides
     if min(a.worded, b.worded) < WORDED or max(a.labelled, b.labelled) >= LABELLED:
         return False
