@@ -26,7 +26,8 @@ line break where the page has one. So two lines are joined only when all of thes
 At the end of a column or a page, a paragraph goes on in the next one only when, besides this, its last line
 does not end a sentence and the next line is running text too, not a page's running head.
 
-Every other line is shown as it was read. An empty line sets a paragraph apart from what is around it.
+Every other line is shown as it was read. An empty line sets a paragraph apart from what is around it. Where all paragraphs of
+a column open with one first-line indent (``_indented_columns``), their lines stand together also when they are not joined.
 
 When a line ends with a hyphen, the next line follows it with no space. The hyphen is dropped
 only in the clear cases: a soft hyphen, and a hyphen-minus when the word without it is written
@@ -67,6 +68,7 @@ MIN_SLOPE, MAX_SLOPE = 0.004, 0.15  # of a page turned a little: less does not m
 SIZED = 12  # letters a line needs for its height to say its size: a short one may have no tall letter
 FIT = 1.25  # a word's width over the line's average letter's: its spaces are narrower than letters
 MARKER_NEAR = 3  # lines on each side where another marker makes a list
+OPENINGS = 2  # paragraphs of a column that open with the same indent: then the indent sets its paragraphs apart
 USUAL = 3  # long lines a run needs for its median size to be its usual one
 LOW = 0.8  # of its column's usual line size: a line's own box says no less (it may have no tall or deep letter)
 
@@ -395,9 +397,40 @@ def _indented(lines: list[_Line], runs: set[int]) -> bool:
                for a, b in zip(lines, lines[1:]))
 
 
-def _relations(lines: list[_Line]) -> list[str]:
+def _indented_columns(lines: list[_Line]) -> dict[int, set[int]]:
+    """The columns whose paragraphs all open with one first-line indent, by run, each with the places of its opening lines.
+
+    Everything must fit: at least ``OPENINGS`` lines start further in, by one measure, the first line of the column among them; every
+    other line starts at the column's edge; no two opening lines follow each other; an opening line is long and ends no
+    sentence; and the line before one ends a sentence, as does the column's last line. No line is a row, a list item or a
+    field. The lines of such a paragraph (or a stanza) stand together though they are not joined to one line."""
+    runs: dict[int, list[int]] = {}
+    for i, line in enumerate(lines):
+        runs.setdefault(line.run, []).append(i)
+    out: dict[int, set[int]] = {}
+    for run, places in runs.items():
+        if places != list(range(places[0], places[0] + len(places))):
+            continue  # something else is read between its lines
+        edge = min(lines[i].start for i in places)
+        size = statistics.median(lines[i].size for i in places)
+        inset = {i: lines[i].start - edge for i in places if lines[i].start - edge > ALIKE * size}
+        opening = set(inset)
+        if (len(opening) < OPENINGS or places[0] not in opening or max(inset.values()) > INDENT * size
+                or max(inset.values()) - min(inset.values()) > ALIKE * size or any(i + 1 in opening for i in opening)):
+            continue
+        if any(not lines[i].plain or _MARKER.match(lines[i].text) or _FIELD.match(lines[i].text) for i in places):
+            continue
+        if any(len(lines[i].text) < SHORTEST or _finished(lines[i].text) for i in opening):
+            continue
+        if all(_finished(lines[i].text) for i in places if i + 1 in opening or i == places[-1]):
+            out[run] = opening
+    return out
+
+
+def _relations(lines: list[_Line], columns: dict[int, set[int]] | None = None) -> list[str]:
     """For each pair of neighbouring lines: "join" (one paragraph), "keep" (the next line follows on its
-    own line), or "break" (an empty line between them)."""
+    own line), or "break" (an empty line between them). ``columns``: what ``_indented_columns`` found."""
+    columns = columns or {}
     out = []
     for i, (a, b) in enumerate(zip(lines, lines[1:])):
         out.append("join" if (_runs_on(lines, i) if a.run == b.run else _carries_on(a, b)) else "keep")
@@ -416,6 +449,11 @@ def _relations(lines: list[_Line]) -> list[str]:
             continue
         joined = "join" in out[max(0, i - 1):i + 2]  # a paragraph ends or starts here
         far = a.run == b.run and a.pitch is not None and b.middle - a.middle > 1.25 * GAP * a.pitch
+        if b.run in columns:
+            if i + 1 in columns[b.run]:
+                out[i] = "break"  # a paragraph opens
+                continue
+            joined = False  # the lines of one paragraph stand together
         if (far or joined and not (listed and marker)) and not _goes_on(lines, i):
             out[i] = "break"
         listed = marker
@@ -506,8 +544,9 @@ def _segment(blocks: list["Block"], order: dict[int, int], turns: dict) -> list[
     for line in lines:
         line.run = ids.setdefault((line.page, line.run), len(ids))
     _measure(lines)
-    relations = _relations(lines)
-    if "join" not in relations:
+    columns = _indented_columns(lines)
+    relations = _relations(lines, columns)
+    if "join" not in relations and not columns:
         return [(block, False) for block in blocks]
     words = _vocabulary(lines)
     by_index = {order[id(block)]: block for block in blocks}
