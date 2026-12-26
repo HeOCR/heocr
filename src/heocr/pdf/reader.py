@@ -3461,11 +3461,11 @@ def _mostly_unread(record: Page, unread) -> bool:
 def _ocr_page(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
               rendered=None, **options) -> None:
     """Read a page by OCR (``_ocr_page_routed``). What was read of it before its route was chosen is kept no longer than that."""
-    doc._hw_kept = None
+    doc._hw_kept = doc._first_reading = None
     try:
         _ocr_page_routed(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
     finally:
-        doc._hw_kept = None
+        doc._hw_kept = doc._first_reading = None
 
 
 LOOK_WEAK = 40.0  # one whole-page print reading averaging under this confidence is noise: well under PRINT_WEAK_CONFIDENCE, near which the full print reading can still end up
@@ -3542,14 +3542,33 @@ def _print_key(engine, image, dpi: int) -> tuple:
 
 
 def _whole_page(doc: Document, engine, image, dpi: int) -> OcrResult:
-    """The whole-page print reading of ``image``: the one ``_print_look`` made, when it is of this very image."""
-    kept = (doc._hw_kept or {}).get("print")
-    if kept is None or kept[0] != _print_key(engine, image, dpi):
-        return engine.recognize(image, dpi=dpi)
-    result = copy.deepcopy(kept[1])
-    if len(result.lines) >= PAGE_LINES:  # as ``recognize`` leaves the engine
+    """The whole-page print reading of ``image``: the one ``_print_look`` made, when it is of this very image. It is kept for
+    ``_first_reading``."""
+    kept, key, unmarked = (doc._hw_kept or {}).get("print"), _print_key(engine, image, dpi), engine.hebrew_page is None
+    if kept is None or kept[0] != key:
+        result = engine.recognize(image, dpi=dpi)
+    else:
+        result = _read_again(engine, kept[1])
+    # What was read before a page can say whether it is Hebrew, and that changes a reading of few lines. Such a one is not kept.
+    doc._first_reading = (key, copy.deepcopy(result)) if unmarked else None
+    return result
+
+
+def _read_again(engine, result: OcrResult) -> OcrResult:
+    """A copy of a kept whole-page reading, with the engine left as ``recognize`` leaves it."""
+    result = copy.deepcopy(result)
+    if len(result.lines) >= PAGE_LINES:
         engine.hebrew_page = is_hebrew(result.lines)
     return result
+
+
+def _first_reading(doc: Document, engine, image, dpi: int) -> OcrResult | None:
+    """The page's ordinary reading, when it was made of this very image by the same model: ``orientation.best_turn`` would
+    make it once more. None when the ordinary way read another image (straightened, or without its tables) or none."""
+    if doc._first_reading is None or doc._first_reading[0] != _print_key(engine, image, dpi):
+        return None
+    engine.hebrew_page = None  # as ``best_turn`` asks for it
+    return _read_again(engine, doc._first_reading[1])
 
 
 def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
@@ -3731,7 +3750,9 @@ def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, 
         return None
     else:
         progress.stage(doc, "ocr")  # whole-page readings again, after the lines were counted to their end
-        turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc), components=doc.components)
+        dpi = round(rendered[1] * 72)
+        turn = orientation.best_turn(engine, rendered[0], dpi, stop=lambda: time_up(doc), first=_first_reading(doc, engine, rendered[0], dpi),
+                                     components=doc.components)
     if turn is None:
         return None
     if not turn[0]:
