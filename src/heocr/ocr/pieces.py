@@ -12,8 +12,9 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+from bisect import bisect_left, bisect_right
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from statistics import median
 
@@ -159,6 +160,7 @@ class Detector:
         self.sha256 = sha256
         self._session = onnxruntime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
         self._input = self._session.get_inputs()[0].name
+        self._last: tuple | None = None  # the last image looked at, as a digest, and its pieces
 
     def probabilities(self, image):
         """The text probability map of the page at the detector's size, and the page's pixels per map pixel (x, y)."""
@@ -174,8 +176,14 @@ class Detector:
         return found, (image.width / size[0], image.height / size[1])
 
     def find(self, image) -> list[Piece]:
-        found, scale = self.probabilities(image)
-        return pieces_in(found, scale)
+        """The pieces of ``image``. A page may be asked about twice in a row, for its numbers and for its turn: it is looked at once."""
+        rgb = image.convert("RGB")
+        key = rgb.size, hashlib.blake2b(rgb.tobytes(), digest_size=16).digest()
+        last = getattr(self, "_last", None)
+        if last is None or last[0] != key:
+            found, scale = self.probabilities(rgb)
+            last = self._last = key, pieces_in(found, scale)
+        return [replace(piece) for piece in last[1]]
 
 
 def _components(mask):
@@ -1253,6 +1261,29 @@ def _gutters(side, height) -> list[float]:
     return [x for _, x in sorted(found, reverse=True)[:4]]
 
 
+def _sweep(boxes, down, places, reach, slack):
+    """Each of the sorted ``places`` to cut at, with the numbers of the boxes that come nearer to it than ``reach``, and
+    with a 1 for each box, in the order ``down`` the page, whose middle is left of it. A page has two places for each box: going
+    from one to the next, only the boxes that change are looked at."""
+    starts, ends = sorted(range(len(boxes)), key=lambda i: boxes[i][0]), sorted(range(len(boxes)), key=lambda i: boxes[i][2])
+    halves = sorted((boxes[i][0] + boxes[i][2], k) for k, i in enumerate(down))
+    begun = ended = passed = 0
+    touching, over, on_left = set(), set(), bytearray(len(boxes))
+    for x in places:
+        while ended < len(ends) and boxes[ends[ended]][2] <= x - reach + slack:
+            over.add(ends[ended])
+            touching.discard(ends[ended])
+            ended += 1
+        while begun < len(starts) and boxes[starts[begun]][0] < x + reach - slack:
+            if starts[begun] not in over:
+                touching.add(starts[begun])
+            begun += 1
+        while passed < len(halves) and halves[passed][0] < 2 * x:
+            on_left[halves[passed][1]] = 1
+            passed += 1
+        yield x, touching, on_left
+
+
 def _blocks(boxes, height, depth):
     if not boxes:
         return []
@@ -1269,24 +1300,33 @@ def _blocks(boxes, height, depth):
         return known[key]
 
     if len(boxes) >= 2 * COLUMN_ROWS and depth < 12:
+        down = sorted(range(len(boxes)), key=lambda i: middle(boxes[i]))
+        middles = [middle(boxes[i]) for i in down]
         usual = 1.2 * sorted(b[2] - b[0] for b in boxes)[3 * len(boxes) // 4]  # a line longer than this is a heading over columns, or two lines joined
         # Columns a line's height apart; else those that stand closer, as in a periodical with a thin rule between them.
         # Short last lines leave wide spaces between those too: a few rows of wide columns don't stand against many close ones.
         for half, least in ((height / 2, COLUMN_ROWS), (-CLOSE_OVER * height, CLOSE_ROWS)):
             found, best = best, None
-            for x in sorted({b[2] + half for b in boxes} | {b[0] - half for b in boxes}):
-                touching = [b for b in boxes if b[0] < x + half - 1e-6 and b[2] > x - half + 1e-6]
+            places = sorted({b[2] + half for b in boxes} | {b[0] - half for b in boxes})
+            for x, touching, on_left in _sweep(boxes, down, places, *((half, 1e-6) if half > 0 else (0.0, 0.0))):
                 out = OUT if half > 0 and len(touching) <= TOUCHING * len(boxes) else 0.0 if half > 0 else CLOSE_OUT
-                crossing = sorted(middle(b) for b in (touching if half > 0 else boxes)
+                crossing = sorted(middle(b) for b in (boxes[i] for i in touching)
                                   if min(x - b[0], b[2] - x) > max(-half, out * (b[2] - b[0])) or half > 0 and (not out or b[2] - b[0] > usual))
-                cuts = [-math.inf, *crossing, math.inf]
-                for low, high in zip(cuts, cuts[1:]):
-                    between = [b for b in boxes if low < middle(b) < high]
-                    right, left = [b for b in between if b[0] + b[2] >= 2 * x], [b for b in between if b[0] + b[2] < 2 * x]
-                    size = min(len(right), len(left)), len(between)
+                for low, high in zip([-math.inf, *crossing], [*crossing, math.inf]):
+                    first, end = bisect_right(middles, low), bisect_left(middles, high)
+                    count = end - first
+                    if count < 2 * least or best is not None and (count // 2, count) <= best[0]:
+                        continue  # too few lines, however they are shared out
+                    lefts = on_left.count(1, first, end)
+                    size = min(count - lefts, lefts), count
+                    if size[0] < least or best is not None and size <= best[0]:
+                        continue
+                    right, left = [], []
+                    for k in sorted(range(first, end), key=down.__getitem__):
+                        (left if on_left[k] else right).append(boxes[down[k]])
                     if out and half > 0 and len(crossing) < len(touching) and not (_filled(right, height) and _filled(left, height)):
                         continue
-                    if (size[0] >= least and (best is None or size > best[0]) and running(right) and running(left)
+                    if (running(right) and running(left)
                             and not _over_gap(right, left, height)
                             and (half > 0 or size[0] >= (found[0][0] * (1 if abs(x - found[5]) <= SAME_GAP * height else CLOSE_MORE) if found else 0)
                                  and _straight(right, left, height, x))):

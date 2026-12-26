@@ -351,7 +351,9 @@ class Model:
         import onnxruntime as ort
 
         backbone = str(backbone)
-        self.session = ort.InferenceSession(str(backbone), providers=["CPUExecutionProvider"])
+        options = ort.SessionOptions()
+        options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
+        self.session = ort.InferenceSession(str(backbone), options, providers=["CPUExecutionProvider"])
         self.w, self.b = read_head(head)
 
     def features(self, image: np.ndarray) -> np.ndarray:

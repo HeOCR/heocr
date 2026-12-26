@@ -396,6 +396,7 @@ class Document:
     _crnn: Any = field(default=None, repr=False, compare=False)  # optional CPU line recognizer
     _handwriting: Any = field(default=None, repr=False, compare=False)  # optional handwriting route: Kraken, or whole-page lines (handwriting_page)
     _hw_diagnostics: dict | None = field(default=None, repr=False, compare=False)  # numeric stderr diagnostics only
+    _first_reading: tuple | None = field(default=None, repr=False, compare=False)  # one page's whole-page print reading, by its image and engine, so it is not made again before the page's other turns
     _hw_kept: dict | None = field(default=None, repr=False, compare=False)  # one page's whole-page handwriting readings, so none is made twice
     _hw_notebook: Any = field(default=None, repr=False, compare=False)  # full ruled notebook pages only
     _hw_manuscript: Any = field(default=None, repr=False, compare=False)  # default manuscript page route (guarded)
