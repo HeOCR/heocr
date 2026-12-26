@@ -37,6 +37,7 @@ class OnnxBllaSegmenter:
         import onnxruntime as ort
 
         options = ort.SessionOptions()
+        options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
         self._ort = ort
