@@ -77,6 +77,47 @@ class OnnxSegmenterPinTest(unittest.TestCase):
 
 
 @unittest.skipUnless(LITE, "needs numpy and onnxruntime")
+class LinesAcrossTest(unittest.TestCase):
+    def segmenter(self, ends, shapes):
+        import numpy as np
+        import onnxruntime
+
+        from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
+
+        class Session:
+            def run(self, _names, feed, _options=None):
+                _, _, height, width = feed["image"].shape
+                shapes.append((width, height))
+                maps = np.full((1, 4, height // 4, width // 4), -8.0, dtype=np.float32)
+                for row, end in enumerate(ends):  # baselines from a tenth of the width to ``end``, one under another
+                    y, x0, x1 = 10 + 14 * row, width // 40, int(end * width / 4)
+                    maps[0, 2, y:y + 2, x0:x1] = 8.0
+                    maps[0, 0, y - 1:y + 3, x0 - 1:x0 + 2] = 8.0
+                    maps[0, 1, y - 1:y + 3, x1 - 2:x1 + 1] = 8.0
+                return [maps]
+
+        segmenter = OnnxBllaSegmenter.__new__(OnnxBllaSegmenter)
+        segmenter.session, segmenter._ort = Session(), onnxruntime
+        return segmenter
+
+    def test_only_lines_over_the_share_count_and_the_page_is_made_small(self):
+        from PIL import Image
+
+        shapes = []
+        segmenter = self.segmenter((.6, .7, .2, .15), shapes)
+        self.assertEqual(segmenter.lines_across(Image.new("L", (2400, 1600), 255), .25), 2)
+        self.assertEqual(segmenter.lines_across(Image.new("L", (1600, 2400), 255), .25), 2)
+        self.assertEqual(shapes, [(600, 400), (400, 600)])
+
+    def test_a_network_outside_this_process_gives_no_answer(self):
+        from PIL import Image
+
+        segmenter = self.segmenter((.6,), [])
+        segmenter._ort = None
+        self.assertIsNone(segmenter.lines_across(Image.new("L", (2400, 1600), 255), .25))
+
+
+@unittest.skipUnless(LITE, "needs numpy and onnxruntime")
 class OnnxPostProcessingTest(unittest.TestCase):
     def test_a_drawn_baseline_becomes_one_line_with_a_polygon(self):
         import numpy as np

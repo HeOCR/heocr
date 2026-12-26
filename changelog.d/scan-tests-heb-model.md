@@ -1,0 +1,1 @@
+- **The opt-in scanned-table tests say which Hebrew model they need.** Four tests against a real Tesseract expect `tessdata_best`'s `heb`. With another `heb`, such as the `tessdata_fast` one that conda-forge ships, they now skip and name the model they found, instead of failing. The guide says so too.

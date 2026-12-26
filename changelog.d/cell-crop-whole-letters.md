@@ -1,0 +1,1 @@
+- **Letters at the edge of a scanned table cell are read whole.** heocr reads each cell a little inside its lines, which cut the tail of a "ן" or "ך" low in its cell, or the edge of a digit at its side: "באופן" was read as "באופו". The crop now follows such a stroke to its end and stops before the line.
