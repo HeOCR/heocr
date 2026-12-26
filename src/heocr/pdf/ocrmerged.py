@@ -3,14 +3,18 @@
 On a page that leans a little, the end of a short row can stand level with the far end of the next one. Tesseract then takes both
 for one line. Where they lie over each other its words are twice as high as the print and read as nonsense, and the line's box
 covers both rows, so no later step sees that anything is missing.
+
+``find`` looks for such places in the page's reading and changes nothing. ``separate`` runs after every other step, on the finished
+lines, and puts new words only where the two rows lie over each other: all else on the page stays as it was read.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
 from statistics import mean, median
 
-from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable
+from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
 
 LINE_PSM = 7
 MIN_PAGE_WORDS = 20  # fewer Hebrew words don't tell the height of the page's print
@@ -32,11 +36,7 @@ SURE = 60.0  # mean confidence of a row that takes the place of the nonsense
 MIN_LETTERS = 3
 
 
-@dataclass
-class Separated:
-    result: OcrResult
-    lines: int = 0  # lines read apart
-    unread: list[list[float]] = field(default_factory=list)  # two rows in one line, not read surely
+SAME_WORD, SAME_WORDS = .5, .6  # how like the page's first reading the finished line has to be, beside the run and in all
 
 
 @dataclass
@@ -46,12 +46,39 @@ class _Rows:
     bodies: list[tuple[int, int]]  # top and bottom of each row's letters, at ``middle``
 
 
+@dataclass
+class Merged:
+    """Two rows in one line."""
+
+    line: OcrLine  # as it was read first
+    run: list[OcrWord]  # the words where they lie over each other, from left to right
+    rows: _Rows
+    others: list[list[float]]  # the words read beside them
+    height: float
+
+    @property
+    def box(self) -> list[float]:
+        return _around(self.run)
+
+
+@dataclass
+class Separated:
+    lines: int = 0  # lines read apart
+    characters: int = 0  # how many more the text has now
+    words: list[list[float]] = field(default_factory=list)  # the boxes of the words put in
+    unread: list[list[float]] = field(default_factory=list)  # two rows in one line, not read surely
+
+
 def _letters(text) -> int:
     return sum("\u05d0" <= c <= "\u05ea" for c in text)
 
 
 def _height(box) -> float:
     return box[3] - box[1]
+
+
+def _around(words) -> list[float]:
+    return [f(word.bbox[k] for word in words) for f, k in ((min, 0), (min, 1), (max, 2), (max, 3))]
 
 
 def _center(word) -> float:
@@ -149,8 +176,26 @@ def _two_rows(pixels, paper, run, lean, height) -> _Rows | None:
     return best and best[1]
 
 
-def _read_row(engine, pixels, paper, rows, which, run, height, dpi) -> list | None:
-    """The words of one of the two rows, in the page's own pixels; ``None`` when they are not read surely."""
+def _paired(words, texts) -> list[str | None]:
+    """For each of the ``words`` the one of ``texts`` that stands in its place: the two are readings of the same row."""
+    if len(words) == len(texts):
+        return list(texts)
+    best = [[(0.0, [])] * (len(texts) + 1) for _ in range(len(words) + 1)]
+    for i in range(1, len(words) + 1):
+        best[i][0] = 0.0, [None] * i
+        for j in range(1, len(texts) + 1):
+            alike = _alike(words[i - 1].text, texts[j - 1])
+            score, pairs = best[i - 1][j - 1]
+            choices = [(best[i - 1][j][0], [*best[i - 1][j][1], None]), best[i][j - 1]]
+            if alike >= SAME_WORD:
+                choices.append((score + alike, [*pairs, texts[j - 1]]))
+            best[i][j] = max(choices, key=lambda choice: choice[0])
+    return best[-1][-1][1]
+
+
+def _read_row(engine, reader, pixels, paper, rows, which, run, height, dpi) -> list | None:
+    """The words of one of the two rows, in the page's own pixels; ``None`` when nothing could be read. The line model ``reader``
+    gives their letters, Tesseract their places."""
     import numpy as np
     from PIL import Image, ImageOps
 
@@ -185,20 +230,30 @@ def _read_row(engine, pixels, paper, rows, which, run, height, dpi) -> list | No
         t, d = max(0.0, t - border + top + shift), min(float(pixels.shape[0]), d - border + top + shift)
         if l < r and t < d:
             words.append(replace(word, bbox=[float(l), float(t), float(r), float(d)]))
+    words.sort(key=lambda word: -_center(word))
+    if reader is not None and words:
+        slack = border - 6
+        (again,) = reader.read_many([image.crop((slack, slack, image.width - slack, image.height - slack))])
+        texts = again.text.split() if again is not None else []
+        words = [replace(word, text=text) if text else word for word, text in zip(words, _paired(words, texts))]
     return words
 
 
-def _share_out(words, found, two) -> None:
-    """Give the words that were read well to their rows, from the run outwards: each to the row it stands level with."""
+def _row_of(words, merged, two) -> int | None:
+    """The row that the words at one side of the run stand in; ``None`` when they are not all in one."""
+    if not words:
+        return None
+    lean = merged.rows.slope
     seen = [[(_center(word), (word.bbox[1] + word.bbox[3]) / 2) for word in row] for row in two]
-    ends = [rows.middle for _, rows in found]
-    lean = median(rows.slope for _, rows in found)
-    for word in sorted(words, key=lambda word: min(abs(_center(word) - end) for end in ends)):
+    found = set()
+    middle = merged.rows.middle
+    for word in sorted(words, key=lambda word: abs(_center(word) - middle)):
         x, y = _center(word), (word.bbox[1] + word.bbox[3]) / 2
         off = [min((abs(x - a), abs(y - b - lean * (x - a))) for a, b in row)[1] for row in seen]
-        which = off[1] <= off[0]
-        two[which].append(word)
+        which = int(off[1] <= off[0])
+        found.add(which)
         seen[which].append((x, y))
+    return found.pop() if len(found) == 1 else None
 
 
 def _covered(word, others) -> bool:
@@ -221,63 +276,142 @@ def _read_elsewhere(run, rows, others) -> bool:
     return False
 
 
-def _line(like, words) -> OcrLine:
-    words = sorted(words, key=lambda word: -word.bbox[2])
-    box = [f(word.bbox[k] for word in words) for f, k in ((min, 0), (min, 1), (max, 2), (max, 3))]
-    return replace(like, text=" ".join(word.text for word in words), bbox=box, words=words,
-                   confidences=[word.confidence for word in words], number_readings=[], marks_turned=type(like.marks_turned)())
+def _alike(one, two) -> float:
+    return SequenceMatcher(None, one, two, autojunk=False).ratio()
 
 
-def separate(engine, image, result: OcrResult, dpi, stop=lambda: False) -> Separated:
-    """The lines of ``result``, those that hold two rows of the page as two lines.
+def _side(texts, words, nearest) -> bool:
+    """Whether the finished ``texts`` are the ``words`` at one side of the run, ``nearest`` to it first or last."""
+    alike = [_alike(text, word.text) for text, word in zip(texts, words)]
+    return not words or alike[nearest] >= SAME_WORD and mean(alike) >= SAME_WORDS
 
-    The words that were read well stay as they are, each in its own row. If the rest of either row can't be read surely, the line
-    stays as it was and its place is given in ``unread``.
-    """
+
+def find(image, result: OcrResult) -> list[Merged]:
+    """The places where a line of ``result`` holds two rows of the page."""
     import numpy as np
 
     heights = [_height(word.bbox) for line in result.lines for word in line.words if _letters(word.text) >= 2]
     if len(heights) < MIN_PAGE_WORDS:
-        return Separated(result)
+        return []
     height = median(heights)
-    suspects = [(i, runs) for i, line in enumerate(result.lines) if (runs := _runs(line, height))]
+    suspects = [(line, runs) for line in result.lines if (runs := _runs(line, height))]
     if not suspects:
-        return Separated(result)
+        return []
     pixels = np.asarray(image.convert("L"))
     paper = int(np.median(pixels))
-    placed, unread, split = {}, [], 0
-    for i, runs in suspects:
-        line = result.lines[i]
+    found = []
+    for line, runs in suspects:
         lean = _slope(result.lines, line.bbox, height)
-        found = [(run, rows) for run in runs if (rows := _two_rows(pixels, paper, run, lean, height))]
-        if not found:
+        places = [(run, rows) for run in runs if (rows := _two_rows(pixels, paper, run, lean, height))]
+        nonsense = [word for run, _ in places for word in run]
+        others = _well_read(result.lines, nonsense, height) if places else []
+        found += [Merged(line, run, rows, others, height) for run, rows in places]
+    return found
+
+
+def _holds(reading, merged) -> bool:
+    """Whether the run is in this line. Other steps give a line and its words new objects, but leave the boxes of the words."""
+    boxes = {tuple(word.bbox) for word in reading.words}
+    return all(tuple(word.bbox) in boxes for word in merged.run)
+
+
+def _well_read(lines, nonsense, height) -> list[list[float]]:
+    """The boxes of the words that hold their place on the page. A word over two rows that was read as nonsense, in a line beside
+    this one, doesn't tell that either row was read."""
+    leave = {tuple(word.bbox) for word in nonsense}
+    return [list(word.bbox) for line in lines for word in line.words if tuple(word.bbox) not in leave
+            and (_height(word.bbox) < TALL * height or word.confidence >= MAX_CONFIDENCE)]
+
+
+def _rows_read(engine, reader, pixels, paper, merged, dpi) -> tuple[list, list] | None:
+    """The new words of each row, if both rows were read surely."""
+    two = []
+    for which in (0, 1):
+        words = _read_row(engine, reader, pixels, paper, merged.rows, which, merged.run, merged.height, dpi) or []
+        new = [word for word in words if not _covered(word, merged.others)]
+        # The whole row has to be read well, not only the words that are new.
+        if (sum(_letters(word.text) for word in new) < MIN_LETTERS
+                or min(mean(word.confidence for word in part) for part in (words, new)) < SURE):
+            return None
+        two.append(new)
+    return two[0], two[1]
+
+
+def _put_apart(block, line, reading, merged, two, records, scale) -> bool:
+    """Make the finished ``line`` of ``block`` two lines. The words beside the run keep the text they have there."""
+    left, _, right, _ = merged.box
+    run = {tuple(word.bbox) for word in merged.run}
+    beside = sorted((word for word in reading.words if tuple(word.bbox) not in run), key=lambda word: -word.bbox[2])
+    before = [word for word in beside if _center(word) > (left + right) / 2]
+    after = beside[len(before):]
+    texts = line.text.split()
+    if len(texts) < len(beside) or block.text != "\n".join(other.text for other in block.lines):
+        return False
+    head, tail = texts[:len(before)], texts[len(texts) - len(after):]
+    if not (_side(head, before, -1) and _side(tail, after, 0)):
+        return False
+    sides = [(words, said, _row_of(words, merged, two)) for words, said in ((before, head), (after, tail))]
+    if any(words and row is None for words, _, row in sides):
+        return False
+    rows = []
+    for which, new in enumerate(two):
+        first, last = (side if side[2] == which else ([], [], None) for side in sides)
+        words = [*first[0], *new, *last[0]]
+        rows.append((" ".join([*first[1], *(word.text for word in new), *last[1]]), words))
+    kept = next((row for _, _, row in sides if row is not None), 0)
+    made = [None, None]
+    for which, (text, words) in enumerate(rows):
+        box = _around(words)
+        if which == kept:  # the line that stays keeps what other steps have noted on it
+            made[which] = line
+            if line.words is not None and line._word_source is None:
+                line._word_source = line.text
+        else:
+            made[which] = replace(line, words=None, _word_source=None, _scan_digits=(), flags=list(line.flags))
+        new = made[which]
+        new.text, new.bbox = text, [v / scale for v in box]
+        new._words = tuple((word.text, word.confidence) for word in words) if line._words else ()
+        new._align_words()
+        records[id(new)] = replace(reading, text=text, bbox=box, words=words, confidences=[word.confidence for word in words])
+    k = next(i for i, other in enumerate(block.lines) if other is line)
+    block.lines[k:k + 1] = made
+    return True
+
+
+def separate(engine, image, places, blocks, records, dpi, *, reader=None, stop=lambda: False) -> Separated:
+    """Read apart the rows of ``places`` (``find``) in the finished ``blocks`` of the page.
+
+    If either row can't be read surely, or the words beside the run are not where they should be in the finished line, the line
+    stays as it was and the place is given in ``unread``. ``records`` holds Tesseract's reading of each line, by its ``id``.
+    """
+    import numpy as np
+
+    from heocr.textflags import text_flags
+
+    done = Separated()
+    if not places:
+        return done
+    pixels = np.asarray(image.convert("L"))
+    paper = int(np.median(pixels))
+    scale = dpi / 72
+    for merged in places:
+        at = next(((block, line, reading) for block in blocks if block.kind == "text" for line in block.lines or ()
+                   if (reading := records.get(id(line))) is not None and _holds(reading, merged)), None)
+        # Other steps may have read a part of the rows since.
+        merged.others += _well_read([reading for block in blocks for line in block.lines or ()
+                                     if (reading := records.get(id(line))) is not None], merged.run, merged.height)
+        alone = sum(other.line is merged.line for other in places) == 1
+        two = _rows_read(engine, reader, pixels, paper, merged, dpi) if at and alone and not stop() else None
+        original = at[0].text if at else ""
+        if two is None or not _put_apart(*at, merged, two, records, scale):
+            if not _read_elsewhere(merged.run, merged.rows, merged.others):
+                done.unread.append(merged.box)
             continue
-        nonsense = {id(word) for run, _ in found for word in run}
-        # A word over two rows that was read as nonsense, in a line beside this one, doesn't tell that either row was read.
-        others = [word.bbox for other in result.lines for word in other.words if id(word) not in nonsense
-                  and (_height(word.bbox) < TALL * height or word.confidence >= MAX_CONFIDENCE)]
-        two = ([], [])
-        sure = True
-        for run, rows in found:
-            for which in (0, 1):
-                words = None if stop() else _read_row(engine, pixels, paper, rows, which, run, height, dpi)
-                new = [word for word in words or [] if not _covered(word, others)]
-                # The whole row has to be read well, not only the words that are new.
-                if (sum(_letters(word.text) for word in new) < MIN_LETTERS
-                        or min(mean(word.confidence for word in part) for part in (words, new)) < SURE):
-                    sure = False
-                    break
-                two[which].extend(new)
-            if not sure:
-                break
-        if not sure:
-            unread.extend([f(word.bbox[k] for word in run) for f, k in ((min, 0), (min, 1), (max, 2), (max, 3))]
-                          for run, rows in found if not _read_elsewhere(run, rows, others))
-            continue
-        _share_out([word for word in line.words if id(word) not in nonsense], found, two)
-        placed[i] = [_line(line, words) for words in two]
-        split += 1
-    if not split:
-        return Separated(result, 0, unread)
-    lines = [new for i, line in enumerate(result.lines) for new in placed.get(i, [line])]
-    return Separated(OcrResult(lines, result.line_model_sha256), split, unread)
+        block = at[0]
+        block.text = "\n".join(line.text for line in block.lines)
+        stale = set(text_flags(original))
+        block.flags[:] = [flag for flag in block.flags if flag not in stale] + text_flags(block.text)
+        done.characters += sum(not c.isspace() for c in block.text) - sum(not c.isspace() for c in original)
+        done.lines += 1
+        done.words += [word.bbox for row in two for word in row]
+    return done
