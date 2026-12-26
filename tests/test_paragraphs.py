@@ -340,6 +340,47 @@ GARDEN_PARAGRAPHS = [
     "התקציב לשנה הקרובה הוא 4,250 שקלים. רוב הסכום ילך לזרעים, לאדמה ולכלי עבודה, והשאר יישמר לתיקונים."]
 
 
+class IndentedColumnTest(unittest.TestCase):
+    """Short paragraphs that open with one first-line indent (heocr#609): too little text to join, but their bounds are seen."""
+
+    TEXTS = (("בבוקר יצאנו אל הגינה הקטנה", "שמאחורי הבית החדש בשכונה.", "שם חיכתה לנו הפתעה נעימה."),
+             ("בצהריים הגיעו הילדים מהכיתה", "עם שקיות של זרעים וכלי עבודה.", "יחד הכנו ערוגה חדשה."),
+             ("בערב חזרנו בשביל אל הבית", "ועצרנו לרגע ליד עץ הלימון.", "השמש כבר שקעה."))
+
+    def views(self, texts=TEXTS, insets=(12.0, 12.0, 12.0), gap=0.0, cut=()):
+        """The shown texts of one column; ``cut``: the places where OCR started another block."""
+        lines, top = [], 40.0
+        for paragraph_, inset in zip(texts, insets):
+            for k, text in enumerate(paragraph_):
+                right = 380.0 - (inset if k == 0 else 0.0)
+                lines.append((text, [right - 4.5 * len(text), top, right, top + 10]))
+                top += 15.6
+            top += gap
+        edges = [0, *cut, len(lines)]
+        blocks = [block(lines[a:b]) for a, b in zip(edges, edges[1:])]
+        return [shown.text for shown, _ in paragraphs(blocks)]
+
+    def test_paragraphs_stand_apart_and_their_lines_together(self):
+        wanted = ["\n".join(lines) for lines in self.TEXTS]
+        for gap in (0.0, 11.0):
+            for cut in ((), (2, 3, 4, 6, 7), (1, 5)):
+                with self.subTest(gap=gap, cut=cut):
+                    self.assertEqual(self.views(gap=gap, cut=cut), wanted)
+
+    def test_nothing_changes_without_a_clear_indent(self):
+        first, second, third = self.TEXTS
+        for name, texts, insets in (
+                ("one opening", (first, second), (12.0, 0.0)), ("none", self.TEXTS, (0.0, 0.0, 0.0)),
+                ("not one measure", self.TEXTS, (9.0, 30.0, 12.0)), ("too far in", self.TEXTS, (90.0, 90.0, 90.0)),
+                ("the line before ends no sentence", (first, (*second[:2], "יחד הכנו ערוגה חדשה"), third), (12.0,) * 3),
+                ("an opening line ends a sentence", (first, (second[0] + ".", *second[1:]), third), (12.0,) * 3),
+                ("a list", (first, ("1. " + second[0], *second[1:]), third), (12.0,) * 3)):
+            with self.subTest(name):
+                lines = sum(len(texts_) for texts_ in texts)
+                self.assertEqual(len(self.views(texts, insets, cut=(1,))), 2)
+                self.assertEqual("\n".join(self.views(texts, insets, cut=(1,))).count("\n") + 1, lines)
+
+
 class NarrowColumnTest(unittest.TestCase):
     """A narrow column, as a newspaper's: its full lines are shorter than ``LONG`` letters, so they are running text only
     where most lines of the column around them are full, measured ``NEAR`` lines to each side."""
