@@ -79,6 +79,22 @@ class OcrRouteTest(unittest.TestCase):
         self.assertEqual([round(v, 2) for v in first.lines[0].bbox], [72.0, 48.0, 504.0, 62.4])
         self.assertEqual(doc.unread, [])
 
+    def test_rows_that_were_run_together_are_reported(self) -> None:
+        from heocr.pdf.ocrmerged import Separated
+
+        scan = make_pdf([PdfPage(images=FULL_PAGE, image_gray=0xFF)])
+
+        def separated(engine, image, result, dpi, stop):
+            return Separated(result, 2, [[300.0, 200.0, 900.0, 290.0]])
+
+        with mock.patch("heocr.pdf.reader.separate_rows", separated):
+            doc = heocr.extract(scan, tesseract=FAKE, ocr_model="heb")
+        page, (unread,) = doc.pages[0], doc.unread
+        self.assertEqual((unread.scope, unread.reason, [round(v) for v in unread.bbox]), ("line", "ocr_line_unread", [72, 48, 216, 70]))
+        self.assertEqual((page.coverage["ocr_merged_rows_separated"], page.coverage["ocr_line_unread"], page.coverage["status"]), (2, 1, "partial"))
+        self.assertLessEqual({"ocr_merged_rows_separated", "ocr_line_unread"}, set(page.flags))
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
     def test_pdf_with_digital_and_image_only_pages_reads_each_in_order(self) -> None:
         body = make_pdf([
             PdfPage(lines=lines_block(["לפני הסריקה"])),
