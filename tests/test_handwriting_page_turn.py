@@ -161,12 +161,42 @@ class SmallLookTest(unittest.TestCase):
             turn, segmenter = self.turn(sideways_page(), **look)
             self.assertEqual((turn, segmenter.calls), (270, 3))
 
+    def test_small_writing_is_not_left_to_the_look(self):
+        """Lines of small letters are lost to it: a page of them on its side has to come to the full check."""
+        page = Image.new("L", (1652, 2338), 250)
+        draw = ImageDraw.Draw(page)
+        for row in range(6):
+            for k in range(70):
+                x, y = 200 + 60 * row, 300 + 24 * k
+                draw.line([(x, y), (x + 15, y + 5), (x + 2, y + 11)], fill=50, width=3)
+        few = page.copy()
+        ImageDraw.Draw(few).rectangle((0, 540, 1652, 2338), fill=250)  # what is left is too little ink for five long lines
+        turn, segmenter = self.turn(page, return_value=0)
+        segmenter.lines_across.assert_not_called()
+        self.assertEqual(segmenter.calls, 3)
+        turn, segmenter = self.turn(few, return_value=9)
+        segmenter.lines_across.assert_not_called()
+        self.assertEqual((turn, segmenter.calls), (0, 0))
+        draw.line((0, 600, 1652, 600), fill=50, width=4)  # ruling joins the marks it crosses: their ink then says nothing
+        self.assertEqual(self.turn(page, return_value=0)[1].calls, 3)
+
+    def test_a_full_page_is_not_settled_by_the_look(self):
+        page = Image.new("L", (1652, 2338), 250)
+        draw = ImageDraw.Draw(page)
+        for row in range(12):
+            for k in range(40):
+                x, y = 200 + 100 * row, 300 + 46 * k
+                draw.line([(x, y), (x + 34, y + 8), (x + 4, y + 26)], fill=50, width=4)
+        turn, segmenter = self.turn(page, return_value=0)
+        self.assertEqual(segmenter.calls, 3)
+
     def test_the_look_asks_for_less_than_a_turn_does(self):
         self.assertLess(hp.TURN_LOOK_LINES, hp.TURN_MIN_LONG)
         self.assertLess(hp.TURN_LOOK_SHARE, hp.TURN_LONG_SHARE)
 
     def limit(self, segmenter, page):
         """The turn check of ``page`` against one segmentation of it, in processor time of one run."""
+        hp._marks(page)  # the libraries it needs are loaded before anything is timed
         started = time.process_time()
         segmenter.segment(page)
         once, started = time.process_time() - started, time.process_time()
@@ -185,11 +215,11 @@ class SmallLookTest(unittest.TestCase):
                     pass
 
             def segment(self, image):
-                self.work(.4)
+                self.work(1.5)
                 return []
 
             def lines_across(self, image, share):
-                self.work(.04)
+                self.work(.15)
                 return 0
 
         self.limit(Busy(), short_list())
