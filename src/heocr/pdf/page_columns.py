@@ -1,10 +1,11 @@
 """Two columns of text on a scanned page, found before anything on it is taken for a table.
 
-Official notices are often printed in two columns, and a column can hold lists of numbers or small tables. The table steps look for
-numbers and words that line up across the page, and two such columns line up well: one table came out, with a line of each column in
-each of its rows. So the white gap between the columns is looked for first. It stands near the middle of the page and is tall, the
-columns are equally wide, and lines of running text fill them; a table has gaps too, but its cells do not fill the width between them.
-Each column is then read on its own, as a page on which nothing else is printed.
+Official notices are often printed in two columns, and a column can hold lists of numbers or small tables. The table steps look
+for numbers and words that line up across the page, and two such columns line up well: one table came out, with a line of each
+column in each of its rows. So the white gap between the columns is looked for first. It stands near the middle of the page and is
+tall, the columns are equally wide, and lines of running text fill them; a table has gaps too, but its cells do not fill the width
+between them. Few entries of a list, or halves of a poem's lines, do either, and their rows stand side by side. Each column is
+then read on its own, as a page on which nothing else is printed.
 """
 
 from __future__ import annotations
@@ -34,6 +35,9 @@ CENTRED = 0.12  # of the width of the two columns: a heading over both leaves th
 THIN = 0.4  # line heights: a lower row is a ruling, and goes with a row close to it
 FAR, MARK = 4, 9  # line heights of white before the outermost of them, and how high it may be then: a stamp or a mark in the corner
 RULING_REACH = 0.012  # of the page's height: a ruling this near the gap's end that goes on across it closes a table
+DOT = 0.35, 0.5  # line heights: a mark this low and narrow is a full stop or one of the dots that lead to a page number
+PAIRED, OFF, FEW_FULL = 0.65, 0.2, 0.3  # of one column's rows with a row of the other beside them; how many line heights off that may be;
+# and the share of lines of running text under which such rows are a list's entries, or a poem's halves, and not two columns
 TILTS = (0, 8, -8, 16, -16, 24, -24, 32, -32, 40, -40)  # pixels sideways over the page's height, for a sheet not laid straight
 
 
@@ -87,7 +91,11 @@ def find(image) -> Columns | None:
     if best is None:
         return None
     (x, top, bottom, start, end), tilt, level = best
-    top, bottom = _own_rows(level[:, start:end], round(x) - start, top, bottom)
+    level = level[:, start:end]
+    level = max((_slanted(level, tilt) for tilt in TILTS), key=lambda ink: len(_runs(ink.any(1), 3)))  # a sheet not laid straight
+    top, bottom = _own_rows(level, round(x) - start, top, bottom)
+    if _side_by_side(level[top:bottom], round(x) - start, TALLEST_LINE * height):
+        return None
     return Columns(x / width, tilt / width, top / height, bottom / height)
 
 
@@ -182,7 +190,9 @@ def _ruled_across(ink, top: int, bottom: int, start: int, left: int, right: int,
 def _full_lines(column, tallest: float) -> tuple[int, int]:
     """How many lines of running text fill the column, and how many rulings do."""
     width, full, rulings = column.shape[1], 0, 0
-    for a, b in _runs(column.any(1)):
+    rows = _runs(column.any(1))
+    high = float(np.median([b - a for a, b in rows if b - a > 3] or [0]))
+    for a, b in rows:
         line = column[a:b]
         if b - a <= 6 or line.mean() > 0.55:
             rulings += any(line[k:k + 3].any(0).mean() > 0.85 for k in range(max(1, b - a - 2)))
@@ -191,6 +201,8 @@ def _full_lines(column, tallest: float) -> tuple[int, int]:
             continue
         start = last = longest = None
         for left, right in _runs(line.any(0)):
+            if right - left <= DOT[1] * high and np.ptp(np.flatnonzero(line[:, left:right].any(1))) + 1 <= DOT[0] * high:
+                continue
             if start is None or left - last > SPACE * width:
                 start = left
             last = right
@@ -199,22 +211,42 @@ def _full_lines(column, tallest: float) -> tuple[int, int]:
     return full, rulings
 
 
+def _side_by_side(ink, middle: int, tallest: float) -> bool:
+    """Whether the rows at the two sides belong together: words with what is said of them, or the two halves of a poem's lines."""
+    sides = ink[:, :middle], ink[:, middle:]
+    rows = [_runs(side.any(1), 4) for side in sides]
+    if min(map(len, rows)) < 4:
+        return False
+    line = np.median([b - a for side in rows for a, b in side])
+    one, other = (np.array([(a + b) / 2 for a, b in side]) for side in rows)
+    apart = np.abs(one[:, None] - other[None])
+    if max((apart.min(1) <= OFF * line).mean(), (apart.min(0) <= OFF * line).mean()) < PAIRED:
+        return False
+    share = 0.0
+    for side, own, left in zip(sides, rows, (True, False)):
+        across, edge = np.flatnonzero(side.any(0)), _outer_edge(side, 0, side.shape[1], left)
+        start, end = across[0], across[-1] + 1
+        if edge is not None:
+            start, end = (edge, end) if left else (start, edge)
+        share += _full_lines(side[:, start:end], tallest)[0] / len(own) / 2
+    return share < FEW_FULL
+
+
 def _own_rows(ink, middle: int, top: int, bottom: int) -> tuple[int, int]:
     """The columns' top and bottom without the rows that belong to the page: a heading over both that has a word space in the gap, and
     the rows above and below that stand apart from both, as where the gap runs on between a page's number at one side and its title
     at the other, and past a mark in the page's corner. The lines of two columns seldom leave white across both, and little where
-    they do. ``ink`` is of the two columns, parted at ``middle``."""
-    level = max((_slanted(ink, tilt) for tilt in TILTS), key=lambda ink: len(_runs(ink.any(1), 3)))  # a sheet not laid straight
-    inside = level[top:bottom]
+    they do. ``ink`` is of the two columns, laid level and parted at ``middle``."""
+    inside = ink[top:bottom]
     line = float(np.median([b - a for side in (inside[:, :middle], inside[:, middle:]) for a, b in _runs(side.any(1), 3)]))
     rows = []
-    for a, b in _runs(level.any(1), 2):
+    for a, b in _runs(ink.any(1), 2):
         if rows and min(b - a, rows[-1][1] - rows[-1][0]) < THIN * line and a - rows[-1][1] < LOOSE * line:
             rows[-1] = rows[-1][0], b
         else:
             rows.append((a, b))
     rows = [(a, b) for a, b in rows if b > top and a < bottom and b - a >= THIN * line]  # nor is dirt a row
-    top, bottom = _uncrossed(level, middle, top, bottom, rows)
+    top, bottom = _uncrossed(ink, middle, top, bottom, rows)
     rows = [(a, b) for a, b in rows if b > top and a < bottom]
     for foot in (True, False):
         for step in range(MOST_LOOSE):
@@ -238,7 +270,8 @@ def _uncrossed(ink, middle: int, top: int, bottom: int, rows) -> tuple[int, int]
         before, after = np.flatnonzero(printed[:middle]), np.flatnonzero(printed[middle:])
         whites.append(int(middle - before[-1] + after[0]) if len(before) and len(after) else None)
         inner.append(whites[-1] is not None and min(before[0], len(printed) - middle - 1 - after[-1]) >= CENTRED * len(printed))
-    known = sorted(white for white in whites if white is not None)
+    # What leaves less than a gap is no heading but the scan's dark edge or a mark beside the print, and says nothing.
+    known = sorted(white for white in whites if white is not None and white >= NARROWEST * ink.shape[1])
     least = max((known[k] for k in range(1, MOST_CROSSING + 1) if len(known) > k + ROWS // 2 and known[k - 1] < CROSSING * known[k]), default=0)
     across = [row for row, white, centred in zip(rows, whites, inner) if centred and white < least]
     ends = [(top, 0)] + across + [(bottom, bottom)]

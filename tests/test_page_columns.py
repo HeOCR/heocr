@@ -106,12 +106,33 @@ class FindTest(unittest.TestCase):
         self.assertGreater(page_columns.find(sheet_with((400, 494), (506, 600))).top * 1400, 188)
         self.assertLess(page_columns.find(sheet_with((60, 480), (520, 940))).top * 1400, 180)  # a line of each column
 
+    def test_marks_beside_the_print_are_no_headings(self):
+        """The dark edge of a scan and marks on it leave no white at the gap: only so many rows may, and a heading is one of them."""
+        ink, rows = np.zeros((1000, 900), bool), []
+        for y, spans in ((0, [(0, 449), (450, 900)]), (30, [(300, 449), (450, 900)]), (900, [(0, 449), (450, 500)]),
+                         (200, [(380, 443), (456, 520)]), (160, [(120, 440), (458, 480)]),
+                         *((y, [(0, 432), (468, 900)]) for y in range(240, 880, 20))):
+            for start, end in spans:
+                ink[y:y + 12, start:end] = True
+            rows.append((y, y + 12))
+        self.assertEqual(page_columns._uncrossed(ink, 450, 0, 1000, sorted(rows)), (212, 1000))
+
     def test_what_is_no_page_of_two_columns(self):
         def across(draw, x0, x1, y):
             words(draw, 60, 940, y)
 
         def narrow(draw, x0, x1, y):
             words(draw, x0, x1 if x0 == LEFT[0] else x0 + 200, y)
+
+        def entry(draw, x0, x1, y):
+            """A list's entries, or a poem's halves: few are as long as the column is wide."""
+            words(draw, x1 - (x1 - x0 if y % 125 == 75 else 200 + y % 90), x1, y)
+
+        def leader(draw, x0, x1, y):
+            """A title, and dots that lead to its page number."""
+            words(draw, x1 - 150, x1, y)
+            for x in range(x0, x1 - 160, 12):
+                draw.rectangle((x, y + 9, x + 2, y + 11), fill=40)
 
         ruled = sheet(table_row, words)
         ImageDraw.Draw(ruled).line((60, 1206, 940, 1206), fill=40, width=4)
@@ -121,6 +142,7 @@ class FindTest(unittest.TestCase):
             for y in range(200, 1200, 130):
                 draw.rectangle((x, y, x + 11, y + 60), fill=40)
         for name, image in {"a table": sheet(table_row, table_row), "one column": sheet(across, across), "a column and notes": sheet(right=narrow),
+                            "a list": sheet(entry, entry), "a table of contents": sheet(leader, leader),
                             "a few lines": sheet(rows=range(200, 340, 25)), "a ruling below both": ruled, "a table on its side": sideways,
                             "nothing": Image.new("L", SIZE, 235), "a line": Image.new("L", (900, 60), 235)}.items():
             with self.subTest(name):

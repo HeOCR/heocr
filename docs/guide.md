@@ -1269,7 +1269,7 @@ These pages carry `ocr_page_foot_last`.
 A scanned page printed in two columns of text is read one column at a time: what stands above the columns, the first column to its end,
 the other column, and what stands below them. The columns are told by the white gap near the middle of the page and by lines of
 running text that fill the width on its sides, before any table is looked for, so no table is laid over both. A page whose gap or
-text is not clear is read as before. Pages read this way carry `ocr_columns_apart`.
+text is not clear is read as before, and so is a list, a table of contents or a poem in halves, where the rows at the two sides belong together. Pages read this way carry `ocr_columns_apart`.
 
 Wrapped-row recovery handles a scanned table row that spans several printed lines between two horizontal rules. When aligned headings and gaps establish the columns, the reader groups the existing OCR words into cells. The page signal `ocr_wrapped_rule_tables` counts recovered tables, and each carries the block flag `ocr_wrapped_rule_body`. It is on by default since 0.4.9; `--no-ocr-wrapped-rule-tables` (Python `ocr_wrapped_rule_tables=False`) turns it off.
 
