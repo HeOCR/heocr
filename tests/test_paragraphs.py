@@ -227,6 +227,10 @@ class ParagraphsTest(unittest.TestCase):
         text = make(each(one + two + more)).text
         self.assertEqual(text, f"• {GARDEN[0]} {GARDEN[1]} בלי לדבר.\n• {EVENING[0]} {EVENING[1]} שהחשיך.\n• לחזור הביתה\n")
 
+    def test_an_item_whose_stop_was_read_before_its_number_starts_a_line(self) -> None:
+        lines = ["5. " + GARDEN[0], ".6 " + GARDEN[1], "בלי לדבר."]
+        self.assertEqual(make(each(paragraph(lines, 100))).text, f"{lines[0]}\n{lines[1]} {lines[2]}\n")
+
     def test_entries_as_long_as_a_column_keep_their_lines(self) -> None:
         # A list, an agenda or verse whose lines all reach one edge lies like a paragraph, but doesn't read like one.
         entries = ["סיור בשוק הישן עם המדריכה של העירייה בבוקר", "ארוחה משותפת במסעדה הקטנה שליד תחנת הרכבת", "ביקור במוזיאון לתולדות העיר ובגן הפסלים שלו",
