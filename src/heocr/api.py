@@ -387,6 +387,7 @@ def extract(
     ``ocr_wrapped_rule_tables`` recovers a wrapped table row between matching horizontal rules on a scan.
     ``ocr_official_order`` puts a detached folio after the closing text on
     scanned Hebrew gazettes when its imprint is recognized on the same row.
+    It also reads the row at a page's foot, its title with the page number at the other side, after all columns.
     These four scan reviews (``ocr_numeric_alternatives``, ``ocr_ink_gap_split``,
     ``ocr_wrapped_rule_tables``, ``ocr_official_order``) are on by default (``None``) and act only
     on dense scanned Hebrew print; pass ``False`` to turn one off.

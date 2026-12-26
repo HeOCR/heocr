@@ -1259,6 +1259,10 @@ page number after the imprint and closing text when the imprint is recognized on
 Pages it reorders carry `ocr_official_folio_order`. The recognized text and boxes are preserved. Pages with tables
 or aligned rows of numbers keep their order.
 
+The same option reads the whole row at the foot of a scanned or photographed Hebrew page last: a title or date with the page number
+at the other side, clear of all the text above it. On a page of two columns the title would otherwise end the first column.
+These pages carry `ocr_page_foot_last`.
+
 Wrapped-row recovery handles a scanned table row that spans several printed lines between two horizontal rules. When aligned headings and gaps establish the columns, the reader groups the existing OCR words into cells. The page signal `ocr_wrapped_rule_tables` counts recovered tables, and each carries the block flag `ocr_wrapped_rule_body`. It is on by default since 0.4.9; `--no-ocr-wrapped-rule-tables` (Python `ocr_wrapped_rule_tables=False`) turns it off.
 
 ## Handwritten lines

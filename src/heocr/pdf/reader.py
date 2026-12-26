@@ -58,6 +58,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
 )
 from heocr.pdf import numberflags, ocrfound, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.across_columns import tables_without_columns
+from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.clip import hidden
@@ -1289,6 +1290,7 @@ def _read_pdf(body: bytes, doc: Document) -> None:
         _repair_rtl_brackets(doc)
         _repair_latin_wraps(doc)
         _repair_witnessed_punctuation(doc)
+        _repair_turned_pairs(doc)
     from heocr.pdf.furniture import mark_furniture, mark_ocr_running_headers
     from heocr.pdf.webprint import mark_site_footer, mark_site_menu
 
@@ -1618,6 +1620,32 @@ def _repair_latin_wraps(doc: Document) -> None:
             if changed:
                 block.text = block.lines[0].text = text
                 block.repairs += repairs.record(repairs.LATIN_WRAP_BRACKETS, changed)
+
+
+def _repair_turned_pairs(doc: Document) -> None:
+    """``turned_bracket_pair`` in the text layer's paragraphs and table cells, last: what the document's bracket order left
+    turned. A bracket of a paragraph that was matched to its glyph stays as the page shows it."""
+    for block in doc.blocks:
+        if block.source != "text_layer":
+            continue
+        changes: Counter = Counter()
+        for row in block.cells or ():
+            for cell in row:
+                cell.text, changed = repairs.turned_bracket_pair(cell.text)
+                changes.update(changed)
+        if block.lines:
+            seen, start = set(), 0
+            for line in block.lines:
+                seen.update(start + i for i in line._pdf_punctuation)
+                start += len(line.text) + 1
+            text, changed = repairs.turned_bracket_pair("\n".join(line.text for line in block.lines), seen)
+            if changed:
+                for line, part in zip(block.lines, text.split("\n"), strict=True):
+                    line.text = part
+                block.text = text
+                changes.update(changed)
+        if changes:
+            block.repairs += repairs.record(repairs.TURNED_BRACKET_PAIR, changes)
 
 
 ROTATED_SNAP_DEG = 10  # rotated characters within this of 90 or 270 degrees are read as vertical lines
@@ -4276,7 +4304,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
             result = OcrResult([line for line, _ in read])
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     progress.stage(doc, "order")  # minutes, on a newspaper page
-    characters, has_tables = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width, ruled, image=image)
+    characters, has_tables, foot_moved = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width, ruled, image=image)
     if _line_model_reads(doc):
         crnn.mark_blocks(doc, doc.blocks[first_block:])
     if photo_reader is not None:
@@ -4314,6 +4342,8 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         _unquarter_records(doc, first_block, first_unread, index, turn[0], size)
         _move_crnn_numbers(doc.blocks[first_block:], lambda box: orientation.box_before_turn(box, turn[0], size))
     flags = flags + ["ocr_photo_pieces"] + (["unruled_tables"] if has_tables else []) + (["ocr_short_for_ink"] if short else [])
+    if foot_moved:
+        flags = flags + ["ocr_page_foot_last"]
     if has_tables and toc_tables_to_lists(doc.blocks, first_block):
         flags = flags + ["ocr_contents_as_list"]
     unconfirmed = _unconfirmed_figures(doc.blocks[first_block:])
@@ -4476,8 +4506,9 @@ def _banded_tables(lines, lean: float, rtl: bool) -> list[TableRows]:
 
 
 def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, width: int, ruled=None, *,
-                      image=None) -> tuple[int, bool]:
-    """The pieces' lines as blocks in reading order, tables in rows. Returns the characters and whether there are unruled tables.
+                      image=None) -> tuple[int, bool, bool]:
+    """The pieces' lines as blocks in reading order, tables in rows. Returns the characters, whether there are unruled tables and
+    whether the row at the page's foot was moved to the end.
     ``image``, the page the pieces were found on, gives the rules between columns of verse, which are no table."""
     from heocr.ocr import pieces as found
     from heocr.ocr.signatories import order_signatories
@@ -4578,6 +4609,12 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                 above = bottom, tall
                 out.append((row, number))
         ordered.append(out)
+    foot = None
+    if doc._rtl and (doc._ocr_settings or {}).get("official_order"):
+        from heocr.pdf import page_foot
+
+        foot = page_foot.order_parts(ordered)
+        ordered = foot or ordered
     for line, _ in read:
         for item in (line, *line.words):
             item.bbox = on_page[id(item)]
@@ -4614,7 +4651,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                             block.flags.append(UNCONFIRMED)
                             block.checks = {**(block.checks or {}), "figures_unconfirmed": doubtful}
         characters += count
-    return characters, any(isinstance(part, TableRows) and not part.closed for part in parts)
+    return characters, any(isinstance(part, TableRows) and not part.closed for part in parts), foot is not None
 
 
 UNCONFIRMED = ocrretryfigures.UNCONFIRMED  # a table, cell or row holds a figure that no second reading bore out
@@ -5495,8 +5532,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         scantables.sign(image, unruled)
     if scores is not None or text_columns:
         taken = {id(line) for table in unruled for line in table.lines}
+    small_lists = []
     if text_columns:
         flags = flags + ["ocr_columns_no_table"]
+        if doc._rtl and not (doc._photo or camera_jpeg or page_failed):
+            with places.lines(result.lines):
+                small_lists = lists_in_columns(result.lines, page_image.width)
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
@@ -5746,7 +5787,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         read += route_page_lines(doc, doc.blocks[first:], page_image, scale, engine)
     if _line_model_reads(doc):
-        from heocr.ocr.crnn import read_page_lines
+        from heocr.ocr.crnn import read_page_lines, table_document
 
         line_options = {}
         if review_punctuation:
@@ -5761,11 +5802,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
             if getattr(doc._crnn, "sha256", None) == LINE_READER.sha256:
                 line_options["numeric_review"] = NumericReview(doc, engine, index)
-        if "ocr_columns_no_table" in flags:  # as table cells, its lists of numbers would have kept their spaces
-            from heocr.ocr.crnn import table_document
-
-            if (cells := table_document(doc, engine)._crnn) is not doc._crnn:
-                line_options["lists_reader"] = cells
+        line_options["lists_reader"] = lambda: table_document(doc, engine)._crnn
         read += read_page_lines(doc, doc.blocks[first:], page_image, scale, **line_options)
         if getattr(doc, "_pointed_probe", None) is not None:
             signals["ocr_pointed_lines"], doc._pointed_probe = doc._pointed_probe, None
@@ -5943,6 +5980,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if counts:
             flags = flags + ["ocr_printed_dot_leaders"]
             signals["ocr_printed_dot_leaders"] = counts
+    if settings.get("official_order") and doc._rtl and not (page_failed or learned_grids):
+        from heocr.pdf import page_foot
+
+        if page_foot.order_blocks(doc.blocks, first):
+            flags = flags + ["ocr_page_foot_last"]
+    small_lists = [(table, given) for table in small_lists if (given := cells_from_text(doc.blocks, first, table, scale))]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
         _unrotate_records(doc, first_block, first_unread, index, deskew, center)
@@ -5960,6 +6003,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         if order_official_folio(doc.blocks, first, width, height):
             flags = flags + ["ocr_official_folio_order"]
+    if any([put_list(doc.blocks, first, table, given) for table, given in small_lists]):  # last: the page is in order
+        flags = flags + ["unruled_tables", "ocr_lists_in_columns"]
     if learned_grids and not time_up(doc):
         # Let the plain page finish before appending cell readings. Interleaving
         # these blocks could split a field that spans consecutive text blocks.
