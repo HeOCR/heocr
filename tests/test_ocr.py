@@ -22,6 +22,8 @@ FULL_PAGE = [(0, 0, 595, 842)]
 SCRAMBLED = ["המץיע יגיש אט הצעטו עד המוםדכ", "הקבוע בםסמכי המכרז ולא יאוחר", "מהשעה הנקובה בהם על פי ההוראוט", "שלהלן ובהטאם לתנאים המפורטימ", "נטונים נוםפים ניתנים לעיונ"]
 HEBREW = ["המציע יגיש את הצעתו עד המועד", "הקבוע במסמכי המכרז ולא יאוחר", "מהשעה הנקובה בהם על פי ההוראות", "שלהלן ובהתאם לתנאים המפורטים", "נתונים נוספים ניתנים לעיון"]
 
+DAMAGED = ["המציע יגיש את הצ%תו עד המועד", "הקבוע במסמכי המכ#ז ולא יאוחר", "מהשעה הנקובה בהם על פי ההוראות", "שלהלן ובהתאם לתנ$ים המפורטים", "נתונים נוספים ניתנים לעיון"]
+
 
 class OcrRouteTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -390,6 +392,62 @@ class OcrRouteTest(unittest.TestCase):
         self.assertEqual(page.page_class, "T1")
         self.assertIn("ocr_layer_disagrees_kept", page.flags)
         self.assertEqual(page.signals["ocr_layer_check_confidence"], 30.0)
+
+    def read_damaged_layer(self, page_lines: list[str], confidence: str = "95.0", number: str = "", **options) -> heocr.Document:
+        """A layer with three damaged words, right in the rest; the page's own OCR reads ``page_lines``."""
+        rows = ["level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"]
+        for n, line in enumerate(page_lines):
+            for k, word in enumerate(line.split()):
+                rows.append(f"5\t1\t1\t1\t{n + 1}\t{k + 1}\t{1900 - 200 * k}\t{300 + 80 * n}\t180\t40\t{confidence}\t{word}")
+        tsv = Path(self.tmp.name) / "page.tsv"
+        tsv.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"FAKE_TSV": str(tsv), "FAKE_LINE": HEBREW[2]}):
+            return heocr.extract(make_pdf([self.sandwich([*DAMAGED[:-1], DAMAGED[-1] + number])]), tesseract=FAKE, **options)
+
+    def test_a_layer_with_damaged_words_gives_way_to_a_reading_without_them(self) -> None:
+        doc = self.read_damaged_layer(HEBREW)
+        page = doc.pages[0]
+        self.assertEqual((page.page_class, page.route), ("T4", "ocr"))
+        self.assertIn("ocr_layer_damaged", page.flags)
+        self.assertEqual(page.signals["ocr_layer_damaged_words"], 3)
+        self.assertNotIn("%", doc.text)
+        self.assertIn("הצעתו", doc.text)
+        self.assertNotIn("ocr_layer_damaged", [item.reason for item in doc.unread])
+
+    def test_a_layer_with_damaged_words_stays_when_the_reading_is_no_better(self) -> None:
+        for lines, confidence in ((HEBREW[:2], "95.0"), (DAMAGED, "95.0"), (HEBREW, "45.0")):  # short; as damaged; unsure
+            with self.subTest(lines=len(lines), confidence=confidence):
+                doc = self.read_damaged_layer(lines, confidence, ocr_recover_lines=False)
+                self.assertEqual([(page.page_class, page.route) for page in doc.pages], [("T1", "text_layer")])
+                self.assertIn("ocr_layer_damaged_kept", doc.pages[0].flags)
+                self.assertIn("נתונים נוספים", doc.text)
+                self.assertEqual([item.reason for item in doc.unread], ["ocr_layer_damaged"])
+
+    def test_a_mostly_right_layer_with_damaged_words_keeps_its_numbers(self) -> None:
+        for read, route in ((" 1,484", "ocr"), (" 1,488", "text_layer")):
+            # The stand-in OCR reads every sampled line alike, so the layer never agrees with it as a mostly right one would.
+            with self.subTest(read=read), mock.patch("heocr.pdf.reader.DAMAGED_AGREES", 0):
+                doc = self.read_damaged_layer([*HEBREW[:-1], HEBREW[-1] + read], number=" 1,484", ocr_recover_lines=False)
+                self.assertEqual([page.route for page in doc.pages], [route])
+                self.assertIn("1,484", doc.text)
+
+    def test_without_ocr_a_layer_with_damaged_words_is_reported(self) -> None:
+        doc = heocr.extract(make_pdf([self.sandwich(DAMAGED)]), ocr=False)
+        self.assertIn("ocr_layer_damaged_kept", doc.pages[0].flags)
+        self.assertEqual([(item.reason, item.page) for item in doc.unread], [("ocr_layer_damaged", 0)])
+        self.assertIn("3", doc.unread[0].detail)
+
+    def test_one_damaged_word_leaves_the_layer_alone(self) -> None:
+        doc = heocr.extract(make_pdf([self.sandwich([DAMAGED[0], *HEBREW[1:]])]), ocr=False)
+        self.assertNotIn("ocr_layer_damaged_words", doc.pages[0].signals)
+        self.assertEqual(doc.unread, [])
+
+    def test_words_that_print_writes_with_signs_are_not_damaged(self) -> None:
+        from heocr.pdf.classify import damaged_words
+
+        self.assertEqual(damaged_words("ה[ו]א ו/או ו\\או שם_פרטי 50% מ-20% הנחה# *הערה ת\"א ג'ירפה א+ב $100"), 0)
+        self.assertEqual(damaged_words("של%d7מה%a9 הס%d7כמה ספ%d7ק"), 0)  # a coded web address over Hebrew
+        self.assertEqual(damaged_words("עול%מות א\ufffdי בתם-%ב"), 3)
 
     def test_misspelt_share(self) -> None:
         from heocr.pdf.reader import misspelt_share
