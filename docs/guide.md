@@ -74,6 +74,8 @@ curl -L -o ~/tessdata/eng.traineddata https://github.com/tesseract-ocr/tessdata_
 export TESSDATA_PREFIX=~/tessdata
 ```
 
+conda-forge's `tesseract` package also ships `tessdata_fast`'s `heb`. The opt-in tests that read scanned tables need `tessdata_best`'s, and skip without it.
+
 To check, run `tesseract --list-langs`: it should list `eng` and `heb`. heocr records the models it used, each with its sha256, in the record's `producer.components`.
 
 ### LibreOffice
@@ -952,6 +954,7 @@ print(doc.text)
 **Paragraphs from OCR and PDF text layers.** Tesseract often reads each printed line as a paragraph of its own, or a whole column as one, so the record's blocks and lines follow the printed lines. A PDF's text layer has no paragraphs either: the reader starts a new block only at a wider gap, so a column whose paragraphs are set apart by an indent alone is one block. The text, Markdown and Word views join the lines of running text into paragraphs, from the boxes the record keeps (`heocr.paragraphs`). The record itself is the same either way. Plain text sets a joined paragraph apart with an empty line; Word writes it as one paragraph.
 
 - A line stays on its own line unless everything says that it runs on: it is a long line of running text, it reaches the edge that other lines of its column reach (or the next word would not have fitted), and the next line lies right below it, starts at the same edge and is of the same size. The joined lines must also read as running text: a comma or another mark inside a line, and a sentence that ends. The first line of a paragraph may be indented, and the lines of a list item may start after its marker.
+- Where every paragraph of a column opens with the same first-line indent and ends a sentence, a paragraph starts at each indent and its lines stay together, also when they keep their own line breaks (short paragraphs, or the stanzas of a poem).
 - So headings, table cells, rows of figures, forms, lists, addresses, signatures and verse keep their lines, and so does a paragraph when there is doubt: a line break too many is easy to see, a wrong join is not. A very narrow column, or a paragraph with no other full line near it, can stay unjoined.
 - A sentence that is not finished goes on in the next column or page when both have full lines of running text. It stays with the page it began on. A table (a `table` block) always ends the paragraph.
 - A hyphen at the end of a line is kept, and the next line follows it with no space: `מחש-` and `בון` give `מחש-בון`. It is dropped only when the word without it is written elsewhere in the document and the word with it is not. The maqaf (־) is never dropped.
@@ -1201,6 +1204,8 @@ Center for Text Analysis, under CC BY 4.0.
 Some lines keep Tesseract's text because the model cannot write them: lines with niqqud (three marks or more) or with a letter outside the model's alphabet. Lines where Tesseract read `<`, `>`, `≤` or `≥` beside a number and the model has other signs keep it too. So do lines with a sign or a number that another step put in. Their block says `crnn_characters_missing`. A zero the model reads between two Hebrew letters is written as a samekh, which it resembles in small print. Where its word differs from Tesseract's only in look-alikes, a 0 or a capital I is taken from Tesseract ("ltem-o1" for "Item-01"). Characters that stand one and a third line heights apart or more have a space between them, as two fields of a form do.
 
 Where the figures of the two readings differ, the output has the model's. The block, or the table cell, gets the flag `number_readers_differ`, and `checks.number_readings` of the block or table gives both: `first` is Tesseract's, `second` the model's (`second_model` is `crnn`), each with the confidence of its least sure part from 0 to 100, and the line's `bbox`. Only the figures that differ are listed, and a side that has none is an empty string. Two readings that agree can still both be wrong.
+
+A line that holds only one figure with a sign before it ("+17°C", "-3.5%", "± 0.4") gets its sign from the ink on the page, and the model reads the figure without it. A plus or minus before a bare whole number is left as it was read: "18+" and "+18" look the same in a Hebrew line. Signs inside a sentence are not checked this way.
 
 The cells of tables without rules are read too (flag `crnn_cell_read`). Where the model sees nothing, the block says `crnn_empty_line`. Tesseract's line stays there if Tesseract was at least 60% sure of it; otherwise it is dirt or a rule read as letters, and goes.
 
@@ -1860,7 +1865,7 @@ It runs on image files and on PDF pages read by OCR, not on photos. A page with 
 
 ### Pages on their side or on their head
 
-A half-turned scan or photo reads as noise, and one on its side reads as noise or as lines standing on end that cannot be laid out. `heocr` reads each page as it stands; when that reading is poor, it reads the page at its four quarter turns too and takes a turn only when its lines lie flat and it reads far better. The page is then read again that way, with its tables. A photo read piece by piece is turned sooner, from its pieces and the look of a few of its lines (see above), and goes through these readings only when it still reads badly. A page that reads well costs nothing extra; one that reads badly at every turn costs four more readings and stays as it was. The page has the flag `ocr_page_turned` and the signal `ocr_page_turn_degrees`, and every box is in the page's own coordinates.
+A half-turned scan or photo reads as noise, and one on its side reads as noise or as lines standing on end that cannot be laid out. `heocr` reads each page as it stands; when that reading is poor, it reads the page at its three other quarter turns too and takes a turn only when its lines lie flat and it reads far better. The page is then read again that way, with its tables. A photo read piece by piece is turned sooner, from its pieces and the look of a few of its lines (see above), and goes through these readings only when it still reads badly. A page that reads well costs nothing extra; one that reads badly at every turn costs three more readings (four when the first reading was of a straightened page or one without its tables) and stays as it was. The page has the flag `ocr_page_turned` and the signal `ocr_page_turn_degrees`, and every box is in the page's own coordinates.
 
 It applies to page segmentation mode 3 (the default) and the ordinary readers. `--no-ocr-try-turns` (`ocr_try_turns=False`) disables this general retry. `--ocr-try-turns` (`ocr_try_turns=True`) adds the turns to the opt-in readers and layouts too.
 

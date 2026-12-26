@@ -3,8 +3,11 @@
 LibreOffice renders a synthetic DOCX with real fonts. Its PDF must read back exactly, and so must a
 scan of that PDF through Tesseract. CI does not run these (no external programs in CI). Run them
 locally with ``HEOCR_TEST_SOFFICE=1 HEOCR_TEST_TESSERACT=1 python -m unittest tests.test_external_producer``.
+The tests that read scanned tables expect tessdata_best's ``heb`` (docs/guide.md) and skip with another one.
 """
 
+import functools
+import hashlib
 import os
 import shutil
 import subprocess
@@ -26,6 +29,23 @@ LINES = [
     "מיום 15.7.2020 ועד ליום 31.12.2025",
     "נתונים נוספים ניתנים לעיון",
 ]
+
+# heb.traineddata of github.com/tesseract-ocr/tessdata_best
+TESSDATA_BEST_HEB = "dbaa827aea6bc21215638447f17783a1004987c2d0bf5573d111fee397abdae5"
+
+
+def needs_tessdata_best_heb(test):
+    """Skip when Tesseract's ``heb`` is another model: tessdata_fast's reads ראשון as ראשוו and turns the grey page on its side."""
+    @functools.wraps(test)
+    def checked(self):
+        from heocr.ocr.tesseract import Tesseract
+
+        model = Path(Tesseract.find(lang="heb").tessdata) / "heb.traineddata"
+        found = hashlib.sha256(model.read_bytes()).hexdigest()
+        if found != TESSDATA_BEST_HEB:
+            self.skipTest(f"needs tessdata_best's heb (docs/guide.md); this one is sha256 {found[:12]}, {model.stat().st_size} bytes")
+        test(self)
+    return checked
 
 
 @unittest.skipUnless(os.environ.get("HEOCR_TEST_SOFFICE") and shutil.which("soffice"), "opt-in; needs LibreOffice")
@@ -163,6 +183,7 @@ class TesseractScanTest(unittest.TestCase):
         self.assertEqual(len(doc.pages), 2)
         self.assertEqual([line.text for b in doc.blocks if b.page == 1 for line in b.lines], LINES)
 
+    @needs_tessdata_best_heb
     def test_scan_of_a_ruled_table_is_read_cell_by_cell(self) -> None:
         import pypdfium2 as pdfium
 
@@ -183,6 +204,7 @@ class TesseractScanTest(unittest.TestCase):
         self.assertEqual((found.ocr["cells_psm7"], found.ocr["cells_psm6"]), (11, 1))  # the two-line cell is a block
         self.assertIn("טבלת הספקים", doc.text)
 
+    @needs_tessdata_best_heb
     def test_grey_paper_keeps_the_text_around_a_table(self) -> None:
         # eval's finding: the table was masked in white before page OCR; on grey paper (238) the
         # whole paper fell on the ink side of Tesseract's threshold, and the text around it was lost.
@@ -230,6 +252,7 @@ class TesseractScanTest(unittest.TestCase):
                     self.assertEqual([b.kind for b in doc.blocks], ["text", "table", "text"])
                     self.assertEqual([[cell.text for cell in row] for row in doc.blocks[1].cells], rows)
 
+    @needs_tessdata_best_heb
     def test_region_text_and_table_read_the_same_on_turned_pages(self) -> None:
         # A rotated page upright on screen (content turned in user space, /Rotate set) is read as
         # displayed: region OCR and the region's table see upright text, as on an unrotated page.
@@ -260,6 +283,7 @@ class TesseractScanTest(unittest.TestCase):
             with self.subTest(turn=turn):
                 self.assertEqual(read(turn), upright)
 
+    @needs_tessdata_best_heb
     def test_amounts_in_a_scanned_table_are_read_by_the_number_model(self) -> None:
         # Stock heb read these cells as "12000", "00" and "1700"; eng reads them.
         import pypdfium2 as pdfium

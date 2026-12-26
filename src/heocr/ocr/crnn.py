@@ -13,6 +13,8 @@ from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
+from PIL import Image
+
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
@@ -366,7 +368,7 @@ def number_reading(words, text: str, reading: LineReading, bbox) -> dict:
         return {"first": reading.signs[0], "second": reading.signs[1], "first_confidence": None, "second_confidence": None,
                 "second_model": "crnn", "bbox": [round(v, 2) for v in bbox], "used": False}
     sure_first = [confidence for figure, confidence in tesseract_figures(words) if figure in only_first]
-    named = [" ".join(filter(None, [*((only - Counter(sign.lstrip("+-") for sign in signs.split())).elements()), signs]))  # "-17", and not "17 -17"
+    named = [" ".join(filter(None, [*((only - Counter(sign.lstrip("+-±") for sign in signs.split())).elements()), signs]))  # "-17", and not "17 -17"
              for only, signs in zip((only_first, only_second), reading.signs)]
     return {"first": named[0], "second": named[1],
             "first_confidence": round(min(sure_first), 1) if sure_first else None,
@@ -450,6 +452,7 @@ class CrnnReader:
             raise ValueError("CRNN needs the optional heocr[crnn] dependencies") from exc
 
         options = ort.SessionOptions()
+        options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
         try:
@@ -1303,6 +1306,41 @@ def pointed_blocks(doc, blocks, image, scale: float) -> tuple[int, dict | None]:
     return _set_line_texts((*lines[k], text) for k, text in zip(keep, texts, strict=True) if not lines[k][1]._inserted), signal
 
 
+SIGNED_LINE = 10  # times its height: a wider line holds more than one short figure
+_MEASURED = re.compile(r"\d+(?:[.,]\d+)?(?:°[CF]?|[%₪$€£])|\d+[.,]\d{1,2}|(?P<bare>\d+)")
+
+
+def signed_figures(reader, crops, texts, **options) -> dict[int, LineReading]:
+    """The lines that hold one figure with a sign before it, by their place in ``crops``. The model saw few signs in training:
+    a plus it drops, or writes as a 4 or a minus, and "±" lowers its confidence until the whole line is refused and
+    Tesseract's "1790" stays for "+17°C". So the sign is told by its ink (``plusminus.leading_sign``) and the model reads
+    the figure without it, by its own minimum confidence. A plus or minus before a bare whole number is left alone: "18+" and
+    "5-" look the same in a Hebrew line. ``texts``: Tesseract's lines, for the record."""
+    from heocr.ocr.plusminus import leading_sign
+
+    found = {i: sign for i, crop in enumerate(crops)
+             if 0 < crop.height and crop.width <= SIGNED_LINE * crop.height and (sign := leading_sign(crop))}
+    bare = []
+    for i, (_, end, _) in found.items():
+        gray = crops[i].convert("L")
+        margin = round(CROP_MARGIN_X * gray.height)
+        figure = gray.crop((end + 1, 0, gray.width, gray.height))
+        paper = sorted(gray.tobytes())[int(0.9 * gray.width * gray.height)]
+        image = Image.new("L", (figure.width + margin, gray.height), paper)
+        image.paste(figure, (margin, 0))
+        bare.append(image)
+    out = {}
+    for (i, (sign, _, apart)), reading in zip(found.items(), reader.read_many(bare, **options) if bare else (), strict=True):
+        match = reading and _MEASURED.fullmatch(reading.text.strip())
+        if not match or match["bare"] and sign != "±":
+            continue
+        text = f"{sign}{' ' if apart and sign == '±' else ''}{match[0]}"
+        number = sign + _FIGURE.match(match[0])[0]
+        before = " ".join(signed(texts[i]))
+        out[i] = reading._replace(text=text, left=text, signs=("", "") if text == texts[i] or before == number else (before, number), quoted=None)
+    return out
+
+
 def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None, lists_reader=None) -> int:
     """Read the existing prose boxes in order. Return the change in character count. ``lists_reader`` gives the
     model that knows the spaces in lists of numbers (``numbers_apart``); it is asked for only when a line needs it."""
@@ -1328,9 +1366,12 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
     flat = [box for _, boxes in work for box in boxes]
     doc._pointed_probe = None
     marks = _pointed_plan(doc, reader, image, flat, [line for block, _ in work for line in block.lines], everything)
+    with_sign = signed_figures(reader, [image.crop(box) for box in flat], [line.text for block, _ in work for line in block.lines],
+                               **{key: value for key, value in options.items() if key == "word_confidence"})
     position = 0
     for block, boxes in work:
         readings = everything[position:position + len(boxes)]
+        own_sign = [None if line._inserted else with_sign.get(position + k) for k, line in enumerate(block.lines)]
         position += len(boxes)
         original = block.text
         above = partial(_goes_on_from_english, texts=[line.text for line in block.lines], boxes=[line.bbox for line in block.lines])
@@ -1345,13 +1386,15 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
         latin = [reading and _left_to_tesseract(line.text, reading) for line, reading in zip(block.lines, readings, strict=True)]
         readings = [entry if entry and entry.text != line.text else reading for entry, line, reading in zip(latin, block.lines, readings, strict=True)]
         latin = [entry and entry.text == line.text and entry for entry, line in zip(latin, block.lines, strict=True)]
+        latin = [None if sign else line for line, sign in zip(latin, own_sign, strict=True)]
         notes = [number_reading(line._words, line.text, reading, line.bbox) for line, reading in zip(block.lines, latin, strict=True) if reading and any(reading.signs)]
         if notes and NUMBER_FLAG not in block.flags:
             block.flags.append(NUMBER_FLAG)
         readings = [None if line else reading for line, reading in zip(latin, readings, strict=True)]
-        kept = [reading is not None and (line._inserted or _unwritable_for(reader, line.text)
+        readings = [sign or reading for reading, sign in zip(readings, own_sign, strict=True)]
+        kept = [reading is not None and not sign and (line._inserted or _unwritable_for(reader, line.text)
                                            or comparison_lost(line.text, reading.text))
-                for line, reading in zip(block.lines, readings, strict=True)]
+                for line, reading, sign in zip(block.lines, readings, own_sign, strict=True)]
         doubtful = any(reading is None and not line for line, reading in zip(latin, readings, strict=True))
         if any(kept):  # Tesseract's line stays: the model has no character for what is printed there, or cannot see it
             block.flags.append("crnn_characters_missing")

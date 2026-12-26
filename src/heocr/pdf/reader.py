@@ -3461,11 +3461,11 @@ def _mostly_unread(record: Page, unread) -> bool:
 def _ocr_page(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
               rendered=None, **options) -> None:
     """Read a page by OCR (``_ocr_page_routed``). What was read of it before its route was chosen is kept no longer than that."""
-    doc._hw_kept = None
+    doc._hw_kept = doc._first_reading = None
     try:
         _ocr_page_routed(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
     finally:
-        doc._hw_kept = None
+        doc._hw_kept = doc._first_reading = None
 
 
 LOOK_WEAK = 40.0  # one whole-page print reading averaging under this confidence is noise: well under PRINT_WEAK_CONFIDENCE, near which the full print reading can still end up
@@ -3542,14 +3542,33 @@ def _print_key(engine, image, dpi: int) -> tuple:
 
 
 def _whole_page(doc: Document, engine, image, dpi: int) -> OcrResult:
-    """The whole-page print reading of ``image``: the one ``_print_look`` made, when it is of this very image."""
-    kept = (doc._hw_kept or {}).get("print")
-    if kept is None or kept[0] != _print_key(engine, image, dpi):
-        return engine.recognize(image, dpi=dpi)
-    result = copy.deepcopy(kept[1])
-    if len(result.lines) >= PAGE_LINES:  # as ``recognize`` leaves the engine
+    """The whole-page print reading of ``image``: the one ``_print_look`` made, when it is of this very image. It is kept for
+    ``_first_reading``."""
+    kept, key, unmarked = (doc._hw_kept or {}).get("print"), _print_key(engine, image, dpi), engine.hebrew_page is None
+    if kept is None or kept[0] != key:
+        result = engine.recognize(image, dpi=dpi)
+    else:
+        result = _read_again(engine, kept[1])
+    # What was read before a page can say whether it is Hebrew, and that changes a reading of few lines. Such a one is not kept.
+    doc._first_reading = (key, copy.deepcopy(result)) if unmarked else None
+    return result
+
+
+def _read_again(engine, result: OcrResult) -> OcrResult:
+    """A copy of a kept whole-page reading, with the engine left as ``recognize`` leaves it."""
+    result = copy.deepcopy(result)
+    if len(result.lines) >= PAGE_LINES:
         engine.hebrew_page = is_hebrew(result.lines)
     return result
+
+
+def _first_reading(doc: Document, engine, image, dpi: int) -> OcrResult | None:
+    """The page's ordinary reading, when it was made of this very image by the same model: ``orientation.best_turn`` would
+    make it once more. None when the ordinary way read another image (straightened, or without its tables) or none."""
+    if doc._first_reading is None or doc._first_reading[0] != _print_key(engine, image, dpi):
+        return None
+    engine.hebrew_page = None  # as ``best_turn`` asks for it
+    return _read_again(engine, doc._first_reading[1])
 
 
 def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
@@ -3731,7 +3750,9 @@ def _ocr_page_print(doc: Document, index: int, page, width, height, page_class, 
         return None
     else:
         progress.stage(doc, "ocr")  # whole-page readings again, after the lines were counted to their end
-        turn = orientation.best_turn(engine, rendered[0], round(rendered[1] * 72), stop=lambda: time_up(doc), components=doc.components)
+        dpi = round(rendered[1] * 72)
+        turn = orientation.best_turn(engine, rendered[0], dpi, stop=lambda: time_up(doc), first=_first_reading(doc, engine, rendered[0], dpi),
+                                     components=doc.components)
     if turn is None:
         return None
     if not turn[0]:
@@ -6243,13 +6264,15 @@ def _cell_number_boxes(text, result, geometry, window, scale, offset):
 
 def _cell_to_read(image, box, scale: float, ticks) -> tuple:
     """(a cell's image for OCR, or None without ink; whether its ink is faint; the tick boxes in it, painted out)."""
-    crop = cell_crop(image, box, scale)
-    in_cell = tickboxes.in_window(ticks, cell_window(image.size, box, scale)) if ticks else []
+    crop = cell_crop(image, box, scale, whole=True)
+    in_cell = tickboxes.in_window(ticks, cell_window(image, box, scale, whole=True)) if ticks else []
     if in_cell:
         crop = tickboxes.without_boxes(crop, in_cell, round(scale * 72))
-    if cell_has_ink(crop):
+    # What the wider crop takes in belongs to the letters of the plain one: it makes no blank cell a written one.
+    plain = crop if in_cell else cell_crop(image, box, scale)
+    if cell_has_ink(plain):
         return crop, False, in_cell
-    if not cell_has_faint_ink(crop):
+    if not cell_has_faint_ink(plain):
         return None, False, in_cell
     # Ink too light for the ink test: read with its contrast stretched, and flagged so.
     return faint_cell_image(crop), True, in_cell
@@ -6396,6 +6419,20 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             if locate_numbers:
                                 geometry = native_geometry
                             cell_flags.append("ocr_cell_native_scale_retry")
+                widened = True
+                if (result is not None and not any(ch.isalnum() for ch in text) and text_scale is None and not in_cell
+                        and not time_up(doc)):
+                    plain = cell_crop(image, cell["box"], scale)
+                    if plain.size != crop.size:  # the wider crop gave no letter and no digit: the plain one decides
+                        plain = faint_cell_image(plain) if faint else plain
+                        try:
+                            again = engine.recognize(plain, dpi=dpi, psm=cell_psm(plain))
+                        except OcrUnavailable:
+                            pass
+                        else:
+                            again_text = "\n".join(line.text for line in again.lines if line.text.strip())
+                            if again_text != text:
+                                crop, psm, result, text, widened = plain, cell_psm(plain), again, again_text, False
                 if layout and result is not None:
                     if not time_up(doc):
                         padded = ocr_layout.clip_guard(engine, crop, dpi, result, psm=psm)
@@ -6509,7 +6546,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                                              detail=f"row {len(rows)}, column {len(out_row)}: OCR read letters and marks no cell holds"))
                 if form_probe and text_scale is None and result is not None and readings is None:
                     augmented = preserve_form_cell_lines(engine, image, cell["box"], scale, result,
-                                                         form_probe, lambda: time_up(doc))
+                                                         form_probe, lambda: time_up(doc), widened)
                     if augmented is not result:
                         native_ids = {id(line) for line in result.lines}
                         additions = [line for line in augmented.lines if id(line) not in native_ids]
@@ -6544,7 +6581,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 read += sum(1 for ch in text if not ch.isspace())
                 boxes = None
                 if locate_numbers and not cell_crnn:
-                    window = cell_window(image.size, cell["box"], scale)
+                    window = cell_window(image, cell["box"], scale, whole=widened)
                     boxes = _cell_number_boxes(text, result, geometry, window, scale, offset)
                 output_cell = Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=cell_flags,
                                    readings=readings, bbox=cell_bbox, number_boxes=boxes)
