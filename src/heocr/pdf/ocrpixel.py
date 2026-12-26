@@ -316,6 +316,8 @@ def uncovered_lines(engine, gray, lines, boxes, dpi, stop=lambda: False) -> list
         readings = engine.recognize_batch(strips, dpi, psm=RAW_LINE)
     except OcrUnavailable:
         return []
+    if len(readings) != len(rows):
+        return []  # no telling which reading is whose
     found = [box for (box, marks), reading in zip(rows, readings, strict=True)
              if sum(len(_HEBREW.findall(line.text)) for line in reading.lines) >= max(RUN_LETTERS, LETTERS_TO_MARKS * marks)]
     return sorted(found, key=lambda box: (box[1], -box[2]))
