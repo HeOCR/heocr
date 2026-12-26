@@ -13,6 +13,9 @@ from heocr.ocr.crnn import LineReading, read_page_lines, signed_figures
 from heocr.ocr.plusminus import leading_sign, sign_shape
 
 PAPER = 245
+# A star as Times prints it at a small size: as high on the line as a plus, with two wide places and a narrow middle.
+STAR = (".....##.....", ".....##.....", ".....##.....", ".##..##..##.", "####.##.####", ".##########.", "....####....",
+        "....####....", ".##########.", "####.##.####", ".##..##..##.", ".....##.....", ".....##.....", ".....##.....")
 
 
 def drawn(sign: str, figure: str = "17", gap: int = 5, soft: float = 0.6) -> Image.Image:
@@ -29,8 +32,16 @@ def drawn(sign: str, figure: str = "17", gap: int = 5, soft: float = 0.6) -> Ima
         size = 10 if sign == "-" else 34
         draw.rectangle((x, middle - 1, x + size, middle + 1), fill=40)
     if sign == "*":
-        for dx, dy in ((0, 9), (9, 5), (9, -5)):
-            draw.line((x + 9 - dx, 13 - dy, x + 9 + dx, 13 + dy), fill=40, width=3)
+        size = len(STAR[0])
+        for y, row in enumerate(STAR):
+            for k, dot in enumerate(row):
+                if dot == "#":
+                    image.putpixel((x + k, middle - len(STAR) // 2 + y), 40)
+    if sign == "-+":
+        draw.rectangle((x, middle - 1, x + 9, middle + 1), fill=40)
+        x += 14
+        draw.rectangle((x, middle - 1, x + size, middle + 1), fill=40)
+        draw.rectangle((x + size // 2 - 1, middle - size // 2, x + size // 2 + 1, middle + size // 2), fill=40)
     font = ImageFont.load_default(34)
     left, top, _, bottom = font.getbbox("17")
     draw.text(((x + size + gap if sign else x) - left, middle - (top + bottom) / 2), figure, font=font, fill=40)
@@ -53,6 +64,15 @@ class LeadingSignTest(unittest.TestCase):
     def test_other_marks_are_no_sign(self):
         for image in (drawn(""), drawn("*"), drawn("—"), drawn("+", gap=60), drawn("-", gap=30), Image.new("L", (80, 30), 255), Image.new("L", (0, 0))):
             self.assertIsNone(leading_sign(image))
+
+    def test_a_star_and_a_double_sign_are_no_sign(self):
+        for mark in ("*", "-+"):
+            for soft in (0.0, 0.6):
+                with self.subTest(mark=mark, soft=soft):
+                    self.assertIsNone(leading_sign(drawn(mark, "2.5", soft=soft)))
+                    model = reader(["2.5"])
+                    self.assertEqual(signed_figures(model, [drawn(mark, "2.5", soft=soft)], [f"{mark}2.5"]), {})
+                    model.read_many.assert_not_called()
 
     def test_a_plus_over_a_bar_is_not_a_plus_in_a_table_cell(self):
         self.assertEqual(sign_shape(drawn("+")), "+")
