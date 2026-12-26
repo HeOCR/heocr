@@ -41,96 +41,106 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("file", nargs="*", help="input document(s): PDF, DOCX, DOC, RTF, ODT, XLSX, ODS, XLS, PPTX, ODP, PPT, HTML or an image; "
                         "use - to read from standard input. With several files, -o names an output folder")
-    parser.add_argument("-o", "--output", type=Path, help="write here instead of standard output; with several input files, a folder")
-    parser.add_argument(
+
+    common = parser.add_argument_group("Common options")
+    documents = parser.add_argument_group("Document formats and conversion")
+    forms = parser.add_argument_group("Forms and tables")
+    engines = parser.add_argument_group("OCR engines and models")
+    handwriting = parser.add_argument_group("Handwriting")
+    reading = parser.add_argument_group("Reading order and text repairs")
+    photos = parser.add_argument_group("Photos and scans")
+    hybrid = parser.add_argument_group("Hybrid OCR and costs")
+
+    common.add_argument("-o", "--output", type=Path, help="write here instead of standard output; with several input files, a folder")
+    common.add_argument(
         "-f",
         "--format",
         choices=_FORMATS,
         help="output format: text, markdown, hocr, alto, json, forms (hdoc_form.v1 JSON), docx (a Word file), xlsx (the tables, a sheet each) or csv (the tables: one file each with -o NAME.csv as NAME-1.csv, NAME-2.csv..., else separated by an empty line) (default: from the output suffix, else text)",
     )
-    parser.add_argument(
+    reading.add_argument(
         "--no-repairs",
         action="store_true",
         help="turn every repair rule off: output the extracted text byte for byte",
     )
-    parser.add_argument("--no-ocr", action="store_true", help="do not run OCR; pages that need it are reported unread")
-    parser.add_argument("--force-ocr", action="store_true", help="read every PDF page by OCR, ignoring its text layer (a workaround for a text layer heocr reads badly)")
-    parser.add_argument("--docx-fields", action=argparse.BooleanOptionalAction, default=True,
+    common.add_argument("--no-ocr", action="store_true", help="do not run OCR; pages that need it are reported unread")
+    common.add_argument("--force-ocr", action="store_true", help="read every PDF page by OCR, ignoring its text layer (a workaround for a text layer heocr reads badly)")
+    documents.add_argument("--docx-fields", action=argparse.BooleanOptionalAction, default=True,
                         help="export cached PAGE and NUMPAGES fields from Word paragraphs (on by default; --no-docx-fields turns it off)")
-    parser.add_argument("--document-roles", action=argparse.BooleanOptionalAction, default=True,
+    documents.add_argument("--document-roles", action=argparse.BooleanOptionalAction, default=True,
                         help="tag page headers, footnotes and footers, with pagewise JSON order (on by default; --no-document-roles turns it off)")
-    parser.add_argument("--footnote-zones", action=argparse.BooleanOptionalAction, default=True,
+    documents.add_argument("--footnote-zones", action=argparse.BooleanOptionalAction, default=True,
                         help="find PDF footnotes below their separator, a block per note (on by default, with the document roles; "
                              "--no-footnote-zones turns it off)")
-    parser.add_argument("--pdf-tagged-headings", action="store_true",
+    documents.add_argument("--pdf-tagged-headings", action="store_true",
                         help="mark the headings that a PDF names in its own structure tags (off by default: a few marks are wrong and most headings are missed)")
-    parser.add_argument("--pdf-wide-lists", action=argparse.BooleanOptionalAction, default=True,
+    documents.add_argument("--pdf-wide-lists", action=argparse.BooleanOptionalAction, default=True,
                         help="mark bulleted lists in a PDF's text layer, and each numbered or lettered list by itself (on by default; "
                              "--no-pdf-wide-lists marks only a page whose numbers all count on)")
-    parser.add_argument("--ocr-line-v6", metavar="MODEL", help="reread Rivok Full prose lines with the pinned local v6 model")
-    parser.add_argument("--ocr-line-batch", action="store_true", help="batch Rivok and v6 prose crops within each page (needs --ocr-line-v6)")
-    parser.add_argument("--ocr-number-batch", action="store_true", help="batch full-page OCR number-word rereads")
-    parser.add_argument("--pdf-inline-brackets", action=argparse.BooleanOptionalAction, default=True,
+    engines.add_argument("--ocr-line-v6", metavar="MODEL", help="reread Rivok Full prose lines with the pinned local v6 model")
+    engines.add_argument("--ocr-line-batch", action="store_true", help="batch Rivok and v6 prose crops within each page (needs --ocr-line-v6)")
+    engines.add_argument("--ocr-number-batch", action="store_true", help="batch full-page OCR number-word rereads")
+    documents.add_argument("--pdf-inline-brackets", action=argparse.BooleanOptionalAction, default=True,
                         help="recover brackets around witnessed native Latin identifiers inside Hebrew PDF text")
-    parser.add_argument("--crnn-model", metavar="MODEL", help="read OCR page prose with a local CPU ONNX line model")
-    parser.add_argument("--crnn-sha256", metavar="HEX", help="expected SHA-256 of the ONNX model")
-    parser.add_argument("--crnn-convention", choices=CONVENTIONS,
+    engines.add_argument("--crnn-model", metavar="MODEL", help="read OCR page prose with a local CPU ONNX line model")
+    engines.add_argument("--crnn-sha256", metavar="HEX", help="expected SHA-256 of the ONNX model")
+    engines.add_argument("--crnn-convention", choices=CONVENTIONS,
                         help="print convention for a convention-aware local CRNN model")
-    parser.add_argument("--nakdan-model", metavar="MODEL", help="use a local ONNX prior for printed Hebrew points")
-    parser.add_argument("--nakdan-sha256", metavar="HEX", help="expected SHA-256 of the pointing prior")
-    parser.add_argument("--crnn-word-confidence", action="store_true", help="include CRNN word and letter confidence in JSON")
-    parser.add_argument("--handwriting", metavar="MODEL", help="opt into Kraken on scan pages with a local .safetensors recognizer")
-    parser.add_argument("--handwriting-sha256", metavar="HEX", help="expected SHA-256 of the handwriting recognizer")
-    parser.add_argument("--handwriting-mode", choices=("auto", "force"), help="auto gates scan pages, force declares them handwritten")
-    parser.add_argument("--handwriting-detector", choices=("tags", "geometry"), help="automatic handwriting gate (default: tags)")
-    parser.add_argument("--handwriting-segmenter", metavar="MODEL", help="local .safetensors segmentation model, required for the tags detector")
-    parser.add_argument("--handwriting-segmenter-sha256", metavar="HEX", help="expected SHA-256 of the supplied segmenter")
-    parser.add_argument("--hw-page-path", choices=HW_PAGE_SEGMENTERS, metavar="SEGMENTER",
+    engines.add_argument("--nakdan-model", metavar="MODEL", help="use a local ONNX prior for printed Hebrew points")
+    engines.add_argument("--nakdan-sha256", metavar="HEX", help="expected SHA-256 of the pointing prior")
+    engines.add_argument("--crnn-word-confidence", action="store_true", help="include CRNN word and letter confidence in JSON")
+    handwriting.add_argument("--handwriting", metavar="MODEL", help="opt into Kraken on scan pages with a local .safetensors recognizer")
+    handwriting.add_argument("--handwriting-sha256", metavar="HEX", help="expected SHA-256 of the handwriting recognizer")
+    handwriting.add_argument("--handwriting-mode", choices=("auto", "force"), help="auto gates scan pages, force declares them handwritten")
+    handwriting.add_argument("--handwriting-detector", choices=("tags", "geometry"), help="automatic handwriting gate (default: tags)")
+    handwriting.add_argument("--handwriting-segmenter", metavar="MODEL", help="local .safetensors segmentation model, required for the tags detector")
+    handwriting.add_argument("--handwriting-segmenter-sha256", metavar="HEX", help="expected SHA-256 of the supplied segmenter")
+    handwriting.add_argument("--hw-page-path", choices=HW_PAGE_SEGMENTERS, metavar="SEGMENTER",
                         help="read image-only pages whole as handwriting: find the lines with SEGMENTER (kraken-blla: "
                              "Kraken's bundled blla, needs the handwriting extra, probe only; kraken-own: the same Kraken "
                              "path with a local .safetensors model from --hw-page-segmenter; heocr: a local ONNX segmenter, "
                              "provisional; ruled: read only the response bands on a ruled worksheet, requires SciPy)")
-    parser.add_argument("--hw-page-mode", choices=("force", "auto", "confident", "guarded", "competing"),
+    handwriting.add_argument("--hw-page-mode", choices=("force", "auto", "confident", "guarded", "competing"),
                         help="force (default) reads every image-only page this way; auto reads every page as today and "
                              "reads a page again this way when the geometry gate finds it handwritten and its print reading is weak; "
                              "confident prefers a confident handwriting reading even over strong print; "
                              "guarded checks geometry, codes, print and line confidence. Competing compares ink, geometry and CTC evidence "
                              "(guarded and competing require the handwriting-guard extra)")
-    parser.add_argument("--hw-page-rectify", action="store_true",
+    handwriting.add_argument("--hw-page-rectify", action="store_true",
                         help="flatten bent sheets before handwriting line detection and return boxes on the original page")
-    parser.add_argument("--hw-page-segmenter", metavar="MODEL",
+    handwriting.add_argument("--hw-page-segmenter", metavar="MODEL",
                         help="local segmentation model: .safetensors for kraken-own, ONNX for heocr")
-    parser.add_argument("--hw-page-segmenter-sha256", metavar="HEX", help="expected SHA-256 of --hw-page-segmenter")
-    parser.add_argument("--hw-page-reader", metavar="MODEL",
+    handwriting.add_argument("--hw-page-segmenter-sha256", metavar="HEX", help="expected SHA-256 of --hw-page-segmenter")
+    handwriting.add_argument("--hw-page-reader", metavar="MODEL",
                         help="local ONNX handwriting line reader to use instead of the bundled one (same inputs and outputs)")
-    parser.add_argument("--hw-page-reader-sha256", metavar="HEX", help="expected SHA-256 of --hw-page-reader")
-    parser.add_argument(
+    handwriting.add_argument("--hw-page-reader-sha256", metavar="HEX", help="expected SHA-256 of --hw-page-reader")
+    reading.add_argument(
         "--check-numbers",
         choices=("suspect", "tables", "all", "off"),
         help="read numbers a second time: suspect digit groups of text layers and the numbers of OCR pages, also every table cell, "
              "all amounts and dates, or off (default: suspect, on photos only doubtful numbers that stand alone or in tables)",
     )
-    parser.add_argument("--form-templates", metavar="JSON", type=Path,
+    forms.add_argument("--form-templates", metavar="JSON", type=Path,
                         help="local printed form catalog for field verification (default: HEOCR_FORM_TEMPLATES)")
-    parser.add_argument("--form-acceptance", action=argparse.BooleanOptionalAction, default=True,
+    forms.add_argument("--form-acceptance", action=argparse.BooleanOptionalAction, default=True,
                         help="verify individual fields in known forms for page JSON (default: on)")
-    parser.add_argument("--form-fields", action="store_true",
+    forms.add_argument("--form-fields", action="store_true",
                         help="include supported label/value associations in JSON block checks")
-    parser.add_argument("--form-scan-marks", action="store_true",
+    forms.add_argument("--form-scan-marks", action="store_true",
                         help="verify printed X marks on scanned forms for -f forms")
-    parser.add_argument("--form-grid-recovery", action="store_true",
+    forms.add_argument("--form-grid-recovery", action="store_true",
                         help="recover corroborated grid fields from OCR for -f forms")
-    parser.add_argument("--join-form-pages", action="store_true",
+    forms.add_argument("--join-form-pages", action="store_true",
                         help="join explicitly continued sections across adjacent pages for -f forms")
-    parser.add_argument("--no-convert", action="store_true", help="do not convert DOC, RTF, ODT, ODS, XLS, ODP or PPT with LibreOffice; they are reported unread")
-    parser.add_argument("--soffice", help="the LibreOffice program (soffice), when it is not on the PATH")
-    parser.add_argument("--convert-timeout", type=float, metavar="SECONDS", help="time limit for one LibreOffice conversion (default: 180)")
-    parser.add_argument("--max-pages", type=int, default=MAX_PAGES, metavar="N", help=f"read at most N pages or image frames (default: {MAX_PAGES}); the rest are reported unread")
-    parser.add_argument("--time-limit", type=float, metavar="SECONDS", help="stop reading a document after SECONDS (none by default); what is left is reported unread")
-    parser.add_argument("--ocr-lang", default="heb", help="Tesseract language list (default: heb; e.g. heb+eng)")
-    parser.add_argument("--psm", type=int, default=3, help="Tesseract page segmentation mode (default: 3)")
-    parser.add_argument("--tesseract", help="the tesseract program, when it is not on the PATH")
-    parser.add_argument(
+    documents.add_argument("--no-convert", action="store_true", help="do not convert DOC, RTF, ODT, ODS, XLS, ODP or PPT with LibreOffice; they are reported unread")
+    documents.add_argument("--soffice", help="the LibreOffice program (soffice), when it is not on the PATH")
+    documents.add_argument("--convert-timeout", type=float, metavar="SECONDS", help="time limit for one LibreOffice conversion (default: 180)")
+    documents.add_argument("--max-pages", type=int, default=MAX_PAGES, metavar="N", help=f"read at most N pages or image frames (default: {MAX_PAGES}); the rest are reported unread")
+    documents.add_argument("--time-limit", type=float, metavar="SECONDS", help="stop reading a document after SECONDS (none by default); what is left is reported unread")
+    common.add_argument("--ocr-lang", default="heb", help="Tesseract language list (default: heb; e.g. heb+eng)")
+    engines.add_argument("--psm", type=int, default=3, help="Tesseract page segmentation mode (default: 3)")
+    engines.add_argument("--tesseract", help="the tesseract program, when it is not on the PATH")
+    engines.add_argument(
         "--ocr-model",
         metavar="MODEL",
         help="OCR model. Use auto for experimental Automatic routing across the four measured models. "
@@ -138,167 +148,167 @@ def _parser() -> argparse.ArgumentParser:
         "Use stock for Tesseract's installed language data or pass a local .traineddata path. "
         f"The default for Hebrew OCR is {DEFAULT_DOMAIN} (Modern MEASURED), with stock fallback when unavailable.",
     )
-    parser.add_argument(
+    engines.add_argument(
         "--download-model",
         metavar="NAME",
         help="install a SHA-256-verified model in the local cache (the default recognizer and the photo detector are already in the release wheel). "
         "The kind's name works too for a model of old, literary or pointed print "
         "(old-print, modern-literature, pointed). Use auto to install all four measured models, the photo detector and the line readers.",
     )
-    parser.add_argument("--reading-order", choices=("network", "rules"), default="network",
+    reading.add_argument("--reading-order", choices=("network", "rules"), default="network",
                         help="how the lines of a page read by OCR are put in order: by the bundled order network (default) or by heocr's rules")
-    ink_gaps = parser.add_mutually_exclusive_group()
+    ink_gaps = reading.add_mutually_exclusive_group()
     ink_gaps.add_argument("--ocr-ink-gap-split", action="store_true", default=None,
                         help="split scan boxes at gaps confirmed by ink and nearby rows (default)")
     ink_gaps.add_argument("--no-ocr-ink-gap-split", dest="ocr_ink_gap_split", action="store_false",
                         help="keep scan boxes whole at ink gaps")
-    numeric = parser.add_mutually_exclusive_group()
+    numeric = reading.add_mutually_exclusive_group()
     numeric.add_argument("--ocr-numeric-alternatives", action="store_true", default=None,
                         help="verify certain numeric alternatives by rereading the same scan line crop (default)")
     numeric.add_argument("--no-ocr-numeric-alternatives", dest="ocr_numeric_alternatives", action="store_false",
                         help="skip the numeric reread of scan line crops")
-    leaders = parser.add_mutually_exclusive_group()
+    leaders = reading.add_mutually_exclusive_group()
     leaders.add_argument("--ocr-print-dot-leaders", action="store_true", default=None,
                          help="transcribe printed dot leaders on other Hebrew scans as well as gazette covers")
     leaders.add_argument("--no-ocr-print-dot-leaders", dest="ocr_print_dot_leaders", action="store_false",
                          help="skip transcribing printed dot leaders, including on gazette covers")
-    parser.add_argument("--ocr-verified-gutters", action="store_true",
+    reading.add_argument("--ocr-verified-gutters", action="store_true",
                         help="experimental: split scan notes and numeric table cells at corroborated gutters")
-    parser.add_argument("--ocr-gutter-reread", action="store_true",
+    reading.add_argument("--ocr-gutter-reread", action="store_true",
                         help="experimental: read a margin note and adjacent body line in separate crops")
-    wrapped = parser.add_mutually_exclusive_group()
+    wrapped = reading.add_mutually_exclusive_group()
     wrapped.add_argument("--ocr-wrapped-rule-tables", action="store_true", default=None,
                         help="recover wrapped table rows between matching rules on scans (default)")
     wrapped.add_argument("--no-ocr-wrapped-rule-tables", dest="ocr_wrapped_rule_tables", action="store_false",
                         help="skip wrapped-row recovery between table rules on scans")
-    parser.add_argument("--ocr-note-order", action=argparse.BooleanOptionalAction, default=True,
+    reading.add_argument("--ocr-note-order", action=argparse.BooleanOptionalAction, default=True,
                         help="order detached display sidebars and cited section notes on Hebrew OCR pages (default: on)")
-    official = parser.add_mutually_exclusive_group()
+    official = reading.add_mutually_exclusive_group()
     official.add_argument("--ocr-official-order", action="store_true", default=None,
                         help="put a detached folio after its imprint on supported scanned Hebrew gazettes (default)")
     official.add_argument("--no-ocr-official-order", dest="ocr_official_order", action="store_false",
                         help="keep detached gazette folios where OCR placed them")
-    parser.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
+    reading.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
                         help="read pointed print with the default model too: no pointed sample, no switch, no suggestion")
-    parser.add_argument("--text-form", choices=("as_read", "nfc", "unicode"), default="as_read",
+    reading.add_argument("--text-form", choices=("as_read", "nfc", "unicode"), default="as_read",
                         help="how the output text is spelled: as_read (default) keeps it exactly as read; nfc applies "
                              "Unicode NFC and writes Hebrew presentation forms and Yiddish ligatures as plain letters and "
                              "marks; unicode also writes geresh, gershayim and maqaf for an ASCII apostrophe, double quote "
                              "or hyphen between Hebrew letters (a colon stays a colon; no reader produces teamim)")
-    parser.add_argument("--no-handwriting-lines", dest="handwriting_lines", action="store_false",
+    handwriting.add_argument("--no-handwriting-lines", dest="handwriting_lines", action="store_false",
                         help="never read a one-line image again with the handwriting reader; keep the print reading")
-    parser.add_argument("--hw-auto-page", action=argparse.BooleanOptionalAction, default=True,
+    handwriting.add_argument("--hw-auto-page", action=argparse.BooleanOptionalAction, default=True,
                         help="detect ruled notebooks and compare handwritten worksheet responses (default: on)")
-    parser.add_argument("--hw-auto-line", action="store_true",
+    handwriting.add_argument("--hw-auto-line", action="store_true",
                         help="try the handwriting reader first on a detected single line in a wide single-frame image")
-    parser.add_argument("--hw-nc", action="store_true",
+    handwriting.add_argument("--hw-nc", action="store_true",
                         help="read handwriting with the NON-COMMERCIAL reader heocr-reader-handwriting-nc (CC BY-NC-SA "
                              "4.0, based on Mishkefet-v1 by Itay Inbar); download it first")
-    parser.add_argument("--hw-nc-bundle", metavar="DIR", type=Path,
+    handwriting.add_argument("--hw-nc-bundle", metavar="DIR", type=Path,
                         help="like --hw-nc, with a local NC bundle: DIR holds PINS.json and the files it pins")
-    parser.add_argument("--hw-nc-line", action="store_true",
+    handwriting.add_argument("--hw-nc-line", action="store_true",
                         help="read a single-frame image as one handwritten line, using --hw-nc or --hw-nc-bundle")
-    parser.add_argument("--hw-nc-half-char-lm", action="store_true",
+    handwriting.add_argument("--hw-nc-half-char-lm", action="store_true",
                         help="halve the character language model weight when using --hw-nc or --hw-nc-bundle")
-    parser.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
+    engines.add_argument("--ocr-capture-type", choices=CAPTURE_MODELS,
                         help="opt into experimental OCR routing for a declared capture")
-    parser.add_argument("--ocr-router", choices=("v2", "specialist"),
+    engines.add_argument("--ocr-router", choices=("v2", "specialist"),
                         help="opt into capture routing or category specialist routing")
-    parser.add_argument("--ocr-category", choices=CATEGORIES, help="print category for specialist routing")
-    parser.add_argument("--ocr-specialist-config", type=Path, help="local JSON routing table for specialist routing")
-    parser.add_argument("--ocr-layout", choices=("v1",),
+    engines.add_argument("--ocr-category", choices=CATEGORIES, help="print category for specialist routing")
+    engines.add_argument("--ocr-specialist-config", type=Path, help="local JSON routing table for specialist routing")
+    engines.add_argument("--ocr-layout", choices=("v1",),
                         help="enable geometric OCR layout for columns, cells, mixed runs and clipped edges")
-    parser.add_argument("--tables", choices=("tableformer",),
+    forms.add_argument("--tables", choices=("tableformer",),
                         help="opt into local TableFormer table proposals")
-    parser.add_argument("--join-tables", action="store_true",
+    forms.add_argument("--join-tables", action="store_true",
                         help="join verified table continuations in CSV/XLSX, keeping the first header")
-    parser.add_argument("--tables-models", type=Path, metavar="DIR",
+    forms.add_argument("--tables-models", type=Path, metavar="DIR",
                         help="directory holding the pinned TableFormer and layout models")
-    parser.add_argument("--ocr-old-print-model", metavar="MODEL",
+    engines.add_argument("--ocr-old-print-model", metavar="MODEL",
                         help="enable historical-print detection with router v2 and a pinned local P-hist v2 model")
-    parser.add_argument("--ocr-hybrid", choices=("haiku",),
+    hybrid.add_argument("--ocr-hybrid", choices=("haiku",),
                         help="consent to sending selected OCR images to Anthropic (uses ANTHROPIC_API_KEY)")
-    parser.add_argument("--ocr-hybrid-old-print", action="store_true",
+    hybrid.add_argument("--ocr-hybrid-old-print", action="store_true",
                         help="declare old print and also send a local R8b OCR draft for correction")
-    parser.add_argument("--ocr-hybrid-confidence", type=float, metavar="SCORE",
+    hybrid.add_argument("--ocr-hybrid-confidence", type=float, metavar="SCORE",
                         help="with router v2, send only line crops and local OCR below this score (0 to 100)")
-    parser.add_argument("--ocr-hybrid-max-usd", metavar="USD",
+    hybrid.add_argument("--ocr-hybrid-max-usd", metavar="USD",
                         help="cap the Anthropic list-price cost per document (default: 1.00)")
-    parser.add_argument("--ocr-hybrid-dry-run", action="store_true",
+    hybrid.add_argument("--ocr-hybrid-dry-run", action="store_true",
                         help="estimate the document's cost upper bound locally without sending anything")
-    parser.add_argument("--profile", choices=(*PHONE_PROFILES, *FAST_MIX_PROFILES),
+    engines.add_argument("--profile", choices=(*PHONE_PROFILES, *FAST_MIX_PROFILES),
                         help="use an opt-in phone or mixed-capture OCR profile")
-    parser.add_argument("--phone-model", type=Path, metavar="FILE",
+    photos.add_argument("--phone-model", type=Path, metavar="FILE",
                         help="local .traineddata for the phone-specialist line slot")
-    parser.add_argument("--phone-model-sha256", metavar="HEX",
+    photos.add_argument("--phone-model-sha256", metavar="HEX",
                         help="required SHA-256 of the local phone specialist model")
-    parser.add_argument("--ocr-phone-latin-edges", action="store_true",
+    photos.add_argument("--ocr-phone-latin-edges", action="store_true",
                         help="reread isolated mixed-script headers and footers on near phone captures with fast-mix")
-    parser.add_argument("--ocr-oblique-rivok", action="store_true",
+    photos.add_argument("--ocr-oblique-rivok", action="store_true",
                         help="use local Rivok Full on supported rectified phone lines with fast-mix")
-    parser.add_argument("--ocr-issuer-staggered-lanes", action="store_true",
+    photos.add_argument("--ocr-issuer-staggered-lanes", action="store_true",
                         help="split overlapping OCR lines at a supported issuer lane boundary with fast-mix")
-    parser.add_argument("--ocr-retry-empty", action="store_true",
+    photos.add_argument("--ocr-retry-empty", action="store_true",
                         help="experimental: read a page again with a local threshold when it comes out with no word")
-    parser.add_argument("--ocr-straighten-photos", action="store_true",
+    photos.add_argument("--ocr-straighten-photos", action="store_true",
                         help="experimental: straighten image inputs turned by more than 3 degrees before OCR")
-    parser.add_argument("--ocr-flag-numbers", action="store_true",
+    reading.add_argument("--ocr-flag-numbers", action="store_true",
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
-    parser.add_argument("--pptx-text-boxes", action=argparse.BooleanOptionalAction, default=True,
+    documents.add_argument("--pptx-text-boxes", action=argparse.BooleanOptionalAction, default=True,
                         help="mark distinct side-by-side native text boxes in PowerPoint")
-    parser.add_argument("--pptx-hidden-slides", action="store_true",
+    documents.add_argument("--pptx-hidden-slides", action="store_true",
                         help="read PowerPoint slides hidden in the presentation too (by default each is one unread entry)")
-    parser.add_argument("--xlsx-merge-spans", action="store_true",
+    documents.add_argument("--xlsx-merge-spans", action="store_true",
                         help="preserve native Excel merge spans across otherwise empty rows and columns")
-    parser.add_argument("--xlsx-split-tables", action="store_true",
+    documents.add_argument("--xlsx-split-tables", action="store_true",
                         help="read each block of rows between empty rows of an Excel sheet as a table of its own")
-    parser.add_argument("--ocr-boundary-punctuation", action="store_true",
+    reading.add_argument("--ocr-boundary-punctuation", action="store_true",
                         help="experimental: corroborate visible word-boundary punctuation on modern raster pages")
-    parser.add_argument("--ocr-rtl-number-commas", action="store_true",
+    reading.add_argument("--ocr-rtl-number-commas", action="store_true",
                         help="experimental: keep visibly separated numbers in right-to-left lists on scans")
-    parser.add_argument("--ocr-drop-leaders", action="store_true",
+    reading.add_argument("--ocr-drop-leaders", action="store_true",
                         help="experimental: paint over the dotted leaders of fill-in forms before OCR")
-    parser.add_argument("--ocr-tick-boxes", action=argparse.BooleanOptionalAction, default=None,
+    reading.add_argument("--ocr-tick-boxes", action=argparse.BooleanOptionalAction, default=None,
                         help="find printed tick boxes on scans and say which are marked (default: on)")
-    parser.add_argument("--ocr-digit-boxes", action=argparse.BooleanOptionalAction, default=None,
+    forms.add_argument("--ocr-digit-boxes", action=argparse.BooleanOptionalAction, default=None,
                         help="read numbers written one digit to a box on scans (default: on)")
-    parser.add_argument("--ocr-under-stamps", choices=["off", "colour", "all"], default=None,
+    reading.add_argument("--ocr-under-stamps", choices=["off", "colour", "all"], default=None,
                         help="take stamps, pens and shading in another ink out before reading: coloured ink only (default), or all, with paler ink and grey shading")
-    parser.add_argument("--ocr-recover-lines", action=argparse.BooleanOptionalAction, default=True,
+    reading.add_argument("--ocr-recover-lines", action=argparse.BooleanOptionalAction, default=True,
                         help="recover missed OCR lines in all image formats, and short text left out of scans (default: on)")
-    parser.add_argument("--ocr-numeric-lattice", metavar="FILE",
+    engines.add_argument("--ocr-numeric-lattice", metavar="FILE",
                         help="refine dense numeric scans with a local JSON lattice model (enables grid and turns)")
-    parser.add_argument("--ocr-numeric-lattice-sha256", metavar="HEX",
+    engines.add_argument("--ocr-numeric-lattice-sha256", metavar="HEX",
                         help="required SHA-256 of the local numeric lattice model")
-    parser.add_argument("--ocr-numeric-headers", action=argparse.BooleanOptionalAction, default=None,
+    forms.add_argument("--ocr-numeric-headers", action=argparse.BooleanOptionalAction, default=None,
                         help="group merged titles and ruled headers on dense numeric scans (default: on)")
-    parser.add_argument("--ocr-numeric-grid", action=argparse.BooleanOptionalAction, default=None,
+    forms.add_argument("--ocr-numeric-grid", action=argparse.BooleanOptionalAction, default=None,
                         help="try the bundled numeric lattice (default: automatic on table-like scans)")
-    parser.add_argument("--ocr-table-turns", action="store_true",
+    forms.add_argument("--ocr-table-turns", action="store_true",
                         help="force the four-way numeric orientation check even outside automatic table detection")
-    parser.add_argument("--ocr-try-turns", action=argparse.BooleanOptionalAction, default=None,
+    photos.add_argument("--ocr-try-turns", action=argparse.BooleanOptionalAction, default=None,
                         help="read a page on its side or head, when it does not read well as it stands (default: on)")
-    parser.add_argument("--ocr-photo-pieces", action=argparse.BooleanOptionalAction, default=None,
+    photos.add_argument("--ocr-photo-pieces", action=argparse.BooleanOptionalAction, default=None,
                         help="read a photographed page piece by piece, with the text detector (default: on)")
-    parser.add_argument("--ocr-line-reader", action=argparse.BooleanOptionalAction, default=None,
+    engines.add_argument("--ocr-line-reader", action=argparse.BooleanOptionalAction, default=None,
                         help="read the lines of scans with HeOCR's line reader; Tesseract finds them (default: on)")
-    parser.add_argument("--join-paragraphs", action=argparse.BooleanOptionalAction, default=True,
+    reading.add_argument("--join-paragraphs", action=argparse.BooleanOptionalAction, default=True,
                         help="in text, Markdown and Word, join the printed lines of an OCR or PDF text-layer paragraph into one; --no-join-paragraphs "
                              "keeps every line as read (default: on)")
-    parser.add_argument("--ocr-footer-order", action="store_true",
+    reading.add_argument("--ocr-footer-order", action="store_true",
                         help="finish the body before an isolated footer on fast-mix scan and issuer OCR pages")
-    parser.add_argument("--ocr-phone-geometry", action="store_true",
+    photos.add_argument("--ocr-phone-geometry", action="store_true",
                         help="reread isolated lines on angled phone images with supported paper edges")
-    parser.add_argument("--ocr-scan-tables", action=argparse.BooleanOptionalAction, default=None,
+    forms.add_argument("--ocr-scan-tables", action=argparse.BooleanOptionalAction, default=None,
                         help="find tables on scanned pages with the bundled page detector, also with an open frame or partial rules; "
                              "--no-ocr-scan-tables turns it off (default: on with OCR)")
-    parser.add_argument("--ocr-phone-tables", action="store_true",
+    forms.add_argument("--ocr-phone-tables", action="store_true",
                         help="recover ruled table and form grids on angled phone images")
-    parser.add_argument("--ocr-phone-max-edge", type=int, metavar="PX",
+    photos.add_argument("--ocr-phone-max-edge", type=int, metavar="PX",
                         help="limit the OCR raster's long edge for standalone phone images")
-    parser.add_argument("--photo-preprocess", choices=PHOTO_PREPROCESS_MODES,
+    photos.add_argument("--photo-preprocess", choices=PHOTO_PREPROCESS_MODES,
                         help="select Otsu thresholding for phone photos, with optional 300 DPI retry for unread ink")
-    parser.add_argument("-q", "--quiet", action="store_true", help="do not report unread parts on stderr (a missing OCR model is still reported)")
+    common.add_argument("-q", "--quiet", action="store_true", help="do not report unread parts on stderr (a missing OCR model is still reported)")
     parser.add_argument("--version", action="version", version=f"heocr {__version__}")
     vlm = parser.add_argument_group("Whole-page VLM (opt-in; heavy: heocr[heavy] and an 80 GB CUDA GPU; light: heocr[vlm], a GPU in practice; "
                                     "used by itself only on pages with a table, on a CUDA GPU with the models already here)")
