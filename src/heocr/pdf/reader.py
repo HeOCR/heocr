@@ -3800,6 +3800,9 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     pieces, sure = None, False
     by_camera = doc._photo and _reads_photos(doc)
+    if not by_camera and _ocr_columns_apart(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn,
+                                            select_line_reader=select_line_reader, **options):
+        return
     if by_camera:
         again = bool(doc.options.get("check_numbers", "suspect"))
         samples = doc._route["pages"] if routes.pending(doc) else None
@@ -3840,6 +3843,81 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
         doc.blocks[first_block:] = blocks
         if header:
             doc.pages[-1].flags.append("reading_order_ocr_header_reference")
+
+
+def _ocr_columns_apart(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags, rendered, *,
+                       turn=None, select_line_reader=None, **options) -> bool:
+    """Read a scanned page of two columns of text one column at a time, each as a page that holds nothing else
+    (``heocr.pdf.page_columns``), so that no table is looked for across them. Returns whether it did."""
+    settings = doc._ocr_settings or {}
+    if (doc._reading_columns or not settings.get("auto_numeric") or not settings.get("scan_tables") or not _ordinary_reading(doc)
+            or doc._photo or doc._hybrid or doc._handwriting or page_class not in OCR_CLASSES or options.get("camera_jpeg")
+            or "few_text_marks" in signals or time_up(doc)):
+        return False
+    from heocr.pdf import page_columns
+
+    if rendered is None:
+        if page is None:
+            return False
+        rendered = _render(page)
+        if rendered[1] * 72 < RENDER_DPI:
+            flags = flags + ["render_dpi_reduced"]
+    image, scale = rendered
+    upright = image if turn is None else turn[1]
+    if upright.mode not in ("L", "RGB"):
+        upright = upright.convert("RGB")
+    columns = page_columns.find(upright)
+    if columns is None:
+        return False
+    others = {name: page_columns.apart(other, columns, doc._rtl) for name in ("form_image", "colour_image")
+              if (other := options.get(name)) is not None and other.size == image.size and turn is None}
+    first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
+    counted = doc._route["pages"] if doc._route else None
+    doc._reading_columns = True
+    try:
+        for side, part in enumerate(page_columns.apart(upright, columns, doc._rtl)):
+            given = {**options, **{name: None for name in ("form_image", "colour_image") if name in options},
+                     **{name: parts[side] for name, parts in others.items()}}
+            _ocr_page_as_found(doc, index, page, width, height, page_class, dict(signals), text, list(flags),
+                               (part if turn is None else image, scale), turn=None if turn is None else (turn[0], part, None),
+                               select_line_reader=select_line_reader, **given)
+    finally:
+        doc._reading_columns = False
+    doc._sheet_turn = 0  # lines of text stand upright on it, whatever the numbers of one column say
+    if counted is not None and doc._route["pages"] > counted + 1:
+        doc._route["pages"] = counted + 1
+    records = doc.pages[first_page:]
+    if len(records) != 2 or any(record.route != "ocr" or "ocr_found_no_text" in record.flags for record in records):
+        del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+        return False
+    doc.pages[first_page:] = [_one_record(*records)]
+    doc.pages[-1].flags.append("ocr_columns_apart")
+    return True
+
+
+def _one_record(first: Page, second: Page) -> Page:
+    """The record of a page whose two columns were read as a page each: what was counted is added up."""
+    signals = dict(first.signals)
+    for name, value in second.signals.items():
+        mine = signals.get(name)
+        if name.startswith("ocr_") and "degrees" not in name and type(value) is type(mine) and isinstance(value, (int, list)) and not isinstance(value, bool):
+            signals[name] = mine + value
+        else:
+            signals.setdefault(name, value)
+    coverage, more = dict(first.coverage), second.coverage
+    read = [record.coverage.get("chars_ocr", 0) for record in (first, second)]
+    for name, value in more.items():
+        if name == "ink_outside_ocr_share" and name in coverage and sum(read):
+            coverage[name] = round((coverage[name] * read[0] + value * read[1]) / sum(read), 4)
+        elif name.startswith("chars_") and name != "chars_total" and isinstance(value, int):
+            coverage[name] = coverage.get(name, 0) + value
+        else:
+            coverage.setdefault(name, value)
+    states = {first.coverage.get("status"), more.get("status")}
+    coverage["status"] = states.pop() if len(states) == 1 else "partial"
+    record = replace(first, signals=signals, coverage=coverage, flags=[*first.flags, *(f for f in second.flags if f not in first.flags)])
+    record.ink_unread, record.letters_added = first.ink_unread or second.ink_unread, first.letters_added + second.letters_added
+    return record
 
 
 def _pieces_gate(doc: Document) -> tuple[float, float]:
