@@ -3873,9 +3873,10 @@ def _ocr_columns_apart(doc: Document, index: int, page, width, height, page_clas
               if (other := options.get(name)) is not None and other.size == image.size and turn is None}
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     counted = doc._route["pages"] if doc._route else None
-    doc._reading_columns = True
+    text_lines = columns.text[::-1] if doc._rtl else columns.text
     try:
         for side, part in enumerate(page_columns.apart(upright, columns, doc._rtl)):
+            doc._reading_columns = "text" if text_lines[side] >= page_columns.TEXT_LINES else "list"
             given = {**options, **{name: None for name in ("form_image", "colour_image") if name in options},
                      **{name: parts[side] for name, parts in others.items()}}
             _ocr_page_as_found(doc, index, page, width, height, page_class, dict(signals), text, list(flags),
@@ -4090,8 +4091,8 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
             or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)):  # the other reading would lose them
         return
     # Short lists that stand beside each other in two columns of text look like a table read column by column. Where the page
-    # was just found to have such columns, they are no reason to read it another way.
-    in_columns = "ocr_columns_no_table" in doc.pages[-1].flags
+    # was just found to have such columns, or is one of them, they are no reason to read it another way.
+    in_columns = doc._reading_columns or "ocr_columns_no_table" in doc.pages[-1].flags
     misread = (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:])
                or not in_columns and columns_apart(doc.blocks[first_block:]))
     whole_page = signals.get("images") == 1 and signals.get("image_coverage", 0.0) >= PAGE_IMAGE  # _photo_in_pdf has judged it
@@ -4923,6 +4924,8 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
             inked = None if inked is None else orientation.turned(inked, quarter_turn)
             flags = flags + ["ocr_page_turned"]
             signals["ocr_page_turn_degrees"] = quarter_turn
+    if doc._reading_columns == "text" and not quarter_turn:
+        return False  # a list in it would take in the text around it as cells
     return not time_up(doc) and _numeric_sheet(
         doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
         quarter_turn, route_probed, inked=inked)

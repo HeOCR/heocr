@@ -38,18 +38,21 @@ RULING_REACH = 0.012  # of the page's height: a ruling this near the gap's end t
 DOT = 0.35, 0.5  # line heights: a mark this low and narrow is a full stop or one of the dots that lead to a page number
 PAIRED, OFF, FEW_FULL = 0.65, 0.2, 0.3  # of one column's rows with a row of the other beside them; how many line heights off that may be;
 # and the share of lines of running text under which such rows are a list's entries, or a poem's halves, and not two columns
+TEXT_LINES = 3  # of running text: a column with fewer may be one table from top to bottom
 TILTS = (0, 8, -8, 16, -16, 24, -24, 32, -32, 40, -40)  # pixels sideways over the page's height, for a sheet not laid straight
 
 
 @dataclass(frozen=True)
 class Columns:
     """Two columns, in shares of the page: ``x`` is the middle of the gap at half the page's height, ``lean`` how far it moves to
-    the right from the page's top to its foot, ``top`` and ``bottom`` where it begins and ends."""
+    the right from the page's top to its foot, ``top`` and ``bottom`` where it begins and ends. ``text``: the lines of running
+    text in the left column and in the right one."""
 
     x: float
     lean: float
     top: float
     bottom: float
+    text: tuple[int, int] = (0, 0)
 
 
 def _runs(mask, least: int = 1) -> list[tuple[int, int]]:
@@ -94,9 +97,11 @@ def find(image) -> Columns | None:
     level = level[:, start:end]
     level = max((_slanted(level, tilt) for tilt in TILTS), key=lambda ink: len(_runs(ink.any(1), 3)))  # a sheet not laid straight
     top, bottom = _own_rows(level, round(x) - start, top, bottom)
-    if _side_by_side(level[top:bottom], round(x) - start, TALLEST_LINE * height):
+    middle = round(x) - start
+    text = tuple(_text(side, left, TALLEST_LINE * height) for side, left in ((level[top:bottom, :middle], True), (level[top:bottom, middle:], False)))
+    if _side_by_side(level[top:bottom], middle, text):
         return None
-    return Columns(x / width, tilt / width, top / height, bottom / height)
+    return Columns(x / width, tilt / width, top / height, bottom / height, text)
 
 
 def _straight(ink) -> tuple[tuple[float, int, int, int, int] | None, bool]:
@@ -211,7 +216,18 @@ def _full_lines(column, tallest: float) -> tuple[int, int]:
     return full, rulings
 
 
-def _side_by_side(ink, middle: int, tallest: float) -> bool:
+def _text(side, left: bool, tallest: float) -> int:
+    """The lines of running text in one of the two columns; ``side`` is the page's ink from its outer edge to the gap."""
+    across, edge = np.flatnonzero(side.any(0)), _outer_edge(side, 0, side.shape[1], left)
+    if not len(across):
+        return 0
+    start, end = across[0], across[-1] + 1
+    if edge is not None:
+        start, end = (edge, end) if left else (start, edge)
+    return _full_lines(side[:, start:end], tallest)[0]
+
+
+def _side_by_side(ink, middle: int, text: tuple[int, int]) -> bool:
     """Whether the rows at the two sides belong together: words with what is said of them, or the two halves of a poem's lines."""
     sides = ink[:, :middle], ink[:, middle:]
     rows = [_runs(side.any(1), 4) for side in sides]
@@ -222,13 +238,7 @@ def _side_by_side(ink, middle: int, tallest: float) -> bool:
     apart = np.abs(one[:, None] - other[None])
     if max((apart.min(1) <= OFF * line).mean(), (apart.min(0) <= OFF * line).mean()) < PAIRED:
         return False
-    share = 0.0
-    for side, own, left in zip(sides, rows, (True, False)):
-        across, edge = np.flatnonzero(side.any(0)), _outer_edge(side, 0, side.shape[1], left)
-        start, end = across[0], across[-1] + 1
-        if edge is not None:
-            start, end = (edge, end) if left else (start, edge)
-        share += _full_lines(side[:, start:end], tallest)[0] / len(own) / 2
+    share = sum(lines / len(own) / 2 for lines, own in zip(text, rows))
     return share < FEW_FULL
 
 

@@ -211,6 +211,29 @@ class ReadTest(unittest.TestCase):
         self.assertIn("ocr_lists_in_columns", doc.pages[0].flags)
         self.assertEqual([len(block.cells) for block in doc.blocks if block.kind == "table"], [len(listed)])
 
+    def test_a_column_of_text_is_no_sheet_of_numbers(self):
+        """A list of figures in it must not take in the text around it. A column that is one table is read as a sheet."""
+        sheets = []
+
+        def whole(doc, index, engine, image, *options, **more):
+            sheets.append([side for side, (x0, x1) in (("right", RIGHT), ("left", LEFT))
+                           if np.asarray(image.convert("L"))[200:1200, x0:x1].min() < 100])
+            return False
+
+        with (patch("heocr.pdf.numeric_grid.candidate", return_value=True), patch("heocr.ocr.table_turns.numeric_turn", return_value=0),
+              patch.object(reader, "_numeric_sheet", side_effect=whole)):
+            for image, expected in ((sheet(head=False), []), (sheet(right=table_row, head=False), [["right"]])):
+                sheets.clear()
+                self.assertIn("ocr_columns_apart", self.read(image).pages[0].flags)
+                self.assertEqual(sheets, expected)
+
+    def test_short_lists_are_no_reason_to_read_a_column_again(self):
+        with patch.object(reader, "_reads_photos", return_value=True), patch.object(reader, "columns_apart", return_value=True) as looked:
+            self.assertNotIn("ocr_pieces_for_misread_tables", self.read(sheet(head=False)).pages[0].flags)
+            looked.assert_not_called()
+            self.read(sheet(table_row, table_row))
+            looked.assert_called()
+
     def test_a_sheet_on_its_head(self):
         """The number sheet's own check turns one column: the page is then turned as a whole, so that its columns come in order."""
         def number_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags, turn=0, probed=False, inked=None):
