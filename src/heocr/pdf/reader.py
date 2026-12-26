@@ -78,7 +78,7 @@ from heocr.pdf.ocrpanels import TextPanels, headed_panels
 from heocr.pdf.ocrrows import (TableRows, lines_left, page_columns, place_column_lists, split_table_sidebar, table_rows, verse_columns,
                                with_header_lines)
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
-from heocr.pdf.ocrpixel import ink_rows, recover_pixel_lines, uncovered_lines
+from heocr.pdf.ocrpixel import ink_rows, recover_pixel_lines, uncovered_lines, without_pale
 from heocr.pdf.ocrsparse import recover_scan_lines
 from heocr.pdf.ocrlatin import reread_latin_edges, reread_latin_runs
 from heocr.pdf.ocrtables import (
@@ -5478,6 +5478,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         result = ocrfound.recover_found_lines(engine, lambda image: _found_on_scan(doc, image), page_image, result, dpi,
                                               stop=lambda: time_up(doc), line_reader=doc._crnn if _line_model_reads(doc) else None,
                                               unread=lines_unread)
+        lines_unread = without_pale(gray, result.lines, lines_unread)
         if result is not before_found:
             around = [box for box, _ in ink_rows(gray, result.lines, lines_unread)]
             result, fragments = ocrfound.without_fragments(before_found, result, lines_unread + around)

@@ -34,6 +34,7 @@ WORD = 12  # of the height of a line: the widest mark, a word whose letters touc
 RUN_GAP = 1.5  # of the height of a line: the widest space between two words of a row
 LARGE = 4  # times the height of the page's lines: the largest title that is looked for
 MAX_ROWS = 40  # rows of ink that are read on a page
+PALE = .65  # of the contrast of the page's print: paler ink shows through from the other side of the paper
 LINE_READER_SURE = 0.80  # the line reader's confidence that takes a band Tesseract is unsure of (DEV, 12-10)
 _HEBREW = re.compile(r"[\u05d0-\u05ea]")
 
@@ -246,14 +247,15 @@ def recover_pixel_lines(engine, gray, result, scale, outside_share, stop=lambda:
 def ink_rows(gray, lines, boxes) -> list[tuple[list[float], int]]:
     """The boxes, and the numbers of marks, of rows of marks as high as letters that no line of ``lines`` and none of ``boxes`` (tables, places already
     reported) covers: whole lines, the rest of a line of which a part was read, and titles in letters up to ``LARGE`` times the
-    height of the page's lines. Nothing is read here: a row may be a drawing."""
+    height of the page's lines. Ink much paler than the page's print is left out: it shows through from the other side of the paper.
+    Nothing is read here: a row may be a drawing."""
     if len(lines) < 2:
         return []
     typical = median(line.bbox[3] - line.bbox[1] for line in lines)
     if not .005 * gray.height <= typical <= .06 * gray.height:
         return []
     covered = [line.bbox for line in lines] + [list(box) for box in boxes]
-    rows = []
+    rows, print_contrast = [], None
     for size in (1, LARGE ** .5, LARGE):
         height = typical * size
         if height > .12 * gray.height:
@@ -261,13 +263,51 @@ def ink_rows(gray, lines, boxes) -> list[tuple[list[float], int]]:
         mask, sx, sy = _mask(gray, [SimpleNamespace(bbox=box) for box in covered + [box for box, _ in rows]], height, preview_size=round(max(gray.size) * min(1, MARK_PX / height)))
         if mask.histogram()[0] > .24 * mask.width * mask.height:
             break
+        ink = mask
         mask = mask.filter(ImageFilter.MinFilter(3))  # thin print falls apart into bits: they are one letter again
         for (a, b, c, d), marks in _runs_of(_glyphs(mask, height * sy, margin=0, widest=WORD), height * sy):
             box = [max(0, floor(a / sx) - 3), max(0, floor(b / sy - .16 * height)),
                    min(gray.width, ceil(c / sx) + 3), min(gray.height, ceil(d / sy + .16 * height))]
-            if _share_covered(box, covered) <= .5:
+            if _share_covered(box, covered) > .5:
+                continue
+            if print_contrast is None:
+                _, print_contrast = _print_mask(gray, lines)
+            if _contrast(gray, ink, box) >= PALE * print_contrast:
                 rows.append((box, marks))
     return rows
+
+
+def _contrast(gray, mask, box) -> float:
+    """How much darker than the paper the ink of ``mask`` is inside ``box`` (page pixels), in levels; 0 without ink."""
+    sx, sy = mask.width / gray.width, mask.height / gray.height
+    part = (max(0, floor(box[0] * sx)), max(0, floor(box[1] * sy)), min(mask.width, ceil(box[2] * sx)), min(mask.height, ceil(box[3] * sy)))
+    if part[0] >= part[2] or part[1] >= part[3]:
+        return 0
+    levels = gray.resize((part[2] - part[0], part[3] - part[1]), Image.Resampling.BOX,
+                         box=(part[0] / sx, part[1] / sy, min(gray.width, part[2] / sx), min(gray.height, part[3] / sy)))
+    ink = levels.histogram(ImageOps.invert(mask.crop(part)))
+    return _level(levels.histogram(), .8) - _level(ink, .5) if any(ink) else 0
+
+
+def _level(histogram, share) -> int:
+    """The level that ``share`` of the pixels do not exceed."""
+    need = share * sum(histogram)
+    return next(level for level, count in enumerate(accumulate(histogram)) if count >= need)
+
+
+def _print_mask(gray, lines):
+    """The ink of the whole page, and how much darker than the paper the page's own print is: the middle one of its lines."""
+    typical = median(line.bbox[3] - line.bbox[1] for line in lines)
+    mask, _, _ = _mask(gray, [], typical, preview_size=round(max(gray.size) * min(1, MARK_PX / typical)))
+    return mask, median(_contrast(gray, mask, line.bbox) for line in lines)
+
+
+def without_pale(gray, lines, boxes) -> list[list[float]]:
+    """Those of ``boxes`` whose ink is about as dark as the page's print."""
+    if not boxes or len(lines) < 2:
+        return boxes
+    mask, contrast = _print_mask(gray, lines)
+    return [box for box in boxes if _contrast(gray, mask, box) >= PALE * contrast]
 
 
 def _share_covered(box, covered) -> float:
@@ -310,8 +350,7 @@ def uncovered_lines(engine, gray, lines, boxes, dpi, stop=lambda: False) -> list
     strips = []
     for box, _ in rows:
         strip = gray.crop(box)
-        paper = next(level for level, count in enumerate(accumulate(strip.histogram())) if count >= .8 * strip.width * strip.height)
-        strips.append(ImageOps.expand(strip, border=10, fill=paper))
+        strips.append(ImageOps.expand(strip, border=10, fill=_level(strip.histogram(), .8)))
     try:
         readings = engine.recognize_batch(strips, dpi, psm=RAW_LINE)
     except OcrUnavailable:

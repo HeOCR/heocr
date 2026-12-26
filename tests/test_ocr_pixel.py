@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 
 import heocr
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord, Tesseract
-from heocr.pdf.ocrpixel import recover_pixel_lines, uncovered_lines
+from heocr.pdf.ocrpixel import recover_pixel_lines, uncovered_lines, without_pale
 from tests.synth.pdf import PdfPage, make_pdf
 from tests.test_ocr import FAKE
 
@@ -26,12 +26,12 @@ def line(text, box, confidence=90):
     ])
 
 
-def paint(draw, top, slant=0):
+def paint(draw, top, slant=0, ink=10):
     for i in range(18):
         x = 238 + 17 * i
         y = top + i * slant
-        draw.rectangle((x, y + 4, x + 4, y + 15), fill=10)
-        draw.rectangle((x, y + 11, x + 8, y + 15), fill=10)
+        draw.rectangle((x, y + 4, x + 4, y + 15), fill=ink)
+        draw.rectangle((x, y + 11, x + 8, y + 15), fill=ink)
 
 
 class PixelLineTest(unittest.TestCase):
@@ -96,6 +96,23 @@ class PixelLineTest(unittest.TestCase):
         short = self.reader(self.text)
         short.recognize_batch = lambda images, dpi, psm: []  # another number of readings than of rows
         self.assertEqual(uncovered_lines(short, self.gray, self.native, [], 300), [])
+
+    def test_print_that_shows_through_the_paper_is_not_reported(self):
+        # Pale letters from the other side of the paper are not lost text, whatever they read as. Print that has faded evenly is.
+        lost = [230, 260, 552, 280]
+        for name, print_ink, ink, count in (
+                ("as dark as the print", 10, 10, 1), ("a little paler", 10, 60, 1), ("shows through", 10, 160, 0), ("shows through, hardly seen", 10, 210, 0),
+                ("the whole page is pale", 160, 160, 1)):
+            with self.subTest(name):
+                gray = Image.new("L", self.gray.size, 255)
+                draw = ImageDraw.Draw(gray)
+                paint(draw, 230, ink=print_ink)
+                paint(draw, 300, ink=print_ink)
+                paint(draw, 262, ink=ink)
+                self.assertEqual(len(uncovered_lines(self.reader(self.text), gray, self.native, [], 300)), count)
+                self.assertEqual(without_pale(gray, self.native, [lost]), [lost] * count)
+        self.assertEqual(without_pale(self.gray, self.native, [[700, 900, 800, 950]]), [])  # outside the page
+        self.assertEqual(without_pale(self.gray, [], [lost]), [lost])  # nothing to compare with
 
     def test_the_rest_of_a_line_and_titles_are_reported(self):
         draw = ImageDraw.Draw(self.gray)
