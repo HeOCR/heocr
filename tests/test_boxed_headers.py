@@ -168,13 +168,17 @@ class BoxedHeadersTest(unittest.TestCase):
             self.assertEqual([text(c) for c in out.rows[1]][:: -1 if rtl else 1], ["Place", "חדש", "ישן", "Rent", "Price"])
             self.assertEqual({sum(out.spans.get((r, k), 1) for k in range(len(row))) for r, row in enumerate(out.rows)}, {5})
 
-    def test_boxes_decide_only_where_they_show_more_rows(self):
+    def test_boxes_decide_only_where_two_rows_are_missing(self):
         now = lambda: False
         # The header has its two rows by the gaps between its words: the boxes, two rows as well, do not take it apart.
         table, page, others = sheet(HEADER)
         kept, boxed = numeric_headers.recover(table, page, False, now, others), recover(table, page, False, others)
         self.assertEqual((len(kept.rows), kept.spans), (len(boxed.rows), {(0, 0): 2, (0, 1): 3}))
         self.assertEqual(boxed.spans, {(0, 1): 2})
+        # One row more than the header has can be a title or an empty line: the table stays as it is.
+        table, page, others = sheet([([(60, "Place"), (180, "New"), (280, "Old"), (380, "Rent"), (470, "Price")], 106)])
+        self.assertEqual(len(recover(table, page, False, others).rows), len(table.rows) + 1)
+        self.assertIsNone(numeric_headers.recover(table, page, False, now, others))
         # The names were left outside the table: only the boxes bring them.
         table, page, others = sheet(HEADER, inside=False)
         found = numeric_headers.recover(table, page, False, now, others)
