@@ -6,9 +6,31 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
-- **When Tesseract is missing, heocr says so.** On an image of a single line it said that HeOCR's own model was not installed, although it was. The warning now names Tesseract and how to install it on your system, and the record has the flag `tesseract_unavailable` instead of `routed_model_unavailable`. The warning is printed with `-q` too.
+## 0.4.27
 
-- **The command exits with 1 when OCR could not start and nothing was read.** Until now a scan gave an empty file and exit code 0. A document that has some text, a blank page and `--no-ocr` still exit with 0.
+- **Changed behaviour: the command exits with 1 when OCR could not start and nothing was read.** Until now a scan gave an empty file and exit code 0. A document that has some text, a blank page and `--no-ocr` still exit with 0.
+
+- **A PDF page with many short words and wide spaces is read several times faster.** The search for text columns cut and measured the same words again and again: some long lists and statistics tables took about 20 seconds a page. The output is the same.
+
+- **Fewer turned brackets in PDF text.** Some PDFs name the brackets of one font as they are shown and those of another as they are read, so whichever way the document was read some stayed turned: `סך הכל )באלפי טון(`. Such a pair is now told by the space around it and turned back, in paragraphs and table cells. A bracket of a paragraph whose drawn shape was checked stays as the page shows it. A clause whose label was turned (`)א(`) can now become a list item, and a note whose number was turned can move to its place. `repairs` lists it as `turned_bracket_pair`.
+
+- **The line at the foot of a scanned page is read last.** On a page of two columns, the publication's title and date stand under one column and the page number under the other. The title was often read as the end of the first column, before the second. The row now follows everything above it when it holds a page number at one side and stands clear of the text. Such pages carry `ocr_page_foot_last`; `--no-ocr-official-order` (Python `ocr_official_order=False`) turns it off.
+
+- **Two links in the handwriting reader's NOTICE are repaired.** The Pinkas Dataset link opens again, and the notice
+  says that the rendered training lines are not public instead of linking to a private dataset.
+
+- **Scans: the numbers of a list are joined less often.** On scanned pages of modern print, heocr sometimes missed the space after a comma in a list of numbers and read two of them as one, in the wrong order ("12,11" for "11, 12"). The model that reads table cells now checks such lines too, and the numbers are written apart where it sees them apart.
+
+- **A code such as `A 11–14` in a Hebrew table is read in its order.** The page shows it from the right, as `14–11 A`, and a cell that holds only the code has no Hebrew to say so: the PDF's text came out as it is seen. The numbers tell now: the higher one stands left of the lower one. One number with a letter (`71 P`) is left as shown.
+
+- **Scans: short lists inside a column of text are tables.** Where heocr finds that a table was really two columns of text, it now looks in each column for short lists, such as a kind and a number on each line, and gives them as tables with their rows. Numbered and lettered lines stay text. No word changes, and the rest of the page and its order stay as they were. The page gets the flag `ocr_lists_in_columns`. Checked on pages of the official gazette only.
+
+- **A hidden OCR layer whose Hebrew runs backwards is no longer taken as the page's text.** Some scans carry a poor OCR
+  layer with every word reversed ("םולש" for "שלום"), and without OCR heocr returned it as it stood. heocr now compares
+  how many words start with a final letter (ך ם ן ף ץ) with how many end with one. A backwards layer is ignored and
+  flagged `reversed_after_line_building`: the page is read by OCR, or listed in `unread` when OCR is off or missing.
+
+- **When Tesseract is missing, heocr says so.** On an image of a single line it said that HeOCR's own model was not installed, although it was. The warning now names Tesseract and how to install it on your system, and the record has the flag `tesseract_unavailable` instead of `routed_model_unavailable`. The warning is printed with `-q` too.
 
 ## 0.4.26
 
