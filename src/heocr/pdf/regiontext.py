@@ -18,6 +18,14 @@ SHORT_WORD_MIN_HEIGHT_PX = 10
 SHORT_WORD_FILL = (.12, .6)  # a word's ink fills this share of its box: less is speckle, more a solid mark
 LIGHT_LEVEL = 200  # pixels lighter than this inside a solid dark bar are its text
 LIGHT_TEXT_SHARE = (.03, .45)  # the share of a bar's interior that its text may light
+SHAPE_SIDE_PT = 5.0  # a solid patch this wide and high is thicker than any letter's stroke in a cell
+SHAPE_DELTA, SHAPE_TONE_DELTA = 30, 42  # grey levels below the page's paper: of a drawn shape's every pixel, and of its middle
+# tone. A light shading near the first limit passes it in places only, and those patches are no shape.
+SHAPE_TONE = 25  # a shape's fill is one tone: its pixels lie this close to its middle one ...
+SHAPE_CONTENT_PT = 2.0  # ... but for this many square points; more of another tone, on the fill or as holes in it, is writing
+SHAPE_LETTER_PT = 4.0  # light letters on a fill have it this near on their sides
+SHAPE_CELL_SHARE = (.01, .85)  # of a cell: a shape that takes less is an arrow's end by a long text, one that takes more is shading
+SHAPE_OUTLINE_PT = 1.5  # a shape's drawn outline, and its soft edge
 
 
 def _row_strips(gray):
@@ -267,6 +275,83 @@ def redacted_cells(gray, scale, grids):
             cell["redacted"] = True
             inside.append([round(v) for v in part])
     return inside
+
+
+def _patches(mask, side):
+    """Where a ``side`` x ``side`` square of ``mask`` is all set: the part of it that is solid."""
+    height, width = mask.shape
+    if height < side or width < side:
+        return np.zeros_like(mask)
+    full = _box_sums(mask, side) == side * side
+    return _box_sums(np.pad(full, side - 1), side) > 0
+
+
+def _box_sums(mask, side):
+    total = np.pad(mask.astype(np.int32).cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+    return total[side:, side:] - total[:-side, side:] - total[side:, :-side] + total[:-side, :-side]
+
+
+def _grown(mask, by):
+    return _box_sums(np.pad(mask, by), 2 * by + 1) > 0
+
+
+def _held_in(dark, reach):
+    """What is not ``dark`` but has something dark within ``reach`` pixels on three of its four sides or on all: light letters in
+    a dark fill, also where the cell's edge cuts them."""
+    sides = np.zeros(dark.shape, np.int8)
+    for turned, count in ((dark, sides), (dark[::-1], sides[::-1]), (dark.T, sides.T), (dark.T[::-1], sides.T[::-1])):
+        rows = np.arange(len(turned))[:, None]
+        count += rows - np.maximum.accumulate(np.where(turned, rows, -reach - 1), 0) <= reach
+    return ~dark & (sides >= 3)
+
+
+def without_drawn_shapes(image, scale, grids):
+    """The image with the drawn shapes that lie across cells of ``grids`` painted over (a block arrow through a row, the bar
+    of a timeline), and those cells marked (``cell["shape"]``): OCR reads such a shape as a letter or a digit.
+
+    A shape is a patch of one even tone, thicker than a letter's stroke, that comes in from the cell's edge. Left as they are:
+    a cell shaded from edge to edge, a large cell that a shape only touches, a fill with text on it, and a mark that
+    stands inside its cell, such as a filled box."""
+    cells = [cell for grid in grids for row in grid.rows for cell in row if cell["box"]]
+    if not cells:
+        return image
+    gray = image.convert("L")
+    pixels, paper, side = np.asarray(gray), paper_level(gray), round(SHAPE_SIDE_PT * scale)
+    pad, out = max(1, round(SHAPE_OUTLINE_PT * scale)), None
+    for cell in cells:
+        x0, y0, x1, y1 = cell["box"]
+        x0, y0, x1, y1 = max(0, round(x0 * scale)), max(0, round(y0 * scale)), round(x1 * scale), round(y1 * scale)
+        y0, y1, x0, x1 = y0 + pad, y1 - pad, x0 + pad, x1 - pad
+        # A bar on the line between two rows shows each cell a strip of itself: it is measured with what lies past the cell's edge.
+        top, left = max(0, y0 - side), max(0, x0 - side)
+        around = pixels[top:y1 + side, left:x1 + side]
+        cell_part = (slice(y0 - top, y1 - top), slice(x0 - left, x1 - left))
+        dark = around < paper - SHAPE_DELTA
+        if dark.sum() < side * side:
+            continue
+        patches = _patches(dark, side)
+        shape = patches[cell_part]
+        if not SHAPE_CELL_SHARE[0] <= shape.mean() < SHAPE_CELL_SHARE[1]:
+            continue
+        if max(edge.sum() for edge in (shape[0], shape[-1], shape[:, 0], shape[:, -1])) < side:
+            continue
+        inner, heart = around[cell_part], ~_grown(~patches, pad)[cell_part]  # the heart: without the outline
+        if not heart.any():
+            continue
+        tone = float(np.median(inner[heart]))
+        if tone > paper - SHAPE_TONE_DELTA:
+            continue
+        near = _grown(patches, side)[cell_part]
+        written = ((heart & (abs(inner - tone) > SHAPE_TONE)) | (near & _held_in(dark[cell_part], round(SHAPE_LETTER_PT * scale)))).sum()
+        if written > SHAPE_CONTENT_PT * scale * scale:
+            continue
+        # The outline goes with the shape, and so do its thin ends, such as an arrow's tip, in its own tone or lighter.
+        over = _grown(patches, pad)[cell_part] | (near & (inner >= tone - SHAPE_TONE))
+        if out is None:
+            out = np.array(image)
+        out[y0:y1, x0:x1][over] = paper
+        cell["shape"] = True
+    return image if out is None else Image.fromarray(out)
 
 
 def _clear_of(band, covered):

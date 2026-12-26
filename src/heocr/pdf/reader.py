@@ -6311,6 +6311,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     if redactions := regiontext.redacted_cells(image, scale, grids):
         # OCR reads a blacked-out box as a symbol or two: no reader sees it.
         image = regiontext.blank_boxes(image, redactions, max(2, round(regiontext.REDACTION_PAD_PT * scale)))
+    image = regiontext.without_drawn_shapes(image, scale, grids)
     ox, oy = offset
     layout = (doc._ocr_settings or {}).get("layout") == "v1"
     locate_numbers = _number_flags_enabled(doc)
@@ -6344,7 +6345,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 if crop is None:
                     signs = tickboxes.in_cell("", None, in_cell, dpi)
                     out_row.append(Cell(signs, colspan=cell["colspan"], rowspan=cell["rowspan"], bbox=cell_bbox,
-                                        flags=[*(["ocr_checkbox"] if in_cell else []), *(["redaction_box"] if cell.get("redacted") else [])]))
+                                        flags=[*(["ocr_checkbox"] if in_cell else []), *(["redaction_box"] if cell.get("redacted") else []),
+                                               *(["drawn_shape"] if cell.get("shape") else [])]))
                     read += len(signs.replace(" ", ""))
                     continue
                 inked += 1
@@ -6541,6 +6543,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     cell_flags.append("ocr_checkbox")
                 if cell.get("redacted"):
                     cell_flags.append("redaction_box")
+                if cell.get("shape"):
+                    cell_flags.append("drawn_shape")
                 read += sum(1 for ch in text if not ch.isspace())
                 boxes = None
                 if locate_numbers and not cell_crnn:
