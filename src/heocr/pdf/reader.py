@@ -60,7 +60,9 @@ from heocr.pdf import numberflags, ocrfound, ocrretryfigures, ocrspots, regionte
 from heocr.pdf.across_columns import tables_without_columns
 from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
-from heocr.pdf.classify import FIGURE_IMAGE, INVISIBLE_SHARE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
+from heocr.pdf.classify import (
+    FIGURE_IMAGE, INVISIBLE_SHARE, PAGE_IMAGE, classify, damaged_words, object_stats, stream_signals, text_signals,
+)
 from heocr.pdf.clip import hidden
 from heocr.pdf.fontdigits import DigitFont, DigitFonts, char_shape
 from heocr.pdf.frame import char_angle, frame_of
@@ -953,6 +955,39 @@ class LayerCheck:
         return out
 
 
+DAMAGED_WORDS_MIN = 2  # a hidden OCR layer with this many words that hold a stray sign ("עול%מות") is read again by OCR
+DAMAGED_AGREES = 0.9  # a layer whose sampled lines agree with our reading this well is right but for a few words: ...
+# ... our reading must have this share of its letters (a worse layer is padded with junk), every number of two digits or more, and
+# all but this many of its digits: our reading of a table can miss or change numbers that the layer has right.
+DAMAGED_LETTERS_KEPT, DAMAGED_LETTERS_KEPT_BAD, DAMAGED_DIGITS_LOST = 0.95, 0.5, 5
+_NUMBER = re.compile(r"\d[\d,.]*\d")
+
+
+def _replace_damaged_layer(doc: Document, index: int, page, width, height, signals, text: PageText, flags, built: PageLines,
+                           damaged: int, check: LayerCheck) -> bool:
+    """Read by OCR a page whose hidden OCR layer has damaged words. That reading replaces the layer when it has at most half as
+    many of them, enough letters read surely, and the numbers of a layer that is mostly right; otherwise nothing of it stays,
+    and the layer is read as ever."""
+    if time_up(doc):
+        return False
+    lists = doc.blocks, doc.unread, doc.pages, doc.form_fields
+    first = [len(items) for items in lists]
+    _ocr_over_layer(doc, index, page, width, height, "T4", dict(signals), text, flags + ["foreign_ocr_layer", "ocr_layer_damaged"])
+    blocks = doc.blocks[first[0]:]
+    read = "\n".join(block.text if block.kind != "table" else "\n".join(cell.text for row in block.cells for cell in row) for block in blocks)
+    agrees = check.agreement >= DAMAGED_AGREES
+    share = DAMAGED_LETTERS_KEPT if agrees else DAMAGED_LETTERS_KEPT_BAD
+    layer = "\n".join(line.text for line in built.lines)
+    digits_lost = sum(ch.isdigit() for ch in layer) - sum(ch.isdigit() for ch in read)
+    figures_kept = not Counter(_NUMBER.findall(layer)) - Counter(_NUMBER.findall(read)) and digits_lost <= DAMAGED_DIGITS_LOST
+    if (len(doc.pages) == first[2] + 1 and doc.pages[-1].route == "ocr" and 2 * damaged_words(read) <= damaged
+            and _sure_letters(blocks) >= share * _letters_digits(layer) and (figures_kept or not agrees)):
+        return True
+    for items, count in zip(lists, first):
+        del items[count:]
+    return False
+
+
 def _check_ocr_layer(doc: Document, page, built: PageLines) -> LayerCheck | None:
     """A second reading of an invisible OCR layer.
 
@@ -1804,6 +1839,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         page_class, flags = "T4", [f for f in flags if f not in ("text_layer_is_ocr", "ocr_layer_numbers_and_codes")] + ["foreign_ocr_layer"]
     if forced:
         flags = flags + ["ocr_forced"]  # the user asked for OCR: the layer is neither checked nor read
+    check = None
     if "text_layer_is_ocr" in flags and page_class in ("T1", "T2") and not forced:
         # An invisible layer over a full-page image is someone's OCR. A second reading of a few of
         # its lines tells whether the two agree; when they do not, the layer is replaced only when
@@ -1846,6 +1882,15 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         text.rotated -= placed
         rotated_read = sum(1 for b in rotated_blocks for ch in b.text if not ch.isspace() and not unicodedata.combining(ch))
     _report_side_losses(doc, index, text, flags)
+    if "text_layer_is_ocr" in flags and page_class in ("T1", "T2") and not forced:
+        damaged = damaged_words("\n".join(line.text for line in built.lines))
+        if damaged >= DAMAGED_WORDS_MIN:
+            signals["ocr_layer_damaged_words"] = damaged
+            if check is not None and _replace_damaged_layer(doc, index, page, width, height, signals, text, flags, built, damaged, check):
+                return
+            flags.append("ocr_layer_damaged_kept")
+            doc.unread.append(Unread(scope="page", reason="ocr_layer_damaged", page=index,
+                                     detail=f"words of the hidden OCR layer with signs no Hebrew word has: {damaged}"))
     if page_class == "empty":
         doc.pages.append(
             Page(index, width, height, "empty", "none", signals, {"chars_total": 0, "chars_read": 0, "status": "nothing_to_read"}, flags)
@@ -1854,15 +1899,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     # T3 reaches here only with codes no rule recovered: whole-page OCR, as the plan says.
     needs_ocr = forced or page_class in OCR_CLASSES or page_class == "T3" or (page_class == "T2" and "reversed_after_line_building" in flags)
     if needs_ocr:
-        # A scan is the same picture whatever hidden text lies behind it: it is read as one with none (T5) and keeps its own class.
-        scan = signals["invisible_share"] >= INVISIBLE_SHARE and signals["image_coverage"] >= PAGE_IMAGE
-        first = len(doc.pages)
-        _ocr_page(doc, index, page, width, height, "T5" if scan else page_class, signals, text, flags)
-        ignored = {"T4": "text_layer_ignored", "T3": "text_layer_ignored_broken_mapping"}.get(page_class) if scan else None
-        for record in doc.pages[first:]:
-            record.page_class = page_class
-            if ignored and record.route == "ocr" and ignored not in record.flags:
-                record.flags.append(ignored)
+        _ocr_over_layer(doc, index, page, width, height, page_class, signals, text, flags)
         return
     # From here the page is read from its text layer, in the frame its positions are in (the page
     # as displayed, or the user frame when the layer is sideways on screen): the page's size is
@@ -3501,6 +3538,19 @@ def _mostly_unread(record: Page, unread) -> bool:
     reasons = {entry.reason for entry in unread}
     return (record.ink_unread or "ocr_found_no_text" in reasons or "table_row_ink_unread" in reasons
             or "ocr_short_for_ink" in reasons and round(record.coverage.get("ink_outside_ocr_share", 0), 2) >= PLAIN_REREAD_INK)
+
+
+def _ocr_over_layer(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags) -> None:
+    """Read a page by OCR whose own text is not used. A scan is the same picture whatever hidden text lies behind it: it is read
+    as one with none (T5), and its record keeps the page's own class."""
+    scan = signals["invisible_share"] >= INVISIBLE_SHARE and signals["image_coverage"] >= PAGE_IMAGE
+    first = len(doc.pages)
+    _ocr_page(doc, index, page, width, height, "T5" if scan else page_class, signals, text, flags)
+    ignored = {"T4": "text_layer_ignored", "T3": "text_layer_ignored_broken_mapping"}.get(page_class) if scan else None
+    for record in doc.pages[first:]:
+        record.page_class = page_class
+        if ignored and record.route == "ocr" and ignored not in record.flags:
+            record.flags.append(ignored)
 
 
 def _ocr_page(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,

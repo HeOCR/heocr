@@ -233,6 +233,15 @@ class EveryBoxTest(unittest.TestCase):
                          {"scope": "part_line", "reason": "number_possibly_missed", "page": 0, "bbox": [365, 5, 385, 15]})
 
 
+class SkewTest(unittest.TestCase):
+    def test_a_straight_page_on_its_side_is_not_found_tilted(self):
+        """Many angles are equally sharp on this page. Rounding must not choose among them (it did before Python 3.12)."""
+        from heocr.ocr.regions import skew_angle
+
+        for turn in (90, 180, 270):
+            self.assertEqual(skew_angle(orientation.turned(upright_page(), turn)), 0.0, turn)
+
+
 class ReaderTest(unittest.TestCase):
     def extract(self, answer, image, **options):
         engine = mock.Mock(lang="heb", psm=3, version="tesseract invented", route=None, failures=0)
