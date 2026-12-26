@@ -24,7 +24,7 @@ SHAPE_DELTA, SHAPE_TONE_DELTA = 30, 42  # grey levels below the page's paper: of
 SHAPE_TONE = 25  # a shape's fill is one tone: its pixels lie this close to its middle one ...
 SHAPE_CONTENT_PT = 2.0  # ... but for this many square points; more of another tone, on the fill or as holes in it, is writing
 SHAPE_LETTER_PT = 4.0  # light letters on a fill have it this near on their sides
-SHAPE_WHOLE_CELL = .85  # a fill of this share of a cell is the cell's shading
+SHAPE_CELL_SHARE = (.01, .85)  # of a cell: a shape that takes less is an arrow's end by a long text, one that takes more is shading
 SHAPE_OUTLINE_PT = 1.5  # a shape's drawn outline, and its soft edge
 
 
@@ -310,7 +310,8 @@ def without_drawn_shapes(image, scale, grids):
     of a timeline), and those cells marked (``cell["shape"]``): OCR reads such a shape as a letter or a digit.
 
     A shape is a patch of one even tone, thicker than a letter's stroke, that comes in from the cell's edge. Left as they are:
-    a cell shaded from edge to edge, a fill with text on it, and a mark that stands inside its cell, such as a filled box."""
+    a cell shaded from edge to edge, a large cell that a shape only touches, a fill with text on it, and a mark that
+    stands inside its cell, such as a filled box."""
     cells = [cell for grid in grids for row in grid.rows for cell in row if cell["box"]]
     if not cells:
         return image
@@ -330,7 +331,7 @@ def without_drawn_shapes(image, scale, grids):
             continue
         patches = _patches(dark, side)
         shape = patches[cell_part]
-        if not shape.any() or shape.mean() >= SHAPE_WHOLE_CELL:
+        if not SHAPE_CELL_SHARE[0] <= shape.mean() < SHAPE_CELL_SHARE[1]:
             continue
         if max(edge.sum() for edge in (shape[0], shape[-1], shape[:, 0], shape[:, -1])) < side:
             continue

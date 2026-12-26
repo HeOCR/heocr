@@ -437,6 +437,7 @@ class OcrTableTest(unittest.TestCase):
         for name, box, fill, painted in (
             ("light letters in a bar", (0, 60, 300, 102), 120, False),
             ("a bar over the edge", (0, 60, 300, 90), 120, True),
+            ("a bar's end in a large cell", (0, 60, 25, 90), 120, False),
             ("a filled box inside", (250, 100, 290, 140), 40, False),
             ("shading from edge to edge", (0, 0, 600, 300), 200, False),
             ("shading near the limit", (0, 0, 600, 300), 211, False),
