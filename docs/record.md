@@ -300,6 +300,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `table_light_grid`: a table on such a page whose lines are light and which no darker table on the page confirms, taken as a table because the layer's text fills its cells in rows and in columns (a column that is mostly blank, for remarks, is allowed). A light grid that holds text and does not pass stays lines, and the page is flagged `table_grid_unresolved`;
   - `table_faint_sibling`: a table on such a page with light lines, taken because its columns are those of another table already found on the page. With `table_light_grid` it is a small table, of two rows for example, whose column lines are too short to be found alone; text must fill at least two of its columns;
   - `text_layer_ignored`, `text_layer_visual_order`, `text_sideways_on_screen`;
+  - `reversed_after_line_building` (the layer's Hebrew words run backwards, from their last letter to their first, so the layer is not used; `signals.final_start_words` and `signals.final_end_words` count the words that start and that end with a final letter);
   - `text_layer_whitespace_draws_ink` (several standalone Type 3 objects decode as spaces but paint visible glyphs, so the damaged text layer takes the T3 route);
   - `rotated_text_read`, `rotated_text_not_read`, `text_outside_page`, `text_clipped_off`, `page_rotated`;
   - `possible_spread`, `spread_split`;
