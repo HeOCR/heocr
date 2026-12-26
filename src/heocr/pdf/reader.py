@@ -81,7 +81,8 @@ from heocr.pdf.ocrpixel import recover_pixel_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
 from heocr.pdf.ocrlatin import reread_latin_edges, reread_latin_runs
 from heocr.pdf.ocrtables import (
-    CELL_PSM, CELL_TEXT_PAGE_EDGE, LINE_PSM, cell_crop, cell_has_faint_ink, cell_has_ink, cell_psm, cell_window, faint_cell_image,
+    CELL_PSM, CELL_TEXT_PAGE_EDGE, LINE_PSM, cell_crop, cell_has_faint_ink, cell_has_ink, cell_has_only_lines, cell_psm, cell_window,
+    cells_with_a_line_of_their_own, faint_cell_image,
     image_rulings, isolated_cell_text, isolated_cell_text_geometry, tables_in,
 )
 from heocr.pdf.perspective import rectify_grid
@@ -6196,16 +6197,18 @@ def _cell_number_boxes(text, result, geometry, window, scale, offset):
     return found
 
 
-def _cell_to_read(image, box, scale: float, ticks) -> tuple:
-    """(a cell's image for OCR, or None without ink; whether its ink is faint; the tick boxes in it, painted out)."""
+def _cell_to_read(image, box, scale: float, ticks, own_line: bool) -> tuple:
+    """(a cell's image for OCR, or None without ink; whether its ink is faint; the tick boxes in it, painted out). With
+    ``own_line`` a line along the cell's side is ink too: it can be a pen's (``cells_with_a_line_of_their_own``)."""
     crop = cell_crop(image, box, scale)
     in_cell = tickboxes.in_window(ticks, cell_window(image.size, box, scale)) if ticks else []
     if in_cell:
         crop = tickboxes.without_boxes(crop, in_cell, round(scale * 72))
-    if cell_has_ink(crop):
-        return crop, False, in_cell
-    if not cell_has_faint_ink(crop):
+    inked = cell_has_ink(crop)
+    if not inked and not cell_has_faint_ink(crop) or not own_line and cell_has_only_lines(crop, scale, at_side=True):
         return None, False, in_cell
+    if inked:
+        return crop, False, in_cell
     # Ink too light for the ink test: read with its contrast stretched, and flagged so.
     return faint_cell_image(crop), True, in_cell
 
@@ -6218,8 +6221,9 @@ def _cells_ahead(engine, numbers, image, scale: float, grids, text_scale, ticks)
     dpi = round(scale * 72)
     cells = []
     for grid in grids:
+        own_line = cells_with_a_line_of_their_own(grid)
         for cell in (cell for row in grid.rows for cell in row if not cell["placeholder"]):
-            crop = _cell_to_read(image, cell["box"], scale, ticks)[0]
+            crop = _cell_to_read(image, cell["box"], scale, ticks, id(cell) in own_line)[0]
             if crop is not None:
                 if text_scale is not None:
                     crop = isolated_cell_text(crop, text_scale)
@@ -6285,6 +6289,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
         final_nuns = Counter()
         checks = {"numbers": 0, "agreed": 0, "disagreed": 0, "read_by_number_model": 0}
         cell_numbers: list[dict] = []  # cells whose figures Tesseract and the line model read differently
+        own_line = cells_with_a_line_of_their_own(grid)
         for row in grid.rows:
             ordered = sorted(row, key=lambda cell: -cell["col"] if doc._rtl else cell["col"])
             out_row: list[Cell] = []
@@ -6295,7 +6300,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     continue
                 x0, y0, x1, y1 = cell["box"]
                 cell_bbox = [x0 + ox, y0 + oy, x1 + ox, y1 + oy]
-                crop, faint, in_cell = _cell_to_read(image, cell["box"], scale, ticks)
+                crop, faint, in_cell = _cell_to_read(image, cell["box"], scale, ticks, id(cell) in own_line)
                 if crop is None:
                     signs = tickboxes.in_cell("", None, in_cell, dpi)
                     out_row.append(Cell(signs, colspan=cell["colspan"], rowspan=cell["rowspan"], bbox=cell_bbox,
@@ -6303,6 +6308,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     read += len(signs.replace(" ", ""))
                     continue
                 inked += 1
+                cell_image = crop
                 native_crop = crop if text_scale is not None and text_scale < 1 else None
                 geometry = ((0, 0), (1, 1))
                 if text_scale is not None:
@@ -6385,6 +6391,12 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     lines_all.extend(result.lines)
                 if faint:
                     cell_flags.append("faint_ink_read")
+                line_sign = (bool(text.strip()) and not _LINE_FIGURE.match(text.strip())
+                             and cell_has_only_lines(cell_image, scale))
+                if line_sign and not _LINE_SIGN.match(text.strip()):
+                    # A divider the grid does not have, or a cell struck out with a pen: ink, but no such text.
+                    text, cell_crnn, line_sign = "", False, False
+                    cell_flags = [flag for flag in cell_flags if flag != "crnn_cell_read"]
                 if not text.strip():
                     empty += 1
                     cell_flags.append("ocr_empty_with_ink")
@@ -6454,6 +6466,18 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             doc.unread.append(Unread(scope="block", reason="table_cell_sign_unconfirmed", page=index,
                                                      bbox=cell_bbox.copy(),
                                                      detail=f"row {len(rows)}, column {len(out_row)}: the readings disagree on the sign: {named}"))
+                if line_sign and "table_cell_unconfirmed" not in cell_flags:
+                    cell_flags.append("table_cell_unconfirmed")
+                    doc.unread.append(Unread(scope="block", reason="table_cell_unconfirmed", page=index, bbox=cell_bbox.copy(),
+                                             detail=f"row {len(rows)}, column {len(out_row)}: a straight line across the cell, read as "
+                                                    "a sign; it can be a divider or a pen stroke"))
+                if (doc._crnn is not None and not cell_crnn and "table_cell_unconfirmed" not in cell_flags and _mark_like(text)
+                        and not time_up(doc)):  # out of time, the line reader saw no cell
+                    # Of a tick, a cross or a scribble Tesseract makes a sign or two; the line reader makes nothing of it.
+                    cell_flags.append("table_cell_unconfirmed")
+                    doc.unread.append(Unread(scope="block", reason="table_cell_unconfirmed", page=index, bbox=cell_bbox.copy(),
+                                             detail=f"row {len(rows)}, column {len(out_row)}: a sign or two that the line reader "
+                                                    "does not confirm; it can be a pen mark"))
                 if (_garbled_cell(text) and number_value(text) is None
                         and not any(f.startswith("number_read_") for f in cell_flags)):
                     # Letters and marks no table cell holds (letters and commas for an amount, ₪ fused with
@@ -6569,7 +6593,17 @@ CELL_HALF_READING = True
 # for an amount). Cells it matches are read wrong; cells read right do not match it.
 _GARBLED_CELL = re.compile(r"[=\]\[<>*+^~\\]|[ךםןףץ][\u05d0-\u05ea]|₪[\u05d0-\u05ea]|[\u05d0-\u05ea]₪|\d[\u05d0-\u05ea]{2,}|[\u05d0-\u05ea]{2,}\d|[\u05d0-\u05ea][.,/]+\d")
 CELL_HALF_MIN_CONFIDENCE = 85.0  # alone, without the other evidence below
+# What thin straight lines can truly be in a cell: a 1 or a dash, and with a doubt flag a thin letter or a bar.
+_LINE_FIGURE = re.compile(r"[\d\s\-–—−]+$")
+_LINE_SIGN = re.compile(r"[\d\s\-–—−_וןיIl|/\\]+$")
 _CELL_NUMBER_SHAPE = re.compile(r"^[\d.,/%₪\-]+$")
+
+
+def _mark_like(text):
+    """One or two characters, as OCR makes of a pen mark. Not figures, which short cells mostly hold and OCR reads well, nor
+    the dash and the two dots that tables print for "none" and "not available"."""
+    seen = "".join(text.split())
+    return 0 < len(seen) <= 2 and seen not in ("-", "–", "—", "−", "..") and not any(ch.isdigit() for ch in seen)
 
 
 def _prose_cell(text):
