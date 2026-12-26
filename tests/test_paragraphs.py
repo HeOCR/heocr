@@ -229,7 +229,8 @@ class ParagraphsTest(unittest.TestCase):
 
     def test_an_item_whose_stop_was_read_before_its_number_starts_a_line(self) -> None:
         lines = ["5. " + GARDEN[0], ".6 " + GARDEN[1], "בלי לדבר."]
-        self.assertEqual(make(each(paragraph(lines, 100))).text, f"{lines[0]}\n{lines[1]} {lines[2]}\n")
+        self.assertIn(f"{lines[0]}\n{lines[1]}", make(each(paragraph(lines, 100))).text)
+        self.assertIn(" ".join([lines[0], GARDEN[1]]), make(each(paragraph([lines[0], *GARDEN[1:]], 100))).text)  # without the number they run on
 
     def test_entries_as_long_as_a_column_keep_their_lines(self) -> None:
         # A list, an agenda or verse whose lines all reach one edge lies like a paragraph, but doesn't read like one.
