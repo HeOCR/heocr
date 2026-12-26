@@ -60,7 +60,7 @@ from heocr.pdf import numberflags, ocrfound, ocrretryfigures, ocrspots, regionte
 from heocr.pdf.across_columns import tables_without_columns
 from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
-from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
+from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, damaged_words, object_stats, stream_signals, text_signals
 from heocr.pdf.clip import hidden
 from heocr.pdf.fontdigits import DigitFont, DigitFonts, char_shape
 from heocr.pdf.frame import char_angle, frame_of
@@ -917,6 +917,32 @@ class LayerCheck:
         return out
 
 
+DAMAGED_WORDS_MIN = 3  # a hidden OCR layer with this many words that hold a stray sign ("עול%מות") is read again by OCR
+DAMAGED_AGREES = 0.9  # a layer whose sampled lines agree with our reading this well is right but for a few words: ...
+DAMAGED_LETTERS_KEPT, DAMAGED_LETTERS_KEPT_BAD = 0.9, 0.5  # ... our reading must have this share of its letters; a worse layer is padded with junk
+
+
+def _replace_damaged_layer(doc: Document, index: int, page, width, height, signals, text: PageText, flags, built: PageLines,
+                           damaged: int, check: LayerCheck) -> bool:
+    """Read by OCR a page whose hidden OCR layer has damaged words. That reading replaces the layer when it has at most half as
+    many of them, and enough letters read surely; otherwise nothing of it stays, and the layer is read as ever."""
+    if time_up(doc):
+        return False
+    lists = doc.blocks, doc.unread, doc.pages, doc.form_fields
+    first = [len(items) for items in lists]
+    _ocr_page(doc, index, page, width, height, "T4", dict(signals), text, flags + ["foreign_ocr_layer", "ocr_layer_damaged"])
+    blocks = doc.blocks[first[0]:]
+    read = "\n".join(block.text if block.kind != "table" else "\n".join(cell.text for row in block.cells for cell in row) for block in blocks)
+    share = DAMAGED_LETTERS_KEPT if check.agreement >= DAMAGED_AGREES else DAMAGED_LETTERS_KEPT_BAD
+    letters = sum(_letters_digits(line.text) for line in built.lines)
+    if (len(doc.pages) == first[2] + 1 and doc.pages[-1].route == "ocr" and 2 * damaged_words(read) <= damaged
+            and _sure_letters(blocks) >= share * letters):
+        return True
+    for items, count in zip(lists, first):
+        del items[count:]
+    return False
+
+
 def _check_ocr_layer(doc: Document, page, built: PageLines) -> LayerCheck | None:
     """A second reading of an invisible OCR layer.
 
@@ -1767,6 +1793,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         page_class, flags = "T4", [f for f in flags if f not in ("text_layer_is_ocr", "ocr_layer_numbers_and_codes")] + ["foreign_ocr_layer"]
     if forced:
         flags = flags + ["ocr_forced"]  # the user asked for OCR: the layer is neither checked nor read
+    check = None
     if "text_layer_is_ocr" in flags and page_class in ("T1", "T2") and not forced:
         # An invisible layer over a full-page image is someone's OCR. A second reading of a few of
         # its lines tells whether the two agree; when they do not, the layer is replaced only when
@@ -1809,6 +1836,15 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         text.rotated -= placed
         rotated_read = sum(1 for b in rotated_blocks for ch in b.text if not ch.isspace() and not unicodedata.combining(ch))
     _report_side_losses(doc, index, text, flags)
+    if "text_layer_is_ocr" in flags and page_class in ("T1", "T2") and not forced:
+        damaged = damaged_words("\n".join(line.text for line in built.lines))
+        if damaged >= DAMAGED_WORDS_MIN:
+            signals["ocr_layer_damaged_words"] = damaged
+            if check is not None and _replace_damaged_layer(doc, index, page, width, height, signals, text, flags, built, damaged, check):
+                return
+            flags.append("ocr_layer_damaged_kept")
+            doc.unread.append(Unread(scope="page", reason="ocr_layer_damaged", page=index,
+                                     detail=f"words of the hidden OCR layer with signs no Hebrew word has: {damaged}"))
     if page_class == "empty":
         doc.pages.append(
             Page(index, width, height, "empty", "none", signals, {"chars_total": 0, "chars_read": 0, "status": "nothing_to_read"}, flags)
