@@ -2,16 +2,17 @@
 
 from io import BytesIO
 import os
+import random
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 import heocr
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord, Tesseract
-from heocr.pdf.ocrpixel import recover_pixel_lines, uncovered_lines, without_pale
+from heocr.pdf.ocrpixel import _foreground, recover_pixel_lines, uncovered_lines, without_pale
 from tests.synth.pdf import PdfPage, make_pdf
 from tests.test_ocr import FAKE
 
@@ -35,6 +36,17 @@ def paint(draw, top, slant=0, ink=10):
 
 
 class PixelLineTest(unittest.TestCase):
+    def test_ink_is_told_from_paper_as_pillows_own_filters_tell_it(self):
+        noise = random.Random(1)
+        for width, height, window in ((1, 1, 5), (3, 40, 5), (40, 3, 25), (61, 47, 11), (64, 50, 13), (30, 30, 1)):
+            page = Image.frombytes("L", (width, height), noise.randbytes(width * height))
+            paper = page
+            for smallest in (ImageFilter.MaxFilter(3), ImageFilter.MinFilter(3)):
+                for _ in range(window // 2):
+                    paper = paper.filter(smallest)
+            with self.subTest(size=page.size, window=window):
+                self.assertEqual(_foreground(page, window).tobytes(), ImageChops.subtract(paper, page).tobytes())
+
     def setUp(self):
         self.native = [line("החצר מוארת בבוקר", (230, 230, 550, 248)),
                        line("השער פתוח בערב", (230, 300, 550, 318))]

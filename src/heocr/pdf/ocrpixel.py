@@ -9,6 +9,7 @@ import re
 from statistics import mean, median
 from types import SimpleNamespace
 
+import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from heocr.ocr.regions import paper_level
@@ -44,11 +45,25 @@ def _intersects(a, b):
 
 
 def _foreground(gray, window):
-    background = gray
-    for smallest in (ImageFilter.MaxFilter(3), ImageFilter.MinFilter(3)):
-        for _ in range(window // 2):  # the same as one filter as wide as the window, whose time grows with its area
-            background = background.filter(smallest)
-    return ImageChops.subtract(background, gray)
+    """How much darker each pixel is than the paper around it: the page closed by a square as wide as ``window``."""
+    background = np.asarray(gray)
+    if not background.size:
+        return gray.copy()
+    for darker in (np.maximum, np.minimum):
+        for axis in (0, 1):  # a square is a row of columns
+            background = _widest(background, window // 2, axis, darker)
+    return ImageChops.subtract(Image.fromarray(background), gray)
+
+
+def _widest(levels, reach, axis, pick):
+    """``pick`` of every pixel and its neighbours up to ``reach`` away along ``axis``. The window is doubled until it is wide enough."""
+    levels = np.moveaxis(np.pad(levels, [(reach, reach) if i == axis else (0, 0) for i in (0, 1)], mode="edge"), axis, 0)
+    wide, full = 1, 2 * reach + 1
+    while wide < full:
+        step = min(wide, full - wide)
+        levels = pick(levels[:-step], levels[step:])
+        wide += step
+    return np.ascontiguousarray(np.moveaxis(levels, 0, axis))
 
 
 def _mask(gray, native, typical, *, preview_size=THUMBNAIL):
