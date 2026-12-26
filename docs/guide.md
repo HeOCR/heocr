@@ -1202,6 +1202,8 @@ Some lines keep Tesseract's text because the model cannot write them: lines with
 
 Where the figures of the two readings differ, the output has the model's. The block, or the table cell, gets the flag `number_readers_differ`, and `checks.number_readings` of the block or table gives both: `first` is Tesseract's, `second` the model's (`second_model` is `crnn`), each with the confidence of its least sure part from 0 to 100, and the line's `bbox`. Only the figures that differ are listed, and a side that has none is an empty string. Two readings that agree can still both be wrong.
 
+A line that holds only one figure with a sign before it ("+17°C", "-3.5%", "± 0.4") gets its sign from the ink on the page, and the model reads the figure without it. A plus or minus before a bare whole number is left as it was read: "18+" and "+18" look the same in a Hebrew line. Signs inside a sentence are not checked this way.
+
 The cells of tables without rules are read too (flag `crnn_cell_read`). Where the model sees nothing, the block says `crnn_empty_line`. Tesseract's line stays there if Tesseract was at least 60% sure of it; otherwise it is dirt or a rule read as letters, and goes.
 
 With a line model, a page that reads badly is still tried at its other turns and read once more plainly, as without one. A photograph, and a page whose tables came out misread, are read piece by piece as without one: Tesseract reads the pieces and finds the order, the line model then reads each piece as it was photographed, and the same lines keep Tesseract's text.
