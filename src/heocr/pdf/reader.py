@@ -5780,6 +5780,17 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if split_crops:
             flags = flags + ["ocr_gutter_reread"]
             signals["ocr_gutter_reread"] = split_crops
+    if (doc._rtl and doc.options.get("repairs", True) and getattr(numbers, "lang", "") == "eng" and numbers is not engine
+            and not (doc._handwriting or page_failed or historical or _line_model_reads(doc) or time_up(doc))):
+        from heocr.ocr import list_numbers
+
+        try:
+            hanging = list_numbers.read(gray, untabled.lines, numbers, stop=lambda: time_up(doc))
+        except OcrUnavailable:
+            hanging = 0  # the lines are as they were
+        if hanging:
+            flags = flags + ["ocr_list_numbers_read"]
+            signals["ocr_list_numbers_read"] = hanging
     read = _ocr_blocks(doc, index, engine, untabled, scale, form_tables=form_tables, margin_page=margin_page,
                        line_records=line_records, places=places)
     with points.boxes(doc.blocks[first:]):
