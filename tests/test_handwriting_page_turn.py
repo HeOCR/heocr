@@ -206,23 +206,25 @@ class SmallLookTest(unittest.TestCase):
         self.assertLess(time.process_time() - started, .6 * once)  # three times one segmentation before
 
     def test_the_turn_check_costs_less_than_one_segmentation(self):
-        class Busy(TurnSegmenter):
-            """Finds nothing, and takes the processor's time in the shares the real one does."""
-
-            def work(self, seconds):
-                started = time.process_time()
-                while time.process_time() - started < seconds:
-                    pass
+        """Counted, not timed: beside the real work on the page, a stand-in's time says how fast the machine is."""
+        class Counted(TurnSegmenter):
+            """Finds nothing, and adds up what it was asked for: one segmentation is 1, a small look the tenth the real one takes."""
+            cost = 0.0
 
             def segment(self, image):
-                self.work(1.5)
+                self.cost += 1
                 return []
 
             def lines_across(self, image, share):
-                self.work(.15)
+                self.cost += .1
                 return 0
 
-        self.limit(Busy(), short_list())
+        segmenter = Counted()
+        with (patch("heocr.ocr.orientation.lines_run_across", return_value=False),
+              patch("heocr.ocr.pieces.detector_for", return_value=None)):
+            self.assertEqual(hp.segmenter_turn(heocr.Document("", 0, "png", "invented"), page_reader(segmenter, InkReader()), short_list()), 0)
+        self.assertGreater(segmenter.cost, 0)
+        self.assertLess(segmenter.cost, .6)  # three segmentations before
 
     @unittest.skipUnless(os.environ.get("HEOCR_TURN_SEGMENTER"), "HEOCR_TURN_SEGMENTER names no segmenter file")
     def test_the_turn_check_with_the_real_segmenter_costs_less_than_one_segmentation(self):
