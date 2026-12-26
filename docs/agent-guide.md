@@ -31,6 +31,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `no_text` | Reader found no text; inspect the input before assuming it is blank. |
 | `page_limit_reached`, `time_limit_reached` | Processing stopped at a limit; inspect `unread` and rerun with an appropriate limit. |
 | `ocr_call_failed` | One or more OCR calls failed or timed out; inspect `unread` and retry. |
+| `tesseract_unavailable` | OCR was needed and Tesseract is not installed or does not start. Install it, or give its path, and rerun. |
 | `bundled_model_unavailable`, `routed_model_unavailable` | The requested or auto-selected model was unavailable. OCR falls back to stock Tesseract when installed. Inspect model provenance before comparing results. |
 | `numbers_not_checked` | Number checking could not be completed; verify numbers independently. |
 | `numbers_read_with_main_model` | The separate number model was unavailable; check numbers independently. |
