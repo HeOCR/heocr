@@ -1,6 +1,7 @@
 """Raised footnote numbers of a scan (heocr.ocr.note_marks): drawn letters and numbers, and scripted readers."""
 
 import unittest
+import unittest.mock
 from unittest import mock
 
 from PIL import Image, ImageDraw, ImageFont
@@ -106,6 +107,14 @@ class NoteMarksTest(unittest.TestCase):
         line.words.append(OcrWord("14", [368.0, 96.0, 398.0, 122.0], 90.0))
         self.assertEqual(note_marks.read(image, [line], Scripted("14"), Scripted("נפתח", lang="heb")), 0)
         self.assertEqual([w.text for w in line.words], ["הגן", "נפתח", "14"])
+
+    def test_a_longer_number_the_page_read_is_not_cut(self):
+        for found in ("3", "7"):
+            image, line = page([FIRST, SECOND], [("37", 370, 96)])
+            line.words.append(OcrWord("37", [368.0, 96.0, 398.0, 122.0], 90.0))
+            with unittest.mock.patch.object(note_marks, "_agreed", lambda mark, readings, found=found: found):
+                self.assertEqual(note_marks.read(image, [line], Scripted("37"), Scripted("נפתח", lang="heb")), 0)
+            self.assertEqual([w.text for w in line.words], ["הגן", "נפתח", "37"])
 
     def test_a_question_mark_in_a_latin_word_stays(self):
         image, line = page([("Matter?,", 400, "HHHHHH"), ("Does", 200, "HHHH")], [("2", 400 + WIDTH + 4, 96)])

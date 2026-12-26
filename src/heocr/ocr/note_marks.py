@@ -291,6 +291,9 @@ def _put(line: OcrLine, mark: Mark, word: OcrWord, side: str, text: str) -> bool
         return False  # in the middle of a word: a formula
     if alone and _numbers(alone[0].text) == mark.text:
         return False  # read already
+    if alone and re.fullmatch(r"\d+", alone[0].text) and len(alone[0].text) > len(mark.text) and (
+            alone[0].text.startswith(mark.text) or alone[0].text.endswith(mark.text)):
+        return False  # the page read more of its digits
     own = None if alone and not _over(word, mark) else _reread(word, text, follows)
     if own is None:
         if _over(word, mark):
