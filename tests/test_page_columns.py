@@ -95,6 +95,17 @@ class FindTest(unittest.TestCase):
                 self.assertIsNotNone(columns)
                 self.assertTrue(above <= columns.top * 1400 <= ROWS[0] and last - 4 <= columns.bottom * 1400 <= below + 4, columns)
 
+    def test_a_heading_over_both_columns(self):
+        """A word space of it stands in the gap, which then seems to begin above the heading: it is not cut in two."""
+        def sheet_with(*heading):
+            image = sheet(head=False)
+            for x0, x1 in heading:
+                print_word(ImageDraw.Draw(image), x0, x1, 180)
+            return image
+
+        self.assertGreater(page_columns.find(sheet_with((400, 494), (506, 600))).top * 1400, 188)
+        self.assertLess(page_columns.find(sheet_with((60, 480), (520, 940))).top * 1400, 180)  # a line of each column
+
     def test_what_is_no_page_of_two_columns(self):
         def across(draw, x0, x1, y):
             words(draw, 60, 940, y)

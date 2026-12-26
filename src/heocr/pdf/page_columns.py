@@ -28,6 +28,9 @@ FULL_LINES = 7  # of running text in the two columns
 FULL_LINES_RULED = 2  # the same where a ruling over one column stops at the gap
 LOOSE, ONE_ROW, MOST_LOOSE = 1.1, 1.8, 3  # line heights of white across both columns before a row that belongs to the page and not to a
 # column, such as its number and title; how high that row is; how many there are at the head and at the foot
+CROSSING, MOST_CROSSING = 0.6, 3  # of the white that every other row leaves at the gap: rows that leave less go across it, with a word
+# space in the gap; how many there may be
+CENTRED = 0.12  # of the width of the two columns: a heading over both leaves this much free at either side, a column's line does not
 THIN = 0.4  # line heights: a lower row is a ruling, and goes with a row close to it
 FAR, MARK = 4, 9  # line heights of white before the outermost of them, and how high it may be then: a stamp or a mark in the corner
 RULING_REACH = 0.012  # of the page's height: a ruling this near the gap's end that goes on across it closes a table
@@ -84,7 +87,7 @@ def find(image) -> Columns | None:
     if best is None:
         return None
     (x, top, bottom, start, end), tilt, level = best
-    top, bottom = _without_loose_rows(level[:, start:end], round(x) - start, top, bottom)
+    top, bottom = _own_rows(level[:, start:end], round(x) - start, top, bottom)
     return Columns(x / width, tilt / width, top / height, bottom / height)
 
 
@@ -196,10 +199,11 @@ def _full_lines(column, tallest: float) -> tuple[int, int]:
     return full, rulings
 
 
-def _without_loose_rows(ink, middle: int, top: int, bottom: int) -> tuple[int, int]:
-    """The columns' top and bottom without the rows above and below them that both share: the gap runs on between a page's number at
-    one side and its title at the other, and past a mark in the page's corner. The lines of two columns seldom leave white across
-    both, and little where they do. ``ink`` is of the two columns, parted at ``middle``."""
+def _own_rows(ink, middle: int, top: int, bottom: int) -> tuple[int, int]:
+    """The columns' top and bottom without the rows that belong to the page: a heading over both that has a word space in the gap, and
+    the rows above and below that stand apart from both, as where the gap runs on between a page's number at one side and its title
+    at the other, and past a mark in the page's corner. The lines of two columns seldom leave white across both, and little where
+    they do. ``ink`` is of the two columns, parted at ``middle``."""
     level = max((_slanted(ink, tilt) for tilt in TILTS), key=lambda ink: len(_runs(ink.any(1), 3)))  # a sheet not laid straight
     inside = level[top:bottom]
     line = float(np.median([b - a for side in (inside[:, :middle], inside[:, middle:]) for a, b in _runs(side.any(1), 3)]))
@@ -210,9 +214,11 @@ def _without_loose_rows(ink, middle: int, top: int, bottom: int) -> tuple[int, i
         else:
             rows.append((a, b))
     rows = [(a, b) for a, b in rows if b > top and a < bottom and b - a >= THIN * line]  # nor is dirt a row
+    top, bottom = _uncrossed(level, middle, top, bottom, rows)
+    rows = [(a, b) for a, b in rows if b > top and a < bottom]
     for foot in (True, False):
         for step in range(MOST_LOOSE):
-            if len(rows) <= ROWS:
+            if len(rows) <= ROWS // 2:
                 break
             (a, b), (c, d) = rows[-2:] if foot else rows[:2]
             high, white = (d - c if foot else b - a) / line, (c - b) / line
@@ -222,6 +228,21 @@ def _without_loose_rows(ink, middle: int, top: int, bottom: int) -> tuple[int, i
             top, bottom = (top, min(bottom, cut)) if foot else (max(top, cut), bottom)
             rows.pop(-1 if foot else 0)
     return top, bottom
+
+
+def _uncrossed(ink, middle: int, top: int, bottom: int, rows) -> tuple[int, int]:
+    """The tallest part of the gap that no row goes across."""
+    whites, inner = [], []
+    for a, b in rows:
+        printed = ink[a:b].any(0)
+        before, after = np.flatnonzero(printed[:middle]), np.flatnonzero(printed[middle:])
+        whites.append(int(middle - before[-1] + after[0]) if len(before) and len(after) else None)
+        inner.append(whites[-1] is not None and min(before[0], len(printed) - middle - 1 - after[-1]) >= CENTRED * len(printed))
+    known = sorted(white for white in whites if white is not None)
+    least = max((known[k] for k in range(1, MOST_CROSSING + 1) if len(known) > k + ROWS // 2 and known[k - 1] < CROSSING * known[k]), default=0)
+    across = [row for row, white, centred in zip(rows, whites, inner) if centred and white < least]
+    ends = [(top, 0)] + across + [(bottom, bottom)]
+    return max(((low[1] if low in across else top, high[0]) for low, high in zip(ends, ends[1:])), key=lambda part: part[1] - part[0])
 
 
 def _slanted(ink, tilt: int):
