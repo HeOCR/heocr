@@ -54,11 +54,12 @@ class GuardedRouteTest(unittest.TestCase):
         def text(n, confidence):
             return Block("text", "א" * n, ocr={"mean_confidence": confidence})
 
+        page = SimpleNamespace(signals={})
         for blocks in ([Block("table")], [Block("text", "דוגמה")], [text(100, 76)],
                        [text(60, 90), text(40, 5)]):
-            self.assertTrue(_guarded_print(blocks, ruled=True))
-        self.assertTrue(_guarded_print([text(100, 51)], ruled=False))
-        self.assertFalse(_guarded_print([text(10, 95), text(90, 20)], ruled=True))
+            self.assertTrue(_guarded_print(page, blocks, ruled=True))
+        self.assertTrue(_guarded_print(page, [text(100, 51)], ruled=False))
+        self.assertFalse(_guarded_print(page, [text(10, 95), text(90, 20)], ruled=True))
 
     def test_geometry_and_lines_are_both_required(self):
         doc, _, _ = self.route(score=2.0)

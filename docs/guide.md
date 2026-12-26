@@ -74,6 +74,8 @@ curl -L -o ~/tessdata/eng.traineddata https://github.com/tesseract-ocr/tessdata_
 export TESSDATA_PREFIX=~/tessdata
 ```
 
+conda-forge's `tesseract` package also ships `tessdata_fast`'s `heb`. The opt-in tests that read scanned tables need `tessdata_best`'s, and skip without it.
+
 To check, run `tesseract --list-langs`: it should list `eng` and `heb`. heocr records the models it used, each with its sha256, in the record's `producer.components`.
 
 ### LibreOffice
@@ -572,7 +574,9 @@ page reading.
 The same option links a heading left at the very bottom of a page to the
 paragraph that opens the next page (`checks.heading_continuation`, flag
 `heading_continuation`), so a reader of the JSON knows which heading that
-paragraph belongs to. Both blocks stay where they are; see [the record](record.md#blocks).
+paragraph belongs to. In a PDF's own text only a line that looks like a heading
+is linked: one that is larger, bold or in another colour, compared with the
+paragraph's first line. Both blocks stay where they are; see [the record](record.md#blocks).
 
 ### Learned tables extra
 
@@ -950,6 +954,7 @@ print(doc.text)
 **Paragraphs from OCR and PDF text layers.** Tesseract often reads each printed line as a paragraph of its own, or a whole column as one, so the record's blocks and lines follow the printed lines. A PDF's text layer has no paragraphs either: the reader starts a new block only at a wider gap, so a column whose paragraphs are set apart by an indent alone is one block. The text, Markdown and Word views join the lines of running text into paragraphs, from the boxes the record keeps (`heocr.paragraphs`). The record itself is the same either way. Plain text sets a joined paragraph apart with an empty line; Word writes it as one paragraph.
 
 - A line stays on its own line unless everything says that it runs on: it is a long line of running text, it reaches the edge that other lines of its column reach (or the next word would not have fitted), and the next line lies right below it, starts at the same edge and is of the same size. The joined lines must also read as running text: a comma or another mark inside a line, and a sentence that ends. The first line of a paragraph may be indented, and the lines of a list item may start after its marker.
+- Where every paragraph of a column opens with the same first-line indent and ends a sentence, a paragraph starts at each indent and its lines stay together, also when they keep their own line breaks (short paragraphs, or the stanzas of a poem).
 - So headings, table cells, rows of figures, forms, lists, addresses, signatures and verse keep their lines, and so does a paragraph when there is doubt: a line break too many is easy to see, a wrong join is not. A very narrow column, or a paragraph with no other full line near it, can stay unjoined.
 - A sentence that is not finished goes on in the next column or page when both have full lines of running text. It stays with the page it began on. A table (a `table` block) always ends the paragraph.
 - A hyphen at the end of a line is kept, and the next line follows it with no space: `מחש-` and `בון` give `מחש-בון`. It is dropped only when the word without it is written elsewhere in the document and the word with it is not. The maqaf (־) is never dropped.
@@ -1094,7 +1099,7 @@ The [`heocr regress`](release-regress.md) subcommand has its own result codes.
 
 heocr reads ordinary scans by default with its own line reader, `heocr-reader-modern-v1.1` (16.9 MB, included in the wheel; up to 0.4.24 it was v1.0). Tesseract lays out the page and finds the lines, the reader reads each one. Tesseract's text stays where the reader is unsure, sees nothing, or can't write what is printed. Lines that are mostly in Latin letters stay Tesseract's too, except for product codes, mail addresses and temperatures in them. In Hebrew lines the reader gives the letters and digits, and signs such as +, #, &, @ and / come from Tesseract.
 
-It reads eligible full-page OCR on image files and PDFs with the default modern model. `--ocr-model auto` uses the matching reader after selecting a page model. Text already supplied by a PDF text layer remains on the text-layer route.
+It reads eligible full-page OCR on image files and PDFs with the default modern model. On a phone photo it reads each piece of a line that the photo reader found; Tesseract keeps a photo's order, and keeps the whole-page reading that a doubtful photo also gets. A photo of pointed print is read by the pointed line reader as before. `--ocr-model auto` uses the matching reader after selecting a page model. Text already supplied by a PDF text layer remains on the text-layer route.
 
 **Old, pointed and literary print** has a line reader of its own, `heocr-reader-print-v1.1` (16.6 MB, an int8 copy of v1.0 that reads the same), in the release wheel since 0.4.10. `heocr --download-model old-print` (or `modern-literature`, `pointed`) fetches the kind's 5.7 MB Tesseract model. In Python: `for name in heocr.models.files_for("old-print"): heocr.models.download(name)`. It then reads the lines whenever you name the kind of print with `--ocr-model old-print`, `modern-literature` or `pointed`, and the Tesseract model of that kind keeps the lines the reader is unsure of. It also reads pages that look like photos, because scans of yellowed paper do. Without it (an install from the GitHub repository), the bundled modern line reader reads old print in its place (document flag `modern_line_reader_for_print`; better than Tesseract alone, not as good as its own reader), and Tesseract reads literary and pointed print alone (the modern reader writes no vowel marks). The command line then says once how to get the reader (`heocr --download-model heocr_lines_print`), and the document is flagged `print_line_reader_unavailable`.
 
@@ -1109,7 +1114,7 @@ Set `HF_HUB_OFFLINE=1` to prevent automatic model downloads. A document time lim
 - **To turn it off:** `--no-ocr-line-reader`, or `ocr_line_reader=False` in Python.
 - **Time:** on one core of an Apple M4 the modern line reader added about 0.5 to 1 second per scan page in local timing (one gazette page took 4.7 seconds with it and 3.9 seconds with it off).
 - **In the record:** blocks it read have the engine `crnn`, and `producer` names the file with its SHA-256. Its flags are those of any line model, described below.
-- **Small things** that Tesseract's reading of the line tells are taken from it: a samekh read as a zero, spaces, slashes, the bar between two fields, "<" and ">". Near a number the reader gives the digits, and Tesseract gives the plus or minus, the percent and currency signs and the side of the unit. A number whose plus or minus the two read differently is flagged.
+- **Small things** that Tesseract's reading of the line tells are taken from it: a samekh read as a zero, spaces, slashes, the bar between two fields, "<" and ">". Near a number the reader gives the digits, and Tesseract gives the plus or minus, the percent and currency signs and the side of the unit. A number whose plus or minus the two read differently is flagged. In a table cell, a full stop or question mark at the end of a line is kept too, where Tesseract is at least 80% sure of it and both read the same last Hebrew word.
 - **Numbers:** where the two readings of a number differ, the output has the reader's. The block or cell is flagged `number_readers_differ`, and `checks.number_readings` has both, with the sign if that's what differs. Check these numbers against the page.
 - **Words:** where the reader is unsure of a letter in a Hebrew word (under 90%) and Tesseract is at least 70% sure of a word that differs in one or two letters, Tesseract's word is taken. This holds for running text without niqqud, not for table cells.
 
@@ -1200,6 +1205,8 @@ Some lines keep Tesseract's text because the model cannot write them: lines with
 
 Where the figures of the two readings differ, the output has the model's. The block, or the table cell, gets the flag `number_readers_differ`, and `checks.number_readings` of the block or table gives both: `first` is Tesseract's, `second` the model's (`second_model` is `crnn`), each with the confidence of its least sure part from 0 to 100, and the line's `bbox`. Only the figures that differ are listed, and a side that has none is an empty string. Two readings that agree can still both be wrong.
 
+A line that holds only one figure with a sign before it ("+17°C", "-3.5%", "± 0.4") gets its sign from the ink on the page, and the model reads the figure without it. A plus or minus before a bare whole number is left as it was read: "18+" and "+18" look the same in a Hebrew line. Signs inside a sentence are not checked this way.
+
 The cells of tables without rules are read too (flag `crnn_cell_read`). Where the model sees nothing, the block says `crnn_empty_line`. Tesseract's line stays there if Tesseract was at least 60% sure of it; otherwise it is dirt or a rule read as letters, and goes.
 
 With a line model, a page that reads badly is still tried at its other turns and read once more plainly, as without one. A photograph, and a page whose tables came out misread, are read piece by piece as without one: Tesseract reads the pieces and finds the order, the line model then reads each piece as it was photographed, and the same lines keep Tesseract's text.
@@ -1256,6 +1263,10 @@ For scanned Hebrew gazettes, heocr moves a detached outer-margin
 page number after the imprint and closing text when the imprint is recognized on the same row. It is on by default since 0.4.9; `--no-ocr-official-order` (Python `ocr_official_order=False`) turns it off.
 Pages it reorders carry `ocr_official_folio_order`. The recognized text and boxes are preserved. Pages with tables
 or aligned rows of numbers keep their order.
+
+The same option reads the whole row at the foot of a scanned or photographed Hebrew page last: a title or date with the page number
+at the other side, clear of all the text above it. On a page of two columns the title would otherwise end the first column.
+These pages carry `ocr_page_foot_last`.
 
 Wrapped-row recovery handles a scanned table row that spans several printed lines between two horizontal rules. When aligned headings and gaps establish the columns, the reader groups the existing OCR words into cells. The page signal `ocr_wrapped_rule_tables` counts recovered tables, and each carries the block flag `ocr_wrapped_rule_body`. It is on by default since 0.4.9; `--no-ocr-wrapped-rule-tables` (Python `ocr_wrapped_rule_tables=False`) turns it off.
 
@@ -1813,6 +1824,7 @@ A stamp over a name joins its letters, and OCR misreads the line or drops it. On
 - A confident reading of the same complete multi-line paragraph replaces its weak first reading in place (block flag `ocr_stamp_text_reconciled`).
 - A word under such ink that was not read surely is listed in the page's signal `ocr_under_stamps`, and its block has the flag `covered_by_stamp`. Check such words and figures against the page.
 - Ink as dark as the print, such as a black pen or anything on a black-and-white scan or fax, cannot be told from it and stays.
+- A full-page sheet of numbers is read in the same way: the ink goes before heocr looks for the sheet's columns.
 - `--ocr-under-stamps off` (`ocr_under_stamps=False`) turns it off. Photographs are not covered.
 - A page in thin, light print, or whose own print is pale in places (worn toner, a faint copy), is left alone, except for coloured ink.
 
@@ -1853,7 +1865,7 @@ It runs on image files and on PDF pages read by OCR, not on photos. A page with 
 
 ### Pages on their side or on their head
 
-A half-turned scan or photo reads as noise, and one on its side reads as noise or as lines standing on end that cannot be laid out. `heocr` reads each page as it stands; when that reading is poor, it reads the page at its four quarter turns too and takes a turn only when its lines lie flat and it reads far better. The page is then read again that way, with its tables. A photo read piece by piece is turned sooner, from its pieces and the look of a few of its lines (see above), and goes through these readings only when it still reads badly. A page that reads well costs nothing extra; one that reads badly at every turn costs four more readings and stays as it was. The page has the flag `ocr_page_turned` and the signal `ocr_page_turn_degrees`, and every box is in the page's own coordinates.
+A half-turned scan or photo reads as noise, and one on its side reads as noise or as lines standing on end that cannot be laid out. `heocr` reads each page as it stands; when that reading is poor, it reads the page at its three other quarter turns too and takes a turn only when its lines lie flat and it reads far better. The page is then read again that way, with its tables. A photo read piece by piece is turned sooner, from its pieces and the look of a few of its lines (see above), and goes through these readings only when it still reads badly. A page that reads well costs nothing extra; one that reads badly at every turn costs three more readings (four when the first reading was of a straightened page or one without its tables) and stays as it was. The page has the flag `ocr_page_turned` and the signal `ocr_page_turn_degrees`, and every box is in the page's own coordinates.
 
 It applies to page segmentation mode 3 (the default) and the ordinary readers. `--no-ocr-try-turns` (`ocr_try_turns=False`) disables this general retry. `--ocr-try-turns` (`ocr_try_turns=True`) adds the turns to the opt-in readers and layouts too.
 
@@ -1884,6 +1896,11 @@ Above the numeric body the reader can merge consecutive centered titles, combine
 wrapped labels and fit parent and child labels separated by a rule. The body keeps its
 column assignments. Joining wrapped labels can move the first body row. Check the
 result against the scan, especially sparse headings, missing columns and totals.
+
+OCR can read a sign or a digit, such as `₪`, `:` or `2`, in a leftover bit of a ruling line.
+The reader drops such a word from the table when its box is as thin as the line and no
+print of its own, such as a dash or a letter, lies there. Dashes, longer words and signs read together with a real word stay. The table's
+`ocr.thin_words_dropped` gives the number of dropped words.
 
 Look for `ocr_numeric_grid`, `ocr_numeric_lattice` and `ocr_numeric_headers` on the page
 and table to see which steps succeeded. The lattice digest is recorded without a file
@@ -1952,7 +1969,7 @@ replacements are flagged `latin_from_second_reading` on the affected block.
 - **Where heocr keeps files:** downloaded models in the model cache (`HEOCR_MODELS`, else `~/.cache/heocr/models`); the tessdata folder each HeOCR Tesseract model runs from (the model and a copy of the installation's `configs`), made once per model, in `HEOCR_TESSDATA_CACHE`, else `~/.cache/heocr/tessdata` (both under `$XDG_CACHE_HOME` when it is set, `%LOCALAPPDATA%\heocr` on Windows). The tessdata cache is safe to delete when no heocr process is running; it is made again as needed. Versions before 0.4.16 left a `heocr-tessdata-*` folder in the system's temporary folder for every call instead; those can be deleted.
 - **A tessdata folder of your own** (`TESSDATA_PREFIX`) must hold the `configs` folder of your Tesseract installation, not only models. Without `configs/tsv` Tesseract exits with code 0 but writes no TSV. With a stock model, each page is then flagged `ocr_failed`; with a HeOCR model, the OCR route is unavailable (`ocr_route_unavailable`). The `unread` detail names `configs/tsv`.
 - **Checking an integration:** pass your made-up test page through `heocr` and check, in the record, `heocr.validate(record) == []`; the pages' `route`, `coverage.status` and `unread` (`partial` and `unread` mean something is known to be missing; `read` or `ocr` is no guarantee that nothing is, as OCR can drop text without noticing); the document flags (`bundled_model_unavailable` or `routed_model_unavailable` mean another model read it); and the model that read it, `producer.components["tesseract:lang"]`, with its hash in `producer.components["tesseract:<lang>.traineddata"]`, written as `sha256:<64 hex digits>`. Checksum options (`phone_model_sha256`, `crnn_sha256`, the handwriting and specialist pins) accept the digits with or without that prefix.
-- **A page you expected text from is empty:** look at `unread` and at the page's `class` and `route`. `ocr_route_unavailable` means Tesseract or its `heb` model was not found. A page that OCR read and got no text from has the page flag `ocr_found_no_text`. Check that flag: the command still exits with 0.
+- **A page you expected text from is empty:** look at `unread` and at the page's `class` and `route`. `ocr_route_unavailable` means Tesseract or its `heb` model was not found. A page that OCR read and got no text from has the page flag `ocr_found_no_text`. Check that flag: the command still exits with 0. When OCR could not start and the document has no text at all, the command says so, also with `-q`, and exits with 1; when Tesseract itself is the cause, the document flag is `tesseract_unavailable`.
 - **A photo comes out empty or garbled:** two experimental options may help. Both are off by default, and neither is measured on a held-out set yet, so compare the result with the page.
   - `--ocr-retry-empty` (`ocr_retry_empty=True`) reads a page again when the first reading has no word. The second reading uses Tesseract's local (Sauvola) threshold instead of one level for the whole page. It applies to page segmentation mode 3 (the default) and not to pages read through a table grid.
   - Either option's reading is kept only if its words' confidence averages at least 50. This guards against words read out of textures and blank sheets. The floor was set on made-up pages and the gap it relies on is narrow: on some made-up textures it still let words through, so it can't promise there is no noise.

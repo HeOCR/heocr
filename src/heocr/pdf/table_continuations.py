@@ -2,11 +2,13 @@
 (a form's question / answer / comment table), by the same columns at the same places. Also link a heading left at the
 very bottom of a page to the prose that starts the next page."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
+from contextlib import closing
+import ctypes
 import re
 import unicodedata
 
-from heocr.contract import Block, Document, Page
+from heocr.contract import Block, Document, Page, time_up
 from heocr.table_export import table_grid
 
 
@@ -351,7 +353,70 @@ def _opens_section(block: Block) -> bool:
             or (block.kind == "list_item" and NUMBERED.match(f"{block.label or ''} ") is not None))
 
 
-def _mark_headings(doc: Document, pages: dict, blocks: dict) -> None:
+ALIGNED = .12  # of the page width: how far a heading's reading edge, or its middle, can be from its paragraph's
+LARGER = 1.1  # times the size of other letters: larger print
+MOSTLY = .9  # of a line's letters
+
+
+def _in_place(heading: Block, prose: Block, left: Page, right: Page) -> bool:
+    """The heading stands where its paragraph's column does: both start at about the same place, or it is centred over it."""
+    edge = 0 if heading.direction == "ltr" else 2
+    (a, b), (c, d) = [(block.bbox[0] / page.width, block.bbox[2] / page.width) for block, page in ((heading, left), (prose, right))]
+    start = abs(a - c) if edge == 0 else abs(b - d)
+    return min(start, abs((a + b) - (c + d)) / 2) <= ALIGNED
+
+
+def _print_of(raw, page, box: list) -> tuple[bool, float, tuple] | None:
+    """How the letters in this box are drawn: (bold, size, colour), each as most of them are."""
+    from heocr.pdf.frame import frame_of
+    from heocr.pdf.tagged_headings import _look
+
+    frame, looks = frame_of(page), []
+    with closing(page.get_textpage()) as text:
+        left, right, bottom, top = (ctypes.c_double() for _ in range(4))
+        for index in range(text.count_chars()):
+            if (chr(raw.FPDFText_GetUnicode(text.raw, index)).isspace()
+                    or not raw.FPDFText_GetCharBox(text.raw, index, left, right, bottom, top)):
+                continue
+            x0, y0, x1, y1 = frame.box(left.value, bottom.value, right.value, top.value)
+            if box[0] - 1 <= (x0 + x1) / 2 <= box[2] + 1 and box[1] <= (y0 + y1) / 2 <= box[3]:
+                looks.append(_look(raw, text, index))
+    if not looks:
+        return None
+    return (sum(bold for bold, _, _ in looks) >= MOSTLY * len(looks),
+            Counter(round(size, 1) for _, size, _ in looks).most_common(1)[0][0],
+            Counter(colour for _, _, colour in looks).most_common(1)[0][0])
+
+
+def _stands_out(body: bytes, heading: Block, prose: Block) -> bool:
+    """In a PDF's own text a heading looks like one beside the first line it opens: it is larger, bold where that line
+    is not, or of another colour, and that line does not look more like a heading than it does. A date on a cover, the
+    source under a chart or a page number fails this: the next page then opens with a title, or with letters like its own."""
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as raw
+
+    from heocr.pdf.pdfium_lock import PDFIUM
+    from heocr.pdf.tagged_headings import _other_colour
+
+    first = min((line.bbox for line in prose.lines or [] if line.bbox), key=lambda box: box[1], default=prose.bbox)
+    try:
+        with PDFIUM, closing(pdfium.PdfDocument(body)) as pdf:
+            with closing(pdf[heading.page]) as page:
+                title = _print_of(raw, page, heading.bbox)
+            with closing(pdf[prose.page]) as page:
+                opening = _print_of(raw, page, first)
+    except pdfium.PdfiumError:
+        return False
+    if title is None or opening is None:
+        return False
+    larger, smaller = title[1] >= LARGER * opening[1], opening[1] >= LARGER * title[1]
+    bolder, lighter = title[0] and not opening[0], opening[0] and not title[0]
+    if (smaller and not bolder) or (lighter and not larger):
+        return False
+    return larger or bolder or heading.kind == "heading" or _other_colour(title[2], opening[2])
+
+
+def _mark_headings(doc: Document, pages: dict, blocks: dict, body: bytes | None) -> None:
     """Link a heading at the very bottom of a page to the prose that opens the next page.
 
     Missing a link is better than a wrong one, so each side needs evidence:
@@ -361,7 +426,9 @@ def _mark_headings(doc: Document, pages: dict, blocks: dict) -> None:
       form are (``SET_OFF``), on a page that is not a table of contents;
     - the prose is the next page's highest content block, a paragraph or list item that starts in its top fifth, that
       does not open a section of its own (a heading, "Topic 3: ...", "3.") and that shares its lines with no other
-      block, as a table row's cells do.
+      block, as a table row's cells do;
+    - the heading stands where the prose's column does (``_in_place``), and in a PDF's own text it also looks like a
+      heading beside the prose's first line (``_stands_out``). A scan tells nothing sure about its letters' size or weight.
 
     A question cut by the page break, an answer under a heading, or a contents entry followed by the first topic is
     left unlinked. Both blocks keep their place and text; the link is in ``checks.heading_continuation``."""
@@ -380,8 +447,14 @@ def _mark_headings(doc: Document, pages: dict, blocks: dict) -> None:
             continue
         if (prose.kind not in {"text", "list_item"} or prose.bbox[1] > .20 * right.height
                 or any(b is not prose and b.bbox[1] < prose.bbox[3] - 2 for b in above)
-                or _opens_section(prose) or _side_by_side(prose, above, .5 * _line_height(prose))):
+                or _opens_section(prose) or _side_by_side(prose, above, .5 * _line_height(prose))
+                or not _in_place(heading, prose, left, right)):
             continue
+        if body is not None and heading.source == prose.source == "text_layer":
+            if time_up(doc):
+                return
+            if not _stands_out(body, heading, prose):
+                continue
         group = f"heading-p{index + 1}"
         for part, block in enumerate((heading, prose)):
             block.checks = {**(block.checks or {}), "heading_continuation": {"group": group, "part": part}}
@@ -418,8 +491,9 @@ def _scan_links(pages: dict, blocks: dict, links: list) -> list:
     return links
 
 
-def mark(doc: Document) -> None:
-    """Attach stable group/part metadata, keeping physical table blocks as read; link page-bottom headings."""
+def mark(doc: Document, body: bytes | None = None) -> None:
+    """Attach stable group/part metadata, keeping physical table blocks as read; link page-bottom headings. ``body`` is
+    the PDF's bytes, where the document is one."""
     if len(doc.pages) < 2:
         return
     pages = {p.index: p for p in doc.pages if p.width > 0 and p.height > 0}
@@ -427,7 +501,7 @@ def mark(doc: Document) -> None:
     for block in doc.blocks:
         if block.page in pages:
             blocks[block.page].append(block)
-    _mark_headings(doc, pages, blocks)
+    _mark_headings(doc, pages, blocks, body)
     if not any(b.kind == "table" for b in doc.blocks):
         return
     links = []

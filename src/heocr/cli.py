@@ -14,6 +14,7 @@ from heocr.contract import MAX_PAGES
 from heocr.handwriting import HandwritingConfig
 from heocr.handwriting_page import SEGMENTERS as HW_PAGE_SEGMENTERS, HandwritingPageConfig
 from heocr.models import missing_readers
+from heocr.ocr import unavailable_reason
 from heocr.ocr.convention import CONVENTIONS
 from heocr.ocr.phone_profile import PHONE_PROFILES
 from heocr.ocr.routes import (
@@ -510,7 +511,7 @@ def _main(argv: list[str] | None = None) -> int:
     for _, output in outputs:
         if output is not None and any(_same_file(output, path) for path in inputs):
             parser.error(f"the output {output} is one of the input files; write it elsewhere")
-    status, pointed_hint_shown, table_hint_shown = 0, False, False
+    status, pointed_hint_shown, table_hint_shown, tesseract_hint_shown = 0, False, False, False
     csv_written: dict[str, str] = {}  # table file (one file on a case-blind disk) -> the input it came from
     for name, output in outputs:
         try:
@@ -673,7 +674,15 @@ def _main(argv: list[str] | None = None) -> int:
             print(f"heocr: {where}{exc}", file=sys.stderr)
             status = 1
             continue
-        # A missing OCR model changes the results, so it is reported even with --quiet.
+        # OCR that could not start changes the results, so it is reported even with --quiet.
+        if "tesseract_unavailable" in doc.flags and not tesseract_hint_shown:
+            tesseract_hint_shown = True  # once, however many files
+            print(_tesseract_warning(doc), file=sys.stderr)
+        if not args.no_ocr and _ocr_never_started(doc):
+            print(f"heocr: {name + ': ' if len(outputs) > 1 else ''}nothing was read, because OCR could not start "
+                  f"({unavailable_reason(doc)})", file=sys.stderr)
+            status = 1
+        # A missing OCR model changes them too.
         for line in _model_warnings(doc):
             print(line, file=sys.stderr)
         if "photo_detector_unavailable" in doc.flags:
@@ -756,8 +765,26 @@ def _csv(doc, output: "Path | None", name: str, written: dict[str, str]) -> "str
     return "\r\n".join(to_csv(block) for block in found)
 
 
+def _tesseract_warning(doc) -> str:
+    """What is missing when Tesseract is not here or does not start, and how to install it on this system."""
+    install = {
+        "darwin": "Install it with Homebrew: brew install tesseract tesseract-lang.",
+        "win32": "Install it from https://github.com/UB-Mannheim/tesseract/wiki, with Hebrew ticked under the additional languages.",
+    }.get(sys.platform, "On Debian and Ubuntu: sudo apt install tesseract-ocr tesseract-ocr-heb tesseract-ocr-eng.")
+    return (f"heocr: warning: Tesseract, which heocr needs for scans and photos, could not be used ({unavailable_reason(doc)}). "
+            f"{install} If it is installed already, give its path with --tesseract or HEOCR_TESSERACT.")
+
+
+def _ocr_never_started(doc) -> bool:
+    """Whether the document has no text at all and OCR, which it needed, could not start."""
+    needed = "tesseract_unavailable" in doc.flags or any(item.reason == "ocr_route_unavailable" for item in doc.unread)
+    return needed and not doc.text.strip()
+
+
 def _model_warnings(doc) -> list[str]:
     """Warnings when a local OCR model was unavailable and another model read instead."""
+    if "tesseract_unavailable" in doc.flags:
+        return []  # no model reads without Tesseract; its own warning says so
     if "phone_model_fallback" in doc.flags:
         return ["heocr: warning: Modern v1 is unavailable. The phone profile used Modern Documents."]
     if "bundled_model_unavailable" not in doc.flags and "routed_model_unavailable" not in doc.flags:

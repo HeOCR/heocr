@@ -43,6 +43,33 @@ def page(rows, *, banner=True, xs=XS, shift=0.0, shade=None, over=()):
     return make_pdf([PdfPage(lines=lines + list(over), invisible=True, rasters=[(0, 0, 595, 842, image)])])
 
 
+def two_grids(small, *, xs=XS, top=180, row=28, crossing=False, banner=False):
+    """The light grid of ``page`` with a smaller one above it, whose rows are lower than a ruling's least length and whose
+    column lines stop at its row line."""
+    from PIL import Image, ImageDraw
+
+    image = Image.new("L", (px(595), px(842)), 255)
+    draw = ImageDraw.Draw(image)
+    if banner:
+        draw.rectangle([0, 0, image.width, image.height // 6], fill=150)
+    lines = []
+    for rows, x_lines, y0, high in ((small, xs, top, row), (FULL, XS, TOP, ROW)):
+        for r in range(len(rows) + 1):
+            draw.line([px(x_lines[0]), px(y0 + r * high), px(x_lines[-1]), px(y0 + r * high)], fill=FAINT, width=1)
+        for i, x in enumerate(x_lines):
+            for r in range(len(rows)):
+                gap = 1 if y0 == top and 0 < i < len(x_lines) - 1 else 0  # a point of paper around the row line
+                draw.line([px(x), px(y0 + r * high + gap), px(x), px(y0 + (r + 1) * high - gap)], fill=FAINT, width=1)
+        for r, texts in enumerate(rows):
+            for c, text in enumerate(texts):
+                if text is not None:
+                    right = x_lines[c + 1] - 10 + (25 if crossing and y0 == top else 0)
+                    base = y0 + r * high + high * .6
+                    lines.append(TextLine(text, right, 842 - base, size=10))
+                    draw.rectangle([px(right - 25), px(base - 8), px(right), px(base)], fill=60)
+    return make_pdf([PdfPage(lines=lines, invisible=True, rasters=[(0, 0, 595, 842, image)])])
+
+
 def read(pdf):
     doc = heocr.extract(pdf, ocr=False)
     assert "text_layer_is_ocr" in doc.pages[0].flags
@@ -125,6 +152,28 @@ class LightGridTest(unittest.TestCase):
         _, tables = read(page(FULL, banner=False))
         self.assertEqual(len(tables), 1)
         self.assertNotIn("table_light_grid", tables[0].flags)
+
+    def test_a_small_light_grid_with_the_columns_of_another_is_a_table(self) -> None:
+        small = [[None, "כן", "שולחן"], [None, "25", "כיסא"]]
+        for banner in (False, True):  # the larger grid is found as a faint one, or as a light one its text confirms
+            doc, tables = read(two_grids(small, banner=banner))
+            self.assertEqual(len(tables), 2)
+            self.assert_cells(tables[0], small)
+            self.assertIn("table_light_grid", tables[0].flags)
+            self.assertIn("table_faint_sibling", tables[0].flags)
+            self.assert_cells(tables[1], FULL)
+            self.assertNotIn("table_faint_sibling", tables[1].flags)
+            self.assertEqual("table_light_grid" in tables[1].flags, banner)
+            self.assertNotIn("table_grid_unresolved", doc.pages[0].flags)
+
+    def test_a_small_light_grid_with_other_columns_or_with_text_across_its_lines_is_not(self) -> None:
+        small = [[None, "כן", "שולחן"], [None, "25", "כיסא"]]
+        for pdf in (two_grids(small, xs=[60, 150, 300, 540]), two_grids(small, crossing=True),
+                    two_grids([[None, None, "שולחן"], [None, None, "כיסא"]])):
+            _, tables = read(pdf)
+            self.assertEqual(len(tables), 1)
+            self.assert_cells(tables[0], FULL)
+
 
 
 if __name__ == "__main__":

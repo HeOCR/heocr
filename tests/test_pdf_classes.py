@@ -103,6 +103,26 @@ class PageClassTest(unittest.TestCase):
         latin = dict(record.signals, latin_word_letters=40, latin_word_share=0.6)
         self.assertEqual(classify(latin), ("T4", ["foreign_ocr_layer"]))
 
+    def test_a_poor_ocr_layer_written_backwards_is_not_read(self) -> None:
+        # Fewer than FINAL_START_RATE of the words start with a final letter, but none ends with one. Text invented.
+        lines = ["הספר הזה עמד על שולחן גדול ליד הקיר בבית"] * 6
+        backwards = [" ".join(word[::-1] for word in line.split()) for line in lines]
+        page = PdfPage(lines=lines_block(backwards), invisible=True, images=FULL_PAGE)
+        doc, record = self.assertClass(page, "T4", "foreign_ocr_layer")
+        self.assertIn("reversed_after_line_building", record.flags)
+        self.assertLess(record.signals["final_start_rate"], 0.15)
+        self.assertEqual((record.signals["final_start_words"], record.signals["final_end_words"]), (6, 0))
+        self.assertEqual((doc.blocks, doc.unread[0].reason), ([], "ocr_route_unavailable"))
+        right, _ = self.assertClass(PdfPage(lines=lines_block(lines), invisible=True, images=FULL_PAGE), "T1", "text_layer_is_ocr")
+        self.assertEqual(right.blocks[0].lines[0].text, lines[0])
+
+    def test_a_few_misread_final_letters_are_no_backwards_layer(self) -> None:
+        # OCR reads a letter at a word's start as a final one now and then; the ends of the words still say which way it runs.
+        lines = ["ךספר הזה עמד על שולחן גדול ליד הקיר בבית"] * 6
+        self.assertClass(PdfPage(lines=lines_block(lines), invisible=True, images=FULL_PAGE), "T1", "text_layer_is_ocr")
+        self.assertClass(PdfPage(lines=lines_block(["ךספר הזה עמד על כיסא גדול ליד הקיר בבית"] * 4), invisible=True, images=FULL_PAGE),
+                         "T1", "text_layer_is_ocr")
+
     def test_hebrew_ocr_layer_is_read_and_flagged(self) -> None:
         page = PdfPage(lines=lines_block(HEBREW), invisible=True, images=FULL_PAGE)
         doc, _ = self.assertClass(page, "T1", "text_layer_is_ocr")

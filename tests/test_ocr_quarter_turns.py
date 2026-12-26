@@ -32,6 +32,12 @@ def reading(box=(60, 90, 200, 120), count=12, confidence=92.0):
 JUNK = reading(count=30, confidence=25.0)
 
 
+def reading_engine():
+    engine = mock.Mock(lang="heb", psm=3, hebrew_page=None)
+    engine.recognize.side_effect = lambda *_, **__: reading()
+    return engine
+
+
 class BoxTest(unittest.TestCase):
     def test_a_box_read_after_each_turn_maps_back(self):
         page = upright_page()
@@ -254,7 +260,7 @@ class ReaderTest(unittest.TestCase):
         (block,) = doc.blocks
         for got, want in zip(block.lines[0].bbox, found):
             self.assertAlmostEqual(got, want * 72 / 300, delta=0.1)
-        self.assertEqual(engine.recognize.call_count, 5)  # read, tried at four turns (as it stands again), the chosen one reused
+        self.assertEqual(engine.recognize.call_count, 4)  # read, tried at the three other turns, the chosen one reused
 
     def test_with_straightening_the_straightened_reading_is_not_read_again(self):
         engine_calls = []
@@ -317,6 +323,33 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual([b.to_dict(0) for b in on.blocks], [b.to_dict(0) for b in off.blocks])
         self.assertEqual([p.to_dict() for p in on.pages], [p.to_dict() for p in off.pages])
         self.assertEqual([u.to_dict() for u in on.unread], [u.to_dict() for u in off.unread])
+
+    def test_the_page_as_it_stands_is_read_once_when_its_other_turns_are_tried(self):
+        seen = []
+
+        def answer(image):
+            seen.append((image.size, image.tobytes()))
+            return JUNK
+
+        self.extract(answer, upright_page())
+        self.assertEqual((len(seen), len(set(seen))), (4, 4))
+
+    def test_a_reading_of_another_image_or_by_another_model_is_not_taken_for_the_pages(self):
+        from types import SimpleNamespace
+
+        engine, page = reading_engine(), upright_page()
+        doc = SimpleNamespace(_hw_kept=None, _first_reading=None)
+        result = reader._whole_page(doc, engine, page, 300)
+        kept = reader._first_reading(doc, engine, page.copy(), 300)
+        self.assertEqual(kept, result)
+        self.assertIsNot(kept.lines[0], result.lines[0])  # what is done to the page's lines does not reach it
+        self.assertIsNone(reader._first_reading(doc, engine, orientation.turned(page, 180), 300))
+        self.assertIsNone(reader._first_reading(doc, engine, page, 200))
+        engine.lang = "another"
+        self.assertIsNone(reader._first_reading(doc, engine, page, 300))
+        engine.lang, engine.hebrew_page = "heb", True  # a crop read before the page said so: ``best_turn`` would not know it
+        reader._whole_page(doc, engine, page, 300)
+        self.assertIsNone(reader._first_reading(doc, engine, page, 300))
 
     def test_by_default_an_opt_in_reader_keeps_its_page(self):
         page, answer = self.upside_down()

@@ -9,11 +9,14 @@ import re
 import unicodedata
 from collections import Counter
 from difflib import SequenceMatcher
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
+from PIL import Image
+
 from heocr.models import pin_sha256
-from heocr.ocr.bidi import logical_left_to_right, logical_with_order
+from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
 from heocr.ocr.settle import SURE, digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
 from heocr.progress import counted
@@ -76,6 +79,7 @@ UNSURE_LETTER = 0.90  # a word whose least sure letter is under this may give wa
 SURE_WORD = 70.0  # Tesseract's confidence from which its word is taken there
 _LATIN_WORD = re.compile(r"[0-9A-Za-z][0-9A-Za-z.,:/\-]*")
 EMPTY_LINE_SURE = 60.0  # Tesseract's confidence in a line the model saw nothing in: of 777 such words on open scans 20 were printed
+END_MARK_SURE = 80.0  # ... in a full stop or question mark the model left out at the end of a table cell's line
 NIQQUD_LINE = 3  # marks in Tesseract's line: fewer are specks, and the line counts as printed without niqqud
 
 
@@ -191,6 +195,7 @@ class LineReading(NamedTuple):
     scored: str | None = None
     unsure: frozenset[str] = frozenset()  # its Hebrew words with a letter under ``UNSURE_LETTER``
     signs: tuple[str, str] = ("", "")  # Tesseract's numbers and the model's where only a sign or a separator differs
+    quoted: str | None = None  # ``text`` in its other order, where a gershayim or geresh beside Latin letters may be a quotation mark
 
 
 def _slash_between_words(text: str, first: str, words) -> str:
@@ -206,9 +211,61 @@ def _slash_between_words(text: str, first: str, words) -> str:
     return text
 
 
-def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True) -> LineReading:
+def _with_end_mark(text: str, first: str, words) -> str:
+    """The line with the full stop or question mark Tesseract is sure of at its end, where the model read that last Hebrew word
+    letter for letter and no mark after it."""
+    seen, now = first.split(), text.split()
+    if not seen or not now or seen[-1] != now[-1] + seen[-1][-1] or not re.search("[א-ת].*[^.?!…][.?]$", seen[-1] if len(seen[-1]) > 2 else ""):
+        return text
+    sure = next((confidence for word, confidence in reversed(words) if word == seen[-1]), None)
+    return text + seen[-1][-1] if sure is not None and sure >= END_MARK_SURE else text
+
+
+def _lone_quote(text: str) -> bool:
+    """Does a quotation mark (a gershayim or a geresh too, but none of an abbreviation) stand without its partner?"""
+    opened = False
+    for match in re.finditer("[\"'“”„‟‘’‚‛״׳]", text):
+        before, after = text[:match.start()][-1:], text[match.end():][:1]
+        if before.isalnum() and after.isalnum() or not opened and match[0] in "'׳" and "א" <= before <= "ת":  # צה״ל, עמ׳
+            continue
+        opens = (not before or before.isspace() or before in "([{") and bool(after.strip())
+        if opens == opened:
+            return True
+        opened = opens
+    return opened
+
+
+_NUMBER_LIST = re.compile(r"[\d,;. ]+")
+
+
+def _right_to_left_list(seen: str, first: str) -> bool:
+    """Whether a line of numbers, as it looks from the left, is a list that starts at the right: each comma of ``1 ,5 ,12`` stands
+    against the number at its right. Tesseract reads such a line from the left, so its order says nothing. One comma that
+    Tesseract has inside an amount (``12,500``) is no list."""
+    commas = len(re.findall(r"\d +[,;](?=\d)", seen))
+    if not commas or not _NUMBER_LIST.fullmatch(seen) or re.search(r"\d[,;] +\d", seen):
+        return False
+    return commas > 1 or not re.search(r"\d,\d{3}(?!\d)", first)
+
+
+def _goes_on_from_english(k: int, texts, boxes, cells=None) -> bool:
+    """Whether line ``k`` stands right under an English line, or under numbers that do: a list of numbers there goes on from the
+    left, however its commas stand. ``cells`` says which cell each line is in; only lines of one cell count."""
+    while True:
+        x0, y0, x1, y1 = boxes[k]
+        above = [j for j, (left, top, right, bottom) in enumerate(boxes)
+                 if j != k and (cells is None or cells[j] == cells[k]) and texts[j].strip() and top < y0
+                 and bottom <= (y0 + y1) / 2 and y0 - bottom < y1 - y0 and left < x1 and x0 < right]
+        if not above:
+            return False
+        k = max(above, key=lambda j: boxes[j][3])
+        if not _NUMBER_LIST.fullmatch(texts[k]):
+            return bool(re.search("[A-Za-z]{2}", texts[k])) and not re.search("[א-ת]", texts[k])
+
+
+def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True, english_above=None) -> LineReading:
     """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction, and
-    with its look-alikes settled by it."""
+    with its look-alikes settled by it. ``english_above`` is called to ask whether the line goes on from an English one."""
     if not first.strip():
         return reading
     reading = reading._replace(text=settle_look_alikes(reading.text, first), left=reading.left and settle_look_alikes(reading.left, first))
@@ -216,9 +273,12 @@ def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: b
     def near(text):
         return SequenceMatcher(None, first, text, autojunk=False).ratio()
 
+    if reading.quoted and _lone_quote(reading.text) and near(quoted := settle_look_alikes(reading.quoted, first)) > near(reading.text):
+        reading = reading._replace(text=quoted)
     if reading.left is not None and reading.left != reading.text:
         english = re.search("[A-Za-z]{2}", reading.left) and not re.search("[א-ת]", reading.left + first)
-        if english or near(reading.left) > near(reading.text):
+        if english or near(reading.left) > near(reading.text) and not (
+                _right_to_left_list(reading.left, first) and not (english_above and english_above())):
             reading = reading._replace(text=reading.left)
     signs = signed(first), signed(reading.text)
     if sorted(signs[0]) == sorted(signs[1]):
@@ -234,6 +294,38 @@ def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: b
     if gone and not (signs[0] or signs[1]):  # "A+" for the model's "A4", which is a size of paper too: nothing else would tell
         signs = instead, gone
     return reading._replace(text=text, signs=tuple(map(" ".join, signs)))
+
+
+LISTED = 3  # numbers with a comma and a space after them, at least, in a line that lists numbers
+_LISTED_NUMBER = re.compile(r"(?<![\d.])(?<!\d,)\d+(?=,\s+\d|\s+,\d)")
+_COMMA_BETWEEN = re.compile(r"\d\s*,\s*(?=\d)")
+_JOINED_NUMBERS = re.compile(r"(?<![\d./:-])(?<!\d,)\d+(?:,\d+)+(?![\d/:-]|[.,]\d)")
+
+
+def may_join_numbers(text: str) -> bool:
+    """Whether the line lists numbers and has two or more of them without a space between. An amount, "12,345", is no list."""
+    return len(_COMMA_BETWEEN.findall(text)) >= LISTED and _JOINED_NUMBERS.search(text) is not None
+
+
+def numbers_apart(text: str, other: str) -> str:
+    """The model's line with the numbers of a list apart. It can miss the narrow space after a comma. "11, 12" of a Hebrew line,
+    where 11 stands at the right, then comes out as one number, "12,11". Where ``other``, the table cells' model on the same
+    line, has the same numbers apart, they are written as there."""
+    if len(_LISTED_NUMBER.findall(other)) < LISTED:
+        return text
+
+    def apart(match):
+        numbers = match[0].split(",")
+        if re.search(rf"(?<![\d,]){match[0]}(?![\d,]*\d)", other):  # one number there too
+            return match[0]
+        found = []
+        for order in (numbers[::-1], numbers):
+            commas = [re.findall(rf"(?<!\d){left}(\s*,\s*){right}(?!\d)", other) for left, right in zip(order, order[1:])]
+            if all(commas) and all(comma.strip() != comma for pair in commas for comma in pair):
+                found.append(order[0] + "".join(pair[0] + number for pair, number in zip(commas, order[1:])))
+        return found[0] if len(found) == 1 else match[0]
+
+    return _JOINED_NUMBERS.sub(apart, text)
 
 
 def _settles_words(reader) -> bool:
@@ -276,7 +368,7 @@ def number_reading(words, text: str, reading: LineReading, bbox) -> dict:
         return {"first": reading.signs[0], "second": reading.signs[1], "first_confidence": None, "second_confidence": None,
                 "second_model": "crnn", "bbox": [round(v, 2) for v in bbox], "used": False}
     sure_first = [confidence for figure, confidence in tesseract_figures(words) if figure in only_first]
-    named = [" ".join(filter(None, [*((only - Counter(sign.lstrip("+-") for sign in signs.split())).elements()), signs]))  # "-17", and not "17 -17"
+    named = [" ".join(filter(None, [*((only - Counter(sign.lstrip("+-±") for sign in signs.split())).elements()), signs]))  # "-17", and not "17 -17"
              for only, signs in zip((only_first, only_second), reading.signs)]
     return {"first": named[0], "second": named[1],
             "first_confidence": round(min(sure_first), 1) if sure_first else None,
@@ -360,6 +452,7 @@ class CrnnReader:
             raise ValueError("CRNN needs the optional heocr[crnn] dependencies") from exc
 
         options = ort.SessionOptions()
+        options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
         try:
@@ -463,8 +556,14 @@ class CrnnReader:
         left = logical_left_to_right(characters)
         if self.canonical_marks:
             left = _canonical_mark_order(left, list(range(len(left))))[0]
-        return LineReading(samekh_in_words(self._output_logical(characters)[0]), found,
-                           samekh_in_words(left), confidence, words, scored, unsure)
+        text = samekh_in_words(self._output_logical(characters)[0])
+        quoted = None
+        if ("״" in characters or "׳" in characters) and re.search("[A-Za-z]", characters):
+            quoted = logical_with_plain_quotes(characters)
+            if self.canonical_marks:
+                quoted = _canonical_mark_order(quoted, list(range(len(quoted))))[0]
+            quoted = samekh_in_words(quoted)
+        return LineReading(text, found, samekh_in_words(left), confidence, words, scored, unsure, quoted=None if quoted == text else quoted)
 
     def _words(self, tokens, probabilities, visual: str, alternatives: bool) -> tuple[str, list[dict]]:
         """The model's own text, before any repair, and its words with their scores."""
@@ -844,6 +943,28 @@ def constrained_marks(first: str, frames, alphabet) -> MarkDecoding:
     return MarkDecoding(pointing.text, line, len(pointing.marks), True)
 
 
+def _marks_again(reading: LineReading | None, frames, alphabet) -> LineReading | None:
+    """A pointed line's reading with its marks read from the ``frames`` of another cut of the line. It stays as it was where it
+    has no marks, holds two directions, or the frames do not carry its letters."""
+    if reading is None or reading.left not in (None, reading.text) or (letters := _strip_marks(reading.text)) == reading.text:
+        return reading
+    marked = constrained_marks(letters, frames, alphabet)
+    if not marked.taken:
+        return reading
+    text = _with_unwritten(marked.text, reading.text)
+    return reading._replace(text=text, left=reading.left and text)
+
+
+def _with_unwritten(marked: str, before: str) -> str:
+    """``marked``, with the marks of ``before`` (the same letters) on each letter it has none on: it writes only the marks it
+    is sure of."""
+    new, old = _clusters(marked), _clusters(before)
+    if len(new) != len(old):
+        return marked
+    return "".join(before[first:last] if end - start == 1 else marked[start:end]
+                   for (start, end), (first, last) in zip(new, old, strict=True))
+
+
 # ``doc.options["crnn"]["pointed_letters"]``, or else the environment variable HEOCR_POINTED_LETTERS (neither is in the CLI:
 # for DEV arms), is "arbitrate" (the default, arm CA), "keep" (arm C: the pointed reader never changes a letter) or "union"
 # (arm CU: C, plus on pages where the probe found marks the modern line reader's own dagesh, ``union_dagesh``). With
@@ -866,6 +987,19 @@ def pointed_letters(doc) -> str:
 
     mode = (doc.options.get("crnn") or {}).get("pointed_letters") or os.environ.get("HEOCR_POINTED_LETTERS")
     return mode if mode in POINTED_LETTERS else POINTED_LETTERS[0]
+
+
+def pointed_room(doc) -> bool | str:
+    """Which of a photo's lines have their marks read from a second cut with more room below (``pieces.POINTED_BELOW``): none
+    (False), all (True) or only those whose own cut goes through ink ("cut", ``pieces.cut_through``). From
+    ``doc.options["crnn"]["pointed_room"]``, or else the environment variable HEOCR_POINTED_ROOM at 1 or cut (neither is in the
+    CLI: for DEV arms). None by default: both helped a lot on photos of two books. On other pointed photos "cut" changed no
+    figure, and all lines did not help."""
+    import os
+
+    asked = (getattr(doc, "options", None) or {}).get("crnn") or {}
+    mode = asked["pointed_room"] if "pointed_room" in asked else {"1": True, "cut": "cut"}.get(os.environ.get("HEOCR_POINTED_ROOM"))
+    return mode if mode is True or mode == "cut" else False
 
 
 def _letters(text: str) -> str:
@@ -924,25 +1058,34 @@ def union_dagesh(text: str, modern: str | None) -> tuple[str, int]:
     return (out, len(add)) if _strip_marks(out) == _strip_marks(text) else (text, 0)
 
 
-def marks_onto(pointed, crops, texts, sure=None, *, arbitrate=False, modern=None, count=lambda total: {}) -> tuple[list[str], dict]:
+def marks_onto(pointed, crops, texts, sure=None, *, arbitrate=False, modern=None, roomy=None, count=lambda total: {}) -> tuple[list[str], dict]:
     """``constrained_marks`` for each line: its text (the first reading where nothing was taken), and the counts. With
     ``arbitrate``, the pointed reader's own reading where ``arbitrated`` against ``sure``, each line's first confidence.
-    With ``modern``, each line's modern line reader's reading (or None), its dagesh too (``union_dagesh``). ``count(total)`` is
-    ``heocr.progress.counted`` of the document: each time the lines are read is told of."""
+    With ``modern``, each line's modern line reader's reading (or None), its dagesh too (``union_dagesh``). With ``roomy``, the
+    lines cut with more room below, every mark is read there, and the letters still from ``crops``: they are read worse where
+    they fill less of the image. A line that is None in ``roomy`` is read as without it. ``count(total)`` is ``heocr.progress.counted`` of the document: each time the lines are read is
+    told of."""
     crops, texts = list(crops), list(texts)
-    frames = pointed.frames_many(crops, convention_evidence=texts, **count(len(crops))) if texts else []
-    decoded = [constrained_marks(text, line, pointed.alphabet) for text, line in zip(texts, frames, strict=True)]
+    roomy = [None] * len(crops) if roomy is None else list(roomy)
+    letters, seconds, chosen = list(texts), [], []
+    if arbitrate and texts:
+        seconds = pointed.read_many(crops, alternatives=False, convention_evidence=texts, **count(len(crops)))
+        chosen = [i for i, (text, first, second) in enumerate(zip(texts, sure or [None] * len(texts), seconds, strict=True))
+                  if arbitrated(pointed, text, first, second)]
+        for i in chosen:
+            if roomy[i] is not None:
+                letters[i] = _strip_marks(seconds[i].text)
+    cuts = [own if more is None else more for own, more in zip(crops, roomy, strict=True)]
+    frames = pointed.frames_many(cuts, convention_evidence=texts, **count(len(crops))) if texts else []
+    decoded = [constrained_marks(text, line, pointed.alphabet) for text, line in zip(letters, frames, strict=True)]
     scores = [d.score for d in decoded if d.score is not None]
     taken = sum(d.taken for d in decoded)
     out = [d.text for d in decoded]
     counts = {"lines_constrained": taken, "lines_left": len(decoded) - taken, "marks_added": sum(d.marks for d in decoded),
               "mean_align": round(sum(scores) / len(scores), 4) if scores else None}
     if arbitrate and texts:
-        seconds = pointed.read_many(crops, alternatives=False, convention_evidence=texts, **count(len(crops)))
-        chosen = [i for i, (text, first, second) in enumerate(zip(texts, sure or [None] * len(texts), seconds, strict=True))
-                  if arbitrated(pointed, text, first, second)]
         for i in chosen:
-            out[i] = seconds[i].text
+            out[i] = _with_unwritten(out[i], seconds[i].text) if roomy[i] is not None and decoded[i].taken else seconds[i].text
         counts["lines_arbitrated"] = len(chosen)
     if modern is not None:
         added = [union_dagesh(text, other) for text, other in zip(out, modern, strict=True)]
@@ -1074,9 +1217,10 @@ def _modern_readings(doc, crops, texts) -> list[str | None]:
     return [None if reading is None else reading.text for reading in reader.read_many(crops, alternatives=False, **counted(doc, len(crops)))]
 
 
-def pointed_page(doc, crop, texts, sure=None) -> tuple[list[str], dict | None]:
+def pointed_page(doc, crop, texts, sure=None, roomy=None) -> tuple[list[str], dict | None]:
     """The page probe, then where marks appear every line's marks from the pointed model's frames (``marks_onto``). ``sure``:
-    each line's first confidence (0-1 or None), for "arbitrate" only. Returns each line's text (the first reading
+    each line's first confidence (0-1 or None), for "arbitrate" only. ``roomy(i)``: line i's image with more room below, for
+    the marks alone (``marks_onto``). Returns each line's text (the first reading
     where nothing changed) and the page signal (None where nothing ran)."""
     texts = list(texts)
     probed = probe_page(doc, crop, texts)
@@ -1086,7 +1230,7 @@ def pointed_page(doc, crop, texts, sure=None) -> tuple[list[str], dict | None]:
     mode, crops = pointed_letters(doc), [crop(i) for i in range(len(texts))]
     modern = _modern_readings(doc, crops, texts) if mode == "union" else None
     out, counts = marks_onto(pointed, crops, texts, sure, arbitrate=mode == "arbitrate", modern=modern,
-                             count=lambda total: counted(doc, total))
+                             roomy=[roomy(i) for i in range(len(texts))] if roomy else None, count=lambda total: counted(doc, total))
     signal.update(lines=len(texts), **counts)
     _reread_flag(doc, texts, out)
     return out, signal
@@ -1095,8 +1239,8 @@ def pointed_page(doc, crop, texts, sure=None) -> tuple[list[str], dict | None]:
 def pointed_pieces(doc, image, pieces, read) -> tuple[list, dict | None]:
     """``pointed_page`` on a photo read piece by piece by Tesseract alone (the default model): the first reading is
     Tesseract's line. Each cut is the one ``read_pieces`` gives the line model: the piece straightened and level as
-    photographed, since a piece's box is not a straight crop of the photo (it may lean or bend). Returns ``read`` with the
-    marks added, and the page signal."""
+    photographed, since a piece's box is not a straight crop of the photo (it may lean or bend). With ``pointed_room`` the
+    marks are read from a second cut. Returns ``read`` with the marks added, and the page signal."""
     from dataclasses import replace
     from statistics import median
 
@@ -1108,12 +1252,19 @@ def pointed_pieces(doc, image, pieces, read) -> tuple[list, dict | None]:
     gray = image.convert("L")
     paper = int(median(gray.resize((32, 32)).tobytes()))
 
-    def crop(k):
+    def crop(k, below=0.0):
         i = read[k][1]
-        return found.cut(gray, pieces[i], found._near(pieces, i), paper)[0]
+        return found.cut(gray, pieces[i], found._near(pieces, i), paper, below)[0]
+
+    wanted = pointed_room(doc)
+
+    def room(k):
+        more = crop(k, found.POINTED_BELOW)
+        return more if wanted is True or found.cut_through(more, crop(k).height, pieces[read[k][1]]) else None
 
     texts, signal = pointed_page(doc, crop, [line.text for line, _ in read],
-                                 [sum(line.confidences) / len(line.confidences) / 100 if line.confidences else None for line, _ in read])
+                                 [sum(line.confidences) / len(line.confidences) / 100 if line.confidences else None for line, _ in read],
+                                 roomy=room if wanted else None)
     if signal is None:
         return read, None
     out = []
@@ -1155,8 +1306,44 @@ def pointed_blocks(doc, blocks, image, scale: float) -> tuple[int, dict | None]:
     return _set_line_texts((*lines[k], text) for k, text in zip(keep, texts, strict=True) if not lines[k][1]._inserted), signal
 
 
-def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None) -> int:
-    """Read the existing prose boxes in order. Return the change in character count."""
+SIGNED_LINE = 10  # times its height: a wider line holds more than one short figure
+_MEASURED = re.compile(r"\d+(?:[.,]\d+)?(?:°[CF]?|[%₪$€£])|\d+[.,]\d{1,2}|(?P<bare>\d+)")
+
+
+def signed_figures(reader, crops, texts, **options) -> dict[int, LineReading]:
+    """The lines that hold one figure with a sign before it, by their place in ``crops``. The model saw few signs in training:
+    a plus it drops, or writes as a 4 or a minus, and "±" lowers its confidence until the whole line is refused and
+    Tesseract's "1790" stays for "+17°C". So the sign is told by its ink (``plusminus.leading_sign``) and the model reads
+    the figure without it, by its own minimum confidence. A plus or minus before a bare whole number is left alone: "18+" and
+    "5-" look the same in a Hebrew line. ``texts``: Tesseract's lines, for the record."""
+    from heocr.ocr.plusminus import leading_sign
+
+    found = {i: sign for i, crop in enumerate(crops)
+             if 0 < crop.height and crop.width <= SIGNED_LINE * crop.height and (sign := leading_sign(crop))}
+    bare = []
+    for i, (_, end, _) in found.items():
+        gray = crops[i].convert("L")
+        margin = round(CROP_MARGIN_X * gray.height)
+        figure = gray.crop((end + 1, 0, gray.width, gray.height))
+        paper = sorted(gray.tobytes())[int(0.9 * gray.width * gray.height)]
+        image = Image.new("L", (figure.width + margin, gray.height), paper)
+        image.paste(figure, (margin, 0))
+        bare.append(image)
+    out = {}
+    for (i, (sign, _, apart)), reading in zip(found.items(), reader.read_many(bare, **options) if bare else (), strict=True):
+        match = reading and _MEASURED.fullmatch(reading.text.strip())
+        if not match or match["bare"] and sign != "±":
+            continue
+        text = f"{sign}{' ' if apart and sign == '±' else ''}{match[0]}"
+        number = sign + _FIGURE.match(match[0])[0]
+        before = " ".join(signed(texts[i]))
+        out[i] = reading._replace(text=text, left=text, signs=("", "") if text == texts[i] or before == number else (before, number), quoted=None)
+    return out
+
+
+def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None, lists_reader=None) -> int:
+    """Read the existing prose boxes in order. Return the change in character count. ``lists_reader`` gives the
+    model that knows the spaces in lists of numbers (``numbers_apart``); it is asked for only when a line needs it."""
     from heocr.contract import time_up
     from heocr.textflags import text_flags
 
@@ -1179,24 +1366,35 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
     flat = [box for _, boxes in work for box in boxes]
     doc._pointed_probe = None
     marks = _pointed_plan(doc, reader, image, flat, [line for block, _ in work for line in block.lines], everything)
+    with_sign = signed_figures(reader, [image.crop(box) for box in flat], [line.text for block, _ in work for line in block.lines],
+                               **{key: value for key, value in options.items() if key == "word_confidence"})
     position = 0
     for block, boxes in work:
         readings = everything[position:position + len(boxes)]
+        own_sign = [None if line._inserted else with_sign.get(position + k) for k, line in enumerate(block.lines)]
         position += len(boxes)
         original = block.text
-        readings = [reading and ordered_as(reading, line.text, line._words, restore_slashes=_settles_words(reader))
-                    for line, reading in zip(block.lines, readings, strict=True)]
+        above = partial(_goes_on_from_english, texts=[line.text for line in block.lines], boxes=[line.bbox for line in block.lines])
+        readings = [reading and ordered_as(reading, line.text, line._words, restore_slashes=_settles_words(reader), english_above=partial(above, k))
+                    for k, (line, reading) in enumerate(zip(block.lines, readings, strict=True))]
         readings = [reading and reading._replace(text=_settled_by(reader, reading, line._words)) for line, reading in zip(block.lines, readings, strict=True)]
+        joined = [k for k, reading in enumerate(readings) if lists_reader and reading and may_join_numbers(reading.text)]
+        cells = lists_reader() if joined else reader
+        for k, other in zip(joined, cells.read_many([image.crop(boxes[k]) for k in joined]) if cells is not reader else ()):
+            if other is not None:
+                readings[k] = readings[k]._replace(text=numbers_apart(readings[k].text, other.text))
         latin = [reading and _left_to_tesseract(line.text, reading) for line, reading in zip(block.lines, readings, strict=True)]
         readings = [entry if entry and entry.text != line.text else reading for entry, line, reading in zip(latin, block.lines, readings, strict=True)]
         latin = [entry and entry.text == line.text and entry for entry, line in zip(latin, block.lines, strict=True)]
+        latin = [None if sign else line for line, sign in zip(latin, own_sign, strict=True)]
         notes = [number_reading(line._words, line.text, reading, line.bbox) for line, reading in zip(block.lines, latin, strict=True) if reading and any(reading.signs)]
         if notes and NUMBER_FLAG not in block.flags:
             block.flags.append(NUMBER_FLAG)
         readings = [None if line else reading for line, reading in zip(latin, readings, strict=True)]
-        kept = [reading is not None and (line._inserted or _unwritable_for(reader, line.text)
+        readings = [sign or reading for reading, sign in zip(readings, own_sign, strict=True)]
+        kept = [reading is not None and not sign and (line._inserted or _unwritable_for(reader, line.text)
                                            or comparison_lost(line.text, reading.text))
-                for line, reading in zip(block.lines, readings, strict=True)]
+                for line, reading, sign in zip(block.lines, readings, own_sign, strict=True)]
         doubtful = any(reading is None and not line for line, reading in zip(latin, readings, strict=True))
         if any(kept):  # Tesseract's line stays: the model has no character for what is printed there, or cannot see it
             block.flags.append("crnn_characters_missing")
@@ -1323,18 +1521,33 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
     gray = image.convert("L")
     paper = int(median(gray.resize((32, 32)).tobytes()))
     first = {i: line for line, i in read}
-    options = {}
-    if getattr(reader, "convention_aware", False) is True:
+    options, pointed = {}, getattr(reader, "convention_aware", False) is True
+    if pointed:
         options["convention_evidence"] = [first[i].text if i in first else "" for i in range(len(pieces))]
-    readings = reader.read_many([found.cut(gray, piece, found._near(pieces, i), paper)[0] for i, piece in enumerate(pieces)], **options,
-                                **counted(doc, len(pieces)))
+
+    def cuts(below=0.0):
+        return [found.cut(gray, piece, found._near(pieces, i), paper, below)[0] for i, piece in enumerate(pieces)]
+
+    own, room = cuts(), pointed_room(doc)
+    readings = reader.read_many(own, **options, **counted(doc, len(pieces)))
+    if pointed and room and getattr(reader, "pointing_prior", None) is None:  # as in ``pointed_pieces``
+        more = cuts(found.POINTED_BELOW)
+        again = [i for i, piece in enumerate(pieces) if room is True or found.cut_through(more[i], own[i].height, piece)]
+        evidence = [options["convention_evidence"][i] for i in again]
+        frames = reader.frames_many([more[i] for i in again], convention_evidence=evidence, **counted(doc, len(again))) if again else []
+        readings = list(readings)
+        for i, line in zip(again, frames, strict=True):
+            readings[i] = _marks_again(readings[i], line, reader.alphabet)
     out = []
+    places = {i: place for place, (_, i) in enumerate(read)}
+    above = partial(_goes_on_from_english, texts=[line.text for line, _ in read], boxes=[line.bbox for line, _ in read])
     for i, (piece, reading) in enumerate(zip(pieces, readings)):
         line = first.get(i)
         before = line.text if line is not None else ""
         if reading is not None:
             seen = [(word.text, word.confidence) for word in line.words] if line is not None else ()
-            reading = ordered_as(reading, before, seen, restore_slashes=_settles_words(reader))
+            reading = ordered_as(reading, before, seen, restore_slashes=_settles_words(reader),
+                                 english_above=partial(above, places[i]) if line is not None else None)
             reading = reading._replace(text=_settled_by(reader, reading, seen)) if not _settles_words(reader) else reading
         latin = _left_to_tesseract(before, reading) if line is not None and reading is not None else None
         if latin and latin.text != before:
@@ -1421,14 +1634,14 @@ def _apart_at_boxes(image, line, text: str) -> str:
     return text
 
 
-def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineReading] | None:
+def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> list[LineReading] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
     Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
     invents text for rules and specks). A line below the model's minimum confidence, with print the model has no
     character for, or where the model saw nothing keeps Tesseract's text,
     and a group where the CRNN read no line, a line whose box is empty, or an expired time limit leaves the
-    whole group to Tesseract.
+    whole group to Tesseract. ``cells`` says which cell each line is in, when they are not all of one.
     """
     from heocr.contract import time_up
 
@@ -1444,14 +1657,18 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineRea
     found = dict(zip(to_read, reader.read_many([image.crop(boxes[k]) for k in to_read], **options)))
     readings = []
     read_any = False
+    above = partial(_goes_on_from_english, texts=[line.text for line in lines], boxes=[line.bbox for line in lines],
+                    cells=range(len(lines)) if whole_rows else cells)
     for k, line in enumerate(lines):
         reading = found[k] if k in found else LineReading("")
         seen = [(word.text, word.confidence) for word in line.words]
-        reading = reading and ordered_as(reading, line.text, seen, restore_slashes=_settles_words(reader))
+        reading = reading and ordered_as(reading, line.text, seen, restore_slashes=_settles_words(reader), english_above=partial(above, k))
         if reading and (whole_rows or not _settles_words(reader)):
             reading = reading._replace(text=_settled_by(reader, reading, seen))
         if reading is not None and len(line.words) > 1:
             reading = reading._replace(text=_apart_at_boxes(image, line, reading.text))
+        if reading and _settles_words(reader):
+            reading = reading._replace(text=_with_end_mark(reading.text, line.text, seen))
         if reading is not None and line.text.strip() and (latin := _left_to_tesseract(line.text, reading)):
             readings.append(latin)
             read_any = read_any or latin.text != line.text or any(latin.signs)
@@ -1473,11 +1690,13 @@ def read_row_tables(doc, image, tables) -> dict[int, tuple[str | None, dict | No
     The last entry holds the figures the model saw before settling its text against Tesseract."""
     from heocr.ocr.tesseract import OcrLine
 
-    pieces = [piece for table in tables if not table.row_major
-              for row in table.rows for cell in row for piece in cell if piece.text.strip()]
+    pieces, cells = [], []
+    for cell in (cell for table in tables if not table.row_major for row in table.rows for cell in row):
+        pieces += (inside := [piece for piece in cell if piece.text.strip()])
+        cells += [id(cell)] * len(inside)
     lines = [OcrLine(piece.text, piece.bbox, [word.confidence for word in piece.words], words=list(piece.words)) for piece in pieces]
     seen = [k for k, line in enumerate(lines) if (box := line_box(image, line.bbox, 1.0, CROP_MARGIN_X, CROP_MARGIN_Y))[0] < box[2] and box[1] < box[3]]
-    readings = reread_lines(doc, image, [lines[k] for k in seen]) if seen else None
+    readings = reread_lines(doc, image, [lines[k] for k in seen], cells=[cells[k] for k in seen]) if seen else None
     out = {}
     for k, reading in zip(seen, readings or ()):
         line = lines[k]

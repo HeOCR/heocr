@@ -110,6 +110,18 @@ class NoScipy(unittest.TestCase):
             self.assertGreaterEqual(len(glyphs), g.MIN_COMPONENTS)
             self.assertIsNotNone(g.shape_novelty(labels, glyphs))
 
+    def test_shape_comparison_stays_small_in_memory(self):
+        import tracemalloc
+        from unittest import mock
+
+        labels, glyphs = g.components(_glyph_ink())
+        glyphs = (glyphs * (g.MAX_DESCRIPTORS // len(glyphs) + 1))[:g.MAX_DESCRIPTORS]  # as many as the largest page gives
+        with mock.patch.object(g, "USE_SCIPY", False):
+            tracemalloc.start()
+            self.addCleanup(tracemalloc.stop)
+            self.assertIsNotNone(g.shape_novelty(labels, glyphs))
+            self.assertLess(tracemalloc.get_traced_memory()[1], 100e6)  # all pairs at once took 500 MB
+
 
 if __name__ == "__main__":
     unittest.main()

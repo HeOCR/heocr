@@ -65,7 +65,7 @@ heocr a.png b.png c.pdf -o out/       # several files in one call: out/a.txt, ou
 
 A one-line image of handwriting is read by the bundled handwriting line reader when the print readers read it badly ([handwritten lines](docs/guide.md#handwritten-lines); `--no-handwriting-lines` turns this off). Image-only pages can also use the [experimental opt-in Kraken handwriting route](docs/guide.md#experimental-handwriting-ocr) with local pinned weights.
 
-The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with 1 if it cannot open a file, an option is invalid or a requested layout export lacks coordinates. A document read only in part, or not at all, exits with 0, and its `unread` entries say why.
+The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with 1 if it cannot open a file, an option is invalid or a requested layout export lacks coordinates. It also exits with 1 when a document needed OCR, OCR could not start (Tesseract is not installed, for example) and nothing was read. Any other document read only in part, or not at all, exits with 0, and its `unread` entries say why.
 
 ## hOCR and ALTO for digital collections
 
@@ -294,7 +294,7 @@ Neither is bundled. heocr records the version and executable hash of each one it
 
 Apache-2.0. The core depends only on permissive libraries: pypdfium2, Pillow, defusedxml, NumPy, ONNX Runtime and ZXing-C++. Copyleft tools are never in a default route. See [NOTICE](NOTICE), and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for the audit of the dependencies and the libraries they bundle.
 
-With thanks to [Rivok Labs](https://github.com/RivoksLab): heocr's default Hebrew recognizer is a fine-tune of their Tesseract model [heb_rivok](https://huggingface.co/Rivok/tesseract-heb-rivok) ([the version used](https://huggingface.co/Rivok/tesseract-heb-rivok/tree/9253cacf097ab396a2fc36d633737c43af5c28a3), Apache-2.0), and one word-order rule is derived, with changes, from their [ocrmypdf-hebrew](https://github.com/RivoksLab/ocrmypdf-hebrew) ([the version used](https://github.com/RivoksLab/ocrmypdf-hebrew/tree/955ebbe1b646170100bbdcbbddda715773736e8b), Apache-2.0).
+With thanks to [Rivok Labs](https://rivoklabs.com): heocr's default Hebrew recognizer is a fine-tune of their Tesseract model [heb_rivok](https://huggingface.co/Rivok/tesseract-heb-rivok) ([the version used](https://huggingface.co/Rivok/tesseract-heb-rivok/tree/9253cacf097ab396a2fc36d633737c43af5c28a3), Apache-2.0), and one word-order rule is derived, with changes, from their [ocrmypdf-hebrew](https://github.com/RivoksLab/ocrmypdf-hebrew) ([the version used](https://github.com/RivoksLab/ocrmypdf-hebrew/tree/955ebbe1b646170100bbdcbbddda715773736e8b), Apache-2.0).
 
 ## Project
 

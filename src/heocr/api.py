@@ -387,6 +387,7 @@ def extract(
     ``ocr_wrapped_rule_tables`` recovers a wrapped table row between matching horizontal rules on a scan.
     ``ocr_official_order`` puts a detached folio after the closing text on
     scanned Hebrew gazettes when its imprint is recognized on the same row.
+    It also reads the row at a page's foot, its title with the page number at the other side, after all columns.
     These four scan reviews (``ocr_numeric_alternatives``, ``ocr_ink_gap_split``,
     ``ocr_wrapped_rule_tables``, ``ocr_official_order``) are on by default (``None``) and act only
     on dense scanned Hebrew print; pass ``False`` to turn one off.
@@ -1102,12 +1103,13 @@ def extract(
         if index < len(doc.pages):
             doc.pages[index].flags.append(f"table_detector_{table_detector}")
     if repairs:
-        from heocr.repairs import repair_hebrew_commas, repair_ocr_date_brackets, repair_ocr_ellipses, repair_ocr_sign_order
+        from heocr.repairs import repair_hebrew_commas, repair_ocr_date_brackets, repair_ocr_ellipses, repair_ocr_range_order, repair_ocr_sign_order
 
         repair_hebrew_commas(doc)
         repair_ocr_date_brackets(doc)
         repair_ocr_ellipses(doc)
         repair_ocr_sign_order(doc)
+        repair_ocr_range_order(doc)
     from heocr.ocr import call_failures
 
     if ocr and ocr_note_order and (kind.format == "pdf" or kind.format in IMAGE_FORMATS):
@@ -1165,7 +1167,7 @@ def extract(
         from heocr.pdf.table_continuations import mark
 
         doc.options["join_tables"] = True
-        mark(doc)
+        mark(doc, body if kind.format == "pdf" else None)
     if crnn_word_confidence:
         for block in doc.blocks:
             for line in block.lines or []:

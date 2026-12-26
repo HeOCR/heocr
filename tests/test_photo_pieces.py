@@ -2,6 +2,7 @@
 detector file, no Tesseract, invented text only."""
 
 import math
+import random
 import tempfile
 import unittest
 from io import BytesIO
@@ -15,6 +16,7 @@ import heocr
 from heocr import models
 from heocr.contract import Block
 from heocr.ocr import flatsheet, pieces, wayup
+from heocr.ocr.crnn import LineReading
 from heocr.ocr.pieces import Piece
 from heocr.ocr.regions import is_photo
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
@@ -82,6 +84,31 @@ class CutTest(unittest.TestCase):
     def test_outside_the_page_is_paper(self):
         image, _ = pieces.cut(Image.new("L", (100, 100), 10), Piece((5, 5), 60, 20, 0.0), paper=200)
         self.assertEqual(image.getpixel((0, 0)), 200)
+
+    def test_room_below_shows_what_hangs_under_the_letters(self):
+        page = Image.new("L", (400, 200), 255)
+        ImageDraw.Draw(page).rectangle((150, 116, 250, 119), fill=0)  # vowel marks under a line whose box ends at 110
+        for name, piece in (("level", Piece((200, 90), 200, 40, 0.0)), ("bent", Piece((200, 90), 200, 40, 0.0, (0.0, 0.0, 0.0)))):
+            with self.subTest(name):
+                plain, back = pieces.cut(page, piece)
+                roomy, back_roomy = pieces.cut(page, piece, below=0.3)
+                self.assertEqual(roomy.size, (plain.width, plain.height + 12))
+                self.assertEqual(roomy.crop((0, 0, *plain.size)).tobytes(), plain.tobytes())  # the rest stays as it was
+                self.assertEqual(back(5, 7), back_roomy(5, 7))
+                self.assertGreater(np.asarray(plain).min(), 128)
+                self.assertLess(np.asarray(roomy).min(), 128)
+
+    def test_an_edge_that_goes_through_ink_is_told_from_one_beside_it(self):
+        piece = Piece((200, 90), 200, 40, 0.0)  # its own cut ends at 114
+        for name, (top, bottom), through in (("a mark that goes on", (106, 120), True), ("one that ends at the edge", (106, 113), False),
+                                             ("one wholly below", (117, 122), False), ("nothing", (0, 0), False)):
+            page = Image.new("L", (400, 200), 255)
+            ImageDraw.Draw(page).rectangle((120, 75, 280, 100), fill=0)
+            if bottom:
+                ImageDraw.Draw(page).rectangle((150, top, 154, bottom), fill=0)
+            with self.subTest(name):
+                own, roomy = pieces.cut(page, piece)[0], pieces.cut(page, piece, below=pieces.POINTED_BELOW)[0]
+                self.assertIs(pieces.cut_through(roomy, own.height, piece), through)
 
 
 def boxes(*rows):
@@ -332,6 +359,96 @@ class OrderTest(unittest.TestCase):
             (block, other) = pieces._blocks(boxes, 30, 12 - 1)
         self.assertEqual([len(block), len(other)], [30, 30])
         self.assertEqual(len(seen), len(set(seen)))
+
+    @staticmethod
+    def every_cut(boxes, height, depth=0):
+        """``pieces._blocks`` written plainly: at each place to cut at, every box is looked at again for each stretch between two
+        crossing lines. Slow, and the measure for the search that goes from place to place."""
+        middle, best = lambda b: (b[1] + b[3]) / 2, None
+        if len(boxes) >= 2 * pieces.COLUMN_ROWS and depth < 12:
+            usual = 1.2 * sorted(b[2] - b[0] for b in boxes)[3 * len(boxes) // 4]
+            for half, least in ((height / 2, pieces.COLUMN_ROWS), (-pieces.CLOSE_OVER * height, pieces.CLOSE_ROWS)):
+                found, best = best, None
+                for x in sorted({b[2] + half for b in boxes} | {b[0] - half for b in boxes}):
+                    touching = [b for b in boxes if b[0] < x + half - 1e-6 and b[2] > x - half + 1e-6]
+                    out = pieces.OUT if half > 0 and len(touching) <= pieces.TOUCHING * len(boxes) else 0.0 if half > 0 else pieces.CLOSE_OUT
+                    crossing = sorted(middle(b) for b in (touching if half > 0 else boxes)
+                                      if min(x - b[0], b[2] - x) > max(-half, out * (b[2] - b[0])) or half > 0 and (not out or b[2] - b[0] > usual))
+                    cuts = [-math.inf, *crossing, math.inf]
+                    for low, high in zip(cuts, cuts[1:]):
+                        between = [b for b in boxes if low < middle(b) < high]
+                        right, left = [b for b in between if b[0] + b[2] >= 2 * x], [b for b in between if b[0] + b[2] < 2 * x]
+                        size = min(len(right), len(left)), len(between)
+                        if out and half > 0 and len(crossing) < len(touching) and not (pieces._filled(right, height) and pieces._filled(left, height)):
+                            continue
+                        if (size[0] >= least and (best is None or size > best[0]) and pieces._running(right, height) and pieces._running(left, height)
+                                and not pieces._over_gap(right, left, height)
+                                and (half > 0 or size[0] >= (found[0][0] * (1 if abs(x - found[5]) <= pieces.SAME_GAP * height else pieces.CLOSE_MORE) if found else 0)
+                                     and pieces._straight(right, left, height, x))):
+                            best = size, low, high, right, left, x
+                best = best or found
+            for x in pieces._gutters(boxes, height) if best is None else ():
+                cuts = [-math.inf, *sorted(middle(b) for b in boxes if b[0] < x < b[2]), math.inf]
+                for low, high in zip(cuts, cuts[1:]):
+                    between = [b for b in boxes if low < middle(b) < high]
+                    right, left = [b for b in between if b[0] >= x], [b for b in between if b[2] <= x]
+                    size = min(len(right), len(left)), len(between)
+                    if (best is None or size > best[0]) and pieces._beside(right, left, height):
+                        best = size, low, high, right, left, x
+        if best is None:
+            return [pieces._rows(boxes)] if boxes else []
+        _, low, high, right, left, _ = best
+        parts = [b for b in boxes if middle(b) <= low], right, left, [b for b in boxes if middle(b) >= high]
+        return [block for part in parts for block in OrderTest.every_cut(part, height, depth + 1)]
+
+    @staticmethod
+    def hard_page(rnd):
+        """Columns far apart, close or overlapping, with short, missing, uneven and torn lines, and headings and strays over them."""
+        count, rows, width, gap = rnd.randint(2, 4), rnd.randint(5, 14), rnd.choice((200, 300, 420)), rnd.choice((-8, -3, 0, 6, 14, 18, 30, 60))
+        shake, missing, out = rnd.choice((0, 0, 2, 4)), rnd.choice((0, 0, 0, 0.2)), []
+
+        def add(x0, y0, x1):
+            out.append([x0 + rnd.uniform(-shake, shake), y0 + rnd.uniform(-shake, shake), x1 + rnd.uniform(-shake, shake), y0 + 30])
+
+        for column in range(count):
+            right, down = column * (width + gap) + width, rnd.choice((0, 0, 7, 15))
+            for row in range(rows):
+                if rnd.random() < missing:
+                    continue
+                left = right - width + rnd.choice((0, 0, 0, rnd.uniform(0, 0.8 * width)))
+                if rnd.random() < 0.12:  # one line that the detector found in two pieces
+                    torn = (left + right) / 2
+                    add(left, down + 40 * row, torn)
+                    add(torn + rnd.choice((2, 10, 40)), down + 40 * row, right)
+                else:
+                    add(left, down + 40 * row, right)
+        for _ in range(rnd.choice((0, 0, 0, 1, 3))):
+            left = rnd.uniform(0, 0.8 * count * width)
+            add(left, rnd.choice((40 * rnd.randrange(rows), rnd.uniform(-60, 40 * rows))), left + rnd.uniform(20, count * width))
+        rnd.shuffle(out)
+        return [[*box, name] for name, box in enumerate(out)]
+
+    def test_the_search_from_place_to_place_cuts_where_looking_at_every_box_does(self):
+        rnd, cut = random.Random(913), 0
+        for page in range(150):
+            boxes, height = self.hard_page(rnd), rnd.choice((30, 30, 24.5, 0))
+            with self.subTest(page=page):
+                names = [[[[box[4] for box in row] for row in block] for block in found]
+                         for found in (pieces._blocks(boxes, height, 0), self.every_cut(boxes, height))]
+                self.assertEqual(*names)
+                cut += len(names[0]) > 1
+        self.assertGreater(cut, 30)  # the pages are hard, and still many of them have columns
+
+    def test_the_sweep_gives_each_place_the_boxes_there(self):
+        rnd = random.Random(7)
+        for page in range(40):
+            boxes = self.hard_page(rnd)
+            down = sorted(range(len(boxes)), key=lambda i: boxes[i][1] + boxes[i][3])
+            for reach, slack in ((15, 1e-6), (0.0, 0.0)):
+                places = sorted({b[2] + reach for b in boxes} | {b[0] - reach for b in boxes})
+                for x, touching, on_left in pieces._sweep(boxes, down, places, reach, slack):
+                    self.assertEqual(touching, {i for i, b in enumerate(boxes) if b[0] < x + reach - slack and b[2] > x - reach + slack})
+                    self.assertEqual(list(on_left), [boxes[i][0] + boxes[i][2] < 2 * x for i in down])
 
     def names(self, found, rtl=True):
         return ["".join(str(item) + " " for row in block for item in row).strip() for block in pieces.in_order(found, rtl)]
@@ -618,6 +735,73 @@ class ReaderTest(unittest.TestCase):
         scale = doc.pages[0].width / 1200
         for got, want in zip(doc.blocks[0].lines[0].bbox, (150, 235, 1050, 265)):
             self.assertAlmostEqual(got, want * scale, delta=0.5)
+
+    def read_by_the_line_reader(self, engine, texts, **options):
+        """The photo with HeOCR's line reader installed, reading each piece as its text in ``texts``; and that reader."""
+        ours = mock.Mock(sha256="0" * 64, version="line reader made up", convention_aware=False,
+                         alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789 "))
+        ours.read_many.return_value = [text and LineReading(text, (), None, 0.99) for text in texts]
+        engine.lang, engine.models = "heocr_modern_measured", {"heocr_modern_measured": "0"}
+        with mock.patch("heocr.ocr.crnn.line_reader_for", return_value=ours):
+            return self.extract(self.LINES, engine, **options), ours
+
+    def test_the_line_reader_reads_the_pieces_and_tesseract_keeps_what_it_is_unsure_of(self):
+        doc, ours = self.read_by_the_line_reader(Reader(["ראשונה אחח", "שנייה שתיים", "שלישית שלוש"]), ["ראשונה אחת", None, "שלישית שלוש"])
+        self.assertEqual([line.text for block in doc.blocks for line in block.lines], ["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"])
+        self.assertIn("ocr_photo_pieces", doc.pages[0].flags)
+        self.assertEqual({block.ocr["engine"] for block in doc.blocks}, {"crnn"})
+        ours.read_many.assert_called_once()
+        self.assertIsNone(doc._crnn)
+
+    def test_print_is_judged_by_tesseracts_confidence_once_the_line_reader_has_read_the_photo(self):
+        """Without it nothing says how sure the print reading was, which the page route takes for settled print, so that a photo
+        of handwriting was never read as such."""
+        from heocr.handwriting_compete import print_confidence, print_stands
+        from heocr.handwriting_page import PRINT_SURE, _guarded_print, print_weak
+
+        texts = ["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"]
+        for sure, stands in ((95.0, True), (65.0, False)):
+            with self.subTest(sure=sure):
+                doc, _ = self.read_by_the_line_reader(Reader(texts, confidence=sure), texts, handwriting_auto_page=False)
+                page, blocks = doc.pages[0], doc.blocks
+                self.assertEqual({(b.ocr["engine"], b.ocr.get("mean_confidence")) for b in blocks}, {("crnn", None)})
+                confidence = print_weak(page, blocks)[1]
+                self.assertEqual(confidence, sure)
+                self.assertEqual(print_stands(page, blocks, print_confidence(blocks, confidence)), stands)
+        page.flags.clear()
+        for sure, weak in ((reader._print_sure([]), True), (41.0, True), (60.0, False)):  # 0: nothing says how sure
+            page.signals[PRINT_SURE] = sure
+            self.assertEqual(print_weak(page, blocks), (weak, sure))
+        for block in blocks:
+            block.ocr["layout_confidence"] = 41.0
+        self.assertFalse(_guarded_print(page, blocks, ruled=False))
+        del page.signals[PRINT_SURE]  # not a photo: as before
+        self.assertTrue(_guarded_print(page, blocks, ruled=False))
+        self.assertEqual(print_weak(page, blocks), (False, None))
+
+    def test_the_whole_page_reading_of_a_doubtful_photo_stays_tesseracts(self):
+        with mock.patch("heocr.ocr.crnn.read_page_lines", side_effect=AssertionError("asked")):
+            doc, ours = self.read_by_the_line_reader(Reader(["ראשונה אחח", "שנייה שתיים", "שלישית שלוש"], confidence=65.0), ["ראשונה אחת", None, None])
+        ours.read_many.assert_called_once()
+        self.assertEqual([line.text for block in doc.blocks for line in block.lines], ["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"])
+
+    def test_the_line_reader_leaves_a_photo_alone_when_it_is_off_or_the_print_is_pointed(self):
+        texts = ["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"]
+        doc, ours = self.read_by_the_line_reader(Reader(texts), ["אחר"] * 3, ocr_line_reader=False)
+        ours.read_many.assert_not_called()
+        self.assertEqual([line.text for block in doc.blocks for line in block.lines], texts)
+        as_found = reader._ocr_photo_pieces
+
+        def with_the_pointed_pass(doc, *args, **kwargs):  # on by default where the default model is installed
+            doc._pointed_pass = True
+            return as_found(doc, *args, **kwargs)
+
+        with mock.patch.object(reader, "_ocr_photo_pieces", side_effect=with_the_pointed_pass), \
+                mock.patch("heocr.ocr.crnn.pointed_pieces", side_effect=lambda doc, image, pieces, read: (read, {"probe_lines": 3})) as pointed:
+            doc, ours = self.read_by_the_line_reader(Reader(texts), ["אחר"] * 3)
+        pointed.assert_called_once()
+        ours.read_many.assert_not_called()
+        self.assertEqual(doc.pages[0].signals["ocr_pointed_lines"], {"probe_lines": 3})
 
     def test_a_note_in_the_margin_stands_before_its_section_and_not_between_its_lines(self):
         found, texts = [], []
@@ -981,6 +1165,19 @@ class DetectorFileTest(unittest.TestCase):
             doc, found, _ = self.detector_in(Path(folder) / "cache", Path(folder) / "packaged", b"a partial download", b"another")
             self.assertIsNone(found)
             self.assertEqual(doc.flags, ["photo_detector_unavailable"])
+
+    def test_a_page_asked_about_twice_is_looked_at_once(self):
+        detector, found = pieces.Detector.__new__(pieces.Detector), np.zeros((400, 600), np.float32)
+        found[50:58, 100:400] = 0.9
+        page, other = Image.new("L", (600, 400), 255), Image.new("L", (600, 400), 254)
+        with mock.patch.object(pieces.Detector, "probabilities", return_value=(found, (1.0, 1.0))) as looked:
+            first = detector.find(page)
+            wanted = [piece.width for piece in first]
+            first.pop().width = 0  # what a caller does to its pieces is its own
+            self.assertEqual([piece.width for piece in detector.find(page.convert("RGB"))], wanted)
+            self.assertEqual(looked.call_count, 1)
+            detector.find(other)
+            self.assertEqual(looked.call_count, 2)
 
     def test_another_file_is_refused(self):
         with tempfile.TemporaryDirectory() as folder:

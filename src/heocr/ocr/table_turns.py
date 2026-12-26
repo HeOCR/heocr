@@ -94,8 +94,9 @@ def table_turn(engine, image, dpi, stop):
 
 
 def numeric_turn(engine, image, dpi, stop, sure: list[int] | None = None) -> int | None:
-    """Distinguish supported upright numbers from a page with no numeric evidence. ``sure`` takes a quarter turn that
-    reads far better than every other, with or without enough numbers for a sheet."""
+    """Distinguish supported upright numbers from a page with no numeric evidence. A quarter turn is given only when it
+    reads far better than every other: digits on their side read as short numbers too. ``sure`` takes such a turn, with or
+    without enough numbers for a sheet."""
     if min(image.size) < 160 or stop():
         return None
     bands = projection(image)
@@ -122,6 +123,9 @@ def numeric_turn(engine, image, dpi, stop, sure: list[int] | None = None) -> int
         engine.hebrew_page = previous
     scores.sort(reverse=True)
     score, count, degrees = scores[0]
-    if sure is not None and degrees % 180 and score >= max(SURE_SCORE, SURE_TIMES * scores[1][0]):
-        sure.append(degrees)
+    if degrees % 180:
+        if score < max(SURE_SCORE, SURE_TIMES * scores[1][0]):
+            return None
+        if sure is not None:
+            sure.append(degrees)
     return degrees if count >= 8 and score > 1.15 * scores[1][0] and not stop() else None

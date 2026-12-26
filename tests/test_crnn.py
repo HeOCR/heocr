@@ -11,11 +11,12 @@ from PIL import Image
 
 import heocr
 from heocr.contract import Block, Line
+from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.orientation import page_stands
 from heocr.ocr.pieces import Piece
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, read_row_tables, samekh_in_words, settle_look_alikes, settle_unsure_words, unwritable
+from heocr.ocr.crnn import _lone_quote, CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, reread_lines, samekh_in_words, settle_look_alikes, settle_unsure_words, unwritable
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -88,6 +89,33 @@ class CrnnTest(unittest.TestCase):
                            ("וליק 50 > לקשמ", "משקל < 50 קילו")):
             self.assertEqual(CrnnReader._logical(seen)[0], text)
 
+    def test_quoted_english_names_keep_their_places(self):
+        def reading(visual):
+            return LineReading(logical_with_order(visual)[0], quoted=logical_with_plain_quotes(visual))
+
+        names = reading("שדח Dell״ (Latitude) ונינק")  # the closing quotation mark, read as a gershayim
+        self.assertEqual(names.text, "קנינו (Latitude) ״Dell חדש")
+        self.assertEqual(ordered_as(names, 'קנינו Dell" (Latitude) חדש').text, "קנינו Dell״ (Latitude) חדש")
+        self.assertEqual(ordered_as(names, 'קנינו (Latitude) "Dell חדש').text, names.text)  # Tesseract saw the other order
+        self.assertEqual(ordered_as(names, "").text, names.text)
+        numbered = reading("שדח Dell״ (Latitude) [7] ונינק")
+        self.assertEqual(ordered_as(numbered, 'קנינו Dell" (Latitude) [7] חדש').text, "קנינו Dell״ (Latitude) [7] חדש")
+        lost = reading("שדח Dell״ (Latitude) [7]ב םישמתשמ")  # and the opening one was not read
+        self.assertEqual(ordered_as(lost, 'משתמשים ב[7] Dell" (Latitude) חדש').text, lost.quoted)
+        typed = reading("שדח ״Lenovo״ Dell ונינק")  # typed as gershayim, as Hebrew keyboards do: both have their partner
+        self.assertEqual(typed.text, "קנינו Dell ״Lenovo״ חדש")
+        self.assertEqual(ordered_as(typed, 'קנינו "Lenovo" Dell חדש').text, typed.text)  # Tesseract can't tell a typed gershayim
+        sequence = LineReading("קוד: ATA-ACC-CGG")  # Tesseract's own order is not taken over
+        self.assertEqual(ordered_as(sequence, "קוד: CGG-ACC-ATA").text, "קוד: ATA-ACC-CGG")
+
+    def test_quotation_marks_without_a_partner(self):
+        for text in ("קנינו (Latitude) ״Dell חדש", "Dell״ (Latitude)", '"(Latitude) ״Dell', "'Dell", "ר׳ יהודה (Dell) ״Lenovo"):
+            with self.subTest(text=text):
+                self.assertTrue(_lone_quote(text))
+        for text in ("קנינו Dell ״Lenovo״ חדש", "“Dell” (Latitude)", "צה״ל וארה״ב", 'בע"מ (Dell)', "", "Dell's (Latitude)", "(״Dell״)", "עמ׳ 5, Dell ״Lenovo״", "ס' 7 'שלום'"):
+            with self.subTest(text=text):
+                self.assertFalse(_lone_quote(text))
+
     def test_an_english_line_keeps_its_order(self):
         reading = LineReading("גינת הנחל Our partner group", (), "Our partner group גינת הנחל")
         self.assertEqual(ordered_as(reading, "Our partner qroup גינת הנחל").text, "Our partner group גינת הנחל")
@@ -95,6 +123,43 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(ordered_as(reading, "").text, reading.text)
         self.assertEqual(ordered_as(LineReading(".inJune", (), "inJune."), "in June.").text, "inJune.")
         self.assertEqual(ordered_as(LineReading("א 1"), "1 א").text, "א 1")  # one order only
+
+    def test_a_list_of_numbers_that_starts_at_the_right(self):
+        def read(visual, first):
+            return ordered_as(LineReading(logical_with_order(visual)[0], (), logical_left_to_right(visual)), first).text
+
+        for visual, first, text in (
+            ("3 ,8 ,17 ,40", "3 ,8 ,17 ,40", "40, 17, 8, 3"), ("3 ,8 ,17 ,40", "3, 8, 17, 40", "40, 17, 8, 3"),
+            ("201 ,305 ,412", "201,305,412", "412, 305, 201"), ("6 ,14", "6 ,14", "14, 6"),
+            ("3 ,8 2 51046", "3 ,8 2 51046", "51046 2 8, 3"),  # a row of a table
+            ("3, 8, 17, 40", "3, 8, 17, 40", "3, 8, 17, 40"),  # starts at the left
+            ("12 ,500", "12,500", "12 ,500"), ("12 ,500 7", "12,500 7", "12 ,500 7"),  # an amount
+            ("1,250 3,400", "1,250 3,400", "1,250 3,400"), ("5 ,7 Item", "5 ,7 Item", "5 ,7 Item"),
+        ):
+            with self.subTest(visual=visual, first=first):
+                self.assertEqual(read(visual, first), text)
+
+    def test_a_list_of_numbers_that_goes_on_from_an_english_line(self):
+        reader = Mock(alphabet=tuple("0123456789 ,."), convention_aware=False)
+        reader.read_many.side_effect = lambda crops, **options: [
+            LineReading(logical_with_order(text)[0], (), logical_left_to_right(text), confidence=0.99) for text in self.seen]
+        doc = SimpleNamespace(_crnn=reader, _deadline=None)
+
+        def last(*lines, cells=None, gap=6):
+            self.seen = lines
+            found = [OcrLine(text, [20.0, 10.0 + k * (20 + gap), 300.0, 30.0 + k * (20 + gap)], words=[OcrWord(w, [20.0, 10.0, 40.0, 30.0], 90.0) for w in text.split()])
+                     for k, text in enumerate(lines)]
+            return reread_lines(doc, Image.new("L", (400, 400), 255), found, cells=cells)[-1].text
+
+        english, numbers = "as set out in sections", "3 ,8 ,17 ,40"
+        self.assertEqual(last(numbers), "40, 17, 8, 3")
+        self.assertEqual(last(english, numbers), numbers)
+        self.assertEqual(last(english, "1 ,2 ,5", numbers), numbers)  # numbers all the way up to the English line
+        self.assertEqual(last("לפי סעיפים", numbers), "40, 17, 8, 3")
+        self.assertEqual(last("לפי Act", numbers), "40, 17, 8, 3")
+        self.assertEqual(last(english, "לפי סעיפים", numbers), "40, 17, 8, 3")
+        self.assertEqual(last(english, numbers, cells=[1, 2]), "40, 17, 8, 3")  # another cell
+        self.assertEqual(last(english, numbers, gap=60), "40, 17, 8, 3")  # far above
 
     def test_figures_are_compared_as_a_set(self):
         self.assertTrue(figures_differ("סעיף 9197", "סעיף 919"))
@@ -295,6 +360,52 @@ class CrnnTest(unittest.TestCase):
         mark_blocks(doc, [block])
         self.assertEqual(block.ocr, {"engine": "crnn", "layout_engine": "tesseract", "model_sha256": "0" * 64, "layout_words": 7,
                                      "layout_confidence": 91.0, "dpi": 300.0, "status": "unverified"})
+
+    def test_the_pointed_reader_gets_room_for_the_vowel_marks_of_a_photo(self):
+        from unittest.mock import patch
+
+        from heocr.ocr import crnn
+        from heocr.ocr.pieces import POINTED_BELOW
+
+        pieces = [Piece((50.0, 80.0 * i + 30), 100.0, 40.0, 0.0) for i in range(4)]
+        texts = ["נִחָם", "נִחָם", "נחם", None]  # marks read again, frames that do not carry the letters, no marks, nothing read
+        marks = lambda text, frames, alphabet: crnn.MarkDecoding("נְחָם", 0.0, 2, True) if frames == "good" else crnn.MarkDecoding(text)  # noqa: E731
+        as_read = texts[:3]
+        for room, aware, prior, expected in ((True, True, None, ["נְחָם", "נִחָם", "נחם"]), (True, True, object(), as_read), (True, False, None, as_read),
+                                             (None, True, None, as_read)):  # None: the default, off
+            reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("נחם\u05b0\u05b4\u05b8 "), convention_aware=aware, pointing_prior=prior)
+            reader.read_many.return_value = [text and LineReading(text, (), None, 0.9) for text in texts]
+            reader.frames_many.return_value = ["good", "bad", "good", "good"]
+            doc = SimpleNamespace(_crnn=reader, _deadline=None, options={} if room is None else {"crnn": {"pointed_room": room}})
+            with self.subTest(room=room, aware=aware, prior=prior), patch.object(crnn, "constrained_marks", marks):
+                out = read_pieces(doc, Image.new("RGB", (120, 340), "white"), pieces, [], 1.0)
+                self.assertEqual([line.text for line, _ in out], expected)
+                self.assertEqual({crop.height for crop in reader.read_many.call_args.args[0]}, {48})  # the letters: as before
+                self.assertEqual(reader.frames_many.called, bool(room and aware and prior is None))
+                if reader.frames_many.called:
+                    self.assertEqual({crop.height for crop in reader.frames_many.call_args.args[0]}, {48 + round(40 * POINTED_BELOW)})
+
+    def test_the_pointed_reader_reads_again_only_the_lines_that_are_cut_through(self):
+        from unittest.mock import patch
+
+        from heocr.ocr import crnn
+        from heocr.ocr.pieces import POINTED_BELOW
+
+        pieces = [Piece((50.0, 80.0 * i + 30), 100.0, 40.0, 0.0) for i in range(3)]
+        for bar, expected in (((40, 120, 44, 140), ["נִחָם", "נְחָם", "נִחָם"]), (None, ["נִחָם"] * 3)):
+            image = Image.new("RGB", (120, 260), "white")
+            if bar:
+                image.paste("black", bar)  # goes on past the lower edge of the second line's cut
+            reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("נחם\u05b0\u05b4\u05b8 "), convention_aware=True, pointing_prior=None)
+            reader.read_many.return_value = [LineReading("נִחָם", (), None, 0.9)] * 3
+            reader.frames_many.return_value = ["good"]
+            doc = SimpleNamespace(_crnn=reader, _deadline=None, options={"crnn": {"pointed_room": "cut"}})
+            with self.subTest(bar=bar), patch.object(crnn, "constrained_marks", lambda *a: crnn.MarkDecoding("נְחָם", 0.0, 2, True)):
+                out = read_pieces(doc, image, pieces, [], 1.0)
+                self.assertEqual([line.text for line, _ in out], expected)
+                self.assertEqual(reader.frames_many.called, bar is not None)
+                if bar:
+                    self.assertEqual([crop.height for crop in reader.frames_many.call_args.args[0]], [48 + round(40 * POINTED_BELOW)])
 
     def test_a_line_with_a_word_another_step_put_in_keeps_its_text(self):
         block, doc = self.read_lines([("☐ כן ☑ לא", "כן לא"), ("שורה", "שורת")], inserted=(0,))

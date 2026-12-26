@@ -6,6 +6,8 @@ from __future__ import annotations
 import unicodedata
 
 MARKS = "‎‏"
+_HEBREW_QUOTES = "״׳"
+_HEBREW_QUOTES_PLAIN = str.maketrans(_HEBREW_QUOTES, "\"'")
 _MIRROR = str.maketrans("()[]{}<>«»≤≥‹›", ")(][}{><»«≥≤›‹")
 # Unicode 16.0 BidiBrackets.txt: paired brackets (not quotation marks).
 _OPEN = dict(zip(
@@ -128,6 +130,14 @@ def logical_with_order(visual: str) -> tuple[str, list[int]]:
         if _balanced(paired):
             return paired, paired_order
     return text, order
+
+
+def logical_with_plain_quotes(visual: str) -> str:
+    """``logical_with_order``'s text with each gershayim and geresh ordered as a plain quotation mark. Both are Hebrew letters to
+    the algorithm, so one that a CRNN reads for the closing quote of ``"Dell" (Latitude)`` parts the two English words, and they
+    change places."""
+    return "".join(visual[i] if visual[i] in _HEBREW_QUOTES else ch
+                   for ch, i in zip(*logical_with_order(visual.translate(_HEBREW_QUOTES_PLAIN)), strict=True))
 
 
 def logical_left_to_right(visual: str) -> str:

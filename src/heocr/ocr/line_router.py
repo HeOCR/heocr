@@ -11,6 +11,7 @@ ROUTER_FILE = "heocr_line_router.onnx"
 ROUTER_SHA256 = "42b37399a75233a8d4bfe89f1dbad5fd1a864047c7cdbd21e99d10bab4545095"
 HANDWRITING_AT_LEAST = 0.9
 MULTI_LINE_BELOW = 0.5
+PRINT_BELOW = 0.05  # under this handwriting score the crop is plainly print (TRAIN lines, 12-24)
 _HEIGHT, _WIDTH = 64, 384
 
 _lock = threading.Lock()
@@ -31,6 +32,7 @@ def _load(path=None):
                 data = file.read_bytes()
                 if hashlib.sha256(data).hexdigest() == ROUTER_SHA256:
                     options = ort.SessionOptions()
+                    options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
                     options.intra_op_num_threads = 1
                     session = ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
             except Exception:  # no file, no onnxruntime: no opinion
@@ -72,3 +74,9 @@ def handwritten_line(image, path=None) -> bool:
     """True when the router calls the crop one line of handwriting."""
     found = scores(image, path)
     return found is not None and found[0] >= HANDWRITING_AT_LEAST and found[1] < MULTI_LINE_BELOW
+
+
+def plainly_print(image, path=None) -> bool:
+    """True when the router finds next to no sign of handwriting in the crop. False also when it is not available."""
+    found = scores(image, path)
+    return found is not None and found[0] < PRINT_BELOW
