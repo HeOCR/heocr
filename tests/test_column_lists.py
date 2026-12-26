@@ -4,6 +4,7 @@ import unittest
 
 from heocr.contract import Block, Line
 from heocr.ocr.tesseract import OcrLine, OcrWord
+from heocr.pdf import page_foot
 from heocr.pdf.column_lists import _shares, cells_from_text, lists_in_columns, put_list
 
 WIDTH = 1000
@@ -201,6 +202,23 @@ class PlaceTests(unittest.TestCase):
         blocks = [block(lines)]
         self.assertTrue(self.put(blocks, lines))
         self.assertEqual(cells(blocks[0]), [list(pair) for pair in PLANS])
+
+    def test_a_list_on_a_page_whose_foot_is_read_last(self):
+        def part(lines):
+            made = block(lines)
+            made.bbox = [edge(line.bbox[i] for line in made.lines) for i, edge in enumerate((min, min, max, max))]
+            return made
+
+        for after in (self.after, []):  # the list inside its column, or at its end, where the foot's title follows it
+            with self.subTest(after=bool(after)):
+                left = part(text(LEFT, 100, 20))
+                title, number = part([row(760, (RIGHT, "עלון הגינה 42"))]), part([row(760, (150, "17"))])
+                blocks = [part([*self.before, *self.list, *after]), title, left, number]
+                self.assertTrue(page_foot.order_blocks(blocks, 0))  # the reader does this first
+                self.assertTrue(self.put(blocks))
+                self.assertEqual([b.kind for b in blocks], ["text", "table", *(["text"] if after else []), "text", "text", "text"])
+                self.assertEqual(cells(blocks[1]), [list(pair) for pair in PLANS])
+                self.assertTrue(blocks[-3] is left and blocks[-2] is title and blocks[-1] is number)
 
     def test_a_list_in_blocks_of_its_own_leaves_the_others_as_they_are(self):
         first, last = block(self.before), block(self.after)

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING
@@ -74,6 +75,16 @@ RTL_BRACKET_ORDER = Rule(
         "span with surrounding text can establish the orientation of an invalid line on its own; individual "
         "glyph observations and balanced Latin sub-levels are preserved for their own decisions"
     ),
+)
+
+TURNED_BRACKET_PAIR = Rule(
+    rule_id="turned_bracket_pair",
+    reason="A PDF can name the brackets of one font as they are shown and those of another as they are read, so no one reading of the document's brackets fits all of them.",
+    example=("סך הכל )מספרים(", "סך הכל (מספרים)"),
+    formats=("pdf",),
+    evidence="After the document's bracket order is settled, a round bracket still closes before the text it hugs and its "
+             "partner opens after it, with white space or the text's edge outside the first, and white space, the edge or a "
+             "closing mark outside the second; no other round bracket stands between them.",
 )
 
 PDF_BIDI_PUNCTUATION = Rule(
@@ -480,7 +491,7 @@ def cp1255_letter(code: int) -> str | None:
 
 RULES: dict[str, Rule] = {
     rule.rule_id: rule
-    for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS, PDF_CELL_DATE_ORDER,
+    for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, TURNED_BRACKET_PAIR, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS, PDF_CELL_DATE_ORDER,
                  LATIN_WRAP_BRACKETS, HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
                  OCR_ADMIN_MARKS, OCR_UNDERLINED_COMMA, OCR_SLANTED_QUOTES, OCR_CONTACT_FIELDS, OCR_CONTACT_SEPARATORS,
                  OCR_DETACHED_HEH, OCR_LATIN_PARENTHESES, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING, OCR_HEADING_LETTERS,
@@ -871,6 +882,26 @@ def rtl_bracket_order(text: str, lead: bool = False, *, witnessed: dict[int, str
             changes[(f"U+{ord(ch):04X}", out)] += 1
         result.append(out)
     return "".join(result), changes
+
+
+# White space outside and none inside tell which way a pair stands: "סוף) מילה (התחלה" is a bracket closed and another opened.
+# So are two with the end of a sentence between them.
+_TURNED_PAIR = re.compile(r"""(?<!\S)\)(?=[\w"'״׳“„§])(?![^()]*[.?!]\s+[א-ת])([^()]{0,200}[^()\s])\((?=$|[\s.,;:!?"״”\]])""")
+
+
+def turned_bracket_pair(text: str, seen: Collection[int] = ()) -> tuple[str, Counter]:
+    """Turn ")words(" to "(words)" (``TURNED_BRACKET_PAIR``), unless the glyph of one of the two was ``seen`` to be drawn so."""
+    pairs = 0
+
+    def turn(pair: re.Match) -> str:
+        nonlocal pairs
+        if pair.start() in seen or pair.end() - 1 in seen:
+            return pair[0]
+        pairs += 1
+        return f"({pair[1]})"
+
+    text = _TURNED_PAIR.sub(turn, text)
+    return text, Counter({("U+0028", ")"): pairs, ("U+0029", "("): pairs} if pairs else {})
 
 
 def inline_brackets_mirrored(text: str, lead: bool = False) -> bool:
