@@ -78,7 +78,7 @@ from heocr.pdf.ocrpanels import TextPanels, headed_panels
 from heocr.pdf.ocrrows import (TableRows, lines_left, page_columns, place_column_lists, split_table_sidebar, table_rows, verse_columns,
                                with_header_lines)
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
-from heocr.pdf.ocrpixel import recover_pixel_lines
+from heocr.pdf.ocrpixel import recover_pixel_lines, uncovered_lines
 from heocr.pdf.ocrsparse import recover_scan_lines
 from heocr.pdf.ocrlatin import reread_latin_edges, reread_latin_runs
 from heocr.pdf.ocrtables import (
@@ -5479,11 +5479,6 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             skipped_lines = sum(id(line) not in known for line in result.lines)
             short, outside_share = short_for_ink(gray, result)
             flags = flags + ["ocr_skipped_lines_read"]
-        for box in lines_unread:
-            doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=index, bbox=[v / scale for v in box],
-                                     detail="a line of text that the page layout left out and that could not be read surely"))
-        if lines_unread:
-            flags = flags + ["ocr_line_unread"]
     spots_read, letters_added, spots_unread = 0, 0, []
     # Whether the page is read once more, plainly, and which reading stays, goes by its own reading, not by what is found beside it.
     mostly_unread = not result.lines or short and round(outside_share, 2) >= PLAIN_REREAD_INK
@@ -5508,6 +5503,15 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                                      detail="ink that looks like a short piece of text, outside every line; its readings do not agree"))
         if spots_unread:
             flags = flags + ["ocr_short_text_unread"]
+        if (page is None or scanned) and not doc._photo and not time_up(doc):
+            # Rows of letters that are still outside everything read or reported: they must not be lost without a word.
+            lines_unread += uncovered_lines(engine, gray, result.lines, spot_tables + spots_unread + lines_unread, dpi,
+                                            stop=lambda: time_up(doc))
+    for box in lines_unread:
+        doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=index, bbox=[v / scale for v in box],
+                                 detail="a line of text that the page layout left out and that could not be read surely"))
+    if lines_unread:
+        flags = flags + ["ocr_line_unread"]
     ruled_rows = []
     if (OCR_TABLE_ROWS and len(result.lines) >= 8
             and not (doc._photo or camera_jpeg or grids or rectified or page_failed or time_up(doc))):

@@ -7,6 +7,7 @@ from itertools import accumulate, groupby
 from math import ceil, floor
 import re
 from statistics import mean, median
+from types import SimpleNamespace
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
@@ -24,6 +25,7 @@ MAX_BANDS = 12
 THUMBNAIL = 1300
 BODY_MARGIN = 0.085
 MIN_MEAN_CONFIDENCE = 77
+MIN_LETTERS = 6  # Hebrew letters a strip of ink must read as to be a line of text
 LINE_READER_SURE = 0.80  # the line reader's confidence that takes a band Tesseract is unsure of (DEV, 12-10)
 _HEBREW = re.compile(r"[\u05d0-\u05ea]")
 
@@ -114,7 +116,7 @@ def _read(engine, gray, box, dpi, paper, border, sure=None):
     if len(result.lines) != 1:
         return None
     line, = result.lines
-    if len(line.words) < 3 or len(_HEBREW.findall(line.text)) < 6:
+    if len(line.words) < 3 or len(_HEBREW.findall(line.text)) < MIN_LETTERS:
         return None
     if mean(word.confidence for word in line.words) < MIN_MEAN_CONFIDENCE and not (sure is not None and sure(crop)):
         return None
@@ -159,7 +161,7 @@ def recover_pixel_lines(engine, gray, result, scale, outside_share, stop=lambda:
                 except Exception:  # a reader failure leaves Tesseract's gate as it was
                     reading = None
                 vouched["band"] = (reading is not None and reading.confidence is not None
-                                   and reading.confidence >= LINE_READER_SURE and len(_HEBREW.findall(reading.text)) >= 6)
+                                   and reading.confidence >= LINE_READER_SURE and len(_HEBREW.findall(reading.text)) >= MIN_LETTERS)
             return vouched["band"]
     native = result.lines
     shaded_only = outside_share < MIN_UNCOVERED_INK
@@ -227,3 +229,37 @@ def recover_pixel_lines(engine, gray, result, scale, outside_share, stop=lambda:
         lines.append(line)
     lines.extend(sorted(insertions.get(len(native), ()), key=lambda extra: extra.bbox[1]))
     return OcrResult(lines)
+
+
+def uncovered_lines(engine, gray, lines, boxes, dpi, stop=lambda: False) -> list[list[float]]:
+    """The boxes of rows of letters that no line of ``lines`` and none of ``boxes`` (tables, places already reported) covers.
+
+    The last look at a page, whatever steps came before it: a row of ink as high as the page's lines, on one baseline, that reads
+    as Hebrew when it is cut out. It is only reported, so one reading is enough, sure or not; a picture or a stamp gives no words."""
+    if engine.psm != 3 or len(lines) < 2 or stop():
+        return []
+    typical = median(line.bbox[3] - line.bbox[1] for line in lines)
+    if not .005 * gray.height <= typical <= .06 * gray.height:
+        return []
+    covered = [line.bbox for line in lines] + [list(box) for box in boxes]
+    mask, sx, sy = _mask(gray, [SimpleNamespace(bbox=box) for box in covered], typical)
+    if mask.histogram()[0] > .24 * mask.width * mask.height:
+        return []
+    rows = []
+    for a, b, c, d in _bands(_glyphs(mask, typical * sy), typical * sy, .15 * mask.width):
+        box = [max(0, floor(a / sx) - 3), max(0, floor(b / sy - .16 * typical)),
+               min(gray.width, ceil(c / sx) + 3), min(gray.height, ceil(d / sy + .16 * typical))]
+        middle = (box[1] + box[3]) / 2
+        if not any(top <= middle <= bottom and min(right, box[2]) > max(left, box[0]) for left, top, right, bottom in covered):
+            rows.append(box)
+    found = []
+    for box in sorted(rows, key=lambda box: box[0] - box[2])[:MAX_BANDS]:
+        if stop():
+            break
+        try:
+            reading = engine.recognize(ImageOps.expand(gray.crop(box), border=10, fill=255), dpi=dpi, psm=LINE_PSM)
+        except OcrUnavailable:
+            continue
+        if sum(len(_HEBREW.findall(line.text)) for line in reading.lines) >= MIN_LETTERS:
+            found.append(box)
+    return sorted(found, key=lambda box: (box[1], -box[2]))

@@ -10,8 +10,8 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw
 
 import heocr
-from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord, Tesseract
-from heocr.pdf.ocrpixel import recover_pixel_lines
+from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord, Tesseract
+from heocr.pdf.ocrpixel import recover_pixel_lines, uncovered_lines
 from tests.synth.pdf import PdfPage, make_pdf
 from tests.test_ocr import FAKE
 
@@ -66,6 +66,33 @@ class PixelLineTest(unittest.TestCase):
                 self.assertIs(result.lines[2], self.native[1])
                 self.assertEqual(result.lines[1].text, self.text)
                 self.assertTrue(248 < result.lines[1].bbox[1] < result.lines[1].bbox[3] < 300)
+
+    def test_a_row_of_letters_that_nothing_covers_is_reported(self):
+        # One lost line of a full page is a few percent of its ink. It is reported however unsure its reading is.
+        paint(ImageDraw.Draw(self.gray), 262)
+
+        def reader(text, confidence=20, fails=False):
+            def recognize(image, dpi, psm):
+                self.assertEqual((dpi, psm), (300, 7))
+                if fails:
+                    raise OcrUnavailable("no engine")
+                return OcrResult([line(text, (22, 10, image.width - 22, 20), confidence)] if text else [])
+            return type("Reader", (), {"psm": 3, "recognize": staticmethod(recognize)})()
+
+        lost = (230, 260, 552, 280)
+        for name, engine, lines, boxes, count in (
+                ("lost", reader(self.text), self.native, [], 1),
+                ("read", reader(self.text), self.native + [line(self.text, lost)], [], 0),
+                ("in a table or reported already", reader(self.text), self.native, [lost], 0),
+                ("no words in it", reader(""), self.native, [], 0),
+                ("no Hebrew in it", reader("12 34 56"), self.native, [], 0),
+                ("the reading failed", reader(self.text, fails=True), self.native, [], 0)):
+            with self.subTest(name):
+                found = uncovered_lines(engine, self.gray, lines, boxes, 300)
+                self.assertEqual(len(found), count)
+                if found:
+                    self.assertTrue(found[0][0] <= 239 and found[0][2] >= 531 and 248 < found[0][1] < 268 and 275 < found[0][3] < 300)
+        self.assertEqual(uncovered_lines(reader(self.text), self.gray, self.native, [], 300, stop=lambda: True), [])
 
     def test_an_unsure_tesseract_line_is_taken_when_the_line_reader_reads_it_surely(self):
         # 0.4.9: a skipped line of pointed print, on plain paper, that Tesseract reads with low confidence
