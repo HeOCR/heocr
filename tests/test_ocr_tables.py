@@ -1033,6 +1033,24 @@ class ImageRulingsTest(unittest.TestCase):
         draw.rectangle((150, 290, 154, 315), fill=0)
         self.assertEqual(cell_window(page, box, 4.0, whole=True), (56, 88, 232, 317))
 
+    def test_the_sides_of_a_small_box_are_no_letters(self) -> None:
+        from PIL import Image, ImageDraw
+
+        from heocr.pdf.ocrtables import cell_window
+        from heocr.pdf.reader import _cell_to_read
+
+        page = Image.new("L", (200, 200), 255)
+        draw = ImageDraw.Draw(page)
+        box = (10.0, 10.0, 24.0, 24.0)  # 14 points: its sides are shorter than a long line
+        for line in ((40, 40, 96, 42), (40, 94, 96, 96), (48, 40, 50, 96), (94, 40, 96, 96)):
+            draw.rectangle(line, fill=0)
+        self.assertEqual(cell_window(page, box, 4.0, whole=True), cell_window(page, box, 4.0))
+        draw.rectangle((66, 60, 69, 90), fill=0)
+        self.assertEqual(cell_window(page, box, 4.0, whole=True), (48, 48, 88, 92))
+        blank = Image.new("L", (400, 400), 255)
+        ImageDraw.Draw(blank).rectangle((100, 311, 102, 316), fill=0)  # a speck on the edge writes nothing in a cell
+        self.assertIsNone(_cell_to_read(blank, (12.0, 20.0, 60.0, 80.0), 4.0, ())[0])
+
     def test_isolated_cell_crop_keeps_faint_marks_and_adds_paper_margin(self) -> None:
         from PIL import Image, ImageDraw
 

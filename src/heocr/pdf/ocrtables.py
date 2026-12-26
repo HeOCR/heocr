@@ -466,13 +466,13 @@ def cell_window(image, box, scale: float, whole: bool = False):
         far = round(STROKE_PT * scale)
         outer = max(0, int(x0 * scale)), max(0, int(y0 * scale)), min(w, int(x1 * scale)), min(h, int(y1 * scale))
         up = _cut_strokes(_dark_rows(image, (left, outer[1], right, top + 1), flip),
-                          _dark_rows(image, (left, top, right, min(h, top + far))), far)
+                          _dark_rows(image, (left, top, right, min(h, top + far))), far, bottom - top)
         down = _cut_strokes(_dark_rows(image, (left, bottom - 1, right, outer[3])),
-                            _dark_rows(image, (left, max(0, bottom - far), right, bottom), flip), far)
+                            _dark_rows(image, (left, max(0, bottom - far), right, bottom), flip), far, bottom - top)
         out = _cut_strokes(_dark_rows(image, (outer[0], top, left + 1, bottom), mirror, turn),
-                           _dark_rows(image, (left, top, min(w, left + far), bottom), turn), far)
+                           _dark_rows(image, (left, top, min(w, left + far), bottom), turn), far, right - left)
         right += _cut_strokes(_dark_rows(image, (right - 1, top, outer[2], bottom), turn),
-                              _dark_rows(image, (max(0, right - far), top, right, bottom), mirror, turn), far)
+                              _dark_rows(image, (max(0, right - far), top, right, bottom), mirror, turn), far, right - left)
         left, top, bottom = left - out, top - up, bottom + down
     return left, top, right, bottom
 
@@ -493,9 +493,10 @@ def _dark_runs(row):
     return [match.span() for match in re.finditer(rb"\x00+", row)]
 
 
-def _cut_strokes(rows, back, far: int) -> int:
+def _cut_strokes(rows, back, far: int, across: int) -> int:
     """How many rows after the first the letters on the first row still reach, with the soft edge of the last one: "ן" low
-    in its cell. A line of the table ends them: ink longer than ``far`` pixels, or than most of the row. ``back``: the rows from the first one inwards."""
+    in its cell. A line of the table ends them: ink longer than ``far`` pixels, or than most of the row. ``back``: the rows from the first one inwards. A small
+    cell's own side is shorter: it runs ``across`` the crop, and out to the cell's line."""
     rows = list(rows)
     if not rows:
         return 0
@@ -503,26 +504,35 @@ def _cut_strokes(rows, back, far: int) -> int:
     strokes = _dark_runs(rows[0])
     if not strokes or any(end - start > longest for start, end in strokes):
         return 0
-    lines, depth = strokes, 0
+    lines, sides, depth = strokes, [], 0
     for row in back:  # what of each stroke's own width goes on inwards
         lines = [(max(start, a - 1), min(end, b + 1)) for start, end in _dark_runs(row) for a, b in lines
                  if start <= b and a <= end]
         depth += 1
+        if depth == across:
+            sides = lines
         if not lines:
             break
+    reach = 2 + far // 20  # a line may lean a little on its way
+    along = lambda stroke, found: any(stroke[0] - reach <= end and start <= stroke[1] + reach for start, end in found)
     if lines and depth >= far:
-        reach = 2 + far // 20  # a line may lean a little on its way
-        strokes = [(a, b) for a, b in strokes if not any(a - reach <= end and start <= b + reach for start, end in lines)]
-        if not strokes:
-            return 0
+        strokes = [stroke for stroke in strokes if not along(stroke, lines)]
+    sides = [stroke for stroke in strokes if along(stroke, sides)]
+    strokes = [stroke for stroke in strokes if stroke not in sides]
+    if not strokes and not sides:
+        return 0
+    follow = lambda runs, found: [run for run in runs if any(run[0] <= end and start <= run[1] for start, end in found)]
+    ended = None if strokes else 0
     for y, row in enumerate(rows[1:], 1):
         runs = _dark_runs(row)
-        strokes = [run for run in runs if any(run[0] <= end and start <= run[1] for start, end in strokes)]
+        strokes, sides = follow(runs, strokes), follow(runs, sides)
         if any(end - start > longest for start, end in runs):
-            return y - 1
-        if not strokes:
-            return y  # with the letter's soft edge
-    return len(rows) - 1
+            return y - 1 if ended is None else ended
+        if not strokes and ended is None:
+            ended = y  # with the letter's soft edge
+        if not strokes and not sides:
+            return y  # what crossed the crop ends before the cell's line: a letter as well
+    return len(rows) - 1 if ended is None else ended
 
 
 def cell_has_ink(crop) -> bool:

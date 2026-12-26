@@ -6202,9 +6202,11 @@ def _cell_to_read(image, box, scale: float, ticks) -> tuple:
     in_cell = tickboxes.in_window(ticks, cell_window(image, box, scale, whole=True)) if ticks else []
     if in_cell:
         crop = tickboxes.without_boxes(crop, in_cell, round(scale * 72))
-    if cell_has_ink(crop):
+    # What the wider crop takes in belongs to the letters of the plain one: it makes no blank cell a written one.
+    plain = crop if in_cell else cell_crop(image, box, scale)
+    if cell_has_ink(plain):
         return crop, False, in_cell
-    if not cell_has_faint_ink(crop):
+    if not cell_has_faint_ink(plain):
         return None, False, in_cell
     # Ink too light for the ink test: read with its contrast stretched, and flagged so.
     return faint_cell_image(crop), True, in_cell
@@ -6351,6 +6353,19 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             if locate_numbers:
                                 geometry = native_geometry
                             cell_flags.append("ocr_cell_native_scale_retry")
+                widened = True
+                if result is not None and not text and text_scale is None and not in_cell and not time_up(doc):
+                    plain = cell_crop(image, cell["box"], scale)
+                    if plain.size != crop.size:  # the letters at its edge kept OCR from reading any: without them
+                        plain = faint_cell_image(plain) if faint else plain
+                        try:
+                            again = engine.recognize(plain, dpi=dpi, psm=cell_psm(plain))
+                        except OcrUnavailable:
+                            pass
+                        else:
+                            again_text = "\n".join(line.text for line in again.lines if line.text.strip())
+                            if any(ch.isalnum() for ch in again_text):
+                                crop, psm, result, text, widened = plain, cell_psm(plain), again, again_text, False
                 if layout and result is not None:
                     if not time_up(doc):
                         padded = ocr_layout.clip_guard(engine, crop, dpi, result, psm=psm)
@@ -6464,7 +6479,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                                              detail=f"row {len(rows)}, column {len(out_row)}: OCR read letters and marks no cell holds"))
                 if form_probe and text_scale is None and result is not None and readings is None:
                     augmented = preserve_form_cell_lines(engine, image, cell["box"], scale, result,
-                                                         form_probe, lambda: time_up(doc))
+                                                         form_probe, lambda: time_up(doc), widened)
                     if augmented is not result:
                         native_ids = {id(line) for line in result.lines}
                         additions = [line for line in augmented.lines if id(line) not in native_ids]
@@ -6499,7 +6514,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 read += sum(1 for ch in text if not ch.isspace())
                 boxes = None
                 if locate_numbers and not cell_crnn:
-                    window = cell_window(image, cell["box"], scale, whole=True)
+                    window = cell_window(image, cell["box"], scale, whole=widened)
                     boxes = _cell_number_boxes(text, result, geometry, window, scale, offset)
                 output_cell = Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=cell_flags,
                                    readings=readings, bbox=cell_bbox, number_boxes=boxes)

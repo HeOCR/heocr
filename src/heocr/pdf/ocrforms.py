@@ -51,12 +51,12 @@ def _crosses(a, b):
     return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
 
 
-def preserve_form_cell_lines(engine, image, box, scale, result, native, stop):
+def preserve_form_cell_lines(engine, image, box, scale, result, native, stop, whole=True):
     """Keep a native line when an isolated read corroborates its text in one tall cell."""
     if not native or box[3] - box[1] < TALL_CELL_PT:
         return result
     x0, y0, x1, y1 = (v * scale for v in box)
-    ox, oy = cell_window(image, box, scale, whole=True)[:2]  # where the cell's own reading lies
+    ox, oy = cell_window(image, box, scale, whole)[:2]  # where the cell's own reading lies
     offset = lambda b: [v - (ox, oy)[i % 2] for i, v in enumerate(b)]
     originals = result.lines
     joined = " ".join(l.text for l in originals).split()
