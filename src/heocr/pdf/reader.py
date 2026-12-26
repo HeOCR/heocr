@@ -5652,7 +5652,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if (text_columns or (doc._reading_columns and not (unruled or grids or rectified))) and doc._rtl and not (
             doc._photo or camera_jpeg or page_failed):
         with places.lines(result.lines):
-            small_lists = lists_in_columns(result.lines, page_image.width)
+            small_lists = lists_in_columns(result.lines, page_image.width, bool(doc._reading_columns))
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
