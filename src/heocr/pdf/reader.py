@@ -58,6 +58,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
 )
 from heocr.pdf import numberflags, ocrfound, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.across_columns import tables_without_columns
+from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.clip import hidden
@@ -5531,8 +5532,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         scantables.sign(image, unruled)
     if scores is not None or text_columns:
         taken = {id(line) for table in unruled for line in table.lines}
+    small_lists = []
     if text_columns:
         flags = flags + ["ocr_columns_no_table"]
+        if doc._rtl and not (doc._photo or camera_jpeg or page_failed):
+            with places.lines(result.lines):
+                small_lists = lists_in_columns(result.lines, page_image.width)
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
@@ -5980,6 +5985,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         if page_foot.order_blocks(doc.blocks, first):
             flags = flags + ["ocr_page_foot_last"]
+    small_lists = [(table, given) for table in small_lists if (given := cells_from_text(doc.blocks, first, table, scale))]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
         _unrotate_records(doc, first_block, first_unread, index, deskew, center)
@@ -5997,6 +6003,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         if order_official_folio(doc.blocks, first, width, height):
             flags = flags + ["ocr_official_folio_order"]
+    if any([put_list(doc.blocks, first, table, given) for table, given in small_lists]):  # last: the page is in order
+        flags = flags + ["unruled_tables", "ocr_lists_in_columns"]
     if learned_grids and not time_up(doc):
         # Let the plain page finish before appending cell readings. Interleaving
         # these blocks could split a field that spans consecutive text blocks.
