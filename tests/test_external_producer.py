@@ -11,8 +11,12 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import heocr
+from heocr import models
+from heocr.ocr import ordernet
+from tests import ORDER_MODEL, PACKAGED_DIR
 from tests.synth.docx import Docx, para, table
 
 LINES = [
@@ -200,6 +204,31 @@ class TesseractScanTest(unittest.TestCase):
         self.assertIn("נתונים נוספים ניתנים לעיון", doc.text)
         self.assertEqual(doc.pages[0].coverage["status"], "ocr")
         self.assertEqual(doc.unread, [])
+
+    def test_an_upright_ruled_table_is_read_with_the_bundled_models(self) -> None:
+        # The lines of the table hid its words from the check of the page's way up, so the page was read on its side and the table
+        # came out as 3 rows of 25 cells. The rest of the suite hides the fetched models; people read with them.
+        import pypdfium2 as pdfium
+
+        if not all((PACKAGED_DIR / name).exists() for name in ("heocr_lines_modern.onnx", "heocr_modern_measured.traineddata")):
+            self.skipTest("needs the fetched models (scripts/fetch_models.py)")
+        rows = [["שם", "תפקיד", "סכום"]] + [[f"ספק מספר {n}", "מנהל", "הערה"] for n in range(1, 25)]
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "table.docx"
+            source.write_bytes(Docx(body=[para("טבלת הספקים במכרז"), table(rows, borders=True), para("נתונים נוספים ניתנים לעיון")]).build())
+            subprocess.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", tmp, str(source)], check=True, capture_output=True, timeout=180)
+            pdf = pdfium.PdfDocument(str(Path(tmp) / "table.pdf"))
+            picture = pdf[0].render(scale=300 / 72).to_pil().convert("L")
+            pdf.close()
+            for paper in (255, 238):
+                with self.subTest(paper=paper):
+                    scan = Path(tmp) / f"scan-{paper}.pdf"
+                    picture.point(lambda v: min(v, paper)).save(scan, resolution=300)
+                    with mock.patch.object(models, "bundled_dir", lambda: PACKAGED_DIR), mock.patch.object(ordernet, "PATH", ORDER_MODEL):
+                        doc = heocr.extract(scan)
+                    self.assertNotIn("ocr_page_turned", doc.pages[0].flags)
+                    self.assertEqual([b.kind for b in doc.blocks], ["text", "table", "text"])
+                    self.assertEqual([[cell.text for cell in row] for row in doc.blocks[1].cells], rows)
 
     def test_region_text_and_table_read_the_same_on_turned_pages(self) -> None:
         # A rotated page upright on screen (content turned in user space, /Rotate set) is read as

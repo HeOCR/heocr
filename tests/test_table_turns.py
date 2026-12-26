@@ -4,7 +4,7 @@ from io import BytesIO
 import unittest
 from unittest.mock import Mock, patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 import heocr
 from heocr.cli import _parser
@@ -53,6 +53,28 @@ class TableTurnTest(unittest.TestCase):
         image = numeric_sheet()
         self.assertEqual(table_turns.numeric_turn(engine, image, 300, lambda: False), 0)
         self.assertIsNone(table_turns.numeric_turn(engine, image, 300, lambda: False))
+
+    def test_the_lines_of_a_table_are_not_shown_to_the_probe(self):
+        # A grid of lines hid the words of an upright page from Tesseract, and its strokes passed for letters on their side.
+        plain = Image.new("L", (600, 400), 238)
+        draw = ImageDraw.Draw(plain)
+        for x in range(30, 560, 60):
+            draw.rectangle((x, 60, x + 20, 90), fill=20)  # letters
+        draw.rectangle((30, 200, 148, 203), fill=20)  # a dash of 119 pixels, just too short for a line at 300 dpi
+        ruled = plain.copy()
+        draw = ImageDraw.Draw(ruled)
+        for y in (20, 120, 320):
+            draw.rectangle((5, y, 594, y + 3), fill=20)
+        for x in (5, 300, 590):
+            draw.rectangle((x, 20, x + 3, 323), fill=20)
+        self.assertEqual(table_turns._without_rules(ruled, 300).tobytes(), plain.tobytes())
+        self.assertIs(table_turns._without_rules(plain, 300), plain)
+
+        engine = Mock(hebrew_page=None)
+        engine.recognize.return_value = result()
+        with patch.object(table_turns, "_patch", return_value=ruled):
+            table_turns.numeric_turn(engine, numeric_sheet(), 300, lambda: False)
+        self.assertEqual(engine.recognize.call_args_list[0].args[0].tobytes(), plain.tobytes())
 
     def test_blank_or_stopped_does_not_probe(self):
         engine = Mock()
