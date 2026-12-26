@@ -149,5 +149,74 @@ def sign_shape(image) -> str | None:
     if 0.7 * wide <= tall <= 1.4 * wide:
         band = max(1, wide // 8)
         column = ink[y0:y1, x0 + wide // 2 - band: x0 + wide // 2 + band + 1].any(axis=1)
-        return "+" if column.mean() > 0.8 else None
+        return "+" if column.mean() > 0.8 and not _bar_below(ink[y0:y1, x0:x1]) else None
     return None
+
+
+def _bar_below(mark) -> bool:
+    """Whether a cross stands on a bar: "±", with ink from side to side at its foot."""
+    foot = mark[-max(1, round(mark.shape[0] / 5)):]
+    return bool(foot.any(axis=0).mean() > 0.8)
+
+
+def leading_sign(image) -> tuple[str, int, bool] | None:
+    """``(sign, end, apart)`` of a one-line crop that begins with a plus, a minus or a "±" close to a digit: the sign, the
+    column where its ink ends, and whether a space follows it. None where the first mark has another shape, stands far from the next one or touches the
+    edge, and where a second sign follows it."""
+    import numpy as np
+
+    gray = np.asarray(image.convert("L"), dtype=np.float32)
+    if gray.size == 0:
+        return None
+    paper, darkest = np.percentile(gray, 90), np.percentile(gray, 1)
+    if paper - darkest < 40:
+        return None
+    ink = gray < paper - 0.45 * (paper - darkest)
+    marks = sorted((c for c in _components(ink) if c[4] >= MIN_INK), key=lambda c: c[1])
+    if len(marks) < 2:
+        return None
+    y0, x0, y1, x1, _ = marks[0]
+    rest = marks[1:]
+    while rest and rest[0][1] < x1 and rest[0][3] <= x1 + 2:  # the bar of a "±" can stand apart from its cross
+        y0, y1, x1 = min(y0, rest[0][0]), max(y1, rest[0][2]), max(x1, rest[0][3])
+        rest = rest[1:]
+    if not rest or x0 == 0 or y0 == 0 or y1 == ink.shape[0]:
+        return None
+    top, left, bottom, _, _ = rest[0]
+    digit, tall, wide = bottom - top, y1 - y0, x1 - x0
+    if digit < 8 or not 0.2 * digit <= wide <= 1.1 * digit or tall > digit or abs((y0 + y1) / 2 - (top + bottom) / 2) > 0.25 * digit:
+        return None  # a star stands higher
+    following = ink[top:bottom, left:rest[0][3]]
+    if digit < 0.6 * max(c[2] - c[0] for c in rest) or _cross(following) is not None:  # another sign, and no digit
+        return None
+    mark, gap = ink[y0:y1, x0:x1], left - x1
+    if tall <= 0.5 * wide:
+        return ("-", x1, False) if mark.mean() > 0.8 and 0 <= gap <= 0.35 * digit else None
+    sign = _cross(mark) if 0 <= gap <= 0.8 * digit else None
+    return (sign, x1, gap > 0.4 * digit) if sign else None
+
+
+def _cross(mark) -> str | None:
+    """"+" or "±" where the ink of one mark is a cross, alone or on a bar. The "4" and the star are none: a "4" has strokes at
+    its corners, and a star has two wide places with its narrower middle between them."""
+    tall, wide = mark.shape
+    if not 0.7 * wide <= tall <= 1.5 * wide:
+        return None
+    barred = _bar_below(mark)
+    band, middle = max(1, wide // 8), wide // 2
+    if mark[:, max(0, middle - band): middle + band + 1].any(axis=1).mean() < (0.6 if barred else 0.9):
+        return None
+    rows = mark.mean(axis=1)
+    arm = int(rows[: round(0.75 * tall)].argmax())
+    if rows[arm] < 0.8 or not 0.25 * tall <= arm <= 0.7 * tall:
+        return None
+    broad = [y for y, share in enumerate(rows) if share > 0.65]
+    if not barred and broad[-1] - broad[0] + 1 != len(broad):
+        return None
+    side, clear = max(1, round(0.3 * wide)), max(1, round(0.2 * tall))
+    corners = [mark[:clear, :side], mark[:clear, -side:]]
+    if not barred:
+        corners += [mark[-clear:, :side], mark[-clear:, -side:]]
+    if any(corner.mean() > 0.1 for corner in corners):
+        return None
+    return "±" if barred else "+"
