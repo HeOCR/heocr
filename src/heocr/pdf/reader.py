@@ -5716,6 +5716,17 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if split_crops:
             flags = flags + ["ocr_gutter_reread"]
             signals["ocr_gutter_reread"] = split_crops
+    if (doc._rtl and doc.options.get("repairs", True) and numbers is not None and numbers.lang == "eng" and numbers is not engine
+            and not (doc._photo or camera_jpeg or doc._handwriting or page_failed or historical or _line_model_reads(doc) or time_up(doc))):
+        from heocr.ocr import note_marks
+
+        try:
+            raised = note_marks.read(gray, untabled.lines, numbers, engine, stop=lambda: time_up(doc))
+        except OcrUnavailable:
+            raised = 0  # the lines are as they were
+        if raised:
+            flags = flags + ["ocr_note_marks_read"]
+            signals["ocr_note_marks_read"] = raised
     read = _ocr_blocks(doc, index, engine, untabled, scale, form_tables=form_tables, margin_page=margin_page,
                        line_records=line_records, places=places)
     with points.boxes(doc.blocks[first:]):
