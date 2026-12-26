@@ -65,6 +65,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `broken_font_mapping`, `font_cp1255_shifted` | Font mapping is broken or shifted; inspect repairs, `font_maps` and text. |
 | `font_digits_contradict_text_map` | A font's text map swaps digits; they were read from their glyphs or by OCR. Check `misdrawn_digits_unresolved` and U+FFFD in numbers that matter. |
 | `text_layer_visual_order`, `reversed_after_line_building` | Layer is in visual order or remained reversed after line building; check route and reading order. |
+| `foreign_ocr_layer` with `reversed_after_line_building` | The page's hidden OCR layer holds its Hebrew words backwards. It is not used: the page is read by OCR, or is in `unread` when OCR is off or missing. |
 | `ocr_forced`, `text_layer_ignored`, `text_layer_ignored_broken_mapping` | OCR was forced or a layer was ignored, including for broken mapping; review OCR output. |
 | `route_unavailable`, `ocr_failed`, `ocr_call_failed` | A required route or OCR call failed; inspect `unread` and retry. |
 | `ocr_short_for_ink`, `table_cells_ink_unread`, `coverage_mismatch` | Detected ink, text found on a photo, or layer characters may be missing from output; review the page and `unread`. |
