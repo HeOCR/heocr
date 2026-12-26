@@ -1,0 +1,107 @@
+"""A scan with a useless hidden text layer is read as the same scan without one."""
+from __future__ import annotations
+
+import os
+import random
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import pypdfium2 as pdfium
+from PIL import Image, ImageDraw
+
+import heocr
+from heocr.pdf import reader
+from tests.synth.pdf import PdfPage, TextLine, make_pdf
+from tests.test_ocr import FAKE
+
+ENGLISH = ("The box was not on the table, and they had to look for it in the garden behind the house. "
+           "All that was left from the picnic was one plate, which their neighbour took with her.").split()
+
+
+def garbage(count=40, seed=1):
+    pick = random.Random(seed)
+    return ["".join(pick.choice("nmvwplrtDEJTYbyxiuo") for _ in range(pick.randint(3, 7))) for _ in range(count)]
+
+
+def rows(words):
+    return [TextLine(" ".join(words[i:i + 6]), 60, 760 - 20 * (i // 6), rtl=False) for i in range(0, len(words), 6)]
+
+
+def paper():
+    scan = Image.new("L", (1240, 1754), 255)
+    draw = ImageDraw.Draw(scan)
+    for row in range(14):
+        for x in range(200, 1050, 16):
+            draw.rectangle([x, 200 + 60 * row, x + 9, 224 + 60 * row], fill=0)
+    return scan
+
+
+def scan(words=(), **page):
+    return make_pdf([PdfPage(lines=rows(list(words)), rasters=[(0, 0, 595, 842, paper())], **{"invisible": True, **page})])
+
+
+class DirectionTest(unittest.TestCase):
+    def direction(self, body, reads_rtl=True):
+        with pdfium.PdfDocument(body) as pdf:
+            return reader.document_is_rtl(pdf, None, reads_rtl)
+
+    def test_letters_an_engine_made_of_hebrew_print_count_as_hebrew(self):
+        self.assertIs(self.direction(scan(garbage())), True)
+        self.assertIs(self.direction(scan(garbage()), reads_rtl=False), False)
+
+    def test_a_language_in_latin_letters_stays_left_to_right(self):
+        self.assertIs(self.direction(scan(ENGLISH)), False)
+
+    def test_too_few_words_say_nothing(self):
+        self.assertIs(self.direction(scan(garbage(10))), False)
+
+    def test_only_hidden_text_behind_a_whole_page_picture_is_judged(self):
+        self.assertIs(self.direction(scan(garbage(), invisible=False)), False)
+        self.assertIs(self.direction(make_pdf([PdfPage(lines=rows(garbage()), invisible=True)])), False)
+
+    def test_the_language_it_is_read_in_decides(self):
+        for lang, rtl in ((None, True), ("eng", False)):
+            options = {"ocr_lang": lang} if lang else {}
+            with self.subTest(lang=lang):
+                self.assertIs(heocr.extract(scan(garbage()), tesseract=FAKE, **options)._rtl, rtl)
+
+
+class SamePictureTest(unittest.TestCase):
+    def setUp(self):
+        models = tempfile.TemporaryDirectory()
+        self.addCleanup(models.cleanup)
+        (Path(models.name) / "heb.traineddata").write_bytes(b"fake heb model")
+        env = mock.patch.dict(os.environ, {"FAKE_TESSDATA": models.name})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def read(self, body, **options):
+        """The document, and the class each of its pages was read as."""
+        with mock.patch.object(reader, "_ocr_page", wraps=reader._ocr_page) as read:
+            doc = heocr.extract(body, tesseract=FAKE, **options)
+        return doc, [call.args[5] for call in read.call_args_list]
+
+    def test_a_scan_reads_the_same_with_and_without_a_useless_layer(self):
+        bare, _ = self.read(scan())
+        self.assertEqual(bare.pages[0].page_class, "T5")
+        self.assertIn("שלום עולם", bare.text)
+        doc, read_as = self.read(scan(garbage()))
+        self.assertEqual((read_as, doc.pages[0].page_class), (["T5"], "T4"))
+        self.assertEqual(doc.to_dict()["blocks"], bare.to_dict()["blocks"])
+        self.assertEqual(set(doc.pages[0].flags) - set(bare.pages[0].flags), {"foreign_ocr_layer", "text_layer_ignored"})
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_ocr_asked_for_reads_the_scan_not_its_layer(self):
+        doc, read_as = self.read(scan(ENGLISH), force_ocr=True)
+        self.assertEqual((read_as, doc.pages[0].page_class), (["T5"], "T4"))
+
+    def test_text_that_shows_is_no_layer_behind_a_scan(self):
+        doc, read_as = self.read(scan(ENGLISH, invisible=False), force_ocr=True)
+        self.assertEqual(read_as, [doc.pages[0].page_class])
+        self.assertNotEqual(read_as, ["T5"])
+
+
+if __name__ == "__main__":
+    unittest.main()

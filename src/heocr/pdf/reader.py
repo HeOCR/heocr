@@ -60,7 +60,7 @@ from heocr.pdf import numberflags, ocrfound, ocrretryfigures, ocrspots, regionte
 from heocr.pdf.across_columns import tables_without_columns
 from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
-from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
+from heocr.pdf.classify import FIGURE_IMAGE, INVISIBLE_SHARE, PAGE_IMAGE, classify, object_stats, stream_signals, text_signals
 from heocr.pdf.clip import hidden
 from heocr.pdf.fontdigits import DigitFont, DigitFonts, char_shape
 from heocr.pdf.frame import char_angle, frame_of
@@ -660,12 +660,15 @@ def _text_of(pdf, index: int):
         return None
 
 
-def document_is_rtl(pdf, limit: int | None = None) -> bool | None:
+def document_is_rtl(pdf, limit: int | None = None, reads_rtl: bool = False) -> bool | None:
     """The document's direction, from its script: RTL when Hebrew is at least ``RTL_DOCUMENT_SHARE`` of its letters.
 
     Tables take the document's direction, not their own (the volunteer's ``clean.py`` rule 8:
     an English table in a Hebrew document is still RTL). None when the text layer has no
     letters at all (a scan): the caller then goes by the OCR language.
+
+    ``reads_rtl``: the document is read as Hebrew or the like. The Latin letters behind a scan then count as Hebrew when they
+    are no language (``_layer_of_another_script``): an engine without Hebrew made them of Hebrew print.
     """
     import pypdfium2.raw as raw
 
@@ -675,18 +678,51 @@ def document_is_rtl(pdf, limit: int | None = None) -> bool | None:
             continue
         page, textpage = opened
         try:
+            here = {True: 0, False: 0}
             for i in range(raw.FPDFText_CountChars(textpage)):
                 code = raw.FPDFText_GetUnicode(textpage, i)
                 if 0x05D0 <= code <= 0x05EA:
-                    hebrew += 1
+                    here[True] += 1
                 elif 0x41 <= code <= 0x5A or 0x61 <= code <= 0x7A:
-                    latin += 1
+                    here[False] += 1
+            if reads_rtl and here[True] < RTL_DOCUMENT_SHARE * here[False] and _layer_of_another_script(page, textpage):
+                here = {True: sum(here.values()), False: 0}
+            hebrew += here[True]
+            latin += here[False]
         finally:
             textpage.close()
             page.close()
     if hebrew + latin == 0:
         return None
     return hebrew > 0 and hebrew >= RTL_DOCUMENT_SHARE * (hebrew + latin)
+
+
+# The words that running text in Latin letters is full of, in the languages of most scans: 5% to 30% of its words of three
+# letters or more, and under 1% of what an engine without Hebrew makes of Hebrew print (19 books, archive.org, 12-26).
+COMMON_LATIN_WORDS = frozenset("""
+    the and that for with was this from are which not have his but had they were been their you all
+    der die und das den von ist mit nicht dem auf ein eine sich auch als des les une est que dans pour qui par sur pas
+    los las del por con para una como che per non sono alla della nel het van een niet dat zijn met voor och att det som
+    est quod qui sunt cum nie jest dla przez jako egy hogy nem volt csak mint meg vagy azt din pentru sunt bir ile
+""".split())
+COMMON_WORDS_SHARE, COMMON_WORDS_LEAST = 0.02, 20  # under this share of a page's words, of at least so many, it is no language
+_LATIN_WORD = re.compile(r"[A-Za-z]{3,}")
+
+
+def _layer_of_another_script(page, textpage) -> bool:
+    """Whether the page is a scan whose hidden text is no language written in Latin letters."""
+    import pypdfium2.raw as raw
+
+    first = next((obj for i in range(raw.FPDFText_CountChars(textpage))
+                  if chr(raw.FPDFText_GetUnicode(textpage, i)).isalpha() and (obj := raw.FPDFText_GetTextObject(textpage, i))), None)
+    if first is None or raw.FPDFTextObj_GetTextRenderMode(first) != raw.FPDF_TEXTRENDERMODE_INVISIBLE:
+        return False
+    words = [word.lower() for word in _LATIN_WORD.findall(textpage.get_text_range())]
+    if len(words) < COMMON_WORDS_LEAST or sum(word in COMMON_LATIN_WORDS for word in words) >= COMMON_WORDS_SHARE * len(words):
+        return False
+    width, height = page.get_size()
+    boxes = (obj.get_bounds() for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=8))
+    return any((x1 - x0) * (y1 - y0) >= PAGE_IMAGE * width * height for x0, y0, x1, y1 in boxes)
 
 
 RTL_LANGUAGES = frozenset({"heb", "yid", "ara", "fas", "urd", "syr"})
@@ -1218,8 +1254,9 @@ def _read_pdf(body: bytes, doc: Document) -> None:
         page_limit(doc, len(pdf))
         corrected = correct_sizes(pdf, pages)
         suggest_pointed = (doc._ocr_settings or {}).pop("detect_pointed", False)
-        verdict = document_is_rtl(pdf, pages)
-        doc._rtl = verdict if verdict is not None else _language_is_rtl(doc)
+        reads_rtl = _language_is_rtl(doc)
+        verdict = document_is_rtl(pdf, pages, reads_rtl)
+        doc._rtl = reads_rtl if verdict is None else verdict
         eth_fonts = eth_fonts_of(pdf, pages) if doc.options.get("repairs", True) else frozenset()
         doc._shifted_fonts = shifted_fonts_of(pdf, pages) if doc.options.get("repairs", True) else {}
         if doc._shifted_fonts:
@@ -1817,7 +1854,15 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     # T3 reaches here only with codes no rule recovered: whole-page OCR, as the plan says.
     needs_ocr = forced or page_class in OCR_CLASSES or page_class == "T3" or (page_class == "T2" and "reversed_after_line_building" in flags)
     if needs_ocr:
-        _ocr_page(doc, index, page, width, height, page_class, signals, text, flags)
+        # A scan is the same picture whatever hidden text lies behind it: it is read as one with none (T5) and keeps its own class.
+        scan = signals["invisible_share"] >= INVISIBLE_SHARE and signals["image_coverage"] >= PAGE_IMAGE
+        first = len(doc.pages)
+        _ocr_page(doc, index, page, width, height, "T5" if scan else page_class, signals, text, flags)
+        ignored = {"T4": "text_layer_ignored", "T3": "text_layer_ignored_broken_mapping"}.get(page_class) if scan else None
+        for record in doc.pages[first:]:
+            record.page_class = page_class
+            if ignored and record.route == "ocr" and ignored not in record.flags:
+                record.flags.append(ignored)
         return
     # From here the page is read from its text layer, in the frame its positions are in (the page
     # as displayed, or the user frame when the layer is sideways on screen): the page's size is
