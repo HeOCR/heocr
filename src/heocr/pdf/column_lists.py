@@ -37,6 +37,7 @@ EVEN = 1.5  # the strip is this many times wider than the spaces between words, 
 OWN = 0.8  # a row's own gap, where a long cell covers the common one, is at least this wide (and ``EVEN``)
 FILLED = 0.6  # a column is one when at least this share of the rows has words in it
 MARKED = 0.6  # a list whose lines are numbered or lettered, at least this share of them, is no table
+FLUSH, TEXT_GAP = 0.6, 2.5  # rows that all end this near the column's edge, with gaps mostly narrower than this, are running text
 JOINS = "/,-"  # a number goes on after these: no cell ends there
 _LETTER = re.compile(r"[^\w]*(?:[א-ת]{1,2}|[a-z])[^\w]*|[^\w]+")
 _NUMBER = re.compile(r"[^\w]*(\d{1,3})[^\w]*")
@@ -270,8 +271,23 @@ def _lists(words, owner) -> list[TableRows]:
     return found
 
 
-def lists_in_columns(lines, width: float) -> list[TableRows]:
-    """The lists in each of the two text columns of a page read from right to left. ``width`` is the page's, in pixels."""
+def _running_text(table: TableRows, words) -> bool:
+    """Whether the rows of ``table`` are lines of running text whose spaces happen to stand under each other: each goes on to
+    the left edge of the column, where a list's rows end wherever their last cell does."""
+    height = median(word.bbox[3] - word.bbox[1] for word in words)
+    ends = sorted(row.left for row in _rows(words, height))
+    edge, gaps = ends[len(ends) // 5], []
+    for row in table.rows:
+        cells = [(min(p.bbox[0] for p in cell), max(p.bbox[2] for p in cell)) for cell in row if cell]
+        if not cells or min(left for left, _ in cells) - edge > FLUSH * height:
+            return False
+        gaps.append(max((a[0] - b[1] for a, b in zip(cells, cells[1:])), default=0))
+    return median(gaps) < TEXT_GAP * height
+
+
+def lists_in_columns(lines, width: float, one_column: bool = False) -> list[TableRows]:
+    """The lists in each of the two text columns of a page read from right to left. ``width`` is the page's, in pixels.
+    ``one_column``: the page holds one of its columns only, which may be all running text."""
     owner = {id(word): line for line in lines for word in line.words if word.text.strip()}
     words = [word for line in lines for word in line.words if id(word) in owner]
     if not words:
@@ -282,6 +298,8 @@ def lists_in_columns(lines, width: float) -> list[TableRows]:
         return []
     gap = median(x for x, count in zip(places, crossing) if count == min(crossing))
     found = [table for right in (True, False) for table in _lists([word for word in words if (_center(word) > gap) == right], owner)]
+    if one_column:
+        found = [table for table in found if not _running_text(table, words)]
     # A line that goes on outside the list would lose the rest of its words.
     held = [{id(word) for row in table.rows for cell in row for piece in cell for word in piece.words} for table in found]
     return [table for table, ids in zip(found, held)

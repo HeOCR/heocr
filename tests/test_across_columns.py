@@ -116,9 +116,9 @@ class DroppedTablesTests(unittest.TestCase):
 class SecondReadingTests(unittest.TestCase):
     """A page with two text columns is not read again by pieces because short lists stand beside each other in them."""
 
-    def asked(self, flags, misread=False):
+    def asked(self, flags, misread=False, column=False):
         page = SimpleNamespace(route="ocr", signals={}, flags=list(flags))
-        doc = SimpleNamespace(blocks=[], unread=[], pages=[page])
+        doc = SimpleNamespace(blocks=[], unread=[], pages=[page], _reading_columns=column)
         with (mock.patch.object(reader, "_reads_photos", return_value=True), mock.patch.object(reader, "time_up", return_value=False),
               mock.patch.object(reader, "columns_apart", return_value=True), mock.patch.object(reader, "_misread_tables", return_value=misread),
               mock.patch.object(reader, "_ocr_photo_pieces", side_effect=Asked)):
@@ -132,6 +132,8 @@ class SecondReadingTests(unittest.TestCase):
         self.assertTrue(self.asked([]))
         self.assertFalse(self.asked(["ocr_columns_no_table"]))
         self.assertTrue(self.asked(["ocr_columns_no_table"], misread=True))
+        self.assertFalse(self.asked([], column="text"))  # one column that is read by itself
+        self.assertTrue(self.asked([], misread=True, column="text"))
 
 
 class Asked(Exception):

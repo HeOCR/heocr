@@ -1,0 +1,254 @@
+"""Two columns of text on a scanned page are found and read one at a time: drawn pages and a scripted engine, invented text only."""
+
+from io import BytesIO
+import random
+import unittest
+from unittest.mock import Mock, patch
+
+import heocr
+import numpy as np
+from PIL import Image, ImageDraw
+
+from heocr.contract import Page
+from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
+from heocr.pdf import page_columns, reader
+
+SIZE = 1000, 1400
+LEFT, RIGHT = (60, 480), (520, 940)
+ROWS = range(200, 1200, 25)
+
+
+def print_word(draw, x0, x1, y):
+    """A word of upright strokes with white between them."""
+    for x in range(x0, max(x0 + 1, x1 - 2), 7):
+        draw.rectangle((x, y, x + 2, y + 11), fill=40)
+        draw.rectangle((x, y, x + 5, y + 1), fill=40)
+
+
+def words(draw, x0, x1, y, seed=0):
+    """A line of running text from ``x0`` to ``x1``: words a normal space apart."""
+    rng, x = random.Random(1000 * y + x0 + seed), x0
+    while x < x1:
+        end = min(x1, x + rng.randint(25, 70))
+        print_word(draw, x, end, y)
+        x = end + 9
+
+
+def cells(draw, columns, y, wide=45):
+    for x in columns:
+        print_word(draw, x, x + wide, y)
+
+
+def sheet(left=words, right=words, rows=ROWS, head=True, foot=False):
+    image = Image.new("L", SIZE, 235)
+    draw = ImageDraw.Draw(image)
+    for y in rows:
+        for (x0, x1), fill in ((LEFT, left), (RIGHT, right)):
+            fill(draw, x0, x1, y)
+    if head:
+        words(draw, 60, 940, 100)
+    if foot:
+        words(draw, 60, 940, 1300)
+    return image
+
+
+def table_row(draw, x0, x1, y):
+    cells(draw, range(x0, x1 - 40, 125), y)
+
+
+class FindTest(unittest.TestCase):
+    def test_two_columns_of_text(self):
+        for name, image in {"text": sheet(), "with a foot": sheet(foot=True), "no heading": sheet(head=False),
+                            "a list of numbers in one column": sheet(left=table_row)}.items():
+            with self.subTest(name):
+                columns = page_columns.find(image)
+                self.assertIsNotNone(columns)
+                self.assertAlmostEqual(columns.x, 0.5, delta=0.01)
+                if name != "no heading":
+                    self.assertTrue(112 / 1400 <= columns.top <= 200 / 1400, columns)
+
+    def test_a_sheet_not_laid_straight(self):
+        for degrees in (-1.7, 1.7):
+            columns = page_columns.find(sheet().rotate(degrees, resample=Image.Resampling.BICUBIC, fillcolor=235))
+            self.assertIsNotNone(columns)
+            self.assertGreater(columns.lean * degrees, 0)  # turned to the left, the gap runs to the right on its way down
+
+    def test_a_row_that_belongs_to_the_page(self):
+        """The gap runs on between a page's number at one side and its title at the other: that row is in neither column."""
+        def with_rows(*rows):
+            image = sheet(head=False)
+            draw = ImageDraw.Draw(image)
+            for y, high in rows:
+                for x0, x1 in ((60, 110), (700, 940)):
+                    if high < 20:
+                        words(draw, x0, x1, y)
+                    else:  # a mark in the corner of the sheet
+                        draw.rectangle((x0, y, x0 + 60, y + high), outline=40, width=4)
+            return image
+
+        last = ROWS[-1] + 12
+        for name, image, above, below in (("foot", with_rows((1260, 12)), 0, 1260), ("head", with_rows((130, 12)), 142, 1400),
+                                          ("a mark under the foot", with_rows((1230, 12), (1310, 60)), 0, 1230),
+                                          ("a slanted sheet", with_rows((1260, 12)).rotate(1.0, Image.Resampling.BICUBIC, fillcolor=235), 0, 1262)):
+            with self.subTest(name):
+                columns = page_columns.find(image)
+                self.assertIsNotNone(columns)
+                self.assertTrue(above <= columns.top * 1400 <= ROWS[0] and last - 4 <= columns.bottom * 1400 <= below + 4, columns)
+
+    def test_a_heading_over_both_columns(self):
+        """A word space of it stands in the gap, which then seems to begin above the heading: it is not cut in two."""
+        def sheet_with(*heading):
+            image = sheet(head=False)
+            for x0, x1 in heading:
+                print_word(ImageDraw.Draw(image), x0, x1, 180)
+            return image
+
+        self.assertGreater(page_columns.find(sheet_with((400, 494), (506, 600))).top * 1400, 188)
+        self.assertLess(page_columns.find(sheet_with((60, 480), (520, 940))).top * 1400, 180)  # a line of each column
+
+    def test_marks_beside_the_print_are_no_headings(self):
+        """The dark edge of a scan and marks on it leave no white at the gap: only so many rows may, and a heading is one of them."""
+        ink, rows = np.zeros((1000, 900), bool), []
+        for y, spans in ((0, [(0, 449), (450, 900)]), (30, [(300, 449), (450, 900)]), (900, [(0, 449), (450, 500)]),
+                         (200, [(380, 443), (456, 520)]), (160, [(120, 440), (458, 480)]),
+                         *((y, [(0, 432), (468, 900)]) for y in range(240, 880, 20))):
+            for start, end in spans:
+                ink[y:y + 12, start:end] = True
+            rows.append((y, y + 12))
+        self.assertEqual(page_columns._uncrossed(ink, 450, 0, 1000, sorted(rows)), (212, 1000))
+
+    def test_what_is_no_page_of_two_columns(self):
+        def across(draw, x0, x1, y):
+            words(draw, 60, 940, y)
+
+        def narrow(draw, x0, x1, y):
+            words(draw, x0, x1 if x0 == LEFT[0] else x0 + 200, y)
+
+        def entry(draw, x0, x1, y):
+            """A list's entries, or a poem's halves: few are as long as the column is wide."""
+            words(draw, x1 - (x1 - x0 if y % 125 == 75 else 200 + y % 90), x1, y)
+
+        def leader(draw, x0, x1, y):
+            """A title, and dots that lead to its page number."""
+            words(draw, x1 - 150, x1, y)
+            for x in range(x0, x1 - 160, 12):
+                draw.rectangle((x, y + 9, x + 2, y + 11), fill=40)
+
+        ruled = sheet(table_row, words)
+        ImageDraw.Draw(ruled).line((60, 1206, 940, 1206), fill=40, width=4)
+        sideways = Image.new("L", SIZE, 235)
+        draw = ImageDraw.Draw(sideways)
+        for x in [*range(80, 480, 25), *range(530, 930, 25)]:  # the rows of a table on its side
+            for y in range(200, 1200, 130):
+                draw.rectangle((x, y, x + 11, y + 60), fill=40)
+        for name, image in {"a table": sheet(table_row, table_row), "one column": sheet(across, across), "a column and notes": sheet(right=narrow),
+                            "a list": sheet(entry, entry), "a table of contents": sheet(leader, leader),
+                            "a few lines": sheet(rows=range(200, 340, 25)), "a ruling below both": ruled, "a table on its side": sideways,
+                            "nothing": Image.new("L", SIZE, 235), "a line": Image.new("L", (900, 60), 235)}.items():
+            with self.subTest(name):
+                self.assertIsNone(page_columns.find(image))
+
+    def test_the_page_is_parted_in_reading_order(self):
+        image = sheet(foot=True).convert("RGB")
+        columns = page_columns.find(image)
+        for rtl, first, second in ((True, RIGHT, LEFT), (False, LEFT, RIGHT)):
+            pages = page_columns.apart(image, columns, rtl)
+            ink = [[page.convert("L").crop(box).getextrema()[0] < 100 for box in ((0, 90, 1000, 120), (first[0], 190, first[1], 1220),
+                                                                                (second[0], 190, second[1], 1220), (0, 1290, 1000, 1320))]
+                   for page in pages]
+            self.assertEqual(ink, [[True, True, False, False], [False, False, True, True]])
+            self.assertEqual({page.size for page in pages}, {SIZE})
+
+
+def on_its_head(image) -> bool:
+    """Whether the bar over each letter that ``print_word`` draws lies under it."""
+    dark = (np.asarray(image.convert("L")) < 100).sum(1)
+    first, last = dark[1:][(dark[:-1] == 0) & (dark[1:] > 0)], dark[:-1][(dark[1:] == 0) & (dark[:-1] > 0)]
+    return first.sum() < last.sum()
+
+
+class ReadTest(unittest.TestCase):
+    def read(self, image, short_list=(), **options):
+        """What the reader makes of ``image`` with an engine that reads one line of each column wherever it sees print."""
+        def recognize(page, dpi=300, **_):
+            gray, lines = page.convert("L"), []
+            if on_its_head(page):
+                found = [OcrWord("סגןח", [x, y, x + 90, y + 12], 70) for y in ROWS for x in range(520, 900, 105)]
+                return OcrResult([OcrLine(w.text, w.bbox, [70], ("1", str(n)), [w]) for n, w in enumerate(found)])
+            for n, y in enumerate([100, *ROWS, 1300]):
+                for name, (x0, x1) in (("ימין", RIGHT), ("שמאל", LEFT)):
+                    if gray.crop((x0, y, x1, y + 12)).getextrema()[0] < 100:
+                        found = [OcrWord(text, [x0 + 105 * k, y, x0 + 105 * k + 90, y + 12], 95) for k, text in enumerate((name, "שורה", "בגינה", str(n)))]
+                        if y in short_list and name == "ימין":
+                            found = [OcrWord(text, [x, y, x + 90, y + 12], 95) for x, text in ((850, "גוש"), (700, str(3000 + n)), (550, str(40 + n)))]
+                        lines.append(OcrLine(" ".join(w.text for w in found), [x0, y, x1, y + 12], [95] * 4, ("1", str(len(lines))), found))
+            return OcrResult(lines)
+
+        engine = Mock(psm=3, lang="heb", hebrew_page=True, version="invented", route=None, failures=0)
+        engine.recognize.side_effect = recognize
+        engine.recognize_batch.side_effect = lambda images, *a, **k: [OcrResult([]) for _ in images]
+        stream = BytesIO()
+        image.save(stream, "PNG", dpi=(120, 120))
+        with patch.object(reader, "engine_for", return_value=engine), patch.object(reader, "_ocr_number_engine", return_value=None):
+            return heocr.extract(stream.getvalue(), **options)
+
+    def test_each_column_is_read_to_its_end(self):
+        doc = self.read(sheet(head=False))
+        page, = doc.pages
+        self.assertIn("ocr_columns_apart", page.flags)
+        sides = [word for block in doc.blocks for word in block.text.split() if word in ("ימין", "שמאל")]
+        self.assertEqual(sides, ["ימין"] * len(ROWS) + ["שמאל"] * len(ROWS))
+        self.assertFalse(doc._reading_columns)
+
+    def test_a_short_list_in_a_column_is_a_table(self):
+        listed = ROWS[12:18]
+
+        def right(draw, x0, x1, y):
+            cells(draw, (550, 700, 850), y, 90) if y in listed else words(draw, x0, x1, y)
+
+        doc = self.read(sheet(right=right, head=False), listed)
+        self.assertIn("ocr_columns_apart", doc.pages[0].flags)
+        self.assertIn("ocr_lists_in_columns", doc.pages[0].flags)
+        self.assertEqual([len(block.cells) for block in doc.blocks if block.kind == "table"], [len(listed)])
+
+    def test_a_column_of_text_is_no_sheet_of_numbers(self):
+        """A list of figures in it must not take in the text around it. A column that is one table is read as a sheet."""
+        sheets = []
+
+        def whole(doc, index, engine, image, *options, **more):
+            sheets.append([side for side, (x0, x1) in (("right", RIGHT), ("left", LEFT))
+                           if np.asarray(image.convert("L"))[200:1200, x0:x1].min() < 100])
+            return False
+
+        with (patch("heocr.pdf.numeric_grid.candidate", return_value=True), patch("heocr.ocr.table_turns.numeric_turn", return_value=0),
+              patch.object(reader, "_numeric_sheet", side_effect=whole)):
+            for image, expected in ((sheet(head=False), []), (sheet(right=table_row, head=False), [["right"]])):
+                sheets.clear()
+                self.assertIn("ocr_columns_apart", self.read(image).pages[0].flags)
+                self.assertEqual(sheets, expected)
+
+    def test_short_lists_are_no_reason_to_read_a_column_again(self):
+        with patch.object(reader, "_reads_photos", return_value=True), patch.object(reader, "columns_apart", return_value=True) as looked:
+            self.assertNotIn("ocr_pieces_for_misread_tables", self.read(sheet(head=False)).pages[0].flags)
+            looked.assert_not_called()
+            self.read(sheet(table_row, table_row))
+            looked.assert_called()
+
+    def test_a_sheet_on_its_head(self):
+        """The number sheet's own check turns one column: the page is then turned as a whole, so that its columns come in order."""
+        def number_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags, turn=0, probed=False, inked=None):
+            if not on_its_head(image) or np.asarray(image.convert("L"))[:, :500].min() < 100:
+                return False
+            doc.pages.append(Page(index, width, height, page_class, "ocr", {**signals, "ocr_page_turn_degrees": 180}, {"chars_ocr": 0}, flags))
+            return True
+
+        with patch.object(reader, "_automatic_sheet", side_effect=number_sheet):
+            doc = self.read(sheet(head=False).rotate(180))
+        page, = doc.pages
+        self.assertEqual(page.signals["ocr_page_turn_degrees"], 180)
+        self.assertIn("ocr_columns_apart", page.flags)
+        sides = [word for block in doc.blocks for word in block.text.split() if word in ("ימין", "שמאל")]
+        self.assertEqual(sides, ["ימין"] * len(ROWS) + ["שמאל"] * len(ROWS))
+
+    def test_a_table_stays_whole(self):
+        self.assertNotIn("ocr_columns_apart", self.read(sheet(table_row, table_row)).pages[0].flags)

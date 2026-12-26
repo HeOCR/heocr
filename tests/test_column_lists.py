@@ -142,6 +142,19 @@ class FindTests(unittest.TestCase):
             lines.append(row(400 + 30 * k, *placed))
         self.assertEqual(len(self.page(lines)), 0)
 
+    def test_running_text_with_spaces_under_each_other_is_no_table(self):
+        """Three short justified lines of a narrow column, with a wide space at one place; a list there ends where its cells do."""
+        def lines(ends):
+            return [OcrLine("", [end, y, RIGHT, y + 20], words=[OcrWord("מילה", [a, y, b, y + 20], 95.0) for a, b in ((end, 700), (732, RIGHT))])
+                    for y, end in zip((400, 430, 460), ends)]
+
+        page = text(RIGHT, 100, 9) + text(RIGHT, 500, 9)
+        edge = min(line.bbox[0] for line in page)
+        for name, ends, count in (("text", [edge] * 3, 0), ("a list", [edge, edge + 40, edge + 25], 1)):
+            with self.subTest(name):
+                self.assertEqual(len(lists_in_columns(page + lines(ends), WIDTH, True)), count)
+                self.assertEqual(len(lists_in_columns(page + lines(ends), WIDTH)), 1)
+
     def test_lines_with_dot_leaders_are_no_table(self):
         lines = [row(400 + 30 * k, (RIGHT, "פרק ............"), (640, str(20 + 7 * k))) for k in range(4)]
         self.assertEqual(len(self.page(lines)), 0)

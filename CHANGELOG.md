@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- **A scanned page in two columns is read one column at a time, before heocr looks for tables.** On official notices printed in two columns, such as lists of parcels or numbered agreements, one table could be laid over both columns, so each of its rows held a line of each. heocr now looks for the white gap between the columns first, and takes it for one only when lines of running text fill the columns beside it. Each column is then read by itself, with its own lists and tables. Such pages have the flag `ocr_columns_apart`. This is for scans and pictures of pages in PDFs; phone photos are read as before.
+
 ## 0.4.27
 
 - **Changed behaviour: the command exits with 1 when OCR could not start and nothing was read.** Until now a scan gave an empty file and exit code 0. A document that has some text, a blank page and `--no-ocr` still exit with 0.
