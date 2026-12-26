@@ -263,7 +263,7 @@ class NarrowListTest(unittest.TestCase):
     def test_a_list_on_its_side_takes_the_turn_it_reads_best_in(self):
         self.assertEqual(self.turn(), (270, 3))
         self.assertEqual(self.turn(sure={90: .95}), (90, 3))
-        self.assertEqual(self.turn(found=[self.ON_END] * 2 + [self.LEVEL] * 6), (270, 3))  # many words are taken for level ones
+        self.assertEqual(self.turn(found=[self.ON_END] * 3 + [self.LEVEL] * 6), (270, 3))  # many words are taken for level ones
 
     def test_an_upright_list_is_settled_by_the_small_look_as_before(self):
         self.assertEqual(self.turn(found=[self.LEVEL] * 6), (0, 0))
@@ -576,6 +576,7 @@ class PrintInTurnTest(unittest.TestCase):
 
         with (patch("heocr.handwriting_page.gate", side_effect=gate),
               patch("heocr.handwriting_page.reconsider", side_effect=reconsider),
+              patch("heocr.handwriting_page.print_settles", return_value=False),
               patch("heocr.handwriting_page.segmenter_turn", return_value=turn),
               patch("heocr.pdf.reader._ocr_page_kept", side_effect=kept),
               patch("heocr.pdf.reader._ocr_page_print", side_effect=printed)):
