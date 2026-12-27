@@ -146,7 +146,7 @@ class SettleTest(unittest.TestCase):
                 self.assertEqual(pointed_words(read, [(word, 40.0) for word in first.split()]), right)
 
     def test_single_pointed_words_of_modern_print(self):
-        """The reader of modern print writes no niqqud, so a book's few pointed words lost theirs."""
+        """The reader of modern print often leaves out the niqqud of a book's few pointed words."""
         modern, old = SimpleNamespace(settles_words=True), SimpleNamespace(settles_words=False)
         seen = [("זה", 90.0), ("היה", 90.0), ("טַבָּח", 60.0), ("שבא.", 90.0)]
         for reader in (modern, old):
@@ -154,7 +154,7 @@ class SettleTest(unittest.TestCase):
             self.assertEqual(crnn._settled_by(reader, LineReading("זה היה מבח שבא."), seen), "זה היה מבח שבא.")  # other letters
 
     def test_a_page_keeps_the_points_of_its_single_pointed_words(self):
-        """Also with a reader whose alphabet has points it never writes: its line then takes the place of Tesseract's pointed one."""
+        """Also with a reader whose alphabet has points: its line, without them here, then takes the place of Tesseract's pointed one."""
         first, letters, points = "זה היה טַבָּח שבא אל העדר", "אבגדהוזחטיךכלםמןנסעףפץצקרשת ", "".join(map(chr, range(0x05B0, 0x05BD)))
         for alphabet in (letters, letters + points):
             line = Line(first, [10, 0, 90, 12], _words=tuple((word, 92.0) for word in first.split()))
