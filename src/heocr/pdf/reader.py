@@ -3541,12 +3541,18 @@ def _print_key(engine, image, dpi: int) -> tuple:
     return engine.lang, engine.psm, dpi, _image_key(image)
 
 
+def _layout(doc: Document) -> dict:
+    """How Tesseract is to look at a page: by itself it looks for columns, and in one column of text that is read alone it took the
+    numbers of a list's items for a column, and read some of them nowhere. Such a part is said to be one column (``--psm 4``)."""
+    return {"psm": 4} if doc._reading_columns else {}
+
+
 def _whole_page(doc: Document, engine, image, dpi: int) -> OcrResult:
     """The whole-page print reading of ``image``: the one ``_print_look`` made, when it is of this very image. It is kept for
     ``_first_reading``."""
     kept, key, unmarked = (doc._hw_kept or {}).get("print"), _print_key(engine, image, dpi), engine.hebrew_page is None
     if kept is None or kept[0] != key:
-        result = engine.recognize(image, dpi=dpi)
+        result = engine.recognize(image, dpi=dpi, **_layout(doc))
     else:
         result = _read_again(engine, kept[1])
     # What was read before a page can say whether it is Hebrew, and that changes a reading of few lines. Such a one is not kept.
@@ -4835,7 +4841,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     record.signals["ocr_plain_reread"] = "rejected"
     progress.stage(doc, "ocr")
     try:
-        result = engine.recognize(image, dpi=PLAIN_REREAD_DPI)
+        result = engine.recognize(image, dpi=PLAIN_REREAD_DPI, **_layout(doc))
     except OcrUnavailable:
         return False
     sure = sum(_letters_digits(word.text) for line in result.lines for word in line.words if word.confidence >= PLAIN_REREAD_SURE)
@@ -5283,7 +5289,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if probed:
         # The unmasked reading can choose the model and serve as fallback.
         try:
-            probe = engine.recognize(image, dpi=dpi)
+            probe = engine.recognize(image, dpi=dpi, **_layout(doc))
         except OcrUnavailable:
             # The current engine can still read isolated cells after a full-page failure.
             pass
@@ -5356,7 +5362,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                     if not bands:
                         continue
                     try:
-                        candidate = engine.recognize(bridged_image, dpi=dpi)
+                        candidate = engine.recognize(bridged_image, dpi=dpi, **_layout(doc))
                     except OcrUnavailable:
                         continue
                     if not has_prose_column(candidate.lines, trial.width):
@@ -5376,13 +5382,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             switched = routes.observe(doc, page_image, result, dpi, last_page=last_page)
             engine = engine_for(doc)
             if switched:
-                result = engine.recognize(page_image, dpi=dpi)
+                result = engine.recognize(page_image, dpi=dpi, **_layout(doc))
         if ((doc._ocr_settings or {}).get("retry_empty") and engine.psm == 3 and not result.words
                 and not (grids or rectified) and not time_up(doc)):
             # Tesseract's default threshold is one level for the whole page. On a photo it can fall between
             # the sheet and what surrounds it, and the sheet turns black. Sauvola's threshold is local.
             try:
-                again = engine.recognize(page_image, dpi=dpi, thresholding=SAUVOLA_THRESHOLDING)
+                again = engine.recognize(page_image, dpi=dpi, thresholding=SAUVOLA_THRESHOLDING, **_layout(doc))
             except OcrUnavailable:
                 again = None
             if again is not None and _confident(again):

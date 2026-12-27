@@ -171,7 +171,8 @@ def on_its_head(image) -> bool:
 class ReadTest(unittest.TestCase):
     def read(self, image, short_list=(), **options):
         """What the reader makes of ``image`` with an engine that reads one line of each column wherever it sees print."""
-        def recognize(page, dpi=300, **_):
+        def recognize(page, dpi=300, psm=None, **_):
+            self.modes.append(psm)
             gray, lines = page.convert("L"), []
             if on_its_head(page):
                 found = [OcrWord("סגןח", [x, y, x + 90, y + 12], 70) for y in ROWS for x in range(520, 900, 105)]
@@ -185,6 +186,7 @@ class ReadTest(unittest.TestCase):
                         lines.append(OcrLine(" ".join(w.text for w in found), [x0, y, x1, y + 12], [95] * 4, ("1", str(len(lines))), found))
             return OcrResult(lines)
 
+        self.modes = []
         engine = Mock(psm=3, lang="heb", hebrew_page=True, version="invented", route=None, failures=0)
         engine.recognize.side_effect = recognize
         engine.recognize_batch.side_effect = lambda images, *a, **k: [OcrResult([]) for _ in images]
@@ -274,6 +276,14 @@ class ReadTest(unittest.TestCase):
         self.assertIn("ocr_columns_apart", page.flags)
         sides = [word for block in doc.blocks for word in block.text.split() if word in ("ימין", "שמאל")]
         self.assertEqual(sides, ["ימין"] * len(ROWS) + ["שמאל"] * len(ROWS))
+
+    def test_a_column_is_read_as_one_column(self):
+        """Tesseract looks for columns by itself, and takes the numbers of a list's items for one."""
+        self.assertIn("ocr_columns_apart", self.read(sheet(head=False)).pages[0].flags)
+        self.assertEqual(self.modes.count(4), 2)
+        self.assertNotIn(None, self.modes)  # 6 is for the pieces read again
+        self.read(sheet(table_row, table_row))
+        self.assertNotIn(4, self.modes)
 
     def test_a_table_stays_whole(self):
         self.assertNotIn("ocr_columns_apart", self.read(sheet(table_row, table_row)).pages[0].flags)
