@@ -343,6 +343,8 @@ class CarryTest(unittest.TestCase):
 
     def test_no_place_where_the_letters_around_it_are_missing(self):
         self.assertIsNone(self.carry("הגן הלך", "4", before="הגן נפתח", after="ראה הלך"))
+        # The last letter of the line is gone, so there is nothing for the number to stand behind.
+        self.assertIsNone(self.carry("הגן נפת", "4", before="הגן נפתח", after=""))
 
     def test_a_line_that_has_it_or_whose_letters_differ_there_stays(self):
         for text in ("הגן נפתח4 ראה", "הגן נפתח גם ראה", "הגן נפתחראה", "אחר לגמרי"):
