@@ -1089,6 +1089,7 @@ def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
     long: where words stand on end, two small looks and those words tell first (``_words_turn``)."""
     from heocr.ocr.orientation import lines_run_across, turned
 
+    doc._hw_turned_by_words = False
     if lines_run_across(gray):
         return 0
     across, on_end = _words_lie(doc, gray)
@@ -1099,6 +1100,7 @@ def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
         _turn_unchecked(doc)
         return 0
     if on_end and not time_up(doc) and (degrees := _words_turn(reader, gray, on_end)):
+        doc._hw_turned_by_words = True
         return degrees
     if time_up(doc) or _stands(reader.segmenter, gray):
         return 0

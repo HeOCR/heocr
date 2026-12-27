@@ -253,7 +253,9 @@ class NarrowListTest(unittest.TestCase):
               patch("heocr.ocr.pieces.detector_for", return_value=Mock(find=Mock(return_value=list(found)))),
               patch("heocr.handwriting_page._marks", return_value=[.03] * 20),
               patch("heocr.handwriting_page._mean_confidence", side_effect=list(sure)) as read):
-            turn = hp.segmenter_turn(heocr.Document("", 0, "png", "invented"), page_reader(segmenter, InkReader()), page)
+            doc = heocr.Document("", 0, "png", "invented")
+            turn = hp.segmenter_turn(doc, page_reader(segmenter, InkReader()), page)
+        self.assertEqual(doc._hw_turned_by_words, bool(turn) and not segmenter.calls)
         for call in read.call_args_list if not segmenter.calls else ():
             self.assertEqual({crop.size for crop in call.args[1]}, {(96, 26)})  # the words, lying level, with an edge
         return turn, segmenter.calls
@@ -550,7 +552,7 @@ class AutoPageTurnTest(unittest.TestCase):
 class PrintInTurnTest(unittest.TestCase):
     """Print reads a page again in the turn the segmenter found, when no handwriting route takes the page (heocr#927)."""
 
-    def extract(self, first, again, *, abstained=0, turn=270, routed=False, says="קריאה במצב ישר"):
+    def extract(self, first, again, *, abstained=0, turn=270, by_words=True, routed=False, says="קריאה במצב ישר"):
         """The document, and the turns print read the page in. ``first`` and ``again`` are its confidence in the two readings."""
         turns = []
 
@@ -576,10 +578,14 @@ class PrintInTurnTest(unittest.TestCase):
         def reconsider(doc, image, scale, first, before, chars, **kwargs):
             doc.pages[-1].signals["hw_page_auto"] = {"handwritten": True, "routed": routed}
 
+        def segmenter_turn(doc, reader, gray):
+            doc._hw_turned_by_words = by_words
+            return turn
+
         with (patch("heocr.handwriting_page.gate", side_effect=gate),
               patch("heocr.handwriting_page.reconsider", side_effect=reconsider),
               patch("heocr.handwriting_page.print_settles", return_value=False),
-              patch("heocr.handwriting_page.segmenter_turn", return_value=turn),
+              patch("heocr.handwriting_page.segmenter_turn", side_effect=segmenter_turn),
               patch("heocr.pdf.reader._ocr_page_kept", side_effect=kept),
               patch("heocr.pdf.reader._ocr_page_print", side_effect=printed)):
             doc = heocr.extract(png(sideways_page()), handwriting=AUTO, check_numbers=False)
@@ -592,13 +598,20 @@ class PrintInTurnTest(unittest.TestCase):
         self.assertEqual(doc.pages[0].signals["hw_page_turn_degrees"], 270)
         self.assertFalse(doc.pages[0].signals["hw_page_auto"]["routed"])
 
-    def test_writing_print_is_unsure_of_is_kept(self):
-        """Print is often surer of a few scraps of a page on its side than of the writing on it."""
-        doc, turns = self.extract(85.0, 40.0)
-        self.assertEqual((turns, [block.text for block in doc.blocks]), ([270], ["קריאה במצב ישר"]))
+    def test_a_doubtful_second_reading_does_not_replace_the_first(self):
+        """A page of mostly wrong words is worse than a few scraps, however many letters it has."""
+        for first, again in ((40.0, 74.0), (85.0, 40.0), (0.0, 59.0)):
+            with self.subTest(first=first, again=again):
+                doc, turns = self.extract(first, again, says="קריאה במצב ישר עם הרבה מילים")
+                self.assertEqual((turns, [block.text for block in doc.blocks], len(doc.pages)), ([270], ["קריאה על הצד"], 1))
+                self.assertNotIn("ocr_page_turned", doc.pages[0].flags)
+
+    def test_a_turn_the_full_check_found_is_not_read_again(self):
+        doc, turns = self.extract(60.0, 85.0, by_words=False)
+        self.assertEqual((turns, [block.text for block in doc.blocks]), ([], ["קריאה על הצד"]))
 
     def test_the_first_reading_comes_back_when_the_second_says_less(self):
-        doc, turns = self.extract(60.0, 85.0, says="קריאה")
+        doc, turns = self.extract(80.0, 85.0, says="קריאה")
         self.assertEqual((turns, [block.text for block in doc.blocks], len(doc.pages)), ([270], ["קריאה על הצד"], 1))
         self.assertNotIn("ocr_page_turned", doc.pages[0].flags)
 

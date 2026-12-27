@@ -3379,6 +3379,7 @@ def _rest_has_ink(image, scale: float) -> bool:
 PLAIN_REREAD_INK = 0.80  # of the ink outside every OCR line
 SKIPPED_LINES_INK = 0.10  # of the ink outside every OCR line: an image file is searched for skipped lines (DEV, 12-10)
 PLAIN_REREAD_DPI = 200
+TURN_READ_SURE = 75.0  # a list on its side is read again in the turn its words show; the words must average this much to be kept
 PLAIN_REREAD_SURE = 70.0  # a word at least this confident counts
 PLAIN_REREAD_TIMES = 1.10  # its letters and digits must come to this many times all that the page had ...
 PLAIN_REREAD_MIN = 40  # ... and to at least this many
@@ -3714,6 +3715,7 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
                                 handwriting_first=handwriting_first, **options) == 0
     if tried.get("routed"):
         return
+    doc._hw_turned_by_words = False
     degrees = _hw_page_turn(doc, first, image, abstained, automatic, manuscript)
     hw_image = orientation.turned(image, degrees) if degrees else image
     turned = {"turned": degrees} if degrees else {}  # an upright page is reconsidered exactly as before
@@ -3737,25 +3739,22 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
         _unquarter_records(doc, first[0], first[1], index, degrees, (image.width / scale, image.height / scale))
         doc.pages[-1].signals["hw_page_turn_degrees"] = degrees
         doc.pages[-1].flags.append("hw_page_turned")
-    elif degrees and abstained and not time_up(doc):
+    elif degrees and abstained and doc._hw_turned_by_words and not time_up(doc):
         _print_in_turn(doc, first, before, lambda signals, flags: _ocr_page_kept(
             doc, index, page, width, height, page_class, signals, text, flags, (image, scale), turn=(degrees, hw_image, None), **options))
 
 
 def _print_in_turn(doc: Document, first, before, read) -> None:
-    """Print reads the page again in the turn the handwriting segmenter found, when the handwriting routes left the page to it:
-    print had tried that turn and not found it far better, and read the page on its side. ``read`` reads it. The first reading
-    comes back when the new one finds fewer letters, or time runs out on it. How sure print is of them does not count: it is
-    unsure of most writing, and often surer of the few scraps it finds on a page on its side."""
-    def letters(blocks) -> int:
-        return sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
-                   for block in blocks)
-
+    """Print reads a list the segmenter turned by its words (``handwriting_page._words_turn``) again in that turn, when the
+    handwriting routes left the page to it: print had tried the turn and not found it far better, and read the page on its
+    side. ``read`` reads it. The new reading is kept only when its words average ``TURN_READ_SURE`` and it has more sure letters
+    than the first: a page of mostly wrong words is worse than a few scraps, and print is unsure of most handwriting."""
     kept, route = (doc.blocks[first[0]:], doc.unread[first[1]:], doc.pages[first[2]:]), copy.deepcopy(doc._route)
     del doc.blocks[first[0]:], doc.unread[first[1]:], doc.pages[first[2]:]
     read(copy.deepcopy(before[0]), list(before[1]))
     if (len(doc.pages) != first[2] + 1 or doc.pages[-1].route != "ocr" or time_up(doc)
-            or letters(doc.blocks[first[0]:]) < letters(kept[0])):
+            or _mean_sureness(doc.blocks[first[0]:]) < TURN_READ_SURE
+            or _sure_letters(doc.blocks[first[0]:]) <= _sure_letters(kept[0])):
         doc.blocks[first[0]:], doc.unread[first[1]:], doc.pages[first[2]:] = kept
         doc._route = route
         return
@@ -4254,6 +4253,14 @@ def _judged_by(block) -> float | None:
     """Tesseract's average confidence in a block's words, also where a line model wrote their text."""
     found = block.ocr or {}
     return found.get("mean_confidence", found.get("layout_confidence"))
+
+
+def _mean_sureness(blocks) -> float:
+    """Tesseract's average confidence over the blocks' letters and digits; those of a block without one count as unsure."""
+    read = [(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row)),
+             _judged_by(block) or 0) for block in blocks]
+    letters = sum(count for count, _ in read)
+    return sum(count * sure for count, sure in read) / letters if letters else 0.0
 
 
 def _sure_letters(blocks) -> int:
