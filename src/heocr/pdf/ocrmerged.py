@@ -312,15 +312,18 @@ def _unbroken(pixels, paper, merged, which) -> bool:
     return max((b - a for a, b in _spans((strip < paper - INK).any(axis=0))), default=0) >= UNBROKEN * (right - left)
 
 
-def _missing(pixels, paper, merged, readings) -> list[int]:
-    """Which of the two rows the page's text lacks: no other line holds it, and the run is not its reading either."""
-    blank = [sum(_letters(word.text) for word in row) < MIN_LETTERS for row in readings]
-    ruled = [blank[which] and _unbroken(pixels, paper, merged, which) for which in (0, 1)]
+def _says(text, row) -> bool:
+    """Whether ``row``, the reading of one row without its spaces, stands somewhere in ``text``."""
+    text = "".join(text.split())
+    starts = {max(0, block.b - block.a) for block in SequenceMatcher(None, row, text, autojunk=False).get_matching_blocks() if block.size > 1}
+    return any(_alike(row, text[start:start + len(row)]) >= SAME_ROW for start in starts)
+
+
+def _missing(pixels, paper, merged, readings, finished) -> list[int]:
+    """Which of the two rows the page's text lacks: no other line's words cover it, and no ``finished`` line there says what it says.
+    The line itself can: a later step may have read it again and found one of the rows."""
     missing = []
     for which, (top, bottom) in enumerate(merged.rows.bodies):
-        # A row beside a rule can be another stroke, so it counts only if letters were read in it.
-        if ruled[which] or ruled[1 - which] and blank[which]:
-            continue
         left, right = _reach(pixels, paper, merged, which)
         wide = 0.0
         for x0, y0, x1, y1 in merged.others:
@@ -330,8 +333,14 @@ def _missing(pixels, paper, merged, readings) -> list[int]:
         if wide >= READ * (right - left):
             continue
         row = "".join(word.text for word in readings[which] if merged.box[0] <= _center(word) <= merged.box[2])
-        run = "".join(word.text for word in sorted(merged.run, key=lambda word: -_center(word)))
-        if _letters(row) < MIN_LETTERS or _alike(run, row) < SAME_ROW:
+        if _letters(row) < MIN_LETTERS:
+            if not _unbroken(pixels, paper, merged, which):
+                missing.append(which)
+            continue
+        run = " ".join(word.text for word in sorted(merged.run, key=lambda word: -_center(word)))
+        there = [text for text, box in finished if _overlap(box[1], box[3], top, bottom) >= READ * (bottom - top)
+                 and _overlap(box[0], box[2], left, right)]
+        if not any(_says(text, row) for text in (run, *there)):
             missing.append(which)
     return missing
 
@@ -489,7 +498,8 @@ def separate(engine, image, places, blocks, records, dpi, *, reader=None, stop=l
         two = _surely(readings, merged) if at and alone else None
         original = at[0].text if at else ""
         if two is None or not _put_apart(*at, merged, two, records, scale):
-            if missing := _missing(pixels, paper, merged, readings):
+            finished = [(line.text, [v * scale for v in line.bbox]) for block in blocks for line in block.lines or () if line.bbox]
+            if missing := _missing(pixels, paper, merged, readings, finished):
                 _report(done.unread, _place(pixels, paper, merged, missing))
             continue
         block = at[0]

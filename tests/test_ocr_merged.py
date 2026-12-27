@@ -164,10 +164,16 @@ class MergedRowsTest(unittest.TestCase):
         self.rule_for_a_row(2)
         self.only_the_lower_row(self.separate(Engine("—", "ויהי השלום לא", confidence=50.0)))
 
-    def test_nothing_is_reported_beside_a_rule_where_no_letters_are_read(self):
+    def test_a_row_beside_a_rule_is_reported_if_nothing_is_read_in_it(self):
         self.rule_for_a_row(2)
-        done = self.separate(Engine("—", ". ,", confidence=50.0))
-        self.assertEqual((self.texts(), done.unread), (self.before, []))
+        self.only_the_lower_row(self.separate(Engine("—", ". ,", confidence=50.0)))
+
+    def test_a_row_that_the_finished_line_says_is_not_lost(self):
+        """A later step read the line again and got the lower row; the words of the first reading are still nonsense."""
+        done = self.separate(Engine("ותשב התער גדנה", "ויהי השלום לא", confidence=50.0), tail="ויהי השלוס לא מילה מילה")
+        (box,) = done.unread
+        self.assertLess(box[3] - box[1], 1.5 * PITCH)
+        self.assertLess(box[1], 60 + 2 * PITCH + LEAN * 410)  # it is the upper row
 
     def test_a_smeared_row_without_gaps_is_reported_if_letters_are_read_in_it(self):
         self.rule_for_a_row(2)
