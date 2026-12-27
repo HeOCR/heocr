@@ -204,6 +204,16 @@ class BoxedHeadersTest(unittest.TestCase):
                 self.assertEqual(len(out.rows), 2 + 6)
                 self.assertEqual(lines_left([*others, *table.lines], out), [])
 
+    def test_a_unit_under_the_ruling_is_no_part_of_the_name_above_it(self):
+        names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72), ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 110),
+                 ([(170, "new"), (370, "paid")], 126), ([(170, "each")], 142)]
+        for rtl in (False, True):
+            with self.subTest(rtl=rtl):
+                table, page, others = sheet(names, rtl=rtl, group=False)
+                out = recover(table, page, rtl, others)
+                self.assertEqual([[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[1:3]],
+                                 [["", "Homes/new", "Flats", "Rent/paid", "Price"], ["", "each", "", "", ""]])
+
     def test_a_line_of_column_numbers_is_no_part_of_the_names_above_it(self):
         names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72), ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 102),
                  ([(170, "new"), (270, "sold"), (370, "paid"), (470, "asked")], 118), ([(170, "(1)"), (270, "(2)"), (370, "(3)"), (470, "(4)")], 134)]

@@ -135,8 +135,8 @@ def _joined(rows, h):
             while free > start and not any(columns & set(range(b.first, b.end)) for b, lines in joined[free - 1][2] if lines):
                 free -= 1
             above = next((lines for b, lines in joined[free - 1][2] if b is box and lines), None) if free > start else None
-            if above and _language(ws) * _language(sum(above, [])) >= 0:
-                above.append(ws)  # the name goes on, whatever the names beside it do
+            if above and median(map(_y, ws)) < box.bottom and _language(ws) * _language(sum(above, [])) >= 0:
+                above.append(ws)  # the name goes on, whatever the names beside it do; what stands under the box's foot is no part of it
                 continue
             same = [r for r in range(free, placed) if _language(ws) * sum(_language(sum(lines, [])) for _, lines in joined[r][2]) > 0]
             at = same[-1] if same else placed - 1 if free < placed else placed
