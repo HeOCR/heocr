@@ -172,12 +172,22 @@ class FindTests(unittest.TestCase):
         self.assertEqual(rows(table), [list(person) for person in people])
 
     def test_a_list_goes_on_past_a_cell_of_two_lines_and_a_value_not_read(self):
-        body = [("גינה", "חלק מן", "14"), (None, "השטח", None), ("חצר", "כל השטח", "27"), ("שביל", None, None), ("גדר", "חלק מן", "35"), (None, "השטח", None)]
+        body = [("גינה", "חלק מן", "14"), (None, "השטח", None), ("חצר", "כל השטח", "27"), ("שביל", None, None), ("גדר", "חלק מן", "35"), ("שער", "כל השטח", "42"), (None, "השטח", None)]
         lines = [row(100 + 30 * k, *((x, cell) for x, cell in zip((960, 840, 640), r) if cell)) for k, r in enumerate(body)]
-        after = text(RIGHT, 310, 6)
+        after = text(RIGHT, 340, 6)
         table, = lists_in_columns([*lines, *after], WIDTH, True)
         self.assertEqual(rows(table), [[cell or "" for cell in r] for r in body])
         self.assertEqual(lists_in_columns([*lines, *after, *text(LEFT, 100, 20)], WIDTH), [])  # a page that was not taken apart: as before
+
+    def test_words_beside_some_lines_of_text_make_no_list(self):
+        lines = [row(100 + 30 * k, (860, "שורה של טקסט בחוק"), *([(980, "הערה")] if k in (0, 3, 7) else [])) for k in range(12)]
+        self.assertEqual(lists_in_columns(lines, WIDTH, True), [])
+
+    def test_rows_of_many_cells_evenly_apart_are_no_loose_text(self):
+        body = [("גוש", str(20 + k), "עד", str(30 + k), "כן") for k in range(8)]
+        lines = [row(100 + 30 * k, *zip((960, 895, 840, 785, 730), r)) for k, r in enumerate(body)]
+        table, = lists_in_columns([*lines, *text(RIGHT, 370, 6)], WIDTH, True)
+        self.assertEqual(len(table.rows), 8)
 
     def test_a_first_column_with_one_value_for_the_last_rows(self):
         body = [("סוג", "הדבר", "מספר"), ("הגן", "שנמצא", "כולל"), ("כאן", "ונספר", "הכול"), ("גינה", "עצים", "14"), ("חצר", "שיחים", "27"), ("", "פרחים", "31"), ("", "דשא", "35"), ("", "אבנים", "42")]

@@ -38,6 +38,8 @@ RULING_REACH = 0.012  # of the page's height: a ruling this near the gap's end t
 DOT = 0.35, 0.5  # line heights: a mark this low and narrow is a full stop or one of the dots that lead to a page number
 PAIRED, OFF, FEW_FULL = 0.65, 0.2, 0.3  # of one column's rows with a row of the other beside them; how many line heights off that may be;
 # and the share of lines of running text under which such rows are a list's entries, or a poem's halves, and not two columns
+MORE, ASIDE, BAND, HALF = 0.05, 0.025, 0.014, 0.5  # more columns above or below the two: a gap at least this tall, of the page's height,
+# at most this far to the side, of its width, and beside it text that fills this share of the bands, of about a line's height each
 TEXT_LINES = 3  # of running text: a column with fewer may be one table from top to bottom
 TILTS = (0, 8, -8, 16, -16, 24, -24, 32, -32, 40, -40)  # pixels sideways over the page's height, for a sheet not laid straight
 
@@ -94,12 +96,12 @@ def find(image) -> Columns | None:
     if best is None:
         return None
     (x, top, bottom, start, end), tilt, level = best
-    level = level[:, start:end]
+    level = whole = level[:, start:end]
     level = max((_slanted(level, tilt) for tilt in TILTS), key=lambda ink: len(_runs(ink.any(1), 3)))  # a sheet not laid straight
     top, bottom = _own_rows(level, round(x) - start, top, bottom)
     middle = round(x) - start
     text = tuple(_text(side, left, TALLEST_LINE * height) for side, left in ((level[top:bottom, :middle], True), (level[top:bottom, middle:], False)))
-    if _side_by_side(level[top:bottom], middle, text):
+    if _side_by_side(level[top:bottom], middle, text) or _more_columns(whole[:top][::-1], middle, *ink.shape) or _more_columns(whole[bottom:], middle, *ink.shape):
         return None
     return Columns(x / width, tilt / width, top / height, bottom / height, text)
 
@@ -240,6 +242,36 @@ def _side_by_side(ink, middle: int, text: tuple[int, int]) -> bool:
         return False
     share = sum(lines / len(own) / 2 for lines, own in zip(text, rows))
     return share < FEW_FULL
+
+
+def _more_columns(ink, middle: int, height: int, width: int) -> bool:
+    """Whether two columns of running text stand in what is left above or below the two: the same ones, on a sheet that is not flat, so
+    that no straight gap parts all of them, or others under a heading of their own. Read as one column their lines would be mixed."""
+    narrow, least, band = max(5, round(NARROWEST * width)), round(MORE * height), max(1, round(BAND * height))
+    sums = np.cumsum(np.pad(ink, ((0, 0), (1, 0))), 1)
+    for x in range(max(0, middle - round(ASIDE * width) - narrow // 2), min(ink.shape[1] - narrow, middle + round(ASIDE * width) - narrow // 2)):
+        for a, b in _runs(sums[:, x + narrow] == sums[:, x], least):
+            printed = a + np.flatnonzero(ink[a:b].any(1))
+            if len(printed) and printed[-1] - printed[0] >= least and all(
+                    _filled(side[printed[0]:printed[-1]], band) >= HALF for side in (ink[:, :x], ink[:, x + narrow:])):
+                return True
+    return False
+
+
+def _filled(side, band: int) -> float:
+    """The share of a column's bands, ``band`` rows high each, that text with no wide space in it fills."""
+    bands = [side[k:k + band].any(0) for k in range(0, len(side) - band + 1, band)]
+    full = 0
+    for printed in bands:
+        start = last = None
+        longest = 0
+        for left, right in _runs(printed):
+            if start is None or left - last > SPACE * len(printed):
+                start = left
+            last = right
+            longest = max(longest, last - start)
+        full += longest >= FILLED * len(printed)
+    return full / len(bands) if bands else 0.0
 
 
 def _own_rows(ink, middle: int, top: int, bottom: int) -> tuple[int, int]:

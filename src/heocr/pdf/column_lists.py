@@ -41,6 +41,8 @@ ALONE = 2.5  # ... or it is filled in a few only, with this much white at both s
 MARKED = 0.6  # a list whose lines are numbered or lettered, at least this share of them, is no table
 FLUSH, TEXT_GAP = 0.6, 2.5  # rows that all end this near the column's edge, with gaps mostly narrower than this, are running text
 BETWEEN = 5  # rows with words in one cell only that may stand between two rows of a list: a cell's further lines, or a value not read
+MOST_WHOLE = 4, 0.4  # ... in a list with this many rows, and this share of its rows, that have words at both sides
+ALIGNED = 0.6  # of a row's gaps have one of the row before over them: cells, not words with wide spaces between them
 WHOLE = 0.8  # the parts of a line that was cut in two hold at least this share of its letters and digits
 JOINS = "/,-"  # a number goes on after these: no cell ends there
 _LETTER = re.compile(r"[^\w]*(?:[א-ת]{1,2}|[a-z])[^\w]*|[^\w]+")
@@ -126,7 +128,7 @@ def _run(rows, start: int, height: float, wrapped: bool = False):
         if narrower is None and len(full) >= 2:
             narrower = _shared(strip, row, NARROW, height)
             narrower = narrower if narrower and _in_line(full, row, narrower, height, run) else None
-        if narrower is not None and wrapped and _stretched(row, narrower, height):
+        if narrower is not None and wrapped and _stretched(row, full[-1], narrower, height):
             break
         if narrower is not None:
             strip, end = narrower, end + 1
@@ -136,6 +138,9 @@ def _run(rows, start: int, height: float, wrapped: bool = False):
             end += 1
         else:
             break
+    if wrapped and last - start > len(full) and (len(full) < MOST_WHOLE[0] or len(full) < MOST_WHOLE[1] * (last - start)):
+        # Text with a word beside some of its lines, such as a law's notes in the margin: only rows that follow each other count.
+        last, strip, full = _run(rows, start, height)
     if wrapped:  # the last row's further lines: they do not begin where a new line of text would
         first = median(row.right for row in full)
         while last < end and rows[last].right < first - EDGE * height and not rows[last].leaders:
@@ -143,8 +148,10 @@ def _run(rows, start: int, height: float, wrapped: bool = False):
     return last, strip, full
 
 
-def _stretched(row: _Row, strip, height: float) -> bool:
+def _stretched(row: _Row, before: _Row, strip, height: float) -> bool:
     """Whether the row is a line of text with wide spaces between its words, of which one happens to lie on the strip."""
+    if sum(_shared(gap, row, NARROW, height) is not None for gap in before.gaps) >= ALIGNED * len(row.gaps):
+        return False
     here = max((_width(gap) for gap in row.gaps if gap[0] < strip[1] and gap[1] > strip[0]), default=0)
     others = [_width(gap) for gap in row.gaps if not (gap[0] < strip[1] and gap[1] > strip[0])]
     lettered = sum(any(ch.isalpha() for ch in word.text) for word in row.words)

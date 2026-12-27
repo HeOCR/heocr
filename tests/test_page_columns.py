@@ -68,6 +68,48 @@ class FindTest(unittest.TestCase):
                 if name != "no heading":
                     self.assertTrue(112 / 1400 <= columns.top <= 200 / 1400, columns)
 
+    def test_more_columns_than_the_two_leave_the_page_whole(self):
+        """Above or below the two the page would be read across, and lines of two columns mixed."""
+        def bent(top):  # a sheet that is not flat: a line of the left column goes over the gap where that moves aside
+            image = Image.new("L", SIZE, 235)
+            draw = ImageDraw.Draw(image)
+            for y in ROWS:
+                aside = 32 if (y < 450 if top else y > 950) else 0
+                words(draw, LEFT[0], LEFT[1] + aside, y)
+                words(draw, RIGHT[0] + aside, RIGHT[1], y)
+            return image
+
+        def second_pair():
+            image = sheet(rows=range(200, 800, 25))
+            draw = ImageDraw.Draw(image)
+            words(draw, 400, 600, 840)
+            for y in range(880, 1200, 25):
+                words(draw, *LEFT, y)
+                words(draw, *RIGHT, y)
+            return image
+
+        for name, image in {"bent at the foot": bent(False), "bent at the head": bent(True), "a second pair": second_pair()}.items():
+            with self.subTest(name):
+                self.assertIsNone(page_columns.find(image))
+                with patch.object(page_columns, "_more_columns", return_value=False):
+                    self.assertIsNotNone(page_columns.find(image))  # it is this rule that leaves the page whole
+
+    def test_wide_text_or_a_table_above_or_below_is_no_more_columns(self):
+        def wide(draw, y):
+            words(draw, 60, 940, y)
+
+        def table(draw, y):
+            cells(draw, (80, 220, 360, 560, 700, 850), y)
+
+        for name, fill in {"text": wide, "table": table}.items():
+            for rows, others in ((range(500, 1200, 25), range(150, 450, 25)), (range(200, 900, 25), range(950, 1250, 25))):
+                with self.subTest(name, others=others):
+                    image = sheet(rows=rows, head=False)
+                    draw = ImageDraw.Draw(image)
+                    for y in others:
+                        fill(draw, y)
+                    self.assertIsNotNone(page_columns.find(image))
+
     def test_a_sheet_not_laid_straight(self):
         for degrees in (-1.7, 1.7):
             columns = page_columns.find(sheet().rotate(degrees, resample=Image.Resampling.BICUBIC, fillcolor=235))
