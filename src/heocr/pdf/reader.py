@@ -6127,7 +6127,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         if order_official_folio(doc.blocks, first, width, height):
             flags = flags + ["ocr_official_folio_order"]
-    if any([put_list(doc.blocks, first, table, given) for table, given in small_lists]):  # last: the page is in order
+    if any([put_list(doc.blocks, first, table, given, bool(doc._reading_columns)) for table, given in small_lists]):  # last: the page is in order
         flags = flags + ["unruled_tables", "ocr_lists_in_columns"]
     if learned_grids and not time_up(doc):
         # Let the plain page finish before appending cell readings. Interleaving

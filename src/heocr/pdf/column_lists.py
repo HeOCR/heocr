@@ -159,7 +159,8 @@ def _one_side(row: _Row, strip) -> bool:
 
 
 def _further_strips(run, strip, height: float, sparse: bool = False) -> list[tuple[float, float]]:
-    """The other strips all rows leave free, for lists of more than two columns. ``sparse``: a column may be empty in most rows."""
+    """The other strips all rows leave free, for lists of more than two columns. ``sparse``: a column may be empty in most rows,
+    and a row with no words beyond a strip says nothing about it."""
     found = []
     # A heading may leave no white where the rows under it do: the row with the most wide gaps is asked too.
     fullest = max(run, key=lambda row: sum(_width(gap) > WIDE * height for gap in row.gaps))
@@ -172,14 +173,15 @@ def _further_strips(run, strip, height: float, sparse: bool = False) -> list[tup
                 continue
             if narrower := _shared(common, row, NARROW, height):
                 common = narrower
-            else:
+            elif not (sparse and _one_side(row, common)):
                 others.append(row)  # a word's box may reach too far
         if len(others) > APART * len(run) or any(common[0] < f[1] and common[1] > f[0] for f in found):
             continue
         x = sum(common) / 2
-        parting = [_parting(row, x) for row in run]
-        missing = [row for row, width in zip(run, parting) if width <= NARROW * height]
-        covered = [row for row, width in zip(run, parting) if row.crossed(x)
+        asked = [row for row in run if not (sparse and _one_side(row, common))]
+        parting = [_parting(row, x) for row in asked]
+        missing = [row for row, width in zip(asked, parting) if width <= NARROW * height]
+        covered = [row for row, width in zip(asked, parting) if row.crossed(x)
                    and (width <= NARROW * height or _parted_elsewhere(row, x, [strip, *found]))]
         if (len(missing) > APART * len(run) or median(parting) <= WIDE * height
                 or not all(_own_gap(row, x, row.left - 1, height) for row in covered)):
@@ -451,16 +453,23 @@ def cells_from_text(blocks, first: int, table: TableRows, scale: float) -> dict[
     return given if given and not missing else None
 
 
-def put_list(blocks, first: int, table: TableRows, given: dict[int, list[tuple[int, int, str]]]) -> bool:
+def _row_by_row(rows: list[int], count: int, one_column: bool) -> bool:
+    """Whether lines that were read in these rows of a list of ``count`` rows were read row by row, not one column after the other:
+    that would change the page's order. Two rows may be mixed up. ``one_column``: so may the lines of a heading, of which one cell
+    was read after the other, when at least as many rows follow it in order."""
+    back = [max(rows[:n]) for n in range(1, len(rows)) if rows[n] < max(rows[:n]) - 1]
+    return not back or one_column and 2 * (max(back) + 1) <= count
+
+
+def put_list(blocks, first: int, table: TableRows, given: dict[int, list[tuple[int, int, str]]], one_column: bool = False) -> bool:
     """Make the list's lines a table where they stand, when they follow each other in the page's text, row by row. What a
-    block holds before and after them stays text."""
+    block holds before and after them stays text. ``one_column``: the text is that of a column read alone."""
     order = [(b, k, line) for b in range(first, len(blocks)) for k, line in enumerate(blocks[b].lines or [None])]
     held = [n for n, (_, _, line) in enumerate(order) if id(line) in given]
     if len(held) != len(given) or held[-1] - held[0] != len(held) - 1:
         return False
-    cells = [(r, c) for n in held for r, c, _ in given[id(order[n][2])]]
-    if any(r < max(row for row, _ in cells[:n + 1]) - 1 for n, (r, _) in enumerate(cells)):
-        return False  # read one column after the other: rows would change the page's order. Two rows may be mixed up
+    if not _row_by_row([r for n in held for r, _, _ in given[id(order[n][2])]], len(table.rows), one_column):
+        return False
     (start, first_line, _), (end, last_line, _) = order[held[0]], order[held[-1]]
     own = blocks[start:end + 1]
     if any(block.kind != "text" or block.text != "\n".join(line.text for line in block.lines) for block in own):

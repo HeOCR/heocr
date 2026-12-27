@@ -179,6 +179,12 @@ class FindTests(unittest.TestCase):
         self.assertEqual(rows(table), [[cell or "" for cell in r] for r in body])
         self.assertEqual(lists_in_columns([*lines, *after, *text(LEFT, 100, 20)], WIDTH), [])  # a page that was not taken apart: as before
 
+    def test_a_first_column_with_one_value_for_the_last_rows(self):
+        body = [("סוג", "הדבר", "מספר"), ("הגן", "שנמצא", "כולל"), ("כאן", "ונספר", "הכול"), ("גינה", "עצים", "14"), ("חצר", "שיחים", "27"), ("", "פרחים", "31"), ("", "דשא", "35"), ("", "אבנים", "42")]
+        lines = [row(100 + 30 * k, *((x, cell) for x, cell in zip((960, 840, 640), r) if cell)) for k, r in enumerate(body)]
+        table, = lists_in_columns([*lines, *text(RIGHT, 370, 6)], WIDTH, True)
+        self.assertEqual(rows(table), [list(r) for r in body])
+
     def test_loose_lines_of_text_below_a_list_are_none_of_its_rows(self):
         body = [("גינה", "14"), ("חצר", "27"), ("שביל", "31"), ("גדר", "35")]
         lines = [row(100 + 30 * k, (960, a), (700, b)) for k, (a, b) in enumerate(body)]
@@ -261,6 +267,20 @@ class PlaceTests(unittest.TestCase):
         blocks = [block(lines)]
         self.assertTrue(self.put(blocks, lines))
         self.assertEqual(cells(blocks[0]), [list(pair) for pair in PLANS])
+
+    def test_a_heading_read_one_cell_after_the_other(self):
+        heads = [("סוג", "מספר"), ("הדבר", "הדברים"), ("שנמצא", "שנספרו")]
+        body = [("גינה", "14"), ("חצר", "27"), ("שביל", "31"), ("גדר", "35")]
+        lines = [row(400 + 30 * k, (x, pair[c])) for k, pair in enumerate(heads + body) for c, x in enumerate((RIGHT, 780))]
+        table, = lists_in_columns(lines, WIDTH, True)
+        read = [*lines[0:6:2], *lines[1:6:2], *lines[6:]]  # the first heading, the second one, then row by row
+        for one_column in (True, False):  # a page that was not taken apart: as before
+            with self.subTest(one_column=one_column):
+                blocks = [block(read)]
+                given = cells_from_text(blocks, 0, table, 2)
+                self.assertEqual(put_list(blocks, 0, table, given, one_column), one_column)
+        by_column = [block([*lines[::2], *lines[1::2]])]
+        self.assertFalse(put_list(by_column, 0, table, cells_from_text(by_column, 0, table, 2), True))
 
     def test_a_cell_whose_line_was_cut_in_two_is_still_found(self):
         def cut(line, *texts):
