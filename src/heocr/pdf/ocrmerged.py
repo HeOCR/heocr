@@ -439,7 +439,8 @@ def separate(engine, image, places, blocks, records, dpi, *, reader=None, stop=l
     """Read apart the rows of ``places`` (``find``) in the finished ``blocks`` of the page.
 
     If either row can't be read surely, or the words beside the run are not where they should be in the finished line, the line
-    stays as it was, and what the text lacks, both rows or one, is given in ``unread``. ``records`` holds Tesseract's reading of each line, by its ``id``.
+    stays as it was, and what the text lacks, both rows or one, is given in ``unread``. ``records`` holds Tesseract's reading of each
+    line, by its ``id``.
     """
     import numpy as np
 
@@ -458,7 +459,7 @@ def separate(engine, image, places, blocks, records, dpi, *, reader=None, stop=l
         merged.others += _well_read([reading for block in blocks for line in block.lines or ()
                                      if (reading := records.get(id(line))) is not None], merged.run, merged.height)
         alone = sum(other.line is merged.line for other in places) == 1
-        readings = [_read_row(engine, reader, pixels, paper, merged.rows, which, merged.run, merged.height, dpi) or [] if not stop() else []
+        readings = [[] if stop() else _read_row(engine, reader, pixels, paper, merged.rows, which, merged.run, merged.height, dpi) or []
                     for which in (0, 1)]
         two = _surely(readings, merged) if at and alone else None
         original = at[0].text if at else ""
