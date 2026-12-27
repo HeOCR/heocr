@@ -190,6 +190,30 @@ class BoxedHeadersTest(unittest.TestCase):
                     self.assertIsNotNone(recover(table, page, rtl, others, least=4 + 6))
                     self.assertIsNone(recover(table, page, rtl, others, least=5 + 6))
 
+    def test_a_wrapped_name_goes_on_beside_a_name_in_the_other_language(self):
+        # "Flats" stands on the line where the Hebrew names beside it are not at their end yet.
+        names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72),
+                 ([(170, "חדשים"), (270, "Flats"), (370, "ששולמה"), (470, "Price")], 88),
+                 ([(170, "Homes"), (370, "Rent")], 104), ([(170, "new"), (370, "paid")], 120)]
+        rows = [["", "בתים/חדשים", "דירות", "שכירות/ששולמה", "מחיר"], ["", "Homes/new", "Flats", "Rent/paid", "Price"]]
+        for rtl in (False, True):
+            with self.subTest(rtl=rtl):
+                table, page, others = sheet(names, rtl=rtl, group=False)
+                out = recover(table, page, rtl, others)
+                self.assertEqual([[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[:2]], rows)
+                self.assertEqual(len(out.rows), 2 + 6)
+                self.assertEqual(lines_left([*others, *table.lines], out), [])
+
+    def test_a_line_of_column_numbers_is_no_part_of_the_names_above_it(self):
+        names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72), ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 102),
+                 ([(170, "new"), (270, "sold"), (370, "paid"), (470, "asked")], 118), ([(170, "(1)"), (270, "(2)"), (370, "(3)"), (470, "(4)")], 134)]
+        for rtl in (False, True):
+            with self.subTest(rtl=rtl):
+                table, page, others = sheet(names, rtl=rtl, group=False)
+                out = recover(table, page, rtl, others)
+                self.assertEqual([[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[1:3]],
+                                 [["", "Homes/new", "Flats/sold", "Rent/paid", "Price/asked"], ["", "(1)", "(2)", "(3)", "(4)"]])
+
     def test_a_printed_line_beside_a_ruling_has_one_cell_for_each_column(self):
         # The ruling under the group's title is at 100: "New" and "Old" stand just under it, the names beside them just above.
         header = [([(60, "יישוב"), (180, "בתים"), (380, "שכירות"), (470, "מחיר")], 76), ([(180, "חדש"), (280, "ישן")], 96),

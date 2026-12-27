@@ -112,7 +112,8 @@ def _printed_lines(boxes, h):
 
 def _joined(rows, h):
     """``rows`` of ``_printed_lines`` as ``(first y, last y, cells)``, a cell with its lines. Lines of one name that are set as
-    close as wrapped text are one cell: the header then has a row for each language, not for each line."""
+    close as wrapped text are one cell: the header then has a row for each language, not for each line. A line of column numbers
+    or signs stays a row."""
     steps = []
     for (y, before), (z, cells) in zip(rows, rows[1:]):
         above = {id(box): ws for box, ws in before}
@@ -120,19 +121,39 @@ def _joined(rows, h):
     out = [(y, y, [(box, [ws] if ws else []) for box, ws in cells]) for y, cells in rows]
     if not steps or median(steps) >= WRAPPED * h:
         return out
-    joined = out[:1]
-    for y, _, cells in out[1:]:
-        top, _, before = joined[-1]
-        held, named = ({id(box): (box, lines) for box, lines in row if lines} for row in (before, cells))
-        columns = [k for box, _ in {**held, **named}.values() for k in range(box.first, box.end)]
-        if len(columns) != len(set(columns)) or any(_language(sum(held[i][1], [])) * _language(named[i][1][0]) < 0 for i in held.keys() & named.keys()):
-            joined.append((y, y, cells))  # the other language, or a name below another one
-            continue
-        for i, (box, lines) in named.items():
-            held[i] = (box, [*held.get(i, (box, []))[1], *lines])
-        held.update({id(box): (box, []) for box, _ in [*before, *cells] if not set(columns) & set(range(box.first, box.end))})
-        joined[-1] = (top, y, list(held.values()))
-    return joined
+    joined: list[list] = []  # [first y, last y, cells], a cell as (box, its lines)
+    start = 0  # the first of these rows that can still take a line
+    for y, cells in rows:
+        placed = len(joined)
+        named = [(box, ws) for box, ws in cells if ws]
+        signs = len(named) >= 3 and 2 * sum(any(len(re.findall(r"[^\W\d_]", w.text)) >= 3 for w in ws) for _, ws in named) < len(named)
+        if signs:
+            start = placed
+        for box, ws in named:
+            columns = set(range(box.first, box.end))
+            free = placed  # the first of the rows from which on nothing stands over these columns
+            while free > start and not any(columns & set(range(b.first, b.end)) for b, lines in joined[free - 1][2] if lines):
+                free -= 1
+            above = next((lines for b, lines in joined[free - 1][2] if b is box and lines), None) if free > start else None
+            if above and _language(ws) * _language(sum(above, [])) >= 0:
+                above.append(ws)  # the name goes on, whatever the names beside it do
+                continue
+            same = [r for r in range(free, placed) if _language(ws) * sum(_language(sum(lines, [])) for _, lines in joined[r][2]) > 0]
+            at = same[-1] if same else placed - 1 if free < placed else placed
+            if at == len(joined):
+                joined.append([y, y, []])
+            joined[at][2].append((box, [ws]))
+        if len(joined) == placed:
+            joined[-1][1] = y
+        if signs:
+            start = len(joined)
+        joined[-1][2].extend((box, []) for box, ws in cells if not ws)
+    out = []
+    for y, z, cells in joined:
+        taken = {k for box, lines in cells if lines for k in range(box.first, box.end)}
+        empty = {id(box): (box, []) for box, lines in cells if not lines and not taken & set(range(box.first, box.end))}
+        out.append((y, z, [(box, lines) for box, lines in cells if lines] + list(empty.values())))
+    return out
 
 
 def _phrases(words, h):
