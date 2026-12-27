@@ -63,7 +63,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `text_layer_is_ocr`, `foreign_ocr_layer` | The layer appears to be existing OCR, or was rejected as foreign OCR; review route and text. |
 | `ocr_layer_numbers_and_codes`, `ocr_layer_kept_by_digits` | Existing OCR layer contains numbers/codes; it may have been kept after a digit check. Verify consequential values. |
 | `ocr_layer_unchecked`, `ocr_layer_disagrees`, `ocr_layer_disagrees_kept` | Existing OCR could not be checked, disagreed and was rejected, or disagreed but was kept; review against the image. |
-| `ocr_layer_damaged`, `ocr_layer_damaged_kept` | Several Hebrew words of the existing OCR hold signs no Hebrew word has. The page was read by OCR instead, or the layer was kept: OCR was off, or read no better. When kept, check the words against the image. |
+| `ocr_layer_damaged`, `ocr_layer_damaged_kept` | Several Hebrew words of the existing OCR hold signs no Hebrew word has. The page was read by OCR instead, or the layer was kept: OCR was off, or read no better. When kept, check the words against the image; when read again, check the numbers. |
 | `broken_font_mapping`, `font_cp1255_shifted` | Font mapping is broken or shifted; inspect repairs, `font_maps` and text. |
 | `font_digits_contradict_text_map` | A font's text map swaps digits; they were read from their glyphs or by OCR. Check `misdrawn_digits_unresolved` and U+FFFD in numbers that matter. |
 | `text_layer_visual_order`, `reversed_after_line_building` | Layer is in visual order or remained reversed after line building; check route and reading order. |

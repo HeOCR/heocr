@@ -22,6 +22,7 @@ line break where the page has one. So two lines are joined only when all of thes
   paragraph may start further in, and the lines of a list item further in than its marker;
 - they are of one size, and the second does not start a list item;
 - together the joined lines read as running text: they have a mark inside a line, and a sentence that ends (``_reads_on``).
+  A list item of a PDF's text layer, and lines that cannot end where they do, need no such marks (``_belongs``).
 
 At the end of a column or a page, a paragraph goes on in the next one only when, besides this, its last line
 does not end a sentence and the next line is running text too, not a page's running head.
@@ -447,8 +448,11 @@ def _relations(lines: list[_Line], columns: dict[int, set[int]] | None = None) -
         j = i
         while j < len(out) and out[j] == "join":
             j += 1
-        if j > i and not _reads_on(lines[i:j + 1]):
-            out[i:j] = ["keep"] * (j - i)
+        for first, last in _parts(lines, i, j) if j > i and not _reads_on(lines[i:j + 1]) else ():
+            if not _belongs(lines[first:last + 1]):
+                out[first:last] = ["keep"] * (last - first)
+            if last < j:
+                out[last] = "keep"
         i = j + 1
     listed = bool(lines) and bool(_MARKER.match(lines[0].text))  # the line before is in a list
     for i, (a, b) in enumerate(zip(lines, lines[1:])):
@@ -478,15 +482,23 @@ def _unfinished(a: _Line, b: _Line) -> bool:
     return bool(words) and _TOKEN_EDGE.sub("", words[-1]).lower() in _OPEN_WORDS and words[-1][-1:].isalpha()
 
 
+def _parts(lines: list[_Line], i: int, j: int) -> list[tuple[int, int]]:
+    """Lines ``i`` to ``j``, parted after each one that ends a sentence or a lead-in (":"): what stands under such a line may
+    be a new paragraph, or the first of some entries that have no marker. A colon in an open bracket ("(להלן:") leads into nothing."""
+    ends = [k for k in range(i, j) if _finished(lines[k].text) and not lines[k].text.count("(") > lines[k].text.count(")")]
+    return list(zip([i, *(k + 1 for k in ends)], [*ends, j]))
+
+
+def _belongs(lines: list[_Line]) -> bool:
+    """Whether joined lines of a PDF's text layer are one paragraph though no mark in them says so (``_reads_on``): the first
+    one starts a list item, or each of them is left unfinished (``_unfinished``). Many items and short paragraphs hold no stop."""
+    return all(line.typed for line in lines) and bool(_MARKER.match(lines[0].text) or all(map(_unfinished, lines, lines[1:])))
+
+
 def _reads_on(lines: list[_Line]) -> bool:
     """Whether joined lines read as running text: a mark inside one of them with more words after it, and a sentence that
     ends inside a line or with the last one. Entries of one length (a list, an agenda, verse, the rows of a table) lie like
-    a paragraph, but don't read like one.
-
-    Lines of a PDF's text layer need no such marks when the first one starts a list item, or when each of them is left
-    unfinished (``_unfinished``): many items and short paragraphs hold no stop at all."""
-    if all(line.typed for line in lines) and (_MARKER.match(lines[0].text) or all(map(_unfinished, lines, lines[1:]))):
-        return True
+    a paragraph, but don't read like one."""
     texts = [_OPENING.sub("", _MARKER.sub("", line.text)) for line in lines]
     return any(_INSIDE.search(text) for text in texts) and (_finished(texts[-1]) or any(_STOP_INSIDE.search(text) for text in texts))
 

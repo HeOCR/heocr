@@ -576,6 +576,24 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(self.items(self.ITEMS, "text_layer"), "\n".join(text_of(item) for item in self.ITEMS) + "\n")
         self.assertEqual(self.items(self.ITEMS, "ocr").strip().split("\n"), [line for item in self.ITEMS for line in item])  # OCR: as before
 
+    def test_nothing_is_joined_to_a_list_item_after_its_sentence_or_lead_in_ends(self) -> None:
+        # Under such a line stands a new paragraph, or the first of some entries that have no marker.
+        for end, joined in (("הישן.", False), ("הישן:", False), ("הישן ליד", True)):
+            item = ["• ניקוי המרזבים והרעפים בחלק הצפוני של הבית " + end, "הסולם הקצר"]
+            text = self.items([self.ITEMS[0], item], "text_layer")
+            self.assertEqual(text_of(item) in text, joined, end)
+            self.assertIn(text_of(self.ITEMS[0]), text)
+
+    def test_a_list_item_is_joined_up_to_the_line_that_ends_a_sentence(self) -> None:
+        lines = ["1. הגנן ינקה את המרזבים והרעפים בחלק הצפוני של הבית", "ואחר כך יחזיר את הסולם הקצר אל המחסן שבחצר האחורית.",
+                 "השכן מן הכפר יביא שקית ירוקה עם מסמרים ורעפים חדשים", "לפני הגשם"]
+        text = make([block(paragraph(lines, 100, ending=False), source="text_layer")]).text
+        self.assertIn(text_of(lines[:2]) + "\n", text)
+        self.assertNotIn(text_of(lines[1:3]), text)
+        open_bracket = ["1. הגנן ינקה את המרזבים והרעפים של ועד הבית (להלן:", "הוועד) בחלק הצפוני של הבית הישן ואת הסולם הקצר שבו", "לפני הגשם"]
+        text = make([block(paragraph(open_bracket, 100, ending=False), source="text_layer")]).text
+        self.assertEqual(text, text_of(open_bracket) + "\n")
+
     def test_a_text_layer_line_that_cannot_end_there_goes_on(self) -> None:
         for end, joined in (("הישן של", True), ("ליד הבית,", True), ("(מול הבית", True), ("ליד הבית", False)):
             texts = [["הגנן עלה אל הגג עם סולם קצר ושקית ירוקה " + end, "השכן מן הכפר" + (")" if "(" in end else "")]]
