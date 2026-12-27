@@ -78,7 +78,7 @@ from heocr.pdf.ocrpanels import TextPanels, headed_panels
 from heocr.pdf.ocrrows import (TableRows, lines_left, page_columns, place_column_lists, split_table_sidebar, table_rows, verse_columns,
                                with_header_lines)
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
-from heocr.pdf.ocrpixel import recover_pixel_lines
+from heocr.pdf.ocrpixel import ink_rows, recover_pixel_lines, uncovered_lines, without_pale
 from heocr.pdf.ocrsparse import recover_scan_lines
 from heocr.pdf.ocrlatin import reread_latin_edges, reread_latin_runs
 from heocr.pdf.ocrtables import (
@@ -108,7 +108,8 @@ LATIN_LIGATURES = {chr(code): unicodedata.normalize("NFKD", chr(code)) for code 
 SPELLED_OUT = {unicodedata.normalize("NFKD", ch).replace("\u2044", "/"): ch for ch in "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞↉№™℠℡℃℉"}
 _SPELLED_STARTS = {text[0] for text in SPELLED_OUT}
 _SPELLED_SIZES = sorted({len(text) for text in SPELLED_OUT}, reverse=True)
-OCR_LAYER_NUMBER = re.compile(r"\d+(?:[.,:/]\d+)*%?")
+OCR_LAYER_NUMBER = re.compile(r"\d+(?:[-\u2013\u05be.,:/]\d+)*%?")  # with ranges and telephone numbers: "1946-1958" is one
+OCR_LAYER_LEAN = 0.15  # the slope of a scan's lines, at most, at which its mirrored numbers are known
 COLLAPSED_MAPPING_MIN_GLYPHS = 6
 COLLAPSED_MAPPING_WIDTH_SPREAD = 0.15  # width in text-size units; larger than box rounding
 
@@ -175,20 +176,31 @@ def _font_name(raw, textpage, index: int) -> str:
 
 
 def _mark_reflected_ocr_numbers(raw, objects) -> None:
-    """Mark numeric objects whose GlyphLessFont text already runs in logical order."""
+    """Mark the numbers that a mirrored GlyphLessFont object draws from right to left.
+
+    Tesseract and the programs that write its results into a PDF draw a word of a right-to-left line mirrored: its codes
+    run in logical order and its boxes from the right. That is right for the letters and turns a number round. The word can
+    hold more than the number ("ב-1300", a bracket, a space), and on a leaning scan the object leans with its line.
+    Beside letters the PDF library lists the digits from the left, so the order of the codes does not tell; the mirrored
+    object does."""
     for obj, atoms in objects:
-        if len(atoms) < 2 or not OCR_LAYER_NUMBER.fullmatch("".join(atom.text for atom in atoms)):
+        text = "".join(atom.text for atom in atoms)
+        if len(text) != len(atoms):
+            continue
+        numbers = [match.span() for match in OCR_LAYER_NUMBER.finditer(text) if match.end() - match.start() > 1]
+        if not numbers:
             continue
         matrix = raw.FS_MATRIX()
         if not raw.FPDFPageObj_GetMatrix(obj, ctypes.byref(matrix)):
             continue
-        if not (matrix.a < 0 < matrix.d and matrix.b == matrix.c == 0):
+        if not (matrix.a < 0 < matrix.d and abs(matrix.b) <= OCR_LAYER_LEAN * -matrix.a and abs(matrix.c) <= OCR_LAYER_LEAN * matrix.d):
             continue
-        if not all(a.index + 1 == b.index and a.cx > b.cx for a, b in pairwise(atoms)):
-            continue
-        marker = (atoms[0].index, len(atoms))
-        for atom in atoms:
-            atom.reflected_number = marker
+        for start, end in numbers:
+            number = atoms[start:end]
+            steps = {(b.index - a.index, a.cx > b.cx) for a, b in pairwise(number)}
+            if len(steps) == 1 and steps <= {(1, True), (1, False)}:
+                for atom in number:
+                    atom.reflected_number = (number[0].index, len(number))
 
 
 def _mark_collapsed_mapping(textpage, objects) -> int:
@@ -1765,6 +1777,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
             "images": stats.images,
             "image_coverage": round(stats.image_coverage, 4),
             "paths": stats.paths,
+            "outlines": stats.outlines,
             "text_objects": stats.text_objects,
             "control_chars": text.controls,
             "width": round(width, 2),
@@ -4952,8 +4965,9 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
         rtl = not rtl
     table = numeric_wraps.join(table) or table
+    tables = numeric_grid.two_lists(table) if stacked is None else [table]  # there one table takes the place of one
     headers = None
-    if settings.get("numeric_headers", True):
+    if len(tables) == 1 and settings.get("numeric_headers", True):  # lists have no column names
         from heocr.pdf.numeric_headers import recover
 
         held = {id(line) for line in table.lines}
@@ -4962,34 +4976,37 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
             return False
         if headers is not None:
             table = headers
+            tables = [table]
     top = min(line.bbox[1] for line in table.lines)
     other = lines_left(result.lines, table)
     # Last, so that the words left out change no row, column or heading, and do not come back as text.
-    table, thin = numeric_grid.without_thin_words(table, gray)
+    tables, dropped = zip(*(numeric_grid.without_thin_words(part, gray) for part in tables))
     before = [line for line in other if line.bbox[1] < top]
     after = [line for line in other if line.bbox[1] >= top]
     read = _ocr_blocks(doc, index, engine, OcrResult(before), scale)
     from heocr.ocr.crnn import table_document
 
     table_doc = table_document(doc, engine)
-    blocks, chars = _ocr_row_tables(table_doc, index, engine, [table], scale, gray if table_doc is not doc else None)
-    block, = blocks
-    block.direction = "rtl" if rtl else "ltr"
-    block.flags.append("ocr_numeric_grid")
-    if thin:
-        block.ocr["thin_words_dropped"] = thin
-    doc.blocks.append(block)
+    blocks, chars = _ocr_row_tables(table_doc, index, engine, tables, scale, gray if table_doc is not doc else None)
+    for block, thin in zip(blocks, dropped):
+        block.direction = "rtl" if rtl else "ltr"
+        block.flags.append("ocr_numeric_grid")
+        if thin:
+            block.ocr["thin_words_dropped"] = thin
+    doc.blocks.extend(blocks)
     read += chars + _ocr_blocks(doc, index, engine, OcrResult(after), scale)
-    flags = flags + ["ocr_tables", "ocr_numeric_grid"]
+    flags = flags + ["ocr_tables", "ocr_numeric_grid"] + ["ocr_two_lists"] * (len(tables) > 1)
     doc.options["ocr"]["numeric_grid"] = True
     doc.options["ocr"]["numeric_headers"] = settings.get("numeric_headers", True)
     if refined is not None:
         if "numeric_lattice" not in settings:
             doc.options["ocr"]["numeric_lattice_sha256"] = numeric_lattice.SHA256
-        block.flags.append("ocr_numeric_lattice")
+        for block in blocks:
+            block.flags.append("ocr_numeric_lattice")
         flags.append("ocr_numeric_lattice")
     if headers is not None:
-        block.flags.append("ocr_numeric_headers")
+        for block in blocks:
+            block.flags.append("ocr_numeric_headers")
         flags.append("ocr_numeric_headers")
     if page_class == "T4":
         flags.append("text_layer_ignored")
@@ -5469,7 +5486,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     recovered_lines = 0
     pixel_gap_lines = 0
     fragments_removed = 0
-    recovery_eligible = page_class == "T5" and doc._rtl and not (unruled or grids or rectified)
+    # A scan is a scan whatever hidden text layer it carries: one with a broken or foreign layer is read by OCR alone too.
+    scanned = page_class == "T5" or signals.get("image_coverage", 0.0) >= PAGE_IMAGE
+    recovery_eligible = scanned and doc._rtl and not (unruled or grids or rectified)
     if page is not None and recovery_eligible and not time_up(doc):
         supplemented = recover_scan_lines(engine, gray, result, scale, outside_share)
         if supplemented is not result:
@@ -5531,28 +5550,42 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             pixel_gap_lines += len(result.lines) - len(before_pixels.lines)
             short, outside_share = short_for_ink(gray, result)
             flags = flags + ["ocr_pixel_lines_recovered"]
-    skipped_lines = 0
+    skipped_lines, lines_unread = 0, []
     by_camera = extend_recovery and doc._rtl and engine.psm == 3 and (
         _taken_by_camera(gray, signals, flags, width, height) if page is None else is_photo(gray) and not in_flat_tones(gray))
-    if (recovery_eligible and extend_recovery and not doc._photo and not by_camera and engine.psm == 3
+    # Paper that has yellowed unevenly looks like a photo by its light. A PDF page that is not read as a photo is searched for lost
+    # lines all the same: nothing else would look for them.
+    lines_checked = (page is not None and scanned or page is None and not by_camera) and extend_recovery and not doc._photo
+    typical = None  # how high the page's words are by its own reading, where lines were added to it
+    if (recovery_eligible and lines_checked and engine.psm == 3
             and _ordinary_reading(doc) and not page_failed and not time_up(doc)):
         # Whole lines Tesseract's layout passed over, pointed print's above all, where the photo reader's detector sees them.
         before_found = result
         result = ocrfound.recover_found_lines(engine, lambda image: _found_on_scan(doc, image), page_image, result, dpi,
-                                              stop=lambda: time_up(doc), line_reader=doc._crnn if _line_model_reads(doc) else None)
+                                              stop=lambda: time_up(doc), line_reader=doc._crnn if _line_model_reads(doc) else None,
+                                              unread=lines_unread)
+        lines_unread = without_pale(gray, result.lines, lines_unread)
         if result is not before_found:
+            around = [box for box, _ in ink_rows(gray, result.lines, lines_unread)]
+            result, fragments = ocrfound.without_fragments(before_found, result, lines_unread + around)
+            lines_unread += fragments
+        if result.lines != before_found.lines:
+            # Short pieces of text are cut out by the height of the page's words. With the added lines counted in, a piece could be cut
+            # otherwise, read as nothing and lost without a word.
+            typical = ocrspots.word_height(gray, before_found)
             known = {id(line) for line in before_found.lines}
             skipped_lines = sum(id(line) not in known for line in result.lines)
             short, outside_share = short_for_ink(gray, result)
             flags = flags + ["ocr_skipped_lines_read"]
     spots_read, letters_added, spots_unread = 0, 0, []
+    spot_tables = [[v * scale for v in t.bbox] for t in grids]
+    spot_tables += [[f(p[k] for p in c.mask) for f in (min, max) for k in (0, 1)] for c in rectified]
     # Whether the page is read once more, plainly, and which reading stays, goes by its own reading, not by what is found beside it.
     mostly_unread = not result.lines or short and round(outside_share, 2) >= PLAIN_REREAD_INK
     if (extend_recovery and doc._rtl and engine.psm == 3 and _ordinary_reading(doc) and not page_failed
             and not by_camera):
-        spot_tables = [[v * scale for v in t.bbox] for t in grids]
-        spot_tables += [[f(p[k] for p in c.mask) for f in (min, max) for k in (0, 1)] for c in rectified]
-        recovered = ocrspots.recover(engine, lambda: _second_model(doc), gray, result, spot_tables, stop=lambda: time_up(doc), whole=taken, places=places)
+        recovered = ocrspots.recover(engine, lambda: _second_model(doc), gray, result, spot_tables, stop=lambda: time_up(doc), whole=taken, places=places,
+                                     typical=typical)
         spots_read, spots_unread = len(recovered.added), recovered.unread
         letters_added = sum(_letters_digits(text) for text in recovered.added)
         if spots_read:
@@ -5569,6 +5602,16 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                                      detail="ink that looks like a short piece of text, outside every line; its readings do not agree"))
         if spots_unread:
             flags = flags + ["ocr_short_text_unread"]
+    if lines_checked and doc._rtl and _ordinary_reading(doc) and not page_failed and not time_up(doc):
+        # Rows of letters that are still outside everything read or reported: they must not be lost without a word.
+        lines_unread += uncovered_lines(engine, gray, result.lines, spot_tables + spots_unread + lines_unread, dpi,
+                                        stop=lambda: time_up(doc))
+        lines_unread = ocrfound.joined(lines_unread, [line.bbox for line in result.lines])
+    for box in lines_unread:
+        doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=index, bbox=[v / scale for v in box],
+                                 detail="a line of text that the page layout left out and that could not be read surely"))
+    if lines_unread:
+        flags = flags + ["ocr_line_unread"]
     ruled_rows = []
     if (OCR_TABLE_ROWS and len(result.lines) >= 8
             and not (doc._photo or camera_jpeg or grids or rectified or page_failed or time_up(doc))):
@@ -6055,20 +6098,24 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if separated.lines:
         read += separated.characters
         flags = flags + ["ocr_merged_rows_separated"]
-        # What a short piece of one of those rows was reported for is read now.
-        now_read = [box for box in spots_unread if ocrfound.covered(box, separated.words) >= 0.5]
-        if now_read:
-            places_read = [[v / scale for v in box] for box in now_read]
+    # What was reported for a place before is read now, or is part of a place where both rows are in doubt: one report for it is enough.
+    for reason, boxes, now, share in (("ocr_short_text_unread", spots_unread, separated.words, 0.5),
+                                      ("ocr_line_unread", lines_unread, separated.words, 0.8),
+                                      ("ocr_line_unread", lines_unread, separated.unread, 0.8)):
+        settled = [box for box in boxes if ocrfound.covered(box, now) >= share]
+        if settled:
+            settled_boxes = [[v / scale for v in box] for box in settled]
             doc.unread[first_unread:] = [entry for entry in doc.unread[first_unread:]
-                                         if entry.reason != "ocr_short_text_unread" or entry.bbox not in places_read]
-            spots_unread = [box for box in spots_unread if box not in now_read]
-            if not spots_unread:
-                flags = [flag for flag in flags if flag != "ocr_short_text_unread"]
+                                         if entry.reason != reason or entry.bbox not in settled_boxes]
+            boxes[:] = [box for box in boxes if box not in settled]
+            if not boxes:
+                flags = [flag for flag in flags if flag != reason]
     for box in separated.unread:
         doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=index, bbox=[v / scale for v in box],
                                  detail="two rows that the page layout ran together into one line; they could not be read apart surely"))
-    if separated.unread:
+    if separated.unread and not lines_unread:
         flags = flags + ["ocr_line_unread"]
+    lines_unread = lines_unread + separated.unread
     if settings.get("official_order") and doc._rtl and not (page_failed or learned_grids):
         from heocr.pdf import page_foot
 
@@ -6141,12 +6188,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
               **({"ocr_pixel_lines_recovered": pixel_gap_lines} if pixel_gap_lines else {}),
               **({"ocr_skipped_lines_read": skipped_lines} if skipped_lines else {}),
               **({"ocr_merged_rows_separated": separated.lines} if separated.lines else {}),
-              **({"ocr_line_unread": len(separated.unread)} if separated.unread else {}),
+              **({"ocr_line_unread": len(lines_unread)} if lines_unread else {}),
               **({"ocr_contained_fragments_removed": fragments_removed} if fragments_removed else {}),
               **({"ocr_camera_line_fragments_joined": joined_camera_lines} if joined_camera_lines else {}),
               **({"number_words_reread": number_words[0], "number_words_replaced": number_words[1]} if number_words else {}),
               **({"page_number_tokens": page_numbers[0], "page_number_words_replaced": page_numbers[1]} if page_numbers else {}),
-              "status": "ocr" if found and not (short or page_failed or spots_unread or separated.unread) else "partial" if found else "unread"}, flags,
+              "status": "ocr" if found and not (short or page_failed or spots_unread or lines_unread) else "partial" if found else "unread"}, flags,
              ink_unread=bool(spots_read and mostly_unread), letters_added=letters_added)
     )
     if late_rows:

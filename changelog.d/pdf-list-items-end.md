@@ -1,0 +1,1 @@
+- **In PDFs, a line is no longer joined to a list item that ended with a full stop or a colon,** unless the text itself reads on. This holds for the text, Markdown and Word views.
