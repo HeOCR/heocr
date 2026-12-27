@@ -25,34 +25,34 @@ def read(lines, *tokens, confidence=95):
 
 class NumberOnceTest(unittest.TestCase):
     def test_a_number_cut_into_two_lines_comes_back_once(self):
-        result = read([line((",093", 145, 200)), line(("28", 100, 140)), line(("589", 100, 140, 100))], ("28,093", 100, 200))
-        self.assertEqual([part.text for part in result.lines], ["28,093", "589"])
+        result = read([line((",316", 145, 200)), line(("47", 100, 140)), line(("640", 100, 140, 100))], ("47,316", 100, 200))
+        self.assertEqual([part.text for part in result.lines], ["47,316", "640"])
         self.assertEqual(result.lines[0].bbox, [100, 50, 200, 70])
         self.assertEqual(result.lines[0].words[0].bbox, [100, 50, 200, 70])
-        self.assertEqual(result.lines[0].number_readings[0]["first"], "28 ,093")
+        self.assertEqual(result.lines[0].number_readings[0]["first"], "47 ,316")
 
     def test_the_line_with_other_words_keeps_it(self):
-        result = read([line(("28", 100, 140)), line(("סכום", 300, 360), (",093", 145, 200))], ("28,093", 100, 200))
-        self.assertEqual([part.text for part in result.lines], ["סכום 28,093"])
-        result = read([line(("סך", 20, 60), ("28", 100, 140)), line((",093", 145, 200), ("שקל", 220, 260), ("חדש", 270, 300))], ("28,093", 100, 200))
-        self.assertEqual([part.text for part in result.lines], ["סך", "28,093 שקל חדש"])
+        result = read([line(("47", 100, 140)), line(("סכום", 300, 360), (",316", 145, 200))], ("47,316", 100, 200))
+        self.assertEqual([part.text for part in result.lines], ["סכום 47,316"])
+        result = read([line(("סך", 20, 60), ("47", 100, 140)), line((",316", 145, 200), ("שקל", 220, 260), ("חדש", 270, 300))], ("47,316", 100, 200))
+        self.assertEqual([part.text for part in result.lines], ["סך", "47,316 שקל חדש"])
 
     def test_a_number_read_whole_in_one_line_is_not_given_to_another(self):
-        result = read([line(("28", 100, 140)), line(("28,093", 100, 200))], ("28,093", 100, 200))
-        self.assertEqual([part.text for part in result.lines], ["28", "28,093"])
+        result = read([line(("47", 100, 140)), line(("47,316", 100, 200))], ("47,316", 100, 200))
+        self.assertEqual([part.text for part in result.lines], ["47", "47,316"])
 
     def test_numbers_of_two_rows_stay_two(self):
-        rows = [line(("28,093", 100, 200, 40)), line(("18,514", 100, 200, 62))]
-        self.assertEqual([part.text for part in read(rows, ("28,093", 100, 200, 41)).lines], ["28,093", "18,514"])
-        self.assertEqual([part.text for part in read(rows, ("28,093", 100, 200, 40), ("18,514", 100, 200, 62)).lines], ["28,093", "18,514"])
+        rows = [line(("47,316", 100, 200, 40)), line(("52,804", 100, 200, 62))]
+        self.assertEqual([part.text for part in read(rows, ("47,316", 100, 200, 41)).lines], ["47,316", "52,804"])
+        self.assertEqual([part.text for part in read(rows, ("47,316", 100, 200, 40), ("52,804", 100, 200, 62)).lines], ["47,316", "52,804"])
 
     def test_an_unsure_reading_leaves_the_pieces(self):
-        result = read([line((",093", 145, 200)), line(("28", 100, 140))], ("28,093", 100, 200), confidence=20)
-        self.assertEqual([part.text for part in result.lines], [",093", "28"])
+        result = read([line((",316", 145, 200)), line(("47", 100, 140))], ("47,316", 100, 200), confidence=20)
+        self.assertEqual([part.text for part in result.lines], [",316", "47"])
 
     def test_neighbours_that_are_not_its_parts_stay(self):
-        result = read([line(("7", 100, 120)), line(("28,093", 125, 200))], ("28,093", 100, 200))
-        self.assertEqual([part.text for part in result.lines], ["7", "28,093"])
+        result = read([line(("7", 100, 120)), line(("47,316", 125, 200))], ("47,316", 100, 200))
+        self.assertEqual([part.text for part in result.lines], ["7", "47,316"])
 
 
 if __name__ == "__main__":
