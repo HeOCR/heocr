@@ -4,12 +4,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from heocr.models import ModelError
 from heocr.ocr.pieces import Piece, detector_for
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
-from heocr.pdf.ocrfound import covered, recover_found_lines, skipped, slot
+from heocr.pdf.ocrfound import covered, joined, recover_found_lines, skipped, slot, without_fragments
 from heocr.pdf.reader import _found_on_scan
 
 TEXT = "המעבר מסומן היטב"
@@ -69,6 +69,18 @@ class FoundLinesTest(unittest.TestCase):
         self.assertIs(self.run_pass(engine, native=self.all), self.original)
         self.assertEqual(engine.cuts, 0)
 
+    def test_a_row_of_dots_the_detector_takes_for_a_line_is_not_read(self):
+        left, top, right, bottom = map(round, self.all[5].bbox)
+        for x in range(left, right, 7):
+            ImageDraw.Draw(self.image).rectangle((x, bottom - 8, x + 3, bottom - 5), fill=0)
+        engine, unread = Engine(confidence=20), []
+        self.assertIs(self.run_pass(engine, unread=unread), self.original)
+        self.assertEqual((engine.cuts, unread), (0, []))
+        for x in range(right - 90, right, 18):  # with a word beside the dots it is a line
+            ImageDraw.Draw(self.image).rectangle((x, top + 4, x + 11, bottom - 5), fill=0)
+        self.run_pass(engine, unread=unread)
+        self.assertEqual((engine.cuts, len(unread)), (1, 1))
+
     def test_two_skipped_lines_in_a_row_keep_their_order(self):
         native = self.all[:5] + self.all[7:]
         result = self.run_pass(native=native)
@@ -127,6 +139,44 @@ class FoundLinesTest(unittest.TestCase):
                              (SimpleNamespace(read_many=broken), False)):
             with self.subTest(taken=taken):
                 self.assertEqual(self.run_pass(Engine(confidence=40), line_reader=given) is not self.original, taken)
+
+    def test_a_skipped_line_that_is_not_read_surely_is_reported(self):
+        box = self.pieces[5].bbox()
+        other = line("גינה קטנה", (RIGHT - 200, self.all[5].bbox[1], RIGHT, self.all[5].bbox[3]))
+        for name, engine, native, expected in (
+                ("read", Engine(), None, []), ("unsure", Engine(confidence=40), None, [box]), ("no engine", Engine(fails=True), None, [box]),
+                ("no place", Engine(), self.all[:5] + [other] + self.all[6:], [box]), ("a mark", Engine("12 34"), None, []),
+                ("nothing skipped", Engine(), self.all, [])):
+            with self.subTest(name):
+                unread = []
+                self.run_pass(engine, native=native, unread=unread)
+                self.assertEqual(unread, expected)
+
+    def test_a_few_words_out_of_a_lost_line_do_not_stand_alone(self):
+        x0, y0, x1, y1 = self.all[5].bbox
+        before = OcrResult(self.native, "sha")
+        for name, box, unread, stays in (
+                ("a piece of the middle", (250, y0, 350, y1), [(x0, y0, 245, y1), (355, y0, x1, y1)], False),
+                ("most of the line", (x0, y0, 450, y1), [(460, y0, x1, y1)], True),
+                ("the whole line", (x0, y0, x1, y1), [(x0, y0 + STEP, x1, y1 + STEP)], True)):
+            with self.subTest(name):
+                piece_read = line("בעמוד", box)
+                after = OcrResult(self.native[:5] + [piece_read] + self.native[5:], "sha")
+                result, dropped = without_fragments(before, after, unread)
+                if stays:
+                    self.assertIs(result, after)
+                    self.assertEqual(dropped, [])
+                else:
+                    self.assertEqual((result.lines, dropped), (self.native, [piece_read.bbox]))
+                    self.assertEqual(joined(unread + dropped), [[x0, y0, x1, y1]])  # reported as one line
+
+    def test_unread_pieces_of_different_lines_stay_apart(self):
+        x0, y0, x1, y1 = self.all[5].bbox
+        left, right, below = [x0, y0, 200, y1], [400, y0, x1, y1], [x0, y0 + STEP, x1, y1 + STEP]
+        self.assertEqual(sorted(joined([left, right, below])), sorted([left, right, below]))  # far apart: two columns
+        near = [210, y0, 300, y1]
+        self.assertEqual(joined([left, near]), [[x0, y0, 300, y1]])
+        self.assertEqual(sorted(joined([left, [230, y0, 300, y1]], [[202, y0, 228, y1]])), [left, [230, y0, 300, y1]])  # a word between was read
 
     def test_marks_and_foreign_text_are_left(self):
         for text in ("", "12 34", "אב"):

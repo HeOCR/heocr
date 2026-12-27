@@ -133,8 +133,11 @@ class Deck:
     layout_shapes: list[str] = field(default_factory=list)  # placeholders with positions, in the one layout
     order: list[int] | None = None  # the slide list's order of the slide parts (default: as given)
 
+    first_number: int | None = None  # the number the first slide shows
+
     def build(self) -> bytes:
         out = io.BytesIO()
+        first = f' firstSlideNum="{self.first_number}"' if self.first_number is not None else ""
         ct = "application/vnd.openxmlformats-officedocument.presentationml"
         with FixedZip(out, "w", zipfile.ZIP_DEFLATED) as z:
             overrides = [("/ppt/presentation.xml", f"{ct}.presentation.main+xml"), ("/ppt/slideLayouts/slideLayout1.xml", f"{ct}.slideLayout+xml"), ("/ppt/slideMasters/slideMaster1.xml", f"{ct}.slideMaster+xml")]
@@ -156,7 +159,7 @@ class Deck:
                 rels.append(f'<Relationship Id="rId{n}" Type="{REL}slide" Target="slides/slide{n}.xml"/>')
                 ids.append(f'<p:sldId id="{255 + n}" r:id="rId{n}"/>')
             rtl = f' rtl="{1 if self.rtl else 0}"' if self.rtl is not None else ""
-            z.writestr("ppt/presentation.xml", f"<p:presentation {NS}{rtl}><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rIdM\"/></p:sldMasterIdLst><p:sldIdLst>{''.join(ids)}</p:sldIdLst><p:sldSz cx=\"9144000\" cy=\"6858000\"/></p:presentation>")
+            z.writestr("ppt/presentation.xml", f"<p:presentation {NS}{rtl}{first}><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rIdM\"/></p:sldMasterIdLst><p:sldIdLst>{''.join(ids)}</p:sldIdLst><p:sldSz cx=\"9144000\" cy=\"6858000\"/></p:presentation>")
             z.writestr("ppt/_rels/presentation.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(rels) + "</Relationships>")
             tree = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
             z.writestr("ppt/slideMasters/slideMaster1.xml", f"<p:sldMaster {NS}><p:cSld><p:spTree>{tree}</p:spTree></p:cSld></p:sldMaster>")
