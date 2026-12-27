@@ -555,6 +555,61 @@ class RecordTest(unittest.TestCase):
         doc = make([block(right, source="text_layer"), block(left, source="text_layer")])
         self.assertEqual(doc.text, "\n\n".join(text_of(p) for p in (GARDEN, EVENING, BAKERY, RIVER)) + "\n")
 
+    ITEMS = [["• בדיקת הסולם הקצר לפני העלייה אל הגג בכל בוקר של יום", "ראשון"], ["• ניקוי המרזבים והרעפים בחלק הצפוני של הבית הישן ליד", "המרתף הגדול"]]
+
+    def items(self, texts, source):
+        """List items of two lines each; the second hangs under the first one's words."""
+        lines, top = [], 100.0
+        for first, second in texts:
+            hang = 2 * CHAR if first.startswith("•") else 0.0
+            lines += [(first, [RIGHT - WIDTH, top, RIGHT, top + HEIGHT]),
+                      (second, [RIGHT - hang - len(second) * CHAR, top + PITCH, RIGHT - hang, top + PITCH + HEIGHT])]
+            top += 2 * PITCH
+        return make([block(lines, source=source)]).text
+
+    def test_a_list_item_of_a_text_layer_needs_no_stop_to_be_joined(self) -> None:
+        self.assertEqual(self.items(self.ITEMS, "text_layer"), "\n".join(text_of(item) for item in self.ITEMS) + "\n")
+        self.assertEqual(self.items(self.ITEMS, "ocr").strip().split("\n"), [line for item in self.ITEMS for line in item])  # OCR: as before
+
+    def test_nothing_is_joined_to_a_list_item_after_its_sentence_or_lead_in_ends(self) -> None:
+        # Under such a line stands a new paragraph, or the first of some entries that have no marker.
+        for end, joined in (("הישן.", False), ("הישן:", False), ("הישן ליד", True)):
+            item = ["• ניקוי המרזבים והרעפים בחלק הצפוני של הבית " + end, "הסולם הקצר"]
+            text = self.items([self.ITEMS[0], item], "text_layer")
+            self.assertEqual(text_of(item) in text, joined, end)
+            self.assertIn(text_of(self.ITEMS[0]), text)
+
+    def test_a_list_item_is_joined_up_to_the_line_that_ends_a_sentence(self) -> None:
+        lines = ["1. הגנן ינקה את המרזבים והרעפים בחלק הצפוני של הבית", "ואחר כך יחזיר את הסולם הקצר אל המחסן שבחצר האחורית.",
+                 "השכן מן הכפר יביא שקית ירוקה עם מסמרים ורעפים חדשים", "לפני הגשם"]
+        text = make([block(paragraph(lines, 100, ending=False), source="text_layer")]).text
+        self.assertIn(text_of(lines[:2]) + "\n", text)
+        self.assertNotIn(text_of(lines[1:3]), text)
+        open_bracket = ["1. הגנן ינקה את המרזבים והרעפים של ועד הבית (להלן:", "הוועד) בחלק הצפוני של הבית הישן ואת הסולם הקצר שבו", "לפני הגשם"]
+        text = make([block(paragraph(open_bracket, 100, ending=False), source="text_layer")]).text
+        self.assertEqual(text, text_of(open_bracket) + "\n")
+
+    def test_a_text_layer_line_that_cannot_end_there_goes_on(self) -> None:
+        for end, joined in (("הישן של", True), ("ליד הבית,", True), ("(מול הבית", True), ("ליד הבית", False)):
+            texts = [["הגנן עלה אל הגג עם סולם קצר ושקית ירוקה " + end, "השכן מן הכפר" + (")" if "(" in end else "")]]
+            text = self.items([[EVENING[0], "הענן"], *texts], "text_layer")
+            self.assertEqual(text_of(texts[0]) in text, joined, end)
+
+    def test_a_line_with_several_numbers_goes_on_in_running_text(self) -> None:
+        lines = ["הגנן מסר לוועד את רשימת הרעפים שהוחלפו. הסכומים היו", "בשנת 2019, 120 רעפים, בשנת 2020 עוד 85 רעפים וגם 14", "מרזבים, ולאחר מכן ירדה הכמות משנה לשנה עד שלא נותר",
+                 "דבר לתקן בגג, והגנן חזר אל החצר ואל העצים שנטע שם", *GARDEN[:2], "לפני שנים רבות."]
+        for source in ("text_layer", "ocr"):
+            text = make([block(paragraph(lines, 100), source=source)]).text
+            self.assertEqual(text_of(lines[:2]) in text, source == "text_layer")
+
+    def test_rows_of_figures_are_not_joined_to_a_sentence_that_ended_or_to_few_lines(self) -> None:
+        row = "2019 120 85 14 רעפים 2020 130 95 24 רעפים 2021 140 22."
+        ended = [*GARDEN[:3], "הגנן מסר לוועד את רשימת הרעפים שהוחלפו השנה בגג הישן."]
+        few = ["הגנן מסר לוועד, כמו בכל שנה, את רשימת הרעפים שהוחלפו", "בגג הישן ואת רשימת המסמרים, הסולמות והשקיות שנקנו"]
+        for lines in (ended, few):
+            text = make([block(paragraph([*lines, row], 100, ending=False), source="text_layer")]).text
+            self.assertIn("\n" + row, text)
+
     def test_text_layer_lines_that_do_not_run_on_are_kept(self) -> None:
         verse = short_lines(["הגשם ירד", "על הגג הישן", "כל הלילה", "עד הבוקר"], 100)
         doc = make([block(verse, source="text_layer")])
