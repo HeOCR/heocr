@@ -138,6 +138,19 @@ class FindTest(unittest.TestCase):
                 self.assertIsNotNone(columns)
                 self.assertTrue(above <= columns.top * 1400 <= ROWS[0] and last - 4 <= columns.bottom * 1400 <= below + 4, columns)
 
+    def test_lines_far_apart_belong_to_their_column(self):
+        """With wide line spacing every row has much white above and below it, and the first and last ones are still the columns'."""
+        rows = range(200, 1200, 40)
+        for name, foot in (("columns alone", None), ("a number and a title at the foot", 1270)):
+            with self.subTest(name):
+                image = sheet(rows=rows, head=False)
+                if foot:
+                    for x0, x1 in ((60, 110), (700, 940)):
+                        words(ImageDraw.Draw(image), x0, x1, foot)
+                columns = page_columns.find(image)
+                self.assertIsNotNone(columns)
+                self.assertTrue(columns.top * 1400 <= rows[0] and rows[-1] + 8 <= columns.bottom * 1400 <= (foot or 1400) + 4, columns)
+
     def test_a_heading_over_both_columns(self):
         """A word space of it stands in the gap, which then seems to begin above the heading: it is not cut in two."""
         def sheet_with(*heading):

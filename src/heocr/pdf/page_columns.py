@@ -29,6 +29,7 @@ FULL_LINES = 7  # of running text in the two columns
 FULL_LINES_RULED = 2  # the same where a ruling over one column stops at the gap
 LOOSE, ONE_ROW, MOST_LOOSE = 1.1, 1.8, 3  # line heights of white across both columns before a row that belongs to the page and not to a
 # column, such as its number and title; how high that row is; how many there are at the head and at the foot
+WIDER = 1.2  # that white against the usual white between a column's own lines, which stand far apart in some print
 CROSSING, MOST_CROSSING = 0.6, 3  # of the white that every other row leaves at the gap: rows that leave less go across it, with a word
 # space in the gap; how many there may be
 CENTRED = 0.12  # of the width of the two columns: a heading over both leaves this much free at either side, a column's line does not
@@ -41,6 +42,7 @@ PAIRED, OFF, FEW_FULL = 0.65, 0.2, 0.3  # of one column's rows with a row of the
 MORE, ASIDE, BAND, HALF = 0.05, 0.025, 0.014, 0.5  # more columns above or below the two: a gap at least this tall, of the page's height,
 # at most this far to the side, of its width, and beside it text that fills this share of the bands, of about a line's height each
 TEXT_LINES = 3  # of running text: a column with fewer may be one table from top to bottom
+CLOSE_ROWS, WHITER = 2, 1.25  # a tilt with so many rows fewer is the level one all the same where it leaves this much more white
 TILTS = (0, 8, -8, 16, -16, 24, -24, 32, -32, 40, -40)  # pixels sideways over the page's height, for a sheet not laid straight
 
 
@@ -97,7 +99,7 @@ def find(image) -> Columns | None:
         return None
     (x, top, bottom, start, end), tilt, level = best
     level = whole = level[:, start:end]
-    level = max((_slanted(level, tilt) for tilt in TILTS), key=lambda ink: len(_runs(ink.any(1), 3)))  # a sheet not laid straight
+    level = _level(level)
     top, bottom = _own_rows(level, round(x) - start, top, bottom)
     middle = round(x) - start
     text = tuple(_text(side, left, TALLEST_LINE * height) for side, left in ((level[top:bottom, :middle], True), (level[top:bottom, middle:], False)))
@@ -280,7 +282,10 @@ def _own_rows(ink, middle: int, top: int, bottom: int) -> tuple[int, int]:
     at the other, and past a mark in the page's corner. The lines of two columns seldom leave white across both, and little where
     they do. ``ink`` is of the two columns, laid level and parted at ``middle``."""
     inside = ink[top:bottom]
-    line = float(np.median([b - a for side in (inside[:, :middle], inside[:, middle:]) for a, b in _runs(side.any(1), 3)]))
+    lines = [_runs(side.any(1), 3) for side in (inside[:, :middle], inside[:, middle:])]
+    line = float(np.median([b - a for side in lines for a, b in side]))
+    usual = float(np.median([low[0] - high[1] for side in lines for high, low in zip(side, side[1:])] or [0]))
+    loose = max(LOOSE * line, WIDER * usual)
     rows = []
     for a, b in _runs(ink.any(1), 2):
         if rows and min(b - a, rows[-1][1] - rows[-1][0]) < THIN * line and a - rows[-1][1] < LOOSE * line:
@@ -296,7 +301,7 @@ def _own_rows(ink, middle: int, top: int, bottom: int) -> tuple[int, int]:
                 break
             (a, b), (c, d) = rows[-2:] if foot else rows[:2]
             high, white = (d - c if foot else b - a) / line, (c - b) / line
-            if not (high <= ONE_ROW and white >= LOOSE or not step and high <= MARK and white >= FAR):
+            if not (high <= ONE_ROW and white * line >= loose or not step and high <= MARK and white >= FAR):
                 break
             cut = (b + c) // 2
             top, bottom = (top, min(bottom, cut)) if foot else (max(top, cut), bottom)
@@ -327,6 +332,17 @@ def _slanted(ink, tilt: int):
     height, width = ink.shape
     shift = np.round(np.linspace(-tilt / 2, tilt / 2, width) * width / height).astype(int)
     return ink[np.clip(np.arange(height)[:, None] + shift[None], 0, height - 1), np.arange(width)[None]]
+
+
+def _level(ink):
+    """``ink`` with its lines laid level. That parts it into the most rows. Lines far apart stay parted on a slant too, though, and a
+    row of two pieces, such as a page's number and its title, even becomes two: there the white between the lines says it."""
+    laid = [_slanted(ink, tilt) for tilt in TILTS]
+    rows = [len(_runs(one.any(1), 3)) for one in laid]
+    white = [int((~one.any(1)).sum()) for one in laid]
+    most = max(range(len(laid)), key=rows.__getitem__)
+    whitest = max((k for k in range(len(laid)) if rows[k] >= rows[most] - CLOSE_ROWS), key=white.__getitem__)
+    return laid[whitest if white[whitest] >= WHITER * white[most] else most]
 
 
 def _between_rows(ink, y: int, way: int) -> int:

@@ -7,7 +7,7 @@ import heocr
 from PIL import Image, ImageDraw
 
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
-from heocr.pdf import numeric_grid, reader
+from heocr.pdf import numeric_grid, page_columns, reader
 
 SENTENCE = [f"{'plan' if i % 3 else 1960 + i}" for i in range(24)]  # words and years a normal space apart
 
@@ -50,10 +50,17 @@ class SheetTextColumnsTest(unittest.TestCase):
                 self.assertEqual(numeric_grid.text_columns(table), expected)
 
     def test_two_columns_of_text_are_read_the_ordinary_way(self):
-        doc = self.read("c" * 14)
-        self.assertNotIn("ocr_numeric_grid", doc.pages[0].flags)
-        self.assertEqual([block.kind for block in doc.blocks if block.kind == "table"], [])
+        for name, apart in (("each column by itself", True), ("the page whole", False)):
+            with self.subTest(name), patch.object(page_columns, "find", page_columns.find if apart else Mock(return_value=None)):
+                doc = self.read("c" * 14)
+                self.assertEqual("ocr_columns_apart" in doc.pages[0].flags, apart)
+                self.assertNotIn("ocr_numeric_grid", doc.pages[0].flags)
+                self.assertEqual([block.kind for block in doc.blocks if block.kind == "table"], [])
+                self.assertEqual(sum(block.text.count("plan") for block in doc.blocks), self.printed("c" * 14))
         self.assertIn("ocr_numeric_grid", self.read("r" * 14).pages[0].flags)
+
+    def printed(self, kinds):
+        return sum(word.text == "plan" for printed in page(kinds).lines for word in printed.words)
 
     def read(self, kinds):
         result = page(kinds)
@@ -63,7 +70,16 @@ class SheetTextColumnsTest(unittest.TestCase):
             ImageDraw.Draw(image).text(word.bbox[:2], word.text, fill=0)
         image.save(stream, "PNG", dpi=(300, 300))
         engine = Mock(lang="heb", psm=3, version="invented", route=None, failures=0)
-        engine.recognize.return_value = result
+
+        def seen(picture, *_, **__):
+            """The words that stand in the picture: a column that is read by itself has the other one painted over."""
+            if picture.size != image.size:
+                return result
+            grey = picture.convert("L")
+            rows = [[w for w in printed.words if grey.crop([round(v) for v in w.bbox]).getextrema()[0] < 128] for printed in result.lines]
+            return OcrResult([line(n, words) for n, words in enumerate(rows) if words])
+
+        engine.recognize.side_effect = seen
         with (
             patch.object(reader, "engine_for", return_value=engine),
             patch.object(reader, "short_for_ink", return_value=(False, 0)),
