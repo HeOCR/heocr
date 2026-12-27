@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from math import ceil, floor
+import re
 from statistics import median
 
 from heocr.pdf.ocrrows import Piece, TableRows
@@ -254,6 +255,8 @@ def without_thin_words(table, gray):
 WIDE_COLUMNS = 3  # a printed line in this many columns is a row of the table, or a sentence that crosses them ...
 WIDE_WORDS = 6  # ... which has this many words at least
 WIDE_GAP = 1.5  # figure heights between two words: wider than a space in a sentence
+COUNTED = .4  # of the cells of a list's number column, at least, go on counting from the number above
+_ITEM = re.compile(r"\W{0,2}(\d{1,2})\W{0,2}")
 TEXT_SHARE = .5  # of such lines with one wide gap at most: two columns of text, not a table
 
 
@@ -282,6 +285,53 @@ def text_columns(table):
             end = max(end, word.bbox[2])
         text += len(words) >= WIDE_WORDS and gaps <= 1
     return wide >= MIN_ROWS and text >= TEXT_SHARE * wide
+
+
+def _item_numbers(table, column):
+    """The numbers of a list's items in this column, by row; none where the column does not count its rows."""
+    texts = [" ".join(piece.text for piece in row[column]) for row in table.rows]
+    items = {r: int(found[1]) for r, text in enumerate(texts) if (found := _ITEM.fullmatch(text.strip()))}
+    numbers = list(items.values())
+    steps = sum(after == before + 1 for before, after in zip(numbers, numbers[1:]))
+    return items if steps >= max(MIN_ROWS, COUNTED * sum(any(ch.isalnum() for ch in text) for text in texts)) else {}
+
+
+def _half(table, first, last):
+    """The table's columns from ``first`` up to ``last``, with their own share of its lines, and no empty rows."""
+    held = {id(word) for row in table.rows for cell in row[first:last] for piece in cell for word in piece.words}
+    lines = {}
+    for line in table.lines:
+        words = [word for word in line.words if id(word) in held]
+        if not words:
+            continue
+        lines[id(line)] = line
+        if len(words) < len(line.words):
+            text = {part for word in words for part in word.text.split()}
+            readings = [r for r in line.number_readings if text & set(f"{r.get('first')} {r.get('second')}".split())]
+            lines[id(line)] = replace(
+                line, text=" ".join(word.text for word in words), words=words, confidences=[word.confidence for word in words],
+                bbox=[side(word.bbox[k] for word in words) for k, side in enumerate((min, min, max, max))],
+                number_readings=readings, numbers_replaced=min(line.numbers_replaced, sum(r.get("used") is not False for r in readings)))
+    keep = [r for r, row in enumerate(table.rows) if any(row[first:last])]
+    rows = [[[replace(piece, line=lines.get(id(piece.line), piece.line)) for piece in cell] for cell in table.rows[r][first:last]] for r in keep]
+    return replace(table, rows=rows, lines=list(lines.values()), cell_boxes=table.cell_boxes and [table.cell_boxes[r][first:last] for r in keep])
+
+
+def two_lists(table):
+    """The two halves of a grid laid over two lists that stand side by side, the first list's first; or the table alone.
+
+    The items of each list are counted (1, 2, 3 ...) in a column of their own. A table can count its rows once, or twice
+    with the same numbers."""
+    if table.spans or table.rowspans or len({len(row) for row in table.rows}) != 1:
+        return [table]  # not a plain grid
+    counted = {c: items for c in range(len(table.rows[0])) if (items := _item_numbers(table, c))}
+    if len(counted) != 2:
+        return [table]
+    (first, one), (second, other) = sorted(counted.items())
+    both = one.keys() & other.keys()
+    if first or second < 2 or 2 * sum(one[r] == other[r] for r in both) > min(len(one), len(other)):
+        return [table]
+    return [_half(table, 0, second), _half(table, second, len(table.rows[0]))]
 
 
 def candidate(image):
