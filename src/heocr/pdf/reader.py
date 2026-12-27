@@ -5950,6 +5950,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if probe is not None:
             read += delta
             signals["ocr_pointed_lines"] = probe
+    if historical is None and doc._rtl:
+        from heocr.ocr import lines_twice
+
+        doc.blocks[first:], repeated = lines_twice.drop(doc.blocks[first:])
+        if repeated:
+            read -= repeated
+            flags = flags + ["ocr_line_read_twice"]
     if verify_gutters and seams:
         from heocr.pdf.verified_gutters import split_notes
 

@@ -1,0 +1,1 @@
+- **The end of a scanned line is no longer given twice.** Tesseract sometimes puts part of a printed line in a box of its own. When heocr's line reader then read both boxes, the text had those words twice. The page now says so with the flag `ocr_line_read_twice`.
