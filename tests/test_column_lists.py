@@ -171,6 +171,33 @@ class FindTests(unittest.TestCase):
         table, = lists_in_columns([*wide, *text(RIGHT, 300, 12)], WIDTH, True)
         self.assertEqual(rows(table), [list(person) for person in people])
 
+    def test_a_list_goes_on_past_a_cell_of_two_lines_and_a_value_not_read(self):
+        body = [("גינה", "חלק מן", "14"), (None, "השטח", None), ("חצר", "כל השטח", "27"), ("שביל", None, None), ("גדר", "חלק מן", "35"), (None, "השטח", None)]
+        lines = [row(100 + 30 * k, *((x, cell) for x, cell in zip((960, 840, 640), r) if cell)) for k, r in enumerate(body)]
+        after = text(RIGHT, 310, 6)
+        table, = lists_in_columns([*lines, *after], WIDTH, True)
+        self.assertEqual(rows(table), [[cell or "" for cell in r] for r in body])
+        self.assertEqual(lists_in_columns([*lines, *after, *text(LEFT, 100, 20)], WIDTH), [])  # a page that was not taken apart: as before
+
+    def test_loose_lines_of_text_below_a_list_are_none_of_its_rows(self):
+        body = [("גינה", "14"), ("חצר", "27"), ("שביל", "31"), ("גדר", "35")]
+        lines = [row(100 + 30 * k, (960, a), (700, b)) for k, (a, b) in enumerate(body)]
+        loose = [row(220 + 30 * k, (960, "מילה"), (890, "ועוד"), (820, "מילה"), (750, "כאן"), (690, "ועוד"), (620, "אחת")) for k in range(3)]
+        table, = lists_in_columns([*lines, *loose, *text(RIGHT, 310, 6)], WIDTH, True)
+        self.assertEqual(rows(table), [list(r) for r in body])
+
+    def test_a_column_that_most_rows_leave_empty(self):
+        body = [("גינה", "חלק", "", "14"), ("חצר", "חלק", "5", "27"), ("שביל", "חלק", "", "31"), ("גדר", "חלק", "8", "35"), ("שער", "חלק", "", "42"), ("בור", "חלק", "", "46")]
+        lines = [row(100 + 30 * k, *((x, cell) for x, cell in zip((960, 860, 740, 640), r) if cell)) for k, r in enumerate(body)]
+        table, = lists_in_columns([*lines, *text(RIGHT, 310, 6)], WIDTH, True)
+        self.assertEqual(rows(table), [list(r) for r in body])
+
+    def test_short_last_lines_of_paragraphs_do_not_make_text_a_list(self):
+        lines = []
+        for k in range(4):
+            lines += [*text(RIGHT, 100 + 120 * k, 3), row(190 + 120 * k, (RIGHT, "סוף פסקה"))]
+        self.assertEqual(lists_in_columns(lines, WIDTH, True), [])
+
     def test_a_page_with_one_column_of_text_is_left_alone(self):
         across = [row(100 + 30 * k, (RIGHT - 9 * (k % 5), "שורה אחת ארוכה של טקסט רגיל שעוברת לכל רוחב הדף בלי שום רווח באמצע שלה כלל")) for k in range(20)]
         self.assertEqual(len(self.found(across, plans(top=800))), 0)

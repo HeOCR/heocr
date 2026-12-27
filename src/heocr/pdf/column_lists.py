@@ -34,10 +34,13 @@ PITCH = 1.6  # a row stands at most this many times the usual distance from the 
 CLOSE_PITCH = 1.25  # ... and at most this many times, where only its place speaks for it
 APART = 0.25  # at most this share of the rows may miss a further strip, if a gap of their own parts the same words
 EVEN = 1.5  # the strip is this many times wider than the spaces between words, or the lines are justified text
+STRETCHED = 2.2  # the spaces of a line of text drawn out to the column's width are narrower than this
 OWN = 0.8  # a row's own gap, where a long cell covers the common one, is at least this wide (and ``EVEN``)
 FILLED = 0.6  # a column is one when at least this share of the rows has words in it
+ALONE = 2.5  # ... or it is filled in a few only, with this much white at both sides of its words in each of them
 MARKED = 0.6  # a list whose lines are numbered or lettered, at least this share of them, is no table
 FLUSH, TEXT_GAP = 0.6, 2.5  # rows that all end this near the column's edge, with gaps mostly narrower than this, are running text
+BETWEEN = 5  # rows with words in one cell only that may stand between two rows of a list: a cell's further lines, or a value not read
 WHOLE = 0.8  # the parts of a line that was cut in two hold at least this share of its letters and digits
 JOINS = "/,-"  # a number goes on after these: no cell ends there
 _LETTER = re.compile(r"[^\w]*(?:[א-ת]{1,2}|[a-z])[^\w]*|[^\w]+")
@@ -102,33 +105,61 @@ def _pitch(run) -> float:
     return median(b.y - a.y for a, b in zip(run, run[1:]))
 
 
-def _in_line(run, row: _Row, strip, height: float) -> bool:
+def _in_line(run, row: _Row, strip, height: float, before=None) -> bool:
     """Whether a row with a narrow gap goes with the run: it stands as near, and its cells begin where theirs do."""
-    x = sum(strip) / 2
+    x, before = sum(strip) / 2, before or run
     ends, others = row.ends(x), [e for r in run if (e := r.ends(x)) is not None]
-    return (ends is not None and bool(others) and row.y - run[-1].y < CLOSE_PITCH * _pitch(run)
+    return (ends is not None and bool(others) and row.y - before[-1].y < CLOSE_PITCH * _pitch(before)
             and all(abs(ends[i] - median(e[i] for e in others)) < EDGE * height for i in (0, 1)))
 
 
-def _run(rows, start: int, height: float):
-    """The rows from ``start`` on that leave one strip free: the row after them, and the strip."""
-    strip, end = max(rows[start].gaps, key=_width), start + 1
+def _run(rows, start: int, height: float, wrapped: bool = False):
+    """The rows from ``start`` on that leave one strip free: the row after them, the strip, and those of the rows that have words at
+    both its sides. ``wrapped``: rows with words at one side only may stand between them."""
+    strip, end, full = max(rows[start].gaps, key=_width), start + 1, [rows[start]]
+    last = end
     while end < len(rows):
         run, row = rows[start:end], rows[end]
         if row.leaders or row.y - run[-1].y >= NEXT_ROW * height or len(run) >= 3 and row.y - run[-1].y >= PITCH * _pitch(run):
             break
         narrower = _shared(strip, row, WIDE, height)
-        if narrower is None and len(run) >= 2:
+        if narrower is None and len(full) >= 2:
             narrower = _shared(strip, row, NARROW, height)
-            narrower = narrower if narrower and _in_line(run, row, narrower, height) else None
-        if narrower is None:
+            narrower = narrower if narrower and _in_line(full, row, narrower, height, run) else None
+        if narrower is not None and wrapped and _stretched(row, narrower, height):
             break
-        strip, end = narrower, end + 1
-    return end, strip
+        if narrower is not None:
+            strip, end = narrower, end + 1
+            last = end
+            full.append(row)
+        elif wrapped and end - last < BETWEEN and _one_side(row, strip):
+            end += 1
+        else:
+            break
+    if wrapped:  # the last row's further lines: they do not begin where a new line of text would
+        first = median(row.right for row in full)
+        while last < end and rows[last].right < first - EDGE * height and not rows[last].leaders:
+            last += 1
+    return last, strip, full
 
 
-def _further_strips(run, strip, height: float) -> list[tuple[float, float]]:
-    """The other strips all rows leave free, for lists of more than two columns."""
+def _stretched(row: _Row, strip, height: float) -> bool:
+    """Whether the row is a line of text with wide spaces between its words, of which one happens to lie on the strip."""
+    here = max((_width(gap) for gap in row.gaps if gap[0] < strip[1] and gap[1] > strip[0]), default=0)
+    others = [_width(gap) for gap in row.gaps if not (gap[0] < strip[1] and gap[1] > strip[0])]
+    lettered = sum(any(ch.isalpha() for ch in word.text) for word in row.words)
+    return (len(others) >= 3 and 2 * lettered > len(row.words) and median(others) < STRETCHED * height
+            and here < EVEN * median(others))
+
+
+def _one_side(row: _Row, strip) -> bool:
+    """Whether all of the row's words stand at one side of the strip."""
+    x = sum(strip) / 2
+    return row.left > x or row.right < x
+
+
+def _further_strips(run, strip, height: float, sparse: bool = False) -> list[tuple[float, float]]:
+    """The other strips all rows leave free, for lists of more than two columns. ``sparse``: a column may be empty in most rows."""
     found = []
     # A heading may leave no white where the rows under it do: the row with the most wide gaps is asked too.
     fullest = max(run, key=lambda row: sum(_width(gap) > WIDE * height for gap in row.gaps))
@@ -155,10 +186,28 @@ def _further_strips(run, strip, height: float) -> list[tuple[float, float]]:
             continue
         # A space inside one cell is no strip, though the other rows are white there: no column is empty in most rows.
         cuts = sorted(sum(s) / 2 for s in [strip, *found, common])
-        filled = [sum(any(a < _center(word) < b for word in row.words) for row in run) for a, b in zip([0, *cuts], [*cuts, float("inf")])]
-        if min(filled) >= FILLED * len(run):
+        columns = list(zip([0, *cuts], [*cuts, float("inf")]))
+        filled = [sum(any(a < _center(word) < b for word in row.words) for row in run) for a, b in columns]
+        if all(count >= FILLED * len(run) or sparse and _stands_alone(run, *column, height) for count, column in zip(filled, columns)):
             found.append(common)
     return found
+
+
+def _stands_alone(run, left: float, right: float, height: float) -> bool:
+    """Whether the few words between two strips are values of a column that most rows leave empty: at least two rows have some, and
+    much white stands at both their sides."""
+    count = 0
+    for row in run:
+        inside = [word for word in row.words if left < _center(word) < right]
+        if not inside:
+            continue
+        before = [word.bbox[2] for word in row.words if _center(word) < left]
+        after = [word.bbox[0] for word in row.words if _center(word) > right]
+        if (not before or not after or min(word.bbox[0] for word in inside) - max(before) < ALONE * height
+                or min(after) - max(word.bbox[2] for word in inside) < ALONE * height):
+            return False
+        count += 1
+    return count >= 2
 
 
 def _parted_elsewhere(row: _Row, x: float, strips) -> bool:
@@ -231,11 +280,11 @@ def _cuts(row: _Row, cuts, height: float) -> list[float]:
     return own
 
 
-def _table(run, strips, height: float, owner) -> TableRows | None:
+def _table(run, strips, height: float, owner, full=None) -> TableRows | None:
     cuts = sorted(sum(strip) / 2 for strip in strips)
     grid = [[[word for word in row.words if sum(cut < _center(word) for cut in own) == c]
              for c in reversed(range(len(cuts) + 1))] for row in run for own in [_cuts(row, cuts, height)]]
-    if _marks([row[0] for row in grid if row[0]], height) or _justified(run, strips):
+    if _marks([row[0] for row in grid if row[0]], height) or _justified(full or run, strips):
         return None
     rows, lines = [], {}
     for row in grid:
@@ -252,7 +301,7 @@ def _table(run, strips, height: float, owner) -> TableRows | None:
     return TableRows(rows, list(lines.values()))
 
 
-def _lists(words, owner) -> list[TableRows]:
+def _lists(words, owner, wrapped: bool = False) -> list[TableRows]:
     if not words:
         return []
     height = median(word.bbox[3] - word.bbox[1] for word in words)
@@ -261,15 +310,15 @@ def _lists(words, owner) -> list[TableRows]:
         if rows[at].leaders or not any(_width(gap) > WIDE * height for gap in rows[at].gaps):
             at += 1
             continue
-        end, strip = _run(rows, at, height)
+        end, strip, full = _run(rows, at, height, wrapped)
         table = None
-        if end - at >= MIN_ROWS:
+        if len(full) >= MIN_ROWS:
             run = rows[at:end]
-            strips = [strip, *_further_strips(run, strip, height)]
+            strips = [strip, *_further_strips(full, strip, height, wrapped)]
             for _ in range(LAST_ROWS):
                 if end < len(rows) and _last_row(run, rows[end], strips, height):
                     run, end = rows[at:end + 1], end + 1
-            table = _table(run, strips, height, owner)
+            table = _table(run, strips, height, owner, full if wrapped else None)
         if table is not None:
             found.append(table)
         at = end if table is not None else at + 1
@@ -284,10 +333,12 @@ def _running_text(table: TableRows, words) -> bool:
     edge, gaps = ends[len(ends) // 5], []
     for row in table.rows:
         cells = [(min(p.bbox[0] for p in cell), max(p.bbox[2] for p in cell)) for cell in row if cell]
+        if len(cells) == 1:
+            continue  # a paragraph's last line, or a cell's further one, says nothing
         if not cells or min(left for left, _ in cells) - edge > FLUSH * height:
             return False
         gaps.append(max((a[0] - b[1] for a, b in zip(cells, cells[1:])), default=0))
-    return median(gaps) < TEXT_GAP * height
+    return bool(gaps) and median(gaps) < TEXT_GAP * height
 
 
 def lists_in_columns(lines, width: float, one_column: bool = False) -> list[TableRows]:
@@ -299,7 +350,7 @@ def lists_in_columns(lines, width: float, one_column: bool = False) -> list[Tabl
     if not words:
         return []
     if one_column:
-        found = [table for table in _lists(words, owner) if not _running_text(table, words)]
+        found = [table for table in _lists(words, owner, wrapped=True) if not _running_text(table, words)]
         return _with_whole_lines(found)
     places = [width * (MIDDLE[0] + (MIDDLE[1] - MIDDLE[0]) * k / 60) for k in range(61)]
     crossing = [sum(word.bbox[0] < x < word.bbox[2] for word in words) for x in places]
