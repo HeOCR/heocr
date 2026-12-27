@@ -64,6 +64,18 @@ class PhoneRuntimeTest(unittest.TestCase):
         self.assertIs(hp.load_line_reader(arm.reader_model, arm.reader_sha256), self.reader)
         self.assertEqual(arm.provenance()["reader_sha256"], "sha256:" + self.runtime.reader_sha256)
 
+    def test_the_phone_reader_has_its_own_limit_on_ruled_sheets(self):
+        arm = hp.HandwritingPageConfig("ruled", mode="competing", rectify=True)
+        self.assertEqual(hp.sheet_line_confidence(arm), hp.LINE_CONFIDENT)
+        hp.register_phone_runtime(self.runtime)
+        self.assertEqual(hp.sheet_line_confidence(arm), .75)
+        self.assertEqual(hp.sheet_line_confidence(replace(arm, reader_model=self.runtime.reader_model,
+                                                          reader_sha256=self.runtime.reader_sha256)), .75)
+        other = replace(arm, reader_model=Path("other.onnx"), reader_sha256=self.runtime.reader_sha256)
+        self.assertEqual(hp.sheet_line_confidence(other), hp.LINE_CONFIDENT)
+        hp.register_phone_runtime(replace(self.runtime, sheet_line_confidence=.9))
+        self.assertEqual(hp.sheet_line_confidence(arm), .9)
+
     def test_without_a_phone_runtime_the_bundled_reader_loads_as_before(self):
         from unittest import mock
 

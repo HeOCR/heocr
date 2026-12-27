@@ -82,6 +82,7 @@ class PhoneRuntime:
     reader_sha256: str
     reader: "Callable[[], object]"
     segmenter_height: int = 1800  # the network's input height: lower costs less memory and time (see handwriting_seg_onnx)
+    sheet_line_confidence: float = .75  # a line this sure counts on a ruled sheet (``LINE_CONFIDENT`` for the full reader)
 
 
 _phone: PhoneRuntime | None = None
@@ -1333,7 +1334,18 @@ def print_weak(page: Page, blocks) -> tuple[bool, float | None]:
     return weak, None if confidence is None else round(confidence, 1)
 
 
-def _confidence_votes(reading: PageReading) -> tuple[int, int, int]:
+LINE_CONFIDENT = .85  # a line read this sure counts as confident: set for the full reader
+
+
+def sheet_line_confidence(config: HandwritingPageConfig) -> float:
+    """How sure a line on a ruled sheet must be to count when handwriting competes with print. The phone apps' small reader
+    gives lower figures than the full one, also for lines it reads well, so it has a limit of its own."""
+    if _phone is not None and not config.reader_nc and config.reader_model in (None, _phone.reader_model):
+        return _phone.sheet_line_confidence
+    return LINE_CONFIDENT
+
+
+def _confidence_votes(reading: PageReading, least: float = LINE_CONFIDENT) -> tuple[int, int, int]:
     """Count confident lines and their share of bounded character evidence.
 
     A short fragment should carry less weight than a full response. Charge
@@ -1345,7 +1357,7 @@ def _confidence_votes(reading: PageReading) -> tuple[int, int, int]:
     for line in reading.lines:
         length = min(64, len(line.text))
         total += max(0, length - 4)
-        if length >= 4 and line.confidence >= .85:
+        if length >= 4 and line.confidence >= least:
             count += 1
             supported += length
     return count, supported, total

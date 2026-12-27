@@ -85,12 +85,12 @@ def ordinary(ink, boxes, size, confidence):
 
 
 def candidate(ink, size, reader, readings, entropy):
-    from heocr.handwriting_page import _confidence_votes
+    from heocr.handwriting_page import _confidence_votes, sheet_line_confidence
 
     page = reader.last
     ruled = reader.config.segmenter == "ruled"
     f = layout(ink, [line.bbox for line in readings], size, ruled=ruled)
-    count, support, total = _confidence_votes(page)
+    count, support, total = _confidence_votes(page, sheet_line_confidence(reader.config))
     f.update(confidence=sum(l.confidence for l in page.read) / max(1, page.lines_detected),
              entropy=math.fsum(entropy) / len(entropy) if entropy else 1.,  # lines finish in any order
              support=support / max(1, total),

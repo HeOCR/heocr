@@ -1,5 +1,6 @@
 """Competing page readings on invented strokes and scores. No OCR weights."""
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -51,6 +52,19 @@ class CompetingTest(unittest.TestCase):
             doc, decision, load = self.run_page(automatic=True, **kwargs)
             self.assertFalse(decision["routed"])
             load.assert_not_called()
+
+    def test_phone_reader_sheets_need_less_sure_lines(self):
+        # Lines at .80: too unsure for the full reader, enough for the phones' small one. Below its limit print stays,
+        # and strong print and codes are protected as before.
+        from heocr import handwriting_page as hp
+
+        self.addCleanup(hp.register_phone_runtime, None)
+        phone = hp.PhoneRuntime(Path("seg.ort"), PIN, None, Path("reader.ort"), PIN, None)
+        for runtime, options, routed in ((None, {"conf": .80}, False), (phone, {"conf": .80}, True), (phone, {"conf": .70}, False),
+                                         (phone, {"conf": .80, "print_score": 92}, False), (phone, {"conf": .80, "code": True}, False)):
+            with self.subTest(phone=runtime is not None, **options):
+                hp.register_phone_runtime(runtime)
+                self.assertEqual(self.run_page(automatic=True, **options)[1]["routed"], routed)
 
     def test_cli_and_python_opt_out(self):
         from heocr.cli import _parser
