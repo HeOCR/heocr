@@ -1,6 +1,7 @@
 """What a line model's reading takes over from Tesseract's reading of the same line (``heocr.ocr.settle``)."""
 from __future__ import annotations
 
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -140,6 +141,14 @@ class SettleTest(unittest.TestCase):
                                    ("כי לא ידע", "כי לֹא ידע", "כי לא ידע"), ("היתה פתוחה", "היתה פַּתוּהה", "היתה פתוחה"), ("שָׁלוֹם רב", "שָׁלֹום רב", "שָׁלוֹם רב"), ("שלום רב", "שלום רב", "שלום רב")):
             with self.subTest(read):
                 self.assertEqual(pointed_words(read, [(word, 40.0) for word in first.split()]), right)
+
+    def test_single_pointed_words_of_modern_print(self):
+        """The reader of modern print writes no niqqud, so a book's few pointed words lost theirs."""
+        modern, old = SimpleNamespace(settles_words=True), SimpleNamespace(settles_words=False)
+        seen = [("זה", 90.0), ("היה", 90.0), ("טַבָּח", 60.0), ("שבא.", 90.0)]
+        for reader in (modern, old):
+            self.assertEqual(crnn._settled_by(reader, LineReading("זה היה טבח שבא."), seen), "זה היה טַבָּח שבא.")
+            self.assertEqual(crnn._settled_by(reader, LineReading("זה היה מבח שבא."), seen), "זה היה מבח שבא.")  # other letters
 
     def test_geresh_and_gershayim_take_the_form_tesseract_read(self):
         for read, first, right in (('צה״ל ושב״כ', 'צה"ל ושב"כ', 'צה"ל ושב"כ'), ("ג׳ירפה", "ג'ירפה", "ג'ירפה"),  # a typed quote in a modern font

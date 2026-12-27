@@ -365,8 +365,8 @@ def maqaf_as_seen(text: str, words, high) -> str:
 
 
 def pointed_words(text: str, words) -> str:
-    """The model's line with Tesseract's niqqud on single words that it has none for, as old books point names and rare words. Only where the
-    letters are the same and Tesseract has two marks or more: in unpointed old print a single mark is mostly a speck."""
+    """The model's line with Tesseract's niqqud on single words that it has none for, as books point names and rare words. Only where the
+    letters are the same and Tesseract has two marks or more: in unpointed print a single mark is mostly a speck."""
     def marks(word: str) -> int:
         return sum(unicodedata.category(c) == "Mn" for c in word)
 
