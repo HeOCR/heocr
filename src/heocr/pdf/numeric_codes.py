@@ -22,6 +22,7 @@ SHOWN = 2  # that stands this far off, as where codes are centred. Such lines, a
 ACROSS = 0.1  # of the lines run over the strip, at most
 CODES = 2  # columns of codes at one edge, at most
 WORDS = 4  # of one code, at most: "16, 17, 18"
+COUNTED = 0.7  # of the numbers follow the one before, at least, where they only number the rows
 _CODE = re.compile(r"(?!(18|19|20)\d\d$)\d{1,4}([-–,./]+\d{0,4})*|[A-Z]([-–,][A-Z\d]+)*([-–,]\d+)*")
 
 
@@ -56,6 +57,24 @@ def _strip(lines, height, side, words_of_code):
     return side * (low + high) / 2, pairs[0], pairs[-1]
 
 
+def _counted(lines, side) -> bool:
+    """Whether the lines are numbered 1, 2, 3 ... The count can start again, and with dots ("21.") it can go on from another page."""
+    first = [min(words, key=lambda w: side * w.bbox[0 if side > 0 else 2]).text.strip("\u200e\u200f|,()") for words in lines if words]
+    first = [text for text in first if re.fullmatch(r"\.?\d{1,3}\.?", text)]
+    count = [int(text.strip(".")) for text in first]
+    steps = sum(b in (a + 1, a + 2, 1) for a, b in zip(count, count[1:]))  # a number can be missing or misread
+    dotted = sum("." in text for text in first)
+    if len(count) < 2 or steps < COUNTED * (len(count) - 1):
+        return False
+    return 2 * dotted > len(first) or min(count) <= 2 and median(count) <= len(count)  # 111, 112, 113 are codes
+
+
+def _two_headings(cell, outer) -> bool:
+    """Whether one row of the heading has a word over the codes (``outer``) and one over the names."""
+    lettered = [id(w) in outer for w in _words([cell]) if any(map(str.isalpha, w.text))]
+    return any(lettered) and not all(lettered)
+
+
 def _only_codes(lines) -> bool:
     coded = [all(_CODE.fullmatch(w.text.strip("\u200e\u200f|.,")) for w in words) for words in lines]
     return sum(coded) >= LINES and 2 * sum(coded) > len(coded)
@@ -87,6 +106,7 @@ def apart(table: TableRows) -> TableRows:
     rightward = boxes[0][0][0] < boxes[0][-1][0]
     for last in (True, False):
         side = 1 if last != rightward else -1
+        stands = False  # whether a column of codes stands at this edge already
         for deep in range(CODES):  # the second column of codes stands inside the first
             c = len(rows[0]) - 1 - deep if last else deep
             lines = [(r, line) for r in range(body[0], body[-1] + 1) for line in _name_lines(rows[r][c], height)]
@@ -94,18 +114,19 @@ def apart(table: TableRows) -> TableRows:
             texts = [line for _, line in lines]
             found = _strip(texts, height, side, 1) or _strip(texts, height, side, WORDS)
             if found is None:
-                if _only_codes(texts):
-                    continue  # they have a column already; the names can have a second one before them
-                break
+                if not _only_codes(texts):
+                    break
+                stands = True
+                continue  # the names can have a second one before them
             cut, first, end = found
             inside = range(lines[first][0], lines[end][0] + 1)
             # Outside the codes' rows, a title can have a space between two words just there.
             outer = [_outside(row[c], cut, (STRIP if r in inside else CLEAR) * height, side, height) for r, row in enumerate(rows)]
-            # One heading over letters and numbers makes them one column.
-            beside = (c + 1 if last else c - 1) if deep else None
             heads = [r for r in range(inside[0]) if r not in body]  # a row of totals can stand above the first code
-            if deep and any(outer[r] for r in heads) and any(_words([rows[r][beside]]) for r in heads):
-                beside = None
+            if _counted(texts, side) and not any(_two_headings(rows[r][c], outer[r]) for r in heads):
+                break  # the rows are numbered, under the heading of the names
+            if stands and not (any(outer[r] for r in heads) and any(_words([rows[r][c + 1 if last else c - 1]]) for r in heads)):
+                break  # without a heading over each, the two can be one column
             new, places = [], []
             for row, box, held in zip(rows, boxes, outer):
                 codes, names = ([Piece(piece.line, words) for piece in row[c] if (words := [w for w in piece.words if (id(w) in held) == own])]
@@ -114,15 +135,6 @@ def apart(table: TableRows) -> TableRows:
                 at = min(max(cut, a), b)
                 left, right = [a, top, at, bottom], [at, top, b, bottom]
                 pair = [(codes, left), (names, right)] if side > 0 else [(names, left), (codes, right)]
-                if beside is not None:
-                    row, box = list(row), list(box)
-                    row[c], row[beside] = names, row[beside] + codes
-                    edges = [*box[beside], *pair[0 if side > 0 else 1][1]]
-                    box[beside] = [min(edges[0::4]), top, max(edges[2::4]), bottom]
-                    box[c] = right if side > 0 else left
-                    new.append(row)
-                    places.append(box)
-                    continue
                 if not rightward:
                     pair.reverse()
                 new.append([*row[:c], *(cells for cells, _ in pair), *row[c + 1 :]])

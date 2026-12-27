@@ -104,15 +104,38 @@ class CodesTest(unittest.TestCase):
 
         out = apart(lettered("Part", "Code"))
         self.assertEqual([row[:3] for row in texts(out)], [["Part", "Code", "Goods"], *map(list, zip("ABCDEFGH", CODES, NAMES))])
-        # One heading over both: one column.
-        for first, heading in (("Part", ""), ("", "Code")):
+        # Without a heading over each, the two can be one column: the table stays as it is.
+        for first, heading in (("Part", ""), ("", "Code"), ("", "")):
             with self.subTest(first=first, heading=heading):
-                out = apart(lettered(first, heading))
-                self.assertEqual([row[:2] for row in texts(out)], [[first or heading, "Goods"],
-                                                                   *([f"{a} {b}", c] for a, b, c in zip("ABCDEFGH", CODES, NAMES))])
-                for row, places in zip(out.rows, out.cell_boxes):
-                    for cell, (a, _, b, _) in zip(row, places):
-                        self.assertTrue(all(a <= w.bbox[0] and w.bbox[2] <= b for piece in cell for w in piece.words))
+                table = lettered(first, heading)
+                self.assertIs(apart(table), table)
+
+    def test_row_numbers_stay_with_the_names(self):
+        plain = [str(k) for k in range(1, 9)]
+        for numbers in (plain, [f"{n}." for n in plain], [f"{n}." for n in range(21, 29)], ["1", "2", "3", "4", "1", "2", "3", "4"],
+                        ["1.", "2.", "3.", "", "5.", "6.", "7.", "8."]):
+            for rtl in (False, True):
+                with self.subTest(numbers=numbers, rtl=rtl):
+                    for head in ([], [("", "Goods", "")], [("Goods", "", "")], [("All goods", "", "")]):  # one heading, wherever it stands
+                        table = sheet(head + records(numbers), rtl=rtl)
+                        self.assertIs(apart(table), table)
+                    # With a heading of their own they are a printed column.
+                    out = texts(apart(sheet([("No", "Goods", "")] + records(numbers), rtl=rtl)))
+                    self.assertEqual([row[0] for row in out], ["No", *numbers])
+        # Codes that only happen to rise by one are codes.
+        for codes in ([str(n) for n in range(31, 39)], ["1", *(str(n) for n in range(111, 118))]):
+            with self.subTest(codes=codes):
+                self.assertEqual(len(apart(sheet(records(codes))).rows[0]), 5)
+
+    def test_names_that_go_on_in_a_second_line(self):
+        def wrapped(codes):
+            return sheet([("Code", "Goods", "")] + [line for record in records(codes) for line in (record, ("", "and other goods", ""))])
+
+        out = texts(apart(wrapped(CODES)))
+        self.assertEqual([row[:2] for row in out[1:]], [pair for code, name in zip(CODES, NAMES) for pair in ([code, name], ["", "and other goods"])])
+        numbered = wrapped([f"{n}." for n in range(1, 9)])
+        numbered.rows[0][0] = numbered.rows[0][0] and [Piece(numbered.lines[0], words("Goods", 70, 40))]
+        self.assertIs(apart(numbered), numbered)
 
     def test_other_names_stay_one_column(self):
         for rows in (
