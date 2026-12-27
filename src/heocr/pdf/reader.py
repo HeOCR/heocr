@@ -58,7 +58,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
 )
 from heocr.pdf import numberflags, ocrfound, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.across_columns import tables_without_columns
-from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
+from heocr.pdf.column_lists import cells_from_text, lists_in_columns, numbered_items, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, damaged_words, object_stats, stream_signals, text_signals
 from heocr.pdf.clip import hidden
@@ -5540,9 +5540,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if not OCR_TABLE_ROWS:
             return []
         with places.lines(lines):
-            return table_rows(lines, scale, doc._rtl, layout=layout, boxes=[places.box(box) for box in boxes], flat=not doc._photo,
-                              column_lists=column_lists, rulings=row_rulings,
-                              source_box=places.source_box if places.slope else None)
+            found = table_rows(lines, scale, doc._rtl, layout=layout, boxes=[places.box(box) for box in boxes], flat=not doc._photo,
+                               column_lists=column_lists, rulings=row_rulings,
+                               source_box=places.source_box if places.slope else None)
+        if doc._reading_columns:  # a few items of a numbered list, whose other items are lines of text, are no table of their own
+            found = [table for table in found if not numbered_items(table)]
+        return found
 
     first = len(doc.blocks)
     numbers = _ocr_number_engine(doc)

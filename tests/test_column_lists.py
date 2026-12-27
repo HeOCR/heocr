@@ -5,7 +5,8 @@ import unittest
 from heocr.contract import Block, Line
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from heocr.pdf import page_foot
-from heocr.pdf.column_lists import _shares, cells_from_text, lists_in_columns, put_list
+from heocr.pdf.column_lists import _shares, cells_from_text, lists_in_columns, numbered_items, put_list
+from heocr.pdf.ocrrows import Piece, TableRows
 
 WIDTH = 1000
 RIGHT, LEFT = 960, 480  # where the two text columns begin
@@ -37,6 +38,20 @@ PLANS = [("סוג", "מספר"), ("שינוי", "ק/ 12"), ("כפיפות", "ק/
 
 def plans(right=RIGHT, top=400, pairs=PLANS, second=110):
     return [row(top + 30 * k, (right, a), (right - second, b)) for k, (a, b) in enumerate(pairs)]
+
+
+class NumberedItemsTests(unittest.TestCase):
+    def test_items_counted_one_by_one(self):
+        def table(*rows):
+            line = row(100, *((900 - 200 * k, text) for k, text in enumerate(filter(None, sum(rows, ())))))
+            words = iter(line.words)
+            return TableRows([[[Piece(line, [next(words)])] if text else [] for text in cells] for cells in rows])
+
+        for rows in ((("1.", "צבע"), ("2.", "3.10.2030"), (".3", "עץ")), (("גג", "6"), ("קיר", "7"), ("רצפה", "8."))):
+            self.assertTrue(numbered_items(table(*rows)))
+        for rows in ((("1.", "צבע"), ("3.", "עץ")), (("גוש", "שטח"), ("1", "24"), ("2", "30")), (("1", ""), ("", "עץ")),
+                     (("1.", "צבע", "20"), ("2.", "עץ", "30"))):
+            self.assertFalse(numbered_items(table(*rows)))
 
 
 class FindTests(unittest.TestCase):

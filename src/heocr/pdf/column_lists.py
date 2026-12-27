@@ -268,6 +268,17 @@ def _marks(cells, height: float) -> bool:
     return marked >= MARKED * len(texts) or median(widths) <= MARK_WIDTH * height
 
 
+def numbered_items(table: TableRows) -> bool:
+    """Whether a table's two columns are the numbers of a list's items, counted up one by one, and their text."""
+    if any(len(row) != 2 for row in table.rows):
+        return False
+    for side in (0, 1):
+        found = [_NUMBER.fullmatch("".join(piece.text for piece in row[side])) for row in table.rows]
+        if all(found) and all(int(b[1]) == int(a[1]) + 1 for a, b in zip(found, found[1:])):
+            return True
+    return False
+
+
 def _justified(run, strips) -> bool:
     """Whether the strip is no wider than the spaces between the words of a cell: lines of justified text."""
     def on(gap, strip):
