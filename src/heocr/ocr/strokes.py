@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 
-HIGH = 0.65  # of the letters' height. On real print hyphens stood at 0.3-0.6 (621 of 622) and maqafs from there up (1,334 of 1,340)
+HIGH = 0.65  # of the letters' height: in real print hyphens stand lower and maqafs higher
 _LETTER = 12  # the least height of a letter, in pixels of a picture 48 high
 
 

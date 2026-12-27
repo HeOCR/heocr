@@ -350,8 +350,8 @@ def quotes_as_seen(text: str, words) -> str:
 def maqaf_as_seen(text: str, words, high) -> str:
     """The line with a maqaf where Tesseract saw one, the model a hyphen, and the picture a stroke at the top of the letters
     (``high``, see ``strokes.high_hyphens``). In many typefaces the model takes a maqaf for a hyphen, and on pointed print
-    Tesseract takes hyphens for maqafs. Not before a word's last letter, where gershayim stand (none of 4,910 maqafs and hyphens in
-    real print did), and only where a sign beside it is the same in both readings."""
+    Tesseract takes hyphens for maqafs. Not before a word's last letter, where gershayim stand and a maqaf hardly
+    ever does, and only where a sign beside it is the same in both readings."""
     if not high or "-" not in text or not any("־" in word for word, _ in words):
         return text
     theirs = "".join(c for c in " ".join(word for word, _ in words) if unicodedata.category(c) != "Mn")
