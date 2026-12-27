@@ -75,7 +75,7 @@ from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
 from heocr.pdf.ocrmargins import attach_margin_numbers
 from heocr.pdf.ocrorder import order_across_disjoint_gaps
 from heocr.pdf.ocrpanels import TextPanels, headed_panels
-from heocr.pdf.ocrrows import (TableRows, lines_left, page_columns, place_column_lists, split_table_sidebar, table_rows, verse_columns,
+from heocr.pdf.ocrrows import (TableRows, page_columns, place_column_lists, split_table_sidebar, table_rows, verse_columns,
                                with_header_lines)
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
 from heocr.pdf.ocrpixel import recover_pixel_lines
@@ -4965,14 +4965,14 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
                 return False
             if headers is not None:
                 tables[k], named[k] = headers, True
-    other = lines_left(result.lines, replace(table, rows=[row for part in tables for row in part.rows],
-                                             lines=[line for part in tables for line in part.lines]))
+    other = numeric_stacks.lines_beside(result.lines, table, tables)
     from heocr.ocr.crnn import table_document
 
     table_doc = table_document(doc, engine)
     read = 0
     for k, table in enumerate(tables):
-        top = min(line.bbox[1] for line in table.lines)
+        # A lower table can hold words of a line that starts in the title above it.
+        top = table.bbox[1] if k else min(line.bbox[1] for line in table.lines)
         # Last, so that the words left out change no row, column or heading, and do not come back as text.
         table, thin = numeric_grid.without_thin_words(table, gray)
         read += _ocr_blocks(doc, index, engine, OcrResult([line for line in other if line.bbox[1] < top]), scale)
