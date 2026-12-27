@@ -88,13 +88,18 @@ class TablesBelowTest(unittest.TestCase):
 
 
 class PageTest(unittest.TestCase):
-    def test_the_page_has_the_title_between_its_tables(self):
-        lines, y = [], 20
+    def read(self, fitted):
+        """Two tables of eight years on one page. ``fitted``: with the grid the table model gives, or without the model."""
+        lines, rows, y = [], [], 20
         for first in (1980, 1990):
-            lines.append(printed(TITLE, 200, y))
+            lines.append(title := printed(TITLE, 200, y))
+            if rows:
+                rows.append([[], [Piece(title, title.words)], [], []])
             for row in [HEAD, *years(first, 8)]:
                 y += 34
-                lines += [printed(text, x, y) for text, x in zip(row, X)]
+                line = [printed(text, x, y) for text, x in zip(row, X)]
+                lines += line
+                rows.append([[Piece(cell, cell.words)] for cell in line])
             y += 60
         page = Image.new("L", (640, y), 255)
         pen = ImageDraw.Draw(page)
@@ -103,21 +108,36 @@ class PageTest(unittest.TestCase):
                 pen.text(word.bbox[:2], word.text, fill=0)
         stream = BytesIO()
         page.save(stream, "PNG", dpi=(300, 300))
+        boxes = [[[a, top - 4, b, top + 20] for a, b in zip(X, X[1:] + [620])] for row in rows
+                 for top in [next(cell[0].bbox[1] for cell in row if cell)]]
+        grid = TableRows(rows, lines[1:], cell_boxes=boxes)
         engine = Mock(lang="heb", psm=3, version="invented", route=None, failures=0)
         engine.recognize.return_value = OcrResult(lines)
         with (
             patch("heocr.pdf.reader.engine_for", return_value=engine),
             patch("heocr.ocr.table_turns.numeric_turn", return_value=0),
             patch("heocr.pdf.numeric_grid.candidate", return_value=True),
+            patch("heocr.pdf.numeric_grid.prepare", side_effect=lambda image, dpi: (image.convert("L"), image, 0)),
+            patch("heocr.pdf.numeric_lattice.bundled", return_value=object() if fitted else None),
+            patch("heocr.pdf.numeric_lattice.refine", return_value=(grid, False)),
             patch("heocr.pdf.scantables.page_boxes", return_value=[]),
         ):
             doc = heocr.extract(stream.getvalue(), check_numbers=False)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         self.assertIn("ocr_tables_below", doc.pages[0].flags)
-        self.assertEqual([block.kind for block in doc.blocks], ["text", "table"] * 2)
-        self.assertEqual([block.text for block in doc.blocks if block.kind == "text"], [TITLE] * 2)
-        for block, first in zip([block for block in doc.blocks if block.kind == "table"], (1980, 1990)):
+        return doc.blocks
+
+    def test_the_page_has_the_title_between_its_tables(self):
+        blocks = self.read(fitted=True)
+        self.assertEqual([block.kind for block in blocks], ["text", "table"] * 2)
+        self.assertEqual([block.text for block in blocks if block.kind == "text"], [TITLE] * 2)
+        for block, first in zip([block for block in blocks if block.kind == "table"], (1980, 1990)):
             self.assertEqual([[cell.text for cell in row] for row in block.cells], [HEAD, *years(first, 8)])
+
+    def test_without_the_table_model_the_tables_are_apart_too(self):
+        blocks = self.read(fitted=False)
+        for block, first in zip([block for block in blocks if block.kind == "table"], (1980, 1990), strict=True):
+            self.assertEqual([sorted(cell.text for cell in row) for row in block.cells][-9:], [sorted(row) for row in [HEAD, *years(first, 8)]])
 
 
 if __name__ == "__main__":
