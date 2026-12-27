@@ -68,6 +68,11 @@ class TablesBelowTest(unittest.TestCase):
     def test_a_title_of_other_words(self):
         self.assertEqual(len(tables_below(grid(HEAD, *years(1990), "Prices asked for one hour", HEAD, *years(1994)), ABOVE)), 2)
 
+    def test_group_names_with_words_of_the_title_are_no_title(self):
+        above = [printed("Rowing and sailing boats hired on the lake by season and price", 200, 20)]
+        table = grid(HEAD, *years(1990), ["", "Rowing", "", "sailing boats"], ["Season", "Rowing boats", "Sailing", "Canoes"], *years(1994))
+        self.assertEqual(len(tables_below(table, above)), 1)
+
     def test_columns_named_by_numbers(self):
         title, head = ["", "Families", "by number", "of boats"], ["Season", "1", "2", "3"]
         parts = tables_below(grid(title, head, *years(1990), title, head, *years(1994)), [])
@@ -80,6 +85,8 @@ class TablesBelowTest(unittest.TestCase):
             [HEAD, *years(1990), part, *years(1994)],  # a heading over some rows
             [["", *TITLE.split()[:3]], HEAD, *years(1990), part, HEAD, *years(1994)],  # its column names again, over its next part
             [HEAD, *years(1990), TITLE, ["Season", "Kayaks", "Rafts", "Canoes"], *years(1994)],  # other columns
+            [["", "Absolute", "numbers", "per season"], *years(1990), ["", "Percentages", "", ""], *years(1994),
+             ["", "Absolute", "numbers", "per season"], *years(1998)],  # the label of two of its parts
             [HEAD, *years(1990), TITLE, HEAD],  # nothing below them
         ):
             with self.subTest(rows=len(rows)):

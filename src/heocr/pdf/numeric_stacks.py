@@ -19,6 +19,7 @@ AGAIN = 0.6  # of the first heading's words come back over the same columns, at 
 AGAIN_TITLED = 0.3  # ... or this much, where that much of the page's title comes back above them
 WHOLE = 0.9  # ... and this much where no title stands between
 ALIKE = 0.75  # two readings of one word are this alike, at least
+PHRASE = 3.0  # line heights: words of a title stand no further apart; the names of columns do
 FIGURE_ROWS = 2  # each table has, at least
 _FIGURE = re.compile(r"\W*\d[\d.,:/]*\W*")
 _NAME = re.compile(r"[^\W\d_]{2,}")
@@ -59,6 +60,14 @@ def _share(names, rows) -> float:
     return len(found) / sum(map(len, names))
 
 
+def _phrase(row) -> bool:
+    """Whether the row's words are one line of text, with no wide gap: a title, not the names of several columns."""
+    words = sorted((word.bbox for cell in row for piece in cell for word in piece.words if any(ch.isalnum() for ch in word.text)),
+                   key=lambda box: box[0])
+    height = max((box[3] - box[1] for box in words), default=0)
+    return all(b[0] - a[2] <= PHRASE * height for a, b in zip(words, words[1:]))
+
+
 def _next_table(rows, names, title):
     """Where in ``rows``, which stand between figures, the heading of a further table starts; None where there is none."""
     again = _share(names, rows)
@@ -66,16 +75,21 @@ def _next_table(rows, names, title):
     in_title = [sum(_among(name, title) for _, name in row) for row in words]
     in_names = [sum(_among(name, names[c]) for c, name in row) for row in words]
     titles = [r for r, row in enumerate(words) if 2 * in_title[r] > len(row) and in_title[r] > in_names[r]]
+    there = [name for r in titles for _, name in words[r]]
+    shown = sum(_among(name, there) for name in title) / len(title) if titles else 0
+    if shown < AGAIN:  # some of the title's words can be column names too
+        titles = [r for r in titles if _phrase(rows[r])]
     if titles:
-        there = [name for r in titles for _, name in words[r]]
-        shown = sum(_among(name, there) for name in title) / len(title)
         if again < (AGAIN if shown < AGAIN else AGAIN_TITLED):
             return None
         first = titles[-1] + 1
     else:  # a title of other words, or one that is part of the grid in both tables
         first = next((r for r, row in enumerate(words) if 2 * in_names[r] > len(row)), None)
-        if first is None or again < AGAIN or again < WHOLE and not any(len(row) >= NAMES for row in words[:first]):
-            return None  # column names alone can come back within one table, over its next part
+        if first is None or again < AGAIN:
+            return None
+        titled = any(len(row) >= NAMES and _phrase(rows[r]) for r, row in enumerate(words[:first]))
+        if not titled and (again < WHOLE or sum(map(bool, words)) < 2):
+            return None  # column names, or the label of a part, can come back within one table
     return next((r for r in range(first, len(rows)) if any(ch.isalnum() for cell in rows[r] for ch in _text(cell))), None)
 
 
