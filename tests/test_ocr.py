@@ -81,6 +81,45 @@ class OcrRouteTest(unittest.TestCase):
         self.assertEqual([round(v, 2) for v in first.lines[0].bbox], [72.0, 48.0, 504.0, 62.4])
         self.assertEqual(doc.unread, [])
 
+    def test_rows_that_were_run_together_are_reported(self) -> None:
+        from heocr.pdf.ocrmerged import Separated
+
+        scan = make_pdf([PdfPage(images=FULL_PAGE, image_gray=0xFF)])
+
+        done = Separated(lines=2, characters=5, unread=[[300.0, 200.0, 900.0, 290.0]])
+        with mock.patch("heocr.pdf.ocrmerged.separate", return_value=done):
+            doc = heocr.extract(scan, tesseract=FAKE, ocr_model="heb")
+        page, (unread,) = doc.pages[0], doc.unread
+        self.assertEqual((unread.scope, unread.reason, [round(v) for v in unread.bbox]), ("line", "ocr_line_unread", [72, 48, 216, 70]))
+        self.assertEqual((page.coverage["ocr_merged_rows_separated"], page.coverage["ocr_line_unread"], page.coverage["status"]), (2, 1, "partial"))
+        self.assertLessEqual({"ocr_merged_rows_separated", "ocr_line_unread"}, set(page.flags))
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_a_place_is_reported_once_when_its_rows_were_run_together(self) -> None:
+        from heocr.pdf import ocrfound
+        from heocr.pdf.ocrmerged import Separated
+
+        lost, half, elsewhere = [300, 400, 900, 440], [300, 400, 1500, 440], [300, 900, 1500, 940]
+        both, words = [280.0, 380.0, 920.0, 470.0], [[300.0, 398.0, 900.0, 442.0]]
+        for name, found, done, left in (
+                ("read apart since", [lost], Separated(lines=1, words=words), []),
+                ("only half of it read apart", [half], Separated(lines=1, words=words), [half]),
+                ("both rows in doubt", [lost], Separated(unread=[both]), [both]),
+                ("another place", [elsewhere], Separated(unread=[both]), [elsewhere, both])):
+            def recover(*args, unread=None, **kwargs):
+                unread.extend([float(v) for v in box] for box in found)
+                return args[3]
+
+            with (self.subTest(name), mock.patch.object(ocrfound, "recover_found_lines", side_effect=recover),
+                  mock.patch("heocr.pdf.reader.without_pale", side_effect=lambda gray, lines, boxes: boxes),
+                  mock.patch("heocr.pdf.ocrmerged.separate", return_value=done)):
+                doc = heocr.extract(make_pdf([PdfPage(images=FULL_PAGE, image_gray=0xFF)]), tesseract=FAKE)
+                page, entries = doc.pages[0], [entry for entry in doc.unread if entry.reason == "ocr_line_unread"]
+                self.assertEqual([[round(v) for v in entry.bbox] for entry in entries], [[round(v * 72 / 300) for v in box] for box in left])
+                self.assertEqual(page.coverage.get("ocr_line_unread", 0), len(left))
+                self.assertEqual(page.flags.count("ocr_line_unread"), min(1, len(left)))
+                self.assertEqual(page.coverage["status"], "partial" if left else "ocr")
+
     def test_pdf_with_digital_and_image_only_pages_reads_each_in_order(self) -> None:
         body = make_pdf([
             PdfPage(lines=lines_block(["לפני הסריקה"])),
@@ -202,6 +241,63 @@ class OcrRouteTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FAKE_FAIL": "1"}):
             doc = heocr.extract(make_pdf([PdfPage(images=FULL_PAGE)]), tesseract=FAKE)
         self.assertEqual(doc.unread[0].reason, "ocr_failed")
+
+    def test_skipped_lines_are_looked_for_on_every_scan_whatever_its_layer(self) -> None:
+        # A scan with a hidden text layer that is not used is read by OCR alone, as one with no layer is.
+        from PIL import Image
+
+        from heocr.ocr.regions import in_flat_tones, is_photo
+        from heocr.pdf import ocrfound
+
+        def one_unread(engine, find, image, result, dpi, stop=None, line_reader=None, unread=None):
+            unread.append([300, 400, 1500, 460])
+            return result
+
+        garbage = lines_block(["Ylv xqw zzkp wvvr", "Qwx zzr kkpt vbnm", "Zxq wvb nmkl prtw"])
+        yellowed = Image.linear_gradient("L").resize((595, 842)).point(lambda v: 190 + v // 5)  # by its light, a photo; one of two images, as archives store a scan
+        self.assertTrue(is_photo(yellowed) and not in_flat_tones(yellowed))
+        for name, page, forced, looked in (
+                ("paper that yellowed unevenly", PdfPage(lines=garbage, invisible=True, rasters=[(0, 0, 595, 842, yellowed)], images=[(0, 0, 9, 9)]), False, True),
+                ("no layer", PdfPage(images=FULL_PAGE), False, True),
+                ("foreign layer", PdfPage(lines=garbage, invisible=True, images=FULL_PAGE), False, True),
+                ("layer passed over", PdfPage(lines=lines_block(HEBREW), invisible=True, images=FULL_PAGE), True, True),
+                ("no scan", PdfPage(lines=lines_block(HEBREW)), True, False)):
+            with self.subTest(name), mock.patch.object(ocrfound, "recover_found_lines", side_effect=one_unread) as find:
+                doc = heocr.extract(make_pdf([page, PdfPage(lines=lines_block(HEBREW))]), tesseract=FAKE, force_ocr=forced)  # a Hebrew document
+                self.assertEqual(find.call_count, int(looked))
+                entries = [u for u in doc.unread if u.reason == "ocr_line_unread"]
+                self.assertEqual(len(entries), int(looked))
+                self.assertEqual("ocr_line_unread" in doc.pages[0].flags, looked)
+                if looked:
+                    self.assertEqual((entries[0].scope, entries[0].page, [round(v) for v in entries[0].bbox]), ("line", 0, [72, 96, 360, 110]))
+                    self.assertEqual((doc.pages[0].coverage["ocr_line_unread"], doc.pages[0].coverage["status"]), (1, "partial"))
+                self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_short_text_is_looked_for_by_the_height_of_the_words_without_the_added_lines(self) -> None:
+        # Short pieces of text are cut out by it: with another height, a piece reported before could be lost without a word.
+        from dataclasses import replace
+
+        from heocr.pdf import ocrfound, ocrspots
+
+        seen = {}
+
+        def one_more(engine, find, image, result, dpi, stop=None, line_reader=None, unread=None):
+            seen["before"] = result
+            first = result.lines[0]
+            box = [300, 1500, 1500, 1700]
+            return replace(result, lines=[*result.lines, replace(first, bbox=box, words=[replace(w, bbox=box) for w in first.words])])
+
+        page = PdfPage(images=FULL_PAGE)
+        for added in (True, False):
+            with self.subTest(added=added), \
+                    mock.patch.object(ocrfound, "recover_found_lines", side_effect=one_more if added else lambda engine, find, image, result, dpi, **_: result), \
+                    mock.patch.object(ocrfound, "without_fragments", side_effect=lambda before, result, unread: (result, [])), \
+                    mock.patch.object(ocrspots, "word_height", return_value=17.5) as measured, \
+                    mock.patch.object(ocrspots, "recover", wraps=ocrspots.recover) as short:
+                heocr.extract(make_pdf([page, PdfPage(lines=lines_block(HEBREW))]), tesseract=FAKE)
+                self.assertEqual([call.kwargs["typical"] for call in short.call_args_list], [17.5 if added else None])
+                if added:
+                    self.assertIs(measured.call_args_list[0].args[1], seen["before"])
 
     def test_foreign_ocr_layer_is_ignored_and_reread(self) -> None:
         garbage = [TextLine(t, 50, 780 - 18 * i, rtl=False) for i, t in enumerate(["CMLL LLIL NNOI", "IJLL CMMI LLOO", "NLLI CMLL"])]
@@ -415,7 +511,7 @@ class OcrRouteTest(unittest.TestCase):
         self.assertNotIn("ocr_layer_damaged", [item.reason for item in doc.unread])
 
     def test_a_layer_with_damaged_words_stays_when_the_reading_is_no_better(self) -> None:
-        for lines, confidence in ((HEBREW[:2], "95.0"), (DAMAGED, "95.0"), (HEBREW, "45.0")):  # short; as damaged; unsure
+        for lines, confidence in ((HEBREW[:1], "95.0"), (DAMAGED, "95.0"), (HEBREW, "45.0")):  # short; as damaged; unsure
             with self.subTest(lines=len(lines), confidence=confidence):
                 doc = self.read_damaged_layer(lines, confidence, ocr_recover_lines=False)
                 self.assertEqual([(page.page_class, page.route) for page in doc.pages], [("T1", "text_layer")])
