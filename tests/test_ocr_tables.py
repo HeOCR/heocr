@@ -1033,6 +1033,32 @@ class ImageRulingsTest(unittest.TestCase):
         draw.rectangle((150, 290, 154, 315), fill=0)
         self.assertEqual(cell_window(page, box, 4.0, whole=True), (56, 88, 232, 317))
 
+    def test_figures_in_low_rows_are_whole(self) -> None:
+        from PIL import Image, ImageDraw
+
+        from heocr.pdf.ocrtables import cell_window
+
+        page = Image.new("L", (240, 200), 255)
+        draw = ImageDraw.Draw(page)
+        for y in range(20, 181, 32):  # rows of 8 points at 4 pixels a point
+            draw.rectangle((20, y - 1, 220, y + 1), fill=0)
+        for x in (20, 220):
+            draw.rectangle((x - 1, 20, x + 1, 180), fill=0)
+        for y in range(20, 180, 32):
+            for x in (180, 194, 208):  # figures as high as the row lets them be, the last one close to the table's side
+                draw.rectangle((x, y + 5, x + 7, y + 27), outline=0, width=3)
+        for row in range(5):
+            top = 5.0 + 8 * row
+            left, up, right, down = cell_window(page, (5.0, top, 55.0, top + 8), 4.0, whole=True)
+            with self.subTest(row=row):
+                self.assertEqual((left, right), (28, 217))
+                self.assertEqual((up - 4 * top, down - 4 * top), (4, 29))
+        # A side of the table inside the crop goes on to the row's line: it widens nothing.
+        draw.rectangle((100, 20, 102, 180), fill=0)
+        bare = Image.new("L", page.size, 255)
+        bare.paste(page.crop((0, 0, 170, 200)))
+        self.assertEqual(cell_window(bare, (5.0, 13.0, 55.0, 21.0), 4.0, whole=True), cell_window(bare, (5.0, 13.0, 55.0, 21.0), 4.0))
+
     def test_dotted_dividers_in_a_cell_crop_are_no_letters(self) -> None:
         from PIL import Image, ImageDraw
 
