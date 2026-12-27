@@ -15,6 +15,7 @@ from statistics import mean, median
 
 from heocr.ocr import pieces
 from heocr.ocr.tesseract import OcrResult, OcrUnavailable
+from heocr.pdf.ocrpixel import is_flat
 
 LEAST_LINES = 8  # lines read on the page: with fewer there is no column to put a line into
 LEAST_WIDTH = 0.15  # of the page's width: a shorter piece may be a page number, a stamp or a mark in the margin
@@ -182,6 +183,9 @@ def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, li
         return result
     found = find(image)
     missing = skipped(found, [line.bbox for line in native], image.width)
+    if missing:
+        gray, typical = image.convert("L"), median(line.bbox[3] - line.bbox[1] for line in native)
+        missing = [p for p in missing if not is_flat(gray, p.bbox(), typical)]
     if not missing or stop():
         return result
     try:
@@ -193,7 +197,7 @@ def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, li
     unsure = {i for line, i in read if not line.confidences or mean(line.confidences) < MIN_CONFIDENCE}
     vouched = set()
     if unsure and line_reader is not None:
-        gray, order = image.convert("L"), sorted(unsure)
+        order = sorted(unsure)
         try:
             readings = line_reader.read_many([gray.crop([round(v) for v in missing[i].bbox()]) for i in order])
         except Exception:  # a reader failure leaves Tesseract's own measure

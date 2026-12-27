@@ -35,6 +35,7 @@ WORD = 12  # of the height of a line: the widest mark, a word whose letters touc
 RUN_GAP = 1.5  # of the height of a line: the widest space between two words of a row
 LARGE = 4  # times the height of the page's lines: the largest title that is looked for
 MAX_ROWS = 40  # rows of ink that are read on a page
+LETTER = .3  # of the height of a line: ink that nowhere stands this high is no print but a row of dots, dashes or a rule
 PALE = .65  # of the contrast of the page's print: paler ink shows through from the other side of the paper
 LINE_READER_SURE = 0.80  # the line reader's confidence that takes a band Tesseract is unsure of (DEV, 12-10)
 _HEBREW = re.compile(r"[\u05d0-\u05ea]")
@@ -263,6 +264,7 @@ def ink_rows(gray, lines, boxes) -> list[tuple[list[float], int]]:
     """The boxes, and the numbers of marks, of rows of marks as high as letters that no line of ``lines`` and none of ``boxes`` (tables, places already
     reported) covers: whole lines, the rest of a line of which a part was read, and titles in letters up to ``LARGE`` times the
     height of the page's lines. Ink much paler than the page's print is left out: it shows through from the other side of the paper.
+    So is a row of dots to write on, whose dots look higher than they are on the thickened copy the marks are found on.
     Nothing is read here: a row may be a drawing."""
     if len(lines) < 2:
         return []
@@ -283,13 +285,35 @@ def ink_rows(gray, lines, boxes) -> list[tuple[list[float], int]]:
         for (a, b, c, d), marks in _runs_of(_glyphs(mask, height * sy, margin=0, widest=WORD), height * sy):
             box = [max(0, floor(a / sx) - 3), max(0, floor(b / sy - .16 * height)),
                    min(gray.width, ceil(c / sx) + 3), min(gray.height, ceil(d / sy + .16 * height))]
-            if _share_covered(box, covered) > .5:
+            if _share_covered(box, covered) > .5 or is_flat(gray, box, typical):
                 continue
             if print_contrast is None:
                 _, print_contrast = _print_mask(gray, lines)
             if _contrast(gray, ink, box) >= PALE * print_contrast:
                 rows.append((box, marks))
     return rows
+
+
+def is_flat(gray, box, typical) -> bool:
+    """Whether the ink in ``box`` is a row of dots or dashes, or a rule: nowhere as high as a letter of lines ``typical`` pixels high.
+
+    It is measured in strips about as wide as a letter, so that a leaning row is flat as well. A long row may have one higher strip:
+    the edge of a letter or a bracket beside it. A box without clear ink is not called flat."""
+    x0, y0, x1, y1 = max(0, floor(box[0])), max(0, floor(box[1])), min(gray.width, ceil(box[2])), min(gray.height, ceil(box[3]))
+    if x0 >= x1 or y0 >= y1:
+        return False
+    levels = gray.crop((x0, y0, x1, y1))
+    histogram = levels.histogram()
+    paper, dark = _level(histogram, .8), _level(histogram, .005)
+    if paper - dark < 25:
+        return False
+    ink = np.asarray(levels) < paper - .45 * (paper - dark)
+    step, strips, high = max(4, round(.65 * typical)), 0, 0
+    for x in range(0, ink.shape[1], step):
+        rows = np.flatnonzero(ink[:, x:x + step].sum(axis=1) >= 2)
+        strips += len(rows) > 0
+        high += len(rows) > 0 and rows[-1] - rows[0] + 1 >= LETTER * typical
+    return bool(strips and high <= (strips >= 8))
 
 
 def _contrast(gray, mask, box) -> float:

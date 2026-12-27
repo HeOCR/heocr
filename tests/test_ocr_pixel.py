@@ -12,7 +12,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 import heocr
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord, Tesseract
-from heocr.pdf.ocrpixel import _foreground, recover_pixel_lines, uncovered_lines, without_pale
+from heocr.pdf.ocrpixel import _foreground, ink_rows, is_flat, recover_pixel_lines, uncovered_lines, without_pale
 from tests.synth.pdf import PdfPage, make_pdf
 from tests.test_ocr import FAKE
 
@@ -108,6 +108,44 @@ class PixelLineTest(unittest.TestCase):
         short = self.reader(self.text)
         short.recognize_batch = lambda images, dpi, psm: []  # another number of readings than of rows
         self.assertEqual(uncovered_lines(short, self.gray, self.native, [], 300), [])
+
+    def dots(self, left=238, right=540, slant=0.0, size=4, gap=3, high=4):
+        draw = ImageDraw.Draw(self.gray)
+        for x in range(left, right, size + gap):
+            y = 272 + round((x - left) * slant)
+            draw.rectangle((x, y, x + size - 1, y + high - 1), fill=10)
+
+    def test_a_row_of_dots_to_write_on_is_not_reported(self):
+        # Tesseract reads letters in dots. They are no lost text, on a leaning scan, melted into a line or beside a bracket either.
+        clean, row = self.gray, (230, 262, 552, 284)
+        for name, options in (("dots", {}), ("leaning", {"slant": .02}), ("melted into one line", {"gap": 0}), ("dashes", {"size": 9, "gap": 5})):
+            with self.subTest(name):
+                self.gray = clean.copy()
+                self.dots(**options)
+                self.assertTrue(is_flat(self.gray, row, 18))
+                self.assertEqual(ink_rows(self.gray, self.native, []), [])
+                self.assertEqual(uncovered_lines(self.reader(self.text), self.gray, self.native, [], 300), [])
+        ImageDraw.Draw(self.gray).rectangle((544, 262, 546, 278), fill=10)  # a bracket at the end of the row
+        self.assertTrue(is_flat(self.gray, row, 18))
+
+    def test_print_beside_dots_and_pale_or_broken_print_is_no_row_of_dots(self):
+        row = (230, 258, 552, 284)
+        self.assertFalse(is_flat(self.gray, row, 18))  # bare paper
+        self.assertFalse(is_flat(self.gray, (700, 900, 800, 950), 18))  # outside the page
+        clean = self.gray
+        self.dots(right=460)  # a word, then dots
+        for x in (480, 497, 514, 531):
+            ImageDraw.Draw(self.gray).rectangle((x, 262, x + 8, 275), fill=10)
+        self.assertFalse(is_flat(self.gray, row, 18))
+        self.assertEqual(len(uncovered_lines(self.reader(self.text), self.gray, self.native, [], 300)), 1)
+        self.gray = clean.copy()
+        paint(ImageDraw.Draw(self.gray), 262, ink=200)
+        self.assertFalse(is_flat(self.gray, row, 18))  # pale
+        self.gray = clean.copy()
+        paint(ImageDraw.Draw(self.gray), 262)
+        for y in range(262, 284, 4):  # every fourth row of the ink is gone
+            ImageDraw.Draw(self.gray).line((230, y, 552, y), fill=255)
+        self.assertFalse(is_flat(self.gray, row, 18))
 
     def test_print_that_shows_through_the_paper_is_not_reported(self):
         # Pale letters from the other side of the paper are not lost text, whatever they read as. Print that has faded evenly is.

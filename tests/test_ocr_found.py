@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from heocr.models import ModelError
 from heocr.ocr.pieces import Piece, detector_for
@@ -68,6 +68,18 @@ class FoundLinesTest(unittest.TestCase):
         engine = Engine()
         self.assertIs(self.run_pass(engine, native=self.all), self.original)
         self.assertEqual(engine.cuts, 0)
+
+    def test_a_row_of_dots_the_detector_takes_for_a_line_is_not_read(self):
+        left, top, right, bottom = map(round, self.all[5].bbox)
+        for x in range(left, right, 7):
+            ImageDraw.Draw(self.image).rectangle((x, bottom - 8, x + 3, bottom - 5), fill=0)
+        engine, unread = Engine(confidence=20), []
+        self.assertIs(self.run_pass(engine, unread=unread), self.original)
+        self.assertEqual((engine.cuts, unread), (0, []))
+        for x in range(right - 90, right, 18):  # with a word beside the dots it is a line
+            ImageDraw.Draw(self.image).rectangle((x, top + 4, x + 11, bottom - 5), fill=0)
+        self.run_pass(engine, unread=unread)
+        self.assertEqual((engine.cuts, len(unread)), (1, 1))
 
     def test_two_skipped_lines_in_a_row_keep_their_order(self):
         native = self.all[:5] + self.all[7:]
