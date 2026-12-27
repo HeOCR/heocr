@@ -151,6 +151,18 @@ class FindTest(unittest.TestCase):
                 self.assertIsNotNone(columns)
                 self.assertTrue(columns.top * 1400 <= rows[0] and rows[-1] + 8 <= columns.bottom * 1400 <= (foot or 1400) + 4, columns)
 
+    def test_first_rows_of_figures_belong_to_their_column(self):
+        """Figures are lower than letters and leave more white above them, on lines as far apart as all the others."""
+        def low(draw, x0, x1, y):
+            if y in ROWS[:2]:
+                draw.rectangle((x0, y + 3, x0 + 90, y + 11), fill=40)
+            else:
+                words(draw, x0, x1, y)
+
+        columns = page_columns.find(sheet(left=low, right=low, head=False))
+        self.assertIsNotNone(columns)
+        self.assertLessEqual(columns.top * 1400, ROWS[0] + 3)
+
     def test_a_heading_over_both_columns(self):
         """A word space of it stands in the gap, which then seems to begin above the heading: it is not cut in two."""
         def sheet_with(*heading):

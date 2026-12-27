@@ -5685,7 +5685,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if (extend_recovery and doc._rtl and engine.psm == 3 and _ordinary_reading(doc) and not page_failed
             and not by_camera):
         recovered = ocrspots.recover(engine, lambda: _second_model(doc), gray, result, spot_tables, stop=lambda: time_up(doc), whole=taken, places=places,
-                                     typical=typical)
+                                     typical=typical, in_column=bool(doc._reading_columns))
         spots_read, spots_unread = len(recovered.added), recovered.unread
         letters_added = sum(_letters_digits(text) for text in recovered.added)
         if spots_read:

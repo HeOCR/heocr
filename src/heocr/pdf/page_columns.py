@@ -29,7 +29,8 @@ FULL_LINES = 7  # of running text in the two columns
 FULL_LINES_RULED = 2  # the same where a ruling over one column stops at the gap
 LOOSE, ONE_ROW, MOST_LOOSE = 1.1, 1.8, 3  # line heights of white across both columns before a row that belongs to the page and not to a
 # column, such as its number and title; how high that row is; how many there are at the head and at the foot
-WIDER = 1.2  # that white against the usual white between a column's own lines, which stand far apart in some print
+WIDER = 1.2  # that white against the usual white between a column's own lines, which stand far apart in some print, and the way from
+# line to line against the usual way: figures are low and leave more white in the same way
 CROSSING, MOST_CROSSING = 0.6, 3  # of the white that every other row leaves at the gap: rows that leave less go across it, with a word
 # space in the gap; how many there may be
 CENTRED = 0.12  # of the width of the two columns: a heading over both leaves this much free at either side, a column's line does not
@@ -286,6 +287,7 @@ def _own_rows(ink, middle: int, top: int, bottom: int) -> tuple[int, int]:
     line = float(np.median([b - a for side in lines for a, b in side]))
     usual = float(np.median([low[0] - high[1] for side in lines for high, low in zip(side, side[1:])] or [0]))
     loose = max(LOOSE * line, WIDER * usual)
+    way = float(np.median([low[1] - high[1] for side in lines for high, low in zip(side, side[1:])] or [0]))
     rows = []
     for a, b in _runs(ink.any(1), 2):
         if rows and min(b - a, rows[-1][1] - rows[-1][0]) < THIN * line and a - rows[-1][1] < LOOSE * line:
@@ -301,7 +303,7 @@ def _own_rows(ink, middle: int, top: int, bottom: int) -> tuple[int, int]:
                 break
             (a, b), (c, d) = rows[-2:] if foot else rows[:2]
             high, white = (d - c if foot else b - a) / line, (c - b) / line
-            if not (high <= ONE_ROW and white * line >= loose or not step and high <= MARK and white >= FAR):
+            if not (high <= ONE_ROW and white * line >= loose and d - b >= WIDER * way or not step and high <= MARK and white >= FAR):
                 break
             cut = (b + c) // 2
             top, bottom = (top, min(bottom, cut)) if foot else (max(top, cut), bottom)
