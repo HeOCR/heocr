@@ -188,6 +188,24 @@ class PageClassTest(unittest.TestCase):
     def test_t5_vector_text(self) -> None:
         self.assertClass(PdfPage(paths=150), "T5", "text_may_be_vector_paths")
 
+    def test_t5_vector_text_drawn_a_line_at_a_time(self) -> None:
+        # Five paths of thirty shapes each, as a program draws five lines of letters.
+        rows = [" ".join(f"{60 + 12 * n} {700 - 20 * row} 6 9 re" for n in range(30)) + " f" for row in range(5)]
+        doc, record = self.assertClass(PdfPage(vector_paths=rows), "T5", "text_may_be_vector_paths")
+        self.assertEqual((record.signals["paths"], record.signals["outlines"]), (5, 100))
+        self.assertEqual(doc.unread[0].reason, "ocr_route_unavailable")
+
+    def test_a_page_with_a_few_shapes_is_empty(self) -> None:
+        rows = [" ".join(f"{60 + 12 * n} 700 6 9 re" for n in range(30)) + " f"]
+        _, record = self.assertClass(PdfPage(vector_paths=rows), "empty")
+        self.assertEqual(record.signals["outlines"], 30)
+
+    def test_a_text_layer_is_read_beside_many_shapes_in_one_path(self) -> None:
+        drawing = " ".join(f"{60 + 3 * n} 100 2 2 re" for n in range(150)) + " f"
+        doc, record = self.assertClass(PdfPage(lines=lines_block(HEBREW), vector_paths=[drawing]), "T1")
+        self.assertEqual(record.route, "text_layer")
+        self.assertEqual([l.text for b in doc.blocks for l in b.lines], HEBREW)
+
     def test_t6_reads_the_text_layer_and_reports_image_regions(self) -> None:
         page = PdfPage(lines=lines_block(HEBREW), images=[(50, 100, 495, 400)])
         doc, record = self.assertClass(page, "T6", "images_may_hold_text")
