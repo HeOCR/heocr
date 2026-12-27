@@ -20,7 +20,8 @@ MIN_TEXT_CHARS = 5
 # Image coverage at which an image is the page (a scan), and below which images are decoration.
 PAGE_IMAGE = 0.85
 FIGURE_IMAGE = 0.10
-# This many vector paths with no text suggests text drawn as outlines.
+# This many vector paths with no text suggests text drawn as outlines. On a page without any text its outlines are
+# counted as well: some programs draw a whole line of letters as one path.
 VECTOR_TEXT_PATHS = 100
 # Hebrew words (two letters or more) starting with a final letter: none in logical text; about a third
 # of words end with one, so a reversed layer shows many.
@@ -66,6 +67,7 @@ class ObjectStats:
     images: int = 0
     image_coverage: float = 0.0
     paths: int = 0
+    outlines: int = 0  # separate shapes in the paths, counted up to ``VECTOR_TEXT_PATHS``
     text_objects: int = 0
     stream_text: str = ""
     painted_whitespace: bool = False
@@ -139,6 +141,16 @@ def _paints_ink(raw, page, obj) -> bool:
         raw.FPDFBitmap_Destroy(bitmap)
 
 
+def _outlines(raw, path, most: int) -> int:
+    """How many separate shapes a path draws, counted up to ``most``: each begins with a move of the pen."""
+    found = 0
+    for n in range(raw.FPDFPath_CountSegments(path)):
+        if found >= most:
+            break
+        found += raw.FPDFPathSegment_GetType(raw.FPDFPath_GetPathSegment(path, n)) == raw.FPDF_SEGMENT_MOVETO
+    return found
+
+
 def object_stats(page, max_objects: int = 20000) -> ObjectStats:
     """Images, paths and text objects of a page, with the text objects' text in content-stream order."""
     import pypdfium2.raw as raw
@@ -170,6 +182,7 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
                     digests.append(_image_digest(obj))
             elif kind == raw.FPDF_PAGEOBJ_PATH:
                 stats.paths += 1
+                stats.outlines += _outlines(raw, obj.raw, VECTOR_TEXT_PATHS - stats.outlines)
             elif kind == raw.FPDF_PAGEOBJ_TEXT:
                 stats.text_objects += 1
                 size = raw.FPDFTextObj_GetText(obj.raw, textpage, None, 0)
@@ -293,7 +306,7 @@ def classify(signals: dict) -> tuple[str, list[str]]:
     if chars == 0:
         if signals["images"] and coverage > 0:
             return "T5", flags
-        if paths >= VECTOR_TEXT_PATHS:
+        if max(paths, signals.get("outlines", 0)) >= VECTOR_TEXT_PATHS:
             return "T5", flags + ["text_may_be_vector_paths"]
         return "empty", flags
     if chars < MIN_TEXT_CHARS and (coverage >= PAGE_IMAGE or paths >= VECTOR_TEXT_PATHS):
