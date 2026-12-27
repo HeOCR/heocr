@@ -12,7 +12,11 @@ mark painted over, has the letters it had before. Those letters are never change
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 from dataclasses import dataclass
+from difflib import SequenceMatcher
+from typing import NamedTuple
+from unicodedata import combining
 
 from heocr.ocr.tesseract import RENDER_DPI, OcrLine, OcrWord
 
@@ -31,6 +35,7 @@ BESIDE = 5  # that many of them
 JOINED = 0.45  # it belongs to the word before it when it is this near
 AWAY = 3.5  # and to no word when it is further than this from all
 DIGITS = 3
+SLIP = 3  # a letter this near the number is the same in both readings of a line
 LETTER_PIXELS = (12, 160)
 HEIGHTS = (30, 44, 60)  # pixels: the mark is read at each
 VOTES = 2  # of those readings agree ...
@@ -58,6 +63,12 @@ _ALONE = re.compile(r"[\u05d5\u05d9'\"*?!^\u00b0\u05f3\u05f4\u2018-\u201d\d]{1,4
 _OWN = re.compile(r"[\u05d5\u05d9'\"*?!^\u00b0\u05f3\u05f4\u2018-\u201d\d)]*\Z")
 _SIGNS = re.compile(r"['\"*?!^\u00b0\u05f3\u05f4\u2018-\u201d]+\Z")
 _CLOSED = re.compile(r"(.*?)\)?([.,:;]*)[\u200e\u200f]*\Z", re.DOTALL)
+# A number as it was put in; what another reading made of it, before its bracket; and a closing quotation mark.
+_PUT = re.compile(r"(\D*)\d+(\)?)(.*)", re.DOTALL)
+_MADE = re.compile(r"(?:\A[\u05d5\u05d9]{0,2})?['\"*?!^\u00b0\u05f3\u05f4\u2018-\u201d\d]*\Z")
+_SEEN = re.compile(r"\A[\u05d5\u05d9]{0,2}['\"*?!^\u00b0\u05f3\u05f4\u2018-\u201d]+|(?<= )['\"*^\u00b0\u05f3\u05f4]+(?= |\Z)")
+_SEEN_CLOSED = re.compile(r"\A[\u05d5\u05d9]{0,2}['\"*^\u00b0\u05f3\u05f4\u2018-\u201d]+|(?<= )['\"*^\u00b0\u05f3\u05f4]+(?= |\Z)")  # "?" is one
+_QUOTE = re.compile(r"[\"\u05f4\u201c\u201d]")
 _STOP = re.compile(r"[.,:;)][\u200e\u200f]*\Z")
 
 
@@ -73,6 +84,7 @@ class Mark:
     bracket: tuple[int, int, int, int] | None = None  # the closing bracket printed after it, as high as the letters
     quoted: bool = False  # quotation marks stand between the word and it
     above: float = 0.0  # its head over theirs, in heights of the letters
+    put: tuple[OcrWord, int, int] | None = None  # the word it was put in, and where in its text
 
 
 def _letters(text: str) -> str:
@@ -352,6 +364,8 @@ def _put_closed(line: OcrLine, mark: Mark, text: str) -> bool:
         if plain + tail == word.text:
             return False
         word.text, word.inserted = plain + (tail if closed else ""), True
+        if closed:
+            mark.put = (word, len(plain), len(plain) + len(tail))
         new = None if closed else tail
     else:
         new = number + stops
@@ -360,6 +374,7 @@ def _put_closed(line: OcrLine, mark: Mark, text: str) -> bool:
             return False  # read already
         box = [min(mark.box[0], mark.bracket[0]), min(mark.box[1], mark.bracket[1]), max(mark.box[2], mark.bracket[2]), max(mark.box[3], mark.bracket[3])]
         fresh = OcrWord(new, [float(v) for v in box], max(LIKELY, *(word.confidence for word in own or line.words[:1])), inserted=True)
+        mark.put = (fresh, 0, len(new))
         middle = (mark.box[0] + mark.box[2]) / 2
         kept = [word for word in line.words if not any(word is other for other in own)]
         at = next((k for k, word in enumerate(kept) if (word.bbox[0] + word.bbox[2]) / 2 < middle and word not in beside), len(kept))
@@ -376,12 +391,16 @@ def _put_closed(line: OcrLine, mark: Mark, text: str) -> bool:
 
 def read(gray, lines, numbers, engine, stop=lambda: False) -> int:
     """Put the raised numbers of ``lines`` in their words. Changes the lines; returns how many numbers were read."""
+    return len(_read(gray, lines, numbers, engine, stop))
+
+
+def _read(gray, lines, numbers, engine, stop) -> list[tuple[OcrLine, Mark]]:
     from heocr.ocr.lone import read_crops
 
     found: list[tuple[OcrLine, Mark]] = []
     for line in lines:
         if stop():
-            return 0
+            return []
         found += [(line, mark) for mark in [*find(gray, line), *_lifted(gray, line, lines)]]
         # The softer bound finds more that is no number, so there the bracket has to be seen.
         found += [(line, mark) for mark in find(gray, line, ink=INK[1]) if mark.bracket and _hebrew(line)]
@@ -392,7 +411,7 @@ def read(gray, lines, numbers, engine, stop=lambda: False) -> int:
             seen.add(key)
             single.append((line, mark))
     if not single:
-        return 0
+        return []
     crops = [_crop(gray, mark, height) for _, mark in single for height in HEIGHTS]
     readings = read_crops(numbers, crops, psm=7)
     for k, (_, mark) in enumerate(single):
@@ -409,8 +428,9 @@ def read(gray, lines, numbers, engine, stop=lambda: False) -> int:
     marks = [(line, mark, word, side) for line, mark, word, side in marks if word is not None]
     words = [(k, image) for k, (_, mark, word, _) in enumerate(marks) if (image := _without(gray, word.bbox, mark)) is not None]
     again = dict(zip((k for k, _ in words), read_crops(engine, [image for _, image in words], psm=7), strict=True)) if words else {}
-    return sum(_put_closed(line, mark, again.get(k, ("", 0.0))[0]) if mark.bracket and _hebrew(line)
-               else _put(line, mark, word, side, again.get(k, ("", 0.0))[0]) for k, (line, mark, word, side) in enumerate(marks))
+    return [(line, mark) for k, (line, mark, word, side) in enumerate(marks)
+            if (_put_closed(line, mark, again.get(k, ("", 0.0))[0]) if mark.bracket and _hebrew(line)
+                else _put(line, mark, word, side, again.get(k, ("", 0.0))[0]))]
 
 
 def _put(line: OcrLine, mark: Mark, word: OcrWord, side: str, text: str) -> bool:
@@ -449,12 +469,15 @@ def _put(line: OcrLine, mark: Mark, word: OcrWord, side: str, text: str) -> bool
         if new == word.text or not alone and _numbers(own) != _numbers(word.text) and _numbers(word.text).endswith(mark.text):
             return False
         word.text, word.inserted = new, True
+        at = new.rindex(mark.text)
+        mark.put = (word, at, at + len(mark.text))
         line.words = [other for other in line.words if not any(other is gone for gone in alone)]
     else:
         if not alone and _LETTER.search(word.text) and _numbers(word.text) != _numbers(own) and mark.text in (_numbers(word.text)[:len(mark.text)], _numbers(word.text)[-len(mark.text):]):
             return False  # read already, inside the word
         word.text = own
         new = OcrWord(number, [float(v) for v in mark.box], max(LIKELY, word.confidence), inserted=True)
+        mark.put = (new, 0, len(number))
         if alone:
             line.words = [new if other is alone[0] else other for other in line.words]
         else:
@@ -465,4 +488,111 @@ def _put(line: OcrLine, mark: Mark, word: OcrWord, side: str, text: str) -> bool
     return True
 
 
-__all__ = ["Mark", "RENDER_DPI", "find", "read"]
+class Raised(NamedTuple):
+    """A raised number of a line, for another reading of the same line."""
+
+    before: str  # the letters and digits of the line before it ...
+    after: str  # ... and after it
+    text: str  # what stands from the last of those before it up to the next space: signs, the number, its bracket and stop
+    box: tuple = ()  # its place on the page, in pixels
+
+
+def look(gray, lines, numbers, engine, stop=lambda: False) -> dict[int, list[Raised]]:
+    """The raised numbers of ``lines``, by the line's place in the list. The lines stay as they are: for a page whose text another
+    reader gives, which has no boxes of its words (``carry``)."""
+    copies = [deepcopy(line) for line in lines]
+    done = _read(gray, copies, numbers, engine, stop)
+    out: dict[int, list[Raised]] = {}
+    for k, line in enumerate(copies):
+        own = [(*mark.put, mark.box) for of, mark in done if of is line]
+        if not own:
+            continue
+        spans, at = [], 0
+        for word in line.words:
+            spans += [(at + start, at + end, box) for put, start, end, box in own if put is word]
+            at += len(word.text) + 1
+        text = " ".join(word.text for word in line.words)
+        plain = [i for i, letter in enumerate(text) if letter.isalnum() and not any(a <= i < b for a, b, _ in spans)]
+        for start, end, box in spans:
+            before, after = [i for i in plain if i < start], [i for i in plain if i >= end]
+            last = text.find(" ", end)
+            out.setdefault(k, []).append(Raised("".join(text[i] for i in before), "".join(text[i] for i in after),
+                                                text[before[-1] + 1 if before else 0:last if last >= 0 else len(text)], tuple(box)))
+    return out
+
+
+def carry(text: str, raised: Raised) -> str | None:
+    """``text``, another reading of the line, with the number at its place, or None: it is there already, or its place is not sure."""
+    units = [i for i, letter in enumerate(text) if letter.isalnum()]
+    seen, line = "".join(text[i] for i in units), raised.before + raised.after
+    pairs = {a + k: b + k for a, b, size in SequenceMatcher(None, line, seen, autojunk=False).get_matching_blocks() for k in range(size)}
+    at = len(raised.before)
+    before = next((pairs[at - 1 - k] + k for k in range(min(SLIP, at)) if at - 1 - k in pairs), None) if at else -1
+    after = next((pairs[at + k] - k for k in range(min(SLIP, len(raised.after))) if at + k in pairs), None) if raised.after else len(units)
+    if before is None or after is None or before >= after:
+        return None
+    start, end = units[before] + 1 if before >= 0 else 0, units[after] if after < len(units) else len(text)
+    while start < end and combining(text[start]):
+        start += 1  # the points of the letter before it
+    between, number = text[start:end], _numbers(raised.text)
+    if re.search(rf"(?<!\d){number}(?!\d)", between):
+        return None  # read already
+    if (figure := re.search(r"\d+\Z", raised.before)) and re.search(rf"(?<!\d){number}{figure.group()}\Z", text[:start]):
+        text, start, end = text[:start - len(figure.group()) - len(number)] + figure.group() + text[start:], start - len(number), end - len(number)
+    if not re.fullmatch(r"[\u05d5\u05d9]{0,2}[^\u05d0-\u05eaA-Za-z]*", between):
+        return None  # letters that the other reading has here
+    if raised.after and before >= 0 and " " not in between:
+        return None  # one word there: a formula, or two words run together
+    head, bracket, stop = _PUT.fullmatch(raised.text).groups()
+    closes = [i for i, sign in enumerate(between) if sign == ")"] if bracket else []
+    closes = closes[min(head.count(")"), len(closes) - 1):] if closes else []
+    if closes:  # the number's own bracket: what the other reading made of the number stands before it
+        lead, rest = between[:closes[0]], between[closes[0] + 1:]
+        made = _MADE.search(lead)
+        lead, made = lead[:made.start()], made.group()
+    elif made := re.search(r"\d+", between) or (_SEEN_CLOSED if bracket else _SEEN).search(between):
+        lead, rest, made = between[:made.start()], between[made.end():], made.group()
+    else:  # nothing: behind the word, or behind its stop where the number was seen there
+        at = next((i for i, sign in enumerate(between) if sign not in head.strip() or sign == " "), len(between))
+        lead, rest, made = between[:at], between[at:], ""
+        if lead == "" and between[:1] in ("\u05d5", "\u05d9"):
+            rest = between.lstrip("\u05d5\u05d9")
+    if (quote := _QUOTE.search(head)) and not _QUOTE.search(lead) and _QUOTE.search(made):
+        lead = quote.group() + lead
+    lead = "" if before < 0 else lead.rstrip() + (" " if head.endswith(" ") else "")
+    if stop and not re.search(r"[.,:;?!]", lead + rest):
+        rest = stop + rest
+    if raised.after and " " not in rest:
+        rest += " "
+    return text[:start] + lead + number + bracket + rest + text[end:]
+
+
+def carry_all(text: str, raised) -> tuple[str, int]:
+    """``text`` with each of the numbers that has its place there, and how many those are."""
+    count = 0
+    for number in raised:
+        if (new := carry(text, number)) is not None:
+            text, count = new, count + 1
+    return text, count
+
+
+def carry_in(line: OcrLine, raised) -> int:
+    """The same for a line with words. A new word has the number's own box; the others keep theirs."""
+    text, count = carry_all(line.text, raised)
+    if not count:
+        return 0
+    old, new, words = [word.text for word in line.words], text.split(), []
+    for kind, a, b, c, d in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        for k in range(c, d):
+            if kind == "equal":
+                words.append(line.words[a + k - c])
+                continue
+            own = next((one for one in raised if _numbers(new[k]) == _numbers(one.text)), None) if not _LETTER.search(new[k]) else None
+            like = line.words[min(a + k - c, b - 1)] if b > a else None
+            box = own.box if own else like.bbox if like else line.bbox
+            words.append(OcrWord(new[k], [float(v) for v in box], like.confidence if like else max(LIKELY, *line.confidences[:1]), inserted=True))
+    line.words, line.text, line.confidences = words, text, [word.confidence for word in words]
+    return count
+
+
+__all__ = ["Mark", "RENDER_DPI", "Raised", "carry", "carry_all", "carry_in", "find", "look", "read"]

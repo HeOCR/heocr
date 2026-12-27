@@ -293,5 +293,49 @@ class PlaceTest(unittest.TestCase):
         self.assertEqual([w.text for w in line.words], ["הגן", "נפתח14."])
 
 
+
+class CarryTest(unittest.TestCase):
+    """The number, seen in Tesseract's reading, put in a line model's reading of the same line."""
+
+    def carry(self, text, put, before="הגן נפתח", after="ראה"):
+        plain = [part.replace(" ", "") for part in (before, after)]
+        return note_marks.carry(text, note_marks.Raised(*plain, put))
+
+    def test_it_takes_the_place_of_what_the_reader_made_of_it(self):
+        for text, put, wanted in (
+                ("הגן נפתח) ראה", " 4)", "הגן נפתח 4) ראה"), ("הגן נפתח'). ראה", "4).", "הגן נפתח4). ראה"), ("הגן נפתח 1), ראה", " 14),", "הגן נפתח 14), ראה"),
+                ("הגן נפתחי) ראה", " 4)", "הגן נפתח 4) ראה"), ("הגן נפתח) *) ראה", ") 4)", "הגן נפתח) 4) ראה"), ("הגן נפתח), ראה", ") 4)", "הגן נפתח 4), ראה"),
+                ("הגן נפתח* ראה", "4", "הגן נפתח4 ראה"), ("הגן נפתח, ראה", "4,", "הגן נפתח4, ראה"), ("הגן נפתח. ראה", ".4", "הגן נפתח.4 ראה"),
+                ("הגן נפתח ראה", "4", "הגן נפתח4 ראה"), ('הגן נפתח"). ראה', '" 4).', 'הגן נפתח" 4). ראה'), ("הגן נפתחֹ ראה", "4", "הגן נפתחֹ4 ראה")):
+            self.assertEqual(self.carry(text, put), wanted, (text, put))
+
+    def test_at_the_ends_of_the_line(self):
+        self.assertEqual(self.carry("הגן נפתח)...", " 4)", after=""), "הגן נפתח 4)...")
+        self.assertEqual(self.carry("הגן נפתח?", "!) 4)", after=""), "הגן נפתח 4)?")
+        self.assertEqual(self.carry("הגן נפתח", " 4.", after=""), "הגן נפתח 4.")
+        self.assertEqual(self.carry(") ראה הגן", "4)", before="", after="ראה הגן".replace(" ", "")), "4) ראה הגן")
+        self.assertEqual(self.carry("ראה הגן", "4)", before="", after="ראההגן"), "4) ראה הגן")
+
+    def test_a_number_run_into_the_year_before_it_comes_out(self):
+        self.assertEqual(self.carry("הגן 301945.", " 30.", before="הגן 1945", after=""), "הגן 1945 30.")
+
+    def test_a_line_that_has_it_or_whose_letters_differ_there_stays(self):
+        for text in ("הגן נפתח4 ראה", "הגן נפתח גם ראה", "הגן נפתחראה", "אחר לגמרי"):
+            self.assertIsNone(self.carry(text, "4"), text)
+
+    def test_the_lines_that_were_looked_at_stay_as_they_were(self):
+        image, line = page([FIRST, SECOND], [("14", 370, 96)])
+        before = [word.text for word in line.words]
+        found = note_marks.look(image, [line], Scripted("14"), Scripted("נפתח", lang="heb"))
+        self.assertEqual([word.text for word in line.words], before)
+        self.assertEqual([(one.before, one.after, one.text) for one in found[0]], [("הגןנפתח", "", "14")])
+
+    def test_words_keep_their_boxes_and_a_new_one_gets_the_numbers(self):
+        line = OcrLine("הגן נפתח)", [400.0, 0.0, 900.0, 40.0], [90.0, 80.0], words=[OcrWord("הגן", [700.0, 0.0, 900.0, 40.0], 90.0), OcrWord("נפתח)", [400.0, 0.0, 600.0, 40.0], 80.0)])
+        self.assertEqual(note_marks.carry_in(line, [note_marks.Raised("הגןנפתח", "", " 14)", (370, 0, 390, 20))]), 1)
+        self.assertEqual(line.text, "הגן נפתח 14)")
+        self.assertEqual([(word.text, word.bbox[0]) for word in line.words], [("הגן", 700.0), ("נפתח", 400.0), ("14)", 370.0)])
+
+
 if __name__ == "__main__":
     unittest.main()

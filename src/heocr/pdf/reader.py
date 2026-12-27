@@ -3097,7 +3097,7 @@ def _ocr_blocks(
                       number_boxes=numberflags.number_locations(line.text, line.words, placed) if locate_numbers else None,
                       _words=tuple((word.text, word.confidence) for word in line.words) if doc._crnn is not None else (),
                       _scan_digits=ocrretryfigures.located(line.words, placed) if remember_figures else (),
-                      _inserted=any(word.inserted for word in line.words))
+                      _inserted=any(word.inserted for word in line.words), _raised=line.raised)
                  for line in group]
         block = _ocr_block(index, engine, lines, group, dpi, flags, attached)
         read += sum(not ch.isspace() for ch in block.text)
@@ -4344,6 +4344,11 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         signals = dict(signals)
         select_line_reader(engine, signals)
     pointed_probe = photo_reader = None
+    # Raised numbers: a grey page of a scanned book is read this way too. A camera's own picture keeps what it has: its small ink is too soft.
+    # ``numbers`` is None for a photo by default; these marks have no first reading that a second one could spoil.
+    digits, carried, grey_scan = numbers, 0, signals.get("image_format") != "jpeg"
+    if digits is None and grey_scan and doc._ocr_numbers and doc.options.get("check_numbers", "suspect"):
+        digits = number_model_for(doc)
     if doc._photo and doc._crnn is None:
         if getattr(doc, "_pointed_pass", False):  # a photo of pointed print keeps the pointed reader
             from heocr.ocr import crnn
@@ -4358,18 +4363,21 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     elif _line_model_reads(doc):
         from heocr.ocr import crnn
 
+        if grey_scan:
+            _raised_numbers(doc, gray, result.lines, digits, engine)
+        from heocr.ocr import note_marks
+
+        noted = {i: line.raised for line, i in read if line.raised}
         read = crnn.read_pieces(doc, image, pieces, read, scale)
         result = OcrResult([line for line, _ in read])
+        carried = sum(note_marks.carry_in(line, noted[i]) for line, i in read if i in noted)
     elif getattr(doc, "_pointed_pass", False):  # the default model: the pointed line reader reads the pieces' lines where marks appear
         from heocr.ocr import crnn
 
         read, pointed_probe = crnn.pointed_pieces(doc, image, pieces, read)
         if pointed_probe is not None:
             result = OcrResult([line for line, _ in read])
-    # A grey page of a scanned book is read this way too. A camera's own picture keeps what it has: its small ink is too soft.
-    # ``numbers`` is None for a photo by default; these marks have no first reading that a second one could spoil.
-    digits = numbers or (number_model_for(doc) if doc._ocr_numbers and doc.options.get("check_numbers", "suspect") else None)
-    if signals.get("image_format") != "jpeg" and pointed_probe is None and (raised := _raised_numbers(doc, gray, result.lines, digits, engine)):
+    if grey_scan and pointed_probe is None and (raised := carried or not _line_model_reads(doc) and _raised_numbers(doc, gray, result.lines, digits, engine)):
         flags = flags + ["ocr_note_marks_read"]
         signals = {**signals, "ocr_note_marks_read": raised}
     first_block, first_unread = len(doc.blocks), len(doc.unread)
@@ -4432,17 +4440,38 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
 
 
 def _raised_numbers(doc: Document, gray, lines, numbers, engine) -> int:
-    """Put the raised footnote numbers of a page's lines in their words (``heocr.ocr.note_marks``); how many."""
+    """Put the raised footnote numbers of a page's lines in their words (``heocr.ocr.note_marks``); how many. Where a line model gives
+    the lines their text, they are only noted in ``OcrLine.raised``, and ``_carry_raised`` puts them in that text."""
     if (not doc._rtl or not doc.options.get("repairs", True) or getattr(numbers, "lang", "") != "eng" or numbers is engine
             or (doc._ocr_settings or {}).get("capture_type") in ("phone", "iphone", "pixel")
-            or doc._handwriting or _line_model_reads(doc) or time_up(doc)):
+            or doc._handwriting or time_up(doc)):
         return 0
     from heocr.ocr import note_marks
 
     try:
+        if _line_model_reads(doc):
+            for k, raised in note_marks.look(gray, lines, numbers, engine, stop=lambda: time_up(doc)).items():
+                lines[k].raised = tuple(raised)
+            return 0
         return note_marks.read(gray, lines, numbers, engine, stop=lambda: time_up(doc))
     except OcrUnavailable:
         return 0  # the lines are as they were
+
+
+def _carry_raised(blocks) -> tuple[int, int]:
+    """Put the raised numbers noted on the lines of ``blocks`` in the text a line model gave them: how many, and the change in characters."""
+    from heocr.ocr import note_marks
+    from heocr.ocr.crnn import _set_line_texts
+
+    count, changes = 0, []
+    for block in blocks:
+        for line in block.lines or ():
+            text, own = note_marks.carry_all(line.text, line._raised)
+            line._raised = ()
+            if own:
+                changes.append((block, line, text))
+                count += own
+    return count, _set_line_texts(changes)
 
 
 def _move_crnn_numbers(blocks, move) -> None:
@@ -5966,6 +5995,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             if headings := review_headings(doc.blocks[first:], line_records.by_line, gray.height):
                 flags = flags + ["ocr_repeated_heading"]
                 signals["ocr_repeated_heading"] = headings
+        raised, delta = _carry_raised(doc.blocks[first:])
+        if raised:
+            read += delta
+            flags = flags + ["ocr_note_marks_read"]
+            signals["ocr_note_marks_read"] = raised
     elif getattr(doc, "_pointed_pass", False):  # the default model, no line model on this page: the pointed line reader where marks appear
         from heocr.ocr.crnn import pointed_blocks
 

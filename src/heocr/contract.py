@@ -151,6 +151,7 @@ class Line:
     _words: tuple[tuple[str, float], ...] = field(default=(), repr=False, compare=False)  # Tesseract's, with confidences, for a line model
     _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)
     _inserted: bool = field(default=False, repr=False, compare=False)  # one of them was put in by another step (``OcrWord.inserted``)
+    _raised: tuple = field(default=(), repr=False, compare=False)  # raised numbers seen in Tesseract's reading, for a line model's (heocr.ocr.note_marks)
     _scan_verified: bool = field(default=False, repr=False, compare=False, kw_only=True)
     number_boxes: list[dict[str, Any]] | None = None
     flags: list[str] = field(default_factory=list)
