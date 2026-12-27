@@ -3,7 +3,8 @@
 On pointed print above all, Tesseract's layout can pass over a line in the middle of a paragraph. The detector that reads photographs
 piece by piece (``heocr.ocr.pieces``) finds such lines on a scan as well. A piece that no line already read runs through is read by
 itself and put between its neighbours: a long one anywhere, a short one only as the last line of a paragraph, which starts where the
-lines above it start. A line already read changes in one case: it is a part of a skipped line, which then stands in its place."""
+lines above it start. A line already read changes in two cases: it is a part of a skipped line, or it is the same line and was read
+less surely. The new reading then stands in its place."""
 
 from __future__ import annotations
 
@@ -35,6 +36,8 @@ PART = 0.1  # of a skipped line's length, from which a line already read may be 
 SAME_PART = 0.75  # of that line's letters stand in the skipped line's reading in the same order
 FEW_LETTERS = 2  # more in a skipped line than in the line already read there: a reading's slip, not a lost word
 SAME_ROW = 0.4  # of the lower of two boxes is level with the other: they may be one line, by two engines' measures
+SURER = 5  # higher, at least, in Tesseract's mean, for a second reading of a line to take the place of the first
+NO_NUMBER = 30  # Tesseract's confidence in a number, below which it is a slip: a second reading without it can take the first one's place
 MIN_CONFIDENCE = 77  # Tesseract's mean for the line, or ...
 READER_SURE = 0.80  # ... the line reader's
 ROW_GAP = 1.5  # of the higher box's height, at most, between two pieces of one line
@@ -105,6 +108,19 @@ def _read_already(line, native) -> int | None:
         if _shared("".join(_HEBREW.findall(" ".join(there))), letters) >= SAME_PART * len(letters):
             return i
     return None
+
+
+def _surer(line, old) -> bool:
+    """Whether Tesseract, which read both, is surer of ``line`` than of ``old``, the same line, and ``line`` has no fewer words. A box
+    that reaches into the next line, say, spoils the first reading."""
+    return (bool(line.confidences and old.confidences) and mean(line.confidences) >= mean(old.confidences) + SURER
+            and len(_HEBREW.findall(line.text)) >= len(_HEBREW.findall(old.text)) - FEW_LETTERS)
+
+
+def _lacks_number(line, old) -> bool:
+    """Whether ``old`` has a number or a foreign word that ``line`` has not, and that is no slip."""
+    there = " ".join(w.text for w in old.words if w.confidence >= NO_NUMBER) if old.words else old.text
+    return bool(Counter(_NUMBER.findall(there)) - Counter(_NUMBER.findall(line.text)))
 
 
 def _shared(a, b) -> int:
@@ -214,11 +230,11 @@ def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, li
         parts = _parts(line, native)
         twin = _read_already(line, native)
         if twin is not None:
-            if len(_HEBREW.findall(line.text)) - len(_HEBREW.findall(native[twin].text)) <= FEW_LETTERS:
-                continue  # nothing is missing here: the engines only measure the line's height differently
-            if not parts:  # words are missing from the line read there: the whole line takes its place, unless a number would go
-                if parts is None or Counter(_NUMBER.findall(native[twin].text)) - Counter(_NUMBER.findall(line.text)):
-                    continue
+            old = native[twin]
+            fuller = len(_HEBREW.findall(line.text)) - len(_HEBREW.findall(old.text)) > FEW_LETTERS
+            if not (fuller and parts):  # the line read there makes way for one with more of its words, or for a surer reading of it
+                if parts is None or set(parts) - {twin} or _lacks_number(line, old) or not (fuller or _surer(line, old)):
+                    continue  # nothing is missing here: the engines only measure the line's height differently
                 parts = [twin]
         place = None if parts is None else (parts[0], False) if parts else slot(line.bbox, native)
         if place is None:
@@ -228,7 +244,7 @@ def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, li
         gone.update(parts)
         after = at and (_follows(line, native[at - 1])
                         or not (parts or begins) and (at == len(native) or not _over(line, native[at])))
-        near = native[at - 1 if after else at]
+        near = native[at - 1 if after and parts != [twin] else at]
         insertions.setdefault(at, []).append((begins, replace(line, paragraph=near.paragraph)))
     if not insertions:
         return result
@@ -281,7 +297,7 @@ def without_fragments(before, result, unread) -> tuple[OcrResult, list]:
     found line that took the place of a part read before it stays."""
     known, kept = {id(line) for line in before.lines}, {id(line) for line in result.lines}
     gone = [line.bbox for line in before.lines if id(line) not in kept]
-    new = [line for line in result.lines if id(line) not in known and not any(covered(b, [line.bbox]) for b in gone)]
+    new = [line for line in result.lines if id(line) not in known and not any(covered(b, [line.bbox]) or _same_place(b, line.bbox) for b in gone)]
     drop = set()
     for group in _rows_of([line.bbox for line in new] + list(unread)):
         read = [line for line in new if any(line.bbox is box for box in group)]

@@ -268,6 +268,31 @@ class FoundLinesTest(unittest.TestCase):
         native, result = self.lowered("המעבר מסומן היטב לאורך הדרך", "המעבר מסומן היטב לאורך")
         self.assertEqual([one.text for one in result.lines], [*(one.text for one in native[:5]), "המעבר מסומן היטב לאורך הדרך", *(one.text for one in native[6:])])
 
+    def test_of_two_readings_of_a_line_the_better_one_stays(self):
+        # The first box begins low and reaches into the next line, which spoils its words. A "0" read for a word is no number to keep.
+        text = "אין המעבר מסומן היטב מיום 20 במאי לאורך הדרך"
+        lost, spoilt = "0 המעבר מסומז היטב מיום 20 במאי לאורר הררך", "אוו המעבר מסומז היטב מיום 20 במאי לאורר הררך"
+
+        def read(first, second, sure, number=0):
+            native = list(self.all)
+            left, top, right, bottom = native[5].bbox
+            native[5] = line(first, (left + 5, top + 8, right - 5, bottom + 14), 56, paragraph=("1", "2"))
+            native[5].words[0].confidence, native[5].words[5].confidence = number, 90
+            return self.run_pass(Engine(second, confidence=sure), native=native, line_reader=SimpleNamespace(
+                read_many=lambda images: [SimpleNamespace(confidence=.95, text=second) for _ in images]))
+        for first in (lost, spoilt):
+            with self.subTest(first=first):
+                result = read(first, text, 63)
+                self.assertEqual([one.text for one in result.lines], [*(one.text for one in self.all[:5]), text, *(one.text for one in self.all[6:])])
+                self.assertEqual(result.lines[5].paragraph, ("1", "2"))
+                beside = [[0, result.lines[5].bbox[1], 1500, result.lines[5].bbox[3]]]
+                self.assertIs(without_fragments(self.original, result, beside)[0], result)
+        for name, options in {"hardly surer": (spoilt, text, 58), "less sure": (spoilt, text, 50), "a number is missing": (lost, text, 63, 40),
+                              "another number is missing": (spoilt, text.replace("20", "כ"), 63),
+                              "words are missing": (spoilt, "המעבר מסומן היטב מיום 20 במאי לאורך", 63)}.items():
+            with self.subTest(name):
+                self.assertIs(read(*options), self.original)
+
     def test_a_shorter_line_with_a_number_the_new_reading_lacks_stays(self):
         self.assertIs(self.lowered("המעבר מסומן היטב לאורך הדרך", "המעבר מסומן היטב לאורך 12")[1], self.original)
 
