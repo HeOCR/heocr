@@ -263,6 +263,61 @@ class LatticeTest(unittest.TestCase):
                 self.assertTrue(again)
                 self.assertEqual("ocr_numeric_grid" in doc.pages[0].flags, fits)
 
+    def test_a_table_laid_out_anew_keeps_the_page_s_words(self):
+        # The line under the table is one of its rows in the first grid and text in the fitted one. The table's reader saw
+        # the colon of its clock time and the mark after a letter, which the page's first reading has not.
+        from copy import copy
+
+        from heocr.ocr import crnn
+
+        pin = self.write(linear())
+        stream = BytesIO()
+        numeric_sheet().save(stream, "PNG", dpi=(300, 300))
+        seen = {"1230": "12:30", "ג": "ג'"}
+
+        def page():
+            result = rows()
+            body = result.lines[2:]
+            y = body[0].bbox[1] - 30
+            words = [word for x in range(25, 900, 184) for word in (
+                OcrWord("שם", [x, y, x + 24, y + 10], 94), OcrWord("גבוה", [x + 60, y - 34, x + 100, y - 22], 94))]
+            head = OcrLine("שם גבוה", [25, y - 34, 861, y + 10], words=words)  # two rows of a heading, read as one line
+            y = body[-1].bbox[3] + 22
+            words = [OcrWord(text, [x, y, x + 60, y + 14], 94) for text, x in (("הודפס", 800), ("1230", 600), ("ג", 400), ("7", 200))]
+            foot = OcrLine("הודפס 1230 ג 7", [200, y, 860, y + 14], words=words)
+            result.lines = [head, *body, foot]
+            return result
+
+        def reader(doc, image, tables):
+            return {id(piece): (" ".join(seen.get(word.text, word.text) for word in piece.words), None, ())
+                    for table in tables for row in table.rows for cell in row for piece in cell}
+
+        def scoped(doc, engine):
+            doc = copy(doc)
+            doc._crnn = Mock(sha256="invented")
+            return doc
+
+        texts, places = [], []
+        for fits in (True, False):
+            engine = Mock(lang="heb", psm=3, version="invented", route=None, failures=0)
+            engine.recognize.side_effect = lambda *args, **kw: page()
+            with (
+                patch("heocr.pdf.reader.engine_for", return_value=engine),
+                patch.object(crnn, "table_document", side_effect=scoped),
+                patch.object(crnn, "read_row_tables", side_effect=reader),
+                patch.object(lattice, "refine", side_effect=lattice.refine if fits else lambda *args: None),
+            ):
+                doc = heocr.extract(
+                    stream.getvalue(), ocr_numeric_lattice=self.path, ocr_numeric_lattice_sha256=pin, ocr_scan_tables=False,
+                    ocr_try_turns=False, ocr_photo_pieces=False, ocr_line_reader=False, check_numbers=False)
+            self.assertEqual("ocr_numeric_lattice" in doc.pages[0].flags, fits)
+            texts.append(sorted(" ".join(cell.text for row in block.cells for cell in row) if block.kind == "table" else block.text
+                                for block in doc.blocks))
+            places.append([block.kind for block in doc.blocks if "12:30" in (
+                " ".join(cell.text for row in block.cells for cell in row) if block.kind == "table" else block.text)])
+        self.assertEqual(places, [["text"], ["table"]])
+        self.assertEqual(*(sorted(" ".join(text).split()) for text in texts))
+
     def test_cli_and_routing_with_both_fallbacks(self):
         pin = self.write(linear())
         args = _parser().parse_args(

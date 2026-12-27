@@ -443,8 +443,9 @@ def _whole_phrases(items, tokens, row, col, figure, h):
     return col
 
 
-def refine(result, gray, model, stop):
-    """Return a fitted table or abstain. The caller retains the existing numeric grid on abstention."""
+def refine(result, gray, model, stop, widened: list | None = None):
+    """Return a fitted table or abstain. The caller retains the existing numeric grid on abstention. ``widened`` takes the
+    edge rows that brought a line of their own, without which the sheet would have been refused."""
     width, height = gray.size
     if stop():
         return None
@@ -511,6 +512,8 @@ def refine(result, gray, model, stop):
         if bare:
             held = {id(line) for line in lines}
             lines = [line for line in result.lines if id(line) in held or any(_at_row(word, row, shift, h) for word in line.words)]
+            if widened is not None and len(lines) > len(held):
+                widened.append(float(row))
     items = [(line, word) for line in lines for word in line.words]
     actual = [_token(word) for _, word in items]
     tx, ty = np.array([t[:2] for t in actual]).T
