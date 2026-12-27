@@ -3873,6 +3873,7 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
     if pieces is not None and (sure >= least
                                and _letters_by_sureness(pieces[0]) * against >= _letters_by_sureness(doc.blocks[first_block:])
                                or _pointed_pieces_fuller(doc, pieces, doc.blocks[first_block:])
+                               or _doubtful_pieces_fuller(sure, pieces[0], doc.blocks[first_block:])
                                or _on_end(doc.blocks[first_block:]) >= ON_END > _on_end(pieces[0])):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
     elif (pieces is not None and sure >= least and turn is None and not late_rows
@@ -3921,6 +3922,15 @@ def _pointed_pieces_fuller(doc: Document, pieces, ordinary) -> bool:
         return False
     letters = _all_letters(blocks)
     return letters * PIECES_AGAINST >= _all_letters(ordinary) and letters > _letters_by_sureness(ordinary)
+
+
+def _doubtful_pieces_fuller(sure: float, blocks, ordinary) -> bool:
+    """Whether a photo keeps a reading by pieces that averages under ``PIECES_MIN_CONFIDENCE``: small print photographed badly can
+    be read mostly right with doubt about nearly every word, where the ordinary reading finds next to nothing. The pieces have to
+    be the fuller reading twice, by sure letters and by all letters. Under ``PIECES_DOUBTFUL`` most words are wrong."""
+    letters = _letters_by_sureness(blocks)
+    return (sure >= PIECES_DOUBTFUL and letters > 0 and letters * PIECES_AGAINST >= _letters_by_sureness(ordinary)
+            and _all_letters(blocks) >= _all_letters(ordinary))
 
 
 def _all_letters(blocks) -> int:
@@ -4134,7 +4144,8 @@ def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_clas
     return late_rows
 
 
-PIECES_MIN_CONFIDENCE = 60.0  # a reading by pieces whose words average less only replaces an ordinary one whose rows stand on end
+PIECES_MIN_CONFIDENCE = 60.0  # pieces whose words average less only replace a reading they are fuller than twice over, or rows on end
+PIECES_DOUBTFUL = 40.0  # ... and under this only rows on end: on 96 invented small-print photos their word F1 was 8.3 at best
 PIECES_SURE = 85.0  # a photo read piece by piece whose words average less is read the ordinary way too ...
 PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters, ...
 PIECES_HALF_SURE = 70.0  # ... a block's letters counting by how surely its words were read, ...

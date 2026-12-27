@@ -979,6 +979,32 @@ class ReaderTest(unittest.TestCase):
         self.assertIn("ocr_photo_pieces", thin.pages[0].flags)
         self.assertEqual(sum(len(block.lines) for block in thin.blocks), 3)
 
+    def test_doubtful_pieces_are_kept_only_when_fuller_by_sure_letters_and_by_all(self):
+        def block(confidence, letters):
+            return Block(kind="text", text="א" * letters, ocr={"mean_confidence": confidence})
+        pieces_read = [block(75, 60), block(50, 1500)]
+        for sure, read, ordinary, kept in (
+                (50, pieces_read, [block(55, 300)], True),  # the ordinary reading found little and is unsure of it
+                (50, pieces_read, [], True),
+                (39, pieces_read, [], False),  # too doubtful, whatever the other reading holds
+                (50, [block(50, 1500)], [], False),  # not one sure letter
+                (50, pieces_read, [block(90, 200)], False),  # fewer sure letters
+                (50, pieces_read, [block(55, 1600)], False)):  # fewer letters in all
+            with self.subTest(sure=sure, ordinary=[b.ocr for b in ordinary]):
+                self.assertEqual(reader._doubtful_pieces_fuller(sure, read, ordinary), kept)
+
+    def test_a_photo_read_with_doubt_is_not_lost_to_an_ordinary_reading_that_found_nothing(self):
+        """One sure heading among small print that Tesseract doubts: the page averages under ``PIECES_MIN_CONFIDENCE``."""
+        class Doubtful(Reader):
+            def result(self, text, size, *args, **kwargs):
+                self.confidence = 90.0 if text.startswith("כותרת") else 45.0
+                return super().result(text, size, *args, **kwargs)
+
+        lines = [Piece((600, 250), 900, 60, 0.0)] + [Piece((600, 500 + 60 * k), 900, 30, 0.0) for k in range(4)]
+        doc = self.extract(lines, Doubtful(["כותרת ראשית של העמוד"] + ["שורה של אותיות קטנות"] * 4))
+        self.assertIn("ocr_photo_pieces", doc.pages[0].flags)
+        self.assertIn("ocr_short_for_ink", doc.pages[0].flags)  # and the page still says that it was hard to read
+
     def test_a_photo_that_stays_hard_to_read_says_so(self):
         for confidence, warned in ((65.0, True), (75.0, False)):
             with self.subTest(confidence=confidence):
