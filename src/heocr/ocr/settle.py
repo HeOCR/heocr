@@ -19,6 +19,7 @@ _HEBREW_WORD = re.compile("[א-ת\"'-]+")
 _SAME = str.maketrans({"״": '"', "׳": "'", "”": '"', "“": '"', "„": '"', "’": "'", "‘": "'", "־": "-", "–": "-", "—": "-",
                        "‎": None, "‏": None})
 _EDGE = ".,;:!?"
+_MAQAF_PLACE = re.compile(r"[א-ת]-[א-ת\d]")
 _AROUND = "()[]\"'-" + _EDGE
 _ROUND = re.compile(r"(?<![\w.,:/\-])[0oO](?=[א-ת\"'״׳]*[א-ת])|(?<=[א-ת])[0oO](?![\w.,:/\-]*[\w%])|(?<=[א-ת][\"'״׳])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת])[oO](?=[א-ת])")
 _BARS = "ןו1lI|!"
@@ -343,6 +344,22 @@ def quotes_as_seen(text: str, words) -> str:
     if hebrew and not typed:  # only inside a word: a typed quote at a word's edge is a quotation mark
         return _IN_WORD_QUOTE.sub(lambda m: "״" if m[0] == '"' else "׳", text)
     return text
+
+
+def maqaf_as_seen(text: str, words) -> str:
+    """The line with a maqaf where Tesseract saw one and the model a hyphen. In many typefaces the model takes the one for the
+    other (32 of 151 printed maqafs, nine fonts); Tesseract took none of 136 printed hyphens for a maqaf. Only between Hebrew
+    letters, or a letter and a figure, and where a sign beside it is the same in both readings."""
+    if "-" not in text or not any("־" in word for word, _ in words):
+        return text
+    theirs = "".join(c for c in " ".join(word for word, _ in words) if unicodedata.category(c) != "Mn")
+    places = [k for k, c in enumerate(text) if unicodedata.category(c) != "Mn"]
+    ours, out = "".join(text[k] for k in places), list(text)
+    for a, b, size in SequenceMatcher(None, theirs.replace("־", "-"), ours, autojunk=False).get_matching_blocks():
+        for k in range(size if size > 1 else 0):
+            if theirs[a + k] == "־" and _MAQAF_PLACE.fullmatch(ours[max(0, b + k - 1):b + k + 2]):
+                out[places[b + k]] = "־"
+    return "".join(out)
 
 
 def pointed_words(text: str, words) -> str:

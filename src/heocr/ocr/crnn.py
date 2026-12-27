@@ -18,7 +18,7 @@ from PIL import Image
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
-from heocr.ocr.settle import SURE, digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
+from heocr.ocr.settle import SURE, digits_gone, latin_line, maqaf_as_seen, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
 from heocr.progress import counted
 
 SCHEMA = "heocr.crnn.line.v1"
@@ -334,11 +334,13 @@ def _settles_words(reader) -> bool:
 
 
 def _settled_by(reader, reading: LineReading, words) -> str:
-    """The line with Tesseract's words where its reader is unsure, or for older print with Tesseract's niqqud on single words
-    and its form of geresh and gershayim."""
+    """The line with the maqafs Tesseract saw, and with its words where the line's reader is unsure, or for older print with
+    Tesseract's niqqud on single words and its form of geresh and gershayim."""
     if _settles_words(reader):
-        return settle_unsure_words(reading.text, reading.unsure, words)
-    return quotes_as_seen(pointed_words(reading.text, words), words)
+        text = settle_unsure_words(reading.text, reading.unsure, words)
+    else:
+        text = quotes_as_seen(pointed_words(reading.text, words), words)
+    return maqaf_as_seen(text, words)
 
 
 def _sureness(line) -> float:
@@ -1548,7 +1550,7 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
             seen = [(word.text, word.confidence) for word in line.words] if line is not None else ()
             reading = ordered_as(reading, before, seen, restore_slashes=_settles_words(reader),
                                  english_above=partial(above, places[i]) if line is not None else None)
-            reading = reading._replace(text=_settled_by(reader, reading, seen)) if not _settles_words(reader) else reading
+            reading = reading._replace(text=_settled_by(reader, reading, seen) if not _settles_words(reader) else maqaf_as_seen(reading.text, seen))
         latin = _left_to_tesseract(before, reading) if line is not None and reading is not None else None
         if latin and latin.text != before:
             reading = latin
