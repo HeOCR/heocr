@@ -1,5 +1,6 @@
 """Column names printed in boxes over a dense number table, on invented sheets. No OCR executable or weights."""
 import unittest
+from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
@@ -183,21 +184,25 @@ class BoxedHeadersTest(unittest.TestCase):
             self.assertEqual([text(c) for c in out.rows[1]][:: -1 if rtl else 1], ["Place", "חדש", "ישן", "Rent", "Price"])
             self.assertEqual({sum(out.spans.get((r, k), 1) for k in range(len(row))) for r, row in enumerate(out.rows)}, {5})
 
-    def test_boxes_decide_only_where_two_rows_are_missing(self):
+    def test_boxes_decide_before_the_gaps_between_words(self):
         now = lambda: False
-        # The header has its two rows by the gaps between its words: the boxes, two rows as well, do not take it apart.
+        for inside, rows in ((True, 9), (False, 6)):  # the names in the table, or left outside it
+            table, page, others = sheet(HEADER, inside=inside)
+            found = numeric_headers.recover(table, page, False, now, others)
+            self.assertEqual((len(table.rows), len(found.rows), found.spans), (rows, 8, {(0, 1): 2}))
+            self.assertEqual([text(c) for c in found.rows[1]], ["New", "Old"])
+        # Without them, the gaps take the group's name over the names beside it as well.
         table, page, others = sheet(HEADER)
-        kept, boxed = numeric_headers.recover(table, page, False, now, others), recover(table, page, False, others)
-        self.assertEqual((len(kept.rows), kept.spans), (len(boxed.rows), {(0, 0): 2, (0, 1): 3}))
-        self.assertEqual(boxed.spans, {(0, 1): 2})
-        # One row more than the header has can be a title or an empty line: the table stays as it is.
-        table, page, others = sheet([([(60, "Place"), (180, "New"), (280, "Old"), (380, "Rent"), (470, "Price")], 106)])
-        self.assertEqual(len(recover(table, page, False, others).rows), len(table.rows) + 1)
-        self.assertIsNone(numeric_headers.recover(table, page, False, now, others))
-        # The names were left outside the table: only the boxes bring them.
-        table, page, others = sheet(HEADER, inside=False)
-        found = numeric_headers.recover(table, page, False, now, others)
-        self.assertEqual((len(table.rows), len(found.rows), found.spans), (6, 8, {(0, 1): 2}))
+        with patch("heocr.pdf.boxed_headers.recover", return_value=None):
+            self.assertEqual(numeric_headers.recover(table, page, False, now, others).spans, {(0, 0): 2, (0, 1): 3})
+
+    def test_an_empty_box_over_two_names_stays_empty(self):
+        names = [(60, "Place"), (180, "New"), (280, "Old"), (380, "Rent"), (470, "Price")]
+        for rtl in (False, True):
+            table, page, others = sheet([(names, 106)], rtl=rtl)
+            out = numeric_headers.recover(table, page, rtl, lambda: False, others)
+            self.assertEqual([[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[:2]], [["Place", "", "", "Rent", "Price"], ["New", "Old"]])
+            self.assertEqual([[text(c) for c in row] for row in out.rows[2:]], [[text(c) for c in row] for row in table.rows[1:]])
 
     def test_without_boxes_nothing_changes(self):
         table, page, _ = sheet(HEADER, boxes=False)

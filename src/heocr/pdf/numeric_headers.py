@@ -235,22 +235,17 @@ def _pieces(lines, sources):
     return result
 
 
-MISSING_ROWS = 2  # at least, that the printed boxes show and the header does not have
-
-
 def recover(table: TableRows, gray, rtl: bool, stop, others=()) -> TableRows | None:
     """Return a new grid only when the scan supports a structural change. ``others``: the page's lines outside the table.
 
-    The boxes the column names are printed in decide only where they show ``MISSING_ROWS`` more rows than the header has
-    without them: names were left out or run together there. One row more can be a title or an empty line."""
+    The boxes the column names are printed in decide. Without them, the gaps between the words do."""
     if not table.cell_boxes or len(table.cell_boxes[0]) < 4 or table.spans or table.rowspans or stop():
         return None
     from heocr.pdf import boxed_headers
 
-    found = _by_spacing(table, gray, rtl, stop, others)
-    if (boxed := boxed_headers.recover(table, gray, rtl, others)) is None:
-        return found
-    return boxed if len(boxed.rows) - len((found or table).rows) >= MISSING_ROWS else found
+    if (boxed := boxed_headers.recover(table, gray, rtl, others)) is not None:
+        return boxed
+    return None if stop() else _by_spacing(table, gray, rtl, stop, others)
 
 
 def _by_spacing(table, gray, rtl, stop, others) -> TableRows | None:
