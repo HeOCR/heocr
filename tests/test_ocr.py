@@ -472,7 +472,7 @@ class OcrRouteTest(unittest.TestCase):
         self.assertNotIn("ocr_layer_damaged", [item.reason for item in doc.unread])
 
     def test_a_layer_with_damaged_words_stays_when_the_reading_is_no_better(self) -> None:
-        for lines, confidence in ((HEBREW[:2], "95.0"), (DAMAGED, "95.0"), (HEBREW, "45.0")):  # short; as damaged; unsure
+        for lines, confidence in ((HEBREW[:1], "95.0"), (DAMAGED, "95.0"), (HEBREW, "45.0")):  # short; as damaged; unsure
             with self.subTest(lines=len(lines), confidence=confidence):
                 doc = self.read_damaged_layer(lines, confidence, ocr_recover_lines=False)
                 self.assertEqual([(page.page_class, page.route) for page in doc.pages], [("T1", "text_layer")])
