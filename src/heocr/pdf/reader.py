@@ -4899,7 +4899,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     direction of a table that another reading of the page found, with several rows of print in one of its rows: the page
     holds a table then, whose names may be long, and its columns run the way they did there. ``inked`` is the page in its
     colours, to take stamps out of: their rings and strokes can hide figures, or make text look like a sheet."""
-    from heocr.pdf import numeric_grid, numeric_wraps
+    from heocr.pdf import numeric_codes, numeric_grid, numeric_wraps
 
     dpi = round(scale * 72)
     stamps, under = [], (doc._ocr_settings or {}).get("under_stamps")
@@ -4963,7 +4963,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     if stacked is not None and rtl != (stacked == "rtl"):
         table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
         rtl = not rtl
-    table = numeric_wraps.join(table) or table
+    table = numeric_codes.apart(numeric_wraps.join(table) or table)
     headers = None
     if settings.get("numeric_headers", True):
         from heocr.pdf.numeric_headers import recover
