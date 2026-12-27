@@ -427,6 +427,7 @@ class HandwritingLineReader:
         self.char_lm, self.word_prior = load_priors(priors_path, lookup, priors_sha256)
 
         options = ort.SessionOptions()
+        options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
         self.session = ort.InferenceSession(str(model_path), sess_options=options,

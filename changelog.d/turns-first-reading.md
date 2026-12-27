@@ -1,0 +1,1 @@
+- **A scanned page that reads badly is read once less.** Before HeOCR tries such a page on its side and on its head, it no longer reads the upright page a second time. The output is the same.

@@ -1,0 +1,1 @@
+- **No more onnxruntime warnings on the screen.** Reading a scan could print two lines such as `Removing initializer 'caxes'. It is not used by any node…`. They were about the model file, not the document, and nothing was wrong. onnxruntime's errors are still shown.

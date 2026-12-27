@@ -32,6 +32,7 @@ def _load(path=None):
                 data = file.read_bytes()
                 if hashlib.sha256(data).hexdigest() == ROUTER_SHA256:
                     options = ort.SessionOptions()
+                    options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
                     options.intra_op_num_threads = 1
                     session = ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
             except Exception:  # no file, no onnxruntime: no opinion

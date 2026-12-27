@@ -1,0 +1,1 @@
+- **A photographed or scanned page with many small pieces of text is put in order much faster.** The search for the space between columns looked at every piece again at every possible place. It now goes from one place to the next and looks only at what changes. The output is the same.
