@@ -248,9 +248,8 @@ def recover(table: TableRows, gray, rtl: bool, stop, others=()) -> TableRows | N
     from heocr.pdf import boxed_headers
 
     found = _by_spacing(table, gray, rtl, stop, others)
-    if (boxed := boxed_headers.recover(table, gray, rtl, others)) is None:
-        return found
-    return boxed if len(boxed.rows) - len((found or table).rows) >= MISSING_ROWS else found
+    boxed = boxed_headers.recover(table, gray, rtl, others, least=len((found or table).rows) + MISSING_ROWS)
+    return found if boxed is None else boxed
 
 
 def _by_spacing(table, gray, rtl, stop, others) -> TableRows | None:

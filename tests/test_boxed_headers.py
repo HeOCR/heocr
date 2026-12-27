@@ -159,9 +159,9 @@ class BoxedHeadersTest(unittest.TestCase):
 
     def test_a_header_in_two_languages_has_a_row_for_each_printed_line(self):
         names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72),
-                 ([(170, "חדשים"), (370, "ששולמה")], 90),
-                 ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 108),
-                 ([(170, "new"), (370, "paid")], 122), ([(370, ":")], 134)]
+                 ([(170, "חדשים"), (370, "ששולמה")], 93),
+                 ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 107),
+                 ([(170, "new"), (370, "paid")], 128), ([(370, ":")], 138)]
         rows = [["", "בתים", "דירות", "שכירות", "מחיר"], ["", "חדשים", "", "ששולמה", ""],
                 ["", "Homes", "Flats", "Rent", "Price"], ["", "new", "", "paid", ""]]
         for inside in (True, False):
@@ -172,6 +172,23 @@ class BoxedHeadersTest(unittest.TestCase):
                 self.assertEqual((len(out.rows), out.rowspans), (4 + 6, {}))
                 self.assertTrue(all(a < c and b < d for row in out.cell_boxes for a, b, c, d in row))
                 self.assertEqual(lines_left([*others, *table.lines], out), [])
+
+    def test_lines_of_a_name_as_close_as_wrapped_text_are_one_cell(self):
+        names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72), ([(170, "חדשים"), (370, "ששולמה")], 88),
+                 ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 108), ([(170, "new"), (370, "paid")], 124)]
+        rows = [["", "בתים/חדשים", "דירות", "שכירות/ששולמה", "מחיר"], ["", "Homes/new", "Flats", "Rent/paid", "Price"]]
+        for inside in (True, False):
+            for rtl in (False, True):
+                with self.subTest(inside=inside, rtl=rtl):
+                    table, page, others = sheet(names, inside=inside, rtl=rtl, group=False)
+                    out = recover(table, page, rtl, others)
+                    self.assertEqual([[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[:2]], rows)
+                    self.assertEqual((len(out.rows), out.rowspans), (2 + 6, {}))
+                    self.assertTrue(all(a < c and b < d for row in out.cell_boxes for a, b, c, d in row))
+                    self.assertEqual(lines_left([*others, *table.lines], out), [])
+                    # Whether a table has enough rows for this header is asked of its printed lines.
+                    self.assertIsNotNone(recover(table, page, rtl, others, least=4 + 6))
+                    self.assertIsNone(recover(table, page, rtl, others, least=5 + 6))
 
     def test_a_printed_line_beside_a_ruling_has_one_cell_for_each_column(self):
         # The ruling under the group's title is at 100: "New" and "Old" stand just under it, the names beside them just above.

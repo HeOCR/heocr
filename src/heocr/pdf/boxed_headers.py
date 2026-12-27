@@ -27,6 +27,7 @@ GAPS = 0.3  # of the places over those columns lie in no box, at most: a broken 
 HIGHEST = 40.0  # figure heights: a header is no higher than this
 PHRASES = 2.0  # figure heights: words of a title line further apart than this are two titles
 NEAR = 0.7  # figure heights: edges this near are one line
+WRAPPED = 1.45  # figure heights: lines of a name closer than this are text wrapped in one cell, not rows of their own
 
 
 @dataclass(eq=False)
@@ -109,6 +110,31 @@ def _printed_lines(boxes, h):
     return out
 
 
+def _joined(rows, h):
+    """``rows`` of ``_printed_lines`` as ``(first y, last y, cells)``, a cell with its lines. Lines of one name that are set as
+    close as wrapped text are one cell: the header then has a row for each language, not for each line."""
+    steps = []
+    for (y, before), (z, cells) in zip(rows, rows[1:]):
+        above = {id(box): ws for box, ws in before}
+        steps += [z - y for box, ws in cells if _language(ws) * _language(above.get(id(box), [])) > 0]
+    out = [(y, y, [(box, [ws] if ws else []) for box, ws in cells]) for y, cells in rows]
+    if not steps or median(steps) >= WRAPPED * h:
+        return out
+    joined = out[:1]
+    for y, _, cells in out[1:]:
+        top, _, before = joined[-1]
+        held, named = ({id(box): (box, lines) for box, lines in row if lines} for row in (before, cells))
+        columns = [k for box, _ in {**held, **named}.values() for k in range(box.first, box.end)]
+        if len(columns) != len(set(columns)) or any(_language(sum(held[i][1], [])) * _language(named[i][1][0]) < 0 for i in held.keys() & named.keys()):
+            joined.append((y, y, cells))  # the other language, or a name below another one
+            continue
+        for i, (box, lines) in named.items():
+            held[i] = (box, [*held.get(i, (box, []))[1], *lines])
+        held.update({id(box): (box, []) for box, _ in [*before, *cells] if not set(columns) & set(range(box.first, box.end))})
+        joined[-1] = (top, y, list(held.values()))
+    return joined
+
+
 def _phrases(words, h):
     """The words of a title line, cut where they stand far apart."""
     phrases: list[list] = []
@@ -150,9 +176,13 @@ def _title(words, edges, h, both):
     return [(0, 1, phrases[0]), *between, (n - 1, n, phrases[-1])]
 
 
-def recover(table: TableRows, gray, rtl: bool, others=()) -> TableRows | None:
-    """The table with the header its printed boxes give, or None. Fine rulings can have gaps: a second look makes them wider."""
-    return next((found for wider in (1, 2) if (found := _recover(table, gray, rtl, others, wider)) is not None), None)
+def recover(table: TableRows, gray, rtl: bool, others=(), least: int = 0) -> TableRows | None:
+    """The table with the header its printed boxes give, or None. Fine rulings can have gaps: a second look makes them wider.
+    ``least``: the rows it must have, the lines of a wrapped name counted one by one."""
+    for wider in (1, 2):
+        if (found := _recover(table, gray, rtl, others, wider)) is not None:
+            return found[0] if len(found[0].rows) + found[1] >= least else None
+    return None
 
 
 def _first_figures(rows):
@@ -162,7 +192,8 @@ def _first_figures(rows):
     return cut + next((k for k, count in enumerate(sure) if count >= max(sure) / 2), 0)
 
 
-def _recover(table, gray, rtl, others, wider) -> TableRows | None:
+def _recover(table, gray, rtl, others, wider) -> tuple[TableRows, int] | None:
+    """The table, and how many rows fewer it has because lines of wrapped names were joined."""
     places = table.cell_boxes
     n = len(places[0])
     bounds = sorted(places[0])
@@ -312,14 +343,18 @@ def _recover(table, gray, rtl, others, wider) -> TableRows | None:
         put([(a, b, 1, _lines(ws, h), None) for a, b, ws in _title(row, edges, h, both)],
             min(w.bbox[1] for w in row), max(w.bbox[3] for w in row))
     printed = []
+    fewer = 0
     if _two_languages([box.words for _, _, box in starts], h):
         printed = _printed_lines([box for _, _, box in starts], h)
         if printed is None:
             return None  # the lines of the two languages would run together
-    middles = [(a + b) / 2 for (a, _), (b, _) in zip(printed, printed[1:])]
-    edge = [min(head, printed[0][0] - h / 2), *middles, max(foot, printed[-1][0] + h / 2)] if printed else []
-    for (_, cells), top, bottom in zip(printed, edge, edge[1:]):
-        items = [(box.first, box.end, 1, [ws] if ws else [], None) for box, ws in cells]
+        fewer = len(printed)
+        printed = _joined(printed, h)
+        fewer -= len(printed)
+    middles = [(a + b) / 2 for (_, a, _), (b, _, _) in zip(printed, printed[1:])]
+    edge = [min(head, printed[0][0] - h / 2), *middles, max(foot, printed[-1][1] + h / 2)] if printed else []
+    for (_, _, cells), top, bottom in zip(printed, edge, edge[1:]):
+        items = [(box.first, box.end, 1, lines, None) for box, lines in cells]
         covered = {k for first, last, *_ in items for k in range(first, last)}
         put(items + [(k, k + 1, 1, [], None) for k in range(n) if k not in covered], top, bottom)
     for r, top in enumerate([] if printed else levels):
@@ -330,4 +365,4 @@ def _recover(table, gray, rtl, others, wider) -> TableRows | None:
         put(items, min(w.bbox[1] for w in words), max(w.bbox[3] for w in words))
     rows.extend(table.rows[keep:])
     boxes_out.extend(places[keep:])
-    return replace(table, rows=rows, cell_boxes=boxes_out, spans=spans, rowspans=rowspans, lines=[*table.lines, *came, *between])
+    return replace(table, rows=rows, cell_boxes=boxes_out, spans=spans, rowspans=rowspans, lines=[*table.lines, *came, *between]), fewer
