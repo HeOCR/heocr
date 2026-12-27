@@ -12,6 +12,7 @@ from collections import Counter
 from difflib import SequenceMatcher
 
 from heocr.ocr.plusminus import checked_reading
+from heocr.ocr.strokes import beside
 
 _HEBREW = re.compile("[א-ת]")
 _LATIN = re.compile("[A-Za-z]")
@@ -19,7 +20,7 @@ _HEBREW_WORD = re.compile("[א-ת\"'-]+")
 _SAME = str.maketrans({"״": '"', "׳": "'", "”": '"', "“": '"', "„": '"', "’": "'", "‘": "'", "־": "-", "–": "-", "—": "-",
                        "‎": None, "‏": None})
 _EDGE = ".,;:!?"
-_MAQAF_PLACE = re.compile(r"[א-ת]-[א-ת\d]")
+_MAQAF_PLACE = re.compile(r"[א-ת]-(?:[א-ת]{2}|\d)")
 _AROUND = "()[]\"'-" + _EDGE
 _ROUND = re.compile(r"(?<![\w.,:/\-])[0oO](?=[א-ת\"'״׳]*[א-ת])|(?<=[א-ת])[0oO](?![\w.,:/\-]*[\w%])|(?<=[א-ת][\"'״׳])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת])[oO](?=[א-ת])")
 _BARS = "ןו1lI|!"
@@ -346,19 +347,20 @@ def quotes_as_seen(text: str, words) -> str:
     return text
 
 
-def maqaf_as_seen(text: str, words) -> str:
-    """The line with a maqaf where Tesseract saw one and the model a hyphen. In many typefaces the model takes the one for the
-    other (32 of 151 printed maqafs, nine fonts); Tesseract took none of 136 printed hyphens for a maqaf. Only between Hebrew
-    letters, or a letter and a figure, and where a sign beside it is the same in both readings."""
-    if "-" not in text or not any("־" in word for word, _ in words):
+def maqaf_as_seen(text: str, words, high) -> str:
+    """The line with a maqaf where Tesseract saw one, the model a hyphen, and the picture a stroke at the top of the letters
+    (``high``, see ``strokes.high_hyphens``). In many typefaces the model takes a maqaf for a hyphen, and on pointed print
+    Tesseract takes hyphens for maqafs. Not before a word's last letter, where gershayim stand (none of 4,910 maqafs and hyphens in
+    real print did), and only where a sign beside it is the same in both readings."""
+    if not high or "-" not in text or not any("־" in word for word, _ in words):
         return text
     theirs = "".join(c for c in " ".join(word for word, _ in words) if unicodedata.category(c) != "Mn")
     places = [k for k, c in enumerate(text) if unicodedata.category(c) != "Mn"]
     ours, out = "".join(text[k] for k in places), list(text)
     for a, b, size in SequenceMatcher(None, theirs.replace("־", "-"), ours, autojunk=False).get_matching_blocks():
-        for k in range(size if size > 1 else 0):
-            if theirs[a + k] == "־" and _MAQAF_PLACE.fullmatch(ours[max(0, b + k - 1):b + k + 2]):
-                out[places[b + k]] = "־"
+        for k in range(b, b + size if size > 1 else b):
+            if theirs[a + k - b] == "־" and k and _MAQAF_PLACE.match(ours, k - 1) and beside(ours, k) in high:
+                out[places[k]] = "־"
     return "".join(out)
 
 

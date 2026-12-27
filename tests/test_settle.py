@@ -149,20 +149,25 @@ class SettleTest(unittest.TestCase):
             with self.subTest(read):
                 self.assertEqual(quotes_as_seen(read, [(word, 40.0) for word in first.split()]), right)
 
-    def test_a_maqaf_tesseract_saw_stays_a_maqaf(self):
-        for read, first, right in (("אחר-כך באו", "אחר־כך באו", "אחר־כך באו"), ("ב-23 במאי", "ב־23 במאי", "ב־23 במאי"),
-                                   ("רוח-הטומאה", "רוה־הטומאה", "רוח־הטומאה"),  # a letter beside it read otherwise
-                                   ("אַף-עַל-פִּי", "אף־על-פי", "אַף־עַל-פִּי"),  # niqqud in one reading; the second is a hyphen in both
-                                   ("אחר-כך", "אחר-כך", "אחר-כך"), ("אחר־כך", "אחר-כך", "אחר־כך"),  # the model's own maqaf stays
-                                   ("עמודים 4-6, בית-ספר", "עמודים 4־6, בית־ספר", "עמודים 4-6, בית־ספר"),  # between figures it is none
-                                   ("הגיע - ונסע", "הגיע ־ ונסע", "הגיע - ונסע"), ("א-ב", "ג־ד", "א-ב")):
-            with self.subTest(read):
-                self.assertEqual(maqaf_as_seen(read, [(word, 40.0) for word in first.split()]), right)
+    def test_a_maqaf_tesseract_saw_and_the_picture_bears_out_stays_a_maqaf(self):
+        for read, first, high, right in (
+                ("אחר-כך באו", "אחר־כך באו", {"ר-כ"}, "אחר־כך באו"), ("ב-23 במאי", "ב־23 במאי", {"ב-2"}, "ב־23 במאי"),
+                ("רוח-הטומאה", "רוה־הטומאה", {"ח-ה"}, "רוח־הטומאה"),  # a letter beside it read otherwise
+                ("אַף-עַל-פִּי", "אף־על-פי", {"ף-ע", "ל-פ"}, "אַף־עַל-פִּי"),  # niqqud in one reading; the second is a hyphen in both
+                ("אַף-עַל-פִּי", "אף־על־פי", {"ף-ע"}, "אַף־עַל-פִּי"),  # the second stands low: a hyphen that Tesseract took for a maqaf
+                ("אחר-כך באו", "אחר־כך באו", set(), "אחר-כך באו"),  # low, or the picture doesn't settle it
+                ("אחר-כך", "אחר-כך", {"ר-כ"}, "אחר-כך"), ("אחר־כך", "אחר-כך", set(), "אחר־כך"),  # the model's own maqaf stays
+                ("הרמב-ם כתב", "הרמב־ם כתב", {"ב-ם"}, "הרמב-ם כתב"),  # gershayim, not a maqaf
+                ("עמודים 4-6, בית-ספר", "עמודים 4־6, בית־ספר", {"4-6", "ת-ס"}, "עמודים 4-6, בית־ספר"),  # between figures it is none
+                ("הגיע - ונסע", "הגיע ־ ונסע", {" - "}, "הגיע - ונסע"), ("אב-גד", "הו־זח", {"ב-ג"}, "אב-גד")):
+            with self.subTest(read, high=high):
+                self.assertEqual(maqaf_as_seen(read, [(word, 40.0) for word in first.split()], high), right)
 
     def test_every_line_reader_keeps_the_maqaf(self):
         for settles in (True, False):  # of modern print, and of older print
-            with self.subTest(settles=settles), mock.patch.object(crnn, "_settles_words", return_value=settles):
-                self.assertEqual(crnn._settled_by(None, LineReading("אחר-כך באו"), [("אחר־כך", 90.0), ("באו", 90.0)]), "אחר־כך באו")
+            for high, right in ((frozenset({"ר-כ"}), "אחר־כך באו"), (frozenset(), "אחר-כך באו")):
+                with self.subTest(settles=settles, high=high), mock.patch.object(crnn, "_settles_words", return_value=settles):
+                    self.assertEqual(crnn._settled_by(None, LineReading("אחר-כך באו", high=high), [("אחר־כך", 90.0), ("באו", 90.0)]), right)
 
     def test_a_mostly_latin_line_is_tesseracts(self):
         for first, second, right in (("Blood type: B+", "Blood type: B-", True), ("A+", "A-", True), ("C++", "C44", True), ("Pages 4-6", "Pages 4-6", True), ("24°C", "24°C", False), ("K7-0046-X", "K7-0046-X", False),

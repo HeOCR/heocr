@@ -1,1 +1,1 @@
-- **A printed maqaf stays a maqaf on scans.** In some typefaces the line reader wrote a hyphen for it ("אחר-כך", "ב-23"), though Tesseract had seen the maqaf. Now Tesseract's maqaf is kept there. Printed hyphens stay hyphens.
+- **A printed maqaf stays a maqaf on scans.** In some typefaces the line reader wrote a hyphen for it ("אחר-כך", "ב-23"), though Tesseract had seen the maqaf. Now Tesseract's maqaf is kept where the stroke stands at the top of the letters in the picture. A printed hyphen stands lower and stays a hyphen, on pointed print too.
