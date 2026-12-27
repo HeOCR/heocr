@@ -213,6 +213,20 @@ class LatticeTest(unittest.TestCase):
                 self.assertCountEqual([id(word) for word in words],
                                       [id(word) for cell in table.rows[-1 if at_end else 0] for piece in cell for word in piece.words])
 
+    def test_a_sheet_that_reaches_its_edge_row_takes_no_other_line(self):
+        # A figure read again can stand out of its line's box: the words say how far the table reaches.
+        model = lattice.load(self.path, self.write(linear()))
+        result = rows()
+        body = result.lines[2:]
+        y = body[0].bbox[1] - 30
+        words = [word for x in range(25, 900, 184) for word in (
+            OcrWord("שם", [x, y, x + 24, y + 10], 94), OcrWord("גבוה", [x + 60, y - 24, x + 100, y + 8], 94))]
+        edge = OcrLine("שם גבוה", [25, y - 24, 861, y + 10], words=words)
+        body[0].words[4].bbox[1] = y
+        result.lines = [edge, *body]
+        table, _ = lattice.refine(result, numeric_sheet(), model, lambda: False)
+        self.assertNotIn(id(edge), [id(line) for line in table.lines])
+
     def test_abstain_on_sparse_or_stopped_reads(self):
         model = lattice.load(self.path, self.write(linear()))
         self.assertIsNone(lattice.refine(rows(2), numeric_sheet(), model, lambda: False))

@@ -505,8 +505,9 @@ def refine(result, gray, model, stop):
     if not lines:
         return None
     # Two rows of a heading read as one line stand around its middle, not at it: a row at the table's edge that no kept
-    # line reaches takes the line its words came from.
-    for row, bare in ((rows[0], min(line.bbox[1] for line in lines) > rows[0]), (rows[-1], max(line.bbox[3] for line in lines) < rows[-1])):
+    # line reaches takes the line its words came from. Without it the last check below refuses the table.
+    top, bottom = min(w.bbox[1] for line in lines for w in line.words), max(w.bbox[3] for line in lines for w in line.words)
+    for row, bare in ((rows[0], top > rows[0]), (rows[-1], bottom < rows[-1])):
         if bare:
             held = {id(line) for line in lines}
             lines = [line for line in result.lines if id(line) in held or any(_at_row(word, row, shift, h) for word in line.words)]
