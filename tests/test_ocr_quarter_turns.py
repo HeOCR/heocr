@@ -347,7 +347,7 @@ class ReaderTest(unittest.TestCase):
         from types import SimpleNamespace
 
         engine, page = reading_engine(), upright_page()
-        doc = SimpleNamespace(_hw_kept=None, _first_reading=None)
+        doc = SimpleNamespace(_hw_kept=None, _first_reading=None, _reading_columns=False)
         result = reader._whole_page(doc, engine, page, 300)
         kept = reader._first_reading(doc, engine, page.copy(), 300)
         self.assertEqual(kept, result)

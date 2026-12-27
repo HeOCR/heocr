@@ -127,7 +127,7 @@ class HandwritingLookTest(unittest.TestCase):
 
         engine, page = Engine(30.0), Image.new("L", (900, 1200), 255)
         result = engine.recognize(page)
-        doc = SimpleNamespace(_hw_kept={"print": (_print_key(engine, page, 300), result)})
+        doc = SimpleNamespace(_hw_kept={"print": (_print_key(engine, page, 300), result)}, _reading_columns=False)
         again = _whole_page(doc, engine, page.copy(), 300)
         self.assertEqual((again, engine.calls, engine.hebrew_page), (result, 1, True))
         self.assertIsNot(again.lines[0], result.lines[0])

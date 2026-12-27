@@ -6,7 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
-- **A scanned page in two columns is read one column at a time, before heocr looks for tables.** On official notices printed in two columns, such as lists of parcels or numbered agreements, one table could be laid over both columns, so each of its rows held a line of each. heocr now looks for the white gap between the columns first, and takes it for one only when lines of running text fill the columns beside it. Each column is then read by itself, with its own lists and tables. Such pages have the flag `ocr_columns_apart`. This is for scans and pictures of pages in PDFs; phone photos are read as before.
+- **A scanned page in two columns is read one column at a time, before heocr looks for tables.** On official notices printed in two columns, such as lists of parcels or numbered agreements, one table could be laid over both columns, so each of its rows held a line of each. heocr now looks for the white gap between the columns first, and takes it for one only when lines of running text fill the columns beside it. Each column is then read by itself, with its own lists and tables. A page with more columns above or below those two is read as before. Such pages have the flag `ocr_columns_apart`. This is for scans and pictures of pages in PDFs; phone photos are read as before.
 
 ## 0.4.27
 
