@@ -20,6 +20,8 @@ FIGURE = 20.0  # pixels: how high a figure is in the image the boxes are looked 
 DARKER = 0.08  # than the paper around it a ruling line is
 RULE = 5.0  # figure heights: connected dark pixels that reach this far are ruling lines, not letters
 SOLID = 0.8  # of its frame: how much of it a box fills
+REACH = 0.6  # of a box's height: a ruling that comes this far into it parts it, though it stops short of its foot ...
+LONG = 3.0  # ... and is this many figure heights long: a letter that touches a ruling is not
 COLUMNS = 0.6  # of the number columns have a box of their own over them, at least
 GAPS = 0.3  # of the places over those columns lie in no box, at most: a broken ruling lets a box run out
 HIGHEST = 40.0  # figure heights: a header is no higher than this
@@ -67,7 +69,12 @@ def _boxes(gray, h, bottom, wider=1) -> list[_Box]:
         size = (end - top + 1) * (right - left + 1)
         if end - top < 0.8 * tall or right - left < tall or int((last - first + 1).sum()) < SOLID * size:
             continue
-        found.append(_Box(left / scale, top / scale, (right + 1) / scale, (end + 1) / scale))
+        # The paper runs around the end of a ruling that stops short of the box's foot.
+        within = _wider(lines[top : end + 1, left : right + 1])
+        at = np.flatnonzero(within.sum(axis=0) >= max(REACH * (end - top + 1), LONG * tall))
+        cuts = [int(run.mean()) + left for run in np.split(at, np.flatnonzero(np.diff(at) > 1) + 1) if len(run)]
+        sides = [left, *(x for x in cuts if min(x - left, right - x) >= tall), right + 1]
+        found.extend(_Box(a / scale, top / scale, b / scale, (end + 1) / scale) for a, b in zip(sides, sides[1:]))
     return found
 
 

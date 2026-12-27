@@ -86,6 +86,21 @@ class BoxedHeadersTest(unittest.TestCase):
                 table, page, _ = sheet([([(170, "Homes"), (270, "sold")], 78), *HEADER[1:]], rtl=rtl, group=False)
                 self.assertNotIn("Homes sold", [text(c) for c in recover(table, page, rtl).rows[0]])  # two names, a gap apart
 
+    def test_a_ruling_that_stops_short_parts_two_group_names(self):
+        header = [([(180, "Homes"), (240, "sold"), (400, "Shops"), (460, "let")], 28), ([(230, "yearly"), (430, "monthly")], 50),
+                  ([(60, "Place"), (180, "New"), (280, "Old"), (380, "Rent"), (470, "Price")], 116)]
+        for reach, groups in ((78, ["Homes sold/yearly", "Shops let/monthly"]), (100, ["Homes sold/yearly", "Shops let/monthly"]),
+                              (40, ["Homes sold Shops let/yearly monthly"])):  # the last is a mark in one box, no ruling
+            for rtl in (False, True):
+                with self.subTest(reach=reach, rtl=rtl):
+                    table, page, _ = sheet(header, rtl=rtl, boxes=False)
+                    draw = ImageDraw.Draw(page)
+                    for ruling in ((4, 20, 516, 20), (4, FOOT, 516, FOOT), (130, MIDDLE, 516, MIDDLE), (130, 20, 130, FOOT), (516, 20, 516, FOOT),
+                                   (230, MIDDLE, 230, FOOT), (330, MIDDLE, 330, FOOT), (430, MIDDLE, 430, FOOT), (330, 20, 330, reach)):
+                        draw.line(ruling, fill=0, width=2)
+                    row = [text(c) for c in recover(table, page, rtl).rows[0]]
+                    self.assertEqual(row[::-1 if rtl else 1][1:], groups)
+
     def test_header_lines_left_outside_the_table_come_in(self):
         table, page, others = sheet(HEADER, inside=False)
         title = line([(250, "Title")], 20)
