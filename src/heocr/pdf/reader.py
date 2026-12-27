@@ -4897,7 +4897,7 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
 def _sheet_tables(doc, result, gray, table, rtl, stacked):
     """What a number sheet's grid holds: ``(grid, rtl, tables, whether each has column names, two lists?, the lines outside)``.
     None when the time is up."""
-    from heocr.pdf import numeric_grid, numeric_stacks, numeric_wraps
+    from heocr.pdf import numeric_codes, numeric_grid, numeric_stacks, numeric_wraps
 
     if stacked is not None and rtl != (stacked == "rtl"):
         table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
@@ -4907,7 +4907,9 @@ def _sheet_tables(doc, result, gray, table, rtl, stacked):
     loose = [line for line in result.lines if id(line) not in held]
     lists = numeric_grid.two_lists(table) if stacked is None else [table]  # there one table takes the place of one
     beside = len(lists) > 1
-    tables = lists if beside or stacked is not None else numeric_stacks.tables_below(table, loose)
+    if not beside:
+        table = numeric_codes.apart(table)
+    tables = lists if beside else [table] if stacked is not None else numeric_stacks.tables_below(table, loose)
     named = [False] * len(tables)
     if not beside and (doc._ocr_settings or {}).get("numeric_headers", True):  # lists have no column names
         from heocr.pdf.numeric_headers import recover
