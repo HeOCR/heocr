@@ -56,7 +56,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     text_rows,
     unrotate_box,
 )
-from heocr.pdf import numberflags, ocrfound, ocrretryfigures, ocrspots, regiontext
+from heocr.pdf import numberflags, ocrfound, ocrmerged, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.across_columns import tables_without_columns
 from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
@@ -4897,7 +4897,7 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
 def _sheet_tables(doc, result, gray, table, rtl, stacked):
     """What a number sheet's grid holds: ``(grid, rtl, tables, whether each has column names, two lists?, the lines outside)``.
     None when the time is up."""
-    from heocr.pdf import numeric_grid, numeric_stacks, numeric_wraps
+    from heocr.pdf import numeric_codes, numeric_grid, numeric_stacks, numeric_wraps
 
     if stacked is not None and rtl != (stacked == "rtl"):
         table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
@@ -4907,7 +4907,9 @@ def _sheet_tables(doc, result, gray, table, rtl, stacked):
     loose = [line for line in result.lines if id(line) not in held]
     lists = numeric_grid.two_lists(table) if stacked is None else [table]  # there one table takes the place of one
     beside = len(lists) > 1
-    tables = lists if beside or stacked is not None else numeric_stacks.tables_below(table, loose)
+    if not beside:
+        table = numeric_codes.apart(table)
+    tables = lists if beside else [table] if stacked is not None else numeric_stacks.tables_below(table, loose)
     named = [False] * len(tables)
     if not beside and (doc._ocr_settings or {}).get("numeric_headers", True):  # lists have no column names
         from heocr.pdf.numeric_headers import recover
@@ -5500,6 +5502,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if split or joined:
             flags = flags + ["ocr_scan_line_segments"]
             signals["ocr_scan_line_segments"] = {"split": split, "joined": joined}
+    merged_rows = []
+    if (settings.get("recover_lines", True) and doc._rtl and engine.psm == 3 and _ordinary_reading(doc)
+            and not (doc._photo or camera_jpeg or grids or rectified or page_failed or time_up(doc))):
+        # Two rows that Tesseract's layout ran together into one line. They are read apart when the page is done.
+        merged_rows = ocrmerged.find(page_image, result)
     layout_angle = 0.0
     if (len(result.lines) >= shallow_skew.MIN_LINES
             and not (deskew or grids or rectified or learned_grids or doc._photo or camera_jpeg or page_failed or time_up(doc))):
@@ -5814,7 +5821,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         cover_title = gazette_title_bottom(result.lines, gray.height)
         print_dot_leaders = cover_title is not None
     line_records = (_OcrLineRecords() if record_lines or gated or scan_marks or form_grid or form_before_table
-                    or review_punctuation or review_admin_marks or check_scan_segments or rtl_number_commas or print_dot_leaders else None)
+                    or review_punctuation or review_admin_marks or check_scan_segments or rtl_number_commas or print_dot_leaders
+                    or merged_rows else None)
     running = [line for line in result.lines if id(line) not in taken]
     late_rows = []
     if doc._rtl and not (doc._photo or camera_jpeg):
@@ -6176,6 +6184,29 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if counts:
             flags = flags + ["ocr_printed_dot_leaders"]
             signals["ocr_printed_dot_leaders"] = counts
+    separated = ocrmerged.separate(engine, page_image, merged_rows, doc.blocks[first:], line_records.by_line if line_records else {}, scale * 72,
+                                   reader=doc._crnn if _line_model_reads(doc) else None, stop=lambda: time_up(doc))
+    if separated.lines:
+        read += separated.characters
+        flags = flags + ["ocr_merged_rows_separated"]
+    # What was reported for a place before is read now, or is part of a place where both rows are in doubt: one report for it is enough.
+    for reason, boxes, now, share in (("ocr_short_text_unread", spots_unread, separated.words, 0.5),
+                                      ("ocr_line_unread", lines_unread, separated.words, 0.8),
+                                      ("ocr_line_unread", lines_unread, separated.unread, 0.8)):
+        settled = [box for box in boxes if ocrfound.covered(box, now) >= share]
+        if settled:
+            settled_boxes = [[v / scale for v in box] for box in settled]
+            doc.unread[first_unread:] = [entry for entry in doc.unread[first_unread:]
+                                         if entry.reason != reason or entry.bbox not in settled_boxes]
+            boxes[:] = [box for box in boxes if box not in settled]
+            if not boxes:
+                flags = [flag for flag in flags if flag != reason]
+    for box in separated.unread:
+        doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=index, bbox=[v / scale for v in box],
+                                 detail="two rows that the page layout ran together into one line; they could not be read apart surely"))
+    if separated.unread and not lines_unread:
+        flags = flags + ["ocr_line_unread"]
+    lines_unread = lines_unread + separated.unread
     if settings.get("official_order") and doc._rtl and not (page_failed or learned_grids):
         from heocr.pdf import page_foot
 
@@ -6247,6 +6278,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
               **({"ocr_short_text_unread": len(spots_unread)} if spots_unread else {}),
               **({"ocr_pixel_lines_recovered": pixel_gap_lines} if pixel_gap_lines else {}),
               **({"ocr_skipped_lines_read": skipped_lines} if skipped_lines else {}),
+              **({"ocr_merged_rows_separated": separated.lines} if separated.lines else {}),
               **({"ocr_line_unread": len(lines_unread)} if lines_unread else {}),
               **({"ocr_contained_fragments_removed": fragments_removed} if fragments_removed else {}),
               **({"ocr_camera_line_fragments_joined": joined_camera_lines} if joined_camera_lines else {}),
