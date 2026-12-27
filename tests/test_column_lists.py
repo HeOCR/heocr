@@ -165,6 +165,12 @@ class FindTests(unittest.TestCase):
         lines = [row(400 + 30 * k, (RIGHT, "פרק ............"), (640, str(20 + 7 * k))) for k in range(4)]
         self.assertEqual(len(self.page(lines)), 0)
 
+    def test_a_wide_list_above_a_column_is_not_cut_in_the_middle_of_the_page(self):
+        people = [("דנה", "מנהלת הגינה", "קומה א", "12"), ("יואב", "גנן", "קומה ב", "305"), ("נועה", "רכזת", "קומה ג", "7"), ("אורי", "שומר", "קומה א", "48")]
+        wide = [row(100 + 30 * k, *zip((960, 760, 420, 150), person)) for k, person in enumerate(people)]
+        table, = lists_in_columns([*wide, *text(RIGHT, 300, 12)], WIDTH, True)
+        self.assertEqual(rows(table), [list(person) for person in people])
+
     def test_a_page_with_one_column_of_text_is_left_alone(self):
         across = [row(100 + 30 * k, (RIGHT - 9 * (k % 5), "שורה אחת ארוכה של טקסט רגיל שעוברת לכל רוחב הדף בלי שום רווח באמצע שלה כלל")) for k in range(20)]
         self.assertEqual(len(self.found(across, plans(top=800))), 0)

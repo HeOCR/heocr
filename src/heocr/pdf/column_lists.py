@@ -292,20 +292,26 @@ def _running_text(table: TableRows, words) -> bool:
 
 def lists_in_columns(lines, width: float, one_column: bool = False) -> list[TableRows]:
     """The lists in each of the two text columns of a page read from right to left. ``width`` is the page's, in pixels.
-    ``one_column``: the page holds one of its columns only, which may be all running text."""
+    ``one_column``: the page holds one of its columns only, which may be all running text, and what stands above or below both
+    columns: a list there is as wide as the page, and is not cut in its middle."""
     owner = {id(word): line for line in lines for word in line.words if word.text.strip()}
     words = [word for line in lines for word in line.words if id(word) in owner]
     if not words:
         return []
+    if one_column:
+        found = [table for table in _lists(words, owner) if not _running_text(table, words)]
+        return _with_whole_lines(found)
     places = [width * (MIDDLE[0] + (MIDDLE[1] - MIDDLE[0]) * k / 60) for k in range(61)]
     crossing = [sum(word.bbox[0] < x < word.bbox[2] for word in words) for x in places]
     if min(crossing) > CROSSING * len(words):
         return []
     gap = median(x for x, count in zip(places, crossing) if count == min(crossing))
     found = [table for right in (True, False) for table in _lists([word for word in words if (_center(word) > gap) == right], owner)]
-    if one_column:
-        found = [table for table in found if not _running_text(table, words)]
-    # A line that goes on outside the list would lose the rest of its words.
+    return _with_whole_lines(found)
+
+
+def _with_whole_lines(found) -> list[TableRows]:
+    """Without the lists of which a line goes on outside: it would lose the rest of its words."""
     held = [{id(word) for row in table.rows for cell in row for piece in cell for word in piece.words} for table in found]
     return [table for table, ids in zip(found, held)
             if all(id(word) in ids for line in table.lines for word in line.words if word.text.strip())]
