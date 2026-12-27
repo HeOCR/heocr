@@ -918,7 +918,7 @@ TURN_PLENTY = 2.0  # times the ink of those lines: a page with so much writing i
 TURN_JOINED, TURN_LOOSE = .12, 15  # a mark over this share of the long edge is ruling, joined to the writing it crosses: then
 # at least so many loose marks have to be left to tell the writing's size by
 TURN_ASIDE = .1  # words standing on end, this much of the length of those lying level, say that the page may lie on its side: ...
-TURN_SCRAPS = 1.5  # ... then lines too short to be long ones count too, where the page as it stands breaks into this many times as many
+TURN_FEWER = 1.2  # ... it does when a small look finds this many times as many lines on it turned as on it as it stands
 TURN_PROBE_LINES = 5  # the longest lines read to tell a quarter turn from three quarters
 
 
@@ -950,12 +950,18 @@ def _long_lines(lines: Sequence[TextLine], size) -> int:
 
 
 def _probe_confidence(reader: "HandwritingPageReader", image, lines) -> float:
-    """Mean line-reader confidence on the longest lines of one turn of the page, read side by side where the reader allows."""
+    """Mean line-reader confidence on the longest lines of one turn of the page."""
+    longest = sorted((line for line in lines if len(line.boundary) >= 3),
+                     key=lambda line: line.bbox[0] - line.bbox[2])[:TURN_PROBE_LINES]
+    crops = [crop for crop in (crop_line(image, line.boundary) for line in longest) if crop is not None]
+    return _mean_confidence(reader, crops)
+
+
+def _mean_confidence(reader: "HandwritingPageReader", crops) -> float:
+    """The line reader's mean confidence on some pieces of the page, read side by side where the reader allows."""
     read = reader.reader.read
     if getattr(reader.segmenter, "name", None) == "kraken-own" and hasattr(type(reader.reader), "read_manuscript"):
         read = reader.reader.read_manuscript
-    longest = sorted((line for line in lines if len(line.boundary) >= 3),
-                     key=lambda line: line.bbox[0] - line.bbox[2])[:TURN_PROBE_LINES]
 
     def score(crop) -> float | None:
         try:
@@ -963,7 +969,6 @@ def _probe_confidence(reader: "HandwritingPageReader", image, lines) -> float:
         except Exception:
             return None
 
-    crops = [crop for crop in (crop_line(image, line.boundary) for line in longest) if crop is not None]
     ahead = min(lines_at_once(reader.reader), len(crops))
     if ahead > 1:
         with ThreadPoolExecutor(ahead, "heocr-line") as pool:
@@ -981,21 +986,49 @@ def _turn_unchecked(doc: Document) -> None:
         doc.flags.append("hw_page_turn_unchecked")
 
 
-def _words_lie(doc: Document, gray) -> tuple[bool, bool]:
+def _words_lie(doc: Document, gray) -> tuple[bool, list]:
     """What the photo detector's pieces say of the page: whether they clearly run across it (``heocr.ocr.pieces.clearly_level``),
-    and whether enough of them stand on end that it may lie on its side. It costs under a second and also tells for a few lines
-    of writing, which show ``orientation.lines_run_across`` too little ink. Neither when the detector cannot run."""
+    and those that stand on end, the longest first, where there are enough that the page may lie on its side. It costs a few
+    seconds at most and also tells for a few lines of writing, which show ``orientation.lines_run_across`` too little ink.
+    Neither when the detector cannot run."""
     from heocr.ocr import pieces
 
     detector = pieces.detector_for(doc, flag=False)
     if detector is None:
-        return False, False
+        return False, []
     try:
         found = detector.find(gray.convert("RGB"))
         level, standing = pieces._lengths(found)
-        return pieces.clearly_level(found, gray.width), standing > TURN_ASIDE * level
+        on_end = sorted((piece for piece in found if piece.height > 1.5 * piece.width), key=lambda piece: -piece.height)
+        return pieces.clearly_level(found, gray.width), on_end if standing > TURN_ASIDE * level else []
     except Exception:  # the full check then decides
-        return False, False
+        return False, []
+
+
+def _words_turn(reader: "HandwritingPageReader", gray, on_end) -> int:
+    """The quarter turn of a page some of whose words stand on end, or 0 when that is not clear. Small looks count its lines as
+    it stands and turned (``lines_across``): a list in narrow columns on its side shows more of them turned. An upright
+    column of single figures does not, though its figures stand on end too. The line reader's mean confidence on the longest of those words, turned
+    each way, decides between the two turns. It costs a fifth of the full check."""
+    from heocr.ocr.orientation import turned
+
+    look = getattr(reader.segmenter, "lines_across", None)
+    if look is None:
+        return 0
+    try:
+        aside = look(turned(gray, 90), 0)
+        if aside is None or aside < TURN_MIN_LONG or aside < TURN_FEWER * look(gray, 0):
+            return 0
+        words = []
+        for piece in on_end[:TURN_PROBE_LINES]:
+            x0, y0, x1, y1 = piece.bbox()
+            edge = .15 * piece.width
+            words.append(gray.crop((max(0, int(x0 - edge)), max(0, int(y0 - edge)),
+                                    min(gray.width, int(x1 + edge)), min(gray.height, int(y1 + edge)))))
+        sure = {degrees: _mean_confidence(reader, [turned(word, degrees) for word in words]) for degrees in (90, 270)}
+    except Exception:  # the full check then decides
+        return 0
+    return 0 if sure[90] == sure[270] else max(sure, key=sure.get)
 
 
 def _marks(gray) -> list[float]:
@@ -1052,22 +1085,22 @@ def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
     (``_stands``), and one whose segmentation as it stands finds ``TURN_MIN_LONG`` long lines.
     Otherwise a quarter or three-quarter turn is taken only when its segmentation finds at least that many long lines and
     more than twice as many as the page as it stands; the two turns segment alike, so the line reader's mean confidence on
-    their longest lines decides between them. The lines of a list in narrow columns are never long. Where words stand on end the
-    small look settles nothing, and a turn is also taken when the page as it stands breaks into ``TURN_SCRAPS`` times as many
-    lines and the line reader is less confident of them: a column of single figures stands on end too, but reads best as it
-    is. Half turns are left to print."""
+    their longest lines decides between them. Half turns are left to print. The lines of a list in narrow columns are never
+    long: where words stand on end, two small looks and those words tell first (``_words_turn``)."""
     from heocr.ocr.orientation import lines_run_across, turned
 
     if lines_run_across(gray):
         return 0
-    across, aside = _words_lie(doc, gray)
+    across, on_end = _words_lie(doc, gray)
     if across:
         return 0
     reader._load(doc)
     if reader.segmenter is None:
         _turn_unchecked(doc)
         return 0
-    if time_up(doc) or not aside and _stands(reader.segmenter, gray):
+    if on_end and not time_up(doc) and (degrees := _words_turn(reader, gray, on_end)):
+        return degrees
+    if time_up(doc) or _stands(reader.segmenter, gray):
         return 0
     try:
         here = reader.segmenter.segment(gray)
@@ -1078,7 +1111,7 @@ def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
     standing = _long_lines(here, gray.size)
     if standing >= TURN_MIN_LONG:
         return 0
-    found, short = {}, {}
+    found = {}
     for degrees in (90, 270):
         if time_up(doc):
             return 0
@@ -1090,17 +1123,9 @@ def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
             continue
         if _long_lines(lines, image.size) >= max(TURN_MIN_LONG, 2 * standing + 1):
             found[degrees] = image, lines
-        elif aside and lines and len(here) >= TURN_SCRAPS * len(lines):
-            short[degrees] = image, lines
-    if not (found or short) or time_up(doc):
+    if not found or time_up(doc):
         return 0
-    if found:
-        chosen = next(iter(found)) if len(found) == 1 else max(found, key=lambda d: _probe_confidence(reader, *found[d]))
-    else:
-        found, read = short, {degrees: _probe_confidence(reader, *seen) for degrees, seen in short.items()}
-        chosen = max(read, key=read.get)
-        if read[chosen] <= _probe_confidence(reader, gray, here):
-            return 0
+    chosen = next(iter(found)) if len(found) == 1 else max(found, key=lambda d: _probe_confidence(reader, *found[d]))
     image, lines = found[chosen]
     reader.memo = (_image_key(image), lines)
     return chosen

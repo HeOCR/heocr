@@ -235,47 +235,49 @@ class SmallLookTest(unittest.TestCase):
 
 
 class NarrowListTest(unittest.TestCase):
-    """The lines of a list in narrow columns are never long. On its side its words stand on end, and it breaks into scraps."""
+    """The lines of a list in narrow columns are never long. On its side its words stand on end, and small looks find fewer lines."""
     ON_END, LEVEL = Piece((50, 100), 20, 90, 0.0), Piece((200, 20), 90, 20, 0.0)
 
-    def turn(self, *, found=(ON_END,) * 6, scraps=20, lines=8, sure=None):
-        """The turn of a list on its side: ``scraps`` pieces of line as it stands, ``lines`` short lines at either side turn.
-        ``sure`` is the line reader's confidence at each turn."""
-        page, sure = sideways_page(), {0: .6, 90: .7, 270: .9, **(sure or {})}
-        seen = {page.tobytes(): 0, **{orientation.turned(page, degrees).tobytes(): degrees for degrees in (90, 270)}}
+    def turn(self, *, found=(ON_END,) * 6, here=4, aside=9, sure=(.7, .9)):
+        """The turn of a page, and how often it was segmented. The small looks find ``here`` lines on it as it stands and ``aside``
+        turned; ``sure`` is the line reader's confidence in its words turned by 90 and by 270 degrees."""
+        page = sideways_page()
 
         class Narrow(TurnSegmenter):
-            lines_across = Mock(return_value=0)  # the small look alone would settle the page as upright
-
-            def segment(self, image):
-                self.calls += 1
-                count = lines if seen[image.tobytes()] else scraps
-                return [box_line(10, 5 + 18 * i, 70, 17 + 18 * i) for i in range(count)]
+            def lines_across(self, image, share):
+                count = here if image.size == page.size else aside
+                return count if share == 0 or count is None else 0  # none of the lines is long
 
         segmenter = Narrow()
         with (patch("heocr.ocr.orientation.lines_run_across", return_value=False),
               patch("heocr.ocr.pieces.detector_for", return_value=Mock(find=Mock(return_value=list(found)))),
               patch("heocr.handwriting_page._marks", return_value=[.03] * 20),
-              patch("heocr.handwriting_page._probe_confidence", side_effect=lambda reader, image, found: sure[seen[image.tobytes()]])):
+              patch("heocr.handwriting_page._mean_confidence", side_effect=list(sure)) as read):
             turn = hp.segmenter_turn(heocr.Document("", 0, "png", "invented"), page_reader(segmenter, InkReader()), page)
+        for call in read.call_args_list if not segmenter.calls else ():
+            self.assertEqual({crop.size for crop in call.args[1]}, {(96, 26)})  # the words, lying level, with an edge
         return turn, segmenter.calls
 
-    def test_a_list_on_its_side_takes_the_turn_it_reads_best_in(self):
-        self.assertEqual(self.turn(), (270, 3))
-        self.assertEqual(self.turn(sure={90: .95}), (90, 3))
-        self.assertEqual(self.turn(found=[self.ON_END] * 3 + [self.LEVEL] * 6), (270, 3))  # many words are taken for level ones
+    def test_a_list_on_its_side_takes_the_turn_its_words_read_best_in(self):
+        self.assertEqual(self.turn(), (270, 0))  # and is not segmented to find it
+        self.assertEqual(self.turn(sure=(.95, .9)), (90, 0))
+        self.assertEqual(self.turn(found=[self.ON_END] * 3 + [self.LEVEL] * 6), (270, 0))  # many words are taken for level ones
 
     def test_an_upright_list_is_settled_by_the_small_look_as_before(self):
         self.assertEqual(self.turn(found=[self.LEVEL] * 6), (0, 0))
         self.assertEqual(self.turn(found=[self.LEVEL] * 20 + [self.ON_END]), (0, 0))
 
     def test_a_column_of_single_figures_stays(self):
-        """Its figures stand on end too, but it does not break into more pieces as it stands, and reads best so."""
-        self.assertEqual(self.turn(scraps=8, sure={0: .5})[0], 0)
-        self.assertEqual(self.turn(scraps=11, sure={0: .5})[0], 0)
-        self.assertEqual(self.turn(sure={0: .95})[0], 0)
-        self.assertEqual(self.turn(sure={0: .9})[0], 0)  # no better is not enough
-        self.assertEqual(self.turn(lines=0)[0], 0)
+        """Its figures stand on end too, but it does not show more lines turned."""
+        self.assertEqual(self.turn(here=9), (0, 0))
+        self.assertEqual(self.turn(here=8), (0, 0))  # one line more is not enough
+        self.assertEqual(self.turn(here=0, aside=4), (0, 0))  # too few to tell
+
+    def test_words_that_read_the_same_either_way_say_nothing(self):
+        self.assertEqual(self.turn(sure=(.8, .8)), (0, 0))
+
+    def test_without_small_looks_the_full_check_decides(self):
+        self.assertGreater(self.turn(here=None, aside=None)[1], 0)
 
 
 class TurnUncheckedTest(unittest.TestCase):

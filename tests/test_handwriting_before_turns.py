@@ -43,7 +43,7 @@ class HandwritingBeforeTurnsTest(unittest.TestCase):
 
         looked = patch("heocr.ocr.orientation.lines_run_across", **({"wraps": orientation.lines_run_across} if across is None
                                                                   else {"return_value": across}))
-        with (looked, patch("heocr.handwriting_page._words_lie", return_value=(False, False)),  # needs a downloaded detector
+        with (looked, patch("heocr.handwriting_page._words_lie", return_value=(False, [])),  # needs a downloaded detector
               patch("heocr.api.manuscript_config", return_value=config),
               patch("heocr.handwriting_page.gate", side_effect=gate),
               patch("heocr.handwriting_page.read_notebook", return_value=False),
